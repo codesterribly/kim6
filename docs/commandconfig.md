@@ -70,6 +70,15 @@ Some metadata and timestamp operations have additional rules. Each command secti
 
 See [File preservation details](#file-preservation-details) below for operation-specific preservation and overwrite protections.
 
+
+**GPS editing review:** The standalone GPS editor retains
+independent map drafts for the selected images. The review
+lists the exact changed items and planned destinations.
+Untouched images do not generate derivative copies.
+Explicitly authorized replacement is separate from Create
+mode. Publication uses the approved GPS plan and validates
+the source and destination before writing.
+
 ### File preservation details
 
 Compression, conversion, resizing, and metadata changes support Create or explicitly authorized Overwrite behavior according to the action. Rotation and EXIF auto-orientation can publish separate copies or replace originals after confirmation where supported. Flipping and flopping always publish separate reviewed copies and never replace selected originals. Rename preflights conflicts before moving or copying files. Exports, email preparations, extracted video media, slideshows, galleries, and other derived publications preserve selected sources. Video transcoding can replace a selected original after explicit confirmation.
@@ -398,6 +407,52 @@ kim_all gallery -- IMAGE...
 
 This command opens the classic HTML gallery creator directly. Dolphin's **Create a gallery… → Image gallery** choice also invokes this workflow through [`gallery-choose`](#gallery-choose). The creator supports image ordering, captions, Clean Light and Dark Portfolio themes, Standard and High image resolution, column selection, and gallery preview. Choose **Photo story** for the separate story editor.
 
+
+#### Image quality and gallery loading
+
+The Photo story editor provides four image quality choices.
+Standard is the default.
+
+| Image quality | Maximum dimension | JPEG quality |
+|---|---|---|
+| Compact | 1,600 px | 85 |
+| Standard | 2,048 px | 90 |
+| High quality | 3,000 px | 95 |
+| Custom… | 320–8,000 px | 50–100 |
+
+These settings determine the maximum dimensions and JPEG
+quality of the published display images. Smaller source
+images are not enlarged merely to meet the maximum size.
+
+The published website uses separate lightweight JPEG
+thumbnails, with maximum dimensions of
+640 × 640 pixels and JPEG quality
+82. The first 6 ordinary gallery
+images are loaded eagerly, while subsequent images use lazy
+loading where supported by the browser.
+
+Simple gallery defaults to Masonry and presents photographs
+directly in a responsive grid. The larger display images
+remain available in the image viewer without requiring the
+entire collection of larger images to load on the initial page.
+
+#### Full-screen image viewer
+
+Click or tap a published image to open the full-screen
+viewer. Use the Previous and Next controls to browse images.
+The Left and Right arrow keys also navigate the collection.
+
+Use the zoom controls or mouse wheel to inspect details.
+Drag a zoomed image to pan. Press `+` or `-` to change zoom,
+and `0` to return to the fitted image. Press Escape or use
+Close to return to the gallery.
+
+On touch devices, swipe to navigate when the image is fitted
+to the viewer. When zoomed, drag to pan instead.
+
+The viewer runs locally using the JavaScript and CSS included
+in the publication. No external gallery service is required.
+
 ## Publishing your image gallery
 
 A KIMng-generated gallery is a self-contained static website made of plain HTML, CSS, JavaScript, and JPEG images. It requires **no server-side runtime** (no PHP, Python, or Node.js on the server), **no database**, and **no external CDN dependencies**. KIMng does not upload galleries automatically; after generating a gallery folder (or extracting a generated ZIP archive), you can preview it locally or publish it to any static web host.
@@ -409,12 +464,23 @@ Upload the **entire contents** of the generated gallery folder while keeping its
 - **Photo story** (`Create a gallery… → Photo story`):
   - `index.html` (and section `.html` pages when using **Multiple pages**)
   - `style.css`, `gallery-viewer.css`, `gallery-viewer.js`
-  - `images/` containing the generated web-sized JPEG files (`0001.jpg`, `0002.jpg`, ...)
+  - `images/` containing the generated web-sized JPEG display files (`0001.jpg`, `0002.jpg`, ...)
+  - `thumbs/` containing the separate lightweight JPEG thumbnails used by the published gallery grid
 - **Classic Image gallery** (`Create a gallery… → Image gallery`):
   - `index.html` and generated stylesheet/navigation files
   - `images/` (web-sized images) and `thumbnails/` (gallery thumbnails)
 
 All internal links and asset references use **relative paths** (for example, `style.css` and `images/0001.jpg`). Because no root-relative (`/images/...`) URLs are hardcoded, the same generated folder works both at a domain root (`https://example.com/`) and beneath a website subdirectory (`https://example.com/galleries/malta/`).
+
+
+Keep both the `images/` and `thumbs/` directories when
+publishing Photo story output. The thumbnails provide the
+initial gallery presentation; the display images provide
+the larger image-viewer content.
+
+Do not upload only `index.html` or only the larger images.
+The complete directory structure, stylesheets, viewer
+scripts and any section pages belong to the publication.
 
 ### Local preview with Python
 
@@ -442,8 +508,6 @@ Because KIMng publishes each new export into a fresh destination directory rathe
 
 Generated **Photo story** gallery images omit embedded source EXIF, IPTC, XMP, and GPS metadata. However, visible scene details, landmarks, faces, captions, titles, and visible filenames (if shown) can still reveal identifying or location information. Always review the generated gallery locally before publishing it publicly.
 
-*Future design note:* Static gallery hosting conventions here were informed by [Fussel](https://github.com/cbenning/fussel), and the [Fussel demo gallery](https://benninger.ca/fussel-demo/) is recorded as a visual presentation reference for a future KIMng gallery presentation milestone. KIMng does not require or depend on Fussel.
-
 ### `location-gpx`, `location-copy`, `location-apply`, `location-report`, `location-reduce`
 
 ```sh
@@ -457,6 +521,132 @@ kim_all location-reduce -- IMAGE...
 These are separate location/GPS dispatcher routes. `location-gpx` locates images using a GPX track; `location-copy` derives location data from a reference image; `location-apply` offers manual or map-based coordinate assignment; `location-report` inspects existing location metadata without requesting a write; and `location-reduce` plans approximate coordinates to reduce precision. Supported modifying workflows present a review before applying changes and do not treat inspection as permission to write. Use the Dolphin **Location/GPS** menu for guided input selection and map controls. GPS removal is a separate `stripmeta --mode gps` workflow.
 
 **GPS publication limits:** Location-changing commands operate on verified nonanimated still JPEG, PNG, WebP, TIFF, HEIC/HEIF, or AVIF with matching extensions. Progressive JPEG, animated APNG/WebP, PSD, RAW, and unsupported containers are refused for GPS writing. The read-only location report can inspect metadata without authorizing any edit. See [format limitations](FORMATS.md#gps-metadata-writer-restrictions).
+
+
+#### View GPS metadata
+
+Choose **KIMng - Location/GPS → View GPS metadata** to
+inspect location information for the selected images.
+Select an image to see its recorded coordinates, image
+preview and map. Coordinates can be copied or opened in
+an external browser where available.
+
+The viewer does not write metadata. Its editing action
+opens the dedicated GPS editing workflow. After that
+workflow closes, the viewer refreshes its inspection.
+
+#### Edit GPS metadata
+
+Choose **KIMng - Location/GPS → Edit GPS metadata…**.
+
+The location-source selector offers:
+
+- **Point on Map:** Choose a proposed location independently
+  for each selected image.
+- **Another Image:** Use recorded coordinates from an
+  explicitly selected reference image. Optional controls
+  determine whether recorded altitude and image direction
+  are copied.
+- **Manual Coordinates:** Enter signed decimal coordinates
+  for a single-image selection.
+- **GPX Track:** Match image capture times against a GPS
+  track using the available clock-correction and matching
+  controls.
+
+To relocate individual images using the map:
+
+1. Select the image in the image list.
+2. Choose **Point on Map**, then **Choose on Map…**.
+3. Navigate to the desired location and click the map to
+   select the new coordinates.
+4. Check the selected coordinates and choose **Use this
+   location**.
+5. Select another image if additional changes are required.
+
+Each image retains its own proposed location while you
+navigate the list. Images without a requested change retain
+their recorded GPS metadata. Choosing a location for one
+image does not assign that location to the other images.
+
+The main map follows the selected image and returns to a
+local viewing scale when displaying a different location.
+Pan using the mouse or arrow keys, and use the zoom controls
+or mouse wheel to change scale.
+
+#### Advanced GPS settings
+
+After choosing a proposed map location, expand **Advanced GPS
+settings** to supply optional GPS fix details:
+
+- **Specify altitude:** Enter a signed altitude in the
+  currently selected measurement units. Negative values
+  represent altitude below the reference surface.
+- **Specify image direction:** Enter a bearing from 0
+  degrees to less than 360 degrees, relative to true north
+  or magnetic north.
+
+These controls are collapsed by default and are not required
+for ordinary coordinate assignment. Their values belong to
+the selected image's proposal, not the entire batch.
+
+When assigning a different location, unspecified altitude
+and image direction are removed rather than retaining
+potentially inaccurate values from the original location.
+Other obsolete GPS fix information, including recorded fix
+time, is removed where applicable. KIMng does not invent a
+new GPS timestamp. Review Changes identifies the additional
+metadata changes.
+
+#### Review and apply GPS changes
+
+Choose **Review changes…** after making the desired
+proposals.
+
+The review lists the selected images, planned actions and
+statuses. Select a changed image to compare its **Current**
+and **Proposed** locations side by side. Additional changes
+identify GPS metadata that will be removed or updated.
+
+The review also displays the planned filename and destination.
+In Create mode, the default is **Beside each source**.
+**Change Destination…** selects a shared output directory.
+
+Images without a requested change are marked **Unchanged**
+and do not produce unnecessary output copies.
+
+Use **Back** to return to settings without losing the
+approved-for-review input proposals. Use **Cancel** to
+abandon the operation without publication.
+
+**Apply Changes** executes the reviewed plan. Creating
+separate files preserves the originals. Replacing originals
+requires explicit overwrite selection and the applicable
+additional confirmation.
+
+Unsupported or unsafe inputs are not silently converted
+into writable formats. See the GPS metadata writer
+restrictions in the format reference.
+
+#### Map privacy and location removal
+
+Online maps use OpenStreetMap imagery. Map loading follows
+the applicable KIMng map preference. Visible map areas are
+requested from the map provider; source image filenames
+are not sent as part of those tile requests.
+
+**Reduce exact GPS location…** replaces exact coordinates
+with an approximate position. **Remove GPS metadata…**
+removes recognized location metadata. These are separate
+operations from assigning a new location.
+
+Removing coordinates does not remove every possible
+location clue. Captions, other metadata and recognizable
+content within the image can still disclose a location.
+
+The general Metadata Editor is a read-only change planner.
+Preparing a GPS proposal inside that editor does not
+authorize a metadata write. The standalone Location/GPS
+editing workflow is a separate operational writer.
 
 ### `metadata-view`
 

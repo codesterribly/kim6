@@ -14,7 +14,7 @@ Recipes let you combine image operations into a saved workflow and run them dire
 
 Generated images are saved in the reviewed destination folder (for example, a `Web/`, `Proofs/Project/`, or `By Date/YYYY/YYYY-MM-DD/` subfolder beside your originals, or a custom directory chosen in the Runner). Your original files remain untouched.
 
-![Run a Recipe contextual settings page](images/screenshots/11-run-recipe.png)
+![KIMng recipe selection and runner](images/screenshots/11-run-recipe.png)
 
 ## Fixed Recipes and Recipes that ask questions
 
@@ -169,6 +169,26 @@ KIMng ships with **eight built-in Recipes** organized into three categories (**C
 - **Filename suffix and output directory:** `{filename}_attributed.<ext>` in `Attributed/` beside each source.
 - **Limitations:** Pixel-export containers (BMP, GIF, PDF) cannot carry attribution writes; WebP, HEIC, HEIF, AVIF, and JXL write EXIF/XMP without legacy IPTC-IIM.
 
+
+### Recipes and standalone GPS editing
+
+Recipe GPS operations are part of saved derivative-only
+workflows. **Protect Sensitive Locations** and the
+registered GPS removal and precision-reduction operations
+do not overwrite the selected source images.
+
+To assign a different geographic location to an individual
+image, use the standalone **Location/GPS → Edit GPS
+metadata…** workflow instead. It supports independent
+per-image map proposals and optional altitude and image
+direction.
+
+The standalone editor's Create/Overwrite controls do not
+change the derivative-only publication policy of Recipes.
+
+See [GPS editing](index.html#gps-workflow) for that
+separate workflow.
+
 ## Practical Recipe examples
 
 1. **Export images for a website:** Select images in Dolphin, open **KIMng - Recipes → Run a recipe… → Web Export**, review the planned `Web/photo_web.jpg` outputs (1600 px max, sRGB JPEG Q95, metadata stripped), and click **Run Recipe**.
@@ -182,7 +202,7 @@ KIMng ships with **eight built-in Recipes** organized into three categories (**C
 
 ## Create and edit custom Recipes
 
-![Recipe Editor showing the completed eight-Recipe catalog](images/screenshots/12-recipe-editor.png)
+![KIMng Recipe Editor](images/screenshots/12-recipe-editor.png)
 
 Open **KIMng - Recipes → Recipe editor…** from Dolphin. The Editor provides:
 
@@ -263,7 +283,7 @@ The Recipe Editor registers **30 operations** across four categories. Each label
 
 ## Review Changes, publication safety, and collision handling
 
-![Review Changes showing planned output directory, dimensions, and enabled steps](images/screenshots/13-preview-changes.png)
+![KIMng recipe preview and Review Changes](images/screenshots/13-preview-changes.png)
 
 Every Recipe run requires **Review Changes** before any file is written:
 

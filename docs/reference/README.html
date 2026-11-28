@@ -44,14 +44,14 @@
 <p>Select one file or an entire group of files, right-click, and choose what you want to do.</p>
 <p>KIMng is a modernized rewrite of the KDE Image Menu project, bringing its familiar tools to KDE Plasma 6 while adding new capabilities and improving how files are handled.</p>
 <p>
-  <a href="../images/screenshots/06-recipes.png"><img src="../images/screenshots/06-recipes.png" alt="Screenshot needed: 06 recipes" width="760"></a>
+  <a href="../images/screenshots/06-recipes.png"><img src="../images/screenshots/06-recipes.png" alt="KIMng Recipes menu with a saved recipe shortcut" width="760"></a>
 </p>
 <p><em>KIMng - Recipes in Dolphin. Click the screenshot for the full-size view.</em></p>
 
 <p>
   <a href="../images/screenshots/01-main-menu.png">
     <img src="../images/screenshots/01-main-menu.png"
-         alt="Screenshot needed: 01 main menu"
+         alt="KIMng image actions in the Dolphin context menu"
          width="850">
   </a>
 </p>
@@ -111,11 +111,11 @@
 <p>GPS removal targets recognized coordinate fields, but other metadata or visible scene details may still reveal a location. AI metadata removal targets recognized generation fields, but generator-specific metadata and signed C2PA / Content Credentials may remain. The examples assume Create mode and, for AI removal, a file containing recognized AI metadata. If no matching GPS fields are present, no GPS-stripped copy is created. Completed batch outputs remain available even if a later item fails.</p>
 <p>Use <strong>KIMng - Settings/About → Settings</strong> to change your defaults. For advanced configuration and command-line overrides, see <a href="commandconfig.html#configuration-and-defaults">Command and Configuration Reference</a>.</p>
 <h2 id="features">Features</h2>
-<p><strong>KIMng</strong> is pronounced <em>Kimming</em>, a nod to its origins as KDE Image Menu Next Generation.</p>
+<p><strong>KIMng</strong> takes its name from KDE Image Menu Next Generation.</p>
 <p>Video selections expose three video conversion submenus (AV1, H.264, and H.265) plus Video Utilities. See the <a href="../index.html#video">illustrated video workflows</a> for the presets and extraction tools.</p>
 <h3 id="recipes-reusable-image-workflows">Recipes: reusable image workflows</h3>
 <p>
-  <a href="../images/screenshots/12-recipe-editor.png"><img src="../images/screenshots/12-recipe-editor.png" alt="KIMng Recipe Editor showing all eight built-in Recipes" width="760"></a>
+  <a href="../images/screenshots/12-recipe-editor.png"><img src="../images/screenshots/12-recipe-editor.png" alt="KIMng Recipe Editor" width="760"></a>
 </p>
 <p><em>The Recipe Editor showing all eight built-in Recipes across Common, Adventure, and Asset Management.</em></p>
 
@@ -132,7 +132,7 @@
 <p>See the <a href="RECIPES.html">Detailed Recipes Reference</a> for all eight built-in Recipes, practical workflows, and all 30 operations, or the <a href="../index.html#recipes">Recipes walkthrough in the User Guide</a>.</p>
 <h3 id="resize-compress-and-convert-images">Resize, compress, and convert images</h3>
 <p>
-  <a href="../images/screenshots/02-convert-compress.png"><img src="../images/screenshots/02-convert-compress.png" alt="Screenshot needed: 02 convert compress" width="760"></a>
+  <a href="../images/screenshots/02-convert-compress.png"><img src="../images/screenshots/02-convert-compress.png" alt="KIMng Convert/Compress menu" width="760"></a>
 </p>
 <p><em>Conversion and compression actions available directly from Dolphin.</em></p>
 
@@ -147,7 +147,7 @@
 </ul>
 <h3 id="organize-images-and-manage-metadata">Organize images and manage metadata</h3>
 <p>
-  <a href="../images/screenshots/05-organize-metadata.png"><img src="../images/screenshots/05-organize-metadata.png" alt="Screenshot needed: 05 organize metadata" width="760"></a>
+  <a href="../images/screenshots/05-organize-metadata.png"><img src="../images/screenshots/05-organize-metadata.png" alt="KIMng Metadata/Organize menu" width="760"></a>
 </p>
 <p><em>Image dates, renaming and metadata tools in Dolphin. Replacement screenshots are pending.</em></p>
 
@@ -155,7 +155,10 @@
 <li><strong>Browse metadata:</strong> Choose <strong>Metadata/Organize → View metadata</strong> to open the standalone, read-only Metadata Browser. Inspect image previews, common fields, detailed tags, source representations, and associated metadata. Search and navigate without modifying the selected images.</li>
 <li><strong>Compare two images:</strong> Use the Metadata Browser's comparison interface to examine shared values and differences between two images, including alternate representations.</li>
 <li><strong>Plan metadata edits:</strong> Choose <strong>Metadata/Organize → Edit metadata…</strong> to open the Metadata Editor. Prepare changes for individual images or batches, inspect available metadata sources, and review explicit field operations. <strong>This is currently a read-only change planner: Review changes does not write metadata, create sidecars, or alter originals.</strong></li>
-<li><strong>View GPS information:</strong> Use <strong>View on map</strong> from Metadata Browser or Editor to inspect the selected coordinates in a compact map; metadata fields also offer <strong>Edit GPS</strong> or <strong>Add GPS</strong> actions where supported. Viewing does not apply an edit, and the Editor preserves pending drafts when opening the map.</li>
+<li><strong>View GPS information:</strong> Open <strong>View GPS metadata</strong> from Location/GPS to inspect individual image coordinates, previews, maps and technical metadata without changing the source. The viewer refreshes after its editing workflow closes.</li>
+<li><strong>Edit GPS locations independently:</strong> Use <strong>Edit GPS metadata…</strong> and <strong>Point on Map</strong> to assign different locations to different selected images. Untouched images remain unchanged. Optional, collapsed <strong>Advanced GPS settings</strong> provide altitude and image direction relative to true or magnetic north. Review Changes compares Current and Proposed maps and identifies additional GPS metadata changes before publication.</li>
+<li><strong>Copy or derive GPS locations:</strong> Select Another Image, Manual Coordinates or GPX Track as appropriate. These are explicit location-source workflows, separate from independent map drafts.</li>
+<li><strong>Reduce location precision:</strong> Use <strong>Reduce exact GPS location…</strong> to approximate recorded coordinates. This is distinct from relocating an image or removing its GPS metadata.</li>
 <li><strong>Manage privacy and metadata:</strong> Use <strong>Remove GPS metadata…</strong> to remove recognized coordinates, <strong>Strip metadata…</strong> to remove selected categories of metadata, including recognized AI-generation fields. GPS-only cleanup does not guarantee location anonymization. AI-only cleanup cannot guarantee removal of every generator-specific field or signed C2PA / Content Credentials.</li>
 <li><strong>Manage photo dates:</strong> Rename images using EXIF dates, shift camera wall-clock timestamps, and synchronize EXIF and filesystem dates in either direction. Time shifts are not automatic timezone conversions; subsecond and offset behavior depends on the action.</li>
 <li><strong>Update copyright information:</strong> Add or modify copyright metadata across multiple images.</li>
@@ -163,7 +166,9 @@
 </ul>
 <p>The <a href="../index.html#metadata">offline User Guide</a> includes walkthroughs for Metadata Browser, two-image Compare, read-only Editor planning, and the standalone GPS tools.</p>
 <p>It also covers <a href="../index.html#photos">resizing, cropping, rotation, and conversion</a>, <a href="../index.html#recipes">recipe workflows</a>, and <a href="../index.html#file-handling">Review Changes</a>.</p>
-<p>The illustrated documentation currently contains placeholders for application screenshots that will be replaced during release preparation.</p>
+<p>The illustrated documentation includes screenshots of Dolphin menus and application dialogs.</p>
+<p>For the dedicated GPS workflow, see the <a href="../index.html#gps-workflow">GPS editing walkthrough</a> and <a href="commandconfig.html#location-gpx-location-copy-location-apply-location-report-location-reduce">GPS command reference</a>.</p>
+<p>Standalone GPS inspection and Create-mode GPS publication use protected source access. The GPS regression tests check source SHA-256, size, access time, modification time and change time without restoring timestamps to conceal reads.</p>
 <h3 id="create-and-share">Create and share</h3>
 <ul>
 <li><strong>Email images:</strong> Send original images or create smaller copies suitable for email attachments.</li>
@@ -176,6 +181,9 @@
 <p>Select images in Dolphin and choose <strong>KIMng - Create/Publish → Create a gallery…</strong>. The chooser opens two different workflows. <strong>Image gallery</strong> launches the classic gallery creator, with image ordering, captions, Clean Light or Dark Portfolio themes, Standard or High image resolution, columns, and a gallery preview. <strong>Photo story</strong> launches the newer three-panel editor: Story order on the left, story canvas in the middle, and Gallery settings on the right.</p>
 <p>In <strong>Photo story</strong>, choose <strong>Travelogue</strong>, <strong>Photo essay</strong>, <strong>Illustrated story</strong>, or <strong>Simple gallery</strong>, and one of the five image arrangements: <strong>One image</strong>, <strong>Up to two images</strong>, <strong>Adaptive</strong>, <strong>Justified</strong>, or <strong>Masonry</strong>. <strong>Sections…</strong> assigns selected images and existing story headings/paragraphs to named sections, with optional descriptions and covers. Unassigned content is retained. <strong>Single page</strong> creates a scrolling website; <strong>Multiple pages</strong> creates a home page and section pages. Preview the site, select <strong>Gallery folder (recommended)</strong> or <strong>ZIP archive</strong>, and inspect the full publication plan in <strong>Review Changes</strong> before applying it.</p>
 <p>Published websites are completely static (HTML, CSS, JavaScript, and JPEG images) and work locally in a browser or on any static web host without an online account, server-side runtime, or database. KIMng does not upload them automatically. Publication creates a new destination rather than overwriting selected images or an existing gallery. See <a href="commandconfig.html#publishing-your-image-gallery">Publishing your image gallery</a> for local HTTP preview and static hosting instructions, the <a href="../index.html#gallery-publishing">User Guide walkthrough</a>, and <a href="commandconfig.html#gallery-choose">command reference</a>.</p>
+<p>For a responsive image collection, choose <strong>Simple gallery</strong> within the Photo story editor. Its default Masonry arrangement displays a lightweight thumbnail grid, while larger JPEG derivatives are opened in the full-screen image viewer.</p>
+<p>Choose Compact, Standard, High quality or Custom image quality to balance publication size and display detail. The viewer supports keyboard navigation, zooming, panning and touch navigation.</p>
+<p>See the <a href="../index.html#gallery-publishing">Gallery Publishing walkthrough</a> and <a href="commandconfig.html#publishing-your-image-gallery">gallery quality and hosting reference</a>.</p>
 <h3 id="video-tools">Video tools</h3>
 <p>KIMng also includes video operations directly in Dolphin. H.264 and H.265 have six MP4 presets each; AV1 has six MP4 presets:</p>
 <ul>

@@ -75,6 +75,7 @@
 <p>Some metadata and timestamp operations have additional rules. Each command section describes its applicable behavior.</p>
 <p><strong>Interactive Review Changes policies:</strong> Compress, Resize, and Convert video can show their own Create/Overwrite controls, initially selecting Create. Their available choices are not necessarily restricted by <code>KIM_POLICY</code>. Interactive Rename has its own copy-versus-rename controls. Conversion with <code>--preview</code>, interactive metadata stripping and copyright actions, and horizontal or vertical Flip have create-only reviewed workflows. Web Export, PDF page conversion, PDF embedded-image extraction, and Photo story publication also create separate outputs. Do not interpret <code>KIM_POLICY=create</code> as a universal prohibition enforced by every interactive dialog; inspect that operation's controls and approved review plan. No saved preference alone authorizes original-file replacement.</p>
 <p>See <a href="#file-preservation-details">File preservation details</a> below for operation-specific preservation and overwrite protections.</p>
+<p><strong>GPS editing review:</strong> The standalone GPS editor retains independent map drafts for the selected images. The review lists the exact changed items and planned destinations. Untouched images do not generate derivative copies. Explicitly authorized replacement is separate from Create mode. Publication uses the approved GPS plan and validates the source and destination before writing.</p>
 <h3 id="file-preservation-details">File preservation details</h3>
 <p>Compression, conversion, resizing, and metadata changes support Create or explicitly authorized Overwrite behavior according to the action. Rotation and EXIF auto-orientation can publish separate copies or replace originals after confirmation where supported. Flipping and flopping always publish separate reviewed copies and never replace selected originals. Rename preflights conflicts before moving or copying files. Exports, email preparations, extracted video media, slideshows, galleries, and other derived publications preserve selected sources. Video transcoding can replace a selected original after explicit confirmation.</p>
 <p>Metadata-only edits do not recompress image pixels. Rotation preserves source modification time, while flipping gives the changed file a fresh modification time. EXIF-to-filesystem date synchronization deliberately changes filesystem modification time; file-to-EXIF synchronization edits embedded timestamps instead. There is no global promise to preserve every metadata field or filesystem timestamp.</p>
@@ -419,6 +420,47 @@ kim_all flipflop flop -- FILE...</code></pre>
 <h3 id="gallery"><code>gallery</code></h3>
 <pre class="sh"><code>kim_all gallery -- IMAGE...</code></pre>
 <p>This command opens the classic HTML gallery creator directly. Dolphin's <strong>Create a gallery… → Image gallery</strong> choice also invokes this workflow through <a href="#gallery-choose"><code>gallery-choose</code></a>. The creator supports image ordering, captions, Clean Light and Dark Portfolio themes, Standard and High image resolution, column selection, and gallery preview. Choose <strong>Photo story</strong> for the separate story editor.</p>
+<h4 id="image-quality-and-gallery-loading">Image quality and gallery loading</h4>
+<p>The Photo story editor provides four image quality choices. Standard is the default.</p>
+<table>
+<thead>
+<tr>
+<th>Image quality</th>
+<th>Maximum dimension</th>
+<th>JPEG quality</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Compact</td>
+<td>1,600 px</td>
+<td>85</td>
+</tr>
+<tr>
+<td>Standard</td>
+<td>2,048 px</td>
+<td>90</td>
+</tr>
+<tr>
+<td>High quality</td>
+<td>3,000 px</td>
+<td>95</td>
+</tr>
+<tr>
+<td>Custom…</td>
+<td>320–8,000 px</td>
+<td>50–100</td>
+</tr>
+</tbody>
+</table>
+<p>These settings determine the maximum dimensions and JPEG quality of the published display images. Smaller source images are not enlarged merely to meet the maximum size.</p>
+<p>The published website uses separate lightweight JPEG thumbnails, with maximum dimensions of 640 × 640 pixels and JPEG quality 82. The first 6 ordinary gallery images are loaded eagerly, while subsequent images use lazy loading where supported by the browser.</p>
+<p>Simple gallery defaults to Masonry and presents photographs directly in a responsive grid. The larger display images remain available in the image viewer without requiring the entire collection of larger images to load on the initial page.</p>
+<h4 id="full-screen-image-viewer">Full-screen image viewer</h4>
+<p>Click or tap a published image to open the full-screen viewer. Use the Previous and Next controls to browse images. The Left and Right arrow keys also navigate the collection.</p>
+<p>Use the zoom controls or mouse wheel to inspect details. Drag a zoomed image to pan. Press <code>+</code> or <code>-</code> to change zoom, and <code>0</code> to return to the fitted image. Press Escape or use Close to return to the gallery.</p>
+<p>On touch devices, swipe to navigate when the image is fitted to the viewer. When zoomed, drag to pan instead.</p>
+<p>The viewer runs locally using the JavaScript and CSS included in the publication. No external gallery service is required.</p>
 <h2 id="publishing-your-image-gallery">Publishing your image gallery</h2>
 <p>A KIMng-generated gallery is a self-contained static website made of plain HTML, CSS, JavaScript, and JPEG images. It requires <strong>no server-side runtime</strong> (no PHP, Python, or Node.js on the server), <strong>no database</strong>, and <strong>no external CDN dependencies</strong>. KIMng does not upload galleries automatically; after generating a gallery folder (or extracting a generated ZIP archive), you can preview it locally or publish it to any static web host.</p>
 <h3 id="generated-files-and-directory-layout">Generated files and directory layout</h3>
@@ -428,7 +470,8 @@ kim_all flipflop flop -- FILE...</code></pre>
 <ul>
 <li><code>index.html</code> (and section <code>.html</code> pages when using <strong>Multiple pages</strong>)</li>
 <li><code>style.css</code>, <code>gallery-viewer.css</code>, <code>gallery-viewer.js</code></li>
-<li><code>images/</code> containing the generated web-sized JPEG files (<code>0001.jpg</code>, <code>0002.jpg</code>, ...)</li>
+<li><code>images/</code> containing the generated web-sized JPEG display files (<code>0001.jpg</code>, <code>0002.jpg</code>, ...)</li>
+<li><code>thumbs/</code> containing the separate lightweight JPEG thumbnails used by the published gallery grid</li>
 </ul></li>
 <li><strong>Classic Image gallery</strong> (<code>Create a gallery… → Image gallery</code>):
 <ul>
@@ -437,6 +480,8 @@ kim_all flipflop flop -- FILE...</code></pre>
 </ul></li>
 </ul>
 <p>All internal links and asset references use <strong>relative paths</strong> (for example, <code>style.css</code> and <code>images/0001.jpg</code>). Because no root-relative (<code>/images/...</code>) URLs are hardcoded, the same generated folder works both at a domain root (<code>https://example.com/</code>) and beneath a website subdirectory (<code>https://example.com/galleries/malta/</code>).</p>
+<p>Keep both the <code>images/</code> and <code>thumbs/</code> directories when publishing Photo story output. The thumbnails provide the initial gallery presentation; the display images provide the larger image-viewer content.</p>
+<p>Do not upload only <code>index.html</code> or only the larger images. The complete directory structure, stylesheets, viewer scripts and any section pages belong to the publication.</p>
 <h3 id="local-preview-with-python">Local preview with Python</h3>
 <p>To test a generated gallery over HTTP before uploading:</p>
 <pre class="sh"><code>python3 -m http.server 8000 --directory /path/to/your-gallery</code></pre>
@@ -453,7 +498,6 @@ kim_all flipflop flop -- FILE...</code></pre>
 <p>Because KIMng publishes each new export into a fresh destination directory rather than overwriting an existing gallery, update a hosted site by generating a new gallery folder locally and then replacing the remote folder's contents (for example, syncing with <code>rsync --delete</code> over SSH/SFTP, uploading a new Cloudflare Pages / Netlify deploy, or pushing an updated commit to GitHub Pages). Removing stale files on the remote host prevents orphaned old images from remaining publicly accessible.</p>
 <h3 id="metadata-and-location-privacy">Metadata and location privacy</h3>
 <p>Generated <strong>Photo story</strong> gallery images omit embedded source EXIF, IPTC, XMP, and GPS metadata. However, visible scene details, landmarks, faces, captions, titles, and visible filenames (if shown) can still reveal identifying or location information. Always review the generated gallery locally before publishing it publicly.</p>
-<p><em>Future design note:</em> Static gallery hosting conventions here were informed by <a href="https://github.com/cbenning/fussel">Fussel</a>, and the <a href="https://benninger.ca/fussel-demo/">Fussel demo gallery</a> is recorded as a visual presentation reference for a future KIMng gallery presentation milestone. KIMng does not require or depend on Fussel.</p>
 <h3 id="location-gpx-location-copy-location-apply-location-report-location-reduce"><code>location-gpx</code>, <code>location-copy</code>, <code>location-apply</code>, <code>location-report</code>, <code>location-reduce</code></h3>
 <pre class="sh"><code>kim_all location-gpx -- IMAGE...
 kim_all location-copy -- IMAGE...
@@ -462,6 +506,49 @@ kim_all location-report -- IMAGE...
 kim_all location-reduce -- IMAGE...</code></pre>
 <p>These are separate location/GPS dispatcher routes. <code>location-gpx</code> locates images using a GPX track; <code>location-copy</code> derives location data from a reference image; <code>location-apply</code> offers manual or map-based coordinate assignment; <code>location-report</code> inspects existing location metadata without requesting a write; and <code>location-reduce</code> plans approximate coordinates to reduce precision. Supported modifying workflows present a review before applying changes and do not treat inspection as permission to write. Use the Dolphin <strong>Location/GPS</strong> menu for guided input selection and map controls. GPS removal is a separate <code>stripmeta --mode gps</code> workflow.</p>
 <p><strong>GPS publication limits:</strong> Location-changing commands operate on verified nonanimated still JPEG, PNG, WebP, TIFF, HEIC/HEIF, or AVIF with matching extensions. Progressive JPEG, animated APNG/WebP, PSD, RAW, and unsupported containers are refused for GPS writing. The read-only location report can inspect metadata without authorizing any edit. See <a href="FORMATS.html#gps-metadata-writer-restrictions">format limitations</a>.</p>
+<h4 id="view-gps-metadata">View GPS metadata</h4>
+<p>Choose <strong>KIMng - Location/GPS → View GPS metadata</strong> to inspect location information for the selected images. Select an image to see its recorded coordinates, image preview and map. Coordinates can be copied or opened in an external browser where available.</p>
+<p>The viewer does not write metadata. Its editing action opens the dedicated GPS editing workflow. After that workflow closes, the viewer refreshes its inspection.</p>
+<h4 id="edit-gps-metadata">Edit GPS metadata</h4>
+<p>Choose <strong>KIMng - Location/GPS → Edit GPS metadata…</strong>.</p>
+<p>The location-source selector offers:</p>
+<ul>
+<li><strong>Point on Map:</strong> Choose a proposed location independently for each selected image.</li>
+<li><strong>Another Image:</strong> Use recorded coordinates from an explicitly selected reference image. Optional controls determine whether recorded altitude and image direction are copied.</li>
+<li><strong>Manual Coordinates:</strong> Enter signed decimal coordinates for a single-image selection.</li>
+<li><strong>GPX Track:</strong> Match image capture times against a GPS track using the available clock-correction and matching controls.</li>
+</ul>
+<p>To relocate individual images using the map:</p>
+<ol type="1">
+<li>Select the image in the image list.</li>
+<li>Choose <strong>Point on Map</strong>, then <strong>Choose on Map…</strong>.</li>
+<li>Navigate to the desired location and click the map to select the new coordinates.</li>
+<li>Check the selected coordinates and choose <strong>Use this location</strong>.</li>
+<li>Select another image if additional changes are required.</li>
+</ol>
+<p>Each image retains its own proposed location while you navigate the list. Images without a requested change retain their recorded GPS metadata. Choosing a location for one image does not assign that location to the other images.</p>
+<p>The main map follows the selected image and returns to a local viewing scale when displaying a different location. Pan using the mouse or arrow keys, and use the zoom controls or mouse wheel to change scale.</p>
+<h4 id="advanced-gps-settings">Advanced GPS settings</h4>
+<p>After choosing a proposed map location, expand <strong>Advanced GPS settings</strong> to supply optional GPS fix details:</p>
+<ul>
+<li><strong>Specify altitude:</strong> Enter a signed altitude in the currently selected measurement units. Negative values represent altitude below the reference surface.</li>
+<li><strong>Specify image direction:</strong> Enter a bearing from 0 degrees to less than 360 degrees, relative to true north or magnetic north.</li>
+</ul>
+<p>These controls are collapsed by default and are not required for ordinary coordinate assignment. Their values belong to the selected image's proposal, not the entire batch.</p>
+<p>When assigning a different location, unspecified altitude and image direction are removed rather than retaining potentially inaccurate values from the original location. Other obsolete GPS fix information, including recorded fix time, is removed where applicable. KIMng does not invent a new GPS timestamp. Review Changes identifies the additional metadata changes.</p>
+<h4 id="review-and-apply-gps-changes">Review and apply GPS changes</h4>
+<p>Choose <strong>Review changes…</strong> after making the desired proposals.</p>
+<p>The review lists the selected images, planned actions and statuses. Select a changed image to compare its <strong>Current</strong> and <strong>Proposed</strong> locations side by side. Additional changes identify GPS metadata that will be removed or updated.</p>
+<p>The review also displays the planned filename and destination. In Create mode, the default is <strong>Beside each source</strong>. <strong>Change Destination…</strong> selects a shared output directory.</p>
+<p>Images without a requested change are marked <strong>Unchanged</strong> and do not produce unnecessary output copies.</p>
+<p>Use <strong>Back</strong> to return to settings without losing the approved-for-review input proposals. Use <strong>Cancel</strong> to abandon the operation without publication.</p>
+<p><strong>Apply Changes</strong> executes the reviewed plan. Creating separate files preserves the originals. Replacing originals requires explicit overwrite selection and the applicable additional confirmation.</p>
+<p>Unsupported or unsafe inputs are not silently converted into writable formats. See the GPS metadata writer restrictions in the format reference.</p>
+<h4 id="map-privacy-and-location-removal">Map privacy and location removal</h4>
+<p>Online maps use OpenStreetMap imagery. Map loading follows the applicable KIMng map preference. Visible map areas are requested from the map provider; source image filenames are not sent as part of those tile requests.</p>
+<p><strong>Reduce exact GPS location…</strong> replaces exact coordinates with an approximate position. <strong>Remove GPS metadata…</strong> removes recognized location metadata. These are separate operations from assigning a new location.</p>
+<p>Removing coordinates does not remove every possible location clue. Captions, other metadata and recognizable content within the image can still disclose a location.</p>
+<p>The general Metadata Editor is a read-only change planner. Preparing a GPS proposal inside that editor does not authorize a metadata write. The standalone Location/GPS editing workflow is a separate operational writer.</p>
 <h3 id="metadata-view"><code>metadata-view</code></h3>
 <pre class="sh"><code>kim_all metadata-view -- IMAGE...</code></pre>
 <p>Opens one read-only Metadata Browser window containing the entire selection in order, including images from different directories. The Compare view supports Left and Right image selectors and drag-and-drop assignment, so you can choose the comparison pair after opening Browser. Requires Python 3 with PySide6 and ExifTool. Does not prompt for output policy or publish files.</p>

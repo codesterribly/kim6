@@ -1,7 +1,7 @@
 # KIMng Dolphin Menu Actions
 
 KIMng integrates image and video operations into KDE Dolphin.
-Its 12 service-menu definitions expose **93 executable static actions** across eight image-related submenu categories and four video-related categories. Five additional desktop action blocks are visual separators, not executable menu actions. Eight menu-entry references point to those five blocks.
+Its 12 service-menu definitions expose **94 executable static actions** across eight image-related submenu categories and four video-related categories. 5 additional desktop action blocks are visual separators, not executable menu actions. 8 menu-entry references point to separator blocks.
 
 The action inventory below is derived directly from the current `.desktop.in` files in `src/`. These are the actual static Dolphin menu labels and dispatcher commands, not historical descriptions.
 
@@ -58,10 +58,23 @@ Saved recipes assigned to Root may also appear dynamically in the Recipes submen
 
 | Menu action | Dispatcher command |
 |---|---|
-| Edit GPS metadata… | `kim_all location-apply -- %F` |
 | View GPS metadata | `kim_all location-report -- %F` |
+| Edit GPS metadata… | `kim_all location-apply -- %F` |
 | Remove GPS metadata… | `kim_all stripmeta --mode gps --interactive -- %F` |
 | Reduce exact GPS location… | `kim_all location-reduce -- %F` |
+
+
+View GPS metadata appears before Edit GPS metadata in
+Dolphin. The viewer is read-only; its editing action opens
+the dedicated GPS editor.
+
+Point on Map supports independent proposals for individual
+images. Review Changes lists unchanged images separately
+from images with requested GPS changes. Optional altitude
+and image direction controls are available under Advanced
+GPS settings.
+
+See the [GPS editing walkthrough](index.html#gps-workflow).
 
 ### KIMng - Metadata/Organize
 
@@ -70,6 +83,7 @@ Saved recipes assigned to Root may also appear dynamically in the Recipes submen
 | Menu action | Dispatcher command |
 |---|---|
 | View metadata | `kim_all metadata-view -- %F` |
+| Compare metadata | `kim_all metadata-compare -- %F` |
 | Edit metadata… | `kim_all metadata-edit -- %F` |
 | Strip metadata… | `kim_all stripmeta --interactive -- %F` |
 | Set creator/copyright/usage… | `kim_all copyright --interactive -- %F` |
@@ -145,7 +159,7 @@ in Dolphin. The video menu set comprises three codec conversion
 submenus, **AV1**, **H.264**, and **H.265**, plus **Video Utilities**.
 The shared **Settings/About** submenu remains available.
 
-![Screenshot needed: 21 video menu overview](images/screenshots/21-video-menu-overview.png)
+![KIMng video actions in Dolphin](images/screenshots/21-video-menu-overview.png)
 
 ### Conversion presets
 
@@ -158,7 +172,7 @@ can provide greater compression efficiency, subject to source
 content, codec implementation, encoding speed, and playback support.
 Available encoders depend on the installed FFmpeg configuration.
 
-![Screenshot needed: 22 video av1 presets](images/screenshots/22-video-av1-presets.png)
+![AV1 video conversion presets](images/screenshots/22-video-av1-presets.png)
 
 ### Video Utilities
 
@@ -171,7 +185,7 @@ The six utilities are:
 - **Create video contact sheet…**
 - **Create animated GIF from video…**
 
-![Screenshot needed: 23 video utilities](images/screenshots/23-video-utilities.png)
+![KIMng Video Utilities menu](images/screenshots/23-video-utilities.png)
 
 The conversion actions and utilities are also documented in the
 complete executable action inventory below, including their actual
@@ -209,7 +223,9 @@ The top-level Web Export submenu provides twelve format-and-size presets (JPEG, 
 
 ## Authoritative static action inventory
 
-The following inventory is derived from the current KDE service-menu definitions. It records the exact action IDs, labels, and dispatcher commands.
+The following inventory is derived from the current KDE
+service-menu definitions. It records the exact action IDs,
+labels and dispatcher commands.
 
 ### `kim_compressandresize.desktop.in`
 
@@ -275,8 +291,8 @@ The following inventory is derived from the current KDE service-menu definitions
 
 | Action ID | Label | Command |
 |---|---|---|
-| `01Edit` | Edit GPS metadata… | `kim_all location-apply -- %F` |
-| `02View` | View GPS metadata | `kim_all location-report -- %F` |
+| `01Edit` | View GPS metadata | `kim_all location-report -- %F` |
+| `02View` | Edit GPS metadata… | `kim_all location-apply -- %F` |
 | `03Remove` | Remove GPS metadata… | `kim_all stripmeta --mode gps --interactive -- %F` |
 | `04Reduce` | Reduce exact GPS location… | `kim_all location-reduce -- %F` |
 
@@ -285,6 +301,7 @@ The following inventory is derived from the current KDE service-menu definitions
 | Action ID | Label | Command |
 |---|---|---|
 | `00ViewMetadata` | View metadata | `kim_all metadata-view -- %F` |
+| `03CompareMetadata` | Compare metadata | `kim_all metadata-compare -- %F` |
 | `01EditMetadata` | Edit metadata… | `kim_all metadata-edit -- %F` |
 | `02StripMetadata` | Strip metadata… | `kim_all stripmeta --interactive -- %F` |
 | `08SetCopyright` | Set creator/copyright/usage… | `kim_all copyright --interactive -- %F` |

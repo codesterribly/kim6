@@ -37,7 +37,7 @@ For direct PSD-to-PDF conversion, `kim_all convert --format pdf --strip-metadata
 
 Some PSDs contain CMYK data, transparency, embedded ICC profiles, or higher bit depths. KIMng checks source and output capabilities and applies operation-specific profile, alpha, and precision handling. The output's format and properties must be inspected rather than assuming the source document's characteristics will be preserved identically.
 
-For the full workflow, see [Recipes](RECIPES.md#photoshop-psd-inputs-and-fix-recipe).
+For the full workflow, see [Recipes](RECIPES.md#review-changes-publication-safety-and-collision-handling).
 
 ## Frame Preservation
 
@@ -68,6 +68,20 @@ GPS edits and precision reduction are limited to verified, nonanimated still JPE
 Progressive JPEG restrictions also apply to the metadata-writing paths used by `stripmeta`, `copyright`, `capturedate`, `timeshift`, and `datesync` when safe container verification is required.
 
 Selective PNG metadata stripping (`stripmeta --mode gps` or `--mode ai`) refuses PNG files containing any `eXIf` chunk, not just malformed chunks. Other PNG metadata operations reject unsupported or malformed `eXIf` structures where applicable. These restrictions are operation-specific: format decoding and image conversion are distinct from safe metadata editing.
+
+
+Independent map editing does not change the supported
+GPS-writing formats. An image can be inspected even when
+its container is not eligible for GPS modification.
+
+Advanced altitude and image direction fields use the same
+GPS writer restrictions and validation as coordinate
+assignment. The writer validates the proposed values and
+their references before publication.
+
+Untouched images in a map-editing selection do not require
+a GPS metadata modification and do not produce derivative
+copies merely because another image was relocated.
 
 ## Video Formats and Encoders
 

@@ -49,7 +49,7 @@
 </tr>
 <tr>
 <td><code>src/kim_*.desktop.in</code></td>
-<td>12 KDE Dolphin service-menu definitions containing 93 executable static actions and five desktop separator blocks (referenced by eight menu entries).</td>
+<td>12 KDE Dolphin service-menu definitions containing 94 executable static actions and 5 desktop separator blocks (8 separator references).</td>
 </tr>
 <tr>
 <td><code>src/gallery/</code></td>
@@ -119,6 +119,25 @@
 <p><code>src/bin/kim_metadata_editor.py</code> is currently a read-only metadata change planner. Individual and batch drafts distinguish Leave unchanged, Fill empty, Replace, and Clear. Proposals explicitly identify source representations and languages instead of silently redirecting edits.</p>
 <p>The Editor does not currently write metadata or sidecars. It must preserve pending drafts when opening the shared compact GPS field map or preparing a GPS proposal. Browser and Editor field controls use <code>show_field_map()</code> for View on map and can offer Edit GPS or Add GPS where supported. These controls do not activate metadata writing.</p>
 <p>Implementing metadata writing requires separate approval, combined Review Changes, validation, transaction and rollback protection, and safe RAW/sidecar handling.</p>
+<h3 id="operational-gps-architecture">Operational GPS architecture</h3>
+<p>The standalone GPS implementation is separate from the general read-only Metadata Editor.</p>
+<ul>
+<li><code>kim_location.py</code> validates GPS input, performs protected metadata inspection, builds reviewed plans, stages metadata changes and validates resulting metadata.</li>
+<li><code>kim_location_dialog.py</code> implements GPS viewing, location-source selection, per-image map proposals, optional advanced GPS fields and comparison review.</li>
+<li><code>kim_location_map.py</code> provides shared map rendering, tile loading, coordinate projection, selection and navigation.</li>
+<li><code>kim_location_ui.py</code> supplies shared GPS descriptions, measurement conversions, metadata presentation and operation-status helpers.</li>
+<li><code>kim_all</code> dispatches the location operation, obtains the settings and reviewed plan, and controls publication.</li>
+</ul>
+<p>The standalone map editor stores proposals in an <code>image_drafts</code> mapping keyed by selected source path. Each draft carries the proposed coordinates and optional altitude, image direction and direction reference.</p>
+<p>Existing recorded coordinates are inspection data, not implicit proposed changes. Undrafted images must not generate GPS write arguments or derivative publication targets. Selecting an image must not reuse another image's proposed coordinates.</p>
+<p>Altitude is stored internally in metres, independently of the displayed measurement units. Direction references distinguish true north and magnetic north.</p>
+<p>The dedicated comparison review presents Current and Proposed locations, the action inventory, additional metadata changes, and the exact planned destination. Returning from review restores the settings proposals.</p>
+<p>Map projection and inverse projection must agree for positive and negative coordinates, including positions near the antimeridian. Display maps reset to a local zoom when the displayed coordinates change.</p>
+<h3 id="gps-source-integrity">GPS source integrity</h3>
+<p>GPS inspection opens a protected source descriptor using <code>O_NOATIME</code>. ExifTool receives that descriptor through its supported stdin interface. Reopening <code>/proc/self/fd</code> can lose the protected open-file description and must not be substituted for the verified stdin mechanism.</p>
+<p>GPS staging makes a protected working copy and modifies the staging file rather than passing the original source to an ordinary metadata-writing operation.</p>
+<p>Source-integrity tests compare SHA-256, file size, <code>atime_ns</code>, <code>mtime_ns</code> and <code>ctime_ns</code>. They use disposable fixtures outside the active repository directory but on the same filesystem.</p>
+<p>Do not restore timestamps to make a failed integrity test pass. External file access must be distinguished from reads performed by the application.</p>
 <h2 id="image-publication-and-review">Image publication and review</h2>
 <p>Image transformations, standalone Crop, Recipes, PDF publication, and Gallery Publishing use their applicable planning and publication paths.</p>
 <p>Derivative-producing operations must protect selected originals and present their exact planned filenames, directories, source identities, warnings, and blocked items before publication.</p>
@@ -137,6 +156,12 @@
 </ul>
 <p>It supports image and narrative content, sections, single-page and multiple-page HTML output, and local folder or ZIP publication. Generated pages, images, and viewer assets belong in the reviewed output inventory.</p>
 <p>The older <code>gallery</code> command remains a separate legacy dispatcher route.</p>
+<h3 id="gallery-rendering-and-image-viewer">Gallery rendering and image viewer</h3>
+<p>The Photo story publication model records image quality settings and separate display-image and thumbnail paths.</p>
+<p><code>kim_story_publication.py</code> resolves the requested image quality, validates publication data and renders the static website. Display-image quality is independent of thumbnail quality.</p>
+<p>The thumbnail derivatives are included in the planned publication inventory. The HTML image grid references the thumbnails, while the viewer references the larger display images.</p>
+<p><code>kim_gallery_viewer.py</code> provides the self-contained browser viewer, including image navigation, zoom, panning, touch input and keyboard controls.</p>
+<p>The preview and final publication should use consistent layout and asset references. Generated folder and ZIP publications must contain the complete set of referenced assets and preserve relative links.</p>
 <h2 id="dolphin-service-menus">Dolphin Service Menus</h2>
 <p>KIMng uses 12 KDE service-menu definitions in <code>src/</code>, representing eight image-related and four video-related submenu categories. These menus call the <code>kim_all</code> executable with an action name, optional arguments, and the files selected in Dolphin.</p>
 <p>For example:</p>
@@ -266,6 +291,21 @@ git --no-pager diff --check</code></pre>
 <p>These tests check packaging completeness, destination uniqueness, file modes, internal Python imports and retired-file exclusions. The installation lifecycle tests additionally exercise upgrades, interruption recovery, unsafe symlinks, unrelated-file preservation and repeated installation and removal.</p>
 <p>KDE service menus use <code>Type=Service</code>, which may not be handled correctly by generic desktop-entry validators. Use the project's KDE-specific menu tests for structural validation.</p>
 <p>Automated menu tests verify definitions and command arguments, but actual menu display and interaction should also be tested in Dolphin.</p>
+<h3 id="focused-gps-regression-tests">Focused GPS regression tests</h3>
+<p>Run the relevant GPS tests from the repository root.</p>
+<pre><code>export QT_QPA_PLATFORM=offscreen
+export PYTHONPATH=&quot;$PWD/src/bin:$PWD/tests&quot;
+
+python3 -m unittest -v test_gps_source_io
+python3 -m unittest -v test_gps_ui_corrections
+python3 -m unittest -v test_metadata_gps_field_actions
+python3 -m unittest -v test_metadata_gps_formats
+python3 -m unittest -v test_acceptance_toolkit</code></pre>
+<p>Coverage includes independent map drafts, untouched sources, optional altitude and direction, coordinate projection, map zoom behavior, protected metadata inspection, reviewed destinations, cancellation and metadata publication.</p>
+<p>Offscreen Qt tests do not replace live testing in Dolphin.</p>
+<h3 id="github-fast-ci">GitHub fast CI</h3>
+<p>The fast workflow in <code>.github/workflows/ci.yaml</code> runs Bash syntax checks, ShellCheck, Python syntax checks, Dolphin UI and acceptance contracts, and selected critical overwrite and APNG regressions.</p>
+<p>A successful fast CI run does not indicate that every optional-format, graphical, source-integrity or integration test has run. Use the relevant focused tests during development and the complete regression suite for release verification.</p>
 <h2 id="installation-and-release-testing">Installation and Release Testing</h2>
 <p>The installation scripts support user, system-wide, and custom installation directories.</p>
 <p>The installer copies the KIMng executable, supporting resources, and Dolphin service menus. Running it again updates an existing installation.</p>
@@ -274,7 +314,7 @@ git --no-pager diff --check</code></pre>
 <p>Before preparing a release:</p>
 <ol type="1">
 <li>Run the complete test suite and static checks.</li>
-<li>Verify all 12 Dolphin service-menu definitions, 93 executable static actions, and five separator blocks against the current source.</li>
+<li>Verify all 12 Dolphin service-menu definitions, 94 executable static actions, and 5 separator blocks against the current source.</li>
 <li>Test installation, upgrading, and uninstallation using temporary directories.</li>
 <li>Test the menus in Dolphin on a supported KDE Plasma system.</li>
 <li>Review the installation instructions and user documentation.</li>
@@ -318,7 +358,7 @@ find &quot;$work/output&quot; -maxdepth 1 -type f -print</code></pre>
 <p>Check the output before removing the temporary directory. The original synthetic image is not overwritten. This test requires ImageMagick and the normal KIMng runtime dependencies.</p>
 <p>See <a href="commandconfig.html">Command and Configuration Reference</a> for additional options.</p>
 <h2 id="documentation-screenshot-assets">Documentation screenshot assets</h2>
-<p>Application screenshot assets are stored in <code>docs/images/screenshots/</code>. The current documentation contains 23 explicit screenshot placeholders. Replace these with approved, individually anonymized screenshots during release preparation.</p>
+<p>Application screenshot assets are stored in <code>docs/images/screenshots/</code>. The illustrated documentation contains 23 screenshots of Dolphin menus and application dialogs. Replace these with approved, individually anonymized screenshots during release preparation.</p>
 <p>The User Guide places these images alongside the relevant workflow instructions.</p>
 <p>Screenshots must accurately depict KDE Plasma/Dolphin and KIMng. Preserve actual application controls, image previews, and maps. Remove identifying usernames, hostnames, personal paths, and identifying filenames before publication.</p>
 <p>Do not replace real image or map content with generic placeholders, and do not combine individual dialogs into screenshot montages.</p>

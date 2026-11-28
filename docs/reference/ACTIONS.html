@@ -31,7 +31,7 @@
       <div class="reference-source">KIMng DOCUMENTATION · docs/ACTIONS.md</div>
       <article class="markdown-body">
 <h1 id="kimng-dolphin-menu-actions">KIMng Dolphin Menu Actions</h1>
-<p>KIMng integrates image and video operations into KDE Dolphin. Its 12 service-menu definitions expose <strong>93 executable static actions</strong> across eight image-related submenu categories and four video-related categories. Five additional desktop action blocks are visual separators, not executable menu actions. Eight menu-entry references point to those five blocks.</p>
+<p>KIMng integrates image and video operations into KDE Dolphin. Its 12 service-menu definitions expose <strong>94 executable static actions</strong> across eight image-related submenu categories and four video-related categories. 5 additional desktop action blocks are visual separators, not executable menu actions. 8 menu-entry references point to separator blocks.</p>
 <p>The action inventory below is derived directly from the current <code>.desktop.in</code> files in <code>src/</code>. These are the actual static Dolphin menu labels and dispatcher commands, not historical descriptions.</p>
 <p>Saved recipes assigned to Root may also appear dynamically in the Recipes submenu. They are not part of the static service-menu definitions.</p>
 <h2 id="image-menus">Image menus</h2>
@@ -179,12 +179,12 @@
 </thead>
 <tbody>
 <tr>
-<td>Edit GPS metadata…</td>
-<td><code>kim_all location-apply -- %F</code></td>
-</tr>
-<tr>
 <td>View GPS metadata</td>
 <td><code>kim_all location-report -- %F</code></td>
+</tr>
+<tr>
+<td>Edit GPS metadata…</td>
+<td><code>kim_all location-apply -- %F</code></td>
 </tr>
 <tr>
 <td>Remove GPS metadata…</td>
@@ -196,6 +196,9 @@
 </tr>
 </tbody>
 </table>
+<p>View GPS metadata appears before Edit GPS metadata in Dolphin. The viewer is read-only; its editing action opens the dedicated GPS editor.</p>
+<p>Point on Map supports independent proposals for individual images. Review Changes lists unchanged images separately from images with requested GPS changes. Optional altitude and image direction controls are available under Advanced GPS settings.</p>
+<p>See the <a href="../index.html#gps-workflow">GPS editing walkthrough</a>.</p>
 <h3 id="kimng---metadataorganize">KIMng - Metadata/Organize</h3>
 <p><a href="../images/screenshots/05-organize-metadata.png">View submenu screenshot</a></p>
 <table>
@@ -209,6 +212,10 @@
 <tr>
 <td>View metadata</td>
 <td><code>kim_all metadata-view -- %F</code></td>
+</tr>
+<tr>
+<td>Compare metadata</td>
+<td><code>kim_all metadata-compare -- %F</code></td>
 </tr>
 <tr>
 <td>Edit metadata…</td>
@@ -411,11 +418,11 @@
 </table>
 <h2 id="video-menus">Video menus</h2>
 <p>KIMng shows video-specific actions when a supported video is selected in Dolphin. The video menu set comprises three codec conversion submenus, <strong>AV1</strong>, <strong>H.264</strong>, and <strong>H.265</strong>, plus <strong>Video Utilities</strong>. The shared <strong>Settings/About</strong> submenu remains available.</p>
-<p><img src="../images/screenshots/21-video-menu-overview.png" alt="Screenshot needed: 21 video menu overview" /></p>
+<p><img src="../images/screenshots/21-video-menu-overview.png" alt="KIMng video actions in Dolphin" /></p>
 <h3 id="conversion-presets">Conversion presets</h3>
 <p>Each video codec submenu provides six MP4 presets: 1080p or 720p combined with High quality, Balanced, or Smallest file. These are encoding choices, not promises of particular output sizes.</p>
 <p>H.264 generally provides the broadest compatibility. H.265 and AV1 can provide greater compression efficiency, subject to source content, codec implementation, encoding speed, and playback support. Available encoders depend on the installed FFmpeg configuration.</p>
-<p><img src="../images/screenshots/22-video-av1-presets.png" alt="Screenshot needed: 22 video av1 presets" /></p>
+<p><img src="../images/screenshots/22-video-av1-presets.png" alt="AV1 video conversion presets" /></p>
 <h3 id="video-utilities">Video Utilities</h3>
 <p>The six utilities are:</p>
 <ul>
@@ -426,7 +433,7 @@
 <li><strong>Create video contact sheet…</strong></li>
 <li><strong>Create animated GIF from video…</strong></li>
 </ul>
-<p><img src="../images/screenshots/23-video-utilities.png" alt="Screenshot needed: 23 video utilities" /></p>
+<p><img src="../images/screenshots/23-video-utilities.png" alt="KIMng Video Utilities menu" /></p>
 <p>The conversion actions and utilities are also documented in the complete executable action inventory below, including their actual commands and options.</p>
 <h2 id="file-handling-and-safety">File handling and safety</h2>
 <p>KIMng distinguishes operations that create derivatives from operations that can replace selected originals. Where overwriting is supported, it requires explicit authorization.</p>
@@ -448,7 +455,7 @@
 <li><a href="INSTALL.html">Installation</a></li>
 </ul>
 <h2 id="authoritative-static-action-inventory">Authoritative static action inventory</h2>
-<p>The following inventory is derived from the current KDE service-menu definitions. It records the exact action IDs, labels, and dispatcher commands.</p>
+<p>The following inventory is derived from the current KDE service-menu definitions. It records the exact action IDs, labels and dispatcher commands.</p>
 <h3 id="kim_compressandresizedesktopin"><code>kim_compressandresize.desktop.in</code></h3>
 <table>
 <thead>
@@ -709,13 +716,13 @@
 <tbody>
 <tr>
 <td><code>01Edit</code></td>
-<td>Edit GPS metadata…</td>
-<td><code>kim_all location-apply -- %F</code></td>
+<td>View GPS metadata</td>
+<td><code>kim_all location-report -- %F</code></td>
 </tr>
 <tr>
 <td><code>02View</code></td>
-<td>View GPS metadata</td>
-<td><code>kim_all location-report -- %F</code></td>
+<td>Edit GPS metadata…</td>
+<td><code>kim_all location-apply -- %F</code></td>
 </tr>
 <tr>
 <td><code>03Remove</code></td>
@@ -743,6 +750,11 @@
 <td><code>00ViewMetadata</code></td>
 <td>View metadata</td>
 <td><code>kim_all metadata-view -- %F</code></td>
+</tr>
+<tr>
+<td><code>03CompareMetadata</code></td>
+<td>Compare metadata</td>
+<td><code>kim_all metadata-compare -- %F</code></td>
 </tr>
 <tr>
 <td><code>01EditMetadata</code></td>

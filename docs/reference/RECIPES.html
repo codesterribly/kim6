@@ -42,7 +42,7 @@
 <li>When every selected image is <strong>Ready</strong>, click <strong>Run Recipe</strong> to publish the new derivative files.</li>
 </ol>
 <p>Generated images are saved in the reviewed destination folder (for example, a <code>Web/</code>, <code>Proofs/Project/</code>, or <code>By Date/YYYY/YYYY-MM-DD/</code> subfolder beside your originals, or a custom directory chosen in the Runner). Your original files remain untouched.</p>
-<p><img src="../images/screenshots/11-run-recipe.png" alt="Run a Recipe contextual settings page" /></p>
+<p><img src="../images/screenshots/11-run-recipe.png" alt="KIMng recipe selection and runner" /></p>
 <h2 id="fixed-recipes-and-recipes-that-ask-questions">Fixed Recipes and Recipes that ask questions</h2>
 <p>All KIMng Recipes belong to the same unified Recipe system and follow the same mandatory <strong>Review Changes</strong> and publication-safety rules:</p>
 <ul>
@@ -205,6 +205,11 @@
 <li><strong>Filename suffix and output directory:</strong> <code>{filename}_attributed.&lt;ext&gt;</code> in <code>Attributed/</code> beside each source.</li>
 <li><strong>Limitations:</strong> Pixel-export containers (BMP, GIF, PDF) cannot carry attribution writes; WebP, HEIC, HEIF, AVIF, and JXL write EXIF/XMP without legacy IPTC-IIM.</li>
 </ul>
+<h3 id="recipes-and-standalone-gps-editing">Recipes and standalone GPS editing</h3>
+<p>Recipe GPS operations are part of saved derivative-only workflows. <strong>Protect Sensitive Locations</strong> and the registered GPS removal and precision-reduction operations do not overwrite the selected source images.</p>
+<p>To assign a different geographic location to an individual image, use the standalone <strong>Location/GPS → Edit GPS metadata…</strong> workflow instead. It supports independent per-image map proposals and optional altitude and image direction.</p>
+<p>The standalone editor's Create/Overwrite controls do not change the derivative-only publication policy of Recipes.</p>
+<p>See <a href="../index.html#gps-workflow">GPS editing</a> for that separate workflow.</p>
 <h2 id="practical-recipe-examples">Practical Recipe examples</h2>
 <ol type="1">
 <li><strong>Export images for a website:</strong> Select images in Dolphin, open <strong>KIMng - Recipes → Run a recipe… → Web Export</strong>, review the planned <code>Web/photo_web.jpg</code> outputs (1600 px max, sRGB JPEG Q95, metadata stripped), and click <strong>Run Recipe</strong>.</li>
@@ -217,7 +222,7 @@
 <li><strong>Apply photographer attribution without re-encoding:</strong> Select JPEGs or PNGs and run <strong>Apply Photographer Attribution</strong>. Confirm or edit the pre-filled Creator, Copyright notice, and Usage rights values, review <code>Attributed/photo_attributed.jpg</code>, and run to copy pixels verbatim and update only the requested rights tags.</li>
 </ol>
 <h2 id="create-and-edit-custom-recipes">Create and edit custom Recipes</h2>
-<p><img src="../images/screenshots/12-recipe-editor.png" alt="Recipe Editor showing the completed eight-Recipe catalog" /></p>
+<p><img src="../images/screenshots/12-recipe-editor.png" alt="KIMng Recipe Editor" /></p>
 <p>Open <strong>KIMng - Recipes → Recipe editor…</strong> from Dolphin. The Editor provides:</p>
 <ul>
 <li><strong>Recipes list:</strong> Browse and search <strong>Built-ins</strong> (<code>Common</code>, <code>Adventure</code>, <code>Asset Management</code>) and <strong>User</strong> Recipes (<code>Root</code>, named folders, <code>Unfiled</code>), manage folders, and import or export definitions.</li>
@@ -410,7 +415,7 @@
 <li>Metadata-writing operations in Recipes apply only to new derivative copies. The standalone <strong>Metadata Editor</strong> (<code>KIMng - Metadata/Organize → Edit metadata…</code>) remains a <strong>read-only change planner</strong> and does not write metadata or sidecars directly.</li>
 </ul>
 <h2 id="review-changes-publication-safety-and-collision-handling">Review Changes, publication safety, and collision handling</h2>
-<p><img src="../images/screenshots/13-preview-changes.png" alt="Review Changes showing planned output directory, dimensions, and enabled steps" /></p>
+<p><img src="../images/screenshots/13-preview-changes.png" alt="KIMng recipe preview and Review Changes" /></p>
 <p>Every Recipe run requires <strong>Review Changes</strong> before any file is written:</p>
 <ul>
 <li><strong>Protected source reads:</strong> Recipes read original images and watermark assets using protected <code>O_NOATIME</code> descriptors so original file content and all five filesystem attributes (SHA-256, size, <code>atime</code>, <code>mtime</code>, <code>ctime</code>) remain unchanged.</li>

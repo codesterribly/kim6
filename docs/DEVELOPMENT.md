@@ -12,7 +12,7 @@ This document covers the project structure, development conventions, testing, an
 | Path | Purpose |
 |---|---|
 | `src/bin/kim_all` | Main executable containing image and video processing functions. |
-| `src/kim_*.desktop.in` | 12 KDE Dolphin service-menu definitions containing 93 executable static actions and five desktop separator blocks (referenced by eight menu entries). |
+| `src/kim_*.desktop.in` | 12 KDE Dolphin service-menu definitions containing 94 executable static actions and 5 desktop separator blocks (8 separator references). |
 | `src/gallery/` | Legacy gallery templates. The newer Gallery Publishing workflow uses the dedicated story editor, publication renderer, and publisher modules. |
 | `tests/run.py` | Test runner. |
 | `tests/support.py`, `tests/adapter.py` | Shared test fixtures and helpers. |
@@ -81,6 +81,73 @@ Implementing metadata writing requires separate approval,
 combined Review Changes, validation, transaction and
 rollback protection, and safe RAW/sidecar handling.
 
+
+### Operational GPS architecture
+
+The standalone GPS implementation is separate from the
+general read-only Metadata Editor.
+
+- `kim_location.py` validates GPS input, performs protected
+  metadata inspection, builds reviewed plans, stages
+  metadata changes and validates resulting metadata.
+- `kim_location_dialog.py` implements GPS viewing,
+  location-source selection, per-image map proposals,
+  optional advanced GPS fields and comparison review.
+- `kim_location_map.py` provides shared map rendering,
+  tile loading, coordinate projection, selection and
+  navigation.
+- `kim_location_ui.py` supplies shared GPS descriptions,
+  measurement conversions, metadata presentation and
+  operation-status helpers.
+- `kim_all` dispatches the location operation, obtains the
+  settings and reviewed plan, and controls publication.
+
+The standalone map editor stores proposals in an
+`image_drafts` mapping keyed by selected source path.
+Each draft carries the proposed coordinates and optional
+altitude, image direction and direction reference.
+
+Existing recorded coordinates are inspection data, not
+implicit proposed changes. Undrafted images must not
+generate GPS write arguments or derivative publication
+targets. Selecting an image must not reuse another image's
+proposed coordinates.
+
+Altitude is stored internally in metres, independently of
+the displayed measurement units. Direction references
+distinguish true north and magnetic north.
+
+The dedicated comparison review presents Current and
+Proposed locations, the action inventory, additional
+metadata changes, and the exact planned destination.
+Returning from review restores the settings proposals.
+
+Map projection and inverse projection must agree for
+positive and negative coordinates, including positions
+near the antimeridian. Display maps reset to a local zoom
+when the displayed coordinates change.
+
+### GPS source integrity
+
+GPS inspection opens a protected source descriptor using
+`O_NOATIME`. ExifTool receives that descriptor through its
+supported stdin interface. Reopening `/proc/self/fd`
+can lose the protected open-file description and must not
+be substituted for the verified stdin mechanism.
+
+GPS staging makes a protected working copy and modifies
+the staging file rather than passing the original source
+to an ordinary metadata-writing operation.
+
+Source-integrity tests compare SHA-256, file size,
+`atime_ns`, `mtime_ns` and `ctime_ns`. They use disposable
+fixtures outside the active repository directory but on
+the same filesystem.
+
+Do not restore timestamps to make a failed integrity test
+pass. External file access must be distinguished from
+reads performed by the application.
+
 ## Image publication and review
 
 Image transformations, standalone Crop, Recipes, PDF
@@ -115,6 +182,31 @@ and viewer assets belong in the reviewed output inventory.
 The older `gallery` command remains a separate legacy
 dispatcher route.
 
+
+
+### Gallery rendering and image viewer
+
+The Photo story publication model records image quality
+settings and separate display-image and thumbnail paths.
+
+`kim_story_publication.py` resolves the requested image
+quality, validates publication data and renders the static
+website. Display-image quality is independent of thumbnail
+quality.
+
+The thumbnail derivatives are included in the planned
+publication inventory. The HTML image grid references
+the thumbnails, while the viewer references the larger
+display images.
+
+`kim_gallery_viewer.py` provides the self-contained
+browser viewer, including image navigation, zoom,
+panning, touch input and keyboard controls.
+
+The preview and final publication should use consistent
+layout and asset references. Generated folder and ZIP
+publications must contain the complete set of referenced
+assets and preserve relative links.
 
 ## Dolphin Service Menus
 
@@ -367,6 +459,41 @@ KDE service menus use `Type=Service`, which may not be handled correctly by gene
 
 Automated menu tests verify definitions and command arguments, but actual menu display and interaction should also be tested in Dolphin.
 
+
+### Focused GPS regression tests
+
+Run the relevant GPS tests from the repository root.
+
+    export QT_QPA_PLATFORM=offscreen
+    export PYTHONPATH="$PWD/src/bin:$PWD/tests"
+
+    python3 -m unittest -v test_gps_source_io
+    python3 -m unittest -v test_gps_ui_corrections
+    python3 -m unittest -v test_metadata_gps_field_actions
+    python3 -m unittest -v test_metadata_gps_formats
+    python3 -m unittest -v test_acceptance_toolkit
+
+Coverage includes independent map drafts, untouched
+sources, optional altitude and direction, coordinate
+projection, map zoom behavior, protected metadata
+inspection, reviewed destinations, cancellation and
+metadata publication.
+
+Offscreen Qt tests do not replace live testing in Dolphin.
+
+### GitHub fast CI
+
+The fast workflow in `.github/workflows/ci.yaml` runs
+Bash syntax checks, ShellCheck, Python syntax checks,
+Dolphin UI and acceptance contracts, and selected critical
+overwrite and APNG regressions.
+
+A successful fast CI run does not indicate that every
+optional-format, graphical, source-integrity or integration
+test has run. Use the relevant focused tests during
+development and the complete regression suite for release
+verification.
+
 ## Installation and Release Testing
 
 The installation scripts support user, system-wide, and custom installation directories.
@@ -380,7 +507,7 @@ Installation updates are performed one file at a time. An interrupted installati
 Before preparing a release:
 
 1. Run the complete test suite and static checks.
-2. Verify all 12 Dolphin service-menu definitions, 93 executable static actions, and five separator blocks against the current source.
+2. Verify all 12 Dolphin service-menu definitions, 94 executable static actions, and 5 separator blocks against the current source.
 3. Test installation, upgrading, and uninstallation using temporary directories.
 4. Test the menus in Dolphin on a supported KDE Plasma system.
 5. Review the installation instructions and user documentation.
@@ -455,7 +582,7 @@ See [Command and Configuration Reference](commandconfig.md) for additional optio
 ## Documentation screenshot assets
 
 Application screenshot assets are stored in `docs/images/screenshots/`.
-The current documentation contains 23 explicit screenshot placeholders.
+The illustrated documentation contains 23 screenshots of Dolphin menus and application dialogs.
 Replace these with approved, individually anonymized screenshots
 during release preparation.
 
