@@ -118,7 +118,7 @@ class GalleryViewerBrowserTests(unittest.TestCase):
                             "id": request_id, "method": method, "params": params or {},
                         }))
                         while True:
-                            response = json.loads(websocket.recv(timeout=5))
+                            response = json.loads(websocket.recv(timeout=10))
                             if response.get("id") == request_id:
                                 if "error" in response:
                                     raise RuntimeError(response["error"])
@@ -296,7 +296,7 @@ class GalleryViewerBrowserTests(unittest.TestCase):
                     "const f=document.querySelector('.gallery-viewer__feedback');"
                     "if(f && f.textContent==='Unable to load this image.')"
                     "return resolve(true);"
-                    "if(Date.now()-start>5000)return resolve(false);"
+                    "if(Date.now()-start>4000)return resolve(false);"
                     "setTimeout(poll,20);"
                     "}poll();})"
                 ), "Missing image did not show failure feedback")
@@ -313,7 +313,7 @@ class GalleryViewerBrowserTests(unittest.TestCase):
                     "document.querySelector("
                     "'[data-viewer-action=previous]').click()"
                 )
-                self.assertTrue(evaluate(
+                recovered = evaluate(
                     "new Promise(resolve => {"
                     "const start=Date.now();"
                     "function poll(){"
@@ -321,10 +321,20 @@ class GalleryViewerBrowserTests(unittest.TestCase):
                     "const f=document.querySelector('.gallery-viewer__feedback');"
                     "if(img.complete && img.naturalWidth===720 && f.hidden)"
                     "return resolve(true);"
-                    "if(Date.now()-start>5000)return resolve(false);"
+                    "if(Date.now()-start>4000)return resolve(false);"
                     "setTimeout(poll,20);"
                     "}poll();})"
-                ), "Viewer did not recover after missing image")
+                )
+                if not recovered:
+                    state = evaluate(
+                        "JSON.stringify({src:document.querySelector('.gallery-viewer__image').getAttribute('src'),"
+                        "complete:document.querySelector('.gallery-viewer__image').complete,"
+                        "nw:document.querySelector('.gallery-viewer__image').naturalWidth,"
+                        "fbHidden:document.querySelector('.gallery-viewer__feedback').hidden,"
+                        "fb:document.querySelector('.gallery-viewer__feedback').textContent,"
+                        "status:document.querySelector('.gallery-viewer__status').textContent})"
+                    )
+                    self.fail(f"Viewer did not recover after missing image: {state}")
 
                 evaluate(
                     "document.querySelector("
@@ -392,6 +402,288 @@ class GalleryViewerBrowserTests(unittest.TestCase):
                 print(f"BROWSER_SCREENSHOT_DESKTOP_VIEWER={desktop_viewer_path}")
                 print(f"BROWSER_SCREENSHOT_MOBILE={mobile_path}")
                 print(f"BROWSER_SCREENSHOT_MOBILE_VIEWER={mobile_viewer_path}")
+            finally:
+                if websocket is not None:
+                    websocket.close()
+                process.terminate()
+                try:
+                    process.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    process.wait(timeout=5)
+                if process.stderr:
+                    process.stderr.close()
+
+    def test_g3_g4_branding_metadata_downloads_and_theme_toggle_in_browser(self):
+        """Verify G3 branding/portfolio and G4 metadata/downloads/theme switching in real Chrome."""
+        import re
+        from kim_preview import identity
+        from kim_story_publication import (
+            StoryCollection, StoryElement, make_document,
+            prepare_publication, publish_prepared,
+        )
+
+        with tempfile.TemporaryDirectory(prefix="kimng-g3g4-browser-") as temp:
+            root = Path(temp)
+            src_dir = root / "sources"
+            src_dir.mkdir()
+            img1 = src_dir / "portrait.jpg"
+            img2 = src_dir / "landscape.jpg"
+            logo = src_dir / "studio-logo.png"
+
+            for path, dims, color, fmt in (
+                (img1, (480, 640), 0xff2f5d8c, "JPEG"),
+                (img2, (720, 480), 0xff8c5d2f, "JPEG"),
+                (logo, (180, 64), 0xff1f3b5c, "PNG"),
+            ):
+                qimg = QImage(dims[0], dims[1], QImage.Format_ARGB32 if fmt == "PNG" else QImage.Format_RGB32)
+                qimg.fill(color)
+                self.assertTrue(qimg.save(str(path), fmt))
+
+            has_exiftool = bool(shutil.which("exiftool"))
+            if has_exiftool:
+                subprocess.run([
+                    "exiftool", "-overwrite_original",
+                    "-Make=Nikon", "-Model=Nikon Z 6", "-LensModel=NIKKOR Z 50mm f/1.8 S",
+                    "-FocalLength=50 mm", "-FNumber=2.8", "-ExposureTime=1/250", "-ISO=400",
+                    "-SerialNumber=SECRET-SN-77777", "-OwnerName=Private Photographer",
+                    "-GPSLatitude=48.8566", "-GPSLongitude=2.3522",
+                    "-GPSLatitudeRef=N", "-GPSLongitudeRef=E",
+                    str(img1),
+                ], check=True, capture_output=True)
+
+            elems = [
+                StoryElement(kind="image", id="e1", source=str(img1), heading="Harbor Portrait",
+                             caption="Morning fog at the pier.", description="A narrative paragraph kept intact."),
+                StoryElement(kind="image", id="e2", source=str(img2), heading="Coastline View",
+                             caption="Open sea.", description="Second narrative paragraph."),
+            ]
+            id_map = {str(img1): identity(str(img1)), str(img2): identity(str(img2))}
+            collections = (
+                StoryCollection("c1", "Portraits", ("e1",), description="Studio portraits", cover_image_id="e1"),
+                StoryCollection("c2", "Landscapes", ("e2",), description="Coastal studies"),
+            )
+
+            # 1. Plain gallery with all G3/G4 options disabled
+            plain_doc = make_document("Plain Gallery", "No extras.", elems, style="modern",
+                                      hide_filenames=True, source_identities=id_map)
+            plain_prep = prepare_publication(plain_doc, str(root / "ws-plain"))
+            plain_site = root / "pub-plain"
+            publish_prepared(plain_prep, str(plain_site))
+
+            # 2. Branded multipage portfolio + G4 metadata, downloads, theme toggle
+            full_doc = make_document(
+                "North Light Portfolio", "Selected works.", elems,
+                style="dramatic", hide_filenames=True, show_captions=True,
+                source_identities=id_map, collections=collections,
+                website_structure="multiple-pages",
+                portfolio_cover_image_id="e2",
+                photographer_name="North Light Studio",
+                copyright_notice="© 2026 North Light Studio",
+                website_url="https://studio.example.com/work",
+                logo_source=str(logo), logo_source_identity=identity(str(logo)),
+                show_photo_metadata=True, allow_downloads=True, allow_theme_toggle=True,
+            )
+            full_prep = prepare_publication(full_doc, str(root / "ws-full"))
+            full_site = root / "pub-full"
+            publish_prepared(full_prep, str(full_site))
+
+            download_dir = root / "downloads"
+            download_dir.mkdir()
+            profile = root / "chrome-profile"
+            process = subprocess.Popen(
+                [self.chrome, "--headless=new", "--disable-gpu", "--no-first-run",
+                 "--disable-background-networking", "--disable-sync",
+                 "--remote-debugging-address=127.0.0.1", "--remote-debugging-port=0",
+                 "--remote-allow-origins=http://localhost",
+                 f"--user-data-dir={profile}", "about:blank"],
+                stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True,
+            )
+            websocket = None
+            try:
+                endpoint_file = profile / "DevToolsActivePort"
+                deadline = time.monotonic() + 12
+                while not endpoint_file.exists() and time.monotonic() < deadline:
+                    time.sleep(.05)
+                self.assertTrue(endpoint_file.exists(), "Chrome did not create DevToolsActivePort")
+                port = endpoint_file.read_text(encoding="utf-8").splitlines()[0]
+                tabs = json.loads(urlopen(f"http://127.0.0.1:{port}/json/list", timeout=2).read())
+                target = next(tab for tab in tabs if tab.get("type") == "page")
+                websocket = websocket_connect(
+                    target["webSocketDebuggerUrl"], origin="http://localhost", open_timeout=5)
+
+                next_id = 0
+                browser_errors = []
+                requested_urls = []
+
+                def command(method, params=None):
+                    nonlocal next_id
+                    next_id += 1
+                    request_id = next_id
+                    websocket.send(json.dumps({"id": request_id, "method": method, "params": params or {}}))
+                    while True:
+                        response = json.loads(websocket.recv(timeout=10))
+                        if response.get("id") == request_id:
+                            if "error" in response:
+                                raise RuntimeError(response["error"])
+                            return response.get("result", {})
+                        m = response.get("method")
+                        if m == "Network.requestWillBeSent":
+                            url = response.get("params", {}).get("request", {}).get("url", "")
+                            if url:
+                                requested_urls.append(url)
+                        elif (m == "Runtime.exceptionThrown"
+                              or (m == "Log.entryAdded"
+                                  and response.get("params", {}).get("entry", {}).get("level") == "error")):
+                            browser_errors.append(response)
+
+                def evaluate(expression):
+                    result = command("Runtime.evaluate", {
+                        "expression": expression, "returnByValue": True, "awaitPromise": True,
+                    })
+                    remote = result.get("result", {})
+                    if remote.get("exceptionDetails"):
+                        raise RuntimeError(f"JavaScript evaluation failed: {remote['exceptionDetails']}")
+                    return remote.get("value")
+
+                def navigate_and_wait(url):
+                    command("Page.navigate", {"url": url})
+                    end = time.monotonic() + 8
+                    while time.monotonic() < end:
+                        if evaluate("document.readyState === 'complete'"):
+                            break
+                        time.sleep(.05)
+                    self.assertTrue(evaluate("document.readyState === 'complete'"))
+
+                def parse_luma(rgb_str):
+                    nums = [int(x) for x in re.findall(r"\d+", rgb_str)[:3]]
+                    return 0.2126 * nums[0] + 0.7152 * nums[1] + 0.0722 * nums[2]
+
+                command("Page.enable")
+                command("Runtime.enable")
+                command("Log.enable")
+                command("Network.enable")
+                command("Page.setDownloadBehavior", {
+                    "behavior": "allow", "downloadPath": str(download_dir),
+                })
+                command("Emulation.setDeviceMetricsOverride", {
+                    "width": 1280, "height": 900, "deviceScaleFactor": 1, "mobile": False,
+                })
+
+                # Check plain gallery: no branding, no metadata, no downloads, no theme toggle
+                navigate_and_wait(plain_site.joinpath("index.html").as_uri())
+                self.assertEqual(evaluate("document.querySelectorAll('.site-brand, .site-brand-footer, .portfolio-cover, .photo-metadata, .image-download-link, #theme-toggle').length"), 0)
+
+                # Check branded multipage portfolio landing page
+                navigate_and_wait(full_site.joinpath("index.html").as_uri())
+                self.assertTrue(evaluate("const i=document.querySelector('.portfolio-cover img'); Boolean(i && i.complete && i.naturalWidth > 0 && i.getAttribute('src') === 'images/0002.jpg')"))
+                self.assertTrue(evaluate("const l=document.querySelector('.brand-logo'); Boolean(l && l.complete && l.naturalWidth > 0 && l.getAttribute('src') === 'assets/logo.png')"))
+                self.assertEqual(evaluate("Array.from(document.querySelectorAll('.collection-card-count')).map(e => e.textContent)"), ["1 image", "1 image"])
+                self.assertEqual(evaluate("document.querySelector('.brand-name').textContent"), "North Light Studio")
+                self.assertEqual(evaluate("document.querySelector('.brand-footer-copyright').textContent"), "© 2026 North Light Studio")
+                self.assertEqual(evaluate("document.querySelector('.brand-website').getAttribute('href')"), "https://studio.example.com/work")
+
+                # Navigate to collection page: verify consistent branding, metadata, downloads, theme toggle
+                navigate_and_wait(full_site.joinpath("collection-portraits.html").as_uri())
+                self.assertEqual(evaluate("document.querySelector('.brand-name').textContent"), "North Light Studio")
+                self.assertTrue(evaluate("const l=document.querySelector('.brand-logo'); Boolean(l && l.complete && l.naturalWidth > 0)"))
+                self.assertEqual(evaluate("document.querySelector('.brand-website').getAttribute('href')"), "https://studio.example.com/work")
+
+                # Photographic metadata check (captions and prose preserved; prohibited tags absent)
+                page_text = evaluate("document.body.innerText")
+                self.assertIn("Morning fog at the pier.", page_text)
+                self.assertIn("A narrative paragraph kept intact.", page_text)
+                if has_exiftool:
+                    self.assertIn("Nikon Z 6", page_text)
+                    self.assertIn("NIKKOR Z 50mm f/1.8 S", page_text)
+                    self.assertNotIn("SECRET-SN-77777", page_text)
+                    self.assertNotIn("Private Photographer", page_text)
+                    self.assertNotIn("48.8566", page_text)
+
+                # Download check: serve published folder over disposable localhost HTTP
+                # (Chrome restricts <a download> on file:// origins) and verify real browser download
+                from functools import partial
+                from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+                import threading
+
+                class _QuietHandler(SimpleHTTPRequestHandler):
+                    def log_message(self, *_args): pass
+                    def do_GET(self):
+                        if self.path == "/favicon.ico":
+                            self.send_response(204)
+                            self.end_headers()
+                            return
+                        super().do_GET()
+
+                server = ThreadingHTTPServer(("127.0.0.1", 0), partial(_QuietHandler, directory=str(full_site)))
+                server_thread = threading.Thread(target=server.serve_forever, daemon=True)
+                server_thread.start()
+                try:
+                    local_base = f"http://127.0.0.1:{server.server_address[1]}"
+                    navigate_and_wait(f"{local_base}/collection-portraits.html")
+                    self.assertEqual(evaluate("document.querySelector('.image-download-link').getAttribute('href')"), "images/0001.jpg")
+                    evaluate("document.querySelector('.image-download-link').click()")
+                    time.sleep(.25)
+                    self.assertFalse(evaluate("document.getElementById('gallery-viewer').open"))
+                    downloaded = download_dir / "0001.jpg"
+                    dl_deadline = time.monotonic() + 5
+                    while not downloaded.is_file() and time.monotonic() < dl_deadline:
+                        time.sleep(.05)
+                    self.assertTrue(downloaded.is_file(), "Browser download did not create 0001.jpg")
+                    self.assertEqual(downloaded.read_bytes(), (full_site / "images/0001.jpg").read_bytes())
+                finally:
+                    server.shutdown()
+                    server.server_close()
+
+                # Return to file:// to verify offline theme switching, storage fallback, and viewer
+                navigate_and_wait(full_site.joinpath("collection-portraits.html").as_uri())
+
+                # Theme switching: initial dark -> click to light -> keyboard back to dark -> storage failure resilient
+                self.assertEqual(evaluate("document.body.dataset.visitorTheme"), "dark")
+                dark_bg = parse_luma(evaluate("getComputedStyle(document.body).backgroundColor"))
+                dark_fg = parse_luma(evaluate("getComputedStyle(document.body).color"))
+                self.assertLess(dark_bg, 60)
+                self.assertGreater(dark_fg, 180)
+
+                evaluate("document.getElementById('theme-toggle').click()")
+                self.assertEqual(evaluate("document.body.dataset.visitorTheme"), "light")
+                light_bg = parse_luma(evaluate("getComputedStyle(document.body).backgroundColor"))
+                light_fg = parse_luma(evaluate("getComputedStyle(document.body).color"))
+                self.assertGreater(light_bg, 200)
+                self.assertLess(light_fg, 60)
+
+                # Keyboard activation (focus + Enter via DevTools Input.dispatchKeyEvent)
+                evaluate("document.getElementById('theme-toggle').focus()")
+                command("Input.dispatchKeyEvent", {"type": "rawKeyDown", "key": "Enter", "code": "Enter", "text": "\r", "windowsVirtualKeyCode": 13})
+                command("Input.dispatchKeyEvent", {"type": "char", "key": "Enter", "code": "Enter", "text": "\r", "windowsVirtualKeyCode": 13})
+                command("Input.dispatchKeyEvent", {"type": "keyUp", "key": "Enter", "code": "Enter", "windowsVirtualKeyCode": 13})
+                self.assertEqual(evaluate("document.body.dataset.visitorTheme"), "dark")
+
+                # Unavailable browser storage handling
+                evaluate("Object.defineProperty(window, 'localStorage', { configurable: true, get() { throw new DOMException('Blocked', 'SecurityError'); } }); true")
+                evaluate("document.getElementById('theme-toggle').click()")
+                self.assertEqual(evaluate("document.body.dataset.visitorTheme"), "light")
+
+                # Existing viewer still opens and closes cleanly after theme switching
+                evaluate("document.querySelector('.gallery-viewer-trigger').click()")
+                self.assertTrue(evaluate("document.getElementById('gallery-viewer').open"))
+                evaluate("document.querySelector('[data-viewer-action=close]').click()")
+                self.assertFalse(evaluate("document.getElementById('gallery-viewer').open"))
+
+                # Desktop & mobile overflow check
+                self.assertLessEqual(evaluate("document.documentElement.scrollWidth"), evaluate("document.documentElement.clientWidth"))
+                command("Emulation.setDeviceMetricsOverride", {
+                    "width": 390, "height": 844, "deviceScaleFactor": 2, "mobile": True,
+                })
+                self.assertLessEqual(evaluate("document.documentElement.scrollWidth"), evaluate("document.documentElement.clientWidth"))
+
+                # Zero automatic external network requests (only disposable 127.0.0.1 download server allowed)
+                remote_requests = [
+                    u for u in requested_urls
+                    if u.startswith(("http://", "https://")) and not u.startswith("http://127.0.0.1:")
+                ]
+                self.assertEqual(remote_requests, [], f"Unexpected automatic external requests: {remote_requests}")
+                self.assertEqual(browser_errors, [], f"Unexpected browser errors: {browser_errors}")
             finally:
                 if websocket is not None:
                     websocket.close()

@@ -17,6 +17,7 @@ from pathlib import Path
 from pathlib import PurePosixPath
 import re
 import shutil
+from urllib.parse import urlsplit
 import uuid
 import zipfile
 
@@ -53,6 +54,12 @@ CUSTOM_QUALITY_MIN = 50
 CUSTOM_QUALITY_MAX = 100
 THUMBNAIL_MAX_SIZE = (640, 640)
 THUMBNAIL_QUALITY = 82
+LOGO_MAX_SIZE = (360, 140)
+LOGO_RELATIVE_PATH = "assets/logo.png"
+ALLOWLISTED_PHOTO_METADATA_TAGS = (
+    "Make", "Model", "LensModel", "FocalLength", "FNumber",
+    "ExposureTime", "ISO", "PhotographicSensitivity",
+)
 EAGER_THUMBNAIL_COUNT = 6
 DERIVATIVE_MAX_SIZE = (2048, 2048)
 DERIVATIVE_QUALITY = 90
@@ -76,6 +83,7 @@ class StoryElement:
     thumb_image: str = ""
     thumb_width: int = 0
     thumb_height: int = 0
+    photo_metadata: tuple[tuple[str, str], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -94,6 +102,18 @@ class StoryDocument:
     image_quality_preset: str = "standard"
     custom_max_dimension: int = 2048
     custom_jpeg_quality: int = 90
+    portfolio_cover_image_id: str = ""
+    photographer_name: str = ""
+    copyright_notice: str = ""
+    website_url: str = ""
+    logo_source: str = ""
+    logo_source_identity: tuple | None = None
+    logo_output: str = ""
+    logo_width: int = 0
+    logo_height: int = 0
+    show_photo_metadata: bool = False
+    allow_downloads: bool = False
+    allow_theme_toggle: bool = False
 
 
 @dataclass(frozen=True)
@@ -140,6 +160,18 @@ class PreparedImage:
 
 
 @dataclass(frozen=True)
+class PreparedLogo:
+    source: str
+    source_identity: tuple
+    relative_path: str
+    width: int
+    height: int
+    byte_size: int
+    sha256: str
+    staged_path: str
+
+
+@dataclass(frozen=True)
 class BlockedImage:
     element_id: str
     source: str
@@ -158,6 +190,7 @@ class PreparedPublication:
     blocked: tuple[BlockedImage, ...] = ()
     warnings: tuple[str, ...] = ()
     pages: tuple[tuple[str, str], ...] = ()
+    logo: PreparedLogo | None = None
 
 
 def collection_page_name(collection: StoryCollection) -> str:
@@ -241,6 +274,29 @@ def image_quality_summary(document: StoryDocument) -> str:
     return f"{labels[document.image_quality_preset]} ({dim} px, JPEG quality {qual})"
 
 
+def validate_website_url(value: str) -> str:
+    """Validate an optional absolute HTTP or HTTPS website link."""
+    raw = (value or "").strip()
+    if not raw:
+        return ""
+    if len(raw) > 2048:
+        raise ValueError("Website link is too long (maximum 2048 characters)")
+    if any(ord(ch) < 0x20 or ord(ch) == 0x7F or ch.isspace() for ch in raw):
+        raise ValueError("Website link must not contain spaces or control characters")
+    parsed = urlsplit(raw)
+    if parsed.scheme.lower() not in ("http", "https"):
+        raise ValueError("Website link must use http:// or https://")
+    if not parsed.netloc or not parsed.hostname:
+        raise ValueError("Website link must include a valid host name")
+    if parsed.username is not None or parsed.password is not None:
+        raise ValueError("Website link must not include embedded credentials")
+    try:
+        _ = parsed.port
+    except ValueError as exc:
+        raise ValueError("Website link has an invalid port number") from exc
+    return raw
+
+
 def validate_document(document: StoryDocument) -> None:
     if document.publication_type not in PUBLICATION_TYPES:
         raise ValueError("Unsupported gallery type")
@@ -253,6 +309,11 @@ def validate_document(document: StoryDocument) -> None:
     if document.website_structure not in WEBSITE_STRUCTURES:
         raise ValueError("Choose Single page or Multiple pages website structure")
     resolve_image_quality(document)
+    validate_website_url(document.website_url)
+    if document.logo_source and Path(document.logo_source).suffix.casefold() in (".svg", ".svgz"):
+        raise ValueError("SVG logos are not supported; choose a raster image such as PNG, JPEG, or WebP")
+    if document.logo_output and document.logo_output != LOGO_RELATIVE_PATH:
+        raise ValueError("Logo output path must be local to the website")
     ids = set()
     outputs = set()
     thumbs = set()
@@ -285,12 +346,14 @@ def validate_document(document: StoryDocument) -> None:
                 if element.thumb_image in thumbs:
                     raise ValueError("Every website thumbnail needs a unique output filename")
                 thumbs.add(element.thumb_image)
+    images = {element.id for element in document.elements if element.kind == "image"}
+    if document.portfolio_cover_image_id and document.portfolio_cover_image_id not in images:
+        raise ValueError("Portfolio cover must be an image in the gallery")
     if document.collections:
         collection_ids = set()
         names = set()
         pages = set()
         members = []
-        images = {element.id for element in document.elements if element.kind == "image"}
         for collection in document.collections:
             if (not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", collection.id)
                     or collection.id == UNASSIGNED_COLLECTION_ID or collection.id in collection_ids):
@@ -410,6 +473,55 @@ def _section_id(element: StoryElement) -> str:
     return "section-" + (token or "chapter") + "-" + suffix
 
 
+def extract_allowlisted_photo_metadata(source: str) -> tuple[tuple[str, str], ...]:
+    """Extract only allowlisted photographic fields via protected O_NOATIME stdin."""
+    from kim_metadata_reader import MetadataReadError, read_metadata, value_text
+    try:
+        records = read_metadata([source], fields=ALLOWLISTED_PHOTO_METADATA_TAGS)
+    except MetadataReadError:
+        return ()
+    record = next(iter(records.values()), None)
+    if record is None or record.error:
+        return ()
+    by_name: dict[str, str] = {}
+    for entry in record.entries:
+        if entry.source != record.path:
+            continue
+        key = entry.name.casefold()
+        if key in by_name:
+            continue
+        text = value_text(entry.value).strip()
+        if text:
+            by_name[key] = text
+    items: list[tuple[str, str]] = []
+    make = by_name.get("make", "")
+    model = by_name.get("model", "")
+    if make and model:
+        camera = model if model.casefold().startswith(make.casefold()) else f"{make} {model}"
+    else:
+        camera = model or make
+    if camera:
+        items.append(("Camera", camera))
+    lens = by_name.get("lensmodel", "")
+    if lens:
+        items.append(("Lens", lens))
+    focal = by_name.get("focallength", "")
+    if focal:
+        items.append(("Focal length", focal))
+    aperture = by_name.get("fnumber", "")
+    if aperture:
+        formatted_aperture = aperture if aperture.casefold().startswith("f/") else f"f/{aperture}"
+        items.append(("Aperture", formatted_aperture))
+    shutter = by_name.get("exposuretime", "")
+    if shutter:
+        formatted_shutter = shutter if shutter.casefold().endswith("s") else f"{shutter} s"
+        items.append(("Shutter speed", formatted_shutter))
+    iso = by_name.get("iso") or by_name.get("photographicsensitivity", "")
+    if iso:
+        items.append(("ISO", iso))
+    return tuple(items)
+
+
 def _image_figure(element: StoryElement, *, variant: str, document: StoryDocument,
                   eager: bool = False) -> str:
     full_source = _escape(element.output_image)
@@ -435,6 +547,22 @@ def _image_figure(element: StoryElement, *, variant: str, document: StoryDocumen
     filename_markup = (
         f'<p class="image-filename">{_escape(Path(element.source).name)}</p>'
         if not document.hide_filenames and element.source else "")
+    metadata_markup = ""
+    if document.show_photo_metadata and element.photo_metadata and not element.blocked_reason:
+        meta_items = "".join(
+            f'<div class="photo-meta-item"><dt>{_escape(label)}</dt><dd>{_escape(value)}</dd></div>'
+            for label, value in element.photo_metadata
+        )
+        metadata_markup = f'<dl class="photo-metadata" aria-label="Photographic information">{meta_items}</dl>'
+    download_markup = ""
+    if document.allow_downloads and element.output_image and not element.blocked_reason:
+        download_name = PurePosixPath(element.output_image).name
+        download_markup = (
+            f'<p class="image-download-wrap">'
+            f'<a class="image-download-link" href="{full_source}" download="{_escape(download_name)}" '
+            f'aria-label="Download image: {_escape(accessible_name or "Photograph")}">Download JPEG</a>'
+            f'</p>'
+        )
     image_markup = (
         '<div class="unavailable-image" role="img" aria-label="Photograph unavailable">'
         '<span>Photograph unavailable</span></div>'
@@ -448,7 +576,7 @@ def _image_figure(element: StoryElement, *, variant: str, document: StoryDocumen
     return (
         f'<figure class="photograph {variant}">'
         f'{title_markup}{image_markup}'
-        f'{caption_markup}{filename_markup}</figure>'
+        f'{caption_markup}{filename_markup}{metadata_markup}{download_markup}</figure>'
     )
 
 
@@ -469,6 +597,57 @@ def _image_story(element: StoryElement, document: StoryDocument, *, variant: str
         f'data-element-id="{_escape(element.id)}"{image_style}>'
         f'{_image_figure(element, variant="story-photograph", document=document, eager=eager)}'
         f'{description}</article>'
+    )
+
+
+def _brand_header_markup(document: StoryDocument) -> str:
+    name = (document.photographer_name or "").strip()
+    logo = document.logo_output or ""
+    if not name and not logo:
+        return ""
+    parts = []
+    if logo:
+        dims = (f' width="{document.logo_width}" height="{document.logo_height}"'
+                if document.logo_width > 0 and document.logo_height > 0 else "")
+        alt_text = _escape(name) if name else "Studio logo"
+        parts.append(f'<img class="brand-logo" src="{_escape(logo)}" alt="{alt_text}"{dims}>')
+    if name:
+        parts.append(f'<span class="brand-name">{_escape(name)}</span>')
+    return f'<div class="site-brand">{"".join(parts)}</div>'
+
+
+def _brand_footer_markup(document: StoryDocument) -> str:
+    name = (document.photographer_name or "").strip()
+    copyright_text = (document.copyright_notice or "").strip()
+    website = validate_website_url(document.website_url)
+    if not name and not copyright_text and not website:
+        return ""
+    parts = []
+    if name:
+        parts.append(f'<span class="brand-footer-name">{_escape(name)}</span>')
+    if copyright_text:
+        parts.append(f'<span class="brand-footer-copyright">{_escape(copyright_text)}</span>')
+    if website:
+        parsed = urlsplit(website)
+        display = parsed.hostname or website
+        if parsed.path and parsed.path != "/":
+            display += parsed.path.rstrip("/")
+        parts.append(
+            f'<a class="brand-website" href="{_escape(website)}" rel="noopener noreferrer">{_escape(display)}</a>'
+        )
+    return f'<div class="site-brand-footer">{"".join(parts)}</div>'
+
+
+def _portfolio_cover_markup(element: StoryElement) -> str:
+    if not element or not element.output_image:
+        return ""
+    dims = (f' width="{element.image_width}" height="{element.image_height}"'
+            if element.image_width > 0 and element.image_height > 0 else "")
+    alt_text = _escape((element.caption or element.heading or "").strip())
+    return (
+        f'<figure class="portfolio-cover">'
+        f'<img src="{_escape(element.output_image)}" alt="{alt_text}"{dims} decoding="async">'
+        f'</figure>'
     )
 
 
@@ -564,15 +743,35 @@ def render_website(document: StoryDocument, *, hero: bool = True) -> RenderedWeb
                 f'<div class="image-feature layout-{document.layout}">'
                 f'{item_html}</div>')
 
+    brand_header = _brand_header_markup(document)
+    brand_footer = _brand_footer_markup(document)
+    portfolio_cover_markup = ""
+    if hero and document.portfolio_cover_image_id:
+        cover_el = next(
+            (el for el in document.elements if el.id == document.portfolio_cover_image_id and el.kind == "image"),
+            None,
+        )
+        if cover_el is not None:
+            portfolio_cover_markup = _portfolio_cover_markup(cover_el)
+    initial_theme = "dark" if style_key in ("dramatic", "simple-dark") else "light"
+    theme_button = ""
+    if document.allow_theme_toggle:
+        next_label = "Light theme" if initial_theme == "dark" else "Dark theme"
+        theme_button = (
+            f'<button type="button" class="theme-toggle-btn" id="theme-toggle" '
+            f'aria-pressed="false" aria-label="Switch color theme">{next_label}</button>'
+        )
     if gallery_type == "simple-gallery":
+        nav_inner = (f'<details class="contents"><summary>{contents_label}</summary><ol>{toc}</ol></details>'
+                     if toc else "") + theme_button
         nav_markup = (
-            f'<nav class="site-nav" aria-label="Gallery navigation"><details class="contents"><summary>{contents_label}</summary><ol>{toc}</ol></details></nav>'
-            if toc else ""
+            f'<nav class="site-nav" aria-label="Gallery navigation">{nav_inner}</nav>'
+            if nav_inner else ""
         )
         intro_markup = f'<div class="introduction">{intro}</div>' if intro else ""
-        header_markup = f'<header class="cover simple-header" id="top"><div class="cover-copy">{title_markup}{intro_markup}</div></header>'
+        header_markup = f'<header class="cover simple-header" id="top"><div class="cover-copy">{brand_header}{title_markup}{intro_markup}</div>{portfolio_cover_markup}</header>'
         skip_label = "Skip to gallery"
-        footer_markup = '<footer class="story-ending"><a href="#top">Back to top <span aria-hidden="true">↑</span></a></footer>'
+        footer_markup = f'<footer class="story-ending">{brand_footer}<a href="#top">Back to top <span aria-hidden="true">↑</span></a></footer>'
     else:
         nav = '<a class="home-link" href="#top" aria-label="Return to opening">Opening</a>'
         nav += f'<a class="read-link" href="#story">{reading_label}</a>'
@@ -580,19 +779,25 @@ def render_website(document: StoryDocument, *, hero: bool = True) -> RenderedWeb
             nav += f'<details class="contents"><summary>{contents_label}</summary><ol>{toc}</ol></details>'
         else:
             nav += '<span class="contents-hint">A visual story</span>'
+        nav += theme_button
         nav_markup = f'<nav class="site-nav" aria-label="Publication navigation">{nav}</nav>'
-        cover_class = "cover has-hero" if opening_image else "cover"
+        header_visual = portfolio_cover_markup or opening_image
+        cover_class = "cover has-hero" if header_visual else "cover"
         hero_style = (f' style="--hero-image-render-width: {hero_render_width};"'
-                      if hero_render_width else "")
+                      if hero_render_width and not portfolio_cover_markup else "")
         header_markup = (
             f'<header class="{cover_class}" id="top"{hero_style}>'
-            f'<div class="cover-copy"><p class="masthead">{masthead}</p>{title_markup}'
-            f'<div class="introduction">{intro}</div></div>{opening_image}</header>'
+            f'<div class="cover-copy">{brand_header}<p class="masthead">{masthead}</p>{title_markup}'
+            f'<div class="introduction">{intro}</div></div>{header_visual}</header>'
         )
         skip_label = "Skip to story"
-        footer_markup = '<footer class="story-ending"><a href="#top">Return to opening <span aria-hidden="true">↑</span></a></footer>'
+        footer_markup = f'<footer class="story-ending">{brand_footer}<a href="#top">Return to opening <span aria-hidden="true">↑</span></a></footer>'
     body_classes = " ".join((f"publication style-{document.style}",
                               f"visual-style-{style_key}", f"gallery-type-{gallery_type}"))
+    theme_attrs = (
+        f' data-initial-theme="{initial_theme}" data-theme-toggle="true"'
+        if document.allow_theme_toggle else f' data-initial-theme="{initial_theme}"'
+    )
     from kim_gallery_viewer import gallery_viewer_assets
     viewer_assets = gallery_viewer_assets()
     html_doc = f'''<!doctype html>
@@ -606,7 +811,7 @@ def render_website(document: StoryDocument, *, hero: bool = True) -> RenderedWeb
 <link rel="stylesheet" href="gallery-viewer.css">
 <script src="gallery-viewer.js" defer></script>
 </head>
-<body class="{body_classes}" data-publication-type="{_escape(document.publication_type)}" data-gallery-type="{gallery_type}" data-visual-style="{style_key}" data-image-layout="{document.layout}" data-output-format="{document.output_format}">
+<body class="{body_classes}" data-publication-type="{_escape(document.publication_type)}" data-gallery-type="{gallery_type}" data-visual-style="{style_key}" data-image-layout="{document.layout}" data-output-format="{document.output_format}"{theme_attrs}>
 <a class="skip-link" href="#story">{skip_label}</a>
 {nav_markup}
 {header_markup}
@@ -653,9 +858,12 @@ def _render_collections(document: StoryDocument) -> RenderedWebsite:
     for collection in sections:
         members = tuple(by_id[element_id] for element_id in collection.element_ids)
         child = replace(document, title=collection.title, introduction=collection.description,
-                        elements=members, collections=(), website_structure="single-page")
+                        elements=members, collections=(), website_structure="single-page",
+                        portfolio_cover_image_id="")
         rendered = render_website(child, hero=False)
         children.append(rendered)
+        image_count = sum(1 for item in members if item.kind == "image")
+        count_label = f'{image_count} {"image" if image_count == 1 else "images"}'
         cover_id = collection.cover_image_id or next(
             (item.id for item in members if item.kind == "image" and item.output_image), "")
         cover = by_id.get(cover_id)
@@ -668,10 +876,17 @@ def _render_collections(document: StoryDocument) -> RenderedWebsite:
                 else f"#collection-{collection.id}")
         cards.append(f'<a class="collection-card" href="{_escape(href)}">'
                      f'{cover_markup}<span class="collection-card-copy"><strong>{_escape(collection.title)}</strong>'
+                     f'<span class="collection-card-count">{count_label}</span>'
                      f'{description}</span></a>')
     landing = render_website(replace(document, elements=(), collections=(),
-                                     website_structure="single-page"))
-    cards_markup = '<nav class="collection-cards" aria-label="Sections">' + "".join(cards) + '</nav>'
+                                     website_structure="single-page",
+                                     portfolio_cover_image_id=""))
+    portfolio_cover_html = ""
+    if document.portfolio_cover_image_id:
+        cover_el = by_id.get(document.portfolio_cover_image_id)
+        if cover_el is not None and cover_el.kind == "image":
+            portfolio_cover_html = _portfolio_cover_markup(cover_el)
+    cards_markup = portfolio_cover_html + '<nav class="collection-cards" aria-label="Sections">' + "".join(cards) + '</nav>'
     if document.website_structure == "single-page":
         section_markup = []
         for collection, child in zip(sections, children):
@@ -707,7 +922,36 @@ def _arrangement_css() -> str:
 .collection-card img { display: block; width: 100%; height: 13rem; object-fit: contain; background: #7772; }
 .collection-card-copy { display: block; padding: 1rem; }
 .collection-card-copy strong { display: block; font-size: 1.25rem; }
+.collection-card-count { display: block; margin-top: .25rem; font-size: .88rem; opacity: .78; }
 .collection-card-copy p { margin: .5rem 0 0; }
+.site-brand { display: inline-flex; align-items: center; gap: .75rem; flex-wrap: wrap; margin-bottom: .75rem; }
+.brand-logo { display: block; max-height: 3.5rem; max-width: min(100%, 14rem); width: auto; height: auto; object-fit: contain; }
+.brand-name { font-size: .92rem; font-weight: 600; letter-spacing: .04em; opacity: .88; }
+.site-brand-footer { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: .5rem 1.25rem; margin-bottom: .85rem; font-size: .9rem; opacity: .85; }
+.site-brand-footer .brand-website { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
+.portfolio-cover { margin: 1.25rem auto 2rem; max-width: min(100%, 64rem); text-align: center; }
+.portfolio-cover img { display: block; width: 100%; max-height: 68vh; height: auto; object-fit: contain; margin: 0 auto; border-radius: .25rem; }
+.story-ending { flex-direction: column; align-items: center; gap: .75rem; }
+.photo-metadata { display: flex; flex-wrap: wrap; gap: .35rem 1rem; margin: .6rem auto 0; max-width: 42rem; font-size: .8rem; line-height: 1.4; opacity: .82; }
+.photo-meta-item { display: inline-flex; gap: .3rem; align-items: baseline; }
+.photo-meta-item dt { font-weight: 600; opacity: .85; }
+.photo-meta-item dt::after { content: ":"; }
+.photo-meta-item dd { margin: 0; }
+.image-download-wrap { margin: .55rem auto 0; max-width: 42rem; }
+.image-download-link { display: inline-flex; align-items: center; min-height: 36px; padding: .28rem .72rem; border: 1px solid currentColor; border-radius: 999px; font-size: .8rem; font-weight: 600; text-decoration: none; opacity: .88; }
+.image-download-link:hover, .image-download-link:focus-visible { opacity: 1; }
+.theme-toggle-btn { margin-left: auto; display: inline-flex; align-items: center; min-height: 36px; padding: .3rem .78rem; border: 1px solid currentColor; border-radius: 999px; background: transparent; color: inherit; font: 600 .76rem/1.2 system-ui, sans-serif; letter-spacing: .04em; text-transform: uppercase; cursor: pointer; }
+.theme-toggle-btn:focus-visible { outline: 3px solid currentColor; outline-offset: 3px; }
+body[data-visitor-theme="light"] { background: #f8f7f4 !important; color: #1a1b1f !important; }
+body[data-visitor-theme="light"] .site-nav { background: rgba(248, 247, 244, .92) !important; color: #1a1b1f !important; border-bottom: 1px solid rgba(26, 27, 31, .14) !important; }
+body[data-visitor-theme="light"] .contents ol { background: #ffffff !important; color: #1a1b1f !important; border: 1px solid rgba(26, 27, 31, .16) !important; }
+body[data-visitor-theme="light"] .cover, body[data-visitor-theme="light"] .cover-copy { background: transparent !important; color: #1a1b1f !important; }
+body[data-visitor-theme="light"] .collection-card { background: #ffffff !important; color: #1a1b1f !important; border-color: rgba(26, 27, 31, .2) !important; }
+body[data-visitor-theme="dark"] { background: #111318 !important; color: #eceef2 !important; }
+body[data-visitor-theme="dark"] .site-nav { background: rgba(17, 19, 24, .92) !important; color: #eceef2 !important; border-bottom: 1px solid rgba(236, 238, 242, .16) !important; }
+body[data-visitor-theme="dark"] .contents ol { background: #191d26 !important; color: #eceef2 !important; border: 1px solid rgba(236, 238, 242, .18) !important; }
+body[data-visitor-theme="dark"] .cover, body[data-visitor-theme="dark"] .cover-copy { background: transparent !important; color: #eceef2 !important; }
+body[data-visitor-theme="dark"] .collection-card { background: #191d26 !important; color: #eceef2 !important; border-color: rgba(236, 238, 242, .22) !important; }
 .collection-card-empty { display: block; padding: 5rem 1rem; text-align: center; }
 .collection-section { margin: 5rem 0; scroll-margin-top: 5rem; }
 .collection-section > header { max-width: 50rem; margin: 0 auto 2rem; }
@@ -1498,7 +1742,11 @@ def make_document(title, introduction, elements, *, style, hide_filenames,
                   show_captions=False, layout="adaptive", output_format="folder",
                   website_structure="single-page", collections=(),
                   image_quality_preset="standard", custom_max_dimension=2048,
-                  custom_jpeg_quality=90):
+                  custom_jpeg_quality=90, portfolio_cover_image_id="",
+                  photographer_name="", copyright_notice="", website_url="",
+                  logo_source="", logo_source_identity=None,
+                  show_photo_metadata=False, allow_downloads=False,
+                  allow_theme_toggle=False):
     source_identities = source_identities or {}
     image_number = 0
     converted = []
@@ -1519,12 +1767,23 @@ def make_document(title, introduction, elements, *, style, hide_filenames,
             output_image=output, source=source, source_identity=tuple(stamp) if stamp else None,
             description=getattr(element, "description", "") or "",
             thumb_image=thumb,
+            photo_metadata=tuple(getattr(element, "photo_metadata", ()) or ()),
         ))
+    logo_src = (logo_source or "").strip()
+    logo_id = tuple(logo_source_identity) if logo_source_identity else None
     doc = StoryDocument(title or "", introduction or "", publication_type,
                         style, bool(hide_filenames), tuple(converted),
                         bool(show_captions), layout, output_format,
                         website_structure, tuple(collections),
-                        image_quality_preset, custom_max_dimension, custom_jpeg_quality)
+                        image_quality_preset, custom_max_dimension, custom_jpeg_quality,
+                        portfolio_cover_image_id or "",
+                        (photographer_name or "").strip(),
+                        (copyright_notice or "").strip(),
+                        validate_website_url(website_url),
+                        logo_src, logo_id,
+                        show_photo_metadata=bool(show_photo_metadata),
+                        allow_downloads=bool(allow_downloads),
+                        allow_theme_toggle=bool(allow_theme_toggle))
     validate_document(doc)
     return doc
 
@@ -1615,6 +1874,9 @@ def prepare_publication(document: StoryDocument, workspace: str, *,
             os.chmod(thumb_output, 0o600)
             _verify_private_jpeg(thumb_output)
 
+            photo_meta = ()
+            if document.show_photo_metadata:
+                photo_meta = extract_allowlisted_photo_metadata(element.source)
             if tuple(identity(element.source)) != element.source_identity:
                 raise ValueError("Source changed while preparing")
             digest = hashlib.sha256(output.read_bytes()).hexdigest()
@@ -1627,7 +1889,8 @@ def prepare_publication(document: StoryDocument, workspace: str, *,
             ))
             rendered_dimensions[element.id] = replace(
                 element, image_width=rgb.width(), image_height=rgb.height(),
-                thumb_image=thumb_rel, thumb_width=thumb_img.width(), thumb_height=thumb_img.height())
+                thumb_image=thumb_rel, thumb_width=thumb_img.width(), thumb_height=thumb_img.height(),
+                photo_metadata=photo_meta)
         except InterruptedError:
             raise
         except Exception as exc:
@@ -1637,6 +1900,46 @@ def prepare_publication(document: StoryDocument, workspace: str, *,
             rendered_dimensions[element.id] = replace(
                 element, output_image="", thumb_image="", blocked_reason=reason)
         progress(image_index, len(image_elements), Path(element.source).name)
+    prepared_logo = None
+    if document.logo_source:
+        if cancelled():
+            raise InterruptedError("Website preparation was cancelled")
+        if document.logo_source_identity is None:
+            raise ValueError("Logo source identity was not approved")
+        if tuple(identity(document.logo_source)) != document.logo_source_identity:
+            raise ValueError("Logo image changed after selection or review")
+        logo_img, logo_read_id = read_thumbnail(
+            document.logo_source, QSize(*LOGO_MAX_SIZE), allow_upscale=False)
+        if logo_img.isNull() or tuple(logo_read_id) != document.logo_source_identity:
+            raise ValueError("Logo image is unavailable or changed")
+        rgba_logo = logo_img.convertToFormat(QImage.Format_ARGB32)
+        assets_root = root / "assets"
+        assets_root.mkdir(mode=0o700, exist_ok=True)
+        if assets_root.is_symlink() or assets_root.stat().st_uid != os.getuid():
+            raise ValueError("Private asset workspace is unsafe")
+        logo_output = root / LOGO_RELATIVE_PATH
+        from PySide6.QtCore import QIODevice, QSaveFile
+        safe_logo = QSaveFile(str(logo_output))
+        safe_logo.setDirectWriteFallback(False)
+        if not safe_logo.open(QIODevice.WriteOnly):
+            raise ValueError("Could not create a safe PNG logo derivative")
+        if not rgba_logo.save(safe_logo, "PNG") or not safe_logo.commit():
+            safe_logo.cancelWriting()
+            raise ValueError("Could not create a safe PNG logo derivative")
+        os.chmod(logo_output, 0o600)
+        _verify_private_png(logo_output)
+        if tuple(identity(document.logo_source)) != document.logo_source_identity:
+            raise ValueError("Logo image changed while preparing")
+        logo_digest = hashlib.sha256(logo_output.read_bytes()).hexdigest()
+        prepared_logo = PreparedLogo(
+            document.logo_source, document.logo_source_identity, LOGO_RELATIVE_PATH,
+            rgba_logo.width(), rgba_logo.height(), logo_output.stat().st_size,
+            logo_digest, str(logo_output),
+        )
+        document = replace(
+            document, logo_output=LOGO_RELATIVE_PATH,
+            logo_width=rgba_logo.width(), logo_height=rgba_logo.height(),
+        )
     document = replace(
         document,
         elements=tuple(rendered_dimensions.get(element.id, element)
@@ -1651,7 +1954,31 @@ def prepare_publication(document: StoryDocument, workspace: str, *,
     _write_private(root / "gallery-viewer.js", rendered.viewer_js.encode("utf-8"))
     return PreparedPublication(document, str(root), tuple(prepared), rendered.html,
                                rendered.css, rendered.viewer_css, rendered.viewer_js,
-                               tuple(blocked), tuple(warnings), rendered.pages)
+                               tuple(blocked), tuple(warnings), rendered.pages,
+                               logo=prepared_logo)
+
+
+def _verify_private_png(path: Path) -> None:
+    """Verify freshly encoded PNG signature and reject metadata text/EXIF chunks."""
+    data = path.read_bytes()
+    if len(data) < 24 or data[:8] != b"\x89PNG\r\n\x1a\n":
+        raise ValueError("PNG logo derivative has an invalid signature")
+    offset = 8
+    seen_iend = False
+    while offset + 12 <= len(data):
+        length = int.from_bytes(data[offset:offset + 4], "big")
+        chunk_type = data[offset + 4:offset + 8]
+        offset += 8
+        if offset + length + 4 > len(data):
+            raise ValueError("PNG logo derivative has a truncated chunk")
+        if chunk_type in (b"tEXt", b"zTXt", b"iTXt", b"eXIf"):
+            raise ValueError("PNG logo derivative unexpectedly contains metadata")
+        offset += length + 4
+        if chunk_type == b"IEND":
+            seen_iend = True
+            break
+    if not seen_iend:
+        raise ValueError("PNG logo derivative is incomplete")
 
 
 def _write_private(path: Path, payload: bytes) -> None:
@@ -1700,6 +2027,16 @@ def validate_prepared(prepared: PreparedPublication, *, cancelled=lambda: False)
         names = ", ".join(Path(image.source).name for image in prepared.blocked)
         raise ValueError("Publication is blocked by unavailable images: " + names)
     from kim_preview import identity
+    if (prepared.logo is not None) != bool(prepared.document.logo_output):
+        raise ValueError("Prepared logo does not match the reviewed document")
+    if prepared.logo is not None:
+        if tuple(identity(prepared.logo.source)) != prepared.logo.source_identity:
+            raise ValueError(f"Logo changed after Review Changes: {Path(prepared.logo.source).name}")
+        logo_path = Path(prepared.logo.staged_path)
+        if not logo_path.is_file() or logo_path.is_symlink():
+            raise ValueError("Prepared logo is missing")
+        if hashlib.sha256(logo_path.read_bytes()).hexdigest() != prepared.logo.sha256:
+            raise ValueError("Prepared logo changed after Review Changes")
     for image in prepared.images:
         if cancelled():
             raise InterruptedError("Website publication was cancelled")
@@ -1788,6 +2125,25 @@ def publish_prepared(prepared: PreparedPublication, destination: str, *,
                             os.fsync(stream.fileno())
                     progress(image_number, len(prepared.images) + 3 + len(output_pages(prepared.document)),
                              Path(image.source).name)
+                if prepared.logo is not None:
+                    if cancelled():
+                        raise InterruptedError("Website publication was cancelled")
+                    if tuple(identity(prepared.logo.source)) != prepared.logo.source_identity:
+                        raise ValueError(f"Logo changed after Review Changes: {Path(prepared.logo.source).name}")
+                    logo_source = Path(prepared.logo.staged_path)
+                    logo_payload = logo_source.read_bytes()
+                    if hashlib.sha256(logo_payload).hexdigest() != prepared.logo.sha256:
+                        raise ValueError("Prepared logo changed after Review Changes")
+                    os.mkdir("assets", mode=0o700, dir_fd=root_fd)
+                    assets_fd = os.open("assets", os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0), dir_fd=root_fd)
+                    try:
+                        lfd = os.open("logo.png", os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600, dir_fd=assets_fd)
+                        with os.fdopen(lfd, "wb") as stream:
+                            stream.write(logo_payload)
+                            stream.flush()
+                            os.fsync(stream.fileno())
+                    finally:
+                        os.close(assets_fd)
                 for name, payload in (("style.css", prepared.style_css.encode("utf-8")),
                                       ("gallery-viewer.css", prepared.viewer_css.encode("utf-8")),
                                       ("gallery-viewer.js", prepared.viewer_js.encode("utf-8")),
@@ -1816,9 +2172,12 @@ def publish_prepared(prepared: PreparedPublication, destination: str, *,
         # static-site permissions before the atomic publication rename.
         os.chmod(stage_path / "images", 0o755, follow_symlinks=False)
         os.chmod(stage_path / "thumbs", 0o755, follow_symlinks=False)
+        if prepared.logo is not None:
+            os.chmod(stage_path / "assets", 0o755, follow_symlinks=False)
         for output_file in (stage_path / "index.html", stage_path / "style.css",
                             stage_path / "gallery-viewer.css", stage_path / "gallery-viewer.js",
                             *(stage_path / name for name, _ in prepared.pages),
+                            *((stage_path / prepared.logo.relative_path,) if prepared.logo is not None else ()),
                             *(stage_path / image.relative_path for image in prepared.images),
                             *(stage_path / image.thumb_relative_path for image in prepared.images if image.thumb_relative_path)):
             os.chmod(output_file, 0o644, follow_symlinks=False)
@@ -1911,6 +2270,10 @@ def publish_prepared_zip(prepared: PreparedPublication, destination: str, *,
                     (f"{gallery_name}/gallery-viewer.js", prepared.viewer_js.encode("utf-8"))]
         payloads.extend((f"{gallery_name}/{name}", page.encode("utf-8"))
                         for name, page in prepared.pages)
+        if prepared.logo is not None:
+            if prepared.logo.relative_path != LOGO_RELATIVE_PATH:
+                raise ValueError("Prepared logo path is unsafe for ZIP output")
+            payloads.append((f"{gallery_name}/{prepared.logo.relative_path}", ("logo", prepared.logo)))
         for image in prepared.images:
             relative = PurePosixPath(image.relative_path)
             if (relative.is_absolute() or ".." in relative.parts
@@ -1939,14 +2302,18 @@ def publish_prepared_zip(prepared: PreparedPublication, destination: str, *,
                             or path.as_posix() != name or "\\" in name):
                         raise ValueError("ZIP archive entry path is unsafe")
                     if isinstance(payload_source, tuple):
-                        kind, image = payload_source
-                        if tuple(identity(image.source)) != image.source_identity:
+                        kind, asset = payload_source
+                        if tuple(identity(asset.source)) != asset.source_identity:
                             raise ValueError(
-                                f"Source changed after Review Changes: {Path(image.source).name}")
-                        source_path = Path(image.staged_path if kind == "image" else image.thumb_staged_path)
-                        expected_sha = image.sha256 if kind == "image" else image.thumb_sha256
+                                f"Source changed after Review Changes: {Path(asset.source).name}")
+                        if kind == "logo":
+                            source_path = Path(asset.staged_path)
+                            expected_sha = asset.sha256
+                        else:
+                            source_path = Path(asset.staged_path if kind == "image" else asset.thumb_staged_path)
+                            expected_sha = asset.sha256 if kind == "image" else asset.thumb_sha256
                         if not source_path.is_file() or source_path.is_symlink():
-                            raise ValueError(f"Prepared {kind} is missing: {Path(image.source).name}")
+                            raise ValueError(f"Prepared {kind} is missing: {Path(asset.source).name}")
                         payload = source_path.read_bytes()
                         if hashlib.sha256(payload).hexdigest() != expected_sha:
                             raise ValueError(
@@ -1964,7 +2331,8 @@ def publish_prepared_zip(prepared: PreparedPublication, destination: str, *,
                 archive.comment = b""
             stream.flush()
             os.fsync(stream.fileno())
-        _verify_zip(stage_file_name, stage_dir_fd, expected_digests, cancelled=cancelled)
+        _verify_zip(stage_file_name, stage_dir_fd, expected_digests, cancelled=cancelled,
+                    allowed_website_url=validate_website_url(prepared.document.website_url))
         validate_prepared(prepared, cancelled=cancelled)
         if cancelled():
             raise InterruptedError("ZIP publication was cancelled")
@@ -2003,7 +2371,7 @@ def publish_prepared_zip(prepared: PreparedPublication, destination: str, *,
 
 
 def _verify_zip(stage_name: str, parent_fd: int, expected_digests: dict[str, str], *,
-                cancelled=lambda: False) -> None:
+                cancelled=lambda: False, allowed_website_url: str = "") -> None:
     """Validate archive names, regular-file entries, CRCs, and every payload."""
     import stat
     import zipfile
@@ -2034,7 +2402,8 @@ def _verify_zip(stage_name: str, parent_fd: int, expected_digests: dict[str, str
                 for page_name in sorted(name for name in relative_entries if name.endswith(".html")):
                     html_text = archive.read(f"{gallery_root}/{page_name}").decode("utf-8")
                     _verify_html_references(html_text, page_name, relative_entries,
-                                            lambda name: archive.read(f"{gallery_root}/{name}").decode("utf-8"))
+                                            lambda name: archive.read(f"{gallery_root}/{name}").decode("utf-8"),
+                                            allowed_website_url=allowed_website_url)
                 for info in infos:
                     if cancelled():
                         raise InterruptedError("ZIP publication was cancelled")
@@ -2061,12 +2430,15 @@ def _verify_site(root: Path, prepared: PreparedPublication, *, cancelled=lambda:
         set(expected_text)
         | {image.relative_path for image in prepared.images}
         | {image.thumb_relative_path for image in prepared.images if image.thumb_relative_path}
+        | ({prepared.logo.relative_path} if prepared.logo is not None else set())
     )
+    expected_dirs = {"images", "thumbs"} | ({"assets"} if prepared.logo is not None else set())
     actual_entries = {path.relative_to(root).as_posix(): path for path in root.rglob("*")}
-    if (set(actual_entries) != expected_files | {"images", "thumbs"}
+    if (set(actual_entries) != expected_files | expected_dirs
             or any(path.is_symlink() for path in actual_entries.values())
             or not actual_entries["images"].is_dir()
-            or not actual_entries["thumbs"].is_dir()):
+            or not actual_entries["thumbs"].is_dir()
+            or (prepared.logo is not None and not actual_entries["assets"].is_dir())):
         raise ValueError("Generated website files do not match the reviewed inventory")
     for name, content in expected_text.items():
         if cancelled():
@@ -2075,6 +2447,14 @@ def _verify_site(root: Path, prepared: PreparedPublication, *, cancelled=lambda:
             raise ValueError("Generated website asset changed after Review Changes")
     page_text = {name: (root / name).read_text(encoding="utf-8")
                  for name in output_pages(prepared.document)}
+    if prepared.logo is not None:
+        logo_out = root / prepared.logo.relative_path
+        if not logo_out.is_file() or logo_out.is_symlink():
+            raise ValueError("Generated website is missing the studio logo")
+        if hashlib.sha256(logo_out.read_bytes()).hexdigest() != prepared.logo.sha256:
+            raise ValueError("Generated studio logo failed integrity verification")
+        if not any(prepared.logo.relative_path in text for text in page_text.values()):
+            raise ValueError("Generated website does not reference the planned logo")
     for image in prepared.images:
         if cancelled():
             raise InterruptedError("Website publication was cancelled")
@@ -2097,14 +2477,29 @@ def _verify_site(root: Path, prepared: PreparedPublication, *, cancelled=lambda:
         set(required)
         | {image.relative_path for image in prepared.images}
         | {image.thumb_relative_path for image in prepared.images if image.thumb_relative_path}
+        | ({prepared.logo.relative_path} if prepared.logo is not None else set())
     )
+    allowed_website = validate_website_url(prepared.document.website_url)
     for name, text in page_text.items():
-        _verify_html_references(text, name, inventory, page_text.__getitem__)
+        _verify_html_references(text, name, inventory, page_text.__getitem__,
+                                allowed_website_url=allowed_website)
 
 
-def _verify_html_references(text: str, page_name: str, inventory: set[str], read_page) -> None:
-    for reference in re.findall(r'(?:href|src)="([^"]+)"', text):
-        if reference.startswith(("file:", "http:", "https:", "/", "//")):
+def _verify_html_references(text: str, page_name: str, inventory: set[str], read_page, *,
+                            allowed_website_url: str = "") -> None:
+    allowed_brand_links = set()
+    if allowed_website_url:
+        escaped_url = _escape(allowed_website_url)
+        for match in re.finditer(
+            r'<a\s+class="brand-website"\s+href="([^"]+)"\s+rel="noopener noreferrer">', text
+        ):
+            if match.group(1) == escaped_url:
+                allowed_brand_links.add(match.start(1))
+    for match in re.finditer(r'(href|src)="([^"]+)"', text):
+        attr, reference = match.group(1), match.group(2)
+        if attr == "href" and match.start(2) in allowed_brand_links:
+            continue
+        if reference.startswith(("file:", "http:", "https:", "/", "//", "javascript:", "data:")):
             raise ValueError("Website references a non-portable or remote resource")
         target, marker = (reference.split("#", 1) + [""])[:2] if "#" in reference else (reference, "")
         if not target:

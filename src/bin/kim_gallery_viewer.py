@@ -390,6 +390,12 @@ _SCRIPT = r"""(() => {
     setFeedback("Loading image...");
     image.src = source;
     image.alt = alt;
+    if (image.complete && image.naturalWidth > 0) {
+      image.hidden = false;
+      setFeedback("");
+      measureFit();
+      sizeImage();
+    }
     caption.textContent = link.getAttribute("data-viewer-caption") || "";
     status.textContent = `Image ${current + 1} of ${triggers.length}`;
     if (previous) previous.disabled = current === 0;
@@ -473,9 +479,11 @@ _SCRIPT = r"""(() => {
       preViewerHash = (existingHash && !idToIndex.has(existingHash.slice(1))) ? existingHash : "";
     }
     current = index;
-    paint();
     if (!wasOpen) {
       dialog.showModal();
+    }
+    paint();
+    if (!wasOpen) {
       measureFit();
       sizeImage();
       if (closeBtn) closeBtn.focus({ preventScroll: true });
@@ -651,6 +659,7 @@ _SCRIPT = r"""(() => {
     if (event.target === dialog) close("replace");
   });
   dialog.addEventListener("close", () => {
+    if (dialog.open) return;
     const handled = Boolean(dialog._kimCloseHistoryHandled);
     dialog._kimCloseHistoryHandled = false;
     endDrag();
@@ -668,6 +677,40 @@ _SCRIPT = r"""(() => {
   window.addEventListener("popstate", syncFromFragment);
   window.addEventListener("hashchange", syncFromFragment);
   syncFromFragment();
+
+  const themeToggle = document.getElementById("theme-toggle");
+  if (themeToggle && document.body && document.body.dataset.themeToggle === "true") {
+    const storageKey = "kimng-gallery-theme";
+    const initial = document.body.dataset.initialTheme === "dark" ? "dark" : "light";
+    let current = initial;
+    try {
+      const saved = window.localStorage && window.localStorage.getItem(storageKey);
+      if (saved === "light" || saved === "dark") {
+        current = saved;
+      }
+    } catch (_err) {
+      // Storage may be unavailable under file:// or private browsing.
+    }
+    function applyTheme(mode, persist) {
+      current = mode === "dark" ? "dark" : "light";
+      document.body.dataset.visitorTheme = current;
+      const nextLabel = current === "dark" ? "Light theme" : "Dark theme";
+      themeToggle.textContent = nextLabel;
+      themeToggle.setAttribute("aria-pressed", current !== initial ? "true" : "false");
+      themeToggle.setAttribute("aria-label", "Switch to " + nextLabel.toLowerCase());
+      if (persist) {
+        try {
+          if (window.localStorage) window.localStorage.setItem(storageKey, current);
+        } catch (_err) {
+          // Remain functional without persistent storage.
+        }
+      }
+    }
+    applyTheme(current, false);
+    themeToggle.addEventListener("click", () => {
+      applyTheme(current === "dark" ? "light" : "dark", true);
+    });
+  }
 })();
 """
 

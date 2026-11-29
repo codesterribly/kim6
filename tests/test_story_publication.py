@@ -823,6 +823,225 @@ class StoryPublicationSafetyTests(unittest.TestCase):
                      os.stat(p).st_mtime_ns, os.stat(p).st_ctime_ns)
             self.assertEqual(after, before)
 
+    def test_g3_portfolio_branding_logo_cover_counts_and_remote_link_guard(self):
+        import zipfile
+        from kim_story_publication import (
+            StoryCollection, validate_website_url, _verify_html_references,
+        )
+
+        # Invalid website URLs rejected
+        for bad_url in (
+            "javascript:alert(1)", "data:text/html,hi", "file:///etc/passwd",
+            "//evil.example/a", "ftp://example.com", "https://bad host.com",
+            "https://user:pass@example.com", "https://example.com/\nfoo",
+            "not-a-url",
+        ):
+            with self.subTest(bad_url=bad_url):
+                with self.assertRaises(ValueError):
+                    validate_website_url(bad_url)
+        self.assertEqual(validate_website_url("https://studio.example.com/work"), "https://studio.example.com/work")
+
+        # Create two source images and a raster logo + SVG logo
+        def save_img(name, size):
+            path = self.root / name
+            image = QImage(size[0], size[1], QImage.Format_ARGB32 if name.endswith(".png") else QImage.Format_RGB32)
+            image.fill(0xff335577)
+            self.assertTrue(image.save(str(path)))
+            return str(path)
+
+        img1 = save_img("one.jpg", (400, 300))
+        img2 = save_img("two.jpg", (300, 400))
+        logo = save_img("studio-logo.png", (200, 80))
+        svg_logo = self.root / "bad.svg"
+        svg_logo.write_text("<svg xmlns='http://www.w3.org/2000/svg'><script>alert(1)</script></svg>")
+
+        elems = [
+            StoryElement(kind="image", id="img-1", source=img1, heading="First"),
+            StoryElement(kind="image", id="img-2", source=img2, heading="Second"),
+        ]
+        id_map = {img1: identity(img1), img2: identity(img2)}
+        collections = (
+            StoryCollection("c1", "Portraits", ("img-1",), description="Studio work", cover_image_id="img-1"),
+            StoryCollection("c2", "Landscapes", ("img-2",), description="Field work"),
+        )
+
+        # SVG logo rejected
+        with self.assertRaisesRegex(ValueError, "SVG"):
+            make_document("Portfolio", "", elems, style="modern", hide_filenames=True,
+                          logo_source=str(svg_logo), logo_source_identity=identity(str(svg_logo)))
+
+        # Default/empty branding leaves no branding markup
+        plain = make_document("Plain", "", elems, style="modern", hide_filenames=True,
+                              source_identities=id_map, collections=collections, website_structure="multiple-pages")
+        plain_prep = prepare_publication(plain, str(self.root / "ws-plain"))
+        self.assertNotIn("site-brand", plain_prep.index_html)
+        self.assertNotIn("brand-website", plain_prep.index_html)
+        self.assertNotIn("portfolio-cover", plain_prep.index_html)
+        self.assertIn("1 image", plain_prep.index_html)
+
+        # Full G3 branding + portfolio cover + logo + folder & ZIP publication
+        before_sigs = {
+            p: (self.digest(p), os.stat(p).st_size, os.stat(p).st_atime_ns,
+                os.stat(p).st_mtime_ns, os.stat(p).st_ctime_ns)
+            for p in (img1, img2, logo)
+        }
+        doc = make_document(
+            "My Portfolio", "Selected works.", elems, style="modern", hide_filenames=True,
+            source_identities=id_map, collections=collections, website_structure="multiple-pages",
+            portfolio_cover_image_id="img-2",
+            photographer_name="Jane <Studio> & Co",
+            copyright_notice="© 2026 Jane & Co",
+            website_url="https://studio.example.com/portfolio",
+            logo_source=logo, logo_source_identity=identity(logo),
+        )
+        prep = prepare_publication(doc, str(self.root / "ws-g3"))
+        self.assertIsNotNone(prep.logo)
+        self.assertEqual(prep.logo.relative_path, "assets/logo.png")
+        # Escaping and consistent branding on landing + collection pages
+        for page_html in (prep.index_html, *(html_body for _, html_body in prep.pages)):
+            self.assertIn("Jane &lt;Studio&gt; &amp; Co", page_html)
+            self.assertIn("© 2026 Jane &amp; Co", page_html)
+            self.assertIn('href="https://studio.example.com/portfolio"', page_html)
+            self.assertIn('src="assets/logo.png"', page_html)
+        # Portfolio cover reuses existing derivative (no duplicate image file)
+        self.assertIn('class="portfolio-cover"', prep.index_html)
+        self.assertIn('src="images/0002.jpg"', prep.index_html)
+        self.assertIn('<span class="collection-card-count">1 image</span>', prep.index_html)
+
+        # Folder publish & exact inventory
+        dest_folder = self.root / "pub-g3-folder"
+        publish_prepared(prep, str(dest_folder))
+        self.assertTrue((dest_folder / "assets/logo.png").is_file())
+        self.assertEqual(len(list((dest_folder / "images").iterdir())), 2)
+
+        # ZIP publish & exact inventory
+        zip_doc = replace(doc, output_format="zip")
+        zip_prep = prepare_publication(zip_doc, str(self.root / "ws-g3-zip"))
+        dest_zip = self.root / "pub-g3.zip"
+        publish_prepared_zip(zip_prep, str(dest_zip), gallery_name="my-portfolio")
+        with zipfile.ZipFile(dest_zip) as archive:
+            names = set(archive.namelist())
+            self.assertIn("my-portfolio/assets/logo.png", names)
+            self.assertIn("my-portfolio/collection-portraits.html", names)
+            self.assertIn("my-portfolio/collection-landscapes.html", names)
+
+        # Remote resources still rejected even when website_url is configured
+        with self.assertRaisesRegex(ValueError, "remote resource"):
+            _verify_html_references(
+                '<img src="https://studio.example.com/portfolio">',
+                "index.html", {"index.html"}, lambda _: "",
+                allowed_website_url="https://studio.example.com/portfolio",
+            )
+        with self.assertRaisesRegex(ValueError, "remote resource"):
+            _verify_html_references(
+                '<a href="https://evil.example.com">x</a>',
+                "index.html", {"index.html"}, lambda _: "",
+                allowed_website_url="https://studio.example.com/portfolio",
+            )
+
+        # Source integrity unchanged for images and logo
+        for p, before in before_sigs.items():
+            after = (self.digest(p), os.stat(p).st_size, os.stat(p).st_atime_ns,
+                     os.stat(p).st_mtime_ns, os.stat(p).st_ctime_ns)
+            self.assertEqual(after, before)
+
+    def test_g4_photo_metadata_allowlist_downloads_theme_toggle_and_source_integrity(self):
+        import shutil
+        import subprocess
+        import zipfile
+        from kim_story_publication import extract_allowlisted_photo_metadata
+
+        # Create a JPEG with BOTH allowlisted photographic metadata AND sensitive private tags
+        img_with_meta = self.root / "camera.jpg"
+        image = QImage(320, 240, QImage.Format_RGB32)
+        image.fill(0xff226688)
+        self.assertTrue(image.save(str(img_with_meta), "JPEG", 95))
+        if shutil.which("exiftool"):
+            subprocess.run([
+                "exiftool", "-overwrite_original",
+                "-Make=Nikon", "-Model=Nikon Z 6", "-LensModel=NIKKOR Z 50mm f/1.8 S",
+                "-FocalLength=50 mm", "-FNumber=2.8", "-ExposureTime=1/250", "-ISO=400",
+                "-SerialNumber=SECRET-SN-99999", "-OwnerName=Private Owner",
+                "-GPSLatitude=48.8566", "-GPSLongitude=2.3522",
+                "-GPSLatitudeRef=N", "-GPSLongitudeRef=E",
+                str(img_with_meta),
+            ], check=True, capture_output=True)
+
+        img_plain = self.root / "plain.jpg"
+        self.assertTrue(image.save(str(img_plain), "JPEG", 90))
+
+        # Age fixtures to verify O_NOATIME source integrity
+        aged = os.stat(img_with_meta).st_mtime - 7200
+        for p in (img_with_meta, img_plain):
+            os.utime(p, (aged, aged))
+
+        before_sigs = {
+            str(p): (self.digest(str(p)), os.stat(p).st_size, os.stat(p).st_atime_ns,
+                     os.stat(p).st_mtime_ns, os.stat(p).st_ctime_ns)
+            for p in (img_with_meta, img_plain)
+        }
+        elems = [
+            StoryElement(kind="image", id="m1", source=str(img_with_meta), heading="With EXIF"),
+            StoryElement(kind="image", id="m2", source=str(img_plain), heading="No EXIF"),
+        ]
+        id_map = {str(img_with_meta): identity(str(img_with_meta)),
+                  str(img_plain): identity(str(img_plain))}
+
+        # Defaults OFF: no photo-metadata, no download links, no theme toggle
+        doc_off = make_document("Default Off", "", elems, style="modern", hide_filenames=True,
+                                source_identities=id_map)
+        prep_off = prepare_publication(doc_off, str(self.root / "ws-g4-off"))
+        self.assertNotIn("photo-metadata", prep_off.index_html)
+        self.assertNotIn("image-download-link", prep_off.index_html)
+        self.assertNotIn('id="theme-toggle"', prep_off.index_html)
+
+        # All G4 features ON
+        doc_on = make_document(
+            "G4 Showcase", "", elems, style="dramatic", hide_filenames=True,
+            source_identities=id_map, show_photo_metadata=True,
+            allow_downloads=True, allow_theme_toggle=True,
+        )
+        prep_on = prepare_publication(doc_on, str(self.root / "ws-g4-on"))
+        # Theme toggle present with initial dark theme for Dramatic
+        self.assertIn('id="theme-toggle"', prep_on.index_html)
+        self.assertIn('data-initial-theme="dark"', prep_on.index_html)
+        self.assertIn('data-theme-toggle="true"', prep_on.index_html)
+        # Downloads reference only full-view JPEG derivatives, never original paths
+        self.assertIn('class="image-download-link" href="images/0001.jpg" download="0001.jpg"', prep_on.index_html)
+        self.assertIn('class="image-download-link" href="images/0002.jpg" download="0002.jpg"', prep_on.index_html)
+        self.assertNotIn(str(img_with_meta), prep_on.index_html)
+        # Allowlisted photographic metadata rendered; private tags excluded; missing metadata omitted cleanly
+        if shutil.which("exiftool"):
+            extracted = dict(extract_allowlisted_photo_metadata(str(img_with_meta)))
+            self.assertEqual(extracted.get("Camera"), "Nikon Z 6")
+            self.assertEqual(extracted.get("Lens"), "NIKKOR Z 50mm f/1.8 S")
+            self.assertIn("50", extracted.get("Focal length", ""))
+            self.assertEqual(extracted.get("Aperture"), "f/2.8")
+            self.assertEqual(extracted.get("Shutter speed"), "1/250 s")
+            self.assertEqual(extracted.get("ISO"), "400")
+            self.assertIn("Nikon Z 6", prep_on.index_html)
+            self.assertIn("NIKKOR Z 50mm f/1.8 S", prep_on.index_html)
+            self.assertNotIn("SECRET-SN-99999", prep_on.index_html)
+            self.assertNotIn("Private Owner", prep_on.index_html)
+            self.assertNotIn("48.8566", prep_on.index_html)
+            self.assertNotIn("2.3522", prep_on.index_html)
+
+        # Publish folder and ZIP successfully (proves _verify_site, _verify_zip, _verify_private_jpeg pass)
+        dest_folder = self.root / "pub-g4-folder"
+        publish_prepared(prep_on, str(dest_folder))
+        self.assertTrue((dest_folder / "index.html").is_file())
+        zip_prep = prepare_publication(replace(doc_on, output_format="zip"), str(self.root / "ws-g4-zip"))
+        dest_zip = self.root / "pub-g4.zip"
+        publish_prepared_zip(zip_prep, str(dest_zip), gallery_name="g4-showcase")
+        with zipfile.ZipFile(dest_zip) as archive:
+            self.assertIn("g4-showcase/index.html", archive.namelist())
+
+        # Source integrity unchanged across all 5 attributes
+        for p, before in before_sigs.items():
+            after = (self.digest(p), os.stat(p).st_size, os.stat(p).st_atime_ns,
+                     os.stat(p).st_mtime_ns, os.stat(p).st_ctime_ns)
+            self.assertEqual(after, before)
+
 
 if __name__ == "__main__":
     unittest.main()

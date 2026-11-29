@@ -210,6 +210,9 @@ class StoryReviewDialog(QDialog):
             ("Website structure", 3, 0),
             ("Sections", 3, 2),
             ("Image quality", 4, 0),
+            ("Portfolio cover", 4, 2),
+            ("Branding", 5, 0),
+            ("Visitor options", 5, 2),
         )
         self.summary_fields = {}
         for name, row, column in fields:
@@ -442,12 +445,50 @@ class StoryReviewDialog(QDialog):
         max_dim, jpeg_quality = resolve_image_quality(prepared.document)
         quality_label = image_quality_summary(prepared.document)
         planned_files = [*output_pages(prepared.document), "style.css", "gallery-viewer.css", "gallery-viewer.js",
+                         *((prepared.logo.relative_path,) if prepared.logo is not None else ()),
                          *(image.relative_path for image in images),
                          *(image.thumb_relative_path for image in images if image.thumb_relative_path)]
         if prepared.document.output_format == "zip":
             planned_files = [f"{gallery_name}/{name}" for name in planned_files]
         headings = sum(element.kind == "heading" for element in prepared.document.elements)
         passages = sum(element.kind == "text" for element in prepared.document.elements)
+        portfolio_cover_label = "None"
+        if prepared.document.portfolio_cover_image_id:
+            cover_el = next(
+                (el for el in prepared.document.elements if el.id == prepared.document.portfolio_cover_image_id),
+                None,
+            )
+            if cover_el is not None:
+                portfolio_cover_label = (cover_el.heading or cover_el.caption or Path(cover_el.source).name).strip()
+        branding_parts = []
+        if prepared.document.photographer_name:
+            branding_parts.append(f"Name: {prepared.document.photographer_name}")
+        if prepared.document.copyright_notice:
+            branding_parts.append(f"Copyright: {prepared.document.copyright_notice}")
+        if prepared.document.website_url:
+            branding_parts.append(f"Website: {prepared.document.website_url}")
+        if prepared.logo is not None:
+            branding_parts.append(f"Logo: {prepared.logo.relative_path} ({prepared.logo.width} x {prepared.logo.height} px)")
+        branding_label = "; ".join(branding_parts) if branding_parts else "None"
+        visitor_parts = []
+        if prepared.document.show_photo_metadata:
+            visitor_parts.append("Photographic metadata: on")
+        else:
+            visitor_parts.append("Photographic metadata: off")
+        visitor_parts.append("Downloads: on (JPEG derivatives)" if prepared.document.allow_downloads else "Downloads: off")
+        visitor_parts.append("Theme toggle: on" if prepared.document.allow_theme_toggle else "Theme toggle: off")
+        visitor_label = "; ".join(visitor_parts)
+        metadata_disclosure = ""
+        if prepared.document.show_photo_metadata:
+            disclosed_rows = []
+            for el in prepared.document.elements:
+                if el.kind == "image" and el.photo_metadata:
+                    formatted = ", ".join(f"{k}: {v}" for k, v in el.photo_metadata)
+                    disclosed_rows.append(f"{Path(el.source).name}: {formatted}")
+            metadata_disclosure = (
+                "\nPublished photographic metadata (allowlisted camera/exposure fields only): "
+                + ("; ".join(disclosed_rows) if disclosed_rows else "No allowlisted photographic fields present in source images.")
+            )
         output_instructions = (
             f"The archive contains a {gallery_name}/ folder; extract it to view the gallery."
             if prepared.document.output_format == "zip" else
@@ -464,13 +505,16 @@ class StoryReviewDialog(QDialog):
             f"Website structure: {'Multiple pages' if prepared.document.website_structure == 'multiple-pages' else 'Single page'}. "
             f"Sections: {', '.join(item.title for item in sections) or 'None'}. "
             f"Covers: {', '.join(cover_names) or 'None'}. "
+            f"Portfolio cover: {portfolio_cover_label}. "
+            f"Branding: {branding_label}. "
+            f"Visitor options: {visitor_label}. "
             f"Captions: {'shown' if prepared.document.show_captions else 'hidden'}. "
             f"Filenames: {'shown' if not prepared.document.hide_filenames else 'hidden'}. "
             f"Image quality: {quality_label}. "
             f"Output format: {format_label}. "
             f"Story title: {prepared.document.title if prepared.document.title.strip() else 'Untitled story'}. "
             f"{total_images} images, {headings} headings, and {passages} text passages. "
-            f"Prepared: {len(images)}. Blocked: {len(prepared.blocked)}.\n"
+            f"Prepared: {len(images)}. Blocked: {len(prepared.blocked)}.{metadata_disclosure}\n"
             f"Output path: {self.destination}\n"
             f"Planned output entries: {', '.join(planned_files)}\n"
             f"Warnings: {warnings_text}\n"
@@ -495,6 +539,9 @@ class StoryReviewDialog(QDialog):
         self.summary_fields["Sections"].setText(
             ", ".join(item.title for item in sections) or "None")
         self.summary_fields["Image quality"].setText(quality_label)
+        self.summary_fields["Portfolio cover"].setText(portfolio_cover_label)
+        self.summary_fields["Branding"].setText(branding_label)
+        self.summary_fields["Visitor options"].setText(visitor_label)
         self.summary_fields["Output format"].setText(format_label)
         self.summary_fields["Story content"].setText(
             f"{total_images} images, {headings} headings, {passages} passages")
@@ -555,6 +602,13 @@ class StoryReviewDialog(QDialog):
             (prefix + "gallery-viewer.css", "CSS", "Image viewer"),
             (prefix + "gallery-viewer.js", "JavaScript", "Image viewer"),
         ]
+        if prepared.logo is not None:
+            entries.append((
+                prefix + prepared.logo.relative_path,
+                "Logo PNG",
+                f"{prepared.logo.width} × {prepared.logo.height} px; "
+                f"{prepared.logo.byte_size:,} bytes (studio logo)",
+            ))
 
         for image in prepared.images:
             entries.append((

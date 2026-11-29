@@ -1074,6 +1074,258 @@ class CollectionManagerDialog(QDialog):
     def _move(self, direction):
         self.editor.move_collection(direction)
 
+class GalleryBrandingDialog(QDialog):
+    """Modal configuration dialog for gallery cover, branding, website URL, and logo."""
+
+    def __init__(self, editor):
+        super().__init__(editor)
+        self.editor = editor
+        self.setWindowTitle("KIMng - Gallery branding")
+        self.setWindowModality(Qt.WindowModal)
+        self.resize(560, 440)
+        self.setMinimumSize(460, 360)
+
+        self._logo_source = editor._logo_source
+        self._logo_source_identity = editor._logo_source_identity
+
+        outer = QVBoxLayout(self)
+        outer.setSpacing(10)
+
+        intro = QLabel(
+            "Configure an optional gallery cover image, photographer or studio branding, "
+            "website URL, and raster logo. Leave fields blank to keep the default presentation."
+        )
+        intro.setWordWrap(True)
+        outer.addWidget(intro)
+
+        form = QFormLayout()
+        form.setSpacing(8)
+        form.setFieldGrowthPolicy(QFormLayout.ExpandingFieldsGrow)
+
+        # Gallery cover image + thumbnail preview
+        cover_box = QVBoxLayout()
+        cover_box.setSpacing(6)
+        self.cover_selector = QComboBox()
+        self.cover_selector.setObjectName("galleryCoverSelector")
+        self.cover_selector.setAccessibleName("Gallery cover image")
+        default_cover_label = (
+            "No cover image"
+            if (editor.collections
+                or editor.website_structure_selector.currentData() == "multiple-pages"
+                or editor.gallery_type_selector.currentData() == "simple-gallery")
+            else "Automatic (first image)"
+        )
+        self.cover_selector.addItem(default_cover_label, "")
+        for index, element in enumerate(editor.sequence.elements, 1):
+            if element.kind != "image":
+                continue
+            label = (element.heading or element.caption or Path(element.source).name).strip()
+            self.cover_selector.addItem(f"{index}. {label}", element.id)
+        current_idx = self.cover_selector.findData(editor._portfolio_cover_image_id)
+        self.cover_selector.setCurrentIndex(max(0, current_idx))
+        cover_box.addWidget(self.cover_selector)
+
+        self.cover_preview = QLabel("No cover preview")
+        self.cover_preview.setObjectName("galleryCoverPreview")
+        self.cover_preview.setFixedSize(128, 84)
+        self.cover_preview.setAlignment(Qt.AlignCenter)
+        self.cover_preview.setFrameShape(QFrame.StyledPanel)
+        self.cover_preview.setWordWrap(True)
+        cover_box.addWidget(self.cover_preview, 0, Qt.AlignLeft)
+        self.cover_selector.currentIndexChanged.connect(self._update_cover_preview)
+        form.addRow("Gallery cover image", cover_box)
+
+        self.photographer_name_edit = QLineEdit(editor._photographer_name)
+        self.photographer_name_edit.setObjectName("photographerNameEdit")
+        self.photographer_name_edit.setAccessibleName("Photographer or studio")
+        self.photographer_name_edit.setPlaceholderText("Optional photographer or studio name")
+        form.addRow("Photographer or studio", self.photographer_name_edit)
+
+        self.copyright_notice_edit = QLineEdit(editor._copyright_notice)
+        self.copyright_notice_edit.setObjectName("copyrightNoticeEdit")
+        self.copyright_notice_edit.setAccessibleName("Copyright notice")
+        self.copyright_notice_edit.setPlaceholderText("Optional copyright notice")
+        form.addRow("Copyright notice", self.copyright_notice_edit)
+
+        website_box = QVBoxLayout()
+        website_box.setSpacing(4)
+        self.website_url_edit = QLineEdit(editor._website_url)
+        self.website_url_edit.setObjectName("websiteUrlEdit")
+        self.website_url_edit.setAccessibleName("Website URL")
+        self.website_url_edit.setPlaceholderText("Optional https://example.com")
+        self.website_url_feedback = QLabel()
+        self.website_url_feedback.setObjectName("websiteUrlFeedback")
+        self.website_url_feedback.setWordWrap(True)
+        self.website_url_feedback.hide()
+        website_box.addWidget(self.website_url_edit)
+        website_box.addWidget(self.website_url_feedback)
+        form.addRow("Website URL", website_box)
+
+        logo_box = QVBoxLayout()
+        logo_box.setSpacing(6)
+        logo_row = QHBoxLayout()
+        logo_row.setSpacing(6)
+        self.select_logo_button = QPushButton("Select logo…")
+        self.select_logo_button.setObjectName("selectLogoButton")
+        self.select_logo_button.clicked.connect(self.choose_logo)
+        self.clear_logo_button = QPushButton("Clear")
+        self.clear_logo_button.setObjectName("clearLogoButton")
+        self.clear_logo_button.clicked.connect(self.clear_logo)
+        logo_row.addWidget(self.select_logo_button)
+        logo_row.addWidget(self.clear_logo_button)
+        logo_row.addStretch(1)
+        logo_box.addLayout(logo_row)
+
+        self.logo_status_label = QLabel()
+        self.logo_status_label.setObjectName("logoStatusLabel")
+        self.logo_status_label.setWordWrap(True)
+        logo_box.addWidget(self.logo_status_label)
+
+        self.logo_preview = QLabel("No logo")
+        self.logo_preview.setObjectName("galleryLogoPreview")
+        self.logo_preview.setFixedSize(128, 64)
+        self.logo_preview.setAlignment(Qt.AlignCenter)
+        self.logo_preview.setFrameShape(QFrame.StyledPanel)
+        self.logo_preview.setWordWrap(True)
+        logo_box.addWidget(self.logo_preview, 0, Qt.AlignLeft)
+        form.addRow("Logo", logo_box)
+
+        outer.addLayout(form, 1)
+
+        self.buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        style_button_box(self.buttons)
+        self.ok_button = self.buttons.button(QDialogButtonBox.Ok)
+        self.buttons.accepted.connect(self._accept_if_valid)
+        self.buttons.rejected.connect(self.reject)
+        outer.addWidget(self.buttons)
+
+        self.website_url_edit.textChanged.connect(self._validate_url)
+        self._update_cover_preview()
+        self._update_logo_display()
+        self._validate_url()
+
+    def _load_preview_pixmap(self, path, target_size):
+        cached = self.editor.sequence_view.thumbnails.get(path)
+        if cached is not None and not cached.isNull():
+            return QPixmap.fromImage(cached).scaled(
+                target_size, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+        from kim_photo_selection import read_thumbnail
+        try:
+            image, _ = read_thumbnail(path, target_size, allow_upscale=False)
+            if not image.isNull():
+                return QPixmap.fromImage(image).scaled(
+                    target_size, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+        except Exception:
+            pass
+        return QPixmap()
+
+    def _update_cover_preview(self):
+        cover_id = self.cover_selector.currentData() or ""
+        if not cover_id:
+            self.cover_preview.setPixmap(QPixmap())
+            self.cover_preview.setText("No cover selected")
+            return
+        element = self.editor.sequence.get(cover_id)
+        if element is None or not element.source:
+            self.cover_preview.setPixmap(QPixmap())
+            self.cover_preview.setText("Preview unavailable")
+            return
+        pix = self._load_preview_pixmap(element.source, QSize(120, 76))
+        if not pix.isNull():
+            self.cover_preview.setText("")
+            self.cover_preview.setPixmap(pix)
+        else:
+            self.cover_preview.setPixmap(QPixmap())
+            self.cover_preview.setText(Path(element.source).name)
+
+    def _update_logo_display(self):
+        if not self._logo_source:
+            self.logo_status_label.setText("No logo selected")
+            self.logo_status_label.setToolTip("")
+            self.clear_logo_button.setEnabled(False)
+            self.logo_preview.setPixmap(QPixmap())
+            self.logo_preview.setText("No logo")
+            return
+        self.logo_status_label.setText(Path(self._logo_source).name)
+        self.logo_status_label.setToolTip(self._logo_source)
+        self.clear_logo_button.setEnabled(True)
+        pix = self._load_preview_pixmap(self._logo_source, QSize(120, 56))
+        if not pix.isNull():
+            self.logo_preview.setText("")
+            self.logo_preview.setPixmap(pix)
+        else:
+            self.logo_preview.setPixmap(QPixmap())
+            self.logo_preview.setText(Path(self._logo_source).name)
+
+    def set_logo_path(self, path):
+        raw = str(path or "").strip()
+        if not raw:
+            self.clear_logo()
+            return True
+        if Path(raw).suffix.casefold() in (".svg", ".svgz"):
+            QMessageBox.warning(
+                self, "Unsupported logo format",
+                "SVG logos are not supported. Choose a raster image such as PNG, JPEG, or WebP.",
+            )
+            return False
+        try:
+            stamp = tuple(identity(raw))
+        except Exception as exc:
+            QMessageBox.warning(self, "Logo unavailable", str(exc))
+            return False
+        self._logo_source = raw
+        self._logo_source_identity = stamp
+        self._update_logo_display()
+        return True
+
+    def choose_logo(self):
+        selected, _ = QFileDialog.getOpenFileName(
+            self, "Select logo image", self.editor.destination_parent or str(Path.home()),
+            "Raster images (*.png *.jpg *.jpeg *.webp *.bmp *.tif *.tiff)",
+        )
+        if selected:
+            self.set_logo_path(selected)
+
+    def clear_logo(self):
+        self._logo_source = ""
+        self._logo_source_identity = None
+        self._update_logo_display()
+
+    def _validate_url(self, *_):
+        from kim_story_publication import validate_website_url
+        text = self.website_url_edit.text().strip()
+        if not text:
+            self.website_url_feedback.clear()
+            self.website_url_feedback.hide()
+            self.ok_button.setEnabled(True)
+            return True
+        try:
+            validate_website_url(text)
+            self.website_url_feedback.clear()
+            self.website_url_feedback.hide()
+            self.ok_button.setEnabled(True)
+            return True
+        except ValueError as exc:
+            self.website_url_feedback.setText(str(exc))
+            self.website_url_feedback.show()
+            self.ok_button.setEnabled(False)
+            return False
+
+    def _accept_if_valid(self):
+        if self._validate_url():
+            self.accept()
+
+    def values(self):
+        return {
+            "portfolio_cover_image_id": self.cover_selector.currentData() or "",
+            "photographer_name": self.photographer_name_edit.text().strip(),
+            "copyright_notice": self.copyright_notice_edit.text().strip(),
+            "website_url": self.website_url_edit.text().strip(),
+            "logo_source": self._logo_source,
+            "logo_source_identity": self._logo_source_identity,
+        }
+
+
 class PhotoStoryDialog(QDialog):
     """Three-panel native editor for a single chronological photo story."""
 
@@ -1109,6 +1361,14 @@ class PhotoStoryDialog(QDialog):
         self.collections = []
         self._active_collection_id = ""
         self.collection_dialog = None
+        self.branding_dialog = None
+        self._portfolio_cover_image_id = ""
+        self._photographer_name = ""
+        self._copyright_notice = ""
+        self._website_url = ""
+        self._logo_source = ""
+        self._logo_source_identity = None
+        self._destination_manual = False
 
         outer = QVBoxLayout(self)
         outer.setContentsMargins(18, 16, 18, 12)
@@ -1133,6 +1393,49 @@ class PhotoStoryDialog(QDialog):
         self.status = QLabel("Add images or story elements to begin.")
         self.status.setWordWrap(True)
         outer.addWidget(self.status)
+
+        self.destination_bar = QFrame()
+        self.destination_bar.setObjectName("galleryDestinationBar")
+        self.destination_bar.setFrameShape(QFrame.StyledPanel)
+        dest_bar_layout = QVBoxLayout(self.destination_bar)
+        dest_bar_layout.setContentsMargins(10, 7, 10, 7)
+        dest_bar_layout.setSpacing(4)
+
+        dest_top = QHBoxLayout()
+        dest_top.setSpacing(8)
+        self.destination_label = QLabel("Destination")
+        self.destination_label.setStyleSheet("font-weight: 650;")
+        dest_top.addWidget(self.destination_label)
+
+        # Keep the validated destination state without displaying
+        # a cramped single-line path editor.
+        self.destination_edit = QLineEdit()
+        self.destination_edit.setObjectName("galleryDestinationPath")
+        self.destination_edit.textEdited.connect(self._destination_edited)
+        self.destination_edit.textChanged.connect(self._validate_editor_destination)
+        self.destination_edit.hide()
+
+        self.destination_path = QLabel()
+        self.destination_path.setObjectName("galleryDestinationDisplay")
+        self.destination_path.setWordWrap(True)
+        self.destination_path.setMinimumWidth(0)
+        self.destination_path.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        self.destination_path.setToolTip("Complete planned gallery output path")
+        dest_top.addWidget(self.destination_path, 1)
+
+        self.destination_button = QPushButton("Change destination…")
+        self.destination_button.setIcon(QIcon.fromTheme("folder-open"))
+        self.destination_button.clicked.connect(self.change_destination)
+        dest_top.addWidget(self.destination_button, 0, Qt.AlignRight)
+        dest_bar_layout.addLayout(dest_top)
+
+        self.destination_feedback = QLabel()
+        self.destination_feedback.setObjectName("galleryDestinationFeedback")
+        self.destination_feedback.setWordWrap(True)
+        self.destination_feedback.setStyleSheet("font-weight: 600;")
+        self.destination_feedback.hide()
+        dest_bar_layout.addWidget(self.destination_feedback)
+        outer.addWidget(self.destination_bar)
 
         footer = QHBoxLayout()
         self.preview_button = QPushButton("Preview in browser")
@@ -1170,6 +1473,7 @@ class PhotoStoryDialog(QDialog):
         self.close_button = self.cancel_button
         footer.addWidget(self.buttons)
         outer.addLayout(footer)
+        self._update_destination_label()
         QTimer.singleShot(0, self._validate_editor_destination)
 
         self.sequence_view.selection_changed.connect(self._selection_changed)
@@ -1350,6 +1654,25 @@ class PhotoStoryDialog(QDialog):
         self.show_filenames.setChecked(False)
         visibility_group.addWidget(self.show_captions)
         visibility_group.addWidget(self.show_filenames)
+        self.show_photo_metadata = QCheckBox("Display photographic metadata")
+        self.show_photo_metadata.setObjectName("showPhotoMetadataCheck")
+        self.show_photo_metadata.setChecked(False)
+        self.show_photo_metadata.setToolTip(
+            "Include allowlisted camera, lens, focal length, aperture, shutter speed, and ISO "
+            "values on gallery pages. GPS and private tags are never included.")
+        visibility_group.addWidget(self.show_photo_metadata)
+        self.allow_downloads = QCheckBox("Show visitor download controls")
+        self.allow_downloads.setObjectName("allowDownloadsCheck")
+        self.allow_downloads.setChecked(False)
+        self.allow_downloads.setToolTip(
+            "Show download links referencing the generated full-view JPEG derivatives only.")
+        visibility_group.addWidget(self.allow_downloads)
+        self.allow_theme_toggle = QCheckBox("Allow visitor light/dark theme switching")
+        self.allow_theme_toggle.setObjectName("allowThemeToggleCheck")
+        self.allow_theme_toggle.setChecked(False)
+        self.allow_theme_toggle.setToolTip(
+            "Add an offline light/dark appearance toggle to generated gallery pages.")
+        visibility_group.addWidget(self.allow_theme_toggle)
 
         quality_group = setting_group()
         quality_label = QLabel("Image quality")
@@ -1425,46 +1748,18 @@ class PhotoStoryDialog(QDialog):
         self.sections_explanation.setWordWrap(True)
         sections_group.addWidget(self.sections_explanation)
 
-        self._destination_manual = False
-
-        destination_group = setting_group()
-        self.destination_label = QLabel("Destination")
-        self.destination_label.setStyleSheet("font-weight: 650;")
-        destination_group.addWidget(self.destination_label)
-
-        # Keep the validated destination state without displaying
-        # a cramped single-line path editor.
-        self.destination_edit = QLineEdit()
-        self.destination_edit.setObjectName("galleryDestinationPath")
-        self.destination_edit.textEdited.connect(
-            self._destination_edited)
-        self.destination_edit.textChanged.connect(
-            self._validate_editor_destination)
-        self.destination_edit.hide()
-
-        self.destination_button = QPushButton(
-            "Change destination…")
-        self.destination_button.setIcon(
-            QIcon.fromTheme("folder-open"))
-        self.destination_button.clicked.connect(
-            self.change_destination)
-        destination_group.addWidget(
-            self.destination_button, 0, Qt.AlignLeft)
-
-        self.destination_path = QLabel()
-        self.destination_path.setObjectName(
-            "galleryDestinationDisplay")
-        self.destination_path.setWordWrap(True)
-        self.destination_path.setMinimumWidth(0)
-        self.destination_path.setTextInteractionFlags(
-            Qt.TextSelectableByMouse)
-        self.destination_path.setToolTip(
-            "Complete planned gallery output path")
-        destination_group.addWidget(self.destination_path)
-
-        self.destination_feedback = QLabel()
-        self.destination_feedback.setWordWrap(True)
-        destination_group.addWidget(self.destination_feedback)
+        branding_group = setting_group()
+        self.branding_button = QPushButton("Gallery branding…")
+        self.branding_button.setObjectName("galleryBrandingButton")
+        self.branding_button.setIcon(QIcon.fromTheme("preferences-desktop-theme"))
+        self.branding_button.setToolTip(
+            "Configure gallery cover image, photographer or studio name, copyright, website URL, and logo")
+        self.branding_button.clicked.connect(self.open_branding_dialog)
+        branding_group.addWidget(self.branding_button, alignment=Qt.AlignLeft)
+        self.branding_summary = QLabel()
+        self.branding_summary.setObjectName("galleryBrandingSummary")
+        self.branding_summary.setWordWrap(True)
+        branding_group.addWidget(self.branding_summary)
 
         # Retain the legacy Qt preview's theme data without exposing its old
         # ten-theme selector as if those were complete HTML visual styles.
@@ -1490,6 +1785,7 @@ class PhotoStoryDialog(QDialog):
         self._update_image_quality()
         self._update_website_structure_explanation()
         self._update_sections_explanation()
+        self._refresh_portfolio_cover_choices()
         self._update_style_preview()
         self._update_destination_label()
         self.settings_scroll = QScrollArea()
@@ -1683,6 +1979,7 @@ class PhotoStoryDialog(QDialog):
                 self.collections[index] = replace(collection, element_ids=ids)
         if self.collection_dialog is not None:
             self.collection_dialog.refresh_for_story_change()
+        self._refresh_portfolio_cover_choices()
         added = self._sync_canvas_structure()
         self._update_status()
         image_sources = tuple(
@@ -1940,6 +2237,9 @@ class PhotoStoryDialog(QDialog):
         self.destination_feedback.setVisible(bool(problem))
         if hasattr(self, "review_button"):
             self.review_button.setEnabled(not problem)
+            self.review_button.setToolTip(
+                problem if problem else "Review planned gallery output before publishing"
+            )
         return not problem
 
     def change_destination(self):
@@ -2030,6 +2330,53 @@ class PhotoStoryDialog(QDialog):
                 item_id for item_id in order if item_id in members))
         self._refresh_collection_controls(destination_id)
 
+    def _refresh_portfolio_cover_choices(self):
+        if self._portfolio_cover_image_id:
+            valid_ids = {el.id for el in self.sequence.elements if el.kind == "image"}
+            if self._portfolio_cover_image_id not in valid_ids:
+                self._portfolio_cover_image_id = ""
+        self._update_branding_summary()
+
+    def _update_branding_summary(self):
+        if not hasattr(self, "branding_summary"):
+            return
+        parts = []
+        if self._portfolio_cover_image_id:
+            el = self.sequence.get(self._portfolio_cover_image_id)
+            if el is not None:
+                cover_name = (el.heading or el.caption or Path(el.source).name).strip()
+                parts.append(f"Cover: {cover_name}")
+        if self._photographer_name:
+            parts.append(f"Name: {self._photographer_name}")
+        if self._copyright_notice:
+            parts.append("Copyright set")
+        if self._website_url:
+            parts.append("Website set")
+        if self._logo_source:
+            parts.append(f"Logo: {Path(self._logo_source).name}")
+        self.branding_summary.setText(
+            " · ".join(parts) if parts else "No branding configured."
+        )
+
+    def open_branding_dialog(self):
+        dialog = GalleryBrandingDialog(self)
+        self.branding_dialog = dialog
+        try:
+            if dialog.exec() == QDialog.Accepted:
+                vals = dialog.values()
+                self._portfolio_cover_image_id = vals["portfolio_cover_image_id"]
+                self._photographer_name = vals["photographer_name"]
+                self._copyright_notice = vals["copyright_notice"]
+                self._website_url = vals["website_url"]
+                self._logo_source = vals["logo_source"]
+                self._logo_source_identity = vals["logo_source_identity"]
+                self._update_branding_summary()
+                return True
+            return False
+        finally:
+            self.branding_dialog = None
+            dialog.deleteLater()
+
     def _publication_document(self):
         from kim_story_publication import make_document
         return make_document(
@@ -2047,6 +2394,15 @@ class PhotoStoryDialog(QDialog):
             image_quality_preset=self.image_quality_selector.currentData(),
             custom_max_dimension=self.custom_max_dim_spin.value(),
             custom_jpeg_quality=self.custom_jpeg_quality_spin.value(),
+            portfolio_cover_image_id=self._portfolio_cover_image_id,
+            photographer_name=self._photographer_name,
+            copyright_notice=self._copyright_notice,
+            website_url=self._website_url,
+            logo_source=self._logo_source,
+            logo_source_identity=self._logo_source_identity,
+            show_photo_metadata=self.show_photo_metadata.isChecked(),
+            allow_downloads=self.allow_downloads.isChecked(),
+            allow_theme_toggle=self.allow_theme_toggle.isChecked(),
         )
 
     def preview_in_browser(self):

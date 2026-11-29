@@ -468,7 +468,12 @@ class PhotoStoryDialogTests(unittest.TestCase):
         self.assertLess(self.dialog.show_filenames.y(), self.dialog.output_format_selector.y())
         self.assertLess(self.dialog.output_format_explanation.y(),
                         self.dialog.website_structure_selector.y())
-        self.assertLess(self.dialog.website_structure_selector.y(), self.dialog.destination_label.y())
+        self.assertLess(self.dialog.website_structure_selector.y(),
+                        self.dialog.branding_button.y())
+        self.assertLess(
+            self.dialog.settings_scroll.mapTo(self.dialog, QPoint(0, 0)).y(),
+            self.dialog.destination_bar.mapTo(self.dialog, QPoint(0, 0)).y(),
+        )
         original_settings = (self.dialog.gallery_type_selector.currentData(),
                              self.dialog.visual_style_selector.currentData(),
                              self.dialog.layout_selector.currentData(),
@@ -529,7 +534,7 @@ class PhotoStoryDialogTests(unittest.TestCase):
             (self.dialog.output_format_selector, self.dialog.output_format_explanation),
             (self.dialog.website_structure_selector, self.dialog.website_structure_explanation),
             (self.dialog.sections_button, self.dialog.sections_explanation),
-            (self.dialog.destination_button, self.dialog.destination_path),
+            (self.dialog.branding_button, self.dialog.branding_summary),
         )
         for first, second in pairs:
             self.assertLessEqual(gap(first, second), 6)
@@ -538,10 +543,10 @@ class PhotoStoryDialogTests(unittest.TestCase):
                                     self.dialog.website_structure_selector), 8)
         for name in ("style_preview_note", "output_format_explanation",
                      "website_structure_explanation", "sections_explanation",
-                     "destination_path", "destination_feedback"):
+                     "branding_summary", "destination_path", "destination_feedback"):
             self.assertTrue(getattr(self.dialog, name).wordWrap())
         self.assertFalse(self.dialog.settings_scroll.horizontalScrollBar().isVisible())
-        self.dialog.settings_scroll.ensureWidgetVisible(self.dialog.destination_button)
+        self.assertFalse(self.dialog.settings_scroll.isAncestorOf(self.dialog.destination_bar))
         QApplication.processEvents()
         self.assertGreater(self.dialog.destination_button.width(), 100)
         self.assertEqual(self.dialog.website_structure_selector.currentData(), "single-page")
@@ -551,7 +556,8 @@ class PhotoStoryDialogTests(unittest.TestCase):
             "AnotherVeryLongFolderNameForPublishedPhotoStories/index.html")
         self.dialog.destination_feedback.setText(
             "Destination contains a long validation warning with enough words to wrap across "
-            "several lines at the minimum editor width.")
+            "multiple lines even across the full width of the fixed bottom destination bar "
+            "at the minimum editor width without causing horizontal overflow.")
         self.dialog.destination_feedback.show()
         QApplication.processEvents()
         for widget in (self.dialog.destination_path, self.dialog.destination_feedback):
@@ -1327,6 +1333,132 @@ class FullStoryPreviewTests(unittest.TestCase):
             wait_until(lambda: window.image_views[sequence.elements[0].id].status == 'unavailable')
             window.reject()
             wait_until(lambda: window.thumbnail_worker is None)
+
+    def test_g3_branding_dialog_accept_cancel_previews_and_review_disclosure(self):
+        from PySide6.QtWidgets import QDialog
+        from kim_photo_story_dialog import GalleryBrandingDialog
+        from kim_story_publish import StoryReviewDialog
+
+        first, second = self.editor.sequence.elements
+        self.assertEqual(self.editor.branding_button.text(), "Gallery branding…")
+        self.assertIn("No branding configured", self.editor.branding_summary.text())
+
+        logo_path = self.root / "logo.png"
+        logo_img = QImage(120, 60, QImage.Format_ARGB32)
+        logo_img.fill(0xff224466)
+        self.assertTrue(logo_img.save(str(logo_path)))
+
+        # Cancel must discard all edits made inside the branding dialog
+        def cancel_edits(dialog):
+            self.assertEqual(dialog.windowTitle(), "KIMng - Gallery branding")
+            self.assertEqual(dialog.select_logo_button.text(), "Select logo…")
+            dialog.cover_selector.setCurrentIndex(dialog.cover_selector.findData(second.id))
+            dialog.photographer_name_edit.setText("Discarded Studio")
+            dialog.copyright_notice_edit.setText("© Discarded")
+            dialog.website_url_edit.setText("https://discarded.example")
+            self.assertTrue(dialog.set_logo_path(str(logo_path)))
+            dialog.reject()
+            return QDialog.Rejected
+
+        with patch.object(GalleryBrandingDialog, "exec", cancel_edits):
+            self.assertFalse(self.editor.open_branding_dialog())
+        self.assertEqual(self.editor._photographer_name, "")
+        self.assertEqual(self.editor._portfolio_cover_image_id, "")
+        self.assertEqual(self.editor._logo_source, "")
+        self.assertIn("No branding configured", self.editor.branding_summary.text())
+
+        # OK must retain all edits, render previews, and flow into Review Changes
+        def accept_edits(dialog):
+            dialog.cover_selector.setCurrentIndex(dialog.cover_selector.findData(second.id))
+            self.assertFalse(dialog.cover_preview.pixmap().isNull())
+            dialog.photographer_name_edit.setText("North Light Studio")
+            dialog.copyright_notice_edit.setText("© 2026 North Light")
+            dialog.website_url_edit.setText("https://northlight.example")
+            self.assertTrue(dialog.set_logo_path(str(logo_path)))
+            self.assertFalse(dialog.logo_preview.pixmap().isNull())
+            dialog.accept()
+            return QDialog.Accepted
+
+        with patch.object(GalleryBrandingDialog, "exec", accept_edits):
+            self.assertTrue(self.editor.open_branding_dialog())
+
+        self.assertIn("North Light Studio", self.editor.branding_summary.text())
+        self.assertIn("logo.png", self.editor.branding_summary.text())
+
+        doc = self.editor._publication_document()
+        self.assertEqual(doc.portfolio_cover_image_id, second.id)
+        self.assertEqual(doc.photographer_name, "North Light Studio")
+        self.assertEqual(doc.website_url, "https://northlight.example")
+
+        review = StoryReviewDialog(doc, str(self.root / "g3-review-site"), self.editor)
+        review.show()
+        wait_until(lambda: review.prepared is not None or "failed" in review.status.text().lower())
+        self.assertTrue(review.apply_button.isEnabled(), review.status.text())
+        self.assertIn("North Light Studio", review.summary_fields["Branding"].text())
+        self.assertIn("https://northlight.example", review.details.text())
+        self.assertIn("assets/logo.png", review.details.text())
+        inventory = {review.output_inventory.item(row, 0).text()
+                     for row in range(review.output_inventory.rowCount())}
+        self.assertIn("assets/logo.png", inventory)
+        review.reject()
+
+        # Removing the selected gallery cover clears the retained cover safely
+        self.editor.remove_element(second.id)
+        self.assertEqual(self.editor._portfolio_cover_image_id, "")
+        doc_after = self.editor._publication_document()
+        self.assertEqual(doc_after.portfolio_cover_image_id, "")
+
+    def test_destination_bar_is_fixed_outside_settings_scroll_and_shows_collision_reason(self):
+        self.editor.show()
+        QApplication.processEvents()
+        # Destination bar must NOT be inside settings_scroll
+        self.assertFalse(self.editor.settings_scroll.isAncestorOf(self.editor.destination_bar))
+        self.assertTrue(self.editor.destination_bar.isVisible())
+        self.assertTrue(self.editor.destination_path.isVisible())
+        self.assertTrue(self.editor.destination_button.isVisible())
+
+        # Create an existing colliding destination folder -> Review Changes disabled + warning visible
+        colliding = self.root / "existing-gallery"
+        colliding.mkdir()
+        self.editor.destination_edit.setText(str(colliding))
+        QApplication.processEvents()
+        self.assertFalse(self.editor.review_button.isEnabled())
+        self.assertTrue(self.editor.destination_feedback.isVisible())
+        self.assertIn("already exists", self.editor.destination_feedback.text())
+        self.assertIn("already exists", self.editor.review_button.toolTip())
+
+        # Choosing a free destination re-enables Review Changes and hides the warning
+        free_dest = self.root / "fresh-gallery"
+        self.editor.destination_edit.setText(str(free_dest))
+        QApplication.processEvents()
+        self.assertTrue(self.editor.review_button.isEnabled())
+        self.assertFalse(self.editor.destination_feedback.isVisible())
+
+    def test_g4_checkboxes_default_off_and_review_discloses_options(self):
+        from kim_story_publish import StoryReviewDialog
+
+        self.assertFalse(self.editor.show_photo_metadata.isChecked())
+        self.assertFalse(self.editor.allow_downloads.isChecked())
+        self.assertFalse(self.editor.allow_theme_toggle.isChecked())
+
+        self.editor.show_photo_metadata.setChecked(True)
+        self.editor.allow_downloads.setChecked(True)
+        self.editor.allow_theme_toggle.setChecked(True)
+
+        doc = self.editor._publication_document()
+        self.assertTrue(doc.show_photo_metadata)
+        self.assertTrue(doc.allow_downloads)
+        self.assertTrue(doc.allow_theme_toggle)
+
+        review = StoryReviewDialog(doc, str(self.root / "g4-review-site"), self.editor)
+        review.show()
+        wait_until(lambda: review.prepared is not None or "failed" in review.status.text().lower())
+        self.assertTrue(review.apply_button.isEnabled(), review.status.text())
+        self.assertIn("Photographic metadata: on", review.summary_fields["Visitor options"].text())
+        self.assertIn("Downloads: on", review.summary_fields["Visitor options"].text())
+        self.assertIn("Theme toggle: on", review.summary_fields["Visitor options"].text())
+        self.assertIn("Published photographic metadata", review.details.text())
+        review.reject()
 
 
 if __name__ == '__main__':
