@@ -151,7 +151,7 @@ def mute_review(plan_path, request_path, destination):
     summary = QLabel(
         f"{ready} ready, {blocked} blocked, {skipped} skipped. "
         "Original videos are never modified. "
-        "Output filenames may be renumbered if collisions occur."
+        "Approved output filenames will not change after review."
     )
     summary.setWordWrap(True)
     layout.addWidget(summary)
@@ -201,7 +201,7 @@ def mute_review(plan_path, request_path, destination):
 
 
 
-def frame_review(plan_path, request_path, destination):
+def frame_review(plan_path, request_path, destination, contact_config=None):
     """Mandatory review for frame, thumbnail and contact-sheet extraction."""
     import os
 
@@ -234,7 +234,10 @@ def frame_review(plan_path, request_path, destination):
 
     app = QApplication.instance() or QApplication(sys.argv)
     dialog = QDialog()
-    dialog.setWindowTitle("KIMng - Review video frames")
+    dialog.setWindowTitle(
+        "KIMng - Video contact sheet - Review Changes"
+        if contact_config else "KIMng - Review video frames"
+    )
 
     layout = QVBoxLayout(dialog)
     layout.setContentsMargins(12, 10, 12, 10)
@@ -252,23 +255,24 @@ def frame_review(plan_path, request_path, destination):
         f"{names.get(mode, 'Extract video frames')}"
     ))
 
-    destination_row = QHBoxLayout()
-    destination_row.setSpacing(8)
+    if not contact_config:
+        destination_row = QHBoxLayout()
+        destination_row.setSpacing(8)
 
-    destination_row.addWidget(QLabel(
-        "Destination: " + (
-            destination if destination else "Beside each source"
-        )
-    ), 1)
+        destination_row.addWidget(QLabel(
+            "Destination: " + (
+                destination if destination else "Beside each source"
+            )
+        ), 1)
 
-    choose_button = QPushButton("Change destination…")
-    destination_row.addWidget(choose_button)
+        choose_button = QPushButton("Change destination…")
+        destination_row.addWidget(choose_button)
 
-    reset_button = QPushButton("Beside each source")
-    reset_button.setVisible(bool(destination))
-    destination_row.addWidget(reset_button)
+        reset_button = QPushButton("Beside each source")
+        reset_button.setVisible(bool(destination))
+        destination_row.addWidget(reset_button)
 
-    layout.addLayout(destination_row)
+        layout.addLayout(destination_row)
 
     table = QTableWidget(len(records), 7)
     table.setHorizontalHeaderLabels([
@@ -339,13 +343,41 @@ def frame_review(plan_path, request_path, destination):
     table.selectRow(0)
     update_details()
 
+    contact_preview = None
+
+    if contact_config:
+        from kim_video_contactsheet import (
+            ContactPreview,
+            load_contact_config,
+        )
+
+        config = load_contact_config(contact_config)
+        contact_preview = ContactPreview(dialog)
+
+        layout.addWidget(QLabel("Planned contact sheet"))
+        layout.addWidget(contact_preview, 1)
+
+        def update_contact_preview():
+            row = table.currentRow()
+
+            if row >= 0 and records[row][5] == "Ready":
+                contact_preview.request(records[row][0], config)
+            else:
+                contact_preview.invalidate(
+                    "Select a ready video to preview its contact sheet"
+                )
+
+        table.itemSelectionChanged.connect(update_contact_preview)
+        update_contact_preview()
+
+
     ready = sum(r[5] == "Ready" for r in records)
     blocked = len(records) - ready
 
     summary = QLabel(
         f"{ready} ready, {blocked} blocked. "
         "Original videos are never modified. "
-        "Output filenames may be renumbered if collisions occur."
+        "Approved output filenames will not change after review."
     )
     summary.setWordWrap(True)
     layout.addWidget(summary)
@@ -364,12 +396,72 @@ def frame_review(plan_path, request_path, destination):
     style_button_box(buttons)
 
     apply_button = buttons.button(QDialogButtonBox.Ok)
-    apply_button.setText("Apply changes")
+    apply_button.setText(
+        "Apply" if contact_config else "Apply changes"
+    )
     apply_button.setEnabled(ready > 0 and blocked == 0)
 
     buttons.accepted.connect(dialog.accept)
     buttons.rejected.connect(dialog.reject)
-    layout.addWidget(buttons)
+
+    if contact_config:
+        from PySide6.QtGui import QIcon
+        from PySide6.QtWidgets import QFrame, QStyle
+        from kim_review_ui import DestinationControls
+
+        separator = QFrame(dialog)
+        separator.setFrameShape(QFrame.Shape.HLine)
+        separator.setFrameShadow(QFrame.Shadow.Sunken)
+        layout.addWidget(separator)
+
+        destination_controls = DestinationControls(
+            destination,
+            str(Path(records[0][0]).parent),
+            "Choose contact sheet destination",
+            editable=False,
+            parent=dialog,
+        )
+
+        layout.addWidget(destination_controls)
+
+        separator = QFrame(dialog)
+        separator.setFrameShape(QFrame.Shape.HLine)
+        separator.setFrameShadow(QFrame.Shadow.Sunken)
+        layout.addWidget(separator)
+
+        back = QPushButton("Back")
+        arrow = QIcon.fromTheme("go-previous")
+
+        if arrow.isNull():
+            arrow = dialog.style().standardIcon(
+                QStyle.StandardPixmap.SP_ArrowBack
+            )
+
+        back.setIcon(arrow)
+        back.setAutoDefault(False)
+        back.clicked.connect(
+            lambda: request_change("KIMNG_CONTACT_BACK")
+        )
+
+        apply_button.setEnabled(False)
+
+        contact_preview.changed.connect(
+            lambda ready_preview: apply_button.setEnabled(
+                ready_preview and ready > 0 and blocked == 0
+            )
+        )
+
+        # Preview extraction starts on the event loop, so the
+        # Apply button stays disabled until the worker succeeds.
+
+    if contact_config:
+        navigation = QHBoxLayout()
+        navigation.addWidget(back)
+        navigation.addStretch(1)
+        navigation.addWidget(buttons)
+        layout.addLayout(navigation)
+    else:
+        layout.addWidget(buttons)
 
     def request_change(new_directory):
         try:
@@ -391,15 +483,26 @@ def frame_review(plan_path, request_path, destination):
         if selected:
             request_change(selected)
 
-    choose_button.clicked.connect(choose_directory)
-    reset_button.clicked.connect(lambda: request_change(""))
+    if contact_config:
+        destination_controls.submitted.connect(request_change)
+    else:
+        choose_button.clicked.connect(choose_directory)
+        reset_button.clicked.connect(lambda: request_change(""))
 
     dialog.resize(
         1130,
         min(750, 260 + 31 * visible_rows)
     )
 
-    return 0 if dialog.exec() == QDialog.Accepted else 130
+    if contact_config:
+        dialog.resize(1200, 850)
+
+    try:
+        result = dialog.exec()
+        return 0 if result == QDialog.Accepted else 130
+    finally:
+        if contact_preview is not None:
+            contact_preview.shutdown()
 
 
 def frame_options(output_path, mode, initial_at, initial_format, sources):
@@ -604,7 +707,15 @@ def frame_options(output_path, mode, initial_at, initial_format, sources):
 
 
 
+
 def main():
+    if sys.argv[1:2] and sys.argv[1] in (
+        "contact-designer", "contact-config",
+        "contact-plan", "contact-render", "contact-check",
+    ):
+        from kim_video_contactsheet import contact_cli
+        return contact_cli(sys.argv[1:])
+
     if (
         len(sys.argv) >= 8
         and sys.argv[1] == "frame-options"
@@ -617,9 +728,10 @@ def main():
             sys.argv[5],
             sys.argv[7:],
         )
-    if len(sys.argv) == 5 and sys.argv[1] == "frame-review":
+    if len(sys.argv) in (5, 6) and sys.argv[1] == "frame-review":
         return frame_review(
-            Path(sys.argv[2]), Path(sys.argv[3]), sys.argv[4]
+            Path(sys.argv[2]), Path(sys.argv[3]), sys.argv[4],
+            sys.argv[5] if len(sys.argv) == 6 else None,
         )
     if len(sys.argv) == 5 and sys.argv[1] == "mute-review":
         return mute_review(
@@ -632,14 +744,12 @@ def main():
     destination = Path(sys.argv[2])
     defaults = sys.argv[3:]
 
-    if mode not in ("contact", "gif"):
+    if mode != "gif":
         return 2
 
-    if mode == 'contact' and len(defaults) != 2:
+    if len(defaults) < 5:
         return 2
-    if mode == 'gif' and len(defaults) < 5:
-        return 2
-    selected_videos = defaults[5:] if mode == 'gif' else []
+    selected_videos = defaults[5:]
 
     app = QApplication(sys.argv)
     dialog = QDialog()
@@ -663,78 +773,59 @@ def main():
         form.addRow(label, widget)
         return widget
 
-    if mode == "contact":
-        dialog.setWindowTitle("KIMng - Video contact sheet")
+    dialog.setWindowTitle("KIMng - Animated GIF")
 
-        grid = choice("Grid:", [
-            ("3 × 3 (9 frames)", "3x3"),
-            ("4 × 4 (16 frames)", "4x4"),
-            ("5 × 5 (25 frames)", "5x5"),
-        ], defaults[0])
+    start = QLineEdit(defaults[0])
+    start.setPlaceholderText("00:00:00")
+    form.addRow("Start time:", start)
 
-        image_format = choice("Image format:", [
-            ("JPEG", "jpg"),
-            ("PNG", "png"),
-        ], defaults[1])
+    duration = QDoubleSpinBox()
+    duration.setRange(0.001, 15.0)
+    duration.setDecimals(3)
+    duration.setSingleStep(0.5)
+    duration.setValue(float(defaults[1]))
+    duration.setSuffix(" seconds")
+    form.addRow("Duration:", duration)
 
-        layout.addWidget(QLabel(
-            "Frames are sampled evenly across each selected video."
-        ))
+    fps = choice("Frame rate:", [
+        ("10 FPS", "10"),
+        ("12 FPS", "12"),
+        ("15 FPS", "15"),
+        ("24 FPS", "24"),
+    ], defaults[2])
 
-    else:
-        dialog.setWindowTitle("KIMng - Animated GIF")
+    width = choice("Maximum width:", [
+        ("320 px", "320"),
+        ("480 px", "480"),
+        ("640 px", "640"),
+        ("800 px", "800"),
+    ], defaults[3])
 
-        start = QLineEdit(defaults[0])
-        start.setPlaceholderText("00:00:00")
-        form.addRow("Start time:", start)
+    loop = choice("Loop:", [
+        ("Repeat forever", "infinite"),
+        ("Play once", "once"),
+    ], defaults[4])
 
-        duration = QDoubleSpinBox()
-        duration.setRange(0.001, 15.0)
-        duration.setDecimals(3)
-        duration.setSingleStep(0.5)
-        duration.setValue(float(defaults[1]))
-        duration.setSuffix(" seconds")
-        form.addRow("Duration:", duration)
-
-        fps = choice("Frame rate:", [
-            ("10 FPS", "10"),
-            ("12 FPS", "12"),
-            ("15 FPS", "15"),
-            ("24 FPS", "24"),
-        ], defaults[2])
-
-        width = choice("Maximum width:", [
-            ("320 px", "320"),
-            ("480 px", "480"),
-            ("640 px", "640"),
-            ("800 px", "800"),
-        ], defaults[3])
-
-        loop = choice("Loop:", [
-            ("Repeat forever", "infinite"),
-            ("Play once", "once"),
-        ], defaults[4])
-
-        selection = QLabel(
-            f'{len(selected_videos)} selected video(s): '
-            + ', '.join(
-                Path(path).name
-                for path in selected_videos[:3]
-            )
-            + (' …' if len(selected_videos) > 3 else '')
-            if selected_videos else 'Selected video(s)'
+    selection = QLabel(
+        f'{len(selected_videos)} selected video(s): '
+        + ', '.join(
+            Path(path).name
+            for path in selected_videos[:3]
         )
-        selection.setWordWrap(True)
-        layout.addWidget(selection)
+        + (' …' if len(selected_videos) > 3 else '')
+        if selected_videos else 'Selected video(s)'
+    )
+    selection.setWordWrap(True)
+    layout.addWidget(selection)
 
-        estimate = QLabel()
-        estimate.setWordWrap(True)
-        layout.addWidget(estimate)
+    estimate = QLabel()
+    estimate.setWordWrap(True)
+    layout.addWidget(estimate)
 
-        layout.addWidget(QLabel(
-            'Maximum duration: 15 seconds. '
-            'Maximum frames: 360.'
-        ))
+    layout.addWidget(QLabel(
+        'Maximum duration: 15 seconds. '
+        'Maximum frames: 360.'
+    ))
 
     buttons = QDialogButtonBox(
         QDialogButtonBox.Ok | QDialogButtonBox.Cancel
@@ -770,45 +861,38 @@ def main():
         update_estimate()
 
     def accept():
-        if mode == "contact":
-            values = [
-                grid.currentData(),
-                image_format.currentData(),
-            ]
+        timestamp = start.text().strip()
 
-        else:
-            timestamp = start.text().strip()
+        if not re.fullmatch(
+            r"[0-9]{2,}:[0-5][0-9]:[0-5][0-9]"
+            r"([.][0-9]{1,3})?",
+            timestamp,
+        ):
+            QMessageBox.warning(
+                dialog,
+                "Invalid start time",
+                "Use HH:MM:SS or HH:MM:SS.sss.",
+            )
+            return
 
-            if not re.fullmatch(
-                r"[0-9]{2,}:[0-5][0-9]:[0-5][0-9]"
-                r"([.][0-9]{1,3})?",
-                timestamp,
-            ):
-                QMessageBox.warning(
-                    dialog,
-                    "Invalid start time",
-                    "Use HH:MM:SS or HH:MM:SS.sss.",
-                )
-                return
+        seconds = duration.value()
+        rate = int(fps.currentData())
 
-            seconds = duration.value()
-            rate = int(fps.currentData())
+        if seconds * rate > 360:
+            QMessageBox.warning(
+                dialog,
+                "Too many frames",
+                "Shorten the duration or lower the frame rate.",
+            )
+            return
 
-            if seconds * rate > 360:
-                QMessageBox.warning(
-                    dialog,
-                    "Too many frames",
-                    "Shorten the duration or lower the frame rate.",
-                )
-                return
-
-            values = [
-                timestamp,
-                f"{seconds:g}",
-                fps.currentData(),
-                width.currentData(),
-                loop.currentData(),
-            ]
+        values = [
+            timestamp,
+            f"{seconds:g}",
+            fps.currentData(),
+            width.currentData(),
+            loop.currentData(),
+        ]
 
         try:
             destination.write_bytes(

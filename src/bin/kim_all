@@ -115,7 +115,7 @@ job_show_warnings() {
 
 publication_record_output() {
   case "${cmd:-}" in
-    album|contactsheet|collage|print|tiffjoin|animate|gallery|slideshow)
+    album|contactsheet|collage|print|tiffjoin|animate|gallery|slideshow|videoframes|videoaudio|videogif)
       # Record only AFTER the atomic commit. The manifest survives subshell
       # actions and is also truthful if progress cleanup subsequently fails.
       printf '%s\0' "$1" >> "$KIMDIR/published.outputs" || true ;;
@@ -963,10 +963,23 @@ owned_stage_file() {
   [ "$parent" = "$workspace" ] || owned_stage_dir "$parent"
 }
 
+acquire_publication_lock() {
+  local parent="$1" lock
+  lock="$parent/.kimng-publish.lock"
+  if (umask 077; mkdir -- "$lock") 2>/dev/null; then
+    if ! register_stage_dir "$lock"; then
+      rm -rf -- "$lock"
+      return 1
+    fi
+  else
+    owned_stage_dir "$lock" || return 1
+  fi
+}
+
 # Two arguments retain create-only publication. Overwrite must be explicit.
 # Atomic visibility only; no crash-durability or hostile-writer guarantee.
 commit_tmp_to_target() {
-  local tmp="$1" target="$2" mode="${3:-create}" parent lock source_device target_device
+  local tmp="$1" target="$2" mode="${3:-create}" parent source_device target_device
   case "$mode" in create|overwrite) : ;; *) return 1 ;; esac
   owned_stage_file "$tmp" || return 1
   preview_guard "$target" || return 1
@@ -994,15 +1007,7 @@ $(gettext 'Writing / publishing output')" || return 1
   fi
 
   # Directory locks serialize cooperative KIM publishers, not arbitrary writers.
-  lock="$parent/.kimng-publish.lock"
-  if (umask 077; mkdir -- "$lock") 2>/dev/null; then
-    if ! register_stage_dir "$lock"; then
-      rm -rf -- "$lock"
-      return 1
-    fi
-  else
-    owned_stage_dir "$lock" || return 1
-  fi
+  acquire_publication_lock "$parent" || return 1
   [ ! -L "$target" ] && [ -f "$target" ] || return 1
   [ "$(stat -c '%h' -- "$target")" = "1" ] || return 1
   preview_guard "$target" || return 1
@@ -1143,25 +1148,42 @@ report_finish_dialog() {
     "$(gettext 'Succeeded:')" "${REPORT_OK:-0}" \
     "$(gettext 'Failed:')" "${REPORT_FAIL:-0}")"
 
-  msg="$msg\n$(gettext 'Cancelled:') ${REPORT_CANCELLED:-0}\n$(gettext 'Skipped:') ${REPORT_SKIPPED:-0}"
+  msg="$msg
+$(gettext 'Cancelled:') ${REPORT_CANCELLED:-0}
+$(gettext 'Skipped:') ${REPORT_SKIPPED:-0}"
   if [ "$job_cancelled" = true ]; then
-    msg="$msg\n$(gettext 'Job cancelled. Already saved results were kept; remaining files were not scheduled.')"
+    msg="$msg
+$(gettext 'Job cancelled. Already saved results were kept; remaining files were not scheduled.')"
   fi
   if [ "${#REPORT_CANCEL_LIST[@]}" -gt 0 ]; then
-    msg="$msg\n\n$(gettext 'Cancelled files:')\n$(printf '%s\n' "${REPORT_CANCEL_LIST[@]}")"
+    msg="$msg
+
+$(gettext 'Cancelled files:')
+$(printf '%s
+' "${REPORT_CANCEL_LIST[@]}")"
   fi
   if [ "${#REPORT_SKIP_LIST[@]}" -gt 0 ]; then
-    msg="$msg\n\n$(gettext 'Skipped files (already matched or unchanged):')\n$(printf '%s\n' "${REPORT_SKIP_LIST[@]}")"
+    msg="$msg
+
+$(gettext 'Skipped files:')
+$(printf '%s
+' "${REPORT_SKIP_LIST[@]}")"
   fi
   if [ "${#REPORT_FAIL_LIST[@]}" -gt 0 ]; then
-    msg="$msg\n\n$(gettext 'Failed files (first 10):')\n$(printf '%s\n' "${REPORT_FAIL_LIST[@]}")"
+    msg="$msg
+
+$(gettext 'Failed files (first 10):')
+$(printf '%s
+' "${REPORT_FAIL_LIST[@]}")"
   fi
 
   if [ -n "${KIM_PSD_CACHE:-}" ] && [ -f "$KIM_PSD_CACHE/errors.txt" ]; then
-    msg="$msg\n\n$(cat -- "$KIM_PSD_CACHE/errors.txt")"
+    msg="$msg
+
+$(cat -- "$KIM_PSD_CACHE/errors.txt")"
   fi
   local shown saved
-  shown="$(printf '%b' "$msg")"
+  shown="$msg"
   if [ -s "${KIMDIR:-}/published.outputs" ]; then
     while IFS= read -r -d '' saved; do
       shown="$shown
@@ -1848,38 +1870,101 @@ html_escape() {
 }
 
 # Publish a completely staged gallery as one directory rename. The cooperative
-# lock serializes KIMng publishers; mv's no-clobber option refuses an occupied
+# lock serializes KIMng publishers; native no-replace rename refuses an occupied
 # target. This is atomic visibility on a local filesystem, not crash durability.
 publish_gallery_directory() {
-  local staged_directory="$1" target_directory="$2" parent lock
+  local staged_directory="$1" target_directory="$2" parent outer identity
   parent="$(cd -P -- "$(dirname -- "$target_directory")" && pwd -P)" || return 1
   target_directory="$parent/${target_directory##*/}"
-  lock="$parent/.kimng-publish.lock"
-  if (umask 077; mkdir -- "$lock") 2>/dev/null; then
-    if ! register_stage_dir "$lock"; then
-      rm -rf -- "$lock"
-      return 1
-    fi
-  else
-    owned_stage_dir "$lock" || return 1
-  fi
-  mv --no-clobber -T -- "$staged_directory" "$target_directory" || return 1
-  [ ! -e "$staged_directory" ] && [ -d "$target_directory" ] && [ ! -L "$target_directory" ]
+  outer="${staged_directory%/*}"
+  [ "${staged_directory##*/}" = gallery ] || return 1
+  owned_stage_dir "$outer" || return 1
+  [ ! -L "$staged_directory" ] && [ -d "$staged_directory" ] || return 1
+  identity="$(stat -c '%d:%i' -- "$outer")" || return 1
+  acquire_publication_lock "$parent" || return 1
+
+  python3 -B - "$DISPATCHER_DIR" "$outer" "$target_directory" "$identity" <<'PYGALLERY'
+import os
+import stat
+import sys
+from pathlib import Path
+
+sys.path.insert(0, sys.argv[1])
+from kim_process import _open_directory_chain, rename_no_replace
+
+outer = Path(sys.argv[2])
+target = Path(sys.argv[3])
+expected = tuple(map(int, sys.argv[4].split(":")))
+parent_fd = stage_fd = None
+
+try:
+    if outer.parent != target.parent:
+        raise ValueError("Gallery staging is not destination-local")
+
+    parent_fd = _open_directory_chain(target.parent)
+
+    stage_fd = os.open(
+        outer.name,
+        os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW,
+        dir_fd=parent_fd,
+    )
+
+    info = os.fstat(stage_fd)
+
+    if (info.st_dev, info.st_ino) != expected:
+        raise ValueError("Gallery staging directory changed")
+
+    if info.st_uid != os.getuid() or info.st_mode & 0o077:
+        raise ValueError("Gallery staging directory is not private")
+
+    gallery = os.stat(
+        "gallery", dir_fd=stage_fd, follow_symlinks=False
+    )
+
+    if not stat.S_ISDIR(gallery.st_mode):
+        raise ValueError("Gallery staging entry is not a directory")
+
+    current = os.stat(target.parent, follow_symlinks=False)
+    pinned = os.fstat(parent_fd)
+
+    if (current.st_dev, current.st_ino) != (pinned.st_dev, pinned.st_ino):
+        raise ValueError("Gallery destination directory changed")
+
+    rename_no_replace(
+        stage_fd, "gallery", parent_fd, target,
+        label="Gallery",
+    )
+
+except (OSError, ValueError, RuntimeError) as error:
+    print(f"KIMng: {error}", file=sys.stderr)
+    sys.exit(1)
+
+finally:
+    if stage_fd is not None:
+        os.close(stage_fd)
+    if parent_fd is not None:
+        os.close(parent_fd)
+PYGALLERY
 }
 
 # A single owned process group per publication job. Children of the PSD
 # decoder, montage and PDF delegates stay in that group; unrelated jobs do not.
 PUBLICATION_OWNED_PID=''
 
-publication_stop_owned_child() {
-  local pid="${PUBLICATION_OWNED_PID:-}" attempt
-  [ -n "$pid" ] || return 0
+terminate_owned_process_group() {
+  local pid="$1" attempt
   kill -TERM -- "-$pid" 2>/dev/null || kill -TERM "$pid" 2>/dev/null || true
   for ((attempt = 0; attempt < 20; attempt++)); do
-    kill -0 -- "-$pid" 2>/dev/null || break
+    kill -0 -- "-$pid" 2>/dev/null || kill -0 "$pid" 2>/dev/null || return 0
     sleep 0.1
   done
-  if kill -0 -- "-$pid" 2>/dev/null; then kill -KILL -- "-$pid" 2>/dev/null || true; fi
+  kill -KILL -- "-$pid" 2>/dev/null || kill -KILL "$pid" 2>/dev/null || true
+}
+
+publication_stop_owned_child() {
+  local pid="${PUBLICATION_OWNED_PID:-}"
+  [ -n "$pid" ] || return 0
+  terminate_owned_process_group "$pid"
   wait "$pid" 2>/dev/null || true
   PUBLICATION_OWNED_PID=''
 }
@@ -10161,20 +10246,10 @@ video_resolve_container() {
   return 0
 }
 
-video_terminate_owned_process() {
-  local pid="$1" attempt
-  kill -TERM -- "-$pid" 2>/dev/null || kill -TERM "$pid" 2>/dev/null || true
-  for ((attempt = 0; attempt < 20; attempt++)); do
-    kill -0 -- "-$pid" 2>/dev/null || kill -0 "$pid" 2>/dev/null || return 0
-    sleep 0.1
-  done
-  kill -KILL -- "-$pid" 2>/dev/null || kill -KILL "$pid" 2>/dev/null || true
-}
-
 video_cleanup_owned_process() {
   local pid="${VIDEO_OWNED_FFMPEG_PID:-}"
   [ -n "$pid" ] || return 0
-  video_terminate_owned_process "$pid"
+  terminate_owned_process_group "$pid"
   wait "$pid" 2>/dev/null || true
   VIDEO_OWNED_FFMPEG_PID=''
 }
@@ -10212,14 +10287,14 @@ video_run_monitored() {
             if [ "${video_progress_enabled:-false}" = true ]; then
               if ! progress_value "$ref" "$((video_progress_base + percent))"; then
                 interrupted=1
-                video_terminate_owned_process "$pid"
+                terminate_owned_process_group "$pid"
                 break
               fi
             fi
             if ! progress_label "$ref" "$(cat "$KIMDIR/job.label" 2>/dev/null)
 $label: ${percent}% of measured video duration"; then
               interrupted=1
-              video_terminate_owned_process "$pid"
+              terminate_owned_process_group "$pid"
               break
             fi
           fi
@@ -10232,7 +10307,7 @@ $label: ${percent}% of measured video duration"; then
     fi
     if progress_cancelled "$ref"; then
       interrupted=1
-      video_terminate_owned_process "$pid"
+      terminate_owned_process_group "$pid"
       break
     fi
   done
@@ -10914,6 +10989,45 @@ video_utility_target() {
 
 # Publish without clobbering a file that appeared after target selection.
 # Retry an exclusive create with a numbered name when a collision races us.
+video_reviewed_targets() {
+  local plan="$1" width="$2" target_field="$3" status_field="$4"
+  local -n approved_ref="$5"
+  local -a records=()
+  local -A reserved=()
+  local offset source target status
+
+  approved_ref=()
+
+  mapfile -d '' -t records < "$plan" || return 1
+
+  [ "${#records[@]}" -gt 0 ] || return 1
+  [ "$(( ${#records[@]} % width ))" -eq 0 ] || return 1
+
+  for ((offset=0; offset<${#records[@]}; offset+=width)); do
+    source="${records[$offset]}"
+    target="${records[$((offset + target_field))]}"
+    status="${records[$((offset + status_field))]}"
+
+    [ "$status" = Ready ] || continue
+    [ -n "$source" ] && [ -n "$target" ] || return 1
+    [ -z "${approved_ref[$source]:-}" ] || return 1
+    [ -z "${reserved[$target]:-}" ] || return 1
+
+    approved_ref["$source"]="$target"
+    reserved["$target"]=1
+  done
+}
+
+video_reviewed_publish() {
+  local ref="$1" stage="$2" target="$3"
+
+  if progress_cancelled "$ref"; then
+    return 130
+  fi
+
+  commit_tmp_to_target "$stage" "$target" create
+}
+
 video_utility_publish() {
   local ref="$1" stage="$2" source="$3" tag="$4" extension="$5" target="$6" number="$7" joiner="${8:-_}" directory base stem
   directory="${source%/*}"
@@ -10993,11 +11107,13 @@ video_utility_init() {
 }
 
 action_videoframes() {
-  local target_number
   # Extract one frame, a midpoint thumbnail, or a validated contact sheet.
   # Do not publish partially rendered frames on cancellation.
   local mode='' at='' format=png grid=3x3 interactive=false option source duration sample
-  local index=0 tag ext stage ref rc=0
+  local index=0 ext stage ref target rc=0
+  local contact_config='' contact_info='' contact_error=''
+  local KIM_VIDEO_FRAME_REVIEW_DIRECTORY=''
+  local -a contact_fields=() frame_review_args=()
   local -a raw=() files=() args=()
   # KIMNG_PER_VIDEO_FRAME_TIMES
   local -A frame_at=()
@@ -11038,6 +11154,8 @@ action_videoframes() {
     esac
   done
   video_utility_files files "${raw[@]}" || return 1
+  # Back from enhanced contact sheet review returns to settings.
+  while :; do
   # Interactive defaults are resolved before validating the same CLI contract.
   if [ "$interactive" = true ]; then
     [ -n "$mode" ] || mode="$(kdialog --combobox "$(gettext 'Frame extraction mode:')" single thumbnail contact)" || return 1
@@ -11047,20 +11165,20 @@ action_videoframes() {
 
     if [ "$mode" = contact ]; then
       dialog_script="$(dirname -- "${BASH_SOURCE[0]}")/kim_video_dialog.py"
-      settings_file="$KIMDIR/video-contact-settings"
+      contact_config="$KIMDIR/video-contact-designer.json"
 
-      python3 "$dialog_script" contact "$settings_file" \
-        "${grid:-3x3}" "${format:-jpg}" || return 1
-
-      mapfile -d '' -t settings < "$settings_file"
-
-      [ "${#settings[@]}" -eq 2 ] || {
-        progress_error "$(gettext 'Invalid video contact sheet settings.')"
+      python3 "$dialog_script" contact-designer "$contact_config" \
+        "${grid:-3x3}" "${format:-jpg}" -- "${files[@]}" ||
         return 1
-      }
 
-      grid="${settings[0]}"
-      format="${settings[1]}"
+      contact_info="$(python3 "$dialog_script" contact-config \
+        "$contact_config")" || return 1
+
+      mapfile -t contact_fields <<< "$contact_info"
+      [ "${#contact_fields[@]}" -eq 2 ] || return 1
+
+      grid="${contact_fields[0]}"
+      format="${contact_fields[1]}"
     else
       # KIMNG_FRAME_OPTIONS_DIALOG
       # Configure frame extraction in one compact dialog.
@@ -11108,8 +11226,12 @@ action_videoframes() {
       case "$grid" in
         3x3|4x4|5x5) : ;;
         *)
-          progress_error "$(gettext 'Contact grid must be 3x3, 4x4 or 5x5.')"
-          return 2
+          if [ -n "$contact_config" ]; then
+            :
+          else
+            progress_error "$(gettext 'Contact grid must be 3x3, 4x4 or 5x5.')"
+            return 2
+          fi
           ;;
       esac
       ;;
@@ -11129,13 +11251,12 @@ action_videoframes() {
   video_utility_init || return 1
 
   # KIMNG_FRAME_MANDATORY_REVIEW
-  local KIM_VIDEO_FRAME_REVIEW_DIRECTORY=''
   local frame_plan="$KIMDIR/video-frames.review"
   local frame_request="$KIMDIR/video-frames.destination"
   local frame_result frame_source frame_status frame_detail
   local frame_time frame_size frame_target frame_tag
   local frame_duration frame_dir frame_base frame_stem frame_number
-  local -A frame_reserved=()
+  local -A frame_reserved=() frame_approved_targets=()
 
   while :; do
     : > "$frame_plan" || return 1
@@ -11188,6 +11309,18 @@ action_videoframes() {
             frame_tag=contact-sheet
             frame_size="$(( ${grid%x*} * 320 ))x$(( ${grid#*x} * 180 + 40 ))"
             frame_detail="Contact sheet: $grid grid, evenly sampled."
+
+            if [ -n "$contact_config" ]; then
+              if contact_info="$(python3 "$DISPATCHER_DIR/kim_video_dialog.py" \
+                contact-plan "$contact_config" "$frame_source" \
+                2>"$KIMDIR/contact-plan.error")"; then
+                IFS=$'\t' read -r frame_size frame_time frame_detail \
+                  <<< "$contact_info"
+              else
+                frame_status=Blocked
+                frame_detail="$(cat "$KIMDIR/contact-plan.error")"
+              fi
+            fi
             ;;
         esac
 
@@ -11208,7 +11341,8 @@ action_videoframes() {
 
           frame_number="$VIDEO_UTILITY_NEXT_NUMBER"
 
-          while [ -n "${frame_reserved[$frame_target]:-}" ]; do
+          while [ -n "${frame_reserved[$frame_target]:-}" ] ||
+              [ -e "$frame_target" ] || [ -L "$frame_target" ]; do
             frame_target="$frame_dir/$(affixed_filename \
               "$frame_stem" "$frame_tag" "$ext" \
               "$frame_number" "_" "_")"
@@ -11225,10 +11359,18 @@ action_videoframes() {
         "$frame_detail" "$mode" >> "$frame_plan"
     done
 
+    frame_review_args=(
+      frame-review "$frame_plan" "$frame_request"
+      "$KIM_VIDEO_FRAME_REVIEW_DIRECTORY"
+    )
+
+    if [ -n "$contact_config" ]; then
+      frame_review_args+=("$contact_config")
+    fi
+
     if preview_run python3 \
       "$DISPATCHER_DIR/kim_video_dialog.py" \
-      frame-review "$frame_plan" "$frame_request" \
-      "$KIM_VIDEO_FRAME_REVIEW_DIRECTORY"; then
+      "${frame_review_args[@]}"; then
       break
     else
       frame_result=$?
@@ -11236,8 +11378,18 @@ action_videoframes() {
 
     if [ "$frame_result" -eq 130 ] &&
        [ -s "$frame_request" ]; then
-      IFS= read -r -d '' KIM_VIDEO_FRAME_REVIEW_DIRECTORY \
+      local requested_frame_destination=''
+      IFS= read -r -d '' requested_frame_destination \
         < "$frame_request" || return 1
+
+      # Back returns to the designer without changing the
+      # selected output directory or discarding its settings.
+      if [ -n "$contact_config" ] &&
+         [ "$requested_frame_destination" = KIMNG_CONTACT_BACK ]; then
+        continue 2
+      fi
+
+      KIM_VIDEO_FRAME_REVIEW_DIRECTORY="$requested_frame_destination"
 
       if [ -n "$KIM_VIDEO_FRAME_REVIEW_DIRECTORY" ]; then
         [[ "$KIM_VIDEO_FRAME_REVIEW_DIRECTORY" = /* ]] || {
@@ -11264,6 +11416,12 @@ action_videoframes() {
     return "$frame_result"
   done
 
+  break
+  done
+
+  video_reviewed_targets "$frame_plan" 8 4 5 frame_approved_targets ||
+    return 1
+
   if [ -n "$KIM_VIDEO_FRAME_REVIEW_DIRECTORY" ]; then
     [ -d "$KIM_VIDEO_FRAME_REVIEW_DIRECTORY" ] &&
     [ ! -L "$KIM_VIDEO_FRAME_REVIEW_DIRECTORY" ] &&
@@ -11275,7 +11433,7 @@ action_videoframes() {
   fi
 
   ref="$(progress_open "${#files[@]}" "$(gettext 'KIMng - Extracting video frames…')")" || return 1
-  trap 'video_cleanup_owned_process; exit 130' INT TERM HUP
+  trap 'publication_stop_owned_child; video_cleanup_owned_process; exit 130' INT TERM HUP
   report_init
   for source in "${files[@]}"; do
     index=$((index + 1))
@@ -11309,16 +11467,26 @@ action_videoframes() {
           progress_value "$ref" "$index"
           continue
         }
-        tag="frame-${sample//:/-}"
         ;;
       thumbnail)
         sample="$(awk -v d="$duration" 'BEGIN { printf "%.3f", d/2 }')"
-        tag=thumbnail
         ;;
-      contact) tag=contact-sheet ;;
+      contact) : ;;
     esac
-    video_utility_target "$source" "$tag" "$ext"
-    target="$VIDEO_UTILITY_TARGET"; target_number="$VIDEO_UTILITY_NEXT_NUMBER"
+    target="${frame_approved_targets[$source]:-}"
+
+    if [ -z "$target" ]; then
+      report_fail "$source: $(gettext 'No approved output filename; review the operation again.')"
+      progress_value "$ref" "$index"
+      continue
+    fi
+
+    if [ -e "$target" ] || [ -L "$target" ]; then
+      report_fail "$source: $(gettext 'Approved destination is occupied; review the operation again.')"
+      progress_value "$ref" "$index"
+      continue
+    fi
+
     stage="$(tmp_for_target "$target")" || {
       report_fail "$source: $(gettext 'staging failed')"
       progress_value "$ref" "$index"
@@ -11326,7 +11494,21 @@ action_videoframes() {
     }
     local error_file="${stage%/*}/ffmpeg.stderr"
     rc=0
-    if [ "$mode" = contact ]; then
+    if [ "$mode" = contact ] && [ -n "$contact_config" ]; then
+      progress_label "$ref" "$(gettext 'Rendering video contact sheet…')" ||
+        return 1
+
+      publication_run_monitored "$ref" /dev/null "$error_file" \
+        env QT_QPA_PLATFORM=offscreen \
+        python3 "$DISPATCHER_DIR/kim_video_dialog.py" \
+        contact-render "$contact_config" "$source" "$stage" || rc=$?
+
+      if [ "$rc" -eq 0 ]; then
+        python3 "$DISPATCHER_DIR/kim_video_dialog.py" \
+          contact-check "$contact_config" "$source" || rc=$?
+      fi
+
+    elif [ "$mode" = contact ]; then
       # Sample the timeline uniformly; preserve ffmpeg filter escaping for
       # untrusted filenames without changing the quoted filter expression.
       local columns="${grid%x*}" rows="${grid#*x}"
@@ -11360,7 +11542,16 @@ action_videoframes() {
       progress_value "$ref" "$index"
       continue
     fi
-    if video_utility_publish "$ref" "$stage" "$source" "$tag" "$ext" "$target" "$target_number"; then
+    if [ -n "$contact_config" ] &&
+       ! python3 "$DISPATCHER_DIR/kim_video_dialog.py" \
+         contact-check "$contact_config" "$source"; then
+      report_fail "$source: $(gettext 'Video changed after approval')"
+      rm -f -- "$stage"
+      progress_value "$ref" "$index"
+      continue
+    fi
+
+    if video_reviewed_publish "$ref" "$stage" "$target"; then
       report_ok
     else
       report_fail "$source: $(gettext 'publication failed or operation interrupted')"
@@ -11448,7 +11639,7 @@ action_videoaudio() {
   local mute_result mute_source mute_codec mute_count
   local mute_status mute_detail mute_extension mute_target
   local mute_directory mute_base mute_stem mute_number
-  local -A mute_reserved=()
+  local -A mute_reserved=() mute_approved_targets=()
 
   if [ "$mode" = mute ]; then
     while :; do
@@ -11512,7 +11703,8 @@ action_videoaudio() {
               mute_stem="${mute_base%.*}"
               mute_number=1
 
-              while [ -n "${mute_reserved[$mute_target]:-}" ]; do
+              while [ -n "${mute_reserved[$mute_target]:-}" ] ||
+                    [ -e "$mute_target" ] || [ -L "$mute_target" ]; do
                 mute_target="$mute_directory/$(affixed_filename \
                   "$mute_stem" muted "$mute_extension" \
                   "$mute_number" "_" "-")"
@@ -11568,6 +11760,10 @@ action_videoaudio() {
 
       return "$mute_result"
     done
+
+    # Bind execution to the exact reviewed output inventory.
+    video_reviewed_targets "$mute_plan" 6 3 4 mute_approved_targets ||
+      return 1
 
     # Destination could have changed after the review.
     if [ -n "$KIM_MUTE_REVIEW_DIRECTORY" ]; then
@@ -11661,8 +11857,21 @@ action_videoaudio() {
           esac
           ;;
       esac
-      video_utility_target "$source" "$tag" "$extension" "-"
-      target="$VIDEO_UTILITY_TARGET"; target_number="$VIDEO_UTILITY_NEXT_NUMBER"
+      target="${mute_approved_targets[$source]:-}"
+
+      if [ -z "$target" ]; then
+        report_fail "$source: $(gettext 'No approved output filename; review the operation again.')"
+        progress_value "$ref" "$index"
+        continue
+      fi
+
+      if [ -e "$target" ] || [ -L "$target" ]; then
+        report_fail "$source: $(gettext 'Approved destination is occupied; review the operation again.')"
+        progress_value "$ref" "$index"
+        continue
+      fi
+
+      target_number=0
     fi
     stage="$(tmp_for_target "$target")" || {
       report_fail "$source: $(gettext 'staging failed')"
@@ -11740,7 +11949,15 @@ action_videoaudio() {
       progress_value "$ref" "$index"
       continue
     fi
-    if video_utility_publish "$ref" "$stage" "$source" "$tag" "$extension" "$target" "$target_number" "-"; then
+    local publication_rc=0
+
+    if [ "$mode" = mute ]; then
+      video_reviewed_publish "$ref" "$stage" "$target" || publication_rc=$?
+    else
+      video_utility_publish "$ref" "$stage" "$source" "$tag" "$extension" "$target" "$target_number" "-" || publication_rc=$?
+    fi
+
+    if [ "$publication_rc" -eq 0 ]; then
       report_ok
     else
       report_fail "$source: $(gettext 'publication failed or operation interrupted')"
@@ -11976,14 +12193,9 @@ action_videogif() {
 SLIDESHOW_OWNED_MAGICK_PID=''
 
 slideshow_stop_owned_magick() {
-  local pid="${SLIDESHOW_OWNED_MAGICK_PID:-}" attempt
+  local pid="${SLIDESHOW_OWNED_MAGICK_PID:-}"
   [ -n "$pid" ] || return 0
-  kill -TERM -- "-$pid" 2>/dev/null || kill -TERM "$pid" 2>/dev/null || true
-  for ((attempt = 0; attempt < 20; attempt++)); do
-    kill -0 "$pid" 2>/dev/null || break
-    sleep 0.1
-  done
-  kill -KILL -- "-$pid" 2>/dev/null || kill -KILL "$pid" 2>/dev/null || true
+  terminate_owned_process_group "$pid"
   wait "$pid" 2>/dev/null || true
   SLIDESHOW_OWNED_MAGICK_PID=''
 }

@@ -12,6 +12,8 @@ import subprocess
 import sys
 import time
 
+from kim_process import stop_owned_group
+
 
 def main():
     workspace=Path(sys.argv[1]); command=sys.argv[2:]
@@ -83,13 +85,7 @@ def main():
             (workspace/'job.cancelled').touch()
             call('setLabelText','Cancelling current operation… Waiting for cleanup.')
         if child is not None:
-            try: os.killpg(child.pid,signal.SIGTERM)
-            except ProcessLookupError: pass
-            deadline=time.monotonic()+2
-            while observed_exit() is None and time.monotonic()<deadline: time.sleep(.05)
-            # Kill surviving delegates too, even if the group leader exited.
-            try: os.killpg(child.pid,signal.SIGKILL)
-            except ProcessLookupError: pass
+            stop_owned_group(child)
             child.wait()
 
 

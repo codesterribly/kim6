@@ -23,6 +23,7 @@ from PySide6.QtWidgets import (
     QSpinBox, QStackedWidget, QTableWidget, QHBoxLayout,
     QTableWidgetItem, QVBoxLayout, QWidget, QHeaderView,
 )
+from kim_process import open_inspection_fd
 
 
 class PDFError(Exception):
@@ -42,9 +43,7 @@ def identity(path):
 
 def open_source(path):
     try:
-        return os.open(
-            path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NOATIME
-        )
+        return open_inspection_fd(path)
     except OSError as exc:
         raise PDFError(
             f"Cannot safely open PDF without changing atime: "

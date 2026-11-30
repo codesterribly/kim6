@@ -29,7 +29,7 @@ import kim_recipe_image as image
 from kim_process import checkpoint, open_inspection_fd, run_process, stage
 from kim_psd_source import LIMITS, source_session
 from kim_recipe_core import component, directory_binding, source_identity
-from kim_story_publication import _open_directory_chain, rename_no_replace
+from kim_process import _open_directory_chain, rename_no_replace
 
 WEBSITE_SIZES = (16, 32, 96)
 LINUX_SIZES = (16, 22, 24, 32, 48, 64, 128, 256, 512)

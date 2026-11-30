@@ -21,6 +21,8 @@ from urllib.parse import urlsplit
 import uuid
 import zipfile
 
+from kim_process import _open_directory_chain, rename_no_replace
+
 
 GALLERY_TYPES = ("travelogue", "photo-essay", "illustrated-story", "simple-gallery")
 VISUAL_STYLES = ("classic", "modern", "dramatic", "simple-light", "simple-dark")
@@ -1788,6 +1790,33 @@ def make_document(title, introduction, elements, *, style, hide_filenames,
     return doc
 
 
+def _save_private_image(image, output, coder, error, quality=None):
+    """Encode and verify an image inside the private publication workspace."""
+    from PySide6.QtCore import QIODevice, QSaveFile
+
+    safe_output = QSaveFile(str(output))
+    safe_output.setDirectWriteFallback(False)
+
+    if not safe_output.open(QIODevice.WriteOnly):
+        raise ValueError(error)
+
+    encoded = (
+        image.save(safe_output, coder)
+        if quality is None
+        else image.save(safe_output, coder, quality)
+    )
+    if not encoded or not safe_output.commit():
+        safe_output.cancelWriting()
+        raise ValueError(error)
+
+    os.chmod(output, 0o600)
+
+    if coder == "JPEG":
+        _verify_private_jpeg(output)
+    else:
+        _verify_private_png(output)
+
+
 def prepare_publication(document: StoryDocument, workspace: str, *,
                         cancelled=lambda: False, progress=lambda *_: None) -> PreparedPublication:
     """Decode and encode bounded derivatives via KIMng's protected reader.
@@ -1841,16 +1870,7 @@ def prepare_publication(document: StoryDocument, workspace: str, *,
             painter.end()
             output = root / element.output_image
             output.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-            from PySide6.QtCore import QIODevice, QSaveFile
-            safe_output = QSaveFile(str(output))
-            safe_output.setDirectWriteFallback(False)
-            if not safe_output.open(QIODevice.WriteOnly):
-                raise ValueError("Could not create a safe JPEG derivative")
-            if not rgb.save(safe_output, "JPEG", jpeg_quality) or not safe_output.commit():
-                safe_output.cancelWriting()
-                raise ValueError("Could not create a safe JPEG derivative")
-            os.chmod(output, 0o600)
-            _verify_private_jpeg(output)
+            _save_private_image(rgb, output, "JPEG", "Could not create a safe JPEG derivative", jpeg_quality)
 
             # Generate thumbnail directly from the safely prepared display derivative
             # without reopening the original file, preserving aspect ratio and never upscaling.
@@ -1864,15 +1884,7 @@ def prepare_publication(document: StoryDocument, workspace: str, *,
                 thumb_img = rgb
             thumb_output = root / thumb_rel
             thumb_output.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-            safe_thumb = QSaveFile(str(thumb_output))
-            safe_thumb.setDirectWriteFallback(False)
-            if not safe_thumb.open(QIODevice.WriteOnly):
-                raise ValueError("Could not create a safe thumbnail derivative")
-            if not thumb_img.save(safe_thumb, "JPEG", THUMBNAIL_QUALITY) or not safe_thumb.commit():
-                safe_thumb.cancelWriting()
-                raise ValueError("Could not create a safe thumbnail derivative")
-            os.chmod(thumb_output, 0o600)
-            _verify_private_jpeg(thumb_output)
+            _save_private_image(thumb_img, thumb_output, "JPEG", "Could not create a safe thumbnail derivative", THUMBNAIL_QUALITY)
 
             photo_meta = ()
             if document.show_photo_metadata:
@@ -1918,16 +1930,7 @@ def prepare_publication(document: StoryDocument, workspace: str, *,
         if assets_root.is_symlink() or assets_root.stat().st_uid != os.getuid():
             raise ValueError("Private asset workspace is unsafe")
         logo_output = root / LOGO_RELATIVE_PATH
-        from PySide6.QtCore import QIODevice, QSaveFile
-        safe_logo = QSaveFile(str(logo_output))
-        safe_logo.setDirectWriteFallback(False)
-        if not safe_logo.open(QIODevice.WriteOnly):
-            raise ValueError("Could not create a safe PNG logo derivative")
-        if not rgba_logo.save(safe_logo, "PNG") or not safe_logo.commit():
-            safe_logo.cancelWriting()
-            raise ValueError("Could not create a safe PNG logo derivative")
-        os.chmod(logo_output, 0o600)
-        _verify_private_png(logo_output)
+        _save_private_image(rgba_logo, logo_output, "PNG", "Could not create a safe PNG logo derivative")
         if tuple(identity(document.logo_source)) != document.logo_source_identity:
             raise ValueError("Logo image changed while preparing")
         logo_digest = hashlib.sha256(logo_output.read_bytes()).hexdigest()
@@ -2056,6 +2059,60 @@ def validate_prepared(prepared: PreparedPublication, *, cancelled=lambda: False)
                 raise ValueError(f"Prepared thumbnail changed after Review Changes: {Path(image.source).name}")
 
 
+def _write_private_payload(directory_fd, name, payload):
+    """Write and synchronize one exclusive private publication resource."""
+    fd = os.open(
+        name,
+        os.O_WRONLY | os.O_CREAT | os.O_EXCL |
+        getattr(os, "O_NOFOLLOW", 0),
+        0o600,
+        dir_fd=directory_fd,
+    )
+    with os.fdopen(fd, "wb") as stream:
+        stream.write(payload)
+        stream.flush()
+        os.fsync(stream.fileno())
+
+
+def _cleanup_publication_stage(parent_fd, name, expected, *, recursive):
+    """Remove only the recorded staging directory in the pinned parent."""
+    import logging
+    import stat
+
+    if expected is None:
+        return False
+
+    try:
+        current = os.stat(
+            name, dir_fd=parent_fd, follow_symlinks=False
+        )
+
+        if (
+            not stat.S_ISDIR(current.st_mode)
+            or (current.st_dev, current.st_ino) != expected
+        ):
+            logging.getLogger(__name__).warning(
+                "Publication staging identity changed; cleanup skipped: %s",
+                name,
+            )
+            return False
+
+        if recursive:
+            shutil.rmtree(name, dir_fd=parent_fd)
+        else:
+            os.rmdir(name, dir_fd=parent_fd)
+
+        return True
+
+    except FileNotFoundError:
+        return True
+    except OSError as exc:
+        logging.getLogger(__name__).warning(
+            "Publication staging cleanup failed: %s", exc
+        )
+        return False
+
+
 def publish_prepared(prepared: PreparedPublication, destination: str, *,
                      cancelled=lambda: False, progress=lambda *_: None,
                      approved_parent_identity=None) -> str:
@@ -2083,11 +2140,14 @@ def publish_prepared(prepared: PreparedPublication, destination: str, *,
     stage_name = f".{target.name}.kimng-stage-{uuid.uuid4().hex}"
     stage_path = parent / stage_name
     published = False
+    stage_identity = None
     try:
         current_parent = os.fstat(pfd)
         if (current_parent.st_dev, current_parent.st_ino) != (parent_info.st_dev, parent_info.st_ino):
             raise ValueError("Publication parent changed after Review Changes")
         os.mkdir(stage_name, mode=0o700, dir_fd=pfd)
+        created = os.stat(stage_name, dir_fd=pfd, follow_symlinks=False)
+        stage_identity = (created.st_dev, created.st_ino)
         root_fd = os.open(stage_name, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0), dir_fd=pfd)
         try:
             os.mkdir("images", mode=0o700, dir_fd=root_fd)
@@ -2105,22 +2165,14 @@ def publish_prepared(prepared: PreparedPublication, destination: str, *,
                     payload = source.read_bytes()
                     if hashlib.sha256(payload).hexdigest() != image.sha256:
                         raise ValueError(f"Prepared image changed after Review Changes: {leaf}")
-                    fd = os.open(leaf, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600, dir_fd=image_fd)
-                    with os.fdopen(fd, "wb") as stream:
-                        stream.write(payload)
-                        stream.flush()
-                        os.fsync(stream.fileno())
+                    _write_private_payload(image_fd, leaf, payload)
                     if image.thumb_relative_path:
                         thumb_leaf = Path(image.thumb_relative_path).name
                         thumb_source = Path(image.thumb_staged_path)
                         thumb_payload = thumb_source.read_bytes()
                         if hashlib.sha256(thumb_payload).hexdigest() != image.thumb_sha256:
                             raise ValueError(f"Prepared thumbnail changed after Review Changes: {thumb_leaf}")
-                        tfd = os.open(thumb_leaf, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600, dir_fd=thumb_fd)
-                        with os.fdopen(tfd, "wb") as stream:
-                            stream.write(thumb_payload)
-                            stream.flush()
-                            os.fsync(stream.fileno())
+                        _write_private_payload(thumb_fd, thumb_leaf, thumb_payload)
                     progress(image_number, len(prepared.images) + 3 + len(output_pages(prepared.document)),
                              Path(image.source).name)
                 if prepared.logo is not None:
@@ -2135,11 +2187,7 @@ def publish_prepared(prepared: PreparedPublication, destination: str, *,
                     os.mkdir("assets", mode=0o700, dir_fd=root_fd)
                     assets_fd = os.open("assets", os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0), dir_fd=root_fd)
                     try:
-                        lfd = os.open("logo.png", os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600, dir_fd=assets_fd)
-                        with os.fdopen(lfd, "wb") as stream:
-                            stream.write(logo_payload)
-                            stream.flush()
-                            os.fsync(stream.fileno())
+                        _write_private_payload(assets_fd, "logo.png", logo_payload)
                     finally:
                         os.close(assets_fd)
                 for name, payload in (("style.css", prepared.style_css.encode("utf-8")),
@@ -2149,11 +2197,7 @@ def publish_prepared(prepared: PreparedPublication, destination: str, *,
                                       *((name, page.encode("utf-8")) for name, page in prepared.pages)):
                     if cancelled():
                         raise InterruptedError("Website publication was cancelled")
-                    fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600, dir_fd=root_fd)
-                    with os.fdopen(fd, "wb") as stream:
-                        stream.write(payload)
-                        stream.flush()
-                        os.fsync(stream.fileno())
+                    _write_private_payload(root_fd, name, payload)
                 progress(len(prepared.images) + 3 + len(output_pages(prepared.document)),
                          len(prepared.images) + 3 + len(output_pages(prepared.document)),
                          "Verifying gallery")
@@ -2187,9 +2231,13 @@ def publish_prepared(prepared: PreparedPublication, destination: str, *,
         published = True
         return str(target)
     finally:
-        os.close(pfd)
-        if not published and stage_path.exists() and not stage_path.is_symlink():
-            shutil.rmtree(stage_path)
+        try:
+            if not published:
+                _cleanup_publication_stage(
+                    pfd, stage_name, stage_identity, recursive=True
+                )
+        finally:
+            os.close(pfd)
 
 
 def publish_prepared_zip(prepared: PreparedPublication, destination: str, *,
@@ -2227,14 +2275,15 @@ def publish_prepared_zip(prepared: PreparedPublication, destination: str, *,
     stage_dir_fd = None
     stage_file_fd = None
     stage_file_name = "gallery.zip"
-    stage_created = False
+    stage_identity = None
     published = False
     try:
         current_parent = os.fstat(pfd)
         if (current_parent.st_dev, current_parent.st_ino) != actual_parent_identity:
             raise ValueError("Publication parent changed after Review Changes")
         os.mkdir(stage_dir_name, mode=0o700, dir_fd=pfd)
-        stage_created = True
+        created = os.stat(stage_dir_name, dir_fd=pfd, follow_symlinks=False)
+        stage_identity = (created.st_dev, created.st_ino)
         stage_dir_fd = os.open(
             stage_dir_name,
             os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0),
@@ -2334,13 +2383,18 @@ def publish_prepared_zip(prepared: PreparedPublication, destination: str, *,
                     os.unlink(stage_file_name, dir_fd=stage_dir_fd)
                 except FileNotFoundError:
                     pass
+                except OSError as exc:
+                    import logging
+                    logging.getLogger(__name__).warning(
+                        "ZIP staging file cleanup failed: %s", exc
+                    )
             os.close(stage_dir_fd)
-        if stage_created:
-            try:
-                os.rmdir(stage_dir_name, dir_fd=pfd)
-            except FileNotFoundError:
-                pass
-        os.close(pfd)
+        try:
+            _cleanup_publication_stage(
+                pfd, stage_dir_name, stage_identity, recursive=False
+            )
+        finally:
+            os.close(pfd)
 
 
 def _verify_zip(stage_name: str, parent_fd: int, expected_digests: dict[str, str], *,
@@ -2483,40 +2537,3 @@ def _verify_html_references(text: str, page_name: str, inventory: set[str], read
             raise ValueError("Website references a missing or unsafe local asset")
         if marker and (not target.endswith(".html") or f'id="{marker}"' not in (text if target == page_name else read_page(target))):
             raise ValueError("Website contains a broken navigation link")
-
-
-def rename_no_replace(source_fd, source_name, parent_fd, target, *,
-                      label="Publication", availability=None):
-    """Atomically publish a reviewed file or directory on the same filesystem."""
-    import ctypes
-    import errno
-
-    libc = ctypes.CDLL(None, use_errno=True)
-    renameat2 = getattr(libc, "renameat2", None)
-    if renameat2 is None:
-        raise RuntimeError(
-            f"Safe no-replace {availability or label} publication is unavailable on this system")
-    renameat2.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int,
-                          ctypes.c_char_p, ctypes.c_uint]
-    renameat2.restype = ctypes.c_int
-    if renameat2(source_fd, os.fsencode(source_name), parent_fd,
-                 os.fsencode(target.name), 1) != 0:
-        error = ctypes.get_errno()
-        if error == errno.EEXIST:
-            raise FileExistsError(f"{label} destination appeared after review: {target}")
-        raise OSError(error, os.strerror(error), str(target))
-
-
-def _open_directory_chain(path: Path) -> int:
-    """Open every component without following symlinks; return the pinned fd."""
-    flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
-    fd = os.open("/", flags)
-    try:
-        for component in path.parts[1:]:
-            next_fd = os.open(component, flags, dir_fd=fd)
-            os.close(fd)
-            fd = next_fd
-        return fd
-    except Exception:
-        os.close(fd)
-        raise

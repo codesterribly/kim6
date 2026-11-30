@@ -70,7 +70,7 @@ def stage(message):
     elif os.environ.get('KIM_JOB_STAGE'): Path(os.environ['KIM_JOB_STAGE']).write_text(message)
 
 
-def _stop_owned_group(process):
+def stop_owned_group(process):
     try:
         os.killpg(process.pid, signal.SIGTERM)
     except ProcessLookupError:
@@ -110,7 +110,7 @@ def run_process(args, timeout=150, *, on_poll=None,
                 continue
     except BaseException:
         if own_group:
-            _stop_owned_group(process)
+            stop_owned_group(process)
             process.communicate()
         else:
             try:
@@ -234,6 +234,44 @@ def _cli(argv):
     os.close(fd)
     return 2
 
+
+
+
+def rename_no_replace(source_fd, source_name, parent_fd, target, *,
+                      label="Publication", availability=None):
+    """Atomically publish a reviewed file or directory on the same filesystem."""
+    import ctypes
+    import errno
+
+    libc = ctypes.CDLL(None, use_errno=True)
+    renameat2 = getattr(libc, "renameat2", None)
+    if renameat2 is None:
+        raise RuntimeError(
+            f"Safe no-replace {availability or label} publication is unavailable on this system")
+    renameat2.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int,
+                          ctypes.c_char_p, ctypes.c_uint]
+    renameat2.restype = ctypes.c_int
+    if renameat2(source_fd, os.fsencode(source_name), parent_fd,
+                 os.fsencode(target.name), 1) != 0:
+        error = ctypes.get_errno()
+        if error == errno.EEXIST:
+            raise FileExistsError(f"{label} destination appeared after review: {target}")
+        raise OSError(error, os.strerror(error), str(target))
+
+
+def _open_directory_chain(path: Path) -> int:
+    """Open every component without following symlinks; return the pinned fd."""
+    flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
+    fd = os.open("/", flags)
+    try:
+        for component in path.parts[1:]:
+            next_fd = os.open(component, flags, dir_fd=fd)
+            os.close(fd)
+            fd = next_fd
+        return fd
+    except Exception:
+        os.close(fd)
+        raise
 
 if __name__ == '__main__':
     raise SystemExit(_cli(sys.argv[1:]))

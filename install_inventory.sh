@@ -94,6 +94,7 @@ LICENSE.md|LICENSE.md|0644
 src/bin/kim_collage_dialog.py|bin/kim_collage_dialog.py|0644
 src/bin/kim_contactsheet_dialog.py|bin/kim_contactsheet_dialog.py|0644
 src/bin/kim_video_dialog.py|bin/kim_video_dialog.py|0644
+src/bin/kim_video_contactsheet.py|bin/kim_video_contactsheet.py|0644
 src/bin/kim_album_dialog.py|bin/kim_album_dialog.py|0644
 src/bin/kim_settings_dialog.py|bin/kim_settings_dialog.py|0644
 src/bin/kim_manual_viewer.py|bin/kim_manual_viewer.py|0644

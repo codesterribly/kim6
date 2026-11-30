@@ -10,7 +10,7 @@ import sys
 from kim_recipe_core import RecipeError
 from kim_recipe_dates import specific, explicit, timezone, assignments, display, epoch_ns
 from kim_recipe_image import capture_date, NO_LEGACY_IPTC, canonical_file_type
-from kim_process import run_process
+from kim_process import run_process, open_inspection_fd
 
 
 def ensure_still_capture_input(path, preview=False):
@@ -22,7 +22,8 @@ def ensure_still_capture_input(path, preview=False):
     """
     import struct
     import os
-    with os.fdopen(os.open(path,os.O_RDONLY | (os.O_NOFOLLOW|os.O_NOATIME if preview else 0)),'rb') as stream:
+    fd = open_inspection_fd(path) if preview else os.open(path, os.O_RDONLY)
+    with os.fdopen(fd, 'rb') as stream:
         signature=stream.read(12)
         png=signature.startswith(b'\x89PNG\r\n\x1a\n')
         webp=signature[:4]==b'RIFF' and signature[8:12]==b'WEBP'

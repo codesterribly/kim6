@@ -2451,28 +2451,7 @@ class PhotoStoryDialog(QDialog):
         if cancel_story:
             return
         if output:
-            self._show_publication_complete(output)
-
-    def _show_publication_complete(self, output):
-        message = QMessageBox(self)
-        is_zip = Path(output).suffix.casefold() == ".zip"
-        message.setWindowTitle("Gallery created")
-        message.setIcon(QMessageBox.Information)
-        message.setText("Your offline gallery is ready.")
-        message.setInformativeText(output)
-        open_site = message.addButton("Open ZIP archive" if is_zip else "Open gallery",
-                                      QMessageBox.AcceptRole)
-        open_folder = message.addButton("Open containing folder" if is_zip else "Open folder",
-                                        QMessageBox.ActionRole)
-        message.addButton(QMessageBox.Close)
-        message.exec()
-        clicked = message.clickedButton()
-        if clicked == open_site:
-            path = output if is_zip else str(Path(output) / "index.html")
-            QDesktopServices.openUrl(QUrl.fromLocalFile(path))
-        elif clicked == open_folder:
-            folder = str(Path(output).parent) if is_zip else output
-            QDesktopServices.openUrl(QUrl.fromLocalFile(folder))
+            self._validate_editor_destination()
 
     def _finish_close_if_ready(self):
         if self._closing and self.sequence_view.thumbnail_worker is None:
