@@ -292,7 +292,7 @@ class CorrectnessTests(unittest.TestCase):
 
     def test_collage_publication_numbers_actual_occupied_names(self):
         from support import Workspace
-        from kim_collage_dialog import collision_message
+        from kim_create_dialog import creation_output
         w = Workspace();self.addCleanup(w.close);w.use_real_gallery_collage()
         w.env['KIMNG_CREATE_PICK_MORE']='0'
         source = w.ppm('source/photo.ppm');before = w.observe(source)
@@ -300,7 +300,11 @@ class CorrectnessTests(unittest.TestCase):
         for name in ('collage.png','collage_1.png','collage_2.png'):
             w.path('out/'+name).write_bytes(b'occupied')
         w.path('out/collage_3.png').symlink_to(w.path('out/missing'))
-        self.assertIn('collage_4.png',collision_message(str(output)))
+        requested, candidate = creation_output(
+            str(output), ('png',), (str(source),)
+        )
+        self.assertEqual(requested, output)
+        self.assertEqual(candidate, output.with_name('collage_4.png'))
         result=w.dispatch('collage','--layout','grid','--canvas','120x100','--gap','4','--fit','fit','--frame','none','--no-shadow','--output',output,'--',source)
         self.assertEqual(result.returncode,0,result.stderr)
         self.assertTrue(w.path('out/collage_4.png').is_file())

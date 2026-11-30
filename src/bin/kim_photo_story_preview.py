@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (
 )
 
 from kim_photo_selection import ThumbnailWorker
+from kim_photo_selection import start_thumbnail_worker
 from kim_preview import identity
 
 
@@ -825,9 +826,7 @@ class StoryPreviewWindow(QDialog):
             target_height = min(960, max(480, int(target_width * 0.75)))
             self.thumbnail_paths = list(paths)
             self.thumbnail_worker = ThumbnailWorker(paths, QSize(target_width, target_height), self)
-            self.thumbnail_worker.thumbnail_ready.connect(self._receive_thumbnail)
-            self.thumbnail_worker.finished.connect(self._thumbnail_worker_finished)
-            self.thumbnail_worker.start()
+            start_thumbnail_worker(self.thumbnail_worker, self._receive_thumbnail, self._thumbnail_worker_finished)
 
     def _show_cached(self, path, view):
         cached = self.image_cache.get(path)

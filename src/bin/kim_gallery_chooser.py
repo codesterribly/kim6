@@ -10,16 +10,16 @@ from pathlib import Path
 
 from PySide6.QtCore import Qt, QSize, QRectF, Signal
 from PySide6.QtGui import (
-    QColor, QFont, QIcon, QImage, QLinearGradient,
-    QPainter, QPainterPath, QPen, QPixmap,
+    QColor, QFont, QImage, QLinearGradient,
+    QPainter, QPainterPath, QPixmap,
 )
 from PySide6.QtWidgets import (
     QApplication, QDialog, QDialogButtonBox, QFrame,
-    QHBoxLayout, QLabel, QStyle, QVBoxLayout,
+    QHBoxLayout, QLabel, QVBoxLayout,
 )
 
 from kim_dialog_buttons import style_button, style_button_box
-from kim_photo_selection import ThumbnailWorker
+from kim_photo_selection import ThumbnailWorker, start_thumbnail_worker
 
 
 ART_WIDTH = 560
@@ -374,13 +374,9 @@ class GalleryChooser(QDialog):
         self.worker = ThumbnailWorker(
             paths, QSize(850, 650), self
         )
-        self.worker.thumbnail_ready.connect(
-            self.thumbnail_received
+        start_thumbnail_worker(
+            self.worker, self.thumbnail_received, self.thumbnails_finished
         )
-        self.worker.finished.connect(
-            self.thumbnails_finished
-        )
-        self.worker.start()
 
     def thumbnail_received(self, path, image, stamp):
         if image is None or image.isNull():

@@ -9,7 +9,7 @@ from pathlib import Path
 from kim_psd_source import WARNING as PSD_WARNING
 from kim_review_ui import DestinationControls, remember_dialog_size, review_buttons, review_title
 
-from PySide6.QtCore import QSize, Qt
+from PySide6.QtCore import QSize
 from PySide6.QtWidgets import (
     QApplication, QDialog, QHeaderView,
     QLabel, QTableWidget, QTableWidgetItem, QVBoxLayout,

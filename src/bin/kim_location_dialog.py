@@ -16,13 +16,14 @@ from PySide6.QtWidgets import (QApplication, QDialog, QVBoxLayout, QHBoxLayout,
     QStackedWidget, QGroupBox, QMessageBox, QSizePolicy, QToolButton, QTabWidget)
 
 from kim_location import (build_manual_proposal, proposal_problem, inspect_editor_gps, editor_gps_description,
-    TITLES, build_plan, coordinate, number, source_info, summarize, optional_gps, optional_gps_record, MAX_FILES)
+    TITLES, build_plan, coordinate, number, source_info, summarize, optional_gps, MAX_FILES)
 from kim_preview import verify_plan, save_plan, identity, absolute
 from kim_location_ui import (preferred_units, unit_preference, persist_units, altitude_to_metres,
     altitude_from_metres, distance, position_text, reference_caption, location_unit_choices,
     open_camera_map, output_description, location_result_message, camera_status, destination_status, blocked_destination, gps_metadata_changes, gps_summary_changes,
     LocationInspector, ElidedImageLabel, operation_inspector_rows, privacy_inspector_rows)
 from kim_photo_selection import choose_images, ThumbnailWorker, PhotoPreview, ImageList, photo_extensions
+from kim_photo_selection import start_thumbnail_worker
 from kim_location_map import LocationMap, check_graphical_session
 
 
@@ -720,8 +721,7 @@ class LocationDialog(QDialog):
         if self.closing or self.thumbnail_worker or not self.thumbnail_queue: return
         paths, self.thumbnail_queue = self.thumbnail_queue, []
         self.thumbnail_worker = ThumbnailWorker(paths, QSize(120, 90), self)
-        self.thumbnail_worker.thumbnail_ready.connect(self.receive_thumbnail)
-        self.thumbnail_worker.finished.connect(self.thumbnails_finished); self.thumbnail_worker.start()
+        start_thumbnail_worker(self.thumbnail_worker, self.receive_thumbnail, self.thumbnails_finished)
 
     def receive_thumbnail(self, path, image, stamp):
         try: valid = stamp is not None and identity(path) == stamp

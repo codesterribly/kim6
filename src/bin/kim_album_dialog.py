@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """KIMng PDF Album editor with ordered images, captions and page preview."""
-from kim_dialog_buttons import style_button, style_button_box
+from kim_dialog_buttons import style_button_box
 
 import os
 import sys
@@ -118,7 +118,7 @@ class AlbumDialog(OrderedImageDialog):
         )
 
         self.output = QLineEdit(
-            os.path.join(source_dir, "album.pdf")
+            os.path.join(source_dir, "pdfalbum.pdf")
         )
         browse = QPushButton("Browse…")
 
@@ -258,6 +258,8 @@ class AlbumDialog(OrderedImageDialog):
                     "Output exists. Proposed filename: "
                     + str(candidate)
                 )
+            else:
+                reason = "Planned output: " + str(candidate)
 
         except (OSError, ValueError) as exc:
             self.displayed_target = None
@@ -517,13 +519,9 @@ class AlbumDialog(OrderedImageDialog):
             return
 
         paths = self.paths()
-        requested, _ = creation_output(
-            self.output.text(), ("pdf",), paths
-        )
-
         values = [
             self.album_layout.currentData(),
-            str(requested),
+            self.displayed_target,
             self.caption_source.currentData(),
             str(self.capture_date.isChecked()).lower(),
             str(self.camera_lens.isChecked()).lower(),

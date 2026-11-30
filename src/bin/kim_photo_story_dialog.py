@@ -15,12 +15,12 @@ from PySide6.QtWidgets import (
     QApplication, QAbstractItemView, QCheckBox, QComboBox,
     QDialog, QDialogButtonBox, QFormLayout, QFrame, QHBoxLayout,
     QLabel, QLineEdit, QListWidget, QListWidgetItem, QPlainTextEdit,
-    QFileDialog, QMessageBox, QPushButton, QScrollArea, QSizePolicy, QSpinBox, QSplitter, QStackedWidget,
-    QStyledItemDelegate, QStyle, QStyleOptionViewItem, QVBoxLayout, QWidget, QToolButton,
+    QFileDialog, QMessageBox, QPushButton, QScrollArea, QSizePolicy, QSpinBox, QSplitter, QStyledItemDelegate, QStyle, QStyleOptionViewItem, QVBoxLayout, QWidget, QToolButton,
 )
 
 from kim_dialog_buttons import style_button, style_button_box
 from kim_photo_selection import CREATE_IMAGE_EXTENSIONS, ThumbnailWorker, choose_images
+from kim_photo_selection import start_thumbnail_worker
 from kim_preview import identity
 
 
@@ -491,9 +491,7 @@ class StorySequenceView(QWidget):
         paths = candidates[:8]
         self.thumbnail_items = {path: self._image_element_id(path) for path in paths}
         self.thumbnail_worker = ThumbnailWorker(paths, QSize(480, 340), self)
-        self.thumbnail_worker.thumbnail_ready.connect(self._receive_thumbnail)
-        self.thumbnail_worker.finished.connect(self._thumbnails_finished)
-        self.thumbnail_worker.start()
+        start_thumbnail_worker(self.thumbnail_worker, self._receive_thumbnail, self._thumbnails_finished)
 
     def _image_element_id(self, path):
         return next((item.id for item in self.sequence.elements

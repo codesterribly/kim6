@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """KIMng Contact Sheet configuration dialog for Qt 6."""
-from kim_dialog_buttons import style_button, style_button_box
+from kim_dialog_buttons import style_button_box
 
 import os
 import sys
@@ -11,13 +11,14 @@ from PySide6.QtGui import QColor, QImage, QPainter, QPixmap, QPen
 from PySide6.QtWidgets import (
     QApplication, QComboBox, QDialog, QDialogButtonBox,
     QFileDialog, QFormLayout, QHBoxLayout, QLabel,
-    QLineEdit, QPushButton, QVBoxLayout,
+    QLineEdit, QPushButton,
 )
 
-from PySide6.QtWidgets import QScrollArea, QWidget
 from kim_ui import tr
 from kim_create_dialog import (
-    CreationImages, OrderedImageDialog, creation_output, write_creation_settings,
+    CreationImages,
+    OrderedImageDialog,
+    write_creation_settings,
 )
 
 
@@ -26,29 +27,18 @@ class ContactSheetDialog(OrderedImageDialog):
         super().__init__()
         self.settings_file = settings_file
         self.setWindowTitle('KIMng - Contact sheet')
-        self.setMinimumWidth(600)
-        # KIMNG_CONTACTSHEET_SCROLL_LAYOUT_V1
-        # Bound the window height without shrinking its controls.
-        # The existing thumbnail list remains independently scrollable.
-        self.resize(720, 820)
-        self.setMaximumHeight(900)
+        from PySide6.QtWidgets import QSizePolicy
+        self.setMinimumWidth(800)
+        self.resize(1120, 740)
 
-        outer = QVBoxLayout(self)
-        outer.setContentsMargins(6, 6, 6, 6)
+        outer, splitter, left_layout, layout = (
+            self.creation_splitter_layout()
+        )
 
-        scroll = QScrollArea(self)
-        scroll.setWidgetResizable(True)
-        scroll.setFrameShape(QScrollArea.NoFrame)
-        outer.addWidget(scroll)
-
-        content = QWidget()
-        layout = QVBoxLayout(content)
-        layout.setContentsMargins(6, 6, 6, 6)
-        scroll.setWidget(content)
         self.ordered = CreationImages(self, 'PDF Contact Sheet', single_frame=True)
-        layout.addWidget(self.ordered)
+        left_layout.addWidget(self.ordered, 1)
         self.count = QLabel()
-        layout.addWidget(self.count)
+        left_layout.addWidget(self.count)
         form = QFormLayout()
         layout.addLayout(form)
 
@@ -105,7 +95,7 @@ class ContactSheetDialog(OrderedImageDialog):
         form.addRow("Heading:", self.heading)
 
         source_dir = str(Path(images[0]).absolute().parent) if images else str(Path.home())
-        self.output = QLineEdit(os.path.join(source_dir, 'contact-sheet.pdf'))
+        self.output = QLineEdit(os.path.join(source_dir, 'contactsheet.pdf'))
         browse = QPushButton('Browse…')
         row = QHBoxLayout()
         row.addWidget(self.output, 1)
@@ -122,7 +112,12 @@ class ContactSheetDialog(OrderedImageDialog):
 
         self.preview = QLabel()
         self.preview.setAlignment(Qt.AlignCenter)
-        self.preview.setFixedHeight(230)
+        self.preview.setMinimumHeight(160)
+        self.preview.setMaximumHeight(230)
+        self.preview.setMinimumWidth(0)
+        self.preview.setSizePolicy(
+            QSizePolicy.Ignored, QSizePolicy.Preferred
+        )
         self.preview.setAccessibleName(
             'Approximate contact sheet page preview'
         )
@@ -138,8 +133,8 @@ class ContactSheetDialog(OrderedImageDialog):
         style_button_box(buttons)
         self.create = buttons.button(QDialogButtonBox.Ok)
         self.create.setText('Create')
-        self.add_source_notice(layout)
-        layout.addWidget(buttons)
+        self.add_source_notice(outer)
+        outer.addWidget(buttons)
         browse.clicked.connect(self.choose_output)
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
@@ -468,14 +463,10 @@ class ContactSheetDialog(OrderedImageDialog):
 
         self.preview_note.setText(" ".join(notes))
 
-    # KIMNG_CONTACTSHEET_COMPACT_LIST_V1
     def compact_image_list(self):
-        """Show at most three thumbnail rows; retain scrolling."""
-        rows = min(
-            3,
-            max(1, self.ordered.images.count()),
-        )
-        self.ordered.images.setFixedHeight(12 + rows * 79)
+        """Allow the image list to fill its available pane."""
+        self.ordered.images.setMinimumHeight(180)
+        self.ordered.images.setMaximumHeight(16777215)
 
     def choose_output(self):
         filename, _ = QFileDialog.getSaveFileName(
@@ -484,42 +475,26 @@ class ContactSheetDialog(OrderedImageDialog):
         if filename:
             self.output.setText(filename)
 
+    def validate_creation_settings(self):
+        if any(char in self.heading.text() for char in ('\0', '\n', '\r')):
+            raise ValueError('Heading cannot contain line breaks or NUL.')
+
     def update_controls(self, *_):
-        ready, blocked, pending = self.ordered.counts()
-        paths = self.ordered.ordered_paths()
-        self.count.setText(f'{len(paths)} selected image(s)')
-        problem = ''
-        valid = True
-        try:
-            requested, candidate = creation_output(self.output.text(), ('pdf',), paths)
-            if requested != candidate:
-                problem = f'Output exists. Proposed filename: {candidate}'
-            if any(char in self.heading.text() for char in ('\0', '\n', '\r')):
-                raise ValueError('Heading cannot contain line breaks or NUL.')
-        except (OSError, ValueError) as exc:
-            problem = str(exc)
-            valid = False
-        if blocked:
-            problem = 'Remove or replace blocked images.'
-        elif pending:
-            problem = 'Inspecting selected images…'
-        elif not ready:
-            problem = 'Add at least one image.'
-        self.status.setText(problem)
-        self.create.setEnabled(valid and bool(ready) and not blocked and not pending)
+        self.update_creation_readiness(
+            ('pdf',), self.validate_creation_settings
+        )
 
     def accept(self):
         if self.finish_result is not None:
             return
-        self.update_controls()
-        if not self.create.isEnabled() or not self.ordered.validate_sources():
+        target = self.approve_creation_target()
+        if target is None:
             return
-        requested, _ = creation_output(self.output.text(), ('pdf',), self.ordered.ordered_paths())
         values = [
             self.paper.currentData(), self.orientation.currentData(),
             self.grid.currentData(), self.labels.currentData(),
             self.fit.currentData(), self.background.currentData(),
-            self.dpi.currentData(), self.heading.text(), str(requested),
+            self.dpi.currentData(), self.heading.text(), target,
             self.font_size.currentData(), self.label_placement.currentData(),
             *self.ordered.ordered_paths(),
         ]

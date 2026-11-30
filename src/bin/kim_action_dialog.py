@@ -6,16 +6,15 @@ from pathlib import Path
 from PySide6.QtCore import QTimer, QThread, Qt, QSize
 from PySide6.QtWidgets import (QApplication,QDialog,QVBoxLayout,QFormLayout,QLabel,
     QDialogButtonBox,QComboBox,QSpinBox,QLineEdit,QCheckBox,QPushButton,QFileDialog,QPlainTextEdit,
-    QTableWidget,QTableWidgetItem,QHeaderView,QAbstractItemView,QLayout,QHBoxLayout,QWidget,
+    QTableWidget,QTableWidgetItem,QHeaderView,QAbstractItemView,QHBoxLayout,QWidget,
     QGridLayout,QSizePolicy,QToolButton,QStyle)
 from kim_ui import RotationInput, with_help
 from kim_review_ui import review_buttons, review_title
 from PySide6.QtGui import QPixmap, QTransform
 from kim_recipe_image import copyright_settings
-from PySide6.QtCore import QSize
-from PySide6.QtGui import QIcon, QPixmap, QTransform
+from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import (
-    QWidget, QHBoxLayout, QScrollArea,
+    QScrollArea,
     QDoubleSpinBox, QFrame, QButtonGroup, QRadioButton
 )
 
@@ -312,7 +311,7 @@ class GeometryPlan(QThread):
         super().__init__(parent); self.files,self.headers,self.geometry=files,headers,geometry; self.lines=[]; self.rows=[]; self.error=None
 
     def run(self):
-        from kim_process import run_process, inspection_context
+        from kim_process import inspection_context
         try:
             with inspection_context(cancelled=self.isInterruptionRequested):
                 cache={}
@@ -1681,6 +1680,65 @@ class ActionDialog(QDialog):
 
 
 
+
+def _shared_transform_validate_destination(self):
+    from kim_destination import validate_shared_directory
+
+    if self.selected_policy() == 'overwrite':
+        return '', None
+    try:
+        return validate_shared_directory(self.destination_entry.text().strip()), None
+    except ValueError as error:
+        return None, str(error)
+
+
+def _shared_transform_update_output_controls(self):
+    policy = self.selected_policy()
+    is_create = policy == 'create'
+    self.destination_entry.setVisible(is_create)
+    self.browse_button.setVisible(is_create)
+
+    resolved, dest_error = self.validate_destination()
+    if not is_create:
+        self.destination_label.setText(
+            'Destination: Replace selected originals (confirmation required in Review Changes)'
+        )
+        self.destination_error.setText('')
+        self.destination_error.setVisible(False)
+    elif dest_error:
+        self.destination_label.setText('Destination: Invalid shared directory')
+        self.destination_error.setText(dest_error)
+        self.destination_error.setVisible(True)
+    else:
+        self.destination_label.setText(
+            'Destination: ' + (resolved or 'Beside each source')
+        )
+        self.destination_error.setText('')
+        self.destination_error.setVisible(False)
+
+    self.update_state()
+
+
+class _TransformFilenameLabel(QLabel):
+    """Display a filename without forcing the dialog wider."""
+
+    def __init__(self, filename, parent=None):
+        super().__init__(parent)
+        self._filename = str(filename)
+        self.setToolTip(self._filename)
+        self.setMinimumWidth(0)
+        self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        self.setText(self._filename)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.setText(self.fontMetrics().elidedText(
+            self._filename,
+            Qt.ElideMiddle,
+            max(0, self.contentsRect().width()),
+        ))
+
+
 class RotateBatchDialog(QDialog):
     """Review one independent rotation per image before publication."""
 
@@ -1790,7 +1848,7 @@ class RotateBatchDialog(QDialog):
         self.destination_entry = QLineEdit(self)
         self.destination_entry.setPlaceholderText('Beside each source (leave empty)')
         self.destination_entry.setAccessibleName('Shared destination directory')
-        self.browse_button = QPushButton('Change destination…')
+        self.browse_button = QPushButton('Change Destination…')
         destination_row.addWidget(self.destination_entry, 1)
         destination_row.addWidget(self.browse_button)
         outer.addLayout(destination_row)
@@ -1840,7 +1898,7 @@ class RotateBatchDialog(QDialog):
             label.setAlignment(Qt.AlignCenter)
             label.setWordWrap(True)
 
-        name = QLabel(Path(path).name)
+        name = _TransformFilenameLabel(Path(path).name)
         name.setToolTip(path)
         name.setWordWrap(True)
         name.setMaximumWidth(125)
@@ -2184,15 +2242,7 @@ class RotateBatchDialog(QDialog):
     def selected_policy(self):
         return 'overwrite' if self.overwrite_radio.isChecked() else 'create'
 
-    def validate_destination(self):
-        from kim_destination import validate_shared_directory
-
-        if self.selected_policy() == 'overwrite':
-            return '', None
-        try:
-            return validate_shared_directory(self.destination_entry.text().strip()), None
-        except ValueError as error:
-            return None, str(error)
+    validate_destination = _shared_transform_validate_destination
 
     def selected_destination(self):
         resolved, _err = self.validate_destination()
@@ -2215,31 +2265,7 @@ class RotateBatchDialog(QDialog):
             self.destination_entry.setText(selected)
             self.update_output_controls()
 
-    def update_output_controls(self):
-        policy = self.selected_policy()
-        is_create = policy == 'create'
-        self.destination_entry.setVisible(is_create)
-        self.browse_button.setVisible(is_create)
-
-        resolved, dest_error = self.validate_destination()
-        if not is_create:
-            self.destination_label.setText(
-                'Destination: Replace selected originals (confirmation required in Review Changes)'
-            )
-            self.destination_error.setText('')
-            self.destination_error.setVisible(False)
-        elif dest_error:
-            self.destination_label.setText('Destination: Invalid shared directory')
-            self.destination_error.setText(dest_error)
-            self.destination_error.setVisible(True)
-        else:
-            self.destination_label.setText(
-                'Destination: ' + (resolved or 'Beside each source')
-            )
-            self.destination_error.setText('')
-            self.destination_error.setVisible(False)
-
-        self.update_state()
+    update_output_controls = _shared_transform_update_output_controls
 
     def build_review_plan(self):
         import os
@@ -2414,7 +2440,7 @@ class RotateReviewDialog(QDialog):
         *,
         window_title=None,
         heading_verb='to rotate',
-        action_field_label='Rotation',
+        action_field_label='Action',
         plan_verifier=None,
     ):
         import os
@@ -2775,7 +2801,7 @@ class FlipBatchDialog(QDialog):
         self.destination_entry = QLineEdit(self)
         self.destination_entry.setPlaceholderText('Beside each source (leave empty)')
         self.destination_entry.setAccessibleName('Shared destination directory')
-        self.browse_button = QPushButton('Change destination…')
+        self.browse_button = QPushButton('Change Destination…')
         destination_row.addWidget(self.destination_entry, 1)
         destination_row.addWidget(self.browse_button)
         outer.addLayout(destination_row)
@@ -2827,7 +2853,7 @@ class FlipBatchDialog(QDialog):
             label.setAlignment(Qt.AlignCenter)
             label.setWordWrap(True)
 
-        name = QLabel(Path(path).name)
+        name = _TransformFilenameLabel(Path(path).name)
         name.setToolTip(path)
         name.setWordWrap(True)
         name.setMaximumWidth(125)
@@ -2985,15 +3011,7 @@ class FlipBatchDialog(QDialog):
     def selected_policy(self):
         return 'overwrite' if self.overwrite_radio.isChecked() else 'create'
 
-    def validate_destination(self):
-        from kim_destination import validate_shared_directory
-
-        if self.selected_policy() == 'overwrite':
-            return '', None
-        try:
-            return validate_shared_directory(self.destination_entry.text().strip()), None
-        except ValueError as error:
-            return None, str(error)
+    validate_destination = _shared_transform_validate_destination
 
     def selected_destination(self):
         resolved, _err = self.validate_destination()
@@ -3016,31 +3034,7 @@ class FlipBatchDialog(QDialog):
             self.destination_entry.setText(selected)
             self.update_output_controls()
 
-    def update_output_controls(self):
-        policy = self.selected_policy()
-        is_create = policy == 'create'
-        self.destination_entry.setVisible(is_create)
-        self.browse_button.setVisible(is_create)
-
-        resolved, dest_error = self.validate_destination()
-        if not is_create:
-            self.destination_label.setText(
-                'Destination: Replace selected originals (confirmation required in Review Changes)'
-            )
-            self.destination_error.setText('')
-            self.destination_error.setVisible(False)
-        elif dest_error:
-            self.destination_label.setText('Destination: Invalid shared directory')
-            self.destination_error.setText(dest_error)
-            self.destination_error.setVisible(True)
-        else:
-            self.destination_label.setText(
-                'Destination: ' + (resolved or 'Beside each source')
-            )
-            self.destination_error.setText('')
-            self.destination_error.setVisible(False)
-
-        self.update_state()
+    update_output_controls = _shared_transform_update_output_controls
 
     def build_review_plan(self):
         import os

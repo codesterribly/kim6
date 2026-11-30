@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Single-window Qt 6 configuration for KIMng's existing collage renderer."""
-from kim_dialog_buttons import style_button, style_button_box
+from kim_dialog_buttons import style_button_box
 
 import os
 import re
@@ -17,23 +17,11 @@ from PySide6.QtWidgets import (
 from PySide6.QtGui import QColor, QImage, QPainter, QPixmap, QPen
 from PySide6.QtCore import Qt, QRectF
 
-from kim_create_dialog import CreationImages, OrderedImageDialog
+from kim_create_dialog import (
+    CreationImages, OrderedImageDialog, creation_output,
+)
 
 
-def collision_message(filename):
-    """Advisory only: the renderer rechecks using create-only publication."""
-    name = filename.strip()
-    if not name: return ''
-    if not name.lower().endswith('.png'): name += '.png'
-    path = Path(os.path.abspath(name))
-    if not os.path.lexists(path): return ''
-    number = 1
-    while number < 10000:
-        candidate = path.with_name(f'{path.stem}_{number}{path.suffix}')
-        if not os.path.lexists(candidate):
-            return f'{path.name} already exists. KIMng plans to save this as {candidate.name}. The name is checked again when saving.'
-        number += 1
-    return 'Many matching names already exist. Choose a different filename.'
 
 
 def main():
@@ -214,9 +202,26 @@ def main():
     collision.setAccessibleName('Planned collage filename collision')
     form.addRow('', collision)
 
+    displayed_target = None
+
     def update_collision():
-        message = collision_message(output.text())
-        collision.setText(message); collision.setVisible(bool(message))
+        nonlocal displayed_target
+        displayed_target = None
+        message = ''
+        try:
+            requested, candidate = creation_output(
+                output.text(), ('png',), dialog.ordered.ordered_paths()
+            )
+            displayed_target = str(candidate)
+            message = (
+                f'Output exists. Proposed filename: {candidate}'
+                if requested != candidate
+                else f'Planned output: {candidate}'
+            )
+        except (OSError, ValueError) as exc:
+            message = str(exc)
+        collision.setText(message)
+        collision.setVisible(bool(message))
 
     output.textChanged.connect(update_collision)
     update_collision()
@@ -591,6 +596,7 @@ def main():
     update_selection()
 
     def accept():
+        previous_target = displayed_target
         update_selection()
 
         if not dialog.create.isEnabled():
@@ -648,6 +654,21 @@ def main():
             )
             return
 
+        update_collision()
+
+        if not displayed_target:
+            QMessageBox.warning(
+                dialog, 'Invalid destination', collision.text()
+            )
+            return
+
+        if displayed_target != previous_target:
+            collision.setText(
+                'Destination changed. Review the new filename, then Create:\n'
+                + displayed_target
+            )
+            return
+
         values = [
             design.currentData(),
             dimensions,
@@ -656,7 +677,7 @@ def main():
             borders.currentData(),
             color,
             "true" if shadow.isChecked() else "false",
-            os.path.abspath(name),
+            displayed_target,
             "true" if shuffle.isChecked() else "false",
             *selected_images,
         ]

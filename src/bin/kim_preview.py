@@ -847,9 +847,8 @@ def format_plan_row(entry, mode):
 def qt_classes():
     from PySide6.QtCore import QThread,Signal,Qt,QSize,QTimer
     from PySide6.QtWidgets import (QWidget,QVBoxLayout,QHBoxLayout,QLabel,QTableWidget,QTableWidgetItem,QHeaderView,QAbstractItemView,
-                                  QDialog,QApplication,QComboBox,QPushButton,QPlainTextEdit,QLineEdit,QSizePolicy)
+                                  QDialog,QComboBox,QPlainTextEdit,QSizePolicy)
 
-    from PySide6.QtGui import QPixmap, QIcon
     from kim_review_ui import (DestinationControls, clamp_review_geometry, remember_dialog_size,
                                review_buttons, review_title)
 

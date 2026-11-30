@@ -509,8 +509,102 @@ def _prepare_raster(source, fd, path):
                '-strip', 'PNG32:' + str(path)], source=source.path, fd=fd)
 
 
+
+def _native_icon_raster(source, fd, *, edge=None):
+    """Decode ordinary icon artwork without a photographic pipeline."""
+    from PySide6.QtCore import QByteArray, QFile, QIODevice, QSize
+    from PySide6.QtGui import QColorSpace, QImageReader
+
+    if source.kind not in ('jpeg', 'png', 'webp', 'bmp'):
+        return None
+
+    checkpoint()
+
+    os.lseek(fd, 0, os.SEEK_SET)
+    device = QFile()
+
+    if not device.open(fd, QIODevice.OpenModeFlag.ReadOnly):
+        return None
+
+    try:
+        reader = QImageReader(
+            device, QByteArray(source.kind.encode('ascii'))
+        )
+        reader.setAutoDetectImageFormat(False)
+        reader.setAutoTransform(True)
+
+        dimensions = reader.size()
+
+        if not dimensions.isValid():
+            return None
+
+        # Keep bounded decoding. Unusually large artwork retains
+        # the existing resource-limited ImageMagick path.
+        if (
+            dimensions.width() * dimensions.height() > 64_000_000
+            or max(dimensions.width(), dimensions.height()) > 16384
+        ):
+            return None
+
+        # Scaling during decoding is particularly useful for JPEG.
+        if edge is not None:
+            requested = dimensions.scaled(
+                QSize(edge, edge),
+                Qt.AspectRatioMode.KeepAspectRatio,
+            )
+            if (
+                requested.width() < dimensions.width()
+                or requested.height() < dimensions.height()
+            ):
+                reader.setScaledSize(requested)
+
+        artwork = reader.read()
+
+        if artwork.isNull():
+            return None
+
+        # Preserve visual colors without separately inspecting ICC
+        # metadata. Untagged RGB images require no transformation.
+        profile = artwork.colorSpace()
+        srgb = QColorSpace(QColorSpace.NamedColorSpace.SRgb)
+
+        if artwork.format() == getattr(
+            QImage.Format, 'Format_CMYK8888', None
+        ) and not profile.isValid():
+            return None
+
+        if profile.isValid() and profile != srgb:
+            artwork.convertToColorSpace(srgb)
+
+        artwork = artwork.convertToFormat(
+            QImage.Format.Format_ARGB32_Premultiplied
+        )
+
+        if artwork.isNull():
+            return None
+
+        checkpoint()
+        return artwork
+
+    finally:
+        device.close()
+
+
+
+def _prepare_icon_asset(source, fd, settings, fallback_path):
+    """Prepare icon pixels once; avoid disk intermediates when possible."""
+    if not FILTERS[settings.filter]:
+        artwork = _native_icon_raster(source, fd)
+        if artwork is not None:
+            return artwork
+
+    _prepare_raster(source, fd, fallback_path)
+    return fallback_path
+
+
 def _render(source, asset, settings, render):
     (left, top, w, h), (px, py, sw, sh) = _placement(source, render, settings.allow_enlarge)
+
     x, y = px - left, py - top
     canvas = QImage(render.width, render.height, QImage.Format.Format_ARGB32_Premultiplied)
     if canvas.isNull():
@@ -519,7 +613,21 @@ def _render(source, asset, settings, render):
     painter = QPainter(canvas)
     try:
         painter.setClipRect(QRect(left, top, w, h))
-        if source.kind != 'svg':
+        if isinstance(asset, QImage):
+            painter.setRenderHint(
+                QPainter.RenderHint.SmoothPixmapTransform, True
+            )
+
+            # Draw directly from the prepared pixels. The existing
+            # clip rectangle implements Fill without allocating
+            # an oversized intermediate image.
+            painter.drawImage(
+                QRectF(px, py, sw, sh),
+                asset,
+                QRectF(0, 0, asset.width(), asset.height()),
+            )
+
+        elif source.kind != 'svg':
             args = [str(asset)]
             dw, dh = sw, sh
             # Bound unusually wide/tall Fill intermediates before resampling.
@@ -837,8 +945,10 @@ def preview(reviewed, renders=None):
             stage('Preparing icon previews')
             checkpoint()
 
-            asset = workspace / 'prepared.png'
-            _prepare_raster(source, fd, asset)
+            asset = _prepare_icon_asset(
+                source, fd, reviewed.settings,
+                workspace / 'prepared.png',
+            )
 
             for render in selected:
                 checkpoint()
@@ -906,8 +1016,6 @@ def preview_source(reviewed, edge=512):
     crosses the icon policy before Qt sees it. For a raster with no matching
     Qt decoder, use the same protected ImageMagick path as icon rendering.
     """
-    from PySide6.QtCore import QByteArray, QFile, QIODevice, QSize
-    from PySide6.QtGui import QColorSpace
 
     if not isinstance(reviewed, Plan) or type(edge) is not int or not 16 <= edge <= 1024:
         raise ValueError('Expected a reviewed source and a preview size between 16 and 1024 pixels')
@@ -920,43 +1028,44 @@ def preview_source(reviewed, edge=512):
         ratio = min(1, edge / max(source.width, source.height))
         width = max(1, round(source.width * ratio))
         height = max(1, round(source.height * ratio))
-        if source.kind not in ('svg', 'psd'):
-            device = QFile()
-            if device.open(fd, QIODevice.OpenModeFlag.ReadOnly):
-                try:
-                    reader = QImageReader(device, QByteArray(source.kind.encode('ascii')))
-                    reader.setAutoDetectImageFormat(False)
-                    reader.setAutoTransform(True)
-                    dimensions = reader.size()
-                    if dimensions.isValid():
-                        requested = dimensions.scaled(QSize(edge, edge), Qt.AspectRatioMode.KeepAspectRatio)
-                        if requested.width() < dimensions.width() or requested.height() < dimensions.height():
-                            reader.setScaledSize(requested)
-                        original = reader.read()
-                        if not original.isNull() and (original.width(), original.height()) == (width, height):
-                            profile = original.colorSpace()
-                            srgb = QColorSpace(QColorSpace.NamedColorSpace.SRgb)
-                            if profile.isValid() and profile != srgb:
-                                original.convertToColorSpace(srgb)
-                            # Discard inherited text and ancillary metadata.
-                            canvas = QImage(width, height, QImage.Format.Format_ARGB32_Premultiplied)
-                            canvas.fill(Qt.GlobalColor.transparent)
-                            painter = QPainter(canvas)
-                            try:
-                                painter.drawImage(0, 0, original)
-                            finally:
-                                painter.end()
-                            checkpoint()
-                            return formats.encode_png(canvas)
-                finally:
-                    device.close()
+        original = _native_icon_raster(source, fd, edge=edge)
+
+        if original is not None:
+
+            # Compose into a fresh canvas rather than retaining
+            # source text or photographic metadata.
+            canvas = QImage(
+                width, height,
+                QImage.Format.Format_ARGB32_Premultiplied,
+            )
+
+            if canvas.isNull():
+                raise ValueError('Cannot allocate original preview')
+
+            canvas.fill(Qt.GlobalColor.transparent)
+
+            painter = QPainter(canvas)
+            try:
+                painter.setRenderHint(
+                    QPainter.RenderHint.SmoothPixmapTransform, True
+                )
+                painter.drawImage(
+                    QRectF(0, 0, width, height),
+                    original,
+                    QRectF(
+                        0, 0, original.width(), original.height()
+                    ),
+                )
+            finally:
+                painter.end()
+
+            checkpoint()
+            return formats.encode_png(canvas)
+
         variant = Render(width, height, 'fit', 'center', 'center', 0, 'transparent', False)
         if source.kind == 'svg':
             return _render_vectors(source, (variant,))[variant]
         with tempfile.TemporaryDirectory(prefix='kimng-icon-original-') as temporary, source_session():
-            _, detected, _, _ = image.inspect_open_path(source.path, fd)
-            if detected != source.kind:
-                raise ValueError('Original preview format differs from the reviewed source')
             asset = Path(temporary) / 'original.png'
             _prepare_raster(source, fd, asset)
             return _render(source, asset, Settings(), variant)
@@ -970,7 +1079,9 @@ def _generate(reviewed, fd, workspace, folder):
         vector_pngs = _render_vectors(source, needed)
     else:
         asset = workspace / 'prepared.png'
-        _prepare_raster(source, fd, asset)
+        asset = _prepare_icon_asset(
+            source, fd, reviewed.settings, asset,
+        )
     rendered = {}
     pixels = {}
     digests = {}

@@ -8,7 +8,7 @@ import re
 import sys
 import unicodedata
 
-from PySide6.QtCore import QByteArray, QSettings, QSize, QThread, QTimer, Qt, Signal, Slot
+from PySide6.QtCore import QByteArray, QSettings, QThread, QTimer, Qt, Signal, Slot
 from PySide6.QtGui import QIcon, QImage
 from PySide6.QtWidgets import (
     QAbstractItemView, QApplication, QButtonGroup, QCheckBox, QComboBox, QDialog,
@@ -26,7 +26,7 @@ from kim_dialog_buttons import style_button
 from kim_photo_selection import ImageCanvas, RECIPE_IMAGE_EXTENSIONS, choose_images, read_thumbnail
 from kim_process import ProcessError, inspection_context
 from kim_recipe_run import JobProgressDialog
-from kim_review_ui import exact_field, restore_review_geometry, restore_splitter, set_exact, save_review_size
+from kim_review_ui import restore_review_geometry, restore_splitter, set_exact, save_review_size
 
 TITLE = 'KIMng - Create an icon set'
 SMALL_SIZES = (16, 24, 32, 48, 64, 96)

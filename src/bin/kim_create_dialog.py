@@ -5,7 +5,7 @@ The dialogs collect approved source order and creation settings. The Bash
 dispatcher retains responsibility for source validation, rendering, safe staging,
 collision handling and publication.
 """
-from kim_dialog_buttons import style_button, style_button_box
+from kim_dialog_buttons import style_button_box
 
 import os
 import sys
@@ -19,6 +19,7 @@ from PySide6.QtGui import QIcon, QPixmap, QPalette, QBrush, QImage, QPainter, QC
 from kim_photo_selection import (
     choose_images, CREATE_IMAGE_EXTENSIONS, ThumbnailWorker, ImageCanvas,
 )
+from kim_photo_selection import start_thumbnail_worker
 from kim_preview import identity, inspection_path
 from kim_location import descriptor_identity
 
@@ -42,7 +43,6 @@ from PySide6.QtWidgets import (
     QWidget,
     QListWidget,
     QListWidgetItem,
-    QScrollArea,
     QTableWidget,
     QTableWidgetItem,
     QPlainTextEdit,
@@ -437,13 +437,7 @@ class OrderedImages(QWidget):
             self.thumbnail_worker = ThumbnailWorker(
                 [requested], QSize(1280, 720), self
             )
-            self.thumbnail_worker.thumbnail_ready.connect(
-                self.receive_large_preview
-            )
-            self.thumbnail_worker.finished.connect(
-                self.thumbnails_finished
-            )
-            self.thumbnail_worker.start()
+            start_thumbnail_worker(self.thumbnail_worker, self.receive_large_preview, self.thumbnails_finished)
             return
 
         self.loading_large_preview = False
@@ -459,9 +453,7 @@ class OrderedImages(QWidget):
         if paths:
             self.thumbnail_items = {path: self.items[path] for path in paths[:8]}
             self.thumbnail_worker = ThumbnailWorker(paths[:8], QSize(192, 140), self)
-            self.thumbnail_worker.thumbnail_ready.connect(self.receive_thumbnail)
-            self.thumbnail_worker.finished.connect(self.thumbnails_finished)
-            self.thumbnail_worker.start()
+            start_thumbnail_worker(self.thumbnail_worker, self.receive_thumbnail, self.thumbnails_finished)
 
     def receive_large_preview(self, path, image, stamp):
         if (
@@ -563,6 +555,201 @@ class OrderedImageDialog(QDialog):
         layout.addWidget(self.source_notice)
         self.ordered.changed.connect(
             lambda: self.source_notice.set_sources(self.ordered.ordered_paths()))
+
+    def creation_splitter_layout(self):
+        """Create the common ordered-images and settings panes."""
+        from PySide6.QtWidgets import QSplitter
+
+        outer = QVBoxLayout(self)
+        splitter = QSplitter(Qt.Horizontal)
+        splitter.setChildrenCollapsible(False)
+        outer.addWidget(splitter, 1)
+
+        panes = []
+        for _ in range(2):
+            pane = QWidget()
+            layout = QVBoxLayout(pane)
+            layout.setContentsMargins(0, 0, 0, 0)
+            splitter.addWidget(pane)
+            panes.append(layout)
+
+        splitter.setStretchFactor(0, 2)
+        splitter.setStretchFactor(1, 3)
+        splitter.setSizes([440, 660])
+        return outer, splitter, panes[0], panes[1]
+
+    def update_creation_readiness(self, extensions, validate_settings=None):
+        ready, blocked, pending = self.ordered.counts()
+        paths = self.ordered.ordered_paths()
+        count = len(paths)
+        noun = 'image' if count == 1 else 'images'
+        self.count.setText(f'{count} selected {noun}')
+
+        problem = ''
+        valid = True
+        self.displayed_target = None
+
+        try:
+            requested, candidate = creation_output(
+                self.output.text(), extensions, paths
+            )
+            if requested != candidate:
+                problem = f'Output exists. Proposed filename: {candidate}'
+            else:
+                problem = f'Planned output: {candidate}'
+            if validate_settings is not None:
+                validate_settings()
+            self.displayed_target = str(candidate)
+        except (OSError, ValueError) as exc:
+            problem = str(exc)
+            valid = False
+
+        if blocked:
+            problem = 'Remove or replace blocked images.'
+        elif pending:
+            problem = 'Inspecting selected images…'
+        elif not ready:
+            problem = 'Add at least one image.'
+
+        self.status.setText(problem)
+        self.create.setEnabled(
+            valid and bool(ready) and not blocked and not pending
+        )
+
+    def approve_creation_target(self):
+        previous_target = getattr(self, 'displayed_target', None)
+        self.update_controls()
+
+        if not self.create.isEnabled() or not self.ordered.validate_sources():
+            return None
+
+        current_target = getattr(self, 'displayed_target', None)
+
+        if not current_target:
+            return None
+
+        if current_target != previous_target:
+            self.status.setText(
+                f'Destination changed. Review the new filename, then Create: '
+                f'{current_target}'
+            )
+            return None
+
+        return current_target
+
+    def review_creation_file(self, action, target, extensions, details=()):
+        from PySide6.QtWidgets import (
+            QDialog, QVBoxLayout, QHBoxLayout, QFormLayout,
+            QLabel, QLineEdit, QPushButton, QListWidget,
+            QListWidgetItem, QFileDialog,
+        )
+        from PySide6.QtGui import QIcon, QPixmap
+        from kim_review_ui import review_title, review_buttons
+
+        paths = tuple(self.ordered.ordered_paths())
+        dialog = QDialog(self)
+        dialog.setWindowTitle(review_title(action))
+        dialog.resize(780, 580)
+        layout = QVBoxLayout(dialog)
+
+        layout.addWidget(QLabel(
+            'Review the image order and planned output.'
+        ))
+
+        images = QListWidget(dialog)
+        images.setIconSize(QSize(100, 76))
+        images.setAccessibleName('Approved image order')
+
+        for index, path in enumerate(paths, 1):
+            item = QListWidgetItem(f'{index}. {Path(path).name}')
+            item.setToolTip(path)
+            thumbnail = self.ordered.thumbnails.get(path)
+            if thumbnail is not None and not thumbnail.isNull():
+                item.setIcon(QIcon(QPixmap.fromImage(thumbnail)))
+            images.addItem(item)
+
+        layout.addWidget(images, 1)
+
+        form = QFormLayout()
+        for name, value in details:
+            form.addRow(name, QLabel(str(value)))
+
+        filename = QLineEdit(Path(target).name)
+        filename.setReadOnly(True)
+        form.addRow('Filename:', filename)
+        layout.addLayout(form)
+
+        layout.addWidget(QLabel('Originals are not being changed.'))
+        layout.addWidget(QLabel('Destination'))
+
+        destination_row = QHBoxLayout()
+        directory = QLineEdit(str(Path(target).parent))
+        directory.setReadOnly(True)
+        destination_row.addWidget(directory, 1)
+        choose = QPushButton('Change Destination…')
+        destination_row.addWidget(choose)
+        layout.addLayout(destination_row)
+
+        status = QLabel()
+        status.setWordWrap(True)
+        status.setTextFormat(Qt.PlainText)
+        layout.addWidget(status)
+
+        approved = None
+
+        def validate():
+            try:
+                requested, candidate = creation_output(
+                    str(Path(directory.text()) / filename.text()),
+                    extensions, paths,
+                )
+                if requested != candidate:
+                    raise ValueError(
+                        'Output already exists. Change the destination '
+                        'or return to settings.'
+                    )
+                status.clear()
+                apply.setEnabled(True)
+                return str(candidate)
+            except (OSError, ValueError) as exc:
+                status.setText(str(exc))
+                apply.setEnabled(False)
+                return None
+
+        def approve():
+            nonlocal approved
+            candidate = validate()
+            if candidate is None:
+                return
+            if tuple(self.ordered.ordered_paths()) != paths:
+                status.setText('Image selection changed. Return to settings.')
+                return
+            if not self.ordered.validate_sources():
+                status.setText('Source images changed. Return to settings.')
+                return
+            approved = candidate
+            dialog.accept()
+
+        def change_destination():
+            chosen = QFileDialog.getExistingDirectory(
+                dialog, 'Choose output directory', directory.text()
+            )
+            if chosen:
+                directory.setText(chosen)
+                validate()
+
+        footer = QHBoxLayout()
+        apply, _, _ = review_buttons(
+            footer, approve, dialog.reject,
+            back=lambda: dialog.done(131),
+        )
+        layout.addLayout(footer)
+        choose.clicked.connect(change_destination)
+
+        validate()
+        result = dialog.exec()
+        dialog.deleteLater()
+        return approved if result == QDialog.Accepted else None
 
     def fit_images(self):
         self.layout().activate()
@@ -1272,189 +1459,29 @@ class SlideshowDialog(OrderedImageDialog):
 
 
     def review_slideshow(self):
-        from PySide6.QtWidgets import (
-            QDialog, QDialogButtonBox, QFormLayout,
-            QHBoxLayout, QLabel, QLineEdit, QListWidget,
-            QPushButton, QFileDialog, QVBoxLayout
-        )
-
         self.stop_slideshow_preview()
 
-        dialog = QDialog(self)
-        dialog.setWindowTitle(
-            'KIMng - Create a video slideshow - Review Changes'
-        )
-        dialog.resize(820, 560)
-
-        layout = QVBoxLayout(dialog)
-
         paths = tuple(self.ordered_paths())
-        approved = self.output.text().strip()
-
-        layout.addWidget(QLabel(
-            'Review the playback sequence and planned video.'
-        ))
-
-        sequence = QListWidget()
-        sequence.setAccessibleName(
-            'Approved slideshow playback order'
-        )
-
-        for index, path in enumerate(paths, 1):
-            item = QListWidgetItem(
-                f'{index}. {Path(path).name}'
-            )
-            item.setToolTip(path)
-            sequence.addItem(item)
-
-        layout.addWidget(sequence, 1)
-
-        form = QFormLayout()
         duration = len(paths) * self.seconds.value()
 
-        form.addRow('Images', QLabel(str(len(paths))))
-        form.addRow(
-            'Total duration',
-            QLabel(f'{duration // 60:02d}:{duration % 60:02d}')
-        )
-        form.addRow(
-            'Video size',
-            QLabel(self.size.currentText())
-        )
-        form.addRow(
-            'Frame rate',
-            QLabel(f'{self.fps.value()} fps')
-        )
-        form.addRow(
-            'Format',
-            QLabel('MP4 / H.264, silent video')
+        approved = self.review_creation_file(
+            'Create a video slideshow',
+            self.output.text().strip(),
+            ('mp4',),
+            (
+                ('Images:', len(paths)),
+                ('Total duration:',
+                 f'{duration // 60:02d}:{duration % 60:02d}'),
+                ('Video size:', self.size.currentText()),
+                ('Frame rate:', f'{self.fps.value()} fps'),
+                ('Format:', 'MP4 / H.264, silent video'),
+            ),
         )
 
-        filename = QLineEdit(Path(approved).name)
-        filename.setReadOnly(True)
-        form.addRow('Filename', filename)
-
-        layout.addLayout(form)
-
-        notice = QLabel(
-            'Originals are not being changed.'
-        )
-        layout.addWidget(notice)
-
-        layout.addWidget(QLabel('Destination'))
-
-        destination_row = QHBoxLayout()
-        directory = QLineEdit(str(Path(approved).parent))
-        directory.setReadOnly(True)
-        destination_row.addWidget(directory, 1)
-
-        choose = QPushButton('Change Destination…')
-        destination_row.addWidget(choose)
-
-        layout.addLayout(destination_row)
-
-        status = QLabel()
-        status.setWordWrap(True)
-        layout.addWidget(status)
-
-        footer = QHBoxLayout()
-
-        back = QPushButton('Back')
-        from PySide6.QtGui import QPainter, QColor, QPolygon
-        from PySide6.QtCore import QPoint
-
-        arrow = QPixmap(20, 20)
-        arrow.fill(Qt.transparent)
-
-        painter = QPainter(arrow)
-        painter.setRenderHint(QPainter.Antialiasing, True)
-        painter.setPen(Qt.NoPen)
-        painter.setBrush(QColor('#202020'))
-        painter.drawPolygon(QPolygon([
-            QPoint(3, 10),
-            QPoint(11, 3),
-            QPoint(11, 17),
-        ]))
-        painter.end()
-
-        back.setIcon(QIcon(arrow))
-        footer.addWidget(back)
-        footer.addStretch(1)
-
-        buttons = QDialogButtonBox(
-            QDialogButtonBox.Ok | QDialogButtonBox.Cancel
-        )
-        style_button_box(buttons)
-
-        apply = buttons.button(QDialogButtonBox.Ok)
-        apply.setText('Apply Changes')
-
-        footer.addWidget(buttons)
-        layout.addLayout(footer)
-
-        def target():
-            return Path(directory.text()) / filename.text()
-
-        def validate():
-            candidate = target()
-            problem = ''
-
-            if (
-                not candidate.parent.is_dir()
-                or not os.access(
-                    candidate.parent, os.W_OK | os.X_OK
-                )
-            ):
-                problem = 'Output directory is unavailable.'
-            elif candidate.exists() or candidate.is_symlink():
-                problem = (
-                    'Output already exists. Change the '
-                    'destination or return to settings.'
-                )
-            elif str(candidate) in paths:
-                problem = 'Output cannot replace an input image.'
-
-            status.setText(problem)
-            apply.setEnabled(not problem)
-            return not problem
-
-        def change_destination():
-            chosen = QFileDialog.getExistingDirectory(
-                dialog,
-                'Choose output directory',
-                directory.text()
-            )
-
-            if chosen:
-                directory.setText(chosen)
-                validate()
-
-        def approve():
-            if (
-                validate()
-                and tuple(self.ordered_paths()) == paths
-                and self.ordered.validate_sources()
-            ):
-                dialog.accept()
-
-        choose.clicked.connect(change_destination)
-        back.clicked.connect(lambda: dialog.done(131))
-        buttons.accepted.connect(approve)
-        buttons.rejected.connect(dialog.reject)
-
-        validate()
-
-        result = dialog.exec()
-        approved_target = str(target())
-        dialog.deleteLater()
-
-        if result == 131:
+        if approved is None:
             return False
 
-        if result != QDialog.Accepted:
-            return False
-
-        self.output.setText(approved_target)
+        self.output.setText(approved)
         return True
 
     def accept(self):
@@ -1588,7 +1615,7 @@ class AnimatedImageDialog(OrderedImageDialog):
         self.loops.setValue(int(loops))
         form.addRow('Loop count (0 = infinite):', self.loops)
         self.output = QLineEdit(output or str(Path(starting_dir) / (
-            'my_animation.gif' if animation_format == 'gif' else 'my_animation.png')))
+            'animated.gif' if animation_format == 'gif' else 'animated.png')))
         self.browse = QPushButton('Browse…')
         output_row = QHBoxLayout()
         output_row.addWidget(self.output, 1)
@@ -1627,7 +1654,7 @@ class AnimatedImageDialog(OrderedImageDialog):
         buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         style_button_box(buttons)
         self.create = buttons.button(QDialogButtonBox.Ok)
-        self.create.setText('Create animated image')
+        self.create.setText('Review Changes')
         self.add_source_notice(layout)
         layout.addWidget(buttons)
 
@@ -1864,14 +1891,21 @@ class AnimatedImageDialog(OrderedImageDialog):
             return '', 'The destination directory does not exist.'
         if target in self.sequence:
             return '', 'Output cannot replace a selected image.'
-        return target, ''
+        try:
+            _, candidate = creation_output(
+                target, (suffix.lstrip('.'),), self.sequence
+            )
+        except (OSError, ValueError) as exc:
+            return '', str(exc)
+        return str(candidate), ''
 
     def update_controls(self, *_):
         if not hasattr(self, 'preview_timer'):
             return
         count = len(self.sequence)
         ready, blocked, pending = self.ordered.counts()
-        _, problem = self.approved_target()
+        target, problem = self.approved_target()
+        self.displayed_target = target if not problem else None
         if count < 1:
             problem = 'Add at least one image.'
         elif blocked:
@@ -1893,7 +1927,8 @@ class AnimatedImageDialog(OrderedImageDialog):
             f'{count} frames · {duration:.2f} s per loop · '
             f'{ready} ready · {blocked} blocked · '
             f'{pending} inspecting'
-            + ('\n' + problem if problem else '')
+            + ('\n' + problem if problem else
+               '\nPlanned output: ' + target)
         )
         playing = self.preview_timer.isActive()
         self.play.setEnabled(bool(count) and not playing)
@@ -1901,13 +1936,36 @@ class AnimatedImageDialog(OrderedImageDialog):
         self.restart.setEnabled(bool(count))
 
     def accept(self):
+        previous_target = getattr(self, 'displayed_target', None)
         self.update_controls()
         if not self.create.isEnabled() or not self.ordered.validate_sources():
             return
         self.update_controls()
         if not self.create.isEnabled():
             return
-        target, _ = self.approved_target()
+        target = self.displayed_target
+        if not target:
+            return
+        if target != previous_target:
+            self.summary.setText(
+                'Destination changed. Review the new filename, then Review Changes:\n'
+                + target
+            )
+            return
+        self.preview_timer.stop()
+        extension = 'gif' if self.format.currentData() == 'gif' else 'png'
+        target = self.review_creation_file(
+            'Animated image', target, (extension,),
+            (
+                ('Format:', self.format.currentText()),
+                ('Images:', len(self.sequence)),
+                ('Frame delay:', f'{self.delay.value() / 100:.2f} seconds'),
+                ('Loops:', self.loops.value() or 'Infinite'),
+            ),
+        )
+        if target is None:
+            self.update_controls()
+            return
         values = [self.format.currentData(), str(self.delay.value()),
                   str(self.loops.value()), target]
         if self.format.currentData() == 'apng':
@@ -2015,7 +2073,7 @@ class CreationImages(OrderedImages):
 def creation_output(text, extensions, paths):
     """Validate a requested derivative like Bash prepare_derived_target.
 
-    Numbering and exclusive publication remain with the action. Return both the
+    Plan the exact destination before approval; exclusive publication remains with the action. Return both the
     requested path and an advisory numbered path for display before approval.
     """
     if not text.strip():
@@ -2066,21 +2124,38 @@ class GalleryDialog(OrderedImageDialog):
         self.captions_by_path = {}
         self.destination = destination
         self.setWindowTitle('KIMng - Create an HTML gallery')
-        self.setMinimumWidth(600)
-        self.resize(760, 820)
-        self.setMaximumHeight(900)
-        outer = QVBoxLayout(self)
-        scroll = QScrollArea(self)
-        scroll.setWidgetResizable(True)
-        scroll.setFrameShape(QScrollArea.NoFrame)
-        outer.addWidget(scroll)
-        content = QWidget()
-        layout = QVBoxLayout(content)
-        scroll.setWidget(content)
+        from PySide6.QtWidgets import QSizePolicy
+        self.setMinimumWidth(800)
+        self.resize(1120, 740)
+        outer, splitter, left_layout, layout = (
+            self.creation_splitter_layout()
+        )
+
         self.ordered = CreationImages(self, 'HTML Gallery')
-        layout.addWidget(self.ordered)
+        self.ordered.setSizePolicy(
+            QSizePolicy.Expanding, QSizePolicy.Expanding
+        )
+        self.ordered.images.setSizePolicy(
+            QSizePolicy.Expanding, QSizePolicy.Expanding
+        )
+
+        def expand_image_list(*_):
+            self.ordered.images.setMinimumHeight(180)
+            self.ordered.images.setMaximumHeight(16777215)
+
+        self.ordered.resized.connect(expand_image_list)
+        expand_image_list()
+
+        ordered_layout = self.ordered.layout()
+        for index in range(ordered_layout.count()):
+            item = ordered_layout.itemAt(index)
+            ordered_layout.setStretch(
+                index, 1 if item.widget() is self.ordered.images else 0
+            )
+
+        left_layout.addWidget(self.ordered, 1)
         self.count = QLabel()
-        layout.addWidget(self.count)
+        left_layout.addWidget(self.count)
         form = QFormLayout()
         layout.addLayout(form)
         self.title = QLineEdit('My Gallery')
@@ -2124,13 +2199,19 @@ class GalleryDialog(OrderedImageDialog):
         self.caption_table.horizontalHeader().setSectionResizeMode(
             QHeaderView.Stretch
         )
-        self.caption_table.setFixedHeight(150)
-        layout.addWidget(self.caption_table)
+        self.caption_table.setMinimumHeight(100)
+        self.caption_table.verticalHeader().setDefaultSectionSize(36)
+        layout.addWidget(self.caption_table, 1)
 
         layout.addWidget(QLabel('Gallery preview'))
         self.preview = QLabel()
         self.preview.setAlignment(Qt.AlignCenter)
-        self.preview.setFixedHeight(145)
+        self.preview.setMinimumHeight(140)
+        self.preview.setMaximumHeight(180)
+        self.preview.setMinimumWidth(0)
+        self.preview.setSizePolicy(
+            QSizePolicy.Ignored, QSizePolicy.Preferred
+        )
         self.preview.setAccessibleName(
             'Approximate HTML gallery theme and layout preview'
         )
@@ -2139,8 +2220,8 @@ class GalleryDialog(OrderedImageDialog):
         style_button_box(buttons)
         self.create = buttons.button(QDialogButtonBox.Ok)
         self.create.setText('Create')
-        self.add_source_notice(layout)
-        layout.addWidget(buttons)
+        self.add_source_notice(outer)
+        outer.addWidget(buttons)
         self.folder_edited = False
         self.folder_name.textEdited.connect(self.folder_was_edited)
         self.title.textChanged.connect(self.title_changed)
@@ -2301,7 +2382,9 @@ class GalleryDialog(OrderedImageDialog):
 
     def update_controls(self, *_):
         ready, blocked, pending = self.ordered.counts()
-        self.count.setText(f'{len(self.ordered.ordered_paths())} selected image(s)')
+        count = len(self.ordered.ordered_paths())
+        noun = 'image' if count == 1 else 'images'
+        self.count.setText(f'{count} selected {noun}')
         problem = ''
         try:
             target, collision = self.gallery_target()
@@ -2377,6 +2460,13 @@ class PrintLayoutDialog(OrderedImageDialog):
         layout.addWidget(self.ordered)
         self.count = QLabel()
         layout.addWidget(self.count)
+        if tiff:
+            notice = QLabel(
+                'Images are combined into one multi-page TIFF '
+                'in the order shown. Originals are not changed.'
+            )
+            notice.setWordWrap(True)
+            layout.addWidget(notice)
         form = QFormLayout()
         layout.addLayout(form)
         if not tiff:
@@ -2385,7 +2475,7 @@ class PrintLayoutDialog(OrderedImageDialog):
                 self.preset.addItem(caption, value)
             self.preset.setCurrentIndex(2)
             form.addRow('Print layout:', self.preset)
-        self.output = QLineEdit(str(Path(starting_dir) / ('my_images.tiff' if tiff else 'print.pdf')))
+        self.output = QLineEdit(str(Path(starting_dir) / ('multipage.tiff' if tiff else 'printlayout.pdf')))
         browse = QPushButton('Browse…')
         row = QHBoxLayout()
         row.addWidget(self.output, 1)
@@ -2415,7 +2505,7 @@ class PrintLayoutDialog(OrderedImageDialog):
         buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         style_button_box(buttons)
         self.create = buttons.button(QDialogButtonBox.Ok)
-        self.create.setText('Create')
+        self.create.setText('Review Changes' if tiff else 'Create')
         self.add_source_notice(layout)
         layout.addWidget(buttons)
         browse.clicked.connect(self.choose_output)
@@ -2530,36 +2620,27 @@ class PrintLayoutDialog(OrderedImageDialog):
             self.output.setText(filename)
 
     def update_controls(self, *_):
-        ready, blocked, pending = self.ordered.counts()
-        paths = self.ordered.ordered_paths()
-        self.count.setText(f'{len(paths)} selected image(s)')
-        problem = ''
-        valid = True
-        try:
-            requested, candidate = creation_output(self.output.text(), self.extensions, paths)
-            if requested != candidate:
-                problem = f'Output exists. Proposed filename: {candidate}'
-        except (OSError, ValueError) as exc:
-            problem = str(exc)
-            valid = False
-        if blocked:
-            problem = 'Remove or replace blocked images.'
-        elif pending:
-            problem = 'Inspecting selected images…'
-        elif not ready:
-            problem = 'Add at least one image.'
-        self.status.setText(problem)
-        self.create.setEnabled(valid and bool(ready) and not blocked and not pending)
+        self.update_creation_readiness(self.extensions)
 
     def accept(self):
         if self.finish_result is not None:
             return
-        self.update_controls()
-        if not self.create.isEnabled() or not self.ordered.validate_sources():
+        target = self.approve_creation_target()
+        if target is None:
             return
-        requested, _ = creation_output(self.output.text(), self.extensions, self.ordered.ordered_paths())
+        if self.tiff:
+            target = self.review_creation_file(
+                'Multi-page TIFF', target, self.extensions,
+                (
+                    ('Format:', 'Multi-page TIFF'),
+                    ('Selected images:', len(self.ordered.ordered_paths())),
+                    ('Order:', 'As displayed'),
+                ),
+            )
+            if target is None:
+                return
         values = ([] if self.tiff else [self.preset.currentData()])
-        values += [str(requested), *self.ordered.ordered_paths()]
+        values += [target, *self.ordered.ordered_paths()]
         if write_creation_settings(self, self.destination, values):
             self.done(QDialog.Accepted)
 

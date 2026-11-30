@@ -1,5 +1,5 @@
 """Local image selection and bounded, orientation-aware read-only previews."""
-from kim_dialog_buttons import style_button, style_button_box
+from kim_dialog_buttons import style_button_box
 from collections import Counter, OrderedDict
 import os
 from pathlib import Path
@@ -116,6 +116,13 @@ class ThumbnailWorker(QThread):
                     self.errors[path] = str(exc)
                     image, stamp = QImage(), None
                 if not self.isInterruptionRequested(): self.thumbnail_ready.emit(path, image, stamp)
+
+
+def start_thumbnail_worker(worker, ready, finished):
+    """Connect and start a worker already owned by its caller."""
+    worker.thumbnail_ready.connect(ready)
+    worker.finished.connect(finished)
+    worker.start()
 
 
 class ImageTileDelegate(QStyledItemDelegate):
@@ -414,9 +421,9 @@ class ImagePicker(QDialog):
             return
         options = {'thumbnail_reader': self.thumbnail_reader} if self.thumbnail_reader else {}
         self.worker = ThumbnailWorker(paths[:16], QSize(140, 106), self, **options)
-        self.worker.thumbnail_ready.connect(self.receive_thumbnail)
-        self.worker.finished.connect(self.thumbnails_finished)
-        self.worker.start()
+        start_thumbnail_worker(
+            self.worker, self.receive_thumbnail, self.thumbnails_finished
+        )
 
     def receive_thumbnail(self, path, image, stamp):
         if self.finish_result is not None or self.pending_directory is not None or path not in self.image_items:
@@ -538,8 +545,9 @@ class PhotoPreview(QWidget):
         self.worker = ThumbnailWorker([self.requested], size, self)
         # A pathname can recur after its original worker was interrupted.
         self.worker.request_id = self.request_id
-        self.worker.thumbnail_ready.connect(self.receive_preview)
-        self.worker.finished.connect(self.preview_finished); self.worker.start()
+        start_thumbnail_worker(
+            self.worker, self.receive_preview, self.preview_finished
+        )
 
     def receive_preview(self, path, image, stamp):
         if (self.worker is None or self.sender() is not self.worker or self.worker.request_id != self.request_id
