@@ -27,7 +27,7 @@ from PySide6.QtWidgets import (
 )
 
 from kim_recipe_core import preview, execute, approve_rows, RecipeError
-from kim_review_ui import restore_review_geometry, clamp_review_geometry
+from kim_review_ui import restore_review_geometry, clamp_review_geometry, save_review_size
 
 
 class CropPreflight(QThread):
@@ -346,7 +346,7 @@ class CropReview(QDialog):
             self._setting_columns = False
 
     def save_display_preferences(self, *_):
-        self.settings.setValue('geometry', self.saveGeometry())
+        save_review_size(self, self.settings)
         self.settings.setValue('column_widths', [self.table.columnWidth(i) for i in range(5)])
 
     def show_selected_output(self, *_):

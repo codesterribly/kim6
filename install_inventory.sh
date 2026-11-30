@@ -30,6 +30,8 @@ while IFS='|' read -r source destination mode; do
   runtime_modes+=("$mode")
 done <<'KIMNG_RUNTIME_FILES'
 src/bin/kim_all|bin/kim_all|0755
+src/bin/kim_image_encoding.py|bin/kim_image_encoding.py|0644
+src/bin/kim_image_encoding.tsv|bin/kim_image_encoding.tsv|0644
 src/bin/kim_image_ops.py|bin/kim_image_ops.py|0644
 src/bin/kim_image_ops_dialog.py|bin/kim_image_ops_dialog.py|0644
 src/bin/kim_crop_standalone.py|bin/kim_crop_standalone.py|0644
@@ -51,6 +53,7 @@ src/bin/kim_job_process.py|bin/kim_job_process.py|0644
 src/bin/kim_action_dialog.py|bin/kim_action_dialog.py|0644
 src/bin/kim_dialog_buttons.py|bin/kim_dialog_buttons.py|0644
 src/bin/kim_compress_review.py|bin/kim_compress_review.py|0644
+src/bin/kim_compress_preview.py|bin/kim_compress_preview.py|0644
 src/bin/kim_metadata_browser.py|bin/kim_metadata_browser.py|0644
 src/bin/kim_metadata_gps_actions.py|bin/kim_metadata_gps_actions.py|0644
 src/bin/kim_metadata_compare.py|bin/kim_metadata_compare.py|0644
@@ -67,6 +70,7 @@ src/bin/kim_icon_formats.py|bin/kim_icon_formats.py|0644
 src/bin/kim_icon_svg.py|bin/kim_icon_svg.py|0644
 src/bin/kim_icon_widgets.py|bin/kim_icon_widgets.py|0644
 src/bin/kim_review_ui.py|bin/kim_review_ui.py|0644
+src/bin/kim_destination.py|bin/kim_destination.py|0644
 src/bin/kim_recipe_core.py|bin/kim_recipe_core.py|0644
 src/bin/kim_recipe_params.py|bin/kim_recipe_params.py|0644
 src/bin/kim_recipe_param_ui.py|bin/kim_recipe_param_ui.py|0644

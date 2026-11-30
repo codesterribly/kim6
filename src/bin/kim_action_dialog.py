@@ -9,6 +9,7 @@ from PySide6.QtWidgets import (QApplication,QDialog,QVBoxLayout,QFormLayout,QLab
     QTableWidget,QTableWidgetItem,QHeaderView,QAbstractItemView,QLayout,QHBoxLayout,QWidget,
     QGridLayout,QSizePolicy,QToolButton,QStyle)
 from kim_ui import RotationInput, with_help
+from kim_review_ui import review_buttons, review_title
 from PySide6.QtGui import QPixmap, QTransform
 from kim_recipe_image import copyright_settings
 from PySide6.QtCore import QSize
@@ -344,8 +345,8 @@ class ActionDialog(QDialog):
         if kind=='compress':
             self.setWindowTitle('KIMng - Compress '+preset.title())
             if preset!='custom':
-                notice=QLabel({'recommended':'Starting with Recommended settings. You can adjust the settings before applying.',
-                              'maximum':'Starting with Maximum compression settings. You can adjust the settings before applying.'}[preset])
+                notice=QLabel({'recommended':'Starting with recommended settings. You can adjust them before applying.',
+                              'maximum':'Starting with maximum compression settings. You can adjust them before applying.'}[preset])
                 notice.setWordWrap(True); self.layout.addWidget(notice)
         self.form=QFormLayout(); self.layout.addLayout(self.form)
         if kind=='compress':
@@ -505,7 +506,8 @@ class ActionDialog(QDialog):
             self.apply.setText('Review changes…')
             self.update_resize_controls()
         elif kind=='convert':
-            self.apply.setText('Review changes…')
+            self.apply.setText('Review Changes')
+            style_button_box(self.buttons, workflow_colors=True)
             self.choice('format','Output format',[(f.upper(),f) for f in ('jpeg','png','webp','avif','heic','bmp','gif','pdf','tiff','jp2','jxl')])
             self.configure_convert_formats()
             self.choice('jp2_mode','JPEG 2000',[('Lossless','lossless'),('Lossy','lossy')]); self.spin('jp2_quality','JPEG 2000 lossy quality',1,100,75)
@@ -605,7 +607,7 @@ class ActionDialog(QDialog):
                 self.refresh
             )
 
-            self.setWindowTitle("KIMng - Compress images")
+            self.setWindowTitle('KIMng – Compress images')
 
             from PySide6.QtWidgets import QStackedWidget
             import os
@@ -682,14 +684,16 @@ class ActionDialog(QDialog):
             self.compression_stack.setFixedHeight(
                 self.compression_stack.currentWidget().sizeHint().height()
             )
-            self.apply.setText('Review changes…')
+            self.apply.setText('Review Changes')
+            style_button(self.apply, 'review', workflow_colors=True)
+            style_button(self.buttons.button(QDialogButtonBox.Cancel), 'cancel', workflow_colors=True)
 
             resume_path = os.environ.get(
                 'KIM_COMPRESS_RESUME_FILE'
             )
 
             if resume_path:
-                saved = Path(resume_path).read_bytes().split(b'\\0')
+                saved = Path(resume_path).read_bytes().split(b'\0')
 
                 if saved and saved[-1] == b'':
                     saved.pop()
@@ -713,14 +717,11 @@ class ActionDialog(QDialog):
                     saved[5] == b'true'
                 )
 
-            self.message.setFixedHeight(36)
-            self.message.setText(
-                'Inspecting selected image formats…'
-            )
+            self.message.hide()
 
             self.compress_table=QTableWidget(0,3)
             self.compress_table.setHorizontalHeaderLabels(
-                ('Image / filename','Format','Status')
+                ('Image', 'Format', 'Status')
             )
             self.compress_table.setEditTriggers(
                 QAbstractItemView.NoEditTriggers
@@ -733,7 +734,8 @@ class ActionDialog(QDialog):
             header.setSectionResizeMode(0,QHeaderView.Stretch)
             header.setSectionResizeMode(1,QHeaderView.ResizeToContents)
             header.setSectionResizeMode(2,QHeaderView.ResizeToContents)
-            self.compress_table.setFixedHeight(160)
+            self.compress_table.setAlternatingRowColors(True)
+            self.compress_table.verticalHeader().hide()
             self.layout.insertWidget(
                 self.layout.indexOf(self.buttons),
                 self.compress_table,1
@@ -902,16 +904,17 @@ class ActionDialog(QDialog):
             self.worker=SourceHeaders(self.files,self); self.worker.finished.connect(self.headers_finished); self.worker.start()
         self.refresh()
         if kind == 'compress':
+            from kim_review_ui import remember_dialog_size
+
             self.populate_compression_table()
-
-
-
+            remember_dialog_size(self, 'CompressSettings', QSize(640, self.sizeHint().height()))
 
     def configure_convert_formats(self):
         """Disable output formats without ImageMagick write support."""
-        import re
         import shutil
         import subprocess
+
+        from kim_image_encoding import FormatRegistry, output_coder
 
         combo = self.fields['format']
         identify = shutil.which('identify')
@@ -931,36 +934,14 @@ class ActionDialog(QDialog):
             except (OSError, subprocess.TimeoutExpired):
                 pass
 
-        aliases = {
-            'jpeg': 'JPEG',
-            'png': 'PNG',
-            'webp': 'WEBP',
-            'avif': 'AVIF',
-            'heic': 'HEIC',
-            'bmp': 'BMP',
-            'gif': 'GIF',
-            'pdf': 'PDF',
-            'tiff': 'TIFF',
-            'jp2': 'JP2',
-            'jxl': 'JXL',
-        }
-
+        capabilities = FormatRegistry.parse(registry)
         available = []
 
         for index in range(combo.count()):
             fmt = combo.itemData(index)
-            coder = aliases[fmt]
+            coder = output_coder(fmt)
 
-            pattern = (
-                r'^\s*'
-                + re.escape(coder)
-                + r'\*?\s+(?:\S+\s+)?[r-]w[+-]\s'
-            )
-
-            supported = any(
-                re.match(pattern, line)
-                for line in registry.splitlines()
-            )
+            supported = capabilities.supports(coder, "write")
 
             item = combo.model().item(index)
 
@@ -1103,9 +1084,11 @@ class ActionDialog(QDialog):
         previous=self.compression_type.currentData()
         self.compression_type.blockSignals(True)
         self.compression_type.clear()
-        for kind in ('JPEG','PNG','WEBP','AVIF'):
-            if counts[kind]:
-                self.compression_type.addItem(f'{kind} ({counts[kind]} images)',kind)
+        for kind, label in (('JPEG', 'JPEG'), ('PNG', 'PNG'), ('WEBP', 'WebP'), ('AVIF', 'AVIF')):
+            count = counts[kind]
+            if count:
+                noun = 'image' if count == 1 else 'images'
+                self.compression_type.addItem(f'{label} ({count} {noun})', kind)
         if previous is not None:
             index=self.compression_type.findData(previous)
             if index>=0: self.compression_type.setCurrentIndex(index)
@@ -1208,21 +1191,7 @@ class ActionDialog(QDialog):
                     (index, path)
                 )
 
-        table_height = fit_review_table(
-            self.compress_table
-        )
-
-        # Size from actual widget requirements, not a fixed
-        # allowance for the compression settings and message areas.
-        self.layout.activate()
-        self.adjustSize()
-        self.resize(
-            max(640, self.width()),
-            min(
-                self.sizeHint().height(),
-                self.screen().availableGeometry().height() * 9 // 10,
-            ),
-        )
+        fit_review_table(self.compress_table, maximum_rows=3)
 
         if self.compress_pending:
             QTimer.singleShot(
@@ -1296,21 +1265,6 @@ class ActionDialog(QDialog):
         self.populate_compression_types()
         self.refresh()
         self.populate_compression_table()
-
-        if self.header_errors:
-            self.apply.setEnabled(False)
-
-            problems = '; '.join(
-                Path(filename).name + ': ' + reason
-                for filename, reason
-                in self.header_errors.items()
-            )
-
-            self.message.setText(
-                'Inspection blocked: ' + problems
-            )
-
-
 
     def geometry_finished(self):
         worker,self.worker=self.worker,None
@@ -1601,10 +1555,9 @@ class ActionDialog(QDialog):
 
                 if getattr(self, 'header_errors', {}):
                     raise ValueError(
-                        'Inspection failed for: '
-                        + ', '.join(
-                            Path(path).name
-                            for path in self.header_errors
+                        'Inspection blocked: ' + '; '.join(
+                            f'{Path(path).name}: {reason}'
+                            for path, reason in self.header_errors.items()
                         )
                     )
                 formats={path:record[2] for path,record in self.headers.items()}
@@ -1855,11 +1808,9 @@ class RotateBatchDialog(QDialog):
         controls = QDialogButtonBox(
             QDialogButtonBox.Ok | QDialogButtonBox.Cancel
         )
-        style_button_box(controls)
-
         self.apply = controls.button(QDialogButtonBox.Ok)
         self.apply.setText('Review Changes')
-        style_button(self.apply)
+        style_button_box(controls, workflow_colors=True)
         self.apply.setEnabled(False)
 
         controls.accepted.connect(self.accept)
@@ -2234,24 +2185,14 @@ class RotateBatchDialog(QDialog):
         return 'overwrite' if self.overwrite_radio.isChecked() else 'create'
 
     def validate_destination(self):
-        import os
+        from kim_destination import validate_shared_directory
 
         if self.selected_policy() == 'overwrite':
             return '', None
-
-        raw = self.destination_entry.text().strip()
-        if not raw:
-            return '', None
-
-        if (
-            not os.path.isabs(raw)
-            or os.path.islink(raw)
-            or not os.path.isdir(raw)
-            or not os.access(raw, os.W_OK | os.X_OK)
-        ):
-            return None, 'Choose an existing writable directory (not a symbolic link).'
-
-        return os.path.realpath(raw), None
+        try:
+            return validate_shared_directory(self.destination_entry.text().strip()), None
+        except ValueError as error:
+            return None, str(error)
 
     def selected_destination(self):
         resolved, _err = self.validate_destination()
@@ -2471,7 +2412,7 @@ class RotateReviewDialog(QDialog):
         review_rows,
         errors,
         *,
-        window_title='KIMng - Rotate - Review Changes',
+        window_title=None,
         heading_verb='to rotate',
         action_field_label='Rotation',
         plan_verifier=None,
@@ -2492,7 +2433,7 @@ class RotateReviewDialog(QDialog):
             if plan else ''
         )
 
-        self.setWindowTitle(window_title)
+        self.setWindowTitle(window_title or review_title('Rotate'))
         visible_rows = min(max(len(self.review_rows), 1), 4)
         self.resize(960, min(740, 230 + 145 * visible_rows))
 
@@ -2500,7 +2441,9 @@ class RotateReviewDialog(QDialog):
         outer.setContentsMargins(12, 10, 12, 10)
         outer.setSpacing(8)
 
-        heading = QLabel(f'{len(self.review_rows)} image(s) {heading_verb}')
+        count = len(self.review_rows)
+        noun = 'image' if count == 1 else 'images'
+        heading = QLabel(f'{count} {noun} {heading_verb}')
         heading.setWordWrap(True)
         outer.addWidget(heading)
 
@@ -2657,22 +2600,10 @@ class RotateReviewDialog(QDialog):
         outer.addWidget(self.summary)
 
         buttons = QHBoxLayout()
-        self.back_button = QPushButton('Back')
-        style_button(self.back_button)
-        self.back_button.clicked.connect(lambda: self.done(131))
-        buttons.addWidget(self.back_button)
-        buttons.addStretch(1)
-
-        button_box = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
-        style_button_box(button_box)
-        self.apply_button = button_box.button(QDialogButtonBox.Ok)
-        self.apply_button.setText('Apply')
-        style_button(self.apply_button)
+        self.apply_button, _, self.back_button = review_buttons(
+            buttons, self.approve_changes, self.reject, back=lambda: self.done(131)
+        )
         self.apply_button.setEnabled(self.plan is not None and blocked_count == 0 and not self.errors)
-
-        button_box.accepted.connect(self.approve_changes)
-        button_box.rejected.connect(self.reject)
-        buttons.addWidget(button_box)
         outer.addLayout(buttons)
 
     def approve_changes(self):
@@ -2860,11 +2791,9 @@ class FlipBatchDialog(QDialog):
         self.browse_button.clicked.connect(self.choose_destination)
 
         controls = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
-        style_button_box(controls)
-
         self.apply = controls.button(QDialogButtonBox.Ok)
         self.apply.setText('Review Changes')
-        style_button(self.apply)
+        style_button_box(controls, workflow_colors=True)
         self.apply.setEnabled(False)
 
         controls.accepted.connect(self.accept)
@@ -3057,24 +2986,14 @@ class FlipBatchDialog(QDialog):
         return 'overwrite' if self.overwrite_radio.isChecked() else 'create'
 
     def validate_destination(self):
-        import os
+        from kim_destination import validate_shared_directory
 
         if self.selected_policy() == 'overwrite':
             return '', None
-
-        raw = self.destination_entry.text().strip()
-        if not raw:
-            return '', None
-
-        if (
-            not os.path.isabs(raw)
-            or os.path.islink(raw)
-            or not os.path.isdir(raw)
-            or not os.access(raw, os.W_OK | os.X_OK)
-        ):
-            return None, 'Choose an existing writable directory (not a symbolic link).'
-
-        return os.path.realpath(raw), None
+        try:
+            return validate_shared_directory(self.destination_entry.text().strip()), None
+        except ValueError as error:
+            return None, str(error)
 
     def selected_destination(self):
         resolved, _err = self.validate_destination()
@@ -3311,7 +3230,7 @@ class FlipReviewDialog(QDialog):
         self.rows = []
         self.pending = []
 
-        self.setWindowTitle('KIMng - Flip and Flop - Review Changes')
+        self.setWindowTitle(review_title('Flip and Flop'))
         # Match the initial height to the batch rather than
         # reserving a large, mostly empty scroll area.
         # Four or more images use a bounded scrolling window.
@@ -3330,7 +3249,7 @@ class FlipReviewDialog(QDialog):
         )
 
         heading = QLabel(
-            f'{len(files)} selected image(s). '
+            f'{len(files)} selected ' + ('image. ' if len(files) == 1 else 'images. ') +
             f'Planned operation: {description}. '
             'Image dimensions remain unchanged.'
         )
@@ -3357,7 +3276,7 @@ class FlipReviewDialog(QDialog):
         for column in range(2):
             listing.setColumnMinimumWidth(column, 280)
             listing.setColumnStretch(column, 1)
-        for column, title in enumerate(('Original', 'Modified')):
+        for column, title in enumerate(('Original', 'Planned')):
             listing.addWidget(QLabel(title), 0, column, Qt.AlignHCenter)
 
         for index, path in enumerate(files):
@@ -3418,19 +3337,10 @@ class FlipReviewDialog(QDialog):
         self.status = QLabel('Inspecting selected images…')
         outer.addWidget(self.status)
 
-        buttons = QDialogButtonBox(
-            QDialogButtonBox.Ok | QDialogButtonBox.Cancel
-        )
-        style_button_box(buttons)
-
-        self.apply = buttons.button(QDialogButtonBox.Ok)
-        self.apply.setText('Apply changes')
+        buttons = QHBoxLayout()
+        self.apply, _, _ = review_buttons(buttons, self.accept, self.reject)
         self.apply.setEnabled(False)
-
-        buttons.accepted.connect(self.accept)
-        buttons.rejected.connect(self.reject)
-
-        outer.addWidget(buttons)
+        outer.addLayout(buttons)
 
         self.pending = list(self.rows)
         QTimer.singleShot(0, self.load_next)
@@ -4600,7 +4510,7 @@ def flip_output_review(inputs_path, approved_path, policy, operation):
             plan,
             review_rows,
             errors,
-            window_title='KIMng - Flip and Flop - Review Changes',
+            window_title=review_title('Flip and Flop'),
             heading_verb='to transform',
             action_field_label='Action',
             plan_verifier=verify_flip_plan,

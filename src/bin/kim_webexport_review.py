@@ -7,13 +7,13 @@ import json
 from pathlib import Path
 
 from kim_psd_source import WARNING as PSD_WARNING
+from kim_review_ui import DestinationControls, remember_dialog_size, review_buttons, review_title
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QSize, Qt
 from PySide6.QtWidgets import (
-    QApplication, QDialog, QDialogButtonBox, QHeaderView,
+    QApplication, QDialog, QHeaderView,
     QLabel, QTableWidget, QTableWidgetItem, QVBoxLayout,
-    QPlainTextEdit, QLineEdit,
-    QFileDialog, QPushButton, QHBoxLayout,
+    QPlainTextEdit, QHBoxLayout,
 )
 
 
@@ -35,18 +35,13 @@ class WebExportReview(QDialog):
         self.errors = {}
         self.source_notices = {}
 
-        self.setWindowTitle("KIMng - Web Export - Review Changes")
+        self.setWindowTitle(review_title("Web Export"))
         visible_rows = min(len(records), 8)
-        self.resize(
-            1050,
-            min(760, 325 + 34 * visible_rows)
-        )
-        self.setMinimumWidth(820)
-
         layout = QVBoxLayout(self)
 
+        noun = "image" if len(records) == 1 else "images"
         heading = QLabel(
-            f"{len(records)} selected image(s)  |  "
+            f"{len(records)} selected {noun}  |  "
             f"{fmt.upper()}  |  Maximum {size} px  |  Quality {quality}"
         )
         heading.setWordWrap(True)
@@ -64,42 +59,6 @@ class WebExportReview(QDialog):
         )
         policy.setWordWrap(True)
         layout.addWidget(policy)
-
-        destination_row = QHBoxLayout()
-        destination_text = (
-            "Destination: " + destination
-            if destination
-            else "Destination: Beside each source"
-        )
-
-        if destination and not os.path.isdir(destination):
-            destination_text += " (created after approval)"
-
-        destination_label = QLabel(destination_text)
-        destination_label.setWordWrap(True)
-        destination_row.addWidget(destination_label, 1)
-
-        destination_input_row = QHBoxLayout()
-
-        self.destination_entry = QLineEdit()
-        self.destination_entry.setPlaceholderText(
-            "Beside each source (leave empty)"
-        )
-        self.destination_entry.setAccessibleName(
-            "Shared destination directory"
-        )
-        self.destination_entry.setText(destination)
-        self.destination_entry.textChanged.connect(
-            lambda _: self.apply.setEnabled(False)
-        )
-        self.destination_entry.editingFinished.connect(
-            self.submit_destination
-        )
-        destination_input_row.addWidget(self.destination_entry, 1)
-
-        change_button = QPushButton("Change destination…")
-        change_button.clicked.connect(self.change_destination)
-        destination_input_row.addWidget(change_button)
 
         self.table = QTableWidget(len(records), 6)
         self.table.setHorizontalHeaderLabels((
@@ -169,10 +128,8 @@ class WebExportReview(QDialog):
             self.table.setRowHeight(index, 32)
 
         # Include row headers, column header, frame and scrollbars.
-        self.table.setFixedHeight(
-            50 + 34 * visible_rows
-        )
-        layout.addWidget(self.table)
+        self.table.setMinimumHeight(72)
+        layout.addWidget(self.table, 1)
 
         # Display selected-source warnings immediately, without
         # another disclosure step or a second dialog.
@@ -205,83 +162,39 @@ class WebExportReview(QDialog):
 
         note = QLabel(
             "Dimensions are calculated without enlargement. "
-            "Output names may be renumbered if a collision occurs."
+            "Approved names are fixed. If a destination becomes occupied, review again."
         )
         note.setWordWrap(True)
         layout.addWidget(note)
 
-        layout.addLayout(destination_row)
-        layout.addLayout(destination_input_row)
-
-        buttons = QDialogButtonBox(
-            QDialogButtonBox.Ok | QDialogButtonBox.Cancel
+        initial_folder = destination if os.path.isdir(destination) else (
+            str(Path(records[0][0]).parent) if records else ""
         )
-        self.apply = buttons.button(QDialogButtonBox.Ok)
-        self.apply.setText("Apply changes")
-        buttons.accepted.connect(self.accept)
-        buttons.rejected.connect(self.reject)
-        layout.addWidget(buttons)
-
+        self.destination_controls = DestinationControls(destination, initial_folder, "Choose Web Export destination")
+        self.destination_entry = self.destination_controls.entry
+        self.destination_controls.edited.connect(lambda: self.apply.setEnabled(False))
+        self.destination_controls.submitted.connect(self.request_destination)
+        layout.addWidget(self.destination_controls)
+        row = QHBoxLayout()
+        self.apply, _, _ = review_buttons(row, self.accept, self.reject)
+        layout.addLayout(row)
         self.refresh_status()
+        height = self.minimumSizeHint().height() + 34 * max(0, visible_rows - 1)
+        remember_dialog_size(self, "WebExportReview", QSize(940, height))
 
-    def submit_destination(self):
-        proposed = self.destination_entry.text().strip()
-
+    def request_destination(self, proposed):
         if proposed == self.destination:
+            self.destination_controls.set_current(proposed)
             self.refresh_status()
             return
-
-        if proposed:
-            if (
-                not os.path.isabs(proposed)
-                or os.path.islink(proposed)
-                or not os.path.isdir(proposed)
-                or not os.access(proposed, os.W_OK | os.X_OK)
-            ):
-                self.status.setText(
-                    "Invalid shared destination. Choose an existing "
-                    "writable directory."
-                )
-                self.apply.setEnabled(False)
-                return
-
-            proposed = os.path.realpath(proposed)
-
         try:
-            Path(self.destination_request).write_bytes(
-                os.fsencode(proposed) + bytes([0])
-            )
+            Path(self.destination_request).write_bytes(os.fsencode(proposed) + b"\0")
         except OSError as exc:
-            self.status.setText(
-                f"Could not save destination request: {exc}"
-            )
+            self.status.setText(f"Could not save destination request: {exc}")
             self.apply.setEnabled(False)
             return
-
-        # The caller rebuilds the exact filenames and destinations
-        # before allowing approval. Never apply a stale plan.
+        # The dispatcher replans and presents a fresh review.
         self.reject()
-
-    def change_destination(self):
-        initial = (
-            self.destination_entry.text().strip()
-            if os.path.isdir(self.destination_entry.text().strip())
-            else (
-                self.destination
-                if os.path.isdir(self.destination)
-                else os.path.dirname(self.records[0][0])
-            )
-        )
-
-        selected = QFileDialog.getExistingDirectory(
-            self,
-            "Choose Web Export destination",
-            initial,
-        )
-
-        if selected:
-            self.destination_entry.setText(selected)
-            self.submit_destination()
 
     def refresh_source_notices(self):
         selection = self.table.selectionModel().selectedRows()
@@ -325,6 +238,8 @@ class WebExportReview(QDialog):
             ))
 
     def accept(self):
+        if not self.apply.isEnabled():
+            return
         for record in self.records:
             source = record[0]
             if source in self.errors:

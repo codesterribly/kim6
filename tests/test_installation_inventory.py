@@ -72,9 +72,8 @@ def independent_runtime_sources():
 
     paths = {ROOT / "src/bin/kim_all"}
 
-    paths.update(
-        (ROOT / "src/bin").glob("*.py")
-    )
+    paths.update((ROOT / "src/bin").glob("*.py"))
+    paths.update((ROOT / "src/bin").glob("*.tsv"))
 
     for directory in ("gallery", "recipes"):
         paths.update(

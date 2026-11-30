@@ -608,19 +608,36 @@ affixed_filename() {
   printf '%s\n' "$name"
 }
 
-# Normalize ImageMagick's common coder aliases so a file's extension can be
-# checked against its encoded format without trusting the original suffix.
+# Load the validated encoding table once per affected dispatcher action.
+load_image_encoding_data() {
+  local records kind key value
+  records="$(python3 -B "$DISPATCHER_DIR/kim_image_encoding.py" encoding-data)" || return 1
+  declare -gA image_format_aliases=() image_format_patterns=() image_encoder_defines=()
+  declare -ga web_srgb_profiles=()
+  while IFS=$'\t' read -r kind key value; do
+    case "$kind" in
+      alias) image_format_aliases["$key"]="$value" ;;
+      pattern) image_format_patterns["$key"]="$value" ;;
+      define) image_encoder_defines["$key"]="$value" ;;
+      profile|web-profile) web_srgb_profiles+=("$value") ;;
+    esac
+  done <<< "$records"
+}
+
+# Compare encoded families without substituting a different writer.
 image_format_class() {
-  case "${1^^}" in
-    JPG|JPE|JFIF|JPS|PJPEG|JPEG) printf 'JPEG\n' ;;
-    TIF|TIFF64|PTIF|TIFF) printf 'TIFF\n' ;;
-    PNG[0-9]*|APNG|PNG) printf 'PNG\n' ;;
-    BMP2|BMP3|BMP|DIB) printf 'BMP\n' ;;
-    GIF87|GIF) printf 'GIF\n' ;;
-    J2C|J2K|JPC|JPM|JPT|JP2) printf 'JP2\n' ;;
-    HEIF|HEIC) printf 'HEIC\n' ;;
-    *) printf '%s\n' "${1^^}" ;;
-  esac
+  local name="${1^^}" pattern
+  if [ -n "$name" ]; then
+    for pattern in "${!image_format_patterns[@]}"; do
+      # The installed pattern deliberately uses glob syntax.
+      # shellcheck disable=SC2254
+      case "$name" in
+        $pattern) printf '%s\n' "${image_format_patterns[$pattern]}"; return ;;
+      esac
+    done
+    name="${image_format_aliases[$name]:-$name}"
+  fi
+  printf '%s\n' "$name"
 }
 
 image_format_extension() {
@@ -642,30 +659,22 @@ image_extension_matches_format() {
 # extension implies an encoder. The first column is the coder name and the
 # permissions column explicitly reports read/write support.
 image_coder_supports() {
-  local requested="${1^^}" operation="$2" registry line coder permissions
+  local registry
   registry="$(magick -list format 2>/dev/null)" || return 1
-  while IFS= read -r line; do
-    # ImageMagick 7 reports "Format Mode Description"; some builds also
-    # include a Module column. Accept only an explicit coder mode field.
-    local first second third
-    read -r first second third _ <<< "$line"
-    coder="${first%\*}"
-    coder="${coder^^}"
-    [ "$coder" = "$requested" ] || continue
-    if [[ "$second" =~ ^[r-][w-][+-]$ ]]; then
-      permissions="$second"
-    elif [[ "$third" =~ ^[r-][w-][+-]$ ]]; then
-      permissions="$third"
-    else
-      return 1
-    fi
-    case "$operation" in
-      read) [[ "$permissions" == r* ]] && return 0 ;;
-      write) [[ "$permissions" == *w* ]] && return 0 ;;
-      *) return 1 ;;
-    esac
-  done <<< "$registry"
-  return 1
+  python3 -B "$DISPATCHER_DIR/kim_image_encoding.py" supports "$1" "$2" <<< "$registry"
+}
+
+# Build flags once per approved operation. All tokens occupy one line each.
+load_jpeg_options() {
+  local -n options_array="$1"
+  local flags
+  flags="$(python3 -B "$DISPATCHER_DIR/kim_image_encoding.py" jpeg "$2" "$3" "${4:-}")" || return 1
+  options_array=()
+  if [ -n "$flags" ]; then
+    # The nameref writes to the caller's array.
+    # shellcheck disable=SC2034
+    mapfile -t options_array <<< "$flags"
+  fi
 }
 
 image_output_preserves_frames() {
@@ -1331,8 +1340,14 @@ progress_bus_failure() {
 # Open, register, and initialize a cancellable dialog. Failure is fatal to the
 # caller under set -e; never silently substitute a console-only workflow.
 progress_open() {
-  local max="$1" text="$2" ref rc=0
-  local -a parts=()
+  local max="$1" text="$2" ref rc=0 cancel_label
+  local -a parts=() title_options=()
+  if [ -n "${3:-}" ]; then
+    title_options=(--title "$3")
+    cancel_label="$(gettext 'Cancel')"
+  else
+    cancel_label="$(gettext 'Cancel All')"
+  fi
   if ! command -v kdialog >/dev/null 2>&1 || ! kimng_qdbus_available; then
     progress_error "$(gettext 'KDialog or qdbus is unavailable. Processing stopped.')"
     return 1
@@ -1342,7 +1357,7 @@ progress_open() {
     progress_error "$(gettext 'Cannot initialize the progress dialog. Processing stopped.')"
     return 1
   fi
-  ref="$(kdialog --cancel-label "$(gettext 'Cancel All')" --progressbar "$text" "$((10#$max))" 2>/dev/null)" || rc=$?
+  ref="$(kdialog "${title_options[@]}" --cancel-label "$cancel_label" --progressbar "$text" "$((10#$max))" 2>/dev/null)" || rc=$?
   if ! progress_parse_ref "$ref" parts; then
     progress_error "$(gettext 'KDialog returned an invalid progress reference. Processing stopped.')"
     return 1
@@ -2135,7 +2150,7 @@ action_compress() {
     recommended) QUALITY=85; preset_label="$(gettext 'Recommended')" ;;
     custom) preset_label="$(gettext 'Custom')" ;;
   esac
-  local mode=create compress_resume='' review_rc review_request
+  local mode=create compress_resume='' review_rc review_request edit_settings=true
   local compress_plan="$KIMDIR/compress-output.review"
   local compress_request="$KIMDIR/compress-output.request"
   local -a compress_all_files=("${files[@]}")
@@ -2144,9 +2159,12 @@ action_compress() {
   while :; do
   if [ "$interactive" = true ]; then
     [ -n "$preset" ] || die 'compress: --interactive requires --recommended, --maximum or --custom'
-    KIM_COMPRESS_RESUME_FILE="$compress_resume" \
-      action_options_dialog compress --preset "$preset" \
-      "${compress_all_files[@]}" || return 1
+    if [ "$edit_settings" = true ]; then
+      KIM_COMPRESS_RESUME_FILE="$compress_resume" \
+        action_options_dialog compress --preset "$preset" \
+        "${compress_all_files[@]}" || return 1
+      edit_settings=false
+    fi
     local -a choices=(); mapfile -d '' -t choices < "$KIMDIR/options"
     [ "${#choices[@]}" -ge 9 ] || return 1
 
@@ -2227,9 +2245,6 @@ PYCHECK
     (( 10#$quality_value >= 1 && 10#$quality_value <= 100 )) || return 1
   done
   QUALITY="$jpeg_quality"
-  if [ "$preset" != custom ] && [ "$preset_adjusted" = true ]; then
-    preset_label+=" $(gettext '(adjusted)')"
-  fi
 
   [[ "$QUALITY" =~ ^[0-9]{1,3}$ ]] || {
     progress_error "$(gettext 'Compression quality must be 1-100.')"
@@ -2264,6 +2279,7 @@ PYCHECK
     plan_status=Ready
     plan_note='Will create a compressed copy.'
     plan_target=''
+    plan_stamp=''
 
     if [ -L "$plan_source" ] ||
        ! plan_stamp="$(stat -c '%h:%d:%i:%s:%y:%z' -- "$plan_source")"; then
@@ -2305,13 +2321,15 @@ PYCHECK
 
     printf '%s\0' \
       "$plan_source" "$plan_target" \
-      "$plan_status" "$plan_note" >> "$compress_plan"
+      "$plan_status" "$plan_note" "$plan_stamp" >> "$compress_plan"
   done
 
   if preview_run python3 \
       "$DISPATCHER_DIR/kim_compress_review.py" review \
       "$compress_plan" "$compress_request" \
-      "$mode" "$outdir"; then
+      "$mode" "$outdir" "$interactive" \
+      "$jpeg_quality" "$webp_quality" "$avif_quality" "$png_level" \
+      "${jpeg_scan:-Plane}" "$jpeg_optimize"; then
     break
   else
     review_rc=$?
@@ -2322,6 +2340,7 @@ PYCHECK
     if [ "$interactive" != true ]; then return 1; fi
     compress_resume="$KIMDIR/compress-resume"
     command cp -- "$KIMDIR/options" "$compress_resume" || return 1
+    edit_settings=true
     continue
   fi
 
@@ -2367,12 +2386,19 @@ PYCHECK
   return 1
   done
 
+  if [ "$preset" != custom ] && [ "$preset_adjusted" = true ]; then
+    preset_label+=" $(gettext '(adjusted)')"
+  fi
+
   # Without --output-dir, create derivatives beside each source.
   if [ "$mode" = "create" ] && [ -n "$outdir" ]; then
     [[ -d "$outdir" ]] || die "compress: output dir does not exist: $outdir"
     [[ -w "$outdir" && -x "$outdir" ]] ||
       die "compress: output dir is inaccessible: $outdir"
   fi
+
+  local -a jpeg_options=()
+  load_jpeg_options jpeg_options "${jpeg_scan:-Plane}" "$jpeg_optimize" "$jpeg_quality" || return 1
 
   report_init
   COMPRESSION_ORIGINAL=0; COMPRESSION_OUTPUT=0; COMPRESSION_MEASURED=0
@@ -2381,7 +2407,7 @@ PYCHECK
   local format_settings progressive_setting optimize_setting
 
   local dbusRef
-  dbusRef="$(progress_open "$nbfiles" "$(gettext 'KIMng - Compressing images ...')")"
+  dbusRef="$(progress_open "$nbfiles" "$(gettext 'Compressing selected images…')" "$(gettext 'KIMng – Compress')")"
 
   local counter=0
   local f dir base stem ext
@@ -2462,12 +2488,10 @@ PYCHECK
 
     case "$input_kind" in
       JPEG)
-        encode_options=(-interlace "${jpeg_scan:-Plane}" -quality "$jpeg_quality")
-        [ "$jpeg_optimize" != true ] ||
-          encode_options+=(-define jpeg:optimize-coding=true)
+        encode_options=("${jpeg_options[@]}")
         ;;
       PNG)
-        encode_options=(-define "png:compression-level=$png_level")
+        encode_options=(-define "${image_encoder_defines[png-compression]}=$png_level")
         ;;
       WEBP)
         encode_options=(-quality "$webp_quality")
@@ -2854,10 +2878,16 @@ action_convert() {
       return "$convert_review_status"
     fi
   fi
+  local -a jpeg_options=()
+  if [ "$(image_format_class "$FORMAT")" = JPEG ] &&
+     { [ -n "$jpeg_scan" ] || [ "$jpeg_optimize" = true ]; }; then
+    load_jpeg_options jpeg_options "$jpeg_scan" "$jpeg_optimize" || return 1
+  fi
+
   report_init
 
   local dbusRef
-  dbusRef="$(progress_open "$nbfiles" "$(gettext 'KIMng - Initialising ...')")"
+  dbusRef="$(progress_open "$nbfiles" "$(gettext 'Preparing selected images…')" "$(gettext 'KIMng – Convert')")"
 
   local counter=0
   local i dir base stem ext OUTFILE OUTTMP publication_mode n rc actual expected frame
@@ -3117,29 +3147,19 @@ action_convert() {
         fi
       elif [[ "$FORMAT" == jp2 || "$FORMAT" == j2k || "$FORMAT" == jpc ]]; then
         if [ "$FORMAT" = jp2 ] && [ "$jp2_mode" = lossless ]; then
-          magick -- "$convert_pixels" "${svg_background[@]}" -define jp2:rate=1 "JP2:$OUTTMP" >/dev/null 2>> "$KIMDIR/convert-output-error" || rc=$?
+          magick -- "$convert_pixels" "${svg_background[@]}" -define "${image_encoder_defines[jp2-lossless]}" "JP2:$OUTTMP" >/dev/null 2>> "$KIMDIR/convert-output-error" || rc=$?
         elif [ "$FORMAT" = jp2 ]; then
           magick -- "$convert_pixels" "${svg_background[@]}" -quality "$jp2_quality" "JP2:$OUTTMP" >/dev/null 2>> "$KIMDIR/convert-output-error" || rc=$?
         else
           magick -- "$convert_pixels" "${svg_background[@]}" "$FORMAT:$OUTTMP" >/dev/null 2>> "$KIMDIR/convert-output-error" || rc=$?
         fi
       else
-        if [ -n "$format_coder" ]; then
-          if [ "$format_coder" = JPEG ]; then
-            local -a jpeg_options=()
-            [ -z "$jpeg_scan" ] || jpeg_options+=(-interlace "$jpeg_scan")
-            [ "$jpeg_optimize" != true ] || jpeg_options+=(-define jpeg:optimize-coding=true)
-            magick -- "$convert_pixels" "${svg_background[@]}" "${jpeg_options[@]}" "JPEG:$OUTTMP" >/dev/null 2>> "$KIMDIR/convert-output-error" || rc=$?
-          else
-            magick -- "$convert_pixels" "${svg_background[@]}" "$format_coder:$OUTTMP" >/dev/null 2>> "$KIMDIR/convert-output-error" || rc=$?
-          fi
-        elif [[ "$FORMAT" == jpg || "$FORMAT" == jpeg || "$FORMAT" == jpe || "$FORMAT" == jfif ]]; then
-          local -a jpeg_options=()
-          [ -z "$jpeg_scan" ] || jpeg_options+=(-interlace "$jpeg_scan")
-          [ "$jpeg_optimize" != true ] || jpeg_options+=(-define jpeg:optimize-coding=true)
-          magick -- "$convert_pixels" "${svg_background[@]}" "${jpeg_options[@]}" "$OUTTMP" >/dev/null 2>> "$KIMDIR/convert-output-error" || rc=$?
+        if [ "$format_coder" = JPEG ]; then
+          magick -- "$convert_pixels" "${svg_background[@]}" "${jpeg_options[@]}" "JPEG:$OUTTMP" >/dev/null 2>> "$KIMDIR/convert-output-error" || rc=$?
+        elif [ -n "$format_coder" ]; then
+          magick -- "$convert_pixels" "${svg_background[@]}" "$format_coder:$OUTTMP" >/dev/null 2>> "$KIMDIR/convert-output-error" || rc=$?
         else
-          magick -- "$convert_pixels" "${svg_background[@]}" "$OUTTMP" >/dev/null 2>> "$KIMDIR/convert-output-error" || rc=$?
+          magick -- "$convert_pixels" "${svg_background[@]}" "${jpeg_options[@]}" "$OUTTMP" >/dev/null 2>> "$KIMDIR/convert-output-error" || rc=$?
         fi
       fi
       if [ "$rc" -eq 0 ] && [ "$FORMAT" = jp2 ] && [ -s "$convert_source_icc" ]; then
@@ -8647,7 +8667,7 @@ action_webexport() {
   local web_width web_height web_icc web_issue web_target
   local web_ext web_dir web_stem web_input_ext
   local web_number web_planned web_profile web_notice_tags web_plan_dir
-  local -A web_reserved=()
+  local -A web_reserved=() web_approved_targets=()
 
   local web_scan_ref web_scan_index
 
@@ -8655,8 +8675,9 @@ action_webexport() {
     : > "$web_review_plan" || return 1
     rm -f -- "$web_destination_request" || return 1
     web_reserved=()
+    web_approved_targets=()
 
-    web_scan_ref="$(progress_open "$nbfiles"       "Inspecting selected images…")" || return 1
+    web_scan_ref="$(progress_open "$nbfiles" "$(gettext 'Inspecting selected images…')" "$(gettext 'KIMng – Web Export')")" || return 1
     web_scan_index=0
 
   for web_source in "${files[@]}"; do
@@ -8792,6 +8813,7 @@ ${web_source##*/}"; then
           done
 
           web_reserved["$web_target"]=1
+          web_approved_targets["$web_source"]="$web_target"
         fi
       fi
     fi
@@ -8853,13 +8875,15 @@ ${web_source##*/}"; then
       return 1
     }
 
-    [ -d "$web_newdir" ] && [ ! -L "$web_newdir" ] &&
-      [ -w "$web_newdir" ] && [ -x "$web_newdir" ] || {
+    if [ -z "$web_newdir" ]; then
+      outdir=''
+    elif [[ "$web_newdir" = /* ]] && [ -d "$web_newdir" ] &&
+         [ ! -L "$web_newdir" ] && [ -w "$web_newdir" ] && [ -x "$web_newdir" ]; then
+      outdir="$(cd -P -- "$web_newdir" && pwd -P)" || return 1
+    else
       progress_error "Selected Web Export destination is not accessible."
       return 1
-    }
-
-    outdir="$(cd -P -- "$web_newdir" && pwd -P)" || return 1
+    fi
   done
 
   # Approval must produce a readable disclosure manifest.
@@ -8903,24 +8927,28 @@ KIMNG_DISCLOSURE_CHECK
   # The existing Web Export engine retains all final validation,
   # staging, collision handling and publication responsibilities.
 
+  local -a jpeg_options=()
+  if [ -n "$jpeg_scan" ] || [ "$jpeg_optimize" = true ]; then
+    load_jpeg_options jpeg_options "$jpeg_scan" "$jpeg_optimize" || return 1
+  fi
+
   report_init
 
   local dbusRef
-  dbusRef="$(progress_open "$nbfiles" "$(gettext 'KIMng - Web exporting images ...')")"
+  dbusRef="$(progress_open "$nbfiles" "$(gettext 'Exporting selected images…')" "$(gettext 'KIMng – Web Export')")"
 
   local counter=0
-  local i base stem ext out_ext OUTFILE OUTTMP n rc input_info input_format source_frames
+  local i base ext out_ext OUTFILE OUTTMP rc input_info input_format source_frames
   local output_records record actual_format actual_width actual_height actual_frames output_profiles
   local expected_format coder srgb_profile colorspace has_icc profile_path
   local output_profile_name
   local source_width source_height orientation expected_dimensions source_dimensions
   local -a input_dimensions=()
-  local interrupted=false failures=0 published=false
+  local interrupted=false failures=0
 
   srgb_profile=''
   if [ "$color_mode" = srgb ]; then
-    for profile_path in /usr/share/color/icc/sRGB.icc /usr/share/color/icc/ghostscript/srgb.icc \
-      /usr/share/color/icc/colord/sRGB.icc /usr/share/color/icc/sRGB-v2-micro.icc; do
+    for profile_path in "${web_srgb_profiles[@]}"; do
       if [ -s "$profile_path" ]; then srgb_profile="$profile_path"; break; fi
     done
     if [ -z "$srgb_profile" ]; then
@@ -8936,7 +8964,7 @@ KIMNG_DISCLOSURE_CHECK
     {
       IFS= read -r
       read -r base
-      read -r stem
+      IFS= read -r
       read -r ext
     } < <(split_path "$i")
 
@@ -9029,10 +9057,17 @@ KIMNG_DISCLOSURE_CHECK
       report_fail "$i"; failures=$((failures + 1)); progress_value "$dbusRef" "$counter"; continue
     fi
 
-    # The publication destination must match preflight.
-    local web_output_dir
-    web_output_dir="$(dirname -- "$i")"
-    [ -z "$outdir" ] || web_output_dir="$outdir"
+    # The exact reviewed path is binding, even if an earlier numbered
+    # candidate has become free or a late collision now occupies it.
+    OUTFILE="${web_approved_targets[$i]:-}"
+    if [ -z "$OUTFILE" ] || [ -e "$OUTFILE" ] || [ -L "$OUTFILE" ]; then
+      report_fail "$i: approved output filename is unavailable; review again"
+      failures=$((failures + 1))
+      progress_value "$dbusRef" "$counter" || { interrupted=true; break; }
+      continue
+    fi
+    local web_output_dir="${OUTFILE%/*}"
+    web_output_dir="${web_output_dir:-/}"
 
     if [ ! -d "$web_output_dir" ] ||
        [ -L "$web_output_dir" ] ||
@@ -9047,15 +9082,6 @@ KIMNG_DISCLOSURE_CHECK
       continue
     fi
 
-    OUTTMP=''
-    OUTFILE="$web_output_dir/$(affixed_filename "$stem" web "$out_ext")"
-
-    n=1
-    while [ -e "$OUTFILE" ] || [ -L "$OUTFILE" ]; do
-      OUTFILE="$web_output_dir/$(affixed_filename "$stem" web "$out_ext" "$n")"
-      n=$((n + 1))
-    done
-
     OUTTMP="$(tmp_for_target "$OUTFILE")" || OUTTMP=""
     if [ -z "$OUTTMP" ]; then
       report_fail "$i"
@@ -9065,11 +9091,6 @@ KIMNG_DISCLOSURE_CHECK
     rm -f -- "$OUTTMP" >/dev/null 2>&1 || true
 
     if [ -n "$OUTTMP" ] && [ "$rc" -eq 0 ]; then
-      local -a jpeg_options=()
-      if [ "$(image_format_class "$coder")" = JPEG ]; then
-        [ -z "$jpeg_scan" ] || jpeg_options+=(-interlace "$jpeg_scan")
-        [ "$jpeg_optimize" != true ] || jpeg_options+=(-define jpeg:optimize-coding=true)
-      fi
       if [ "$color_mode" = srgb ]; then
         # With an embedded profile ImageMagick performs an ICC transform;
         # without one, applying the sRGB profile records the documented RGB
@@ -9145,28 +9166,15 @@ KIMNG_DISCLOSURE_CHECK
     fi
 
     if progress_cancelled "$dbusRef"; then interrupted=true; rc=1; fi
-    published=false
-    while [ "$rc" -eq 0 ] && [ "$interrupted" != true ]; do
-      if progress_cancelled "$dbusRef"; then interrupted=true; rc=1; break; fi
-      if commit_tmp_to_target "$OUTTMP" "$OUTFILE" create >/dev/null 2>&1; then
-        published=true
-        break
-      fi
-      # Another KIMng invocation may have claimed the free candidate after the
-      # preflight loop. Keep collision numbering safe and retry only when that
-      # exact entry is now occupied; other publication errors fail closed.
-      if ! { [ -e "$OUTFILE" ] || [ -L "$OUTFILE" ]; }; then break; fi
-      OUTFILE="$web_output_dir/$(affixed_filename "$stem" web "$out_ext" "$n")"
-      n=$((n + 1))
-      while [ -e "$OUTFILE" ] || [ -L "$OUTFILE" ]; do
-        OUTFILE="$web_output_dir/$(affixed_filename "$stem" web "$out_ext" "$n")"
-        n=$((n + 1))
-      done
-    done
-    if [ "$published" = true ]; then
+    if [ "$rc" -eq 0 ] && [ "$interrupted" != true ] &&
+       commit_tmp_to_target "$OUTTMP" "$OUTFILE" create >/dev/null 2>&1; then
       report_ok
     else
-      report_fail "$i"
+      if [ -e "$OUTFILE" ] || [ -L "$OUTFILE" ]; then
+        report_fail "$i: approved output filename is now occupied; review again"
+      else
+        report_fail "$i"
+      fi
       failures=$((failures + 1))
     fi
     [ -z "$OUTTMP" ] || rm -f -- "$OUTTMP" >/dev/null 2>&1 || true
@@ -12615,6 +12623,10 @@ main() {
 
     set -- "${KIMNG_FILTERED_ARGS[@]}"
   fi
+
+  case "$cmd" in
+    compress|convert|resizeandsend|webexport) load_image_encoding_data || return 1 ;;
+  esac
 
   case "$cmd" in
     album|animate|compress|contactsheet|gallery|collage|print|resize|tiffjoin)

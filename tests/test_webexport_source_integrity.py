@@ -74,23 +74,36 @@ class StandaloneWebExportSourceIntegrityTests(unittest.TestCase):
         for d in (self.bin_dir, self.stub_dir, self.config_home, self.data_home, self.work_dir):
             d.mkdir(parents=True)
 
-        # Mirror kim_all and its Python companions into an isolated dispatcher dir.
+        # Mirror kim_all with its code and data companions in the isolated runtime.
         shutil.copy2(ROOT / 'src/bin/kim_all', self.bin_dir / 'kim_all')
         (self.bin_dir / 'kim_all').chmod(0o755)
-        for py in (ROOT / 'src/bin').glob('*.py'):
-            shutil.copy2(py, self.bin_dir / py.name)
+        for pattern in ('*.py', '*.tsv'):
+            for companion in (ROOT / 'src/bin').glob(pattern):
+                shutil.copy2(companion, self.bin_dir / companion.name)
 
         # Drive the REAL WebExportReview Qt dialog non-blocking (accepting when Apply is enabled).
         review_shim = self.bin_dir / 'kim_webexport_review.py'
         review_shim.write_text(
             f"""#!/usr/bin/env python3
+import os
 import sys
+from pathlib import Path
 sys.path.insert(0, {str(ROOT / 'src/bin')!r})
 from PySide6.QtCore import QTimer
 import kim_webexport_review as real_review
 orig_exec = real_review.WebExportReview.exec
 def auto_exec(self):
-    QTimer.singleShot(0, self.accept if self.apply.isEnabled() else self.reject)
+    def approve():
+        if not self.apply.isEnabled():
+            self.reject()
+            return
+        if os.environ.get("KIMNG_TEST_BESIDE") and self.destination:
+            self.destination_controls.beside.click()
+            return
+        self.accept()
+        if self.result() and (occupied := os.environ.get("KIMNG_TEST_OCCUPY")):
+            Path(occupied).write_bytes(b"late collision")
+    QTimer.singleShot(0, approve)
     return orig_exec(self)
 real_review.WebExportReview.exec = auto_exec
 raise SystemExit(real_review.main())
@@ -214,6 +227,66 @@ raise SystemExit(real_review.main())
         self.assertEqual(signature(src), before)
         self.assertEqual(occupied.read_bytes(), b'sentinel-occupied')
         self.assertTrue((src.parent / 'collide_WACKAWACKA_1.jpg').exists())
+
+    def test_approved_name_occupied_after_review_blocks_without_renumbering(self):
+        src = self.work_dir / 'late.jpg'
+        make_fixture(src, width=80, height=60)
+        age_file(src)
+        before = signature(src)
+        approved = src.with_name('late_web.jpg')
+
+        result = self.run_webexport(
+            '--size', '80x60', '--format', 'jpg', '--', src,
+            extra_env={'KIMNG_TEST_OCCUPY': str(approved), 'KIM_AFFIX_WEB': 'web'},
+        )
+        self.assertEqual(approved.read_bytes(), b'late collision')
+        self.assertEqual(signature(src), before)
+        self.assertEqual(sorted(p.name for p in src.parent.iterdir()), ['late.jpg', 'late_web.jpg'])
+        self.assertNotEqual(result.returncode, 0)
+
+    def test_collision_at_atomic_commit_blocks_without_retrying_a_suffix(self):
+        src = self.work_dir / 'commit.jpg'
+        make_fixture(src, width=80, height=60)
+        age_file(src)
+        before = signature(src)
+        approved = src.with_name('commit_web.jpg')
+        ln = self.stub_dir / 'ln'
+        ln.write_text(
+            '#!/bin/bash\n'
+            'if [ "${@: -1}" = "$KIMNG_TEST_COMMIT_COLLISION" ]; then\n'
+            '  printf "commit collision" > "$KIMNG_TEST_COMMIT_COLLISION"\n'
+            'fi\n'
+            'exec /usr/bin/ln "$@"\n'
+        )
+        ln.chmod(0o755)
+        result = self.run_webexport(
+            '--size', '80x60', '--format', 'jpg', '--', src,
+            extra_env={'KIMNG_TEST_COMMIT_COLLISION': str(approved), 'KIM_AFFIX_WEB': 'web'},
+        )
+        self.assertEqual(approved.read_bytes(), b'commit collision')
+        self.assertEqual(signature(src), before)
+        self.assertEqual(sorted(p.name for p in src.parent.iterdir()), ['commit.jpg', 'commit_web.jpg'])
+        self.assertNotEqual(result.returncode, 0)
+
+    def test_shared_destination_can_return_to_mixed_source_directories(self):
+        first = self.work_dir / 'one' / 'same.jpg'
+        second = self.work_dir / 'two' / 'same.jpg'
+        shared = self.work_dir / 'shared'
+        for folder in (first.parent, second.parent, shared):
+            folder.mkdir()
+        for source in (first, second):
+            make_fixture(source, width=80, height=60)
+            age_file(source)
+        before = [signature(source) for source in (first, second)]
+        result = self.run_webexport(
+            '--output-dir', shared, '--size', '80x60', '--format', 'jpg', '--', first, second,
+            extra_env={'KIMNG_TEST_BESIDE': '1', 'KIM_AFFIX_WEB': 'web'},
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(list(shared.iterdir()), [])
+        for source in (first, second):
+            self.assertTrue(source.with_name('same_web.jpg').is_file())
+        self.assertEqual([signature(source) for source in (first, second)], before)
 
     def test_05_protected_open_failure_fails_closed_without_unsafe_fallback(self):
         src = self.work_dir / 'sym_target.jpg'

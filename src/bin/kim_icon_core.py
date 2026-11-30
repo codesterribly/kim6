@@ -22,6 +22,7 @@ import zipfile
 from PySide6.QtCore import QRect, QRectF, Qt
 from PySide6.QtGui import QColor, QImage, QImageReader, QPainter
 
+from kim_image_encoding import FormatRegistry
 import kim_icon_formats as formats
 import kim_icon_svg as svg
 import kim_recipe_image as image
@@ -381,14 +382,9 @@ def _runtime(source, outputs, settings):
         blocked.append('ImageMagick is unavailable')
     elif magick_writers:
         result = run_process(['magick', '-list', 'format'], text=True, timeout=15)
-        writers = set()
-        if not result.returncode:
-            for line in result.stdout.splitlines():
-                cols = line.split()
-                if len(cols) >= 3 and re.fullmatch(r'[r-][w-][+-]', cols[2]) and cols[2][1] == 'w':
-                    writers.add(cols[0].rstrip('*'))
+        registry = FormatRegistry.parse(result.stdout if result.returncode == 0 else '')
         blocked.extend(f'ImageMagick {name} writer is unavailable'
-                       for name in sorted(magick_writers - writers))
+                       for name in sorted(magick_writers) if not registry.supports(name, "write"))
     return tuple(sorted(needed)), tuple(blocked)
 
 

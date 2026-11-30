@@ -1,18 +1,26 @@
 #!/usr/bin/env python3
-"""KIMng compression review. No processing occurs here."""
-from kim_dialog_buttons import style_button, style_button_box
+"""KIMng compression review with private preview encoding."""
 import os
 import sys
 from pathlib import Path
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QSize, QThread, Signal
+from PySide6.QtGui import QImage
 from PySide6.QtWidgets import (
     QApplication, QAbstractItemView, QButtonGroup,
-    QDialog, QDialogButtonBox, QFileDialog,
+    QDialog,
     QHBoxLayout, QHeaderView, QLabel, QMessageBox,
-    QPushButton, QRadioButton, QLineEdit, QTableWidget,
+    QRadioButton, QTableWidget,
     QTableWidgetItem, QVBoxLayout,
 )
+
+from kim_compress_preview import (
+    CompressionOptions, PreviewCache, PreviewUnavailable,
+    check_source, planned_token,
+)
+from kim_photo_selection import ImageCanvas
+from kim_process import inspection_context
+from kim_review_ui import DestinationControls, remember_dialog_size, review_buttons, review_title
 
 
 def load_plan(filename):
@@ -20,32 +28,103 @@ def load_plan(filename):
     if not data.endswith(b"\0"):
         raise ValueError("Incomplete compression plan")
     values = data[:-1].split(b"\0")
-    if not values or len(values) % 4:
+    if not values or len(values) % 5:
         raise ValueError("Invalid compression plan")
     return [
-        tuple(os.fsdecode(v) for v in values[i:i + 4])
-        for i in range(0, len(values), 4)
+        tuple(os.fsdecode(v) for v in values[i:i + 5])
+        for i in range(0, len(values), 5)
     ]
 
 
-def review(plan_path, request_path, policy, destination):
+class PreviewWorker(QThread):
+    original_ready = Signal(int, object)
+    preview_unavailable = Signal(int, str)
+    pair_ready = Signal(int, object, str)
+
+    def __init__(self, records, options, cache_path, parent):
+        super().__init__(parent)
+        self.records = records
+        self.options = options
+        self.cache_path = cache_path
+
+    def run(self):
+        with inspection_context(cancelled=self.isInterruptionRequested):
+            try:
+                cache = PreviewCache(self.cache_path)
+            except OSError as error:
+                for index, record in enumerate(self.records):
+                    if record[2] == "Ready":
+                        self.pair_ready.emit(index, None, str(error))
+                return
+            for index, (source, _, status, _, stamp) in enumerate(self.records):
+                if self.isInterruptionRequested():
+                    return
+                if status != "Ready":
+                    continue
+                try:
+                    result = cache.pair_info(
+                        source, planned_token(stamp), self.options,
+                        original_ready=lambda image, row=index:
+                            self.original_ready.emit(row, image),
+                    )
+                except PreviewUnavailable as reason:
+                    try:
+                        check_source(Path(source), planned_token(stamp))
+                    except (OSError, ValueError) as error:
+                        self.pair_ready.emit(index, None, str(error))
+                    else:
+                        self.preview_unavailable.emit(index, str(reason))
+                except Exception as error:
+                    self.pair_ready.emit(index, None, str(error))
+                else:
+                    self.pair_ready.emit(index, result, "")
+
+
+class CompressionReview(QDialog):
+    """Wait for the owned preview worker before ending the review process."""
+
+    def __init__(self):
+        super().__init__()
+        self.preview_worker = None
+        self.pending_result = None
+
+    def done(self, result):
+        if self.preview_worker is not None and self.preview_worker.isRunning():
+            if self.pending_result is None:
+                self.pending_result = result
+                self.setEnabled(False)
+                self.preview_worker.requestInterruption()
+            return
+        super().done(result)
+
+    def closeEvent(self, event):
+        if self.preview_worker is not None and self.preview_worker.isRunning():
+            event.ignore()
+            self.reject()
+        else:
+            super().closeEvent(event)
+
+    def preview_finished(self):
+        if self.preview_worker is not None:
+            self.preview_worker.wait()
+        if self.pending_result is not None:
+            self.done(self.pending_result)
+
+
+def review(plan_path, request_path, policy, destination, interactive, options):
     if policy not in ("create", "overwrite"):
         raise ValueError("Invalid compression policy")
 
     records = load_plan(plan_path)
-    app = QApplication.instance() or QApplication(sys.argv[:1])
+    _app = QApplication.instance() or QApplication(sys.argv[:1])
 
-    dialog = QDialog()
-    dialog.setWindowTitle("KIMng - Compress - Review Changes")
-    dialog.resize(1000, 460)
-
+    dialog = CompressionReview()
+    dialog.setWindowTitle(review_title("Compress"))
     layout = QVBoxLayout(dialog)
-    layout.setContentsMargins(12, 12, 12, 12)
-    layout.setSpacing(10)
 
-    layout.addWidget(QLabel(
-        f"Selected images: {len(records)}"
-    ))
+    count = len(records)
+    noun = "image" if count == 1 else "images"
+    layout.addWidget(QLabel(f"{count} selected {noun}"))
     layout.addWidget(QLabel("Save compressed images:"))
 
     create = QRadioButton(
@@ -67,39 +146,9 @@ def review(plan_path, request_path, policy, destination):
     create.setChecked(policy == "create")
     overwrite.setChecked(policy == "overwrite")
 
-    destination_row = QHBoxLayout()
-    description = (
-        "Destination: Replace selected originals"
-        if policy == "overwrite"
-        else "Destination: " + (
-            destination or "Beside each source"
-        )
-    )
-
-    destination_label = QLabel(description)
-    destination_label.setWordWrap(True)
-    destination_entry = QLineEdit(dialog)
-    destination_entry.setPlaceholderText(
-        "Beside each source (leave empty)"
-    )
-    destination_entry.setAccessibleName(
-        "Shared destination directory"
-    )
-    destination_entry.setText(destination)
-
-    destination_row.addWidget(destination_entry, 1)
-
-    change = QPushButton("Change destination…")
-    beside = QPushButton("Beside each source")
-
-    if policy == "create":
-        destination_row.addWidget(change)
-        if destination:
-            destination_row.addWidget(beside)
     table = QTableWidget(len(records), 4)
     table.setHorizontalHeaderLabels([
-        "Source image", "Output filename",
-        "Destination", "Status",
+        "Original", "Planned", "Destination", "Status",
     ])
     table.setEditTriggers(
         QAbstractItemView.NoEditTriggers
@@ -107,6 +156,7 @@ def review(plan_path, request_path, policy, destination):
     table.setSelectionBehavior(
         QAbstractItemView.SelectRows
     )
+    table.setAlternatingRowColors(True)
     table.verticalHeader().hide()
 
     header = table.horizontalHeader()
@@ -118,69 +168,241 @@ def review(plan_path, request_path, policy, destination):
         3, QHeaderView.ResizeToContents
     )
 
-    for index, (source, target, status, note) in enumerate(records):
+    for index, (source, target, status, note, _) in enumerate(records):
         values = (
             Path(source).name,
             Path(target).name if target else "",
             str(Path(target).parent) if target else "",
-            status,
+            "Pending" if status == "Ready" else status,
         )
         for column, value in enumerate(values):
             item = QTableWidgetItem(value)
-            item.setToolTip(note)
+            full_path = (source, target, values[2], "")[column]
+            item.setToolTip(f"{full_path}\n{note}" if full_path else note)
             table.setItem(index, column, item)
 
+    row_height = table.verticalHeader().defaultSectionSize()
+    table.setMinimumHeight(header.height() + row_height + 2 * table.frameWidth())
     layout.addWidget(table, 1)
 
     details = QLabel()
     details.setWordWrap(True)
     layout.addWidget(details)
 
+    comparison = QHBoxLayout()
+    canvases = []
+    for name in ("Original", "Planned"):
+        pane = QVBoxLayout()
+        pane.addWidget(QLabel(name))
+        canvas = ImageCanvas(dialog)
+        canvas.setAccessibleName(f"{name} compression preview")
+        canvas.setMinimumHeight(145)
+        pane.addWidget(canvas, 1)
+        comparison.addLayout(pane, 1)
+        canvases.append(canvas)
+    layout.addLayout(comparison, 3)
+
+    statistics = QLabel("Estimated size change: calculating…")
+    statistics.setWordWrap(True)
+    layout.addWidget(statistics)
+
+    preview_note = QLabel(
+        "Previews are scaled to fit. Final size may vary with metadata."
+    )
+    preview_note.setWordWrap(True)
+    layout.addWidget(preview_note)
+
+    blocked = sum(record[2] != "Ready" for record in records)
+    results = {}
+    unavailable = {}
+    originals = {}
+    errors = {}
+    destination_dirty = False
+    summary = QLabel()
+    summary.setWordWrap(True)
+    layout.addWidget(summary)
+
+    def display_size(value):
+        if value >= 1024**2:
+            return f"{value / 1024**2:.2f} MiB"
+        if value >= 1024:
+            return f"{value / 1024:.1f} KiB"
+        return f"{value:,} bytes"
+
     def update_details():
-        row = table.currentRow()
-        if row >= 0:
-            source, target, status, note = records[row]
-            details.setText(
-                f"{Path(source).name}: {status}. {note}"
+        index = table.currentRow()
+        if index < 0:
+            return
+        source, _, status, note, _ = records[index]
+        error = errors.get(index)
+        limitation = unavailable.get(index)
+        result = results.get(index)
+
+        state = (
+            "Blocked" if error else
+            "Pending" if status == "Ready" and result is None and not limitation
+            else status
+        )
+
+        details.setText(
+            f"{Path(source).name}: {state}. {error or note}"
+        )
+
+        pair, encoded_bytes = (
+            result if result is not None else ((), None)
+        )
+
+        for column, canvas in enumerate(canvases):
+            if pair:
+                canvas.image = QImage(pair[column])
+            elif column == 0 and index in originals and not error:
+                canvas.image = originals[index]
+            else:
+                canvas.image = QImage()
+
+            if error or status != "Ready":
+                canvas.message = "Preview unavailable"
+            elif limitation:
+                canvas.message = (
+                    "Original preview unavailable" if column == 0
+                    else limitation
+                )
+            elif column == 0:
+                canvas.message = "Loading original…"
+            else:
+                canvas.message = "Generating compression preview…"
+
+            canvas.update()
+
+        try:
+            original_bytes = planned_token(records[index][4])[2]
+        except (ValueError, IndexError):
+            original_bytes = None
+
+        original_text = (
+            display_size(original_bytes)
+            if original_bytes is not None else "Unavailable"
+        )
+
+        planned_text = (
+            display_size(encoded_bytes)
+            if encoded_bytes is not None else
+            "Unavailable" if limitation or error or status != "Ready"
+            else "Calculating…"
+        )
+
+        if original_bytes and encoded_bytes is not None:
+            difference = original_bytes - encoded_bytes
+            percent = 100 * abs(difference) / original_bytes
+
+            if difference > 0:
+                change = (
+                    f"Reduction: {display_size(difference)} "
+                    f"({percent:.1f}%)"
+                )
+            elif difference < 0:
+                change = (
+                    f"Increase: {display_size(-difference)} "
+                    f"({percent:.1f}%)"
+                )
+            else:
+                change = "No size change"
+        else:
+            change = (
+                "Unavailable" if limitation or error or status != "Ready"
+                else "Calculating…"
             )
+
+        statistics.setText(
+            f"Original size: {original_text}  |  "
+            f"Estimated output: {planned_text}  |  "
+            f"Estimated change: {change}"
+        )
+
+    def update_summary():
+        ready = len(results) + len(unavailable)
+        blocked_total = blocked + len(errors)
+        pending = len(records) - ready - blocked_total
+
+        if pending > 0:
+            message = (
+                f"Checking previews: {ready + len(errors)} "
+                f"of {len(records) - blocked}."
+            )
+        else:
+            message = f"{ready} ready, {blocked_total} blocked."
+
+        if pending > 0 and blocked_total:
+            message += f" {blocked_total} blocked."
+
+        if unavailable:
+            message += f" {len(unavailable)} without preview."
+
+        summary.setText(
+            message + " " +
+            ("Original images will be replaced." if policy == "overwrite"
+             else "Original images will remain unchanged.")
+        )
+
+        apply.setEnabled(
+            bool(records) and ready == len(records)
+            and not blocked and not errors and not destination_dirty
+        )
+
+    def receive_original(index, image):
+        if dialog.pending_result is not None:
+            return
+
+        # Bound in-memory early thumbnails to the selected image.
+        if table.currentRow() == index:
+            originals.clear()
+            originals[index] = image
+            update_details()
+
+    def receive_unavailable(index, message):
+        if dialog.pending_result is not None:
+            return
+
+        unavailable[index] = message
+        item = table.item(index, 3)
+        item.setText("Ready")
+        item.setToolTip(message)
+
+        if table.currentRow() == index:
+            update_details()
+
+        update_summary()
+
+    def receive_preview(index, pair, error):
+        if dialog.pending_result is not None:
+            return
+        unavailable.pop(index, None)
+        originals.pop(index, None)
+
+        if error:
+            results.pop(index, None)
+            errors[index] = error
+            item = table.item(index, 3)
+            item.setText("Blocked")
+            item.setToolTip(error)
+        else:
+            results[index] = pair
+            table.item(index, 3).setText("Ready")
+        if table.currentRow() == index:
+            update_details()
+        update_summary()
 
     table.itemSelectionChanged.connect(update_details)
     if records:
         table.selectRow(0)
 
-    blocked = sum(
-        status != "Ready"
-        for _, _, status, _ in records
-    )
-    summary = QLabel(
-        f"{len(records) - blocked} ready, {blocked} blocked. "
-        + (
-            "Original images will be replaced."
-            if policy == "overwrite"
-            else "Original images will remain unchanged."
-        )
-    )
-    layout.addWidget(summary)
-
-    layout.addWidget(destination_label)
     if policy == "create":
-        layout.addLayout(destination_row)
-
-    row = QHBoxLayout()
-    back = QPushButton("Back")
-    style_button(back)
-    row.addWidget(back)
-    row.addStretch()
-
-    buttons = QDialogButtonBox(
-        QDialogButtonBox.Ok | QDialogButtonBox.Cancel
-    )
-    style_button_box(buttons)
-    apply = buttons.button(QDialogButtonBox.Ok)
-    apply.setText("Apply changes")
-    apply.setEnabled(bool(records) and not blocked)
-    row.addWidget(buttons)
-    layout.addLayout(row)
+        destination_controls = DestinationControls(
+            destination, str(Path(records[0][0]).parent), "Choose compression destination", editable=False
+        )
+        layout.addWidget(destination_controls)
+    else:
+        layout.addWidget(QLabel("Destination: Replace selected originals"))
 
     request = Path(request_path)
 
@@ -196,46 +418,6 @@ def review(plan_path, request_path, policy, destination):
             return
         dialog.done(code)
 
-    def submit_destination():
-        proposed = destination_entry.text().strip()
-
-        if proposed:
-            folder = Path(proposed)
-
-            if (
-                not folder.is_absolute()
-                or folder.is_symlink()
-                or not folder.is_dir()
-                or not os.access(
-                    folder, os.W_OK | os.X_OK
-                )
-            ):
-                details.setText(
-                    "Invalid shared destination. Choose an "
-                    "existing writable directory."
-                )
-                apply.setEnabled(False)
-                return
-
-            proposed = str(folder.resolve(strict=True))
-
-        if proposed == destination:
-            apply.setEnabled(bool(records) and not blocked)
-            update_details()
-            return
-
-        # A directory change returns to the compression
-        # planner. It must produce a fresh approved plan.
-        request_change("directory:" + proposed, 130)
-
-    if policy == "create":
-        destination_entry.textChanged.connect(
-            lambda _: apply.setEnabled(False)
-        )
-        destination_entry.editingFinished.connect(
-            submit_destination
-        )
-
     create.toggled.connect(
         lambda checked: (
             request_change("policy:create", 132)
@@ -249,27 +431,34 @@ def review(plan_path, request_path, policy, destination):
         )
     )
 
-    def change_directory():
-        typed = destination_entry.text().strip()
-        initial = (
-            typed if os.path.isdir(typed)
-            else destination
-            or str(Path(records[0][0]).parent)
-        )
-        selected = QFileDialog.getExistingDirectory(
-            dialog, "Choose compression destination", initial
-        )
-        if selected:
-            request_change("directory:" + selected, 130)
+    def edit_destination():
+        nonlocal destination_dirty
+        destination_dirty = True
+        update_summary()
 
-    change.clicked.connect(change_directory)
-    beside.clicked.connect(
-        lambda: request_change("directory:", 130)
-    )
-    back.clicked.connect(lambda: dialog.done(131))
+    def submit_destination(selected):
+        nonlocal destination_dirty
+        if selected != destination:
+            request_change("directory:" + selected, 130)
+        else:
+            destination_controls.set_current(destination)
+            destination_dirty = False
+            update_summary()
+
+    if policy == "create":
+        destination_controls.edited.connect(edit_destination)
+        destination_controls.submitted.connect(submit_destination)
 
     def approve():
-        if blocked:
+        if not apply.isEnabled():
+            return
+        for index, (source, _, _, _, stamp) in enumerate(records):
+            try:
+                check_source(Path(source), planned_token(stamp))
+            except (OSError, ValueError) as error:
+                results.pop(index, None)
+                receive_preview(index, None, str(error))
+        if not apply.isEnabled():
             return
         if policy == "overwrite":
             answer = QMessageBox.warning(
@@ -284,10 +473,29 @@ def review(plan_path, request_path, policy, destination):
                 return
         dialog.accept()
 
-    buttons.accepted.connect(approve)
-    buttons.rejected.connect(dialog.reject)
+    row = QHBoxLayout()
+    apply, _, _ = review_buttons(
+        row, approve, dialog.reject,
+        back=(lambda: dialog.done(131)) if interactive else None,
+    )
+    layout.addLayout(row)
+    update_summary()
 
-    result = dialog.exec()
+    table_rows = min(len(records), 6)
+    height = dialog.minimumSizeHint().height() + (table_rows - 1) * row_height
+    remember_dialog_size(dialog, "CompressReview", QSize(780, height))
+    worker = PreviewWorker(records, options, Path(plan_path).parent / "compress-previews", dialog)
+    dialog.preview_worker = worker
+    worker.original_ready.connect(receive_original)
+    worker.preview_unavailable.connect(receive_unavailable)
+    worker.pair_ready.connect(receive_preview)
+    worker.finished.connect(dialog.preview_finished)
+    worker.start()
+    try:
+        result = dialog.exec()
+    finally:
+        worker.requestInterruption()
+        worker.wait()
     if result == QDialog.Accepted:
         return 0
     if result in (130, 131, 132):
@@ -296,9 +504,11 @@ def review(plan_path, request_path, policy, destination):
 
 
 def main():
-    if len(sys.argv) != 6 or sys.argv[1] != "review":
+    if (len(sys.argv) != 13 or sys.argv[1] != "review"
+            or sys.argv[6] not in ("true", "false")):
         raise ValueError("Invalid compression review arguments")
-    return review(*sys.argv[2:])
+    return review(*sys.argv[2:6], interactive=sys.argv[6] == "true",
+                  options=CompressionOptions.from_args(*sys.argv[7:]))
 
 
 if __name__ == "__main__":

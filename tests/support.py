@@ -69,7 +69,7 @@ class Workspace:
         self.dispatcher = self.control / "kim_all"
         shutil.copyfile(self.production, self.dispatcher)
         self.dispatcher.chmod(0o700)
-        # Mirror the Python companions declared by the production installer.
+        # Mirror the code and data companions declared by the production installer.
         # Keep the isolated dispatcher and restricted tool PATH unchanged.
         inventory = self.production.parents[2] / "install_inventory.sh"
         inventory_command = (
@@ -86,7 +86,7 @@ class Workspace:
         )
         for record in result.stdout.splitlines():
             source, destination = record.split("|", 1)
-            if not destination.startswith("bin/") or not destination.endswith(".py"):
+            if not destination.startswith("bin/") or destination == "bin/kim_all":
                 continue
             source_path = self.production.parents[2] / source
             target_path = self.control / Path(destination).name

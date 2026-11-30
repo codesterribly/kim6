@@ -18,7 +18,7 @@ _ICONS = {
 
 
 def button_kind(label):
-    value = str(label).strip().casefold()
+    value = str(label).replace("&", "").strip().casefold()
     value = value.replace("...", "…")
 
     if value in ("back", "back to options"):
@@ -101,7 +101,7 @@ def style_button(button, kind=None, *, workflow_colors=False):
         button.setIcon(icon)
 
 
-def style_button_box(box):
+def style_button_box(box, *, workflow_colors=False):
     """Style standard roles already present in a button box."""
     for standard in (
         QDialogButtonBox.Ok,
@@ -111,4 +111,5 @@ def style_button_box(box):
     ):
         button = box.button(standard)
         if button is not None:
-            style_button(button)
+            kind = "cancel" if standard == QDialogButtonBox.Cancel else None
+            style_button(button, kind, workflow_colors=workflow_colors)

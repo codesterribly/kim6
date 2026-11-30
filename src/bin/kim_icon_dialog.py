@@ -26,7 +26,7 @@ from kim_dialog_buttons import style_button
 from kim_photo_selection import ImageCanvas, RECIPE_IMAGE_EXTENSIONS, choose_images, read_thumbnail
 from kim_process import ProcessError, inspection_context
 from kim_recipe_run import JobProgressDialog
-from kim_review_ui import exact_field, restore_review_geometry, restore_splitter, set_exact
+from kim_review_ui import exact_field, restore_review_geometry, restore_splitter, set_exact, save_review_size
 
 TITLE = 'KIMng - Create an icon set'
 SMALL_SIZES = (16, 24, 32, 48, 64, 96)
@@ -665,7 +665,7 @@ class ReviewDialog(QDialog):
         if self.worker is not None:
             self.cancel_execution()
             return
-        self.preferences.setValue('geometry', self.saveGeometry())
+        save_review_size(self, self.preferences)
         super().done(result)
 
 
@@ -1557,7 +1557,7 @@ class IconDialog(QDialog):
 
     def finish_close(self):
         if self.active is None and self.review_dialog is None:
-            self.preferences.setValue('geometry', self.saveGeometry())
+            save_review_size(self, self.preferences)
             self.preferences.setValue('splitter', self.splitter.sizes())
             super().done(self.close_result)
 

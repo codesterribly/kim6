@@ -24,7 +24,7 @@ class DelegateRegistryTests(unittest.TestCase):
 
         return subprocess.run(
             ["bash", "-c", code, "_", coder, operation],
-            env={**os.environ, "REGISTRY": registry},
+            env={**os.environ, "REGISTRY": registry, "DISPATCHER_DIR": str(ROOT / "src/bin")},
             capture_output=True,
             text=True,
             timeout=5,

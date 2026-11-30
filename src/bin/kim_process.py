@@ -177,7 +177,7 @@ def record_warnings(directory, source, identity, warnings):
             log.write(json.dumps({'source':source,'identity':list(identity),'warning':warning})+'\n')
 
 
-def _has_apng_control_chunk_fd(fd):
+def has_apng_control_chunk(fd):
     """Walk PNG chunk boundaries on an already-opened protected descriptor."""
     with os.fdopen(fd, 'rb') as stream:
         if stream.read(8) != b'\x89PNG\r\n\x1a\n':
@@ -218,7 +218,7 @@ def _cli(argv):
             os.close(fd)
         return 0 if sig == b'8BPS' else 1
     if mode == 'has-apng':
-        return 0 if _has_apng_control_chunk_fd(fd) else 1
+        return 0 if has_apng_control_chunk(fd) else 1
     if mode == 'run-stdin':
         if len(argv) < 4 or argv[2] != '--':
             os.close(fd)

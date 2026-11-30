@@ -12,6 +12,7 @@ from PySide6.QtGui import QPalette, QIcon, QDesktopServices
 from PySide6.QtWidgets import (QApplication, QDialog, QWidget, QVBoxLayout, QHBoxLayout,
     QLabel, QPushButton, QLineEdit, QComboBox, QTreeWidget, QTreeWidgetItem, QSplitter, QGroupBox, QTableWidget,
     QTableWidgetItem, QHeaderView, QPlainTextEdit, QFileDialog, QProgressDialog, QMessageBox, QProgressBar, QScrollArea, QSizePolicy)
+from kim_dialog_buttons import style_button
 from kim_job import JobStatus, grouped_warnings, WarningGroups
 from kim_recipe_core import (CONCRETE_SCHEMA, AUTHORED_SCHEMA, RecipeError, PreviewRow, builtins, load_library, lookup_recipe,
                              recipe_title, RecipeLibrary, library_groups, handler, preview, execute, validate,
@@ -19,7 +20,7 @@ from kim_recipe_core import (CONCRETE_SCHEMA, AUTHORED_SCHEMA, RecipeError, Prev
                              load_remembered_values, save_remembered_values, clear_remembered_values)
 
 from kim_review_ui import (exact_field, set_exact, restore_review_geometry,
-                           clamp_review_geometry, restore_splitter)
+                           clamp_review_geometry, restore_splitter, save_review_size)
 
 
 def set_recipe_output_text(field, value):
@@ -51,8 +52,8 @@ class JobProgressDialog(QDialog):
         btn_row = QHBoxLayout()
         btn_row.setContentsMargins(0, 4, 0, 0)
         btn_row.addStretch(1)
-        stop_icon = QIcon.fromTheme('process-stop')
-        self.cancel_button = QPushButton(stop_icon, cancel_text) if not stop_icon.isNull() else QPushButton(cancel_text)
+        self.cancel_button = QPushButton(cancel_text)
+        style_button(self.cancel_button, 'cancel', workflow_colors=True)
         self.cancel_button.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
         self.cancel_button.clicked.connect(self.cancel)
         btn_row.addWidget(self.cancel_button)
@@ -1177,7 +1178,6 @@ class RunRecipeDialog(QDialog):
             'as reviewed. Filename conflicts require a new review.'
         )
         safety.setWordWrap(True); layout.addWidget(safety)
-        from kim_dialog_buttons import style_button
 
         buttons = QHBoxLayout()
         if operation_title:
@@ -1392,7 +1392,7 @@ class RunRecipeDialog(QDialog):
         clamp_review_geometry(self)
 
     def save_display_preferences(self, *_):
-        self.settings.setValue('geometry', self.saveGeometry())
+        save_review_size(self, self.settings)
         self.settings.setValue('splitter', self.splitter.sizes())
         self.settings.setValue('operations_expanded', self.operations_button.isChecked())
         self.settings.setValue('properties_expanded', self.properties_button.isChecked())
@@ -2633,7 +2633,7 @@ class RunRecipeDialog(QDialog):
         self.progress = JobProgressDialog(
             ('Applying ' + self.operation_title + '…')
             if self.operation_title else 'Running recipe…',
-            'Cancel all', 0, len(self.files), self
+            'Cancel', 0, len(self.files), self
         )
         if not self.operation_title:
             self.progress.setWindowTitle(

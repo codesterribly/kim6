@@ -3,7 +3,6 @@
 Plans are invocation-private scratch data, never user exports. Only the existing
 kim_all publishers write images. Filename seeds come from its policy/affix rules.
 """
-from kim_dialog_buttons import style_button, style_button_box
 import contextlib
 import datetime as dt
 import json
@@ -13,6 +12,7 @@ import re
 import stat
 from functools import lru_cache
 import sys
+from kim_image_encoding import FormatRegistry, format_class, output_coder
 from kim_process import open_inspection_fd, run_process, inspection_context, checkpoint
 
 
@@ -252,16 +252,6 @@ def date_plan(entry, config):
     )
 
 
-def format_class(fmt):
-    fmt=fmt.upper()
-    if re.match(r'^PNG[0-9]',fmt): return 'PNG'
-    for canonical,aliases in {'JPEG':('JPG','JPE','JFIF','JPS','PJPEG'), 'TIFF':('TIF','TIFF64','PTIF'),
-                             'PNG':('APNG','PNG8','PNG24','PNG32','PNG48','PNG64'), 'BMP':('BMP2','BMP3','DIB'),
-                             'GIF':('GIF87',),'JP2':('J2C','J2K','JPC','JPM','JPT'),'HEIC':('HEIF',)}.items():
-        if fmt in aliases: return canonical
-    return fmt
-
-
 class InapplicableConversion(ValueError):
     """Valid input, but the requested conversion cannot preserve content."""
 
@@ -399,8 +389,9 @@ def conversion_impact_warnings(
 
 def conversion_plan(entry,config,registry):
     fmt=config['format']; output=format_class(fmt)
-    coder={'dib':'BMP','jfif':'JPEG','heif':'HEIC'}.get(fmt,fmt.upper())
-    if not any(re.match(r'^\s*'+re.escape(coder)+r'\*?\s+(?:\S+\s+)?[r-]w[+-]\s',line) for line in registry.splitlines()):
+    coder = output_coder(fmt)
+    capabilities = FormatRegistry.parse(registry) if isinstance(registry, str) else registry
+    if not capabilities.supports(coder, "write"):
         raise ValueError('Requested encoder is unavailable: '+fmt.upper())
     with inspection_path(entry['source']) as (opened,fd):
         with os.fdopen(os.dup(fd),'rb') as stream: signature=stream.read(26)
@@ -555,10 +546,11 @@ def conversion_plan(entry,config,registry):
 
 def build_plan(operation,policy,files,config=None,seeds=None,progress=lambda *_:None,cancelled=lambda:False):
     config=dict(config or {},policy=policy); reserved=set(); identities=set(); entries=[]
-    registry=''
-    if operation=='convert':
+    registry = None
+    if operation == 'convert':
         with inspection_context(cancelled=cancelled):
-            registry=run_process(['magick','-list','format'],text=True).stdout
+            result = run_process(['magick', '-list', 'format'], text=True)
+            registry = FormatRegistry.parse(result.stdout if result.returncode == 0 else '')
     number=[config.get('start',1),config.get('value',''),config.get('padding',3)]
     with inspection_context(cancelled=cancelled):
         for index,path in enumerate(files):
@@ -855,9 +847,11 @@ def format_plan_row(entry, mode):
 def qt_classes():
     from PySide6.QtCore import QThread,Signal,Qt,QSize,QTimer
     from PySide6.QtWidgets import (QWidget,QVBoxLayout,QHBoxLayout,QLabel,QTableWidget,QTableWidgetItem,QHeaderView,QAbstractItemView,
-                                  QDialog,QApplication,QComboBox,QPushButton,QPlainTextEdit,QLineEdit,QFileDialog,QDialogButtonBox,QSizePolicy)
+                                  QDialog,QApplication,QComboBox,QPushButton,QPlainTextEdit,QLineEdit,QSizePolicy)
 
     from PySide6.QtGui import QPixmap, QIcon
+    from kim_review_ui import (DestinationControls, clamp_review_geometry, remember_dialog_size,
+                               review_buttons, review_title)
 
     class PreviewView(QWidget):
         def __init__(self,parent=None):
@@ -1234,8 +1228,8 @@ def qt_classes():
 
             elif operation == 'convert':
                 headings = (
-                    'Input',
-                    'Output',
+                    'Original',
+                    'Planned',
                     'Destination',
                     'Action',
                     'Status',
@@ -1628,9 +1622,7 @@ def qt_classes():
             else:
                 action_title = review_titles[spec['operation']]
 
-            self.setWindowTitle(
-                f'KIMng - {action_title} - Review Changes'
-            )
+            self.setWindowTitle(review_title(action_title))
 
             layout = QVBoxLayout(self)
             self.mode_select = None
@@ -1692,6 +1684,15 @@ def qt_classes():
                 layout.addWidget(
                     self.view, 0, Qt.AlignTop
                 )
+            elif spec['operation'] == 'convert':
+                layout.addWidget(self.view, 1)
+                self.view.summary.setSizePolicy(
+                    QSizePolicy.Preferred, QSizePolicy.Fixed
+                )
+                self.view.summary.setAlignment(
+                    Qt.AlignLeft | Qt.AlignTop
+                )
+                self.view.layout().setStretchFactor(self.view.table, 1)
             else:
                 layout.addWidget(self.view)
 
@@ -1701,94 +1702,35 @@ def qt_classes():
                 spec['operation'] == 'convert'
                 and spec['policy'] == 'create'
             ):
-                self.destination_status = QLabel(
-                    'Destination: Beside each source'
-                )
-                layout.addWidget(self.destination_status)
-
-                destination_row = QHBoxLayout()
-
-                self.destination_entry = QLineEdit(self)
-                self.destination_entry.setPlaceholderText(
-                    'Beside each source (leave empty)'
-                )
-                self.destination_entry.setAccessibleName(
-                    'Shared destination directory'
-                )
-                destination_row.addWidget(
-                    self.destination_entry, 1
-                )
-
-                self.destination_button = QPushButton(
-                    'Change destination…'
-                )
-                self.destination_button.clicked.connect(
-                    self.choose_convert_destination
-                )
-                destination_row.addWidget(
-                    self.destination_button
-                )
-
-                layout.addLayout(destination_row)
-
-                seed_parents = {
-                    str(Path(seed).parent)
-                    for seed in spec['seeds']
-                }
-
-                if (
-                    len(seed_parents) == 1
-                    and any(
-                        Path(seed).parent != Path(source).parent
-                        for source, seed in zip(
-                            spec['files'], spec['seeds']
-                        )
-                    )
+                seed_parents = {str(Path(seed).parent) for seed in spec['seeds']}
+                initial = ''
+                if len(seed_parents) == 1 and any(
+                    Path(seed).parent != Path(source).parent
+                    for source, seed in zip(spec['files'], spec['seeds'])
                 ):
                     initial = next(iter(seed_parents))
-                    self.destination_entry.setText(initial)
-                    self.destination_status.setText(
-                        'Destination: ' + initial
-                    )
 
+                self.destination_controls = DestinationControls(
+                    initial, str(Path(spec['files'][0]).parent), 'Choose Convert destination'
+                )
+                self.destination_entry = self.destination_controls.entry
+                self.destination_status = self.destination_controls.feedback
+                layout.addWidget(self.destination_controls)
                 self.destination_timer = QTimer(self)
                 self.destination_timer.setSingleShot(True)
                 self.destination_timer.setInterval(300)
-                self.destination_timer.timeout.connect(
-                    self.update_convert_destination
-                )
-                self.destination_entry.textChanged.connect(
-                    self.invalidate_convert_destination
-                )
+                self.destination_timer.timeout.connect(self.update_convert_destination)
+                self.destination_controls.edited.connect(self.invalidate_convert_destination)
+                self.destination_controls.submitted.connect(self.apply_convert_destination)
 
             button_row = QHBoxLayout()
-
-            if (
-                spec['operation'] == 'convert'
-                and spec['config'].get('return_to_settings') == 'true'
-            ):
-                self.back_button = QPushButton('Back')
-                style_button(self.back_button)
-                self.back_button.clicked.connect(
-                    self.back_to_convert_settings
-                )
-                button_row.addWidget(self.back_button)
-
-            button_row.addStretch(1)
-
-            self.buttons = QDialogButtonBox(
-                QDialogButtonBox.Ok | QDialogButtonBox.Cancel
+            can_return = (spec['operation'] == 'convert'
+                          and spec['config'].get('return_to_settings') == 'true')
+            self.apply, self.buttons, self.back_button = review_buttons(
+                button_row, self.accept, self.reject,
+                back=self.back_to_convert_settings if can_return else None,
             )
-            style_button_box(self.buttons)
-            self.apply = self.buttons.button(
-                QDialogButtonBox.Ok
-            )
-            self.apply.setText('Apply changes')
             self.apply.setEnabled(False)
-
-            self.buttons.accepted.connect(self.accept)
-            self.buttons.rejected.connect(self.reject)
-            button_row.addWidget(self.buttons)
 
             layout.addLayout(button_row)
 
@@ -1797,6 +1739,8 @@ def qt_classes():
                     self.mode_changed
                 )
 
+            if self.spec['operation'] == 'convert':
+                remember_dialog_size(self, 'ConvertReview', QSize(960, 420))
             self.start_plan()
 
         def invalidate_convert_destination(self, *_):
@@ -1812,65 +1756,17 @@ def qt_classes():
             )
             self.destination_timer.start()
 
-        def choose_convert_destination(self):
-            if self.destination_entry is None:
-                return
-
-            initial = (
-                self.destination_entry.text().strip()
-                or str(Path(self.spec['files'][0]).parent)
-            )
-
-            selected = QFileDialog.getExistingDirectory(
-                self, 'Choose Convert destination', initial
-            )
-
-            if selected:
-                self.destination_entry.setText(selected)
-                self.update_convert_destination()
-
         def update_convert_destination(self):
-            if self.destination_entry is None:
-                return
-
             self.destination_timer.stop()
-            directory = self.destination_entry.text().strip()
+            self.destination_controls.submit()
 
-            if directory:
-                folder = Path(directory)
-
-                if (
-                    not folder.is_absolute()
-                    or not folder.is_dir()
-                    or folder.is_symlink()
-                    or not os.access(folder, os.W_OK | os.X_OK)
-                ):
-                    self.destination_dirty = True
-                    self.plan = None
-                    self.apply.setEnabled(False)
-                    self.destination_status.setText(
-                        'Invalid shared destination. '
-                        'Choose an existing writable directory.'
-                    )
-                    return
-
-                directory = str(folder.resolve(strict=True))
-
-                self.spec['seeds'] = [
-                    str(Path(directory) / Path(seed).name)
-                    for seed in self.default_convert_seeds
-                ]
-                self.destination_status.setText(
-                    'Destination: ' + directory
-                )
-
-            else:
-                self.spec['seeds'] = list(
-                    self.default_convert_seeds
-                )
-                self.destination_status.setText(
-                    'Destination: Beside each source'
-                )
+        def apply_convert_destination(self, directory):
+            self.destination_timer.stop()
+            self.destination_controls.set_current(directory)
+            self.spec['seeds'] = (
+                [str(Path(directory) / Path(seed).name) for seed in self.default_convert_seeds]
+                if directory else list(self.default_convert_seeds)
+            )
 
             self.destination_dirty = False
             self.plan = None
@@ -2023,24 +1919,12 @@ def qt_classes():
                             file=sys.stderr,
                         )
 
-                    width = (
-                        990
-                        if self.spec['operation'] == 'convert'
-                        else 880
-                        if self.mode_select
-                        else 1050
-                    )
-
-                    extra = (
-                        178 if self.mode_select else (
-                            235 if self.spec['operation'] == 'convert'
-                            else 125
-                        )
-                    )
+                    width = 880 if self.mode_select else 1050
+                    extra = 178 if self.mode_select else 125
 
                     if self.spec['operation'] == 'copyright':
                         self.resize_rights_review()
-                    else:
+                    elif self.spec['operation'] != 'convert':
                         self.resize(
                             width,
                             min(
@@ -2051,6 +1935,23 @@ def qt_classes():
                                 ),
                             ),
                         )
+                    if self.spec['operation'] == 'convert':
+                        self.view.table.setMaximumHeight(16777215)
+                        self.view.table.setSizePolicy(
+                            QSizePolicy.Expanding, QSizePolicy.Expanding
+                        )
+                        self.view.layout().setStretchFactor(self.view.table, 1)
+
+                        header = self.view.table.horizontalHeaderItem(3)
+                        if header is not None and header.text() == 'Action':
+                            for row in range(self.view.table.rowCount()):
+                                action = self.view.table.item(row, 3)
+                                if action is not None:
+                                    action.setText(
+                                        action.text().replace(' - ', ' → ')
+                                    )
+
+                        clamp_review_geometry(self)
 
             except Exception as exc:
                 self.show_failure(str(exc))

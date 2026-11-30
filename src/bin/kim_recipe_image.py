@@ -16,6 +16,7 @@ import tempfile
 from kim_settings_file import read_settings
 from kim_image_ops import CROP_DEFAULTS, OVERLAY_DEFAULTS
 from kim_psd_source import prepared, prepared_read, PSDError, WARNING as PSD_WARNING, protected_header as psd_header
+from kim_image_encoding import FormatRegistry, encoder_definition, find_srgb_profile, jpeg_options
 from kim_process import open_inspection_fd, run_process, metadata_diagnostics, session_warnings, stage
 from kim_recipe_core import RecipeError, OutputFormatRequired, keys, text, enabled_steps, config_path, format_output_pattern, display_output_pattern
 
@@ -474,8 +475,7 @@ def _input_name_filters():
         from kim_process import checkpoint
         checkpoint()  # A cancelled probe must not cache an empty capability list.
         listing = ''
-    readable = {p[0].rstrip('*') for line in listing.splitlines()
-                if len(p := line.split()) >= 3 and 'r' in p[2]}
+    registry = FormatRegistry.parse(listing)
     groups = [
         ('JPEG Images',('JPEG',),('jpg','jpeg','jpe','jfif')),
         ('PNG Images',('PNG',),('png',)),
@@ -491,7 +491,7 @@ def _input_name_filters():
         ('Portable Pixmap Images',('PPM',),('ppm','pnm')),
     ]
     enabled = [(label,' '.join('*.'+ext for ext in extensions))
-               for label,coders,extensions in groups if all(coder in readable for coder in coders)]
+               for label,coders,extensions in groups if all(registry.supports(coder, "read") for coder in coders)]
     return ['All Supported Images ('+' '.join(patterns for _,patterns in enabled)+')'] + [
         label+' ('+patterns+')' for label,patterns in enabled] + ['All Files (*)']
 
@@ -522,10 +522,9 @@ def capture_date(info):
 
 
 def srgb_profile():
-    for name in ('/usr/share/color/icc/sRGB.icc', '/usr/share/color/icc/ghostscript/srgb.icc',
-                 '/usr/share/color/icc/colord/sRGB.icc'):
-        if Path(name).is_file():
-            return name
+    profile = find_srgb_profile()
+    if profile is not None:
+        return profile
     raise RecipeError('sRGB ICC profile unavailable')
 
 
@@ -1387,8 +1386,8 @@ class ImageHandler:
         if overlays and 'cmyk' in colorspace and not source_profile:
             raise RecipeError('Unprofiled CMYK has unknown source colors; supply a valid source ICC profile before overlaying')
         if encode:
-            formats = run(['magick', '-list', 'format'])
-            if not any(len(parts := line.split()) >= 3 and parts[0].rstrip('*') == CODERS[fmt] and 'w' in parts[2] for line in formats.splitlines()):
+            registry = FormatRegistry.parse(run(['magick', '-list', 'format']))
+            if not registry.supports(CODERS[fmt], "write"):
                 raise RecipeError('ImageMagick ' + CODERS[fmt] + ' writer unavailable')
         stage('Checking metadata')
         pixel_export = fmt in PIXEL_EXPORTS
@@ -1541,13 +1540,14 @@ class ImageHandler:
                 options = dict(options, jpeg_progressive=compression['jpeg_progressive'],jpeg_optimize=compression['jpeg_optimize'])
                 if fmt == 'png':
                     level = compression['png_level'] if compression['preset'] == 'custom' else 9 if compression['preset'] == 'maximum' else 6
-                    args += ['-define',f'png:compression-level={level}']
-            if fmt == 'jpeg': args += ['-depth','8','-interlace', 'Plane' if options.get('jpeg_progressive',False) else 'None']
-            if fmt == 'jpeg' and options.get('jpeg_optimize',False): args += ['-define','jpeg:optimize-coding=true']
+                    args += encoder_definition('png-compression', level)
+            if fmt == 'jpeg':
+                args += jpeg_options('Plane' if options.get('jpeg_progressive', False) else 'None',
+                                     optimize=options.get('jpeg_optimize', False), depth=8)
             if fmt == 'bmp': args += ['-define','bmp:format=bmp5','-depth','8']
             if fmt == 'gif': args += ['-depth','8']
             if fmt == 'jp2':
-                args += ['-define','jp2:rate=1'] if options.get('jp2_mode','lossless') == 'lossless' else ['-quality',str(state['quality'] or 90)]
+                args += encoder_definition('jp2-lossless') if options.get('jp2_mode','lossless') == 'lossless' else ['-quality',str(state['quality'] or 90)]
             if fmt == 'tiff': args += ['-compress', {'zip':'Zip','lzw':'LZW','none':'None'}[options.get('tiff_compression','zip')]]
             if options.get('depth','preserve') != 'preserve': args += ['-depth',options['depth']]
             if fmt == 'pdf': args += ['-depth','8','-compress','Zip','-units','PixelsPerInch','-density','72']

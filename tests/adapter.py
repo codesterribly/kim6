@@ -42,6 +42,38 @@ def interrupt_progress(state):
     EFFECTS["progress_interruption"] = state
 
 
+def run_compress_preview_tool(tool, args, scratch):
+    scratch = owned(scratch)
+    source = owned(os.readlink('/proc/self/fd/0'))
+    if source.stat().st_size > 8 * 1024**2 or not scratch.is_dir():
+        raise ValueError("compression preview fixture exceeds its bounds")
+    # Only the two preview commands may reach real ImageMagick using this route.
+    limits = (
+        '-limit', 'width', '12000', '-limit', 'height', '12000',
+        '-limit', 'list-length', '2', '-limit', 'memory', '192MiB',
+        '-limit', 'map', '256MiB', '-limit', 'disk', '384MiB', '-limit', 'thread', '2',
+    )
+    if tuple(args[:len(limits)]) != limits:
+        raise ValueError("unbounded compression preview command")
+    operation = args[len(limits):]
+    if tool == 'identify':
+        if operation != ['-regard-warnings', '-ping', '-format', '%m %w %h %n\n', '-']:
+            raise ValueError("invalid compression preview inspection")
+    else:
+        coder = operation[0].removesuffix(':-')
+        expected = [f'{coder}:-', '+profile', '!{icc,exif}', '+set', 'comment']
+        if (coder not in ('JPEG', 'PNG', 'WEBP', 'AVIF') or operation[:5] != expected
+                or operation[-1] != f'{coder}:{scratch / "encoded"}'):
+            raise ValueError("invalid compression preview encode")
+        flags = ' '.join(operation[5:-1])
+        if not re.fullmatch(r'(?:-interlace (?:None|Plane) )?(?:-quality [0-9]{1,3})(?: -define jpeg:optimize-coding=true)?|-define png:compression-level=[0-9]',
+                            flags):
+            raise ValueError("invalid compression preview options")
+    executable = shutil.which(tool, path=os.defpath)
+    return subprocess.run([executable, *args], timeout=15,
+                          env=dict(os.environ, PATH=os.defpath)).returncode
+
+
 def main():
     tool, args = Path(sys.argv[0]).name, sys.argv[1:]
     if tool == "setsid":
@@ -56,6 +88,10 @@ def main():
         return 0
     with (CONTROL / "calls.jsonl").open("a") as stream:
         stream.write(json.dumps({"tool": tool, "argv": args}, ensure_ascii=True) + "\n")
+    scratch = Path(os.environ.get("MAGICK_TEMPORARY_PATH", ""))
+    if (tool in ("magick", "identify") and scratch.name.startswith("render-")
+            and scratch.parent.name == "compress-previews"):
+        return run_compress_preview_tool(tool, args, scratch)
     plan = json.loads((CONTROL / "plan.json").read_text())
     response = plan["responses"].get(tool)
     counter_name = tool

@@ -18,6 +18,7 @@ import subprocess
 import sys
 import tempfile
 
+from kim_image_encoding import find_srgb_profile
 import kim_process as process
 from kim_process import ProcessError as PSDError
 
@@ -70,10 +71,9 @@ def parse_header(data):
 
 
 def srgb():
-    for path in ('/usr/share/color/icc/sRGB.icc', '/usr/share/color/icc/ghostscript/srgb.icc',
-                 '/usr/share/color/icc/colord/sRGB.icc'):
-        if Path(path).is_file():
-            return path
+    profile = find_srgb_profile()
+    if profile is not None:
+        return profile
     raise PSDError('An installed sRGB ICC profile is required for PSD color interpretation')
 
 
