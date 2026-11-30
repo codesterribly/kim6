@@ -347,6 +347,9 @@ count_valid_files() {
 # This boundary is activated only after an in-scope consumer receives a PSD.
 # Non-PSD commands keep their original external-tool invocation paths.
 is_psd_source() {
+  if [ "${cmd:-}" = convert ] && [[ "${1,,}" == *.svg ]]; then
+    return 1
+  fi
   if [ "${cmd:-}" = webexport ]; then
     webexport_is_psd_source "$1"
     return $?
@@ -564,18 +567,26 @@ kimng_known_affix_key() {
 # Resolve a logical action label to the configured filename label.
 # Invalid environment overrides fall back to the original default.
 kimng_affix_value() {
-  local default="$1" key="KIM_AFFIX_${1^^}" value
+  local default="$1" key="KIM_AFFIX_${1^^}" value fallback
   local LC_ALL=C
+  case "$default" in
+    flipped_horizontal) fallback=flopped_horizontal ;;
+    flipped_vertical) fallback=flipped_vertical ;;
+    *) fallback="$default" ;;
+  esac
   key="${key//-/_}"
   if ! kimng_known_affix_key "$key"; then
-    printf '%s\n' "$default"
+    printf '%s\n' "$fallback"
     return
   fi
   value="${!key-}"
+  if [[ "$key" == KIM_AFFIX_FLIPPED_HORIZONTAL && "$value" == flipped_horizontal ]]; then
+    value=flopped_horizontal
+  fi
   if [[ "$value" =~ ^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$ ]]; then
     printf '%s\n' "$value"
   else
-    printf '%s\n' "$default"
+    printf '%s\n' "$fallback"
   fi
 }
 
@@ -1358,7 +1369,7 @@ progress_open() {
     compress) action_name="$(gettext 'Compress Images')" ;;
     resize) action_name="$(gettext 'Resize Images')" ;;
     rotate|rotatewithexif) action_name="$(gettext 'Rotate Images')" ;;
-    flipflop) action_name="$(gettext 'Flip Images')" ;;
+    flipflop) action_name="$(gettext 'Flip and Flop')" ;;
     copyright) action_name="$(gettext 'Set Creator and Copyright')" ;;
     location-gpx|location-copy|location-apply|location-reduce) action_name='Image Location Tools' ;;
     timeshift|datesync|capturedate) action_name="$(gettext 'Image Capture Dates')" ;;
@@ -2901,8 +2912,40 @@ action_convert() {
     apng_codec=''
     apng_output_frames=''
     apng_loop=''
-    if ! input_records="$(identify -regard-warnings -ping -format '%m|%w|%h\n' -- "$i" 2> "$KIMDIR/convert-inspection-error")"; then
-      convert_inspection_failure "$i" "$(cat -- "$KIMDIR/convert-inspection-error")"
+    local input_is_svg=false
+    local convert_pixels="$i"
+    local svg_raster="$KIMDIR/convert-svg.png"
+    local svg_identity="$KIMDIR/convert-svg.identity"
+    local -a svg_background=()
+
+    rm -f -- "$svg_raster" "$svg_identity"
+
+    if [[ "${i,,}" == *.svg ]]; then
+      input_is_svg=true
+
+      case "$FORMAT" in
+        jpeg|jpg|jpe|jfif|bmp|bmp2|bmp3|dib|pdf|ppm|pgm|pbm|pnm)
+          svg_background=(-background white -alpha remove -alpha off)
+          ;;
+      esac
+
+      if ! input_records="$(job_run_tool python3 "$DISPATCHER_DIR/kim_icon_svg.py" prepare-conversion "$i" "$svg_raster" 2> "$KIMDIR/convert-inspection-error")"; then
+        rm -f -- "$svg_raster" "$svg_identity"
+        convert_inspection_failure "$i" "Cannot safely rasterize the SVG source."
+        report_fail "$i"
+        progress_value "$dbusRef" "$counter"
+        continue
+      fi
+
+      convert_pixels="$svg_raster"
+
+    elif ! input_records="$(identify -regard-warnings -ping -format '%m|%w|%h\n' -- "$i" 2> "$KIMDIR/convert-inspection-error")"; then
+      local inspection_diagnostic
+      inspection_diagnostic="$(head -c 500 -- "$KIMDIR/convert-inspection-error")"
+      if [[ "${inspection_diagnostic,,}" == *base64* ]]; then
+        inspection_diagnostic="The decoder rejected embedded image data."
+      fi
+      convert_inspection_failure "$i" "$inspection_diagnostic"
       report_fail "$i"; progress_value "$dbusRef" "$counter"; continue
     fi
     input_frames=0
@@ -2965,7 +3008,7 @@ action_convert() {
     fi
     if [ "$conversion_state" = skip ]; then report_ok; progress_value "$dbusRef" "$counter"; continue; fi
 
-    if ! preview_active && { [ "$mode" = "create" ] || [ "$input_is_psd" = true ]; }; then
+    if ! preview_active && { [ "$mode" = "create" ] || [ "$input_is_psd" = true ] || [ "$input_is_svg" = true ]; }; then
       n=1
       while [ -e "$OUTFILE" ] || [ -L "$OUTFILE" ]; do
         OUTFILE="$dir/${stem}_${n}.${FORMAT}"
@@ -2976,7 +3019,7 @@ action_convert() {
     {
       # Snapshot absent-vs-authorized-present before producing any output.
       publication_mode=create
-      if [ "$mode" = overwrite ] && [ "$input_is_psd" != true ]; then publication_mode=overwrite; fi
+      if [ "$mode" = overwrite ] && [ "$input_is_psd" != true ] && [ "$input_is_svg" != true ]; then publication_mode=overwrite; fi
       if [ ! -e "$OUTFILE" ] && [ ! -L "$OUTFILE" ]; then
         publication_mode=create
       fi
@@ -2997,13 +3040,13 @@ action_convert() {
       case "$FORMAT" in
         jp2|jxl|avif|heic|heif|png|webp|gif|gif87|apng|jpg|jpeg|jpe|jfif|tif|tiff|tiff64)
           convert_source_icc="$KIMDIR/convert-source.icc"
-          if ! exiftool -b -ICC_Profile -- "$i" > "$convert_source_icc" 2>/dev/null; then
+          if ! exiftool -b -ICC_Profile -- "$convert_pixels" > "$convert_source_icc" 2>/dev/null; then
             rc=1
           fi
           ;;
       esac
       if [ "$bmp5" = true ]; then
-        magick -- "$i" -define bmp:format=bmp5 "$OUTTMP" >/dev/null 2>> "$KIMDIR/convert-output-error" || rc=$?
+        magick -- "$convert_pixels" "${svg_background[@]}" -define bmp:format=bmp5 "$OUTTMP" >/dev/null 2>> "$KIMDIR/convert-output-error" || rc=$?
       elif [ "$FORMAT" = apng ]; then
         apng_error="${OUTTMP}.stderr"
         apng_loop=1
@@ -3070,15 +3113,15 @@ action_convert() {
         # A Photoshop print density is not the PDF raster canvas. Pin the
         # pixel-to-point scale used by the single-page output validator.
         if [ "$rc" -eq 0 ]; then
-          magick -- "$i" -units PixelsPerInch -density 72 -strip "$OUTTMP" >/dev/null 2>> "$KIMDIR/convert-output-error" || rc=$?
+          magick -- "$convert_pixels" "${svg_background[@]}" -units PixelsPerInch -density 72 -strip "$OUTTMP" >/dev/null 2>> "$KIMDIR/convert-output-error" || rc=$?
         fi
       elif [[ "$FORMAT" == jp2 || "$FORMAT" == j2k || "$FORMAT" == jpc ]]; then
         if [ "$FORMAT" = jp2 ] && [ "$jp2_mode" = lossless ]; then
-          magick -- "$i" -define jp2:rate=1 "JP2:$OUTTMP" >/dev/null 2>> "$KIMDIR/convert-output-error" || rc=$?
+          magick -- "$convert_pixels" "${svg_background[@]}" -define jp2:rate=1 "JP2:$OUTTMP" >/dev/null 2>> "$KIMDIR/convert-output-error" || rc=$?
         elif [ "$FORMAT" = jp2 ]; then
-          magick -- "$i" -quality "$jp2_quality" "JP2:$OUTTMP" >/dev/null 2>> "$KIMDIR/convert-output-error" || rc=$?
+          magick -- "$convert_pixels" "${svg_background[@]}" -quality "$jp2_quality" "JP2:$OUTTMP" >/dev/null 2>> "$KIMDIR/convert-output-error" || rc=$?
         else
-          magick -- "$i" "$FORMAT:$OUTTMP" >/dev/null 2>> "$KIMDIR/convert-output-error" || rc=$?
+          magick -- "$convert_pixels" "${svg_background[@]}" "$FORMAT:$OUTTMP" >/dev/null 2>> "$KIMDIR/convert-output-error" || rc=$?
         fi
       else
         if [ -n "$format_coder" ]; then
@@ -3086,17 +3129,17 @@ action_convert() {
             local -a jpeg_options=()
             [ -z "$jpeg_scan" ] || jpeg_options+=(-interlace "$jpeg_scan")
             [ "$jpeg_optimize" != true ] || jpeg_options+=(-define jpeg:optimize-coding=true)
-            magick -- "$i" "${jpeg_options[@]}" "JPEG:$OUTTMP" >/dev/null 2>> "$KIMDIR/convert-output-error" || rc=$?
+            magick -- "$convert_pixels" "${svg_background[@]}" "${jpeg_options[@]}" "JPEG:$OUTTMP" >/dev/null 2>> "$KIMDIR/convert-output-error" || rc=$?
           else
-            magick -- "$i" "$format_coder:$OUTTMP" >/dev/null 2>> "$KIMDIR/convert-output-error" || rc=$?
+            magick -- "$convert_pixels" "${svg_background[@]}" "$format_coder:$OUTTMP" >/dev/null 2>> "$KIMDIR/convert-output-error" || rc=$?
           fi
         elif [[ "$FORMAT" == jpg || "$FORMAT" == jpeg || "$FORMAT" == jpe || "$FORMAT" == jfif ]]; then
           local -a jpeg_options=()
           [ -z "$jpeg_scan" ] || jpeg_options+=(-interlace "$jpeg_scan")
           [ "$jpeg_optimize" != true ] || jpeg_options+=(-define jpeg:optimize-coding=true)
-          magick -- "$i" "${jpeg_options[@]}" "$OUTTMP" >/dev/null 2>> "$KIMDIR/convert-output-error" || rc=$?
+          magick -- "$convert_pixels" "${svg_background[@]}" "${jpeg_options[@]}" "$OUTTMP" >/dev/null 2>> "$KIMDIR/convert-output-error" || rc=$?
         else
-          magick -- "$i" "$OUTTMP" >/dev/null 2>> "$KIMDIR/convert-output-error" || rc=$?
+          magick -- "$convert_pixels" "${svg_background[@]}" "$OUTTMP" >/dev/null 2>> "$KIMDIR/convert-output-error" || rc=$?
         fi
       fi
       if [ "$rc" -eq 0 ] && [ "$FORMAT" = jp2 ] && [ -s "$convert_source_icc" ]; then
@@ -3212,6 +3255,12 @@ action_convert() {
         interrupted=true
       fi
       [ "$interrupted" != true ] || rc=1
+      if [ "$rc" -eq 0 ] && [ "$input_is_svg" = true ]; then
+        if ! python3 "$DISPATCHER_DIR/kim_icon_svg.py" verify-conversion-source "$i" "$svg_identity" >/dev/null 2>&1; then
+          rc=1
+          printf '%s\n' 'SVG source changed during conversion.' >> "$KIMDIR/convert-output-error"
+        fi
+      fi
       if [ "$rc" -eq 0 ] && commit_tmp_to_target "$OUTTMP" "$OUTFILE" "$publication_mode"; then
         report_ok
       else
@@ -3230,6 +3279,7 @@ $output_diagnostic" ;;
         report_fail "$i"
       fi
       rm -f -- "$OUTTMP" "${apng_error:-}" >/dev/null 2>> "$KIMDIR/convert-output-error" || true
+      rm -f -- "$svg_raster" "$svg_identity"
       [ "$interrupted" != true ] || break
       progress_value "$dbusRef" "$counter"
       continue
@@ -6066,6 +6116,8 @@ transform_icc_records() {
   local value='^[[:space:]]*"([A-Za-z0-9_:.-]*ICC_Profile)":[[:space:]]*"(base64:[A-Za-z0-9+/=]+|-)"[,]?[[:space:]]*$'
   if [ "${2:-}" = flip-source ]; then
     json="$(flip_source_read "$1" exiftool -j -b -f -a -G1:4 -ICC_Profile -- - 2>/dev/null)" || return 1
+  elif [ "${2:-}" = noatime ]; then
+    json="$(python3 "$DISPATCHER_DIR/kim_jpeg_lossless.py" source-read "$1" exiftool -j -b -f -a -G1:4 -ICC_Profile -- - 2>/dev/null)" || return 1
   else
     json="$(exiftool -j -b -f -a -G1:4 -ICC_Profile -- "$1" 2>/dev/null)" || return 1
   fi
@@ -6091,7 +6143,7 @@ flip_source_read() {
 action_transform_in_place() {
   local timestamp_policy="$1" operation="$2"
   shift 2
-  local -a transform=("$operation") files=() rotate_angles=()
+  local -a transform=("$operation") files=() rotate_angles=() rotate_methods=()
   if [ "$operation" = -rotate ]; then
     transform+=("$1")
     shift
@@ -6129,6 +6181,17 @@ action_transform_in_place() {
           ;;
       esac
     done
+
+    if [ -f "${plan_file}.methods" ] && [ ! -L "${plan_file}.methods" ]; then
+      mapfile -d '' -t rotate_methods < "${plan_file}.methods" || return 1
+      [ "${#rotate_methods[@]}" -eq "${#files[@]}" ] || return 1
+      for chosen in "${rotate_methods[@]}"; do
+        case "$chosen" in
+          lossless|reencode) ;;
+          *) return 1 ;;
+        esac
+      done
+    fi
   fi
 
   # A zero or full turn does not require re-encoding.
@@ -6148,10 +6211,14 @@ action_transform_in_place() {
     *) return 1 ;;
   esac
 
-  # Use the same output-policy dialog as other image actions.
-  # Creation is the default; overwrite requires explicit review.
-  local mode
-  if [ "${KIM_FLIP_OUTPUT_REVIEW:-0}" = 1 ]; then
+  # Use the approved native Review Changes plan when present (rotate-batch or
+  # flip review); otherwise retain the legacy save-mode chooser for other actions.
+  local mode rotate_plan_file=''
+  if [ "$operation" = -rotate-batch ] &&
+     [ -f "${plan_file}.plan" ] && [ ! -L "${plan_file}.plan" ]; then
+    rotate_plan_file="${plan_file}.plan"
+    mode="$(python3 "$DISPATCHER_DIR/kim_jpeg_lossless.py" rotate-plan-policy "$rotate_plan_file" 2>/dev/null)" || return 1
+  elif [ "${KIM_FLIP_OUTPUT_REVIEW:-0}" = 1 ]; then
     mode=create
   else
     mode="$(choose_output_mode     "$(gettext 'KIMng')"     "$(gettext 'How should KIMng save the results?')"     "${#files[@]}" originals)" || return 1
@@ -6207,16 +6274,36 @@ action_transform_in_place() {
       "$mode" "${operation#-}" || return $?
 
     preview_run preview_verify || return 1
+    mode="$(python3 "$DISPATCHER_DIR/kim_jpeg_lossless.py" flip-plan-policy "$KIMDIR/preview.approved" 2>/dev/null)" || return 1
   fi
 
   report_init
   local ref i tmp rc interrupted counter=0 source_info actual expected frame format count produced
   local dimensions actual_dimensions identity source_icc actual_icc read_hint fixed_dimensions swap
-  local target dir stem ext affix n effective_operation effective_angle
+  local target dir stem ext affix n effective_operation effective_angle transform_method
   local -A seen=()
   ref="$(progress_open "${#files[@]}" "$(gettext 'KIMng - Transforming images ...')")"
   for i in "${files[@]}"; do
     counter=$((counter + 1))
+    local approved_flip_op='' approved_flip_method='' approved_flip_target=''
+    if [ "${KIM_FLIP_OUTPUT_REVIEW:-0}" = 1 ]; then
+      local -a flip_entry=()
+      if ! mapfile -d '' -t flip_entry < <(
+        python3 "$DISPATCHER_DIR/kim_jpeg_lossless.py" flip-plan-entry "$KIMDIR/preview.approved" "$i" 2>/dev/null
+      ) || [ "${#flip_entry[@]}" -ne 3 ]; then
+        report_fail "$i"
+        progress_value "$ref" "$counter"
+        continue
+      fi
+      if [ "${flip_entry[0]}" = SKIP ]; then
+        report_skip "$i"
+        progress_value "$ref" "$counter"
+        continue
+      fi
+      approved_flip_op="-${flip_entry[0]}"
+      approved_flip_method="${flip_entry[1]}"
+      approved_flip_target="${flip_entry[2]}"
+    fi
     if ! progress_begin_item "$ref" "$(gettext 'KIMng - Processing file: ')${i##*/}"; then
       report_fail "$i"
       break
@@ -6226,6 +6313,10 @@ action_transform_in_place() {
       break
     fi
     effective_operation="$operation"
+    if [ -n "$approved_flip_op" ]; then
+      effective_operation="$approved_flip_op"
+      transform=("$approved_flip_op")
+    fi
 
     if [ "$operation" = -rotate-batch ]; then
       effective_angle="${rotate_angles[$((counter - 1))]}"
@@ -6263,7 +6354,7 @@ action_transform_in_place() {
       if [ "${KIM_FLIP_OUTPUT_REVIEW:-0}" = 1 ]; then
         source_info="$(flip_source_read "$i" identify -regard-warnings +ping -format '%m %w %h\n' - 2>/dev/null)" || rc=$?
       else
-        source_info="$(identify -regard-warnings +ping -format '%m %w %h\n' - < "$i" 2>/dev/null)" || rc=$?
+        source_info="$(python3 "$DISPATCHER_DIR/kim_jpeg_lossless.py" source-read "$i" identify -regard-warnings +ping -format '%m %w %h\n' - 2>/dev/null)" || rc=$?
       fi
       # Targa lacks a signature. As in resize, permit a fully decoded TGA
       # fallback for its established extensions, never an extension-only check.
@@ -6275,7 +6366,7 @@ action_transform_in_place() {
             if [ "${KIM_FLIP_OUTPUT_REVIEW:-0}" = 1 ]; then
               source_info="$(flip_source_read "$i" identify -regard-warnings +ping -format '%m %w %h\n' "$read_hint" 2>/dev/null)" || rc=$?
             else
-              source_info="$(identify -regard-warnings +ping -format '%m %w %h\n' "$read_hint" < "$i" 2>/dev/null)" || rc=$?
+              source_info="$(python3 "$DISPATCHER_DIR/kim_jpeg_lossless.py" source-read "$i" identify -regard-warnings +ping -format '%m %w %h\n' "$read_hint" 2>/dev/null)" || rc=$?
             fi
           fi ;;
       esac
@@ -6315,7 +6406,7 @@ action_transform_in_place() {
     if [ "$effective_operation" = -auto-orient ]; then
       local orientation=''
 
-      if orientation="$(exiftool -s3 -n -Orientation -- "$i" 2>/dev/null)" &&
+      if orientation="$(python3 "$DISPATCHER_DIR/kim_jpeg_lossless.py" source-read "$i" exiftool -s3 -n -Orientation -- - 2>/dev/null)" &&
          { [ -z "$orientation" ] || [ "$orientation" = 1 ]; }; then
         report_skip "$i"
         progress_value "$ref" "$counter"
@@ -6324,13 +6415,22 @@ action_transform_in_place() {
     fi
 
     target="$i"
-    if [ "${KIM_FLIP_OUTPUT_REVIEW:-0}" = 1 ]; then
-      # Publication uses the exact approved filename and directory.
-      target="$(preview_value target "$i")" || {
+    local approved_rotate_method=''
+    if [ -n "$rotate_plan_file" ]; then
+      local -a rotate_entry=()
+      if ! mapfile -d '' -t rotate_entry < <(
+        python3 "$DISPATCHER_DIR/kim_jpeg_lossless.py" rotate-plan-entry "$rotate_plan_file" "$i" 2>/dev/null
+      ) || [ "${#rotate_entry[@]}" -ne 2 ] || [ -z "${rotate_entry[1]}" ]; then
         report_fail "$i"
         progress_value "$ref" "$counter"
         continue
-      }
+      fi
+      approved_rotate_method="${rotate_entry[0]}"
+      target="${rotate_entry[1]}"
+
+    elif [ "${KIM_FLIP_OUTPUT_REVIEW:-0}" = 1 ]; then
+      # Publication uses the exact approved filename and directory.
+      target="$approved_flip_target"
 
       [ -n "$target" ] || {
         report_fail "$i"
@@ -6370,11 +6470,37 @@ action_transform_in_place() {
       report_fail "$i"
       break
     fi
+    # Determine transformation method: approved plan governs execution without
+    # silent fallback if a reviewed lossless JPEG transform cannot execute.
+    transform_method=reencode
+    if [ -n "$rotate_plan_file" ]; then
+      transform_method="${approved_rotate_method:-reencode}"
+    elif [ "${KIM_FLIP_OUTPUT_REVIEW:-0}" = 1 ]; then
+      transform_method="${approved_flip_method:-reencode}"
+    elif [ "$operation" = -rotate-batch ] && [ "${#rotate_methods[@]}" -eq "${#files[@]}" ]; then
+      transform_method="${rotate_methods[$((counter - 1))]}"
+    elif [ "$format" = JPEG ] && [ "$count" -eq 1 ]; then
+      transform_method="$(python3 -c 'import json,sys; print(json.loads(sys.stdin.read()).get("method","reencode"))' \
+        < <(python3 "$DISPATCHER_DIR/kim_jpeg_lossless.py" plan "$i" "$effective_operation" "${transform[1]:-}" 2>/dev/null) \
+        2>/dev/null || printf reencode)"
+    fi
+
     # A single transformation reports its dimensions before encoding. Full
     # decoding below verifies the encoded frames without a second transformation.
     # Explicit encoder retains actual input encoding even for a missing or
     # misleading extension; a rotation must not silently convert the image.
-    if [ "${KIM_FLIP_OUTPUT_REVIEW:-0}" = 1 ]; then
+    if [ "$transform_method" = lossless ]; then
+      if [ -n "$rotate_plan_file" ]; then
+        expected="$(python3 "$DISPATCHER_DIR/kim_jpeg_lossless.py" transform --rotate-plan "$rotate_plan_file" "$i" "$tmp" "$effective_operation" "${transform[1]:-}" 2>/dev/null)" || rc=$?
+      elif [ "${KIM_FLIP_OUTPUT_REVIEW:-0}" = 1 ]; then
+        expected="$(python3 "$DISPATCHER_DIR/kim_jpeg_lossless.py" transform --flip-plan "$KIMDIR/preview.approved" "$i" "$tmp" "$effective_operation" "${transform[1]:-}" 2>/dev/null)" || rc=$?
+      else
+        expected="$(python3 "$DISPATCHER_DIR/kim_jpeg_lossless.py" transform "$i" "$tmp" "$effective_operation" "${transform[1]:-}" 2>/dev/null)" || rc=$?
+      fi
+      # Lossless JPEG composes EXIF orientation with the requested transform,
+      # so expected dimensions are authoritative over raw-pixel swap heuristics.
+      swap=unknown
+    elif [ "${KIM_FLIP_OUTPUT_REVIEW:-0}" = 1 ]; then
       expected="$(flip_source_read "$i" magick "$read_hint" "${transform[@]}" -format '%w %h\n' -write info: "$format:$tmp" 2>/dev/null)" || rc=$?
     else
       expected="$(magick -- "$i" "${transform[@]}" -format '%w %h\n' -write info: "$format:$tmp" 2>/dev/null)" || rc=$?
@@ -6407,7 +6533,7 @@ action_transform_in_place() {
       if [ "${KIM_FLIP_OUTPUT_REVIEW:-0}" = 1 ]; then
         source_icc="$(transform_icc_records "$i" flip-source)" || rc=$?
       else
-        source_icc="$(transform_icc_records "$i")" || rc=$?
+        source_icc="$(transform_icc_records "$i" noatime)" || rc=$?
       fi
       actual_icc="$(transform_icc_records "$tmp")" || rc=$?
       [ "$source_icc" = "$actual_icc" ] || rc=1
@@ -6513,7 +6639,7 @@ action_rotate() {
       *) die "rotate: invalid preview preset" ;;
     esac
 
-    rm -f -- "$KIMDIR/options" || return 1
+    rm -f -- "$KIMDIR/options" "$KIMDIR/options.methods" "$KIMDIR/options.plan" || return 1
 
     preview_run python3 "$DISPATCHER_DIR/kim_action_dialog.py"       rotatebatch "$KIMDIR/options" --preset "$angle"       "${files[@]}" || return $?
 
@@ -12187,6 +12313,10 @@ Commands:
       Open the Metadata Editor change planner with all selected images.
       Plans changes only; does not write metadata.
 
+  icons [-- <image>]
+      Open the reviewed icon-set generator for one still image or SVG.
+      With no image, choose a source in the dialog.
+
   gallery -- <files...>
       Open the classic HTML image gallery creator. Supports image ordering,
       captions, Clean Light and Dark Portfolio themes, resolution choices,
@@ -12508,6 +12638,10 @@ main() {
     photo-story)
       if [ "${1:-}" = -- ]; then shift; fi
       python3 "$DISPATCHER_DIR/kim_photo_story_dialog.py" "$@" ;;
+    icons)
+      if [ "${1:-}" = -- ]; then shift; fi
+      python3 -B "$DISPATCHER_DIR/kim_icon_dialog.py" -- "$@"
+      ;;
     recipe)          python3 "$DISPATCHER_DIR/kim_recipe_core.py" "$@" ;;
     metadata-view)   action_metadata_ui browser "$@" ;;
     metadata-compare) action_metadata_ui compare "$@" ;;

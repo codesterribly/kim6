@@ -2060,8 +2060,6 @@ def publish_prepared(prepared: PreparedPublication, destination: str, *,
                      cancelled=lambda: False, progress=lambda *_: None,
                      approved_parent_identity=None) -> str:
     """Publish a complete site atomically with Linux no-replace directory rename."""
-    import ctypes
-    import errno
     import stat
     from kim_preview import identity
 
@@ -2184,19 +2182,8 @@ def publish_prepared(prepared: PreparedPublication, destination: str, *,
         os.chmod(stage_path, 0o755, follow_symlinks=False)
         if cancelled():
             raise InterruptedError("Website publication was cancelled")
-        # RENAME_NOREPLACE is a single atomic create-only publication. If the
-        # syscall is unavailable, fail closed instead of check-then-rename.
-        libc = ctypes.CDLL(None, use_errno=True)
-        renameat2 = getattr(libc, "renameat2", None)
-        if renameat2 is None:
-            raise RuntimeError("Safe no-replace website publication is unavailable on this system")
-        renameat2.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint]
-        renameat2.restype = ctypes.c_int
-        if renameat2(pfd, os.fsencode(stage_name), pfd, os.fsencode(target.name), 1) != 0:
-            error = ctypes.get_errno()
-            if error == errno.EEXIST:
-                raise FileExistsError(f"Publication destination appeared after review: {target}")
-            raise OSError(error, os.strerror(error), str(target))
+        rename_no_replace(pfd, stage_name, pfd, target,
+                          label="Publication", availability="website")
         published = True
         return str(target)
     finally:
@@ -2214,8 +2201,6 @@ def publish_prepared_zip(prepared: PreparedPublication, destination: str, *,
     No original image is opened here. The archive contains the exact HTML, CSS,
     and freshly encoded images held by the approved PreparedPublication.
     """
-    import ctypes
-    import errno
     import stat
     from kim_preview import identity
 
@@ -2337,19 +2322,7 @@ def publish_prepared_zip(prepared: PreparedPublication, destination: str, *,
         if cancelled():
             raise InterruptedError("ZIP publication was cancelled")
         os.chmod(stage_file_name, 0o644, dir_fd=stage_dir_fd, follow_symlinks=False)
-        libc = ctypes.CDLL(None, use_errno=True)
-        renameat2 = getattr(libc, "renameat2", None)
-        if renameat2 is None:
-            raise RuntimeError("Safe no-replace ZIP publication is unavailable on this system")
-        renameat2.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int,
-                              ctypes.c_char_p, ctypes.c_uint]
-        renameat2.restype = ctypes.c_int
-        if renameat2(stage_dir_fd, os.fsencode(stage_file_name),
-                     pfd, os.fsencode(target.name), 1) != 0:
-            error = ctypes.get_errno()
-            if error == errno.EEXIST:
-                raise FileExistsError(f"ZIP destination appeared after review: {target}")
-            raise OSError(error, os.strerror(error), str(target))
+        rename_no_replace(stage_dir_fd, stage_file_name, pfd, target, label="ZIP")
         published = True
         return str(target)
     finally:
@@ -2510,6 +2483,28 @@ def _verify_html_references(text: str, page_name: str, inventory: set[str], read
             raise ValueError("Website references a missing or unsafe local asset")
         if marker and (not target.endswith(".html") or f'id="{marker}"' not in (text if target == page_name else read_page(target))):
             raise ValueError("Website contains a broken navigation link")
+
+
+def rename_no_replace(source_fd, source_name, parent_fd, target, *,
+                      label="Publication", availability=None):
+    """Atomically publish a reviewed file or directory on the same filesystem."""
+    import ctypes
+    import errno
+
+    libc = ctypes.CDLL(None, use_errno=True)
+    renameat2 = getattr(libc, "renameat2", None)
+    if renameat2 is None:
+        raise RuntimeError(
+            f"Safe no-replace {availability or label} publication is unavailable on this system")
+    renameat2.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int,
+                          ctypes.c_char_p, ctypes.c_uint]
+    renameat2.restype = ctypes.c_int
+    if renameat2(source_fd, os.fsencode(source_name), parent_fd,
+                 os.fsencode(target.name), 1) != 0:
+        error = ctypes.get_errno()
+        if error == errno.EEXIST:
+            raise FileExistsError(f"{label} destination appeared after review: {target}")
+        raise OSError(error, os.strerror(error), str(target))
 
 
 def _open_directory_chain(path: Path) -> int:

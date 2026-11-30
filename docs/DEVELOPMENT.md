@@ -670,7 +670,7 @@ and Dolphin service menus changed substantially.
 
 The gettext infrastructure remains available for future localization.
 The current `po/kimng.pot` template was rebuilt from the active unified
-dispatcher, active Python source files, and all 12 Dolphin menu
+dispatcher, active Python source files, and all active Dolphin menu
 templates. Archived scripts and historical documents were excluded.
 
 To regenerate the template after additional English UI changes, run:

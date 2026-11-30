@@ -154,6 +154,45 @@
 </tr>
 </tbody>
 </table>
+<h3 id="icon-generator-dependencies">Icon generator dependencies</h3>
+<p>Run <code>./install.sh --check-dependencies</code> for a read-only capability report. For full icon generation, use the packages for your distribution and run the report as the Dolphin user. Releases and enabled repositories determine which packages are available.</p>
+<table>
+<thead>
+<tr>
+<th>Capability</th>
+<th>Debian / Ubuntu (apt)</th>
+<th>Fedora (dnf)</th>
+<th>Arch (pacman)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>SVG CSS qualification</td>
+<td><code>python3-tinycss2</code></td>
+<td><code>python3-tinycss2</code></td>
+<td><code>python-tinycss2</code></td>
+</tr>
+<tr>
+<td>Isolated SVG rendering (required)</td>
+<td><code>resvg</code>, <code>bubblewrap</code>, <code>util-linux</code></td>
+<td><code>resvg</code>, <code>bubblewrap</code>, <code>util-linux</code></td>
+<td><code>resvg</code>, <code>bubblewrap</code>, <code>util-linux</code></td>
+</tr>
+<tr>
+<td>Qt ICO</td>
+<td><code>libqt6gui6</code></td>
+<td><code>qt6-qtbase-gui</code></td>
+<td><code>qt6-base</code></td>
+</tr>
+<tr>
+<td>Qt ICNS</td>
+<td><code>qt6-image-formats-plugins</code></td>
+<td><code>qt6-qtimageformats</code></td>
+<td><code>qt6-imageformats</code></td>
+</tr>
+</tbody>
+</table>
+<p>The report attempts to create the same Bubblewrap namespace used by the renderer. All SVG image processing uses resvg. SVG processing is blocked if renderer isolation is unavailable.</p>
 <p>The optional Qt WebEngine Python binding enables the full illustrated HTML User Guide within KIMng. The standalone guide uses an HTML viewer and offers an external-browser fallback when WebEngine is unavailable.</p>
 <p>Installed KDE service-menu <code>.desktop</code> files intentionally have mode <code>0755</code>. Do not change them to <code>0644</code>, which can produce Dolphin execution-authorization errors.</p>
 <p>After installation, open <strong>Settings/About → Settings…</strong> in Dolphin to configure KIMng's output preferences.</p>

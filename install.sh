@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #
-# Install KIMng's unified dispatcher, resources, and twelve menus.
-# Usage: ./install.sh [--prefix SERVICEMENU_DIRECTORY] [--verbose]. The default user path
+# Install KIMng's unified dispatcher, resources, and service menus.
+# Usage: ./install.sh [--prefix SERVICEMENU_DIRECTORY] [--verbose] [--check-dependencies]. The default user path
 # is ${XDG_DATA_HOME:-$HOME/.local/share}/kio/servicemenus; root uses the first
 # XDG_DATA_DIRS entry (default /usr/local/share). --prefix names that directory.
 # Rerun to upgrade. Files are replaced individually through same-directory
@@ -17,6 +17,7 @@ set -euo pipefail
 SOURCE_DIR="$(cd -P -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 PREFIX=''
 verbose=false
+check_dependencies_only=false
 
 COLOR_BLUE=''
 COLOR_GREEN=''
@@ -48,11 +49,11 @@ status_color() {
   local group="$2"
 
   if [ "$status" = OK ]; then
-    printf '%s%s%s' "$COLOR_GREEN" "$status" "$COLOR_RESET"
+    printf '%s%s%s' "$COLOR_GREEN" "${status/MISSING/Not Found}" "$COLOR_RESET"
   elif [ "$group" = required ]; then
-    printf '%s%s%s' "$COLOR_RED" "$status" "$COLOR_RESET"
+    printf '%s%s%s' "$COLOR_RED" "${status/MISSING/Not Found}" "$COLOR_RESET"
   else
-    printf '%s%s%s' "$COLOR_YELLOW" "$status" "$COLOR_RESET"
+    printf '%s%s%s' "$COLOR_YELLOW" "${status/MISSING/Not Found}" "$COLOR_RESET"
   fi
 }
 
@@ -101,12 +102,16 @@ while [ "$#" -gt 0 ]; do
       PREFIX="$2"
       shift 2
       ;;
+    --check-dependencies)
+      check_dependencies_only=true
+      shift
+      ;;
     -v|--verbose)
       verbose=true
       shift
       ;;
     -h|--help)
-      echo "Usage: install.sh [--prefix SERVICEMENU_DIRECTORY] [--verbose]"
+      echo "Usage: install.sh [--prefix SERVICEMENU_DIRECTORY] [--verbose] [--check-dependencies]"
       exit 0
       ;;
     *)
@@ -133,18 +138,27 @@ python3 -B "$SOURCE_DIR/src/bin/kim_desktop_exec.py" "$PREFIX" >/dev/null || {
 # Distribution-specific package names are suggestions, not guarantees.
 kimng_report_dependencies() {
   local os_name='Linux' os_id='' os_like='' manager='' host_name=''
-  local group tool label purpose found package row status
+  local group tool label purpose found package row status isolation_error=''
   local required_ok=0 required_missing=0 optional_ok=0 optional_missing=0
   local -a missing_required=() missing_optional=()
   local -a required_rows=() optional_rows=()
   local -a required_packages=() optional_packages=() words=()
   local -A seen_required=() seen_optional=()
 
-  if [ -r /etc/os-release ]; then
-    . /etc/os-release
-    os_name="${PRETTY_NAME:-Linux}"
-    os_id="${ID:-}"
-    os_like="${ID_LIKE:-}"
+  local os_release_file="${KIMNG_OS_RELEASE_FILE:-/etc/os-release}"
+  if [ -r "$os_release_file" ]; then
+    local k v
+    while IFS='=' read -r k v; do
+      v="${v#\"}"
+      v="${v%\"}"
+      v="${v#\'}"
+      v="${v%\'}"
+      case "$k" in
+        PRETTY_NAME) os_name="${v:-Linux}" ;;
+        ID) os_id="$v" ;;
+        ID_LIKE) os_like="$v" ;;
+      esac
+    done < "$os_release_file"
   fi
 
   case " $os_id $os_like " in
@@ -162,6 +176,7 @@ kimng_report_dependencies() {
       apt:pdftoppm) echo poppler-utils ;;
       apt:magick|apt:identify) echo imagemagick-7.q16 ;;
       apt:exiftool) echo libimage-exiftool-perl ;;
+      apt:jpegtran) echo libjpeg-turbo-progs ;;
       apt:kdialog) echo kdialog ;;
       apt:qdbus) echo qdbus-qt6 ;;
       apt:ffmpeg|apt:ffprobe) echo ffmpeg ;;
@@ -169,6 +184,12 @@ kimng_report_dependencies() {
       apt:qtwidgets) echo python3-pyside6.qtwidgets ;;
       apt:qtnetwork) echo python3-pyside6.qtnetwork ;;
       apt:qtwebenginewidgets) echo python3-pyside6.qtwebenginewidgets ;;
+      apt:tinycss2) echo python3-tinycss2 ;;
+      apt:qt-ico) echo libqt6gui6 ;;
+      apt:qt-icns) echo qt6-image-formats-plugins ;;
+      apt:resvg) echo resvg ;;
+      apt:bwrap) echo bubblewrap ;;
+      apt:prlimit) echo util-linux ;;
       apt:xdg-open) echo xdg-utils ;;
       apt:pandoc) echo pandoc ;;
       apt:kbuildsycoca6) echo libkf6service-bin ;;
@@ -176,12 +197,19 @@ kimng_report_dependencies() {
       dnf:pdftoppm) echo poppler-utils ;;
       dnf:magick|dnf:identify) echo ImageMagick ;;
       dnf:exiftool) echo perl-Image-ExifTool ;;
+      dnf:jpegtran) echo libjpeg-turbo-utils ;;
       dnf:kdialog) echo kdialog ;;
       dnf:qdbus) echo qt6-qttools ;;
       dnf:ffmpeg|dnf:ffprobe) echo ffmpeg ;;
       dnf:python3) echo python3 ;;
       dnf:qtwidgets|dnf:qtnetwork) echo python3-pyside6 ;;
       dnf:qtwebenginewidgets) echo 'python3-pyside6 qt6-qtwebengine' ;;
+      dnf:tinycss2) echo python3-tinycss2 ;;
+      dnf:qt-ico) echo qt6-qtbase-gui ;;
+      dnf:qt-icns) echo qt6-qtimageformats ;;
+      dnf:resvg) echo resvg ;;
+      dnf:bwrap) echo bubblewrap ;;
+      dnf:prlimit) echo util-linux ;;
       dnf:xdg-open) echo xdg-utils ;;
       dnf:pandoc) echo pandoc ;;
       dnf:kbuildsycoca6) echo kf6-kservice ;;
@@ -189,12 +217,19 @@ kimng_report_dependencies() {
       pacman:pdftoppm) echo poppler ;;
       pacman:magick|pacman:identify) echo imagemagick ;;
       pacman:exiftool) echo perl-image-exiftool ;;
+      pacman:jpegtran) echo libjpeg-turbo ;;
       pacman:kdialog) echo kdialog ;;
       pacman:qdbus) echo qt6-tools ;;
       pacman:ffmpeg|pacman:ffprobe) echo ffmpeg ;;
       pacman:python3) echo python ;;
       pacman:qtwidgets|pacman:qtnetwork) echo pyside6 ;;
       pacman:qtwebenginewidgets) echo 'pyside6 qt6-webengine' ;;
+      pacman:tinycss2) echo python-tinycss2 ;;
+      pacman:qt-ico) echo qt6-base ;;
+      pacman:qt-icns) echo qt6-imageformats ;;
+      pacman:resvg) echo resvg ;;
+      pacman:bwrap) echo bubblewrap ;;
+      pacman:prlimit) echo util-linux ;;
       pacman:xdg-open) echo xdg-utils ;;
       pacman:pandoc) echo pandoc ;;
       pacman:kbuildsycoca6) echo kservice ;;
@@ -252,10 +287,43 @@ kimng_report_dependencies() {
           found=available
         fi
         ;;
+      tinycss2)
+        if python3 -B -c 'import tinycss2' >/dev/null 2>&1; then found=available; fi
+        ;;
+      qt-ico|qt-icns)
+        if python3 -B -c '
+import sys
+from PySide6.QtCore import QCoreApplication
+from PySide6.QtGui import QImageReader
+app = QCoreApplication([])
+raise SystemExit(sys.argv[1].encode("ascii") not in QImageReader.supportedImageFormats())
+' "${tool#qt-}" >/dev/null 2>&1; then found=available; fi
+        ;;
+      resvg|bwrap|prlimit)
+        if [ -x "/usr/bin/$tool" ]; then found="/usr/bin/$tool"; fi
+        ;;
+      isolated-resvg)
+        if [ -x /usr/bin/resvg ] && [ -x /usr/bin/bwrap ] && [ -x /usr/bin/prlimit ]; then
+          if isolation_error="$(python3 -B "$SOURCE_DIR/src/bin/kim_icon_svg.py" --check-isolation 2>&1)"; then
+            found=available
+          else
+            isolation_error="${isolation_error:-Namespace probe failed without a diagnostic}"
+          fi
+        fi
+        ;;
       *)
         found="$(command -v "$tool" 2>/dev/null || true)"
         ;;
     esac
+
+    if [ "$tool" = isolated-resvg ]; then
+      if [ -z "$found" ]; then
+        if [ -z "$isolation_error" ]; then
+          isolation_error='Restricted SVG execution is unavailable.'
+        fi
+      fi
+      continue
+    fi
 
     if [ -n "$found" ]; then
       status=OK
@@ -266,6 +334,9 @@ kimng_report_dependencies() {
       fi
     else
       status=MISSING
+      if [ "$tool" = isolated-resvg ] && [ -n "$isolation_error" ]; then
+        status=UNAVAILABLE
+      fi
       if [ "$group" = required ]; then
         required_missing=$((required_missing + 1))
         missing_required+=("$tool|$label")
@@ -283,35 +354,43 @@ kimng_report_dependencies() {
     fi
   done <<'KIMNG_DEPENDENCIES'
 required|magick|ImageMagick|Image processing
-required|identify|ImageMagick identify|Image validation
+required|identify|identify (ImageMagick)|Image inspection
 required|exiftool|ExifTool|Metadata
 required|kdialog|KDialog|KDE dialogs
-required|qdbus|QtDBus|Desktop integration
+required|qdbus|qdbus|Desktop integration
 required|ffmpeg|FFmpeg|Video processing
 required|ffprobe|FFprobe|Video inspection
 required|python3|Python 3|Application runtime
-required|qtwidgets|PySide6 Qt Widgets|Graphical dialogs
-required|qtnetwork|Qt map support|Maps and networking
-required|xdg-open|xdg-open|Open output files
-optional|qtwebenginewidgets|PySide6 WebEngine|Embedded HTML guide
-optional|pdftoppm|Poppler PDF rendering|PDF pages to images
-optional|pandoc|Pandoc|HTML documentation
-optional|kbuildsycoca6|KDE service cache|Menu cache refresh
+required|qtwidgets|PySide6 QtWidgets|Graphical dialogs
+required|qtnetwork|PySide6 QtLocation / QtNetwork|Maps and networking
+required|xdg-open|xdg-open|Open files
+required|tinycss2|tinycss2|SVG stylesheet parsing
+required|resvg|resvg|SVG rendering
+required|bwrap|Bubblewrap|SVG sandboxing
+required|prlimit|prlimit|Process resource limits
+required|isolated-resvg|Isolated resvg|SVG renderer isolation
+optional|qt-ico|Qt ICO image plugin|ICO decoding
+optional|qt-icns|Qt ICNS image plugin|ICNS decoding
+optional|qtwebenginewidgets|PySide6 QtWebEngineWidgets|Embedded User Guide
+optional|pdftoppm|pdftoppm (Poppler)|PDF rendering
+optional|jpegtran|jpegtran|Lossless JPEG transforms
+optional|pandoc|Pandoc|Documentation generation
+optional|kbuildsycoca6|kbuildsycoca6|Dolphin menu refresh
 KIMNG_DEPENDENCIES
 
   # The table is displayed in two groups, independent of check order.
-  printf '\n%-23s %-26s %s\n' 'REQUIRED DEPENDENCIES' 'PURPOSE' 'STATUS'
+  printf '\n%-34s %-27s %s\n' 'REQUIRED DEPENDENCIES' 'FUNCTION' 'STATUS'
   printf '%s\n' '------------------------------------------------------------'
   for row in "${required_rows[@]}"; do
     IFS='|' read -r label purpose status <<< "$row"
-    printf '%-23s %-26s %s\n' "$label" "$purpose" "$(status_color "$status" required)"
+    printf '%-34s %-27s %s\n' "$label" "$purpose" "$(status_color "$status" required | sed "s/MISSING/Not Found/g")"
   done
 
-  printf '\n%-23s %-26s %s\n' 'OPTIONAL DEPENDENCIES' 'PURPOSE' 'STATUS'
+  printf '\n%-34s %-27s %s\n' 'OPTIONAL DEPENDENCIES' 'FUNCTION' 'STATUS'
   printf '%s\n' '------------------------------------------------------------'
   for row in "${optional_rows[@]}"; do
     IFS='|' read -r label purpose status <<< "$row"
-    printf '%-23s %-26s %s\n' "$label" "$purpose" "$(status_color "$status" optional)"
+    printf '%-34s %-27s %s\n' "$label" "$purpose" "$(status_color "$status" optional | sed "s/MISSING/Not Found/g")"
   done
 
   printf '\n%s\n' '------------------------------------------------------------'
@@ -326,6 +405,41 @@ KIMNG_DEPENDENCIES
     printf 'PASS  %d/%d optional dependencies available.\n' "$optional_ok" "$optional_ok"
   else
     printf 'INFO  %d/%d optional dependencies available.\n' "$optional_ok" "$((optional_ok + optional_missing))"
+  fi
+
+  if [ "$required_missing" -gt 0 ] || [ "$optional_missing" -gt 0 ]; then
+    echo
+    echo 'AFFECTED FEATURES'
+    printf '%s\n' '------------------------------------------------------------'
+    for entry in "${missing_required[@]}" "${missing_optional[@]}"; do
+      IFS="|" read -r tool label <<< "$entry"
+      case "$tool" in
+        magick) purpose='Image transformations and conversion' ;;
+        identify) purpose='Image inspection and output validation' ;;
+        exiftool) purpose='Metadata inspection and editing' ;;
+        kdialog) purpose='KDE selection and notification dialogs' ;;
+        qdbus) purpose='Desktop integration' ;;
+        ffmpeg) purpose='Video conversion and processing' ;;
+        ffprobe) purpose='Video inspection and planning' ;;
+        python3) purpose='Python-based KIMng actions' ;;
+        qtwidgets) purpose='KIMng graphical dialogs' ;;
+        qtnetwork) purpose='Map viewing and GPS map selection' ;;
+        xdg-open) purpose='Opening files with desktop applications' ;;
+        tinycss2) purpose='SVG conversion and SVG-based icon creation' ;;
+        resvg) purpose='SVG conversion and SVG-based icon creation' ;;
+        bwrap) purpose='Protected SVG rendering' ;;
+        prlimit) purpose='Protected SVG rendering' ;;
+        qt-ico) purpose='Verified Windows and website ICO creation' ;;
+        qt-icns) purpose='Verified macOS ICNS creation' ;;
+        qtwebenginewidgets) purpose='Embedded HTML User Guide' ;;
+        pdftoppm) purpose='PDF pages to images' ;;
+        jpegtran) purpose='Lossless JPEG rotation and flipping' ;;
+        pandoc) purpose='Regeneration of offline HTML documentation' ;;
+        kbuildsycoca6) purpose='Automatic Dolphin menu refresh' ;;
+        *) purpose='Associated KIMng functionality' ;;
+      esac
+      printf "%s: %s\n" "$label" "$purpose"
+    done
   fi
 
   # Suggestions appear after the prerequisite table, only when needed.
@@ -347,6 +461,7 @@ KIMNG_DEPENDENCIES
 
   for entry in "${missing_optional[@]}"; do
     IFS='|' read -r tool label <<< "$entry"
+    [ "$tool" != isolated-resvg ] || continue
     package="$(kimng_suggest_package "$tool")"
     if [ -z "$package" ]; then
       printf 'No verified package mapping for: %s\n' "$label"
@@ -392,12 +507,103 @@ KIMNG_DEPENDENCIES
 
     echo
     echo 'Package availability depends on enabled distribution repositories.'
-    echo 'Commands are suggestions only; KIMng does not install packages.'
+    echo 'Other dependency commands are suggestions only; KIMng does not install them automatically.'
+  fi
+
+  if [ -n "$isolation_error" ]; then
+    printf 'WARN  SVG rendering protection is unavailable: %s\n' "$isolation_error"
+    echo '      SVG processing is unavailable until renderer isolation works.'
+  fi
+
+  if [ "$check_dependencies_only" = true ]; then
+    return 0
+  fi
+
+  local jpegtran_missing=false
+  for entry in "${missing_optional[@]}"; do
+    IFS='|' read -r tool _ <<< "$entry"
+    if [ "$tool" = jpegtran ]; then
+      jpegtran_missing=true
+      break
+    fi
+  done
+
+  if [ "$jpegtran_missing" = true ]; then
+    local jpegtran_pkg=''
+    local -a provision_cmd=()
+    local provision_reply=''
+    jpegtran_pkg="$(kimng_suggest_package jpegtran)"
+
+    if [ -z "$jpegtran_pkg" ] || [ "$manager" = unknown ]; then
+      echo 'INFO  No verified package mapping to provision jpegtran on this distribution.'
+      echo 'INFO  JPEG rotation and flipping will use re-encoding where necessary.'
+    else
+      case "$manager" in
+        apt) provision_cmd=(apt-get install -y -- "$jpegtran_pkg") ;;
+        dnf) provision_cmd=(dnf install -y -- "$jpegtran_pkg") ;;
+        pacman) provision_cmd=(pacman -S --needed --noconfirm -- "$jpegtran_pkg") ;;
+      esac
+
+      local can_provision=true
+      if [ "$(id -u)" -ne 0 ]; then
+        if ! command -v sudo >/dev/null 2>&1; then
+          echo "INFO  sudo is unavailable; cannot provision optional package ($jpegtran_pkg)."
+          echo 'INFO  JPEG rotation and flipping will use re-encoding where necessary.'
+          can_provision=false
+        else
+          provision_cmd=(sudo "${provision_cmd[@]}")
+        fi
+      fi
+
+      if [ "$can_provision" = true ]; then
+        if [ "${KIMNG_AUTO_INSTALL_DEPS:-}" = 0 ] || [ "${KIMNG_AUTO_INSTALL_DEPS:-}" = no ]; then
+          echo "INFO  Skipped optional package installation ($jpegtran_pkg)."
+          echo 'INFO  JPEG rotation and flipping will use re-encoding where necessary.'
+          can_provision=false
+        elif [ "${KIMNG_AUTO_INSTALL_DEPS:-}" != 1 ]; then
+          if [ -t 0 ]; then
+            printf 'Install optional package %s for lossless JPEG rotation and flipping? [Y/n] ' "$jpegtran_pkg"
+            if ! IFS= read -r provision_reply; then
+              provision_reply='n'
+            fi
+            case "$provision_reply" in
+              ''|[Yy]|[Yy][Ee][Ss]) ;;
+              *)
+                echo "INFO  Declined optional package installation ($jpegtran_pkg)."
+                echo 'INFO  JPEG rotation and flipping will use re-encoding where necessary.'
+                can_provision=false
+                ;;
+            esac
+          elif [ "$(id -u)" -ne 0 ] && ! sudo -n true >/dev/null 2>&1; then
+            echo "INFO  Interactive authorization is unavailable to provision optional package ($jpegtran_pkg)."
+            echo 'INFO  JPEG rotation and flipping will use re-encoding where necessary.'
+            can_provision=false
+          fi
+        fi
+      fi
+
+      if [ "$can_provision" = true ]; then
+        printf 'Provisioning optional dependency (%s): %s\n' "$jpegtran_pkg" "${provision_cmd[*]}"
+        if "${provision_cmd[@]}"; then
+          hash -r 2>/dev/null || true
+          if command -v jpegtran >/dev/null 2>&1; then
+            success "Optional lossless JPEG support installed ($jpegtran_pkg)."
+          else
+            printf '%sWARN%s  %s installed, but jpegtran is still not found in PATH.\n' "$COLOR_YELLOW" "$COLOR_RESET" "$jpegtran_pkg"
+            echo 'INFO  JPEG rotation and flipping will use re-encoding where necessary.'
+          fi
+        else
+          printf '%sWARN%s  Could not provision optional package %s.\n' "$COLOR_YELLOW" "$COLOR_RESET" "$jpegtran_pkg"
+          echo 'INFO  JPEG rotation and flipping will use re-encoding where necessary.'
+        fi
+      fi
+    fi
   fi
 
   echo
 }
 kimng_report_dependencies
+if [ "$check_dependencies_only" = true ]; then exit 0; fi
 
 # Both graphical configuration dialogs require PySide6 Qt Widgets.
 if ! python3 -c 'from PySide6.QtWidgets import QApplication, QDialog' >/dev/null 2>&1; then

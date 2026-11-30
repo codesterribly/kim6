@@ -61,11 +61,11 @@ Exec=kim_all rotate --preview --exif -- %F
 
 [Desktop Action 20FlipHorizontal]
 Icon=object-flip-horizontal
-_Name=Flip horizontally
+_Name=Flop horizontally
 Exec=kim_all flipflop flop -- %F
 
 [Desktop Action 21FlipVertical]
-Icon=object-flip-horizontal
+Icon=object-flip-vertical
 _Name=Flip vertically
 Exec=kim_all flipflop flip -- %F
 

@@ -28,7 +28,7 @@ def action_entries(path):
 
 class MenuContractTests(unittest.TestCase):
     def test_each_menu_action_uses_unified_dispatcher_and_local_argument_boundary(self):
-        self.assertEqual(12, len(MENU_TEMPLATES))
+        self.assertEqual(13, len(MENU_TEMPLATES))
         entries = [entry for path in MENU_TEMPLATES for entry in action_entries(path)]
         self.assertGreater(len(entries), 60)
         for path in MENU_TEMPLATES:
@@ -212,7 +212,8 @@ class InstallWorkflowTests(unittest.TestCase):
             )
         )
         menu_files = list(self.prefix.glob("kim_*.desktop"))
-        self.assertEqual(12, len(menu_files))
+        self.assertEqual({template.name.removesuffix(".in") for template in MENU_TEMPLATES},
+                         {path.name for path in menu_files})
         for path in menu_files:
             self.assertNotRegex(path.read_text(), r"Exec=.*\bkim_(?!all\b)[A-Za-z0-9_]*")
         second = self.run_install()

@@ -165,7 +165,7 @@ class DocumentationContractTests(unittest.TestCase):
         headings = list(re.finditer(
             r"^### `(kim_[^`]+\.desktop\.in)`[ \t]*$", document, re.M
         ))
-        self.assertEqual(12, len(menus))
+        self.assertEqual(13, len(menus))
         self.assertEqual([menu.name for menu in menus],
                          [heading.group(1) for heading in headings])
 
@@ -192,7 +192,7 @@ class DocumentationContractTests(unittest.TestCase):
                               for action_id, label, command in rows], menu.name)
             total += len(actual)
 
-        self.assertEqual(93, total)
+        self.assertEqual(95, total)
 
     def test_cli_reference_covers_every_dispatcher_route(self):
         dispatcher = (ROOT / "src/bin/kim_all").read_text(encoding="utf-8")

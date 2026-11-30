@@ -351,6 +351,10 @@ kim_all capturedate --mode exif-to-file|file-to-exif|shift [--timezone UTC|+HH:M
 <p>Checks selected image filenames against their detected file formats. The Dolphin action is <strong>Check and correct extensions…</strong>. It provides a review before creating correctly named copies; the selected originals are preserved.</p>
 <p>The <code>--directory DIR</code> option selects a directory for extension checking. For example:</p>
 <pre class="sh"><code>kim_all checkextensions --directory DIR</code></pre>
+<h3 id="icons"><code>icons</code></h3>
+<pre class="sh"><code>kim_all icons
+kim_all icons -- IMAGE</code></pre>
+<p>Choose one still image or qualified SVG, or open the protected source picker from the dialog. Review Changes confirms the exact output folder or ZIP before KIMng creates it.</p>
 <h3 id="collage"><code>collage</code></h3>
 <pre class="sh"><code>kim_all collage [--size WxH] [--tile COLUMNSxROWS] [--overlap PERCENT] [--background COLOR] [--border PERCENT] [--rotation DEGREES] [--random-rotation DEGREES] [--seed INTEGER] [--shadow|--no-shadow] [--layout LAYOUT] [--canvas CANVAS] [--fit FIT] [--gap GAP] [--frame FRAME] [--shuffle] [--output FILE] -- IMAGE...</code></pre>
 <p>Builds a PNG collage. Without explicit rendering options, the Dolphin action opens one Qt dialog for image ordering, layout, canvas, fit, gaps, frames, background, and an approximate composition preview before selecting output. Overlap is 0–90%, border 0–50%, rotation −180° to 180°, random rotation 0–180°, and seed is a nonnegative integer of at most nine digits. The default tile dimensions are <code>5x4</code>, overlap 15%, background grey, border 2% of tile width, random rotation ±15°, and shadow on. Uses selected order and staged publication.</p>

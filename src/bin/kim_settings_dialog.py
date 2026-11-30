@@ -27,8 +27,8 @@ AFFIX_ITEMS = (
     ('web', 'Web export', 'jpg', '_'),
     ('rotated', 'Rotate', 'jpg', '_'),
     ('auto_rotated', 'Auto-rotate', 'jpg', '_'),
-    ('flipped_horizontal', 'Flip horizontally', 'jpg', '_'),
-    ('flipped_vertical', 'Flip vertically', 'jpg', '_'),
+    ('flipped_vertical', 'Flip filename prefix', 'jpg', '_'),
+    ('flipped_horizontal', 'Flop filename prefix', 'jpg', '_'),
     ('stripped', 'Remove all metadata', 'jpg', '_'),
     ('gps', 'Remove GPS metadata', 'jpg', '_'),
     ('ai', 'Remove AI metadata', 'jpg', '_'),
@@ -44,8 +44,12 @@ AFFIX_ITEMS = (
     ('animated', 'GIF from video', 'gif', '_'),
     ('slideshow', 'Slideshow from images', 'mp4', '_'),
 )
+_AFFIX_DEFAULT_VALUES = {
+    'flipped_vertical': 'flipped_vertical',
+    'flipped_horizontal': 'flopped_horizontal',
+}
 AFFIX_DEFAULTS = {
-    "KIM_AFFIX_" + tag.upper().replace("-", "_"): tag
+    "KIM_AFFIX_" + tag.upper().replace("-", "_"): _AFFIX_DEFAULT_VALUES.get(tag, tag)
     for tag, _description, _extension, _separator in AFFIX_ITEMS
 }
 AFFIX_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,31}\Z")
@@ -119,6 +123,11 @@ def load_settings(path):
         elif key == "KIM_NAME_AFFIX_POSITION" and value in VALID_AFFIXES:
             settings[key] = value
         elif key in AFFIX_DEFAULTS and AFFIX_PATTERN.fullmatch(value):
+            if (
+                key == "KIM_AFFIX_FLIPPED_HORIZONTAL"
+                and value == "flipped_horizontal"
+            ):
+                value = "flopped_horizontal"
             settings[key] = value
         elif key.startswith("KIM_WEB_QUALITY_"):
             if value.isascii() and value.isdecimal():

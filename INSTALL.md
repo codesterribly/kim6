@@ -99,6 +99,19 @@ may depend on the distribution release and enabled repositories.
 | Pandoc (optional) | `pandoc` | `pandoc` | `pandoc` |
 | KDE service cache (optional) | `libkf6service-bin` | `kf6-kservice` | `kservice` |
 
+### Icon generator dependencies
+
+Run `./install.sh --check-dependencies` for a read-only capability report. For full icon generation, use the packages for your distribution and run the report as the Dolphin user. Releases and enabled repositories determine which packages are available.
+
+| Capability | Debian / Ubuntu (apt) | Fedora (dnf) | Arch (pacman) |
+|---|---|---|---|
+| SVG CSS qualification | `python3-tinycss2` | `python3-tinycss2` | `python-tinycss2` |
+| Isolated SVG rendering (required) | `resvg`, `bubblewrap`, `util-linux` | `resvg`, `bubblewrap`, `util-linux` | `resvg`, `bubblewrap`, `util-linux` |
+| Qt ICO | `libqt6gui6` | `qt6-qtbase-gui` | `qt6-base` |
+| Qt ICNS | `qt6-image-formats-plugins` | `qt6-qtimageformats` | `qt6-imageformats` |
+
+The report attempts to create the same Bubblewrap namespace used by the renderer. All SVG image processing uses resvg. SVG processing is blocked if renderer isolation is unavailable.
+
 The optional Qt WebEngine Python binding enables the full
 illustrated HTML User Guide within KIMng. The standalone guide
 uses an HTML viewer and offers an external-browser fallback

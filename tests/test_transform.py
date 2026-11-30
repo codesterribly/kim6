@@ -155,7 +155,7 @@ class TransformTests(unittest.TestCase):
 
     def test_preexisting_sibling_outputs_remain_untouched(self):
         occupied = self.w.png('input/photo 雪_rotated.png')
-        dangling = self.w.path('input/photo 雪_flipped.png')
+        dangling = self.w.path('input/photo 雪_flipped_vertical.png')
         dangling.symlink_to('absent')
         before = {p: self.w.observe(p) for p in (occupied, dangling)}
         # Explicit in-place approval is configured in setUp.
@@ -217,8 +217,8 @@ def real_transform_case(action, argument, pixels, dimensions):
         result = self.w.dispatch(action, argument, self.source)
         output = self.source
         if action == 'flipflop':
-            tag = 'vertical' if argument.lstrip('-') == 'flip' else 'horizontal'
-            output = self.source.with_name(self.source.stem + '_flipped_' + tag + self.source.suffix)
+            tag = '_flipped_vertical' if argument.lstrip('-') == 'flip' else '_flopped_horizontal'
+            output = self.source.with_name(self.source.stem + tag + self.source.suffix)
             self.assertEqual(before.sha256, self.w.observe(self.source).sha256)
         self.assertEqual(self.pixels(output), pixels, result.stderr)
         self.assertEqual(self.dimensions(output), 'PNG ' + dimensions)
@@ -228,9 +228,12 @@ def real_transform_case(action, argument, pixels, dimensions):
         else:
             self.assertGreater(self.w.observe(output).mtime_ns, before.mtime_ns)
         self.assertFalse(any(c['tool'] == 'mogrify' for c in result.calls))
-        producer = next(c for c in result.calls if c['tool'] == 'magick')
-        from pathlib import Path
-        self.assertEqual(Path(producer['argv'][-1].split(':', 1)[-1]).parent.parent, self.source.parent)
+        if action == 'rotate' and argument in ('+360', '360', '-360', '0'):
+            self.assertFalse(any(c['tool'] == 'magick' for c in result.calls))
+        else:
+            producer = next(c for c in result.calls if c['tool'] == 'magick')
+            from pathlib import Path
+            self.assertEqual(Path(producer['argv'][-1].split(':', 1)[-1]).parent.parent, self.source.parent)
         self.clean()
     return test
 
@@ -296,7 +299,7 @@ def interruption_case(action, argument, phase, state):
             self.w.respond('chmod', **injection)
         result = self.w.dispatch(action, argument, self.source, second)
         cancelled = (state == 'cancelled' and phase != 'before') or (
-            action == 'flipflop' and phase == 'production' and state == 'query_failed')
+            phase == 'production' and state in ('gone', 'query_failed'))
         self.assert_failed_unchanged(result, before, 'Cancelled: 1' if cancelled else 'Failed: 1')
         self.assertFalse(any(c['tool'] in ('mv', 'ln') for c in result.calls))
         self.assertLessEqual(len([c for c in result.calls if c['tool'] == 'magick']),

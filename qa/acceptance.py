@@ -194,7 +194,7 @@ def _fixture_class(route: str, args: list[str], menu: str = "") -> list[str]:
 def _source_behavior(route: str, args: list[str] | None = None) -> str:
     if route == "metadata-compare":
         return "none"
-    if route in {"pdf-pages", "pdf-extract", "gallery-choose"}:
+    if route in {"pdf-pages", "pdf-extract", "gallery-choose", "icons"}:
         return "derived"
     if route in {"about", "license", "manual", "settings", "location-report", "metadata-view", "metadata-edit"} or (route == "recipe" and "--editor" in (args or [])):
         return "none"
@@ -264,6 +264,7 @@ def _expected(route: str, args: list[str]) -> str:
         "print": "A print-layout PDF in the chosen case directory.",
         "contactsheet": "A printable PDF contact sheet with the selected grid, labels and page size.",
         "gallery": "A complete gallery directory containing index.html, main images and thumbnails.",
+        "icons": "An icon set in the exact reviewed folder while the selected source remains unchanged.",
         "collage": "A validated collage image in the chosen case directory.",
         "tiffjoin": "A multi-page TIFF in the chosen case directory, in selection order.",
         "animate": "An animated GIF in the chosen case directory, with the selected delay and loop behavior.",
@@ -297,6 +298,7 @@ def _dependencies(route: str) -> list[str]:
             "datesync": ["exiftool", "magick", "qdbus", "kdialog"],
             "rename": ["qdbus", "kdialog", "optional exiftool for EXIF-date mode"],
             "gallery": ["magick", "identify", "qdbus", "kdialog", "optional xdg-open"],
+            "icons": ["python3", "PySide6", "magick", "exiftool"],
             "collage": ["magick", "identify", "qdbus", "kdialog"],
             "album": ["magick", "identify", "qdbus", "kdialog", "PDF delegate"],
             "print": ["magick", "identify", "qdbus", "kdialog", "PDF delegate"],
@@ -372,6 +374,7 @@ def _checks(route: str) -> list[str]:
         "print": ["Automated: pdfinfo can read the PDF and reports a positive page count and physical page size. Human: compare page orientation and print layout to the chosen options."],
         "contactsheet": ["Automated: pdfinfo reports readable pages and correct physical size. Human: inspect image order, number/filename labels, grid and pagination."],
         "gallery": ["index.html and all relative image/thumbnail references exist."],
+        "icons": ["Compare the published folder against Review Changes and verify the selected source remains unchanged."],
         "collage": ["Image decodes and selected tile ordering/layout is visible."],
         "tiffjoin": ["Automated: TIFF fully decodes and page count matches selected input frame count. Human: inspect page order."],
         "animate": ["Automated: GIF fully decodes and frame count matches selected input frame count. Human: inspect frame order, delay and loop behavior."],
@@ -421,6 +424,7 @@ def _interactive_choices(route: str, args: list[str], label: str) -> list[str]:
         "print": ["Choose one of the supported print layouts and page settings."],
         "contactsheet": ["Choose page size/orientation, grid, labels, image fit, background, resolution and title."],
         "gallery": ["Enter gallery title/author and layout/output options."],
+        "icons": ["Use the default Website platform and folder publication; inspect the planned icon and approve the exact destination."],
         "collage": ["Choose canvas/image size, layout, background, border, spacing/overlap and rotation/shadow options."],
         "tiffjoin": ["Choose the output location/name; selected order is used."],
         "animate": ["Choose frame delay and animation settings."],
@@ -1668,6 +1672,11 @@ def _source_explanation(case: dict[str, Any]) -> str:
 
 def _case_guidance(case: dict[str, Any]) -> tuple[str, str]:
     route = case["dispatcher"][0]
+    if route == "icons":
+        return (
+            "Select one photo. Use the Website platform and approve the icon folder in Review Changes.",
+            "The approved folder contains the reviewed Website files and the source remains unchanged.",
+        )
     if route == "metadata-compare":
         return (
             "Select the two disposable images and inspect metadata differences.",

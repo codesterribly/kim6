@@ -267,6 +267,15 @@ The `--directory DIR` option selects a directory for extension checking. For exa
 ~~~sh
 kim_all checkextensions --directory DIR
 ~~~
+### `icons`
+
+```sh
+kim_all icons
+kim_all icons -- IMAGE
+```
+
+Choose one still image or qualified SVG, or open the protected source picker from the dialog. Review Changes confirms the exact output folder or ZIP before KIMng creates it.
+
 ### `collage`
 
 ```sh

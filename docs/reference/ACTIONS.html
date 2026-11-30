@@ -31,7 +31,7 @@
       <div class="reference-source">KIMng DOCUMENTATION · docs/ACTIONS.md</div>
       <article class="markdown-body">
 <h1 id="kimng-dolphin-menu-actions">KIMng Dolphin Menu Actions</h1>
-<p>KIMng integrates image and video operations into KDE Dolphin. Its 12 service-menu definitions expose <strong>94 executable static actions</strong> across eight image-related submenu categories and four video-related categories. 5 additional desktop action blocks are visual separators, not executable menu actions. 8 menu-entry references point to separator blocks.</p>
+<p>KIMng integrates image and video operations into KDE Dolphin. Its 13 service-menu definitions expose <strong>95 executable static actions</strong> across eight image-related submenu categories and four video-related categories. 5 additional desktop action blocks are visual separators, not executable menu actions. 8 menu-entry references point to separator blocks.</p>
 <p>The action inventory below is derived directly from the current <code>.desktop.in</code> files in <code>src/</code>. These are the actual static Dolphin menu labels and dispatcher commands, not historical descriptions.</p>
 <p>Saved recipes assigned to Root may also appear dynamically in the Recipes submenu. They are not part of the static service-menu definitions.</p>
 <h2 id="image-menus">Image menus</h2>
@@ -518,7 +518,7 @@
 </tr>
 <tr>
 <td><code>20FlipHorizontal</code></td>
-<td>Flip horizontally</td>
+<td>Flop horizontally</td>
 <td><code>kim_all flipflop flop -- %F</code></td>
 </tr>
 <tr>
@@ -847,6 +847,24 @@
 <td><code>Emailfull</code></td>
 <td>Send via email…</td>
 <td><code>kim_all resizeandsend --size full -- %F</code></td>
+</tr>
+</tbody>
+</table>
+<h3 id="kim_publication_iconsdesktopin"><code>kim_publication_icons.desktop.in</code></h3>
+<p>The icon generator appears in KIMng - Create/Publish for one supported still image or SVG. Run <code>kim_all icons</code> to choose a source from the dialog.</p>
+<table>
+<thead>
+<tr>
+<th>Action ID</th>
+<th>Label</th>
+<th>Command</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>IconSet</code></td>
+<td>Create an icon set…</td>
+<td><code>kim_all icons -- %F</code></td>
 </tr>
 </tbody>
 </table>

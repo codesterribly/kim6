@@ -386,7 +386,7 @@ find &quot;$work/output&quot; -maxdepth 1 -type f -print</code></pre>
 <p>The design must account for KDE service-menu MIME filtering, mixed-format batch selections, and situations where same-format re-encoding remains useful. Runtime format and encoder validation must remain in place regardless of menu visibility.</p>
 <h3 id="translation-infrastructure-and-localization">Translation infrastructure and localization</h3>
 <p>KIMng currently ships with English source strings only. The seven obsolete translation catalogs were retired after the English interface and Dolphin service menus changed substantially.</p>
-<p>The gettext infrastructure remains available for future localization. The current <code>po/kimng.pot</code> template was rebuilt from the active unified dispatcher, active Python source files, and all 12 Dolphin menu templates. Archived scripts and historical documents were excluded.</p>
+<p>The gettext infrastructure remains available for future localization. The current <code>po/kimng.pot</code> template was rebuilt from the active unified dispatcher, active Python source files, and all active Dolphin menu templates. Archived scripts and historical documents were excluded.</p>
 <p>To regenerate the template after additional English UI changes, run:</p>
 <pre class="sh"><code>python3 -B tools/extract_messages.py
 python3 -B tools/extract_messages.py --check</code></pre>

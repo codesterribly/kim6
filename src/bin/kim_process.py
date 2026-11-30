@@ -70,10 +70,30 @@ def stage(message):
     elif os.environ.get('KIM_JOB_STAGE'): Path(os.environ['KIM_JOB_STAGE']).write_text(message)
 
 
-def run_process(args, timeout=150, **kwargs):
+def _stop_owned_group(process):
+    try:
+        os.killpg(process.pid, signal.SIGTERM)
+    except ProcessLookupError:
+        return
+
+    # Keep the leader unreaped until the group has stopped. A delegate can
+    # ignore SIGTERM and close the pipes before communicate() sees it.
+    deadline = time.monotonic() + 2
+    while time.monotonic() < deadline:
+        if os.waitid(os.P_PID, process.pid, os.WEXITED | os.WNOWAIT | os.WNOHANG):
+            break
+        time.sleep(.01)
+    try:
+        os.killpg(process.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+
+
+def run_process(args, timeout=150, *, on_poll=None,
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, **kwargs):
     """Own delegates too; cancellation reaps the group before workspace cleanup."""
     own_group = not _SHELL_GROUP.get()
-    process = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+    process = subprocess.Popen(args, stdout=stdout, stderr=stderr,
                                start_new_session=own_group, **kwargs)
     started = time.monotonic()
     try:
@@ -85,19 +105,23 @@ def run_process(args, timeout=150, **kwargs):
                 stdout, stderr = process.communicate(timeout=.1)
                 return subprocess.CompletedProcess(args, process.returncode, stdout, stderr)
             except subprocess.TimeoutExpired:
+                if on_poll is not None:
+                    on_poll()
                 continue
     except BaseException:
-        try:
-            if own_group: os.killpg(process.pid, signal.SIGTERM)
-            else: process.terminate()
-        except ProcessLookupError: pass
-        try: process.communicate(timeout=2)
-        except subprocess.TimeoutExpired:
-            try:
-                if own_group: os.killpg(process.pid, signal.SIGKILL)
-                else: process.kill()
-            except ProcessLookupError: pass
+        if own_group:
+            _stop_owned_group(process)
             process.communicate()
+        else:
+            try:
+                process.terminate()
+            except ProcessLookupError:
+                pass
+            try:
+                process.communicate(timeout=2)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.communicate()
         raise
 
 

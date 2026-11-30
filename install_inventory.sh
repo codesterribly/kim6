@@ -12,6 +12,7 @@ menu_names=(
   kim_metadata.desktop
   kim_location.desktop
   kim_publication.desktop
+  kim_publication_icons.desktop
   kim_recipes.desktop
   kim_videoutilities.desktop
   kim_webemail.desktop
@@ -60,6 +61,11 @@ src/bin/kim_metadata_sources.py|bin/kim_metadata_sources.py|0644
 src/bin/kim_recipe_menu.py|bin/kim_recipe_menu.py|0644
 src/bin/kim_desktop_exec.py|bin/kim_desktop_exec.py|0644
 src/bin/kim_recipe_run.py|bin/kim_recipe_run.py|0644
+src/bin/kim_icon_core.py|bin/kim_icon_core.py|0644
+src/bin/kim_icon_dialog.py|bin/kim_icon_dialog.py|0644
+src/bin/kim_icon_formats.py|bin/kim_icon_formats.py|0644
+src/bin/kim_icon_svg.py|bin/kim_icon_svg.py|0644
+src/bin/kim_icon_widgets.py|bin/kim_icon_widgets.py|0644
 src/bin/kim_review_ui.py|bin/kim_review_ui.py|0644
 src/bin/kim_recipe_core.py|bin/kim_recipe_core.py|0644
 src/bin/kim_recipe_params.py|bin/kim_recipe_params.py|0644
@@ -73,6 +79,7 @@ src/bin/kim_recipe_dialog.py|bin/kim_recipe_dialog.py|0644
 src/recipes/builtins.json|recipes/builtins.json|0644
 src/bin/kim_png_metadata.py|bin/kim_png_metadata.py|0644
 src/bin/kim_jpeg_webp_metadata.py|bin/kim_jpeg_webp_metadata.py|0644
+src/bin/kim_jpeg_lossless.py|bin/kim_jpeg_lossless.py|0644
 src/bin/kim_gif_metadata.py|bin/kim_gif_metadata.py|0644
 src/bin/kim_tiff_verify.py|bin/kim_tiff_verify.py|0644
 src/bin/kim_isobmff_verify.py|bin/kim_isobmff_verify.py|0644

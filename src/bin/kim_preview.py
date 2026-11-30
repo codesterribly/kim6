@@ -273,6 +273,14 @@ def conversion_rules(input_format,frames,apng,webp_animation,config,extension):
     remain in the established encoder after confirmation.
     """
     fmt=config['format'].lower(); source=format_class(input_format)
+    if source == 'SVG' and fmt not in (
+        'jpeg', 'jpg', 'jpe', 'jfif', 'bmp', 'bmp2', 'bmp3',
+        'dib', 'pdf', 'ppm', 'pgm', 'pbm', 'pnm',
+        'png', 'png8', 'png24', 'png32', 'png48', 'png64',
+        'avif', 'webp', 'gif', 'gif87', 'heic', 'heif',
+        'tif', 'tiff', 'tiff64', 'jp2', 'j2k', 'jpc', 'jxl',
+    ):
+        raise ValueError('Unsupported SVG raster output format.')
     if source in ('EXR','HDR') and input_format.upper()!=fmt.upper():
         raise InapplicableConversion('HDR / OpenEXR requires explicit tone mapping before conversion.')
     if apng and fmt!='apng': raise InapplicableConversion('Animated PNG requires APNG output to preserve playback.')
@@ -408,7 +416,35 @@ def conversion_plan(entry,config,registry):
             source_depth = signature[24]
             source_alpha = signature[25] in (4, 6)
 
-        if psd:
+        if Path(entry['source']).suffix.lower() == '.svg':
+            from kim_icon_core import conversion_raster
+
+            try:
+                width, height, _ = conversion_raster(
+                    entry['source'], fd
+                )
+            except (ValueError, OSError) as exc:
+                message = str(exc)
+                if (
+                    'base64' in message.lower()
+                    or len(message) > 300
+                    or any(len(w) > 120 for w in message.split())
+                ):
+                    message = 'SVG could not be processed safely.'
+                raise ValueError(message) from None
+
+            input_format = 'SVG'
+            frames = 1
+            source_alpha = True
+            source_depth = 8
+
+            entry['warnings'].append(
+                f'SVG artwork will be rasterized at '
+                f'{width} x {height} pixels. '
+                'The original vector image will be preserved.'
+            )
+
+        elif psd:
             from kim_psd_source import WARNING
             import struct
             if len(signature)!=26: raise ValueError('Truncated PSD header')
@@ -422,7 +458,17 @@ def conversion_plan(entry,config,registry):
             with os.fdopen(os.dup(fd),'rb') as stream:
                 stream.seek(0)
                 result=run_process(['identify','-regard-warnings','-ping','-format','%m|%w|%h\n','-'],text=True,stdin=stream)
-            if result.returncode: raise ValueError('Cannot safely inspect image headers: '+result.stderr.strip())
+            if result.returncode:
+                diagnostic = result.stderr.strip()
+                if (
+                    'base64' in diagnostic.lower()
+                    or any(len(w) > 120 for w in diagnostic.split())
+                ):
+                    diagnostic = 'The decoder rejected embedded image data.'
+                raise ValueError(
+                    'Cannot safely inspect image headers: '
+                    + diagnostic[:500]
+                )
             records=[line.split('|') for line in result.stdout.splitlines()]
             if not records or any(len(r)!=3 or not r[1].isdigit() or not r[2].isdigit() or int(r[1])*int(r[2])<1 for r in records):
                 raise ValueError('Invalid image dimensions or image list.')
@@ -472,7 +518,10 @@ def conversion_plan(entry,config,registry):
     if entry['status']=='skip':
         entry['skip_reason']='Already '+format_class(input_format)+'; no conversion required.'
         return
-    data=read_metadata(entry['source'],['-ICC_Profile:ProfileDescription','-ICC_Profile:ProfileFileSignature','-EXIF:all','-IPTC:all','-XMP:all'])
+    if input_format == 'SVG':
+        data = {}
+    else:
+        data=read_metadata(entry['source'],['-ICC_Profile:ProfileDescription','-ICC_Profile:ProfileFileSignature','-EXIF:all','-IPTC:all','-XMP:all'])
     has_icc=bool(field(data,'ICC_Profile:ProfileFileSignature'))
     if psd and mode==4 and not has_icc:
         raise ValueError('Unprofiled CMYK PSD has unknown source colors; assign a valid ICC profile before exporting.')

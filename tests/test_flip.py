@@ -27,8 +27,9 @@ import kim_action_dialog_real as ui
 root = Path(__file__).parent
 options = json.loads((root / 'flip-test-options.json').read_text())
 if sys.argv[1] == 'flip-output-review':
-    execute = ui.FlipReviewDialog.exec
-    def review(dialog):
+    orig_batch_exec = ui.FlipBatchDialog.exec
+    orig_review_exec = ui.RotateReviewDialog.exec
+    def batch_exec(dialog):
         def click():
             if dialog.pending:
                 ui.QTimer.singleShot(10, click)
@@ -36,29 +37,47 @@ if sys.argv[1] == 'flip-output-review':
             if options.get('destination'):
                 ui.QFileDialog.getExistingDirectory = lambda *args: options['destination']
                 button = next(button for button in dialog.findChildren(ui.QPushButton)
-                              if button.text() == 'Change Destination…')
+                              if button.text() == 'Change destination…')
                 button.click()
-            rows = [{'source': row['path'], 'target': row['target'],
-                     'name': row['result_name'].text(),
-                     'directory': row['result_directory'].text(),
-                     'original_colour': row['original'].pixmap().toImage().pixelColor(0, 0).name()
-                         if row['ready'] else None,
-                     'result_colour': row['result'].pixmap().toImage().pixelColor(0, 0).name()
-                         if row['ready'] else None}
-                    for row in dialog.rows]
-            (root / 'flip-reviewed.json').write_text(json.dumps(rows))
-            if options.get('cancel') or not dialog.apply.isEnabled():
+            if not dialog.apply.isEnabled():
+                rows = [{'source': row['path'], 'target': None,
+                         'name': 'Blocked',
+                         'directory': str(Path(row['path']).parent),
+                         'original_colour': None, 'result_colour': None}
+                        for row in dialog.rows]
+                (root / 'flip-reviewed.json').write_text(json.dumps(rows))
                 dialog.reject()
                 return
-            if options.get('change_source'):
-                Path(dialog.rows[0]['path']).write_bytes(b'changed after preview')
             dialog.apply.click()
             if dialog.isVisible():
                 dialog.reject()
         ui.QTimer.singleShot(0, click)
         ui.QTimer.singleShot(5000, dialog.reject)
-        return execute(dialog)
-    ui.FlipReviewDialog.exec = review
+        return orig_batch_exec(dialog)
+    def review_exec(dialog):
+        def click():
+            rows = [{'source': item['source'], 'target': item['target'],
+                     'name': Path(item['target']).name if item.get('target') else 'Blocked',
+                     'directory': str(Path(item['target']).parent) if item.get('target') else str(Path(item['source']).parent),
+                     'original_colour': item['original'].pixelColor(0, 0).name()
+                         if item.get('original') is not None and not item['original'].isNull() else None,
+                     'result_colour': item['result'].pixelColor(0, 0).name()
+                         if item.get('result') is not None and not item['result'].isNull() else None}
+                    for item in dialog.review_rows]
+            (root / 'flip-reviewed.json').write_text(json.dumps(rows))
+            if options.get('cancel') or not dialog.apply_button.isEnabled():
+                dialog.reject()
+                return
+            if options.get('change_source'):
+                Path(dialog.review_rows[0]['source']).write_bytes(b'changed after preview')
+            dialog.apply_button.click()
+            if dialog.isVisible():
+                dialog.reject()
+        ui.QTimer.singleShot(0, click)
+        ui.QTimer.singleShot(5000, dialog.reject)
+        return orig_review_exec(dialog)
+    ui.FlipBatchDialog.exec = batch_exec
+    ui.RotateReviewDialog.exec = review_exec
 result = ui.main()
 if (sys.argv[1] == 'flip-source-read' and sys.argv[4] == 'magick'
         and options.get('late_collision') and result == 0):
@@ -101,7 +120,7 @@ class FlipPublicationTests(unittest.TestCase):
                                 'KIM_AFFIX_FLIPPED_HORIZONTAL=mirror\n'
                                 'KIM_AFFIX_FLIPPED_VERTICAL=upside\n')
         tag = ('mirror' if operation == 'flop' else 'upside') if prefix else (
-            'flipped_horizontal' if operation == 'flop' else 'flipped_vertical')
+            'flopped_horizontal' if operation == 'flop' else 'flipped_vertical')
         filename = f'{tag}_photo.part 雪.png' if prefix else f'photo.part 雪_{tag}.png'
         if destination:
             destination = workspace.path(destination)
@@ -221,7 +240,7 @@ class FlipPublicationTests(unittest.TestCase):
         automate_flip_review(self.workspace)
         result = self.workspace.dispatch('flipflop', 'flop', source)
         self.assertEqual(0, result.returncode, result.stderr)
-        target = source.with_name('portrait 雪_flipped_horizontal.jpg')
+        target = source.with_name('portrait 雪_flopped_horizontal.jpg')
         reviewed = json.loads((self.workspace.control / 'flip-reviewed.json').read_text())
         self.assertEqual(str(target), reviewed[0]['target'])
         self.assertEqual(target.name, reviewed[0]['name'])
@@ -291,7 +310,7 @@ class FlipReviewContractTests(unittest.TestCase):
         self.assertEqual(before, signature(self.source))
 
     def test_destination_edits_invalidate_apply_until_a_valid_plan_is_reviewed(self):
-        target = self.source.with_name('photo_flipped_horizontal.png')
+        target = self.source.with_name('photo_flopped_horizontal.png')
         self.inputs.write_bytes(os.fsencode(self.source) + b'\0' + os.fsencode(target) + b'\0')
         before = signature(self.source)
 
@@ -300,27 +319,24 @@ class FlipReviewContractTests(unittest.TestCase):
             while window.pending:
                 window.load_next()
             self.assertTrue(window.apply.isEnabled())
-            choice = window.findChild(self.ui.QComboBox)
+            self.assertEqual('Review Changes', window.apply.text())
             directory = window.findChild(self.ui.QLineEdit)
-            update = next(button for button in window.findChildren(self.ui.QPushButton)
-                          if button.text() == 'Update preview')
-            self.assertEqual('beside', choice.currentData())
-            self.assertEqual(str(target), window.rows[0]['target'])
-            choice.setCurrentIndex(choice.findData('shared'))
-            self.assertFalse(window.apply.isEnabled())
+            self.assertEqual('', directory.text())
+            plan, _rows, errors = window.build_review_plan()
+            self.assertFalse(errors)
+            self.assertEqual(str(target), plan['entries'][0]['target'])
             directory.setText(str(self.workspace.root / 'missing'))
-            update.click()
             self.assertFalse(window.apply.isEnabled())
             directory.setText(str(self.source.parent))
-            self.assertFalse(window.apply.isEnabled())
-            update.click()
             self.assertTrue(window.apply.isEnabled())
-            self.assertEqual(str(target), window.rows[0]['target'])
-            choice.setCurrentIndex(choice.findData('beside'))
+            plan, _rows, errors = window.build_review_plan()
+            self.assertFalse(errors)
+            self.assertEqual(str(target), plan['entries'][0]['target'])
+            directory.setText('')
             self.assertTrue(window.apply.isEnabled())
             return self.ui.QDialog.Rejected
 
-        with patch.object(self.ui.FlipReviewDialog, 'exec', review):
+        with patch.object(self.ui.FlipBatchDialog, 'exec', review):
             self.assertEqual(130, self.ui.flip_output_review(self.inputs, self.approved, 'create', 'flop'))
         self.app.processEvents()
         self.assertFalse(self.approved.exists())

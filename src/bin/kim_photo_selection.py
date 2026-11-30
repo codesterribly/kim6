@@ -50,7 +50,7 @@ def photo_extensions():
     return {ext for _, exts in groups for ext in exts}
 
 
-def read_thumbnail(path, size, auto_orient=True, allow_upscale=True):
+def read_thumbnail(path, size, auto_orient=True, allow_upscale=True, *, image_format=None):
     """Use descriptor-backed no-atime reads; never modify an image.
 
     Prefer native decoder scaling. Other decoders may decode up to 24 MP
@@ -63,8 +63,12 @@ def read_thumbnail(path, size, auto_orient=True, allow_upscale=True):
         device = QFile()
         if not device.open(fd, QIODevice.ReadOnly): raise ValueError('Preview unavailable')
         try:
-            reader = QImageReader(device)
-            reader.setDecideFormatFromContent(True)
+            if image_format is None:
+                reader = QImageReader(device)
+                reader.setDecideFormatFromContent(True)
+            else:
+                reader = QImageReader(device, image_format)
+                reader.setAutoDetectImageFormat(False)
             reader.setAutoTransform(auto_orient)
             if not reader.canRead():
                 raise ValueError('Image decoder: ' + reader.errorString())
@@ -97,16 +101,17 @@ def read_thumbnail(path, size, auto_orient=True, allow_upscale=True):
 class ThumbnailWorker(QThread):
     thumbnail_ready = Signal(str, object, object)
 
-    def __init__(self, paths, size, parent):
+    def __init__(self, paths, size, parent, thumbnail_reader=None):
         super().__init__(parent)
         self.paths = paths; self.size = size
+        self.thumbnail_reader = thumbnail_reader or read_thumbnail
         self.errors = {}
 
     def run(self):
         with inspection_context(cancelled=self.isInterruptionRequested):
             for path in self.paths:
                 if self.isInterruptionRequested(): break
-                try: image, stamp = read_thumbnail(path, self.size)
+                try: image, stamp = self.thumbnail_reader(path, self.size)
                 except Exception as exc:
                     self.errors[path] = str(exc)
                     image, stamp = QImage(), None
@@ -156,12 +161,13 @@ class ImagePicker(QDialog):
     """
 
     def __init__(self, parent=None, directory='', *, title='Add images',
-                 multiple=True, extensions=None, accept_label='Add Selected Images'):
+                 multiple=True, extensions=None, accept_label='Add Selected Images', thumbnail_reader=None):
         super().__init__(parent)
         self.setWindowTitle(title)
         self.resize(780, 560)
         self.setMinimumSize(480, 350)
         self.multiple = multiple
+        self.thumbnail_reader = thumbnail_reader
         self.extensions = frozenset(extensions if extensions is not None else photo_extensions())
         self.selection = {}  # Ordered across folders; rebuilding the view never changes it.
         self.approved_paths = []
@@ -406,7 +412,8 @@ class ImagePicker(QDialog):
                 paths.append(path)
         if not paths:
             return
-        self.worker = ThumbnailWorker(paths[:16], QSize(140, 106), self)
+        options = {'thumbnail_reader': self.thumbnail_reader} if self.thumbnail_reader else {}
+        self.worker = ThumbnailWorker(paths[:16], QSize(140, 106), self, **options)
         self.worker.thumbnail_ready.connect(self.receive_thumbnail)
         self.worker.finished.connect(self.thumbnails_finished)
         self.worker.start()
@@ -463,10 +470,10 @@ class ImagePicker(QDialog):
 
 
 def choose_images(parent=None, directory='', *, title='Add images', multiple=True,
-                  extensions=None, accept_label='Add Selected Images'):
+                  extensions=None, accept_label='Add Selected Images', thumbnail_reader=None):
     """Return approved local paths; [] is a normal cancellation."""
     picker = ImagePicker(parent, directory, title=title, multiple=multiple,
-                         extensions=extensions, accept_label=accept_label)
+                         extensions=extensions, accept_label=accept_label, thumbnail_reader=thumbnail_reader)
     result = picker.exec()
     paths = picker.selected_paths() if result == QDialog.Accepted else []
     picker.deleteLater()

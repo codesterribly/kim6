@@ -4,7 +4,8 @@ Presentation only. Does not alter button roles, signals,
 approval gates, or publication behavior.
 """
 
-from PySide6.QtGui import QIcon
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QColor, QIcon, QPainter, QPalette, QPen, QPixmap
 from PySide6.QtWidgets import QDialogButtonBox, QStyle
 
 
@@ -40,7 +41,7 @@ def button_kind(label):
     return None
 
 
-def style_button(button, kind=None):
+def style_button(button, kind=None, *, workflow_colors=False):
     """Set an action icon without modifying text or behavior."""
     if button is None:
         return
@@ -56,6 +57,45 @@ def style_button(button, kind=None):
 
     if icon.isNull():
         icon = button.style().standardIcon(fallback)
+
+    if workflow_colors and kind != "back":
+        # Breeze's dialog-cancel is a prohibition sign. The close glyph is
+        # the unboxed X used with the workflow action colors.
+        dark = button.palette().color(QPalette.ColorRole.Button).lightness() < 128
+        if kind == "cancel":
+            color = QColor("#f56875" if dark else "#bb2737")
+        else:
+            color = QColor("#49cf84" if dark else "#14864c")
+        if kind == "cancel":
+            icon = QIcon()
+            for edge in (16, 24, 32, 48):
+                pixmap = QPixmap(edge, edge)
+                pixmap.fill(Qt.GlobalColor.transparent)
+                painter = QPainter(pixmap)
+                painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+                pen = QPen(color, max(2.0, edge / 8))
+                pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+                painter.setPen(pen)
+                low = round(edge * .25)
+                high = round(edge * .75)
+                painter.drawLine(low, low, high, high)
+                painter.drawLine(low, high, high, low)
+                painter.end()
+                icon.addPixmap(pixmap)
+            button.setIcon(icon)
+            return
+
+        tinted = QIcon()
+        for edge in (16, 24, 32, 48):
+            pixmap = icon.pixmap(edge, edge)
+            if not pixmap.isNull():
+                painter = QPainter(pixmap)
+                painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceIn)
+                painter.fillRect(pixmap.rect(), color)
+                painter.end()
+                tinted.addPixmap(pixmap)
+        if not tinted.isNull():
+            icon = tinted
 
     if not icon.isNull():
         button.setIcon(icon)

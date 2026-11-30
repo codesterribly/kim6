@@ -1,0 +1,1147 @@
+"""Focused regression tests for lossless JPEG rotation and flipping."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+SRC_BIN = Path(__file__).resolve().parents[1] / "src" / "bin"
+if str(SRC_BIN) not in sys.path:
+    sys.path.insert(0, str(SRC_BIN))
+
+import kim_jpeg_lossless as jl
+from support import Workspace
+
+
+def _sha256(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _extract_jpeg_sos_payload(data: bytes) -> bytes:
+    """Return the entropy-coded scan payload after the Start-Of-Scan header."""
+    idx = data.find(b"\xff\xda")
+    if idx < 0:
+        raise ValueError("Missing JPEG SOS marker")
+    hdr_len = int.from_bytes(data[idx + 2:idx + 4], "big")
+    end = data.rfind(b"\xff\xd9")
+    if end < 0:
+        end = len(data)
+    return data[idx + 2 + hdr_len:end]
+
+
+def _make_asymmetric_jpeg(
+    path: Path,
+    width: int,
+    height: int,
+    sampling: str = "4:2:0",
+    grayscale: bool = False,
+) -> Path:
+    """Create a real JPEG with four distinct colored quadrants for orientation tests."""
+    magick = shutil.which("magick")
+    if not magick:
+        raise unittest.SkipTest("ImageMagick magick is unavailable")
+    # Build an asymmetric PPM so every D4 orientation is visually distinct:
+    # top-left: red, top-right: green, bottom-left: blue, bottom-right: yellow
+    # plus a bright white marker in the upper-left corner of the top-left quadrant.
+    rows = bytearray()
+    for y in range(height):
+        for x in range(width):
+            if x < max(2, width // 8) and y < max(2, height // 8):
+                rows.extend((255, 255, 255))
+            elif y < height // 2 and x < width // 2:
+                rows.extend((220, 40, 40))
+            elif y < height // 2:
+                rows.extend((40, 200, 40))
+            elif x < width // 2:
+                rows.extend((40, 60, 220))
+            else:
+                rows.extend((230, 210, 40))
+    ppm = f"P6\n{width} {height}\n255\n".encode("ascii") + bytes(rows)
+    cmd = [magick, "ppm:-", "-quality", "95"]
+    if grayscale:
+        cmd.extend(["-colorspace", "Gray"])
+    else:
+        cmd.extend(["-sampling-factor", sampling])
+    path.parent.mkdir(parents=True, exist_ok=True)
+    cmd.append(f"JPEG:{path}")
+    subprocess.run(cmd, input=ppm, check=True, capture_output=True)
+    return path
+
+
+def _decoded_rgb(path: Path, *, auto_orient: bool = True) -> tuple[int, int, bytes]:
+    magick = shutil.which("magick")
+    identify = shutil.which("identify")
+    if not magick or not identify:
+        raise unittest.SkipTest("ImageMagick tools unavailable")
+    cmd = [magick, str(path)]
+    if auto_orient:
+        cmd.append("-auto-orient")
+    dims_cmd = [*cmd, "-format", "%w %h", "info:"]
+    dims = subprocess.run(dims_cmd, check=True, capture_output=True, text=True).stdout.strip().split()
+    rgb_cmd = [*cmd, "-depth", "8", "rgb:-"]
+    rgb = subprocess.run(rgb_cmd, check=True, capture_output=True).stdout
+    return int(dims[0]), int(dims[1]), rgb
+
+
+def _max_channel_diff(a: bytes, b: bytes) -> int:
+    if len(a) != len(b):
+        return 255
+    return max((abs(x - y) for x, y in zip(a, b)), default=0)
+
+
+class TestLosslessCompositionAndHeader(unittest.TestCase):
+    def test_d4_composition_matches_grid_for_all_8_orientations(self):
+        base = [[0, 1, 2], [3, 4, 5]]
+        for orient in range(1, 9):
+            displayed = jl._apply_grid_op(base, jl.EXIF_TO_D4[orient])
+            for op in jl.SUPPORTED_OPS:
+                composed = jl.compose_transform(op, orient)
+                actual = jl._apply_grid_op(base, composed)
+                expected = displayed if op == "auto_orient" else jl._apply_grid_op(displayed, op)
+                self.assertEqual(
+                    actual, expected,
+                    f"Mismatch for EXIF orientation={orient}, op={op}, composed={composed}",
+                )
+
+    def test_mcu_alignment_rules_across_sampling_factors(self):
+        # 4:2:0 -> 16x16 MCU
+        self.assertTrue(jl.is_perfect_mcu_alignment("rotate_90", 34, 32, 16, 16)[0])
+        self.assertFalse(jl.is_perfect_mcu_alignment("rotate_90", 32, 34, 16, 16)[0])
+        self.assertTrue(jl.is_perfect_mcu_alignment("rotate_270", 32, 34, 16, 16)[0])
+        self.assertFalse(jl.is_perfect_mcu_alignment("rotate_270", 34, 32, 16, 16)[0])
+        self.assertTrue(jl.is_perfect_mcu_alignment("flip_h", 32, 34, 16, 16)[0])
+        self.assertFalse(jl.is_perfect_mcu_alignment("flip_h", 34, 32, 16, 16)[0])
+        self.assertTrue(jl.is_perfect_mcu_alignment("flip_v", 34, 32, 16, 16)[0])
+        self.assertFalse(jl.is_perfect_mcu_alignment("flip_v", 32, 34, 16, 16)[0])
+        self.assertFalse(jl.is_perfect_mcu_alignment("rotate_180", 34, 32, 16, 16)[0])
+        self.assertFalse(jl.is_perfect_mcu_alignment("rotate_180", 32, 34, 16, 16)[0])
+        self.assertTrue(jl.is_perfect_mcu_alignment("rotate_180", 32, 32, 16, 16)[0])
+        self.assertTrue(jl.is_perfect_mcu_alignment("transpose", 34, 26, 16, 16)[0])
+        self.assertFalse(jl.is_perfect_mcu_alignment("transverse", 34, 26, 16, 16)[0])
+
+    def test_bitstream_detection_ignores_misleading_extensions(self):
+        if not shutil.which("jpegtran") or not shutil.which("magick"):
+            self.skipTest("jpegtran and magick required")
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            # Real JPEG with .png extension
+            jpeg_as_png = _make_asymmetric_jpeg(root / "disguised.png", 32, 32, "4:2:0")
+            plan = jl.plan_lossless_transform(jpeg_as_png, "-rotate", "90")
+            self.assertTrue(plan.is_jpeg)
+            self.assertTrue(plan.eligible)
+            self.assertEqual(plan.method, "lossless")
+
+            # Real PNG with .jpg extension
+            png_as_jpg = root / "not_really.jpg"
+            subprocess.run(
+                [shutil.which("magick"), "-size", "32x32", "xc:navy", f"PNG:{png_as_jpg}"],
+                check=True, capture_output=True,
+            )
+            plan_png = jl.plan_lossless_transform(png_as_jpg, "-rotate", "90")
+            self.assertFalse(plan_png.is_jpeg)
+            self.assertFalse(plan_png.eligible)
+            self.assertEqual(plan_png.method, "reencode")
+
+    def test_missing_jpegtran_discloses_reencode_and_execute_fails_closed(self):
+        if not shutil.which("magick"):
+            self.skipTest("magick required")
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            src = _make_asymmetric_jpeg(root / "aligned.jpg", 32, 32, "4:2:0")
+            plan = jl.plan_lossless_transform(src, "-rotate", "90", jpegtran_path="")
+            self.assertFalse(plan.eligible)
+            self.assertEqual(plan.method, "reencode")
+            self.assertEqual(plan.summary, "JPEG re-encoding")
+            self.assertEqual(plan.reason, "Lossless JPEG support is unavailable.")
+            self.assertNotIn("jpegtran", plan.summary.lower())
+            self.assertNotIn("jpegtran", plan.reason.lower())
+
+            out = root / "out.jpg"
+            with self.assertRaises(ValueError):
+                jl.execute_lossless_transform(src, out, "-rotate", "90", jpegtran_path="")
+            self.assertFalse(out.exists())
+
+
+class TestLosslessExecution(unittest.TestCase):
+    def setUp(self):
+        if not shutil.which("jpegtran") or not shutil.which("magick") or not shutil.which("exiftool"):
+            self.skipTest("jpegtran, magick, and exiftool are required")
+        self.tmp = Path(tempfile.mkdtemp(prefix="kimng-lossless-"))
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def test_lossless_roundtrip_all_sampling_factors_and_operations(self):
+        cases = [
+            ("4:4:4", False, 24, 16),
+            ("4:2:2", False, 32, 16),
+            ("4:2:0", False, 32, 32),
+            ("grayscale", True, 24, 16),
+        ]
+        pairs = [
+            (("-rotate", "90"), ("-rotate", "270")),
+            (("-rotate", "180"), ("-rotate", "180")),
+            (("-flip", ""), ("-flip", "")),
+            (("-flop", ""), ("-flop", "")),
+        ]
+        for label, gray, w, h in cases:
+            src = _make_asymmetric_jpeg(
+                self.tmp / f"src_{label.replace(':', '')}.jpg",
+                w, h, sampling="4:4:4" if gray else label, grayscale=gray,
+            )
+            orig_w, orig_h, orig_rgb = _decoded_rgb(src, auto_orient=False)
+            # Normalize Huffman tables once with identity jpegtran so we can
+            # assert byte-identical entropy-coded DCT scan payloads across round-trips.
+            canonical_src = self.tmp / f"canon_{label.replace(':', '')}.jpg"
+            subprocess.run(
+                [shutil.which("jpegtran"), "-copy", "all", "-outfile", str(canonical_src), str(src)],
+                check=True, capture_output=True,
+            )
+            orig_sos = _extract_jpeg_sos_payload(canonical_src.read_bytes())
+
+            for (op1, ang1), (op2, ang2) in pairs:
+                mid = self.tmp / f"mid_{label.replace(':', '')}_{op1.lstrip('-')}_{ang1}.jpg"
+                back = self.tmp / f"back_{label.replace(':', '')}_{op1.lstrip('-')}_{ang1}.jpg"
+
+                plan = jl.plan_lossless_transform(src, op1, ang1)
+                self.assertTrue(plan.eligible, f"{label} {op1} {ang1}: {plan.reason}")
+                self.assertEqual(plan.method, "lossless")
+
+                jl.execute_lossless_transform(src, mid, op1, ang1)
+                jl.execute_lossless_transform(mid, back, op2, ang2)
+
+                back_w, back_h, back_rgb = _decoded_rgb(back, auto_orient=False)
+                self.assertEqual((back_w, back_h), (orig_w, orig_h))
+                # True coefficient-domain losslessness: exact zero pixel drift
+                # AND byte-identical entropy-coded JPEG DCT scan payload after round-trip!
+                self.assertEqual(back_rgb, orig_rgb, f"Pixel drift on {label} {op1} {ang1}")
+                self.assertEqual(
+                    _extract_jpeg_sos_payload(back.read_bytes()),
+                    orig_sos,
+                    f"JPEG DCT scan payload changed on lossless round-trip {label} {op1} {ang1}",
+                )
+
+    def test_non_aligned_jpeg_is_ineligible_and_never_trimmed(self):
+        src = _make_asymmetric_jpeg(self.tmp / "non_aligned.jpg", 34, 26, "4:2:0")
+        plan = jl.plan_lossless_transform(src, "-rotate", "90")
+        self.assertTrue(plan.is_jpeg)
+        self.assertFalse(plan.eligible)
+        self.assertEqual(plan.method, "reencode")
+        self.assertEqual(
+            plan.reason,
+            "Image dimensions prevent lossless transformation. Re-encoding avoids cropping.",
+        )
+
+        out = self.tmp / "should_not_exist.jpg"
+        with self.assertRaises(ValueError):
+            jl.execute_lossless_transform(src, out, "-rotate", "90")
+        self.assertFalse(out.exists())
+
+    def test_all_8_exif_orientations_composed_with_rotations_flips_and_thumbnail(self):
+        upright = _make_asymmetric_jpeg(self.tmp / "upright.jpg", 32, 16, "4:2:0")
+        upright_thumb = _make_asymmetric_jpeg(self.tmp / "upright_thumb.jpg", 16, 8, "4:2:0")
+        exiftool = shutil.which("exiftool")
+        jpegtran = shutil.which("jpegtran")
+
+        # Inverse D4 map: raw = inverse(display)(upright) so display(raw) == upright.
+        inverse_d4 = {
+            1: "identity",
+            2: "flip_h",
+            3: "rotate_180",
+            4: "flip_v",
+            5: "transpose",
+            6: "rotate_270",
+            7: "transverse",
+            8: "rotate_90",
+        }
+
+        ops = [
+            ("-rotate", "90"),
+            ("-rotate", "270"),
+            ("-rotate", "180"),
+            ("-flip", ""),
+            ("-flop", ""),
+            ("-auto-orient", ""),
+        ]
+
+        # Precompute expected visual result for each op applied to upright.
+        expected_visual = {}
+        for op, ang in ops:
+            ref = self.tmp / f"ref_{op.lstrip('-')}_{ang}.jpg"
+            if op == "-auto-orient":
+                shutil.copyfile(upright, ref)
+            else:
+                jl.execute_lossless_transform(upright, ref, op, ang)
+            expected_visual[(op, ang)] = _decoded_rgb(ref, auto_orient=True)
+
+        for orient in range(1, 9):
+            inv = inverse_d4[orient]
+            src = self.tmp / f"orient_{orient}.jpg"
+            thumb = self.tmp / f"thumb_{orient}.jpg"
+            cmd_src = [jpegtran, "-copy", "none", *jl.D4_JPEGTRAN_ARGS[inv], "-outfile", str(src), str(upright)]
+            subprocess.run(cmd_src, check=True, capture_output=True)
+            cmd_th = [jpegtran, "-copy", "none", *jl.D4_JPEGTRAN_ARGS[inv], "-outfile", str(thumb), str(upright_thumb)]
+            subprocess.run(cmd_th, check=True, capture_output=True)
+
+            raw_hdr = jl.inspect_jpeg_header(src)
+            subprocess.run(
+                [
+                    exiftool, "-overwrite_original", "-n",
+                    f"-EXIF:Orientation#={orient}",
+                    f"-EXIF:ExifImageWidth={raw_hdr.width}",
+                    f"-EXIF:ExifImageHeight={raw_hdr.height}",
+                    f"-EXIF:ThumbnailImage<={thumb}",
+                    "--", str(src),
+                ],
+                check=True, capture_output=True,
+            )
+
+            for op, ang in ops:
+                out = self.tmp / f"out_o{orient}_{op.lstrip('-')}_{ang}.jpg"
+                tw, th = jl.execute_lossless_transform(src, out, op, ang)
+                exp_w, exp_h, exp_rgb = expected_visual[(op, ang)]
+                act_w, act_h, act_rgb = _decoded_rgb(out, auto_orient=True)
+                self.assertEqual((tw, th), (exp_w, exp_h), f"orient={orient} {op} {ang}")
+                self.assertEqual((act_w, act_h), (exp_w, exp_h), f"orient={orient} {op} {ang}")
+                self.assertEqual(
+                    _max_channel_diff(act_rgb, exp_rgb), 0,
+                    f"Visual mismatch for orient={orient} {op} {ang}",
+                )
+
+                # Verify normalized EXIF orientation & updated EXIF dimensions
+                meta = json.loads(
+                    subprocess.run(
+                        [exiftool, "-j", "-n", "-EXIF:Orientation", "-EXIF:ExifImageWidth",
+                         "-EXIF:ExifImageHeight", "--", str(out)],
+                        check=True, capture_output=True, text=True,
+                    ).stdout
+                )[0]
+                self.assertEqual(meta.get("Orientation"), 1, f"orient={orient} {op} {ang}")
+                self.assertEqual(meta.get("ExifImageWidth"), exp_w, f"orient={orient} {op} {ang}")
+                self.assertEqual(meta.get("ExifImageHeight"), exp_h, f"orient={orient} {op} {ang}")
+
+                # Verify embedded thumbnail orientation matches main image aspect ratio
+                out_thumb_bytes = subprocess.run(
+                    [exiftool, "-b", "-EXIF:ThumbnailImage", "--", str(out)],
+                    check=True, capture_output=True,
+                ).stdout
+                self.assertTrue(out_thumb_bytes.startswith(b"\xff\xd8"))
+                th_hdr = jl._parse_jpeg_header_bytes(out_thumb_bytes)
+                self.assertIsNotNone(th_hdr)
+                self.assertEqual(th_hdr.width > th_hdr.height, exp_w > exp_h)
+
+    def test_preserves_exif_iptc_xmp_and_icc_profile(self):
+        src = _make_asymmetric_jpeg(self.tmp / "tagged.jpg", 32, 32, "4:2:0")
+        exiftool = shutil.which("exiftool")
+        magick = shutil.which("magick")
+        # Extract an ICC profile via ImageMagick if a system ICC exists, else generate sRGB.
+        icc_candidates = [
+            Path("/usr/share/color/icc/colord/sRGB.icc"),
+            Path("/usr/share/color/icc/sRGB.icc"),
+        ]
+        icc_path = next((p for p in icc_candidates if p.is_file()), None)
+        if icc_path is None:
+            icc_path = self.tmp / "srgb.icc"
+            subprocess.run(
+                [magick, "-size", "4x4", "xc:white", "-colorspace", "sRGB", f"ICC:{icc_path}"],
+                check=False, capture_output=True,
+            )
+
+        tags = [
+            "-EXIF:Artist=KIMng Lossless Photographer",
+            "-EXIF:DateTimeOriginal=2026:11:28 12:34:56",
+            "-IPTC:By-line=KIMng IPTC Author",
+            "-IPTC:Caption-Abstract=Preserved IPTC Caption",
+            "-XMP:Title=Preserved XMP Title",
+        ]
+        if icc_path and icc_path.is_file() and icc_path.stat().st_size > 0:
+            tags.append(f"-ICC_Profile<={icc_path}")
+
+        subprocess.run(
+            [exiftool, "-overwrite_original", *tags, "--", str(src)],
+            check=True, capture_output=True,
+        )
+        orig_icc = subprocess.run(
+            [exiftool, "-b", "-ICC_Profile", "--", str(src)],
+            check=True, capture_output=True,
+        ).stdout
+
+        out = self.tmp / "tagged_rot90.jpg"
+        jl.execute_lossless_transform(src, out, "-rotate", "90")
+
+        meta = json.loads(
+            subprocess.run(
+                [exiftool, "-j", "-EXIF:Artist", "-EXIF:DateTimeOriginal",
+                 "-IPTC:By-line", "-IPTC:Caption-Abstract", "-XMP:Title", "--", str(out)],
+                check=True, capture_output=True, text=True,
+            ).stdout
+        )[0]
+        self.assertEqual(meta.get("Artist"), "KIMng Lossless Photographer")
+        self.assertEqual(meta.get("DateTimeOriginal"), "2026:11:28 12:34:56")
+        self.assertEqual(meta.get("By-line"), "KIMng IPTC Author")
+        self.assertEqual(meta.get("Caption-Abstract"), "Preserved IPTC Caption")
+        self.assertEqual(meta.get("Title"), "Preserved XMP Title")
+        out_icc = subprocess.run(
+            [exiftool, "-b", "-ICC_Profile", "--", str(out)],
+            check=True, capture_output=True,
+        ).stdout
+        self.assertEqual(out_icc, orig_icc)
+
+
+class TestLosslessWorkflows(unittest.TestCase):
+    def setUp(self):
+        if not shutil.which("jpegtran") or not shutil.which("magick") or not shutil.which("exiftool"):
+            self.skipTest("jpegtran, magick, and exiftool are required")
+        self.w = Workspace()
+        self.w.subprocess_timeout = 30
+        self.w.use_real_transform()
+        self.w.use_real_mv()
+        self.jpegtran_link = self.w.bin / "jpegtran"
+        self.jpegtran_link.symlink_to(shutil.which("jpegtran"))
+
+    def tearDown(self):
+        self.w.close()
+
+    def _age_file(self, path: Path) -> os.stat_result:
+        old = 1_700_000_000_123_456_789
+        os.utime(path, ns=(old, old))
+        return os.lstat(path)
+
+    def test_end_to_end_lossless_rotate_create_preserves_source_and_skips_magick(self):
+        src = _make_asymmetric_jpeg(self.w.path("input/aligned.jpg"), 32, 16, "4:2:0")
+        before_sha = _sha256(src)
+        before_stat = self._age_file(src)
+
+        result = self.w.dispatch("rotate", "90", src)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+        # Eligible JPEG must NOT invoke ImageMagick magick!
+        self.assertFalse(any(c["tool"] == "magick" for c in result.calls), result.calls)
+
+        out = src.parent / "aligned_rotated.jpg"
+        self.assertTrue(out.is_file())
+        hdr = jl.inspect_jpeg_header(out)
+        self.assertEqual((hdr.width, hdr.height), (16, 32))
+
+        # Source identity, SHA-256, size, atime_ns, mtime_ns, ctime_ns untouched!
+        after_stat = os.lstat(src)
+        self.assertEqual(after_stat.st_size, before_stat.st_size)
+        self.assertEqual(after_stat.st_atime_ns, before_stat.st_atime_ns)
+        self.assertEqual(after_stat.st_mtime_ns, before_stat.st_mtime_ns)
+        self.assertEqual(after_stat.st_ctime_ns, before_stat.st_ctime_ns)
+        self.assertEqual(_sha256(src), before_sha)
+
+    def test_end_to_end_lossless_rotate_overwrite_preserves_policy_and_skips_magick(self):
+        src = _make_asymmetric_jpeg(self.w.path("input/aligned_ow.jpg"), 32, 16, "4:2:0")
+        before_stat = self._age_file(src)
+        self.w.approve_overwrite()
+
+        result = self.w.dispatch("rotate", "90", src)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(any(c["tool"] == "magick" for c in result.calls), result.calls)
+
+        hdr = jl.inspect_jpeg_header(src)
+        self.assertEqual((hdr.width, hdr.height), (16, 32))
+        self.assertEqual(os.lstat(src).st_mtime_ns, before_stat.st_mtime_ns)
+
+    def test_end_to_end_lossless_flip_review_preserves_source_and_skips_magick(self):
+        from test_flip import automate_flip_review
+
+        src = _make_asymmetric_jpeg(self.w.path("input/flip_aligned.jpg"), 32, 16, "4:2:0")
+        before_sha = _sha256(src)
+        before_stat = self._age_file(src)
+        automate_flip_review(self.w)
+
+        result = self.w.dispatch("flipflop", "flop", src)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(any(c["tool"] == "magick" for c in result.calls), result.calls)
+
+        out = src.parent / "flip_aligned_flopped_horizontal.jpg"
+        self.assertTrue(out.is_file())
+        hdr = jl.inspect_jpeg_header(out)
+        self.assertEqual((hdr.width, hdr.height), (32, 16))
+
+        after_stat = os.lstat(src)
+        self.assertEqual(after_stat.st_size, before_stat.st_size)
+        self.assertEqual(after_stat.st_atime_ns, before_stat.st_atime_ns)
+        self.assertEqual(after_stat.st_mtime_ns, before_stat.st_mtime_ns)
+        self.assertEqual(after_stat.st_ctime_ns, before_stat.st_ctime_ns)
+        self.assertEqual(_sha256(src), before_sha)
+
+    def test_end_to_end_non_aligned_jpeg_uses_magick_without_cropping(self):
+        src = _make_asymmetric_jpeg(self.w.path("input/odd.jpg"), 34, 26, "4:2:0")
+
+        result = self.w.dispatch("rotate", "90", src)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(len([c for c in result.calls if c["tool"] == "magick"]), 1)
+
+        out = src.parent / "odd_rotated.jpg"
+        self.assertTrue(out.is_file())
+        hdr = jl.inspect_jpeg_header(out)
+        self.assertEqual((hdr.width, hdr.height), (26, 34))
+
+    def test_end_to_end_custom_angle_retains_imagemagick_resampling(self):
+        src = _make_asymmetric_jpeg(self.w.path("input/aligned.jpg"), 32, 32, "4:2:0")
+
+        result = self.w.dispatch("rotate", "45", src)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(len([c for c in result.calls if c["tool"] == "magick"]), 1)
+
+    def test_approved_lossless_fails_closed_when_jpegtran_missing_no_silent_fallback(self):
+        src = _make_asymmetric_jpeg(self.w.path("input/aligned.jpg"), 32, 16, "4:2:0")
+        before_sha = _sha256(src)
+        # Simulate an approved RotateBatchDialog plan that approved lossless,
+        # then jpegtran disappears before execution.
+        dialog_py = self.w.control / "kim_action_dialog.py"
+        dialog_py.write_text(
+            "import sys\n"
+            "from pathlib import Path\n"
+            "out = Path(sys.argv[2])\n"
+            "out.write_bytes(b'90\\x00')\n"
+            "Path(str(out) + '.methods').write_bytes(b'lossless\\x00')\n"
+            f"Path({str(self.jpegtran_link)!r}).unlink(missing_ok=True)\n"
+        )
+
+        result = self.w.dispatch("rotate", "--preview", "--angle", "90", "--", src)
+        self.assertNotEqual(result.returncode, 0)
+        # Must NOT silently fall back to magick!
+        self.assertFalse(any(c["tool"] == "magick" for c in result.calls), result.calls)
+        self.assertEqual(_sha256(src), before_sha)
+        self.assertFalse((src.parent / "aligned_rotated.jpg").exists())
+
+    def test_review_dialogs_disclose_per_image_method_for_mixed_selection(self):
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from PySide6.QtWidgets import QApplication
+        import kim_action_dialog as ui
+
+        app = QApplication.instance() or QApplication([])
+        aligned = _make_asymmetric_jpeg(self.w.path("mixed/aligned.jpg"), 32, 32, "4:2:0")
+        odd = _make_asymmetric_jpeg(self.w.path("mixed/odd.jpg"), 34, 26, "4:2:0")
+        png = self.w.png("mixed/sample.png")
+
+        # 1. RotateBatchDialog
+        rot_dlg = ui.RotateBatchDialog([str(aligned), str(odd), str(png)], "90")
+        while rot_dlg.pending:
+            rot_dlg.load_next()
+            app.processEvents()
+
+        self.assertEqual(rot_dlg.planned_methods(), ["lossless", "reencode", "reencode"])
+        self.assertEqual(rot_dlg.rows[0]["method_label"].text(), "Lossless JPEG")
+        self.assertEqual(rot_dlg.rows[1]["method_label"].text(), "JPEG re-encoding")
+        self.assertEqual(rot_dlg.rows[2]["method_label"].text(), "Standard transformation")
+        self.assertEqual(rot_dlg.rows[0]["caption"].text(), "Rotate 90° clockwise")
+        for r in rot_dlg.rows:
+            self.assertNotIn("jpegtran", r["method_label"].text().lower())
+            self.assertNotIn("jpegtran", r["method_label"].toolTip().lower())
+            self.assertNotIn("jpegtran", r["result"].toolTip().lower())
+
+        # Switching aligned JPEG to custom 45° must update disclosure to re-encode
+        rot_dlg.set_mode(rot_dlg.rows[0], "custom")
+        self.assertEqual(rot_dlg.rows[0]["method"], "reencode")
+        self.assertEqual(rot_dlg.rows[0]["method_label"].text(), "Re-encoding (custom angle)")
+        self.assertEqual(rot_dlg.rows[0]["caption"].text(), "Rotate 45° clockwise")
+
+        # 2. FlipReviewDialog
+        flip_dlg = ui.FlipReviewDialog([str(aligned), str(odd), str(png)], "flop")
+        while flip_dlg.pending:
+            flip_dlg.load_next()
+            app.processEvents()
+
+        self.assertEqual(flip_dlg.rows[0]["method"], "lossless")
+        self.assertEqual(flip_dlg.rows[1]["method"], "reencode")
+        self.assertEqual(flip_dlg.rows[2]["method"], "reencode")
+        self.assertEqual(flip_dlg.rows[0]["method_label"].text(), "Lossless JPEG")
+        self.assertEqual(flip_dlg.rows[1]["method_label"].text(), "JPEG re-encoding")
+        self.assertEqual(flip_dlg.rows[2]["method_label"].text(), "Standard transformation")
+        for r in flip_dlg.rows:
+            self.assertNotIn("jpegtran", r["method_label"].text().lower())
+            self.assertNotIn("jpegtran", r["method_label"].toolTip().lower())
+
+    def test_install_inventory_and_dependency_registration(self):
+        repo = Path(__file__).resolve().parents[1]
+        inv = (repo / "install_inventory.sh").read_text()
+        inst = (repo / "install.sh").read_text()
+        self.assertIn("src/bin/kim_jpeg_lossless.py|bin/kim_jpeg_lossless.py|0644", inv)
+        self.assertIn("optional|jpegtran|libjpeg-turbo jpegtran", inst)
+        self.assertIn("libjpeg-turbo-progs", inst)
+
+
+class TestInstallerJpegtranProvisioning(unittest.TestCase):
+    """Focused installer regression tests for optional jpegtran provisioning."""
+
+    def setUp(self):
+        self.repo = Path(__file__).resolve().parents[1]
+        self.tmp = Path(tempfile.mkdtemp(prefix="kimng-install-jpegtran-"))
+        self.prefix = self.tmp / "kio" / "servicemenus"
+        self.fake_bin = self.tmp / "bin"
+        self.fake_bin.mkdir(parents=True)
+        self.log = self.tmp / "provision.log"
+
+        # Populate fake_bin with real system tools EXCEPT jpegtran, sudo, apt-get, dnf, pacman, kbuildsycoca6.
+        for tool in (
+            "bash", "sh", "python3", "id", "hostname", "mkdir", "rm", "mv", "cp",
+            "chmod", "install", "mktemp", "grep", "find", "dirname", "pwd",
+            "magick", "identify", "exiftool", "kdialog", "qdbus", "qdbus6",
+            "ffmpeg", "ffprobe", "xdg-open", "pdftoppm",
+        ):
+            real = shutil.which(tool)
+            if real and not (self.fake_bin / tool).exists():
+                (self.fake_bin / tool).symlink_to(real)
+
+        # Stub kbuildsycoca6 to avoid touching the host KDE cache.
+        kbs = self.fake_bin / "kbuildsycoca6"
+        kbs.write_text("#!/bin/sh\nexit 0\n")
+        kbs.chmod(0o755)
+
+        # Stub sudo to forward commands directly into our stub package managers.
+        sudo = self.fake_bin / "sudo"
+        sudo.write_text(
+            "#!/bin/sh\n"
+            "if [ \"$1\" = -n ] && [ \"$2\" = true ]; then exit 0; fi\n"
+            "exec \"$@\"\n"
+        )
+        sudo.chmod(0o755)
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def _write_pkg_stub(self, manager_bin: str, *, succeed: bool = True, create_jpegtran: bool = True):
+        stub = self.fake_bin / manager_bin
+        create_cmd = (
+            f"printf '#!/bin/sh\\nexit 0\\n' > {str(self.fake_bin / 'jpegtran')!r} && "
+            f"chmod 755 {str(self.fake_bin / 'jpegtran')!r}\n"
+            if create_jpegtran else ""
+        )
+        rc = "0" if succeed else "1"
+        stub.write_text(
+            "#!/bin/sh\n"
+            f"printf '%s\\n' \"{manager_bin} $*\" >> {str(self.log)!r}\n"
+            f"{create_cmd}"
+            f"exit {rc}\n"
+        )
+        stub.chmod(0o755)
+
+    def _run_install(self, os_release_text: str, extra_env: dict[str, str] | None = None):
+        os_rel = self.tmp / "os-release"
+        os_rel.write_text(os_release_text)
+        env = {
+            "HOME": str(self.tmp / "home"),
+            "XDG_DATA_HOME": str(self.tmp / "data"),
+            "XDG_CONFIG_HOME": str(self.tmp / "config"),
+            "XDG_CACHE_HOME": str(self.tmp / "cache"),
+            "XDG_STATE_HOME": str(self.tmp / "state"),
+            "PATH": str(self.fake_bin),
+            "LANG": "C.UTF-8",
+            "LC_ALL": "C.UTF-8",
+            "PYTHONDONTWRITEBYTECODE": "1",
+            "QT_QPA_PLATFORM": "offscreen",
+            "KIMNG_OS_RELEASE_FILE": str(os_rel),
+        }
+        for key in ("HOME", "XDG_DATA_HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME"):
+            Path(env[key]).mkdir(parents=True, exist_ok=True)
+        if extra_env:
+            env.update(extra_env)
+        return subprocess.run(
+            ["bash", str(self.repo / "install.sh"), "--prefix", str(self.prefix)],
+            cwd=self.repo,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+
+    def test_ubuntu_provisions_libjpeg_turbo_progs_when_missing(self):
+        self._write_pkg_stub("apt-get", succeed=True, create_jpegtran=True)
+        res = self._run_install(
+            'PRETTY_NAME="Ubuntu 26.04.1 LTS"\nID=ubuntu\nID_LIKE=debian\n',
+            {"KIMNG_AUTO_INSTALL_DEPS": "1"},
+        )
+        self.assertEqual(res.returncode, 0, res.stderr + "\n" + res.stdout)
+        self.assertIn("apt-get install -y -- libjpeg-turbo-progs", self.log.read_text())
+        self.assertIn("Optional lossless JPEG support installed (libjpeg-turbo-progs)", res.stdout)
+        self.assertTrue((self.prefix / "kimng" / "bin" / "kim_jpeg_lossless.py").is_file())
+
+    def test_fedora_and_arch_package_mappings_provision_expected_packages(self):
+        self._write_pkg_stub("dnf", succeed=True, create_jpegtran=True)
+        res_dnf = self._run_install(
+            'PRETTY_NAME="Fedora Linux 42"\nID=fedora\n',
+            {"KIMNG_AUTO_INSTALL_DEPS": "1"},
+        )
+        self.assertEqual(res_dnf.returncode, 0, res_dnf.stderr + "\n" + res_dnf.stdout)
+        self.assertIn("dnf install -y -- libjpeg-turbo-utils", self.log.read_text())
+
+        # Remove stub jpegtran and log, then test Arch/pacman
+        (self.fake_bin / "jpegtran").unlink(missing_ok=True)
+        self.log.unlink(missing_ok=True)
+        self._write_pkg_stub("pacman", succeed=True, create_jpegtran=True)
+        res_pac = self._run_install(
+            'PRETTY_NAME="Arch Linux"\nID=arch\n',
+            {"KIMNG_AUTO_INSTALL_DEPS": "1"},
+        )
+        self.assertEqual(res_pac.returncode, 0, res_pac.stderr + "\n" + res_pac.stdout)
+        self.assertIn("pacman -S --needed --noconfirm -- libjpeg-turbo", self.log.read_text())
+
+    def test_declined_provisioning_still_installs_and_reports_reencode_fallback(self):
+        self._write_pkg_stub("apt-get", succeed=True, create_jpegtran=True)
+        res = self._run_install(
+            'PRETTY_NAME="Ubuntu 26.04.1 LTS"\nID=ubuntu\nID_LIKE=debian\n',
+            {"KIMNG_AUTO_INSTALL_DEPS": "0"},
+        )
+        self.assertEqual(res.returncode, 0, res.stderr + "\n" + res.stdout)
+        self.assertFalse(self.log.exists(), "Declined install must not invoke apt-get")
+        self.assertIn("JPEG rotation and flipping will use re-encoding where necessary", res.stdout)
+        self.assertTrue((self.prefix / "kimng" / "bin" / "kim_jpeg_lossless.py").is_file())
+
+    def test_failed_provisioning_still_installs_and_reports_reencode_fallback(self):
+        self._write_pkg_stub("apt-get", succeed=False, create_jpegtran=False)
+        res = self._run_install(
+            'PRETTY_NAME="Ubuntu 26.04.1 LTS"\nID=ubuntu\nID_LIKE=debian\n',
+            {"KIMNG_AUTO_INSTALL_DEPS": "1"},
+        )
+        self.assertEqual(res.returncode, 0, res.stderr + "\n" + res.stdout)
+        self.assertIn("apt-get install -y -- libjpeg-turbo-progs", self.log.read_text())
+        self.assertIn("Could not provision optional package libjpeg-turbo-progs", res.stdout)
+        self.assertIn("JPEG rotation and flipping will use re-encoding where necessary", res.stdout)
+        self.assertTrue((self.prefix / "kimng" / "bin" / "kim_jpeg_lossless.py").is_file())
+
+    def test_unknown_distro_still_installs_and_reports_reencode_fallback(self):
+        res = self._run_install('PRETTY_NAME="Custom Linux"\nID=customlinux\n')
+        self.assertEqual(res.returncode, 0, res.stderr + "\n" + res.stdout)
+        self.assertIn("JPEG rotation and flipping will use re-encoding where necessary", res.stdout)
+        self.assertTrue((self.prefix / "kimng" / "bin" / "kim_jpeg_lossless.py").is_file())
+
+
+class TestNativeRotateReviewWorkflow(unittest.TestCase):
+    """End-to-end tests for native Rotate config -> Review Changes -> Apply workflow."""
+
+    def setUp(self):
+        if not shutil.which("jpegtran") or not shutil.which("magick") or not shutil.which("exiftool"):
+            self.skipTest("jpegtran, magick, and exiftool are required")
+        self.w = Workspace()
+        self.w.subprocess_timeout = 30
+        self.w.use_real_transform()
+        self.w.use_real_mv()
+        (self.w.bin / "jpegtran").symlink_to(shutil.which("jpegtran"))
+
+    def tearDown(self):
+        self.w.close()
+
+    def _age_file(self, path: Path) -> os.stat_result:
+        old = 1_700_000_000_123_456_789
+        os.utime(path, ns=(old, old))
+        return os.lstat(path)
+
+    def _install_rotate_driver(self, options: dict) -> Path:
+        helper = self.w.control / "kim_action_dialog.py"
+        original = self.w.control / "kim_action_dialog_real.py"
+        if not original.exists():
+            shutil.copyfile(helper, original)
+        (self.w.control / "rotate-test-options.json").write_text(json.dumps(options))
+        log_path = self.w.control / "rotate-ui-log.json"
+        helper.write_text(
+            "import json\n"
+            "from pathlib import Path\n"
+            "import sys\n"
+            "import kim_action_dialog_real as ui\n"
+            "from PySide6.QtWidgets import QMessageBox\n"
+            "root = Path(__file__).parent\n"
+            "opts = json.loads((root / 'rotate-test-options.json').read_text())\n"
+            "log = {'config_visits': 0, 'review_visits': 0, 'confirm_calls': 0}\n"
+            "orig_batch_exec = ui.RotateBatchDialog.exec\n"
+            "orig_review_exec = ui.RotateReviewDialog.exec\n"
+            "def batch_exec(dialog):\n"
+            "    log['config_visits'] += 1\n"
+            "    def step():\n"
+            "        if dialog.pending:\n"
+            "            ui.QTimer.singleShot(10, step)\n"
+            "            return\n"
+            "        log['primary_button_text'] = dialog.apply.text()\n"
+            "        if log['config_visits'] == 1:\n"
+            "            if opts.get('custom_row0') is not None:\n"
+            "                dialog.set_mode(dialog.rows[0], 'custom')\n"
+            "                dialog.rows[0]['custom'].setValue(opts['custom_row0'])\n"
+            "            if opts.get('policy') == 'overwrite':\n"
+            "                dialog.overwrite_radio.setChecked(True)\n"
+            "            if opts.get('destination'):\n"
+            "                dialog.destination_entry.setText(opts['destination'])\n"
+            "        else:\n"
+            "            log['preserved_after_back'] = {\n"
+            "                'policy': dialog.selected_policy(),\n"
+            "                'destination': dialog.selected_destination(),\n"
+            "                'row0_mode': dialog.rows[0]['mode'],\n"
+            "                'row0_custom': dialog.rows[0]['custom'].value(),\n"
+            "                'angles': dialog.planned_angles(),\n"
+            "            }\n"
+            "        dialog.apply.click()\n"
+            "    ui.QTimer.singleShot(0, step)\n"
+            "    return orig_batch_exec(dialog)\n"
+            "def review_exec(dialog):\n"
+            "    log['review_visits'] += 1\n"
+            "    log['review_title'] = dialog.windowTitle()\n"
+            "    log['review_policy'] = dialog.policy\n"
+            "    log['review_buttons'] = [dialog.back_button.text(), dialog.apply_button.text()]\n"
+            "    log['review_items'] = [\n"
+            "        {\n"
+            "            'source': r['source'],\n"
+            "            'method': r['method'],\n"
+            "            'method_summary': r['method_summary'],\n"
+            "            'method_reason': r['method_reason'],\n"
+            "            'target': r['target'],\n"
+            "            'error': r['error'],\n"
+            "        }\n"
+            "        for r in dialog.review_rows\n"
+            "    ]\n"
+            "    def step():\n"
+            "        if opts.get('click_back_once') and log['review_visits'] == 1:\n"
+            "            dialog.back_button.click()\n"
+            "            return\n"
+            "        if opts.get('cancel_review'):\n"
+            "            dialog.reject()\n"
+            "            return\n"
+            "        confirm_seq = list(opts.get('overwrite_confirm', ['yes']))\n"
+            "        def fake_warning(*_args, **_kwargs):\n"
+            "            log['confirm_calls'] += 1\n"
+            "            choice = confirm_seq.pop(0) if confirm_seq else 'yes'\n"
+            "            return QMessageBox.Yes if choice == 'yes' else QMessageBox.Cancel\n"
+            "        QMessageBox.warning = staticmethod(fake_warning)\n"
+            "        dialog.apply_button.click()\n"
+            "        if dialog.isVisible() and confirm_seq:\n"
+            "            dialog.apply_button.click()\n"
+            "    ui.QTimer.singleShot(0, step)\n"
+            "    return orig_review_exec(dialog)\n"
+            "ui.RotateBatchDialog.exec = batch_exec\n"
+            "ui.RotateReviewDialog.exec = review_exec\n"
+            "rc = ui.main()\n"
+            "(root / 'rotate-ui-log.json').write_text(json.dumps(log))\n"
+            "raise SystemExit(rc)\n"
+        )
+        return log_path
+
+    def test_native_rotate_review_create_skips_legacy_kdialog_and_matches_plan(self):
+        aligned = _make_asymmetric_jpeg(self.w.path("input/aligned.jpg"), 32, 16, "4:2:0")
+        odd = _make_asymmetric_jpeg(self.w.path("input/odd.jpg"), 34, 26, "4:2:0")
+        png = self.w.png("input/sample.png")
+        aligned_sha = _sha256(aligned)
+        aligned_stat = self._age_file(aligned)
+
+        log_path = self._install_rotate_driver({})
+        result = self.w.dispatch("rotate", "--preview", "--angle", "90", "--", aligned, odd, png)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+        # Must NEVER invoke legacy KDialog save-mode chooser!
+        self.assertFalse(
+            any(c["tool"] == "kdialog" and "--radiolist" in c["argv"] for c in result.calls),
+            result.calls,
+        )
+
+        log = json.loads(log_path.read_text())
+        self.assertEqual(log["primary_button_text"], "Review Changes")
+        self.assertEqual(log["review_title"], "KIMng - Rotate - Review Changes")
+        self.assertEqual(log["review_buttons"], ["Back", "Apply"])
+        self.assertEqual(log["review_policy"], "create")
+        self.assertEqual([i["method"] for i in log["review_items"]], ["lossless", "reencode", "reencode"])
+        self.assertEqual(log["review_items"][0]["method_summary"], "Lossless JPEG")
+        self.assertEqual(log["review_items"][1]["method_summary"], "JPEG re-encoding")
+        self.assertEqual(log["review_items"][2]["method_summary"], "Standard transformation")
+        self.assertEqual(
+            log["review_items"][1]["method_reason"],
+            "Image dimensions prevent lossless transformation. Re-encoding avoids cropping.",
+        )
+        for item in log["review_items"]:
+            for forbidden in ("jpegtran", "mcu", "4:2:0", "4:2:2", "4:4:4"):
+                self.assertNotIn(forbidden, item["method_summary"].lower())
+                self.assertNotIn(forbidden, item["method_reason"].lower())
+
+        # Only odd.jpg and sample.png should have invoked magick (aligned.jpg used jpegtran).
+        self.assertEqual(len([c for c in result.calls if c["tool"] == "magick"]), 2)
+
+        out_aligned = aligned.parent / "aligned_rotated.jpg"
+        out_odd = odd.parent / "odd_rotated.jpg"
+        out_png = png.parent / "sample_rotated.png"
+        self.assertTrue(out_aligned.is_file())
+        self.assertTrue(out_odd.is_file())
+        self.assertTrue(out_png.is_file())
+        self.assertEqual((jl.inspect_jpeg_header(out_aligned).width, jl.inspect_jpeg_header(out_aligned).height), (16, 32))
+        self.assertEqual((jl.inspect_jpeg_header(out_odd).width, jl.inspect_jpeg_header(out_odd).height), (26, 34))
+
+        # Source integrity of lossless JPEG untouched.
+        after_stat = os.lstat(aligned)
+        self.assertEqual(after_stat.st_atime_ns, aligned_stat.st_atime_ns)
+        self.assertEqual(after_stat.st_mtime_ns, aligned_stat.st_mtime_ns)
+        self.assertEqual(_sha256(aligned), aligned_sha)
+
+    def test_back_preserves_configuration_and_destination_handles_collision(self):
+        aligned = _make_asymmetric_jpeg(self.w.path("input/aligned.jpg"), 32, 16, "4:2:0")
+        exports = self.w.path("exports")
+        exports.mkdir(parents=True, exist_ok=True)
+        # Pre-existing collision in shared destination:
+        colliding = exports / "aligned_rotated.jpg"
+        colliding.write_bytes(b"existing")
+
+        log_path = self._install_rotate_driver({
+            "custom_row0": 45.0,
+            "destination": str(exports),
+            "click_back_once": True,
+        })
+        result = self.w.dispatch("rotate", "--preview", "--angle", "90", "--", aligned)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+        log = json.loads(log_path.read_text())
+        self.assertEqual(log["config_visits"], 2)
+        self.assertEqual(log["review_visits"], 2)
+        preserved = log["preserved_after_back"]
+        self.assertEqual(preserved["policy"], "create")
+        self.assertEqual(preserved["destination"], str(exports.resolve()))
+        self.assertEqual(preserved["row0_mode"], "custom")
+        self.assertEqual(preserved["row0_custom"], 45.0)
+        self.assertEqual(preserved["angles"], ["45"])
+
+        # Collision must have been allocated to aligned_rotated_1.jpg and existing file untouched!
+        expected_target = exports / "aligned_rotated_1.jpg"
+        self.assertEqual(log["review_items"][0]["target"], str(expected_target.resolve()))
+        self.assertTrue(expected_target.is_file())
+        self.assertEqual(colliding.read_bytes(), b"existing")
+
+    def test_explicit_overwrite_requires_native_confirmation_without_legacy_kdialog(self):
+        aligned = _make_asymmetric_jpeg(self.w.path("input/aligned_ow.jpg"), 32, 16, "4:2:0")
+        before_stat = self._age_file(aligned)
+
+        log_path = self._install_rotate_driver({
+            "policy": "overwrite",
+            "overwrite_confirm": ["cancel", "yes"],
+        })
+        result = self.w.dispatch("rotate", "--preview", "--angle", "90", "--", aligned)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+        # Must NOT invoke legacy KDialog --radiolist or --warningyesno!
+        self.assertFalse(
+            any(c["tool"] == "kdialog" and ("--radiolist" in c["argv"] or "--warningyesno" in c["argv"])
+                for c in result.calls),
+            result.calls,
+        )
+        self.assertFalse(any(c["tool"] == "magick" for c in result.calls), result.calls)
+
+        log = json.loads(log_path.read_text())
+        # First click cancelled confirmation, second click confirmed!
+        self.assertEqual(log["confirm_calls"], 2)
+        self.assertEqual(log["review_policy"], "overwrite")
+        hdr = jl.inspect_jpeg_header(aligned)
+        self.assertEqual((hdr.width, hdr.height), (16, 32))
+        self.assertEqual(os.lstat(aligned).st_mtime_ns, before_stat.st_mtime_ns)
+
+    def test_cancel_in_review_leaves_sources_untouched(self):
+        aligned = _make_asymmetric_jpeg(self.w.path("input/aligned_cancel.jpg"), 32, 16, "4:2:0")
+        before_sha = _sha256(aligned)
+        before_stat = self._age_file(aligned)
+
+        self._install_rotate_driver({"cancel_review": True})
+        result = self.w.dispatch("rotate", "--preview", "--angle", "90", "--", aligned)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse(any(c["tool"] == "magick" for c in result.calls), result.calls)
+        self.assertFalse((aligned.parent / "aligned_cancel_rotated.jpg").exists())
+        after_stat = os.lstat(aligned)
+        self.assertEqual(after_stat.st_atime_ns, before_stat.st_atime_ns)
+        self.assertEqual(after_stat.st_mtime_ns, before_stat.st_mtime_ns)
+        self.assertEqual(_sha256(aligned), before_sha)
+
+
+class TestNativeFlipReviewWorkflow(unittest.TestCase):
+    """End-to-end tests for aligned native Flip config -> Review Changes -> Apply workflow."""
+
+    def setUp(self):
+        if not shutil.which("jpegtran") or not shutil.which("magick") or not shutil.which("exiftool"):
+            self.skipTest("jpegtran, magick, and exiftool are required")
+        self.w = Workspace()
+        self.w.subprocess_timeout = 30
+        self.w.use_real_transform()
+        self.w.use_real_mv()
+        (self.w.bin / "jpegtran").symlink_to(shutil.which("jpegtran"))
+
+    def tearDown(self):
+        self.w.close()
+
+    def _age_file(self, path: Path) -> os.stat_result:
+        old = 1_700_000_000_123_456_789
+        os.utime(path, ns=(old, old))
+        return os.lstat(path)
+
+    def _install_flip_driver(self, options: dict) -> Path:
+        helper = self.w.control / "kim_action_dialog.py"
+        original = self.w.control / "kim_action_dialog_real.py"
+        if not original.exists():
+            shutil.copyfile(helper, original)
+        (self.w.control / "flip-ui-options.json").write_text(json.dumps(options))
+        log_path = self.w.control / "flip-ui-log.json"
+        helper.write_text(
+            "import json\n"
+            "from pathlib import Path\n"
+            "import sys\n"
+            "import kim_action_dialog_real as ui\n"
+            "from PySide6.QtWidgets import QMessageBox\n"
+            "root = Path(__file__).parent\n"
+            "opts = json.loads((root / 'flip-ui-options.json').read_text())\n"
+            "log = {'config_visits': 0, 'review_visits': 0, 'confirm_calls': 0}\n"
+            "orig_batch_exec = ui.FlipBatchDialog.exec\n"
+            "orig_review_exec = ui.RotateReviewDialog.exec\n"
+            "def batch_exec(dialog):\n"
+            "    log['config_visits'] += 1\n"
+            "    def step():\n"
+            "        if dialog.pending:\n"
+            "            ui.QTimer.singleShot(10, step)\n"
+            "            return\n"
+            "        log['config_title'] = dialog.windowTitle()\n"
+            "        log['primary_button_text'] = dialog.apply.text()\n"
+            "        log['initial_modes'] = dialog.planned_modes()\n"
+            "        if log['config_visits'] == 1:\n"
+            "            for idx, mode in opts.get('set_modes', {}).items():\n"
+            "                dialog.set_mode(dialog.rows[int(idx)], mode)\n"
+            "            if opts.get('policy') == 'overwrite':\n"
+            "                dialog.overwrite_radio.setChecked(True)\n"
+            "            if opts.get('destination'):\n"
+            "                dialog.destination_entry.setText(opts['destination'])\n"
+            "        else:\n"
+            "            log['preserved_after_back'] = {\n"
+            "                'policy': dialog.selected_policy(),\n"
+            "                'destination': dialog.selected_destination(),\n"
+            "                'modes': dialog.planned_modes(),\n"
+            "            }\n"
+            "        dialog.apply.click()\n"
+            "    ui.QTimer.singleShot(0, step)\n"
+            "    return orig_batch_exec(dialog)\n"
+            "def review_exec(dialog):\n"
+            "    log['review_visits'] += 1\n"
+            "    log['review_title'] = dialog.windowTitle()\n"
+            "    log['review_policy'] = dialog.policy\n"
+            "    log['review_buttons'] = [dialog.back_button.text(), dialog.apply_button.text()]\n"
+            "    log['review_destination'] = dialog.destination_label.text()\n"
+            "    log['review_items'] = [\n"
+            "        {\n"
+            "            'source': r['source'],\n"
+            "            'action': r['rotation_label'],\n"
+            "            'orig_dims': list(r['orig_dims']) if r.get('orig_dims') else None,\n"
+            "            'result_dims': list(r['result_dims']) if r.get('result_dims') else None,\n"
+            "            'method': r['method'],\n"
+            "            'method_summary': r['method_summary'],\n"
+            "            'method_reason': r['method_reason'],\n"
+            "            'target': r['target'],\n"
+            "            'error': r['error'],\n"
+            "        }\n"
+            "        for r in dialog.review_rows\n"
+            "    ]\n"
+            "    def step():\n"
+            "        if opts.get('click_back_once') and log['review_visits'] == 1:\n"
+            "            dialog.back_button.click()\n"
+            "            return\n"
+            "        if opts.get('cancel_review'):\n"
+            "            dialog.reject()\n"
+            "            return\n"
+            "        confirm_seq = list(opts.get('overwrite_confirm', ['yes']))\n"
+            "        def fake_warning(*_args, **_kwargs):\n"
+            "            log['confirm_calls'] += 1\n"
+            "            choice = confirm_seq.pop(0) if confirm_seq else 'yes'\n"
+            "            return QMessageBox.Yes if choice == 'yes' else QMessageBox.Cancel\n"
+            "        QMessageBox.warning = staticmethod(fake_warning)\n"
+            "        dialog.apply_button.click()\n"
+            "        if dialog.isVisible() and confirm_seq:\n"
+            "            dialog.apply_button.click()\n"
+            "    ui.QTimer.singleShot(0, step)\n"
+            "    return orig_review_exec(dialog)\n"
+            "ui.FlipBatchDialog.exec = batch_exec\n"
+            "ui.RotateReviewDialog.exec = review_exec\n"
+            "rc = ui.main()\n"
+            "if sys.argv[1] == 'flip-output-review':\n"
+            "    (root / 'flip-ui-log.json').write_text(json.dumps(log))\n"
+            "raise SystemExit(rc)\n"
+        )
+        return log_path
+
+    def test_native_flip_mixed_actions_skip_back_and_lossless_execution(self):
+        aligned = _make_asymmetric_jpeg(self.w.path("input/aligned.jpg"), 32, 16, "4:2:0")
+        odd = _make_asymmetric_jpeg(self.w.path("input/odd.jpg"), 34, 26, "4:2:0")
+        skipped = _make_asymmetric_jpeg(self.w.path("input/skip_me.jpg"), 32, 16, "4:2:0")
+        aligned_sha = _sha256(aligned)
+        aligned_stat = self._age_file(aligned)
+        skipped_sha = _sha256(skipped)
+        skipped_stat = self._age_file(skipped)
+
+        exports = self.w.path("exports")
+        exports.mkdir(parents=True, exist_ok=True)
+        (exports / "aligned_flopped_horizontal.jpg").write_bytes(b"existing")
+
+        log_path = self._install_flip_driver({
+            "set_modes": {"1": "flip", "2": "SKIP"},
+            "destination": str(exports),
+            "click_back_once": True,
+        })
+        result = self.w.dispatch("flipflop", "flop", aligned, odd, skipped)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+        log = json.loads(log_path.read_text())
+        self.assertEqual(log["config_title"], "KIMng - Flip and Flop")
+        self.assertEqual(log["primary_button_text"], "Review Changes")
+        self.assertEqual(log["review_title"], "KIMng - Flip and Flop - Review Changes")
+        self.assertEqual(log["review_buttons"], ["Back", "Apply"])
+        self.assertEqual(log["config_visits"], 2)
+        self.assertEqual(log["review_visits"], 2)
+        self.assertEqual(log["preserved_after_back"]["modes"], ["flop", "flip", "SKIP"])
+        self.assertEqual(log["preserved_after_back"]["destination"], str(exports.resolve()))
+
+        # Only 2 active items in Review Changes (3rd was Skipped).
+        self.assertEqual(len(log["review_items"]), 2)
+        self.assertEqual(log["review_items"][0]["action"], "Flop horizontally")
+        self.assertEqual(log["review_items"][1]["action"], "Flip vertically")
+        self.assertEqual(log["review_items"][0]["orig_dims"], [32, 16])
+        self.assertEqual(log["review_items"][0]["result_dims"], [32, 16])
+        self.assertEqual(log["review_items"][0]["method_summary"], "Lossless JPEG")
+        self.assertEqual(log["review_items"][1]["method_summary"], "JPEG re-encoding")
+        self.assertEqual(
+            log["review_items"][1]["method_reason"],
+            "Image dimensions prevent lossless transformation. Re-encoding avoids cropping.",
+        )
+        for item in log["review_items"]:
+            for forbidden in ("jpegtran", "mcu", "4:2:0", "4:2:2", "4:4:4"):
+                self.assertNotIn(forbidden, item["method_summary"].lower())
+                self.assertNotIn(forbidden, item["method_reason"].lower())
+
+        # Collision allocated to _1; only odd.jpg invoked magick (aligned.jpg used lossless).
+        self.assertEqual(len([c for c in result.calls if c["tool"] == "magick"]), 1)
+        self.assertTrue((exports / "aligned_flopped_horizontal_1.jpg").is_file())
+        self.assertTrue((exports / "odd_flipped_vertical.jpg").is_file())
+        self.assertFalse((exports / "skip_me_flopped_horizontal.jpg").exists())
+        self.assertEqual((exports / "aligned_flopped_horizontal.jpg").read_bytes(), b"existing")
+
+        # Source integrity preserved for both lossless source and skipped source.
+        self.assertEqual(os.lstat(aligned).st_atime_ns, aligned_stat.st_atime_ns)
+        self.assertEqual(_sha256(aligned), aligned_sha)
+        self.assertEqual(os.lstat(skipped).st_atime_ns, skipped_stat.st_atime_ns)
+        self.assertEqual(_sha256(skipped), skipped_sha)
+
+    def test_native_flip_overwrite_requires_confirmation_and_runs_losslessly(self):
+        aligned = _make_asymmetric_jpeg(self.w.path("input/flip_ow.jpg"), 32, 16, "4:2:0")
+        before_sha = _sha256(aligned)
+
+        log_path = self._install_flip_driver({
+            "policy": "overwrite",
+            "overwrite_confirm": ["cancel", "yes"],
+        })
+        result = self.w.dispatch("flipflop", "flip", aligned)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+        log = json.loads(log_path.read_text())
+        self.assertEqual(log["initial_modes"], ["flip"])
+        self.assertEqual(log["confirm_calls"], 2)
+        self.assertEqual(log["review_policy"], "overwrite")
+        self.assertFalse(any(c["tool"] == "magick" for c in result.calls), result.calls)
+        self.assertNotEqual(_sha256(aligned), before_sha)
+        self.assertEqual((jl.inspect_jpeg_header(aligned).width, jl.inspect_jpeg_header(aligned).height), (32, 16))
+
+
+if __name__ == "__main__":
+    unittest.main()

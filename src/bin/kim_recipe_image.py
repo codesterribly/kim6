@@ -108,7 +108,7 @@ LABELS = {
     'image.crop': 'Crop Image', 'image.overlay': 'Add Watermark / Overlay',
     'image.auto_orient': 'Auto-Orient', 'image.resize': 'Resize to Fit',
     'image.resize_percent': 'Resize by Percentage', 'image.resize_exact': 'Resize to Exact Dimensions', 'image.rotate': 'Rotate',
-    'image.flip': 'Flip Image', 'image.color': 'Color Profile', 'image.convert': 'Convert Format',
+    'image.flip': 'Flip / Flop Image', 'image.color': 'Color Profile', 'image.convert': 'Convert Format',
     'image.compress': 'Compress Image', 'image.resize_long_edge': 'Resize Long Edge',
     'image.resize_geometry': 'Resize with Custom Geometry',
     'metadata.set_capture': 'Set Image Capture Date', 'metadata.strip_descriptive': 'Remove Descriptive Metadata',
@@ -618,7 +618,7 @@ class ImageHandler:
                         else CATEGORIES[1] if op in ('image.convert', 'image.color', 'image.compress') else CATEGORIES[0])
             definitions[op] = {'label': LABELS[op], 'parameters': parameters, 'category': category,
                                'keywords': op.replace('.', ' ') + ' ' + ' '.join(parameters) + ' ' + {
-                                   'image.flip':'mirror reflect horizontal vertical', 'image.color':'ICC colorspace sRGB',
+                                   'image.flip':'flip flop mirror reflect horizontal vertical', 'image.color':'ICC colorspace sRGB',
                                    'file.preserve_date':'mtime modification timestamp', 'file.sync_date':'timestamp EXIF',
                                    'metadata.strip_all':'privacy EXIF IPTC XMP', 'metadata.reduce_gps':'gps location privacy approximate generalize grid coordinates', 'image.compress':'compression quality smaller recommended maximum custom JPEG PNG WebP AVIF',
                                    'metadata.set_description':'caption description text editorial iptc xmp alt language',
@@ -637,7 +637,7 @@ class ImageHandler:
             if op == 'image.resize_exact': definitions[op]['description'] = 'Sets both dimensions exactly; the image may stretch.'
             descriptions = {
                 'image.auto_orient': 'Rotates pixels to match the camera orientation tag and clears the orientation flag.',
-                'image.flip': 'Mirrors the image horizontally (left to right) or vertically (top to bottom).',
+                'image.flip': 'Flops horizontally (left to right) or flips vertically (top to bottom).',
                 'image.resize': 'Fits the image within maximum width and height limits while keeping its aspect ratio. Use Resize Long Edge when you only want one pixel limit.',
                 'image.resize_percent': 'Scales both width and height by a percentage of the current dimensions.',
                 'image.resize_long_edge': 'Scales the longest side to a single pixel target while keeping the aspect ratio. Use Resize to Fit when width and height need separate limits.',

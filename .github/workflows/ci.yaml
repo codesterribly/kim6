@@ -123,3 +123,29 @@ jobs:
           for test in test_policy_authorization.py test_policy_final_boundary.py test_inplace_authorization.py test_apng_chunk_detection.py test_apng_fail_closed.py; do
             python3 -B tests/run.py --pattern "$test"
           done
+
+  icons:
+    runs-on: ubuntu-24.04
+    container: debian:trixie
+    timeout-minutes: 10
+    env:
+      QT_QPA_PLATFORM: offscreen
+    steps:
+      - name: Install system icon runtime dependencies
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends git python3 \
+            python3-pyside6.qtwidgets python3-tinycss2 \
+            resvg bubblewrap util-linux libqt6gui6 \
+            qt6-image-formats-plugins imagemagick-7.q16 libimage-exiftool-perl icc-profiles-free gettext
+
+      - name: Check out source
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Check icon capabilities and run focused tests
+        run: |
+          ./install.sh --check-dependencies
+          PYTHONPATH=src/bin:tests python3 -B -m unittest -v \
+            test_installation_inventory test_icon_integration test_process_polling test_icon_core test_icon_dialog

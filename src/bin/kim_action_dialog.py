@@ -1811,13 +1811,55 @@ class RotateBatchDialog(QDialog):
         self.status = QLabel('Loading source previews…')
         outer.addWidget(self.status)
 
+        from PySide6.QtWidgets import QRadioButton
+
+        policy_row = QHBoxLayout()
+        policy_row.addWidget(QLabel('Save images:'))
+        policy_row.addSpacing(8)
+        self.policy_group = QButtonGroup(self)
+        self.create_radio = QRadioButton('Create new files (originals untouched)')
+        self.overwrite_radio = QRadioButton('Overwrite originals (confirmation required)')
+        self.policy_group.addButton(self.create_radio)
+        self.policy_group.addButton(self.overwrite_radio)
+        self.create_radio.setChecked(True)
+        policy_row.addWidget(self.create_radio)
+        policy_row.addSpacing(16)
+        policy_row.addWidget(self.overwrite_radio)
+        policy_row.addStretch(1)
+        outer.addLayout(policy_row)
+
+        self.destination_label = QLabel('Destination: Beside each source')
+        self.destination_label.setWordWrap(True)
+        self.destination_label.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        outer.addWidget(self.destination_label)
+
+        destination_row = QHBoxLayout()
+        self.destination_entry = QLineEdit(self)
+        self.destination_entry.setPlaceholderText('Beside each source (leave empty)')
+        self.destination_entry.setAccessibleName('Shared destination directory')
+        self.browse_button = QPushButton('Change destination…')
+        destination_row.addWidget(self.destination_entry, 1)
+        destination_row.addWidget(self.browse_button)
+        outer.addLayout(destination_row)
+
+        self.destination_error = QLabel('')
+        self.destination_error.setWordWrap(True)
+        self.destination_error.setVisible(False)
+        outer.addWidget(self.destination_error)
+
+        self.create_radio.toggled.connect(lambda _checked: self.update_output_controls())
+        self.overwrite_radio.toggled.connect(lambda _checked: self.update_output_controls())
+        self.destination_entry.textChanged.connect(lambda _text: self.update_output_controls())
+        self.browse_button.clicked.connect(self.choose_destination)
+
         controls = QDialogButtonBox(
             QDialogButtonBox.Ok | QDialogButtonBox.Cancel
         )
         style_button_box(controls)
 
         self.apply = controls.button(QDialogButtonBox.Ok)
-        self.apply.setText('Apply changes')
+        self.apply.setText('Review Changes')
+        style_button(self.apply)
         self.apply.setEnabled(False)
 
         controls.accepted.connect(self.accept)
@@ -1828,6 +1870,7 @@ class RotateBatchDialog(QDialog):
         # Process one thumbnail per event-loop turn, keeping the
         # dialog responsive while reviewing a larger selection.
         self.pending = list(self.rows)
+        self.update_output_controls()
         QTimer.singleShot(0, self.load_next)
 
     def add_row(self, path, preset):
@@ -1864,6 +1907,7 @@ class RotateBatchDialog(QDialog):
         row = {
             'path': path,
             'mode': preset,
+            'method': 'reencode',
             'original': original,
             'result': result,
             'source': None,
@@ -1919,6 +1963,11 @@ class RotateBatchDialog(QDialog):
         row['caption']=QLabel('')
         row['caption'].setAlignment(Qt.AlignCenter)
         result_column.addWidget(row['caption'])
+        row['method_label']=QLabel('')
+        row['method_label'].setAlignment(Qt.AlignCenter)
+        row['method_label'].setWordWrap(True)
+        row['method_label'].setTextFormat(Qt.PlainText)
+        result_column.addWidget(row['method_label'])
         line.addLayout(result_column,2)
 
         self.list_layout.addWidget(frame)
@@ -1957,6 +2006,12 @@ class RotateBatchDialog(QDialog):
             for row in self.rows
         ]
 
+    def planned_methods(self):
+        return [
+            row.get('method', 'reencode')
+            for row in self.rows
+        ]
+
     def load_next(self):
         if not self.pending:
             self.update_state()
@@ -1980,6 +2035,7 @@ class RotateBatchDialog(QDialog):
 
             row['source'] = source
             row['stamp'] = stamp
+            row['orig_dims'] = self._read_image_dimensions(row['path'])
 
             self.display_image(
                 row['original'],
@@ -2002,6 +2058,75 @@ class RotateBatchDialog(QDialog):
 
         if self.pending:
             QTimer.singleShot(0, self.load_next)
+
+    @staticmethod
+    def _read_image_dimensions(path):
+        import os
+        from PySide6.QtCore import QBuffer, QByteArray, QIODevice
+        from PySide6.QtGui import QImageReader
+        from kim_jpeg_lossless import inspect_jpeg_header
+        from kim_preview import inspection_path
+
+        try:
+            hdr = inspect_jpeg_header(str(path))
+            if hdr is not None:
+                return (hdr.width, hdr.height)
+            with inspection_path(str(path)) as (_opened, fd):
+                data = os.read(fd, 262144)
+            ba = QByteArray(data)
+            buf = QBuffer(ba)
+            buf.open(QIODevice.ReadOnly)
+            reader = QImageReader(buf)
+            size = reader.size()
+            buf.close()
+            if size.isValid() and size.width() > 0 and size.height() > 0:
+                return (size.width(), size.height())
+        except Exception:
+            pass
+        return None
+
+    @staticmethod
+    def _describe_rotation(mode, angle):
+        if angle == 'SKIP':
+            return 'No change (0°)' if mode == 'custom' else 'Skipped'
+        if mode == 'EXIF' or angle == 'EXIF':
+            return 'Auto-rotate using EXIF orientation'
+        val = str(angle).strip()
+        if val in ('90', '+90', '-270'):
+            return 'Rotate 90° clockwise'
+        if val in ('270', '+270', '-90'):
+            return 'Rotate 90° counterclockwise'
+        if val in ('180', '+180', '-180'):
+            return 'Rotate 180°'
+        try:
+            deg = float(val)
+            if deg < 0:
+                return f'Rotate {abs(deg):g}° counterclockwise'
+            return f'Rotate {deg:g}° clockwise'
+        except ValueError:
+            return f'Rotate {val}°'
+
+    @staticmethod
+    def _planned_dimensions(orig_dims, angle, loss_plan=None):
+        if loss_plan is not None and loss_plan.target_width > 0 and loss_plan.target_height > 0:
+            return (loss_plan.target_width, loss_plan.target_height)
+        if not orig_dims:
+            return None
+        w, h = orig_dims
+        if angle in ('SKIP', 'EXIF'):
+            return (w, h)
+        val = str(angle).strip()
+        if val in ('90', '+90', '-90', '270', '+270', '-270'):
+            return (h, w)
+        if val in ('180', '+180', '-180'):
+            return (w, h)
+        try:
+            from PySide6.QtCore import QRectF
+
+            rect = QTransform().rotate(float(val)).mapRect(QRectF(0, 0, w, h))
+            return (max(1, int(round(rect.width()))), max(1, int(round(rect.height()))))
+        except ValueError:
+            return (w, h)
 
     @staticmethod
     def display_image(label, image):
@@ -2065,15 +2190,35 @@ class RotateBatchDialog(QDialog):
                 row['result'],
                 output
             )
+            row['output_image'] = output
 
-            angle=self.selected_angle(row)
-            row['caption'].setText('No change (0°)' if mode=='custom' and angle=='SKIP'
-                else 'Skipped' if angle=='SKIP'
-                else 'EXIF orientation' if mode=='EXIF' else 'Rotate '+angle+'°')
-            row['result'].setToolTip(
-                'No change' if self.selected_angle(row) == 'SKIP'
-                else f'Rotation: {self.selected_angle(row)}'
-            )
+            angle = self.selected_angle(row)
+            rotation_text = self._describe_rotation(mode, angle)
+            row['caption'].setText(rotation_text)
+            if angle == 'SKIP':
+                row['method'] = 'reencode'
+                row['method_summary'] = ''
+                row['method_reason'] = ''
+                row['method_label'].setText('')
+                row['method_label'].setToolTip('')
+                row['result'].setToolTip('No change')
+            else:
+                from kim_jpeg_lossless import plan_lossless_transform
+
+                plan = plan_lossless_transform(
+                    row['path'],
+                    '-auto-orient' if mode == 'EXIF' else '-rotate',
+                    '' if mode == 'EXIF' else angle,
+                )
+                row['method'] = plan.method
+                row['method_summary'] = plan.summary
+                row['method_reason'] = plan.reason
+                row['method_label'].setText(plan.summary)
+                row['method_label'].setToolTip(plan.reason or plan.summary)
+                tip = f'{rotation_text} — {plan.summary}'
+                if plan.reason:
+                    tip += f': {plan.reason}'
+                row['result'].setToolTip(tip)
 
         except Exception as exc:
             row['result_error'] = str(exc)
@@ -2084,6 +2229,181 @@ class RotateBatchDialog(QDialog):
             row['result'].setToolTip(str(exc))
 
         self.update_state()
+
+    def selected_policy(self):
+        return 'overwrite' if self.overwrite_radio.isChecked() else 'create'
+
+    def validate_destination(self):
+        import os
+
+        if self.selected_policy() == 'overwrite':
+            return '', None
+
+        raw = self.destination_entry.text().strip()
+        if not raw:
+            return '', None
+
+        if (
+            not os.path.isabs(raw)
+            or os.path.islink(raw)
+            or not os.path.isdir(raw)
+            or not os.access(raw, os.W_OK | os.X_OK)
+        ):
+            return None, 'Choose an existing writable directory (not a symbolic link).'
+
+        return os.path.realpath(raw), None
+
+    def selected_destination(self):
+        resolved, _err = self.validate_destination()
+        return resolved or ''
+
+    def choose_destination(self):
+        import os
+
+        typed = self.destination_entry.text().strip()
+        initial = (
+            typed if typed and os.path.isdir(typed)
+            else os.path.dirname(self.rows[0]['path']) if self.rows else ''
+        )
+        selected = QFileDialog.getExistingDirectory(
+            self,
+            'Choose rotation destination',
+            initial,
+        )
+        if selected:
+            self.destination_entry.setText(selected)
+            self.update_output_controls()
+
+    def update_output_controls(self):
+        policy = self.selected_policy()
+        is_create = policy == 'create'
+        self.destination_entry.setVisible(is_create)
+        self.browse_button.setVisible(is_create)
+
+        resolved, dest_error = self.validate_destination()
+        if not is_create:
+            self.destination_label.setText(
+                'Destination: Replace selected originals (confirmation required in Review Changes)'
+            )
+            self.destination_error.setText('')
+            self.destination_error.setVisible(False)
+        elif dest_error:
+            self.destination_label.setText('Destination: Invalid shared directory')
+            self.destination_error.setText(dest_error)
+            self.destination_error.setVisible(True)
+        else:
+            self.destination_label.setText(
+                'Destination: ' + (resolved or 'Beside each source')
+            )
+            self.destination_error.setText('')
+            self.destination_error.setVisible(False)
+
+        self.update_state()
+
+    def build_review_plan(self):
+        import os
+        from kim_jpeg_lossless import plan_lossless_transform, verify_rotate_plan
+        from kim_preview import absolute, allocate, base_entry, finish_entry
+
+        policy = self.selected_policy()
+        directory, dest_error = self.validate_destination()
+        if dest_error:
+            return None, [], [dest_error]
+
+        selected = {absolute(row['path']) for row in self.rows}
+        reserved = set()
+        seen = set()
+        entries = []
+        review_rows = []
+        errors = []
+
+        for row in self.rows:
+            angle = self.selected_angle(row)
+            if angle == 'SKIP':
+                continue
+
+            source = row['path']
+            rotation_label = self._describe_rotation(row['mode'], angle)
+            loss_plan = None
+            target = None
+            row_error = None
+
+            try:
+                entry = base_entry(source)
+                entry['atime_ns'] = os.lstat(entry['source']).st_atime_ns
+                source_identity = tuple(entry['identity'][:2])
+                if source_identity in seen:
+                    raise ValueError('Repeated source identity')
+                seen.add(source_identity)
+
+                loss_plan = plan_lossless_transform(
+                    entry['source'],
+                    '-auto-orient' if angle == 'EXIF' else '-rotate',
+                    '' if angle == 'EXIF' else angle,
+                )
+
+                if policy == 'overwrite':
+                    target = entry['source']
+                else:
+                    base = os.path.basename(entry['source'])
+                    stem, ext = os.path.splitext(base)
+                    if not stem:
+                        stem, ext = base, ''
+                    affix = 'auto_rotated' if angle == 'EXIF' else 'rotated'
+                    dest_dir = directory or os.path.dirname(entry['source'])
+                    proposed = os.path.join(dest_dir, f'{stem}_{affix}{ext}')
+                    target = allocate(entry['source'], proposed, policy, reserved, separator='_')
+                    if target in selected:
+                        raise ValueError('Output aliases a selected source')
+
+                entry['angle'] = angle
+                entry['method'] = loss_plan.method
+                entry['method_summary'] = loss_plan.summary
+                entry['method_reason'] = loss_plan.reason
+                finish_entry(entry, target, policy)
+                entries.append(entry)
+            except Exception as exc:
+                row_error = str(exc)
+                errors.append(f'{os.path.basename(source)}: {exc}')
+
+            orig_dims = row.get('orig_dims')
+            if orig_dims is None and loss_plan and loss_plan.raw_width > 0 and loss_plan.raw_height > 0:
+                orig_dims = (loss_plan.raw_width, loss_plan.raw_height)
+            result_dims = self._planned_dimensions(orig_dims, angle, loss_plan)
+
+            review_rows.append({
+                'source': source,
+                'original': row.get('source'),
+                'result': row.get('output_image'),
+                'orig_dims': orig_dims,
+                'result_dims': result_dims,
+                'angle': angle,
+                'rotation_label': rotation_label,
+                'method': loss_plan.method if loss_plan else row.get('method', 'reencode'),
+                'method_summary': loss_plan.summary if loss_plan else row.get('method_summary', 'JPEG re-encoding'),
+                'method_reason': loss_plan.reason if loss_plan else row.get('method_reason', ''),
+                'target': target,
+                'policy': policy,
+                'error': row_error,
+            })
+
+        if errors or not entries:
+            return None, review_rows, errors
+
+        plan = {
+            'operation': 'rotate-batch',
+            'policy': policy,
+            'total': len(entries),
+            'config': {'destination': directory or ''},
+            'entries': entries,
+        }
+        try:
+            verify_rotate_plan(plan)
+        except Exception as exc:
+            errors.append(str(exc))
+            return None, review_rows, errors
+
+        return plan, review_rows, errors
 
     def update_state(self):
         if not hasattr(self, 'apply'):
@@ -2101,10 +2421,13 @@ class RotateBatchDialog(QDialog):
             or row['source'] is None
         ]
 
+        _resolved, dest_error = self.validate_destination()
+
         self.apply.setEnabled(
             bool(active)
             and not blocked
             and not self.pending
+            and dest_error is None
         )
 
         self.status.setText(
@@ -2114,11 +2437,843 @@ class RotateBatchDialog(QDialog):
                 f', {len(blocked)} preview(s) unavailable'
                 if blocked else ''
             )
+            + (
+                ' — invalid destination'
+                if dest_error else ''
+            )
         )
 
     def accept(self):
+        from kim_preview import identity
+
+        for row in self.rows:
+            if self.selected_angle(row) != 'SKIP' and row['source'] is not None and not row['error']:
+                try:
+                    if identity(row['path']) != row['stamp']:
+                        raise ValueError('Image changed since preview')
+                except Exception as exc:
+                    row['result_error'] = str(exc)
+                    row['result'].setToolTip(str(exc))
+
         self.update_state()
 
+        if self.apply.isEnabled():
+            super().accept()
+
+
+class RotateReviewDialog(QDialog):
+    """Mandatory native Review Changes dialog before executing transforms."""
+
+    def __init__(
+        self,
+        parent,
+        plan,
+        review_rows,
+        errors,
+        *,
+        window_title='KIMng - Rotate - Review Changes',
+        heading_verb='to rotate',
+        action_field_label='Rotation',
+        plan_verifier=None,
+    ):
+        import os
+
+        super().__init__(parent)
+        self.plan = plan
+        self.review_rows = list(review_rows)
+        self.errors = list(errors)
+        self.plan_verifier = plan_verifier
+        self.policy = (
+            plan['policy'] if plan
+            else (review_rows[0]['policy'] if review_rows else 'create')
+        )
+        self.destination = (
+            plan.get('config', {}).get('destination', '')
+            if plan else ''
+        )
+
+        self.setWindowTitle(window_title)
+        visible_rows = min(max(len(self.review_rows), 1), 4)
+        self.resize(960, min(740, 230 + 145 * visible_rows))
+
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(12, 10, 12, 10)
+        outer.setSpacing(8)
+
+        heading = QLabel(f'{len(self.review_rows)} image(s) {heading_verb}')
+        heading.setWordWrap(True)
+        outer.addWidget(heading)
+
+        if self.policy == 'overwrite':
+            warning = QLabel(
+                'Warning: Selected originals will be overwritten without backups. '
+                'This operation cannot be undone.'
+            )
+            warning.setWordWrap(True)
+            outer.addWidget(warning)
+
+        target_dirs = {
+            os.path.dirname(item['target'])
+            for item in self.review_rows
+            if item.get('target')
+        }
+        show_per_item_dest = len(target_dirs) > 1
+
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+
+        container = QWidget()
+        listing = QVBoxLayout(container)
+        listing.setContentsMargins(6, 6, 6, 6)
+        listing.setSpacing(8)
+
+        self.row_widgets = []
+        for item in self.review_rows:
+            frame = QFrame()
+            frame.setFrameShape(QFrame.StyledPanel)
+            row_layout = QHBoxLayout(frame)
+            row_layout.setContentsMargins(8, 8, 8, 8)
+            row_layout.setSpacing(10)
+
+            orig_dims = item.get('orig_dims')
+            result_dims = item.get('result_dims')
+            orig_dims_text = f'{orig_dims[0]} × {orig_dims[1]}' if orig_dims else ''
+            res_dims_text = f'{result_dims[0]} × {result_dims[1]}' if result_dims else ''
+
+            for title_text, img, dims_text in (
+                ('Original', item.get('original'), orig_dims_text),
+                ('Result', item.get('result'), res_dims_text),
+            ):
+                col = QVBoxLayout()
+                col.setSpacing(2)
+                title_lbl = QLabel(title_text)
+                title_lbl.setAlignment(Qt.AlignCenter)
+                col.addWidget(title_lbl)
+
+                preview_lbl = QLabel(title_text)
+                preview_lbl.setFixedSize(130, 100)
+                preview_lbl.setAlignment(Qt.AlignCenter)
+                if img is not None and not img.isNull():
+                    RotateBatchDialog.display_image(preview_lbl, img)
+                col.addWidget(preview_lbl)
+
+                dims_lbl = QLabel(dims_text)
+                dims_lbl.setAlignment(Qt.AlignCenter)
+                dims_lbl.setTextFormat(Qt.PlainText)
+                col.addWidget(dims_lbl)
+                row_layout.addLayout(col)
+
+            details = QVBoxLayout()
+            source_name = QLabel(f"Source: {os.path.basename(item['source'])}")
+            source_name.setTextFormat(Qt.PlainText)
+            source_name.setToolTip(item['source'])
+            details.addWidget(source_name)
+
+            rotation_lbl = QLabel(f"{action_field_label}: {item['rotation_label']}")
+            rotation_lbl.setTextFormat(Qt.PlainText)
+            details.addWidget(rotation_lbl)
+
+            method_lbl = QLabel(f"Method: {item['method_summary']}")
+            method_lbl.setTextFormat(Qt.PlainText)
+            method_lbl.setWordWrap(True)
+            details.addWidget(method_lbl)
+
+            if item.get('method_reason'):
+                reason_lbl = QLabel(item['method_reason'])
+                reason_lbl.setTextFormat(Qt.PlainText)
+                reason_lbl.setWordWrap(True)
+                details.addWidget(reason_lbl)
+
+            if item.get('error'):
+                output_text = f"Blocked: {item['error']}"
+                dest_line = ''
+                status_text = 'Blocked'
+            elif self.policy == 'overwrite':
+                output_text = f"Output: {os.path.basename(item['target'])} (overwrite original)"
+                dest_line = f"Destination: {os.path.dirname(item['target'])}" if show_per_item_dest else ''
+                status_text = 'Overwrite original'
+            else:
+                output_text = f"Output: {os.path.basename(item['target'])}"
+                dest_line = f"Destination: {os.path.dirname(item['target'])}" if show_per_item_dest else ''
+                status_text = 'Ready'
+
+            output_lbl = QLabel(output_text)
+            output_lbl.setTextFormat(Qt.PlainText)
+            output_lbl.setWordWrap(True)
+            details.addWidget(output_lbl)
+
+            if dest_line:
+                dest_lbl = QLabel(dest_line)
+                dest_lbl.setTextFormat(Qt.PlainText)
+                dest_lbl.setWordWrap(True)
+                details.addWidget(dest_lbl)
+
+            status_lbl = QLabel(f"Status: {status_text}")
+            status_lbl.setTextFormat(Qt.PlainText)
+            details.addWidget(status_lbl)
+
+            row_layout.addLayout(details, 1)
+            listing.addWidget(frame)
+            self.row_widgets.append({
+                'item': item,
+                'output_label': output_lbl,
+                'method_label': method_lbl,
+                'status_label': status_lbl,
+            })
+
+        listing.addStretch(1)
+        scroll.setWidget(container)
+        outer.addWidget(scroll, 1)
+
+        if self.policy == 'overwrite':
+            if len(target_dirs) == 1:
+                bottom_dest = f'Destination: Replace selected originals in {next(iter(target_dirs))}'
+            else:
+                bottom_dest = 'Destination: Replace selected originals in place'
+        elif self.destination:
+            bottom_dest = f'Destination: {self.destination}'
+        elif len(target_dirs) == 1:
+            bottom_dest = f'Destination: {next(iter(target_dirs))}'
+        else:
+            bottom_dest = 'Destination: Beside each source (multiple directories)'
+
+        self.destination_label = QLabel(bottom_dest)
+        self.destination_label.setWordWrap(True)
+        self.destination_label.setTextFormat(Qt.PlainText)
+        self.destination_label.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        outer.addWidget(self.destination_label)
+
+        blocked_count = sum(1 for item in self.review_rows if item.get('error'))
+        self.summary = QLabel()
+        self.summary.setWordWrap(True)
+        if self.errors:
+            self.summary.setText('\n'.join(self.errors[:4]))
+        elif self.policy == 'overwrite':
+            self.summary.setVisible(False)
+        else:
+            self.summary.setText(
+                'Originals remain untouched. A late filename collision will block that output.'
+            )
+        outer.addWidget(self.summary)
+
+        buttons = QHBoxLayout()
+        self.back_button = QPushButton('Back')
+        style_button(self.back_button)
+        self.back_button.clicked.connect(lambda: self.done(131))
+        buttons.addWidget(self.back_button)
+        buttons.addStretch(1)
+
+        button_box = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        style_button_box(button_box)
+        self.apply_button = button_box.button(QDialogButtonBox.Ok)
+        self.apply_button.setText('Apply')
+        style_button(self.apply_button)
+        self.apply_button.setEnabled(self.plan is not None and blocked_count == 0 and not self.errors)
+
+        button_box.accepted.connect(self.approve_changes)
+        button_box.rejected.connect(self.reject)
+        buttons.addWidget(button_box)
+        outer.addLayout(buttons)
+
+    def approve_changes(self):
+        from PySide6.QtWidgets import QMessageBox
+        from kim_jpeg_lossless import verify_rotate_plan
+
+        if self.plan is None:
+            self.apply_button.setEnabled(False)
+            return
+
+        verifier = self.plan_verifier or verify_rotate_plan
+        try:
+            verifier(self.plan)
+        except Exception as exc:
+            self.apply_button.setEnabled(False)
+            self.summary.setText(f'Approved plan is no longer valid: {exc}. Go Back and review again.')
+            self.summary.setVisible(True)
+            return
+
+        if self.policy == 'overwrite':
+            confirmation = QMessageBox.warning(
+                self,
+                'Confirm overwriting originals',
+                'Replace the selected original images?\n\n'
+                'This operation cannot be undone. '
+                'No backup copies will be created.',
+                QMessageBox.Yes | QMessageBox.Cancel,
+                QMessageBox.Cancel,
+            )
+            if confirmation != QMessageBox.Yes:
+                return
+
+        self.accept()
+
+
+def run_rotate_batch_workflow(output, preset, files):
+    """Run native Rotate configuration -> mandatory Review Changes -> approved plan."""
+    from kim_jpeg_lossless import verify_rotate_plan
+    from kim_preview import save_plan
+
+    dialog = RotateBatchDialog(files, preset)
+    while True:
+        if dialog.exec() != QDialog.Accepted:
+            return 130
+
+        plan, review_rows, errors = dialog.build_review_plan()
+        review = RotateReviewDialog(dialog, plan, review_rows, errors)
+        review_rc = review.exec()
+        if review_rc == 131:
+            continue
+        if review_rc != QDialog.Accepted:
+            return 130
+
+        verify_rotate_plan(plan)
+        save_plan(Path(str(output) + '.plan'), plan)
+        Path(output).write_bytes(
+            b''.join(
+                value.encode('ascii') + b'\0'
+                for value in dialog.planned_angles()
+            )
+        )
+        Path(str(output) + '.methods').write_bytes(
+            b''.join(
+                value.encode('ascii') + b'\0'
+                for value in dialog.planned_methods()
+            )
+        )
+        return 0
+
+
+class FlipBatchDialog(QDialog):
+    """Native Flip and Flop configuration aligned with RotateBatchDialog."""
+
+    CHOICES = (
+        ('Flip', 'flip', 'object-flip-vertical', 'Flip vertically (top to bottom)'),
+        ('Flop', 'flop', 'object-flip-horizontal', 'Flop horizontally (left to right)'),
+        ('Skip', 'SKIP', 'process-stop', 'Skip this image'),
+    )
+
+    def __init__(self, files, preset, candidates=None):
+        super().__init__()
+        if preset not in ('flip', 'flop') or not files:
+            raise ValueError('Invalid Flip and Flop configuration selection')
+
+        self.preset = preset
+        self.candidates = dict(candidates or {})
+        self.setWindowTitle('KIMng - Flip and Flop')
+        self.resize(930, 610)
+        self.setMinimumWidth(760)
+
+        self.rows = []
+        self.pending = []
+
+        outer = QVBoxLayout(self)
+
+        headline = QLabel(
+            f'{len(files)} selected image(s). Choose a transformation for each image.'
+        )
+        outer.addWidget(headline)
+
+        if len(files) > 1:
+            toolbar = QHBoxLayout()
+            toolbar.addWidget(QLabel('Apply to all:'))
+            for caption, mode, icon_name, tooltip in self.CHOICES:
+                button = QPushButton(caption)
+                button.setToolTip(tooltip)
+                icon = QIcon.fromTheme(icon_name)
+                if not icon.isNull():
+                    button.setIcon(icon)
+                button.clicked.connect(
+                    lambda _checked=False, value=mode: self.set_all(value)
+                )
+                toolbar.addWidget(button)
+            toolbar.addStretch(1)
+            outer.addLayout(toolbar)
+
+        headers = QHBoxLayout()
+        for text, width in (
+            ('Source', 265),
+            ('Transformation', 340),
+            ('Result', 160),
+        ):
+            label = QLabel(text)
+            label.setMinimumWidth(width)
+            headers.addWidget(label)
+        headers.addStretch(1)
+        outer.addLayout(headers)
+
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        container = QWidget()
+        self.list_layout = QVBoxLayout(container)
+        self.list_layout.setSpacing(5)
+        self.list_layout.setContentsMargins(4, 4, 4, 4)
+        scroll.setWidget(container)
+        outer.addWidget(scroll, 1)
+
+        for path in files:
+            self.add_row(path, preset)
+
+        self.list_layout.addStretch(1)
+
+        self.status = QLabel('Loading source previews…')
+        outer.addWidget(self.status)
+
+        from PySide6.QtWidgets import QRadioButton
+
+        policy_row = QHBoxLayout()
+        policy_row.addWidget(QLabel('Save images:'))
+        policy_row.addSpacing(8)
+        self.policy_group = QButtonGroup(self)
+        self.create_radio = QRadioButton('Create new files (originals untouched)')
+        self.overwrite_radio = QRadioButton('Overwrite originals (confirmation required)')
+        self.policy_group.addButton(self.create_radio)
+        self.policy_group.addButton(self.overwrite_radio)
+        self.create_radio.setChecked(True)
+        policy_row.addWidget(self.create_radio)
+        policy_row.addSpacing(16)
+        policy_row.addWidget(self.overwrite_radio)
+        policy_row.addStretch(1)
+        outer.addLayout(policy_row)
+
+        self.destination_label = QLabel('Destination: Beside each source')
+        self.destination_label.setWordWrap(True)
+        self.destination_label.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        outer.addWidget(self.destination_label)
+
+        destination_row = QHBoxLayout()
+        self.destination_entry = QLineEdit(self)
+        self.destination_entry.setPlaceholderText('Beside each source (leave empty)')
+        self.destination_entry.setAccessibleName('Shared destination directory')
+        self.browse_button = QPushButton('Change destination…')
+        destination_row.addWidget(self.destination_entry, 1)
+        destination_row.addWidget(self.browse_button)
+        outer.addLayout(destination_row)
+
+        self.destination_error = QLabel('')
+        self.destination_error.setWordWrap(True)
+        self.destination_error.setVisible(False)
+        outer.addWidget(self.destination_error)
+
+        self.create_radio.toggled.connect(lambda _checked: self.update_output_controls())
+        self.overwrite_radio.toggled.connect(lambda _checked: self.update_output_controls())
+        self.destination_entry.textChanged.connect(lambda _text: self.update_output_controls())
+        self.browse_button.clicked.connect(self.choose_destination)
+
+        controls = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        style_button_box(controls)
+
+        self.apply = controls.button(QDialogButtonBox.Ok)
+        self.apply.setText('Review Changes')
+        style_button(self.apply)
+        self.apply.setEnabled(False)
+
+        controls.accepted.connect(self.accept)
+        controls.rejected.connect(self.reject)
+        outer.addWidget(controls)
+
+        self.pending = list(self.rows)
+        self.update_output_controls()
+        QTimer.singleShot(0, self.load_next)
+
+    @staticmethod
+    def _describe_flip(mode):
+        if mode == 'flop':
+            return 'Flop horizontally'
+        if mode == 'flip':
+            return 'Flip vertically'
+        return 'Skipped'
+
+    def add_row(self, path, preset):
+        frame = QFrame()
+        frame.setFrameShape(QFrame.StyledPanel)
+
+        line = QHBoxLayout(frame)
+        line.setContentsMargins(6, 6, 6, 6)
+        line.setSpacing(7)
+
+        original = QLabel('Loading…')
+        result = QLabel('Loading…')
+        for label in (original, result):
+            label.setFixedSize(145, 112)
+            label.setAlignment(Qt.AlignCenter)
+            label.setWordWrap(True)
+
+        name = QLabel(Path(path).name)
+        name.setToolTip(path)
+        name.setWordWrap(True)
+        name.setMaximumWidth(125)
+        name.setMinimumWidth(110)
+
+        left = QHBoxLayout()
+        left.addWidget(original)
+        left.addWidget(name, 1)
+        line.addLayout(left, 3)
+
+        buttons = QHBoxLayout()
+        button_group = QButtonGroup(self)
+
+        row = {
+            'path': path,
+            'mode': preset,
+            'method': 'reencode',
+            'method_summary': '',
+            'method_reason': '',
+            'original': original,
+            'result': result,
+            'source': None,
+            'output_image': None,
+            'orig_dims': None,
+            'stamp': None,
+            'error': None,
+            'result_error': None,
+            'controls': {},
+        }
+
+        for caption, mode, icon_name, tooltip in self.CHOICES:
+            button = QPushButton(caption)
+            button.setCheckable(True)
+            button.setMinimumHeight(29)
+            button.setToolTip(tooltip)
+            icon = QIcon.fromTheme(icon_name)
+            if not icon.isNull():
+                button.setIcon(icon)
+            button_group.addButton(button)
+            row['controls'][mode] = button
+            button.clicked.connect(
+                lambda _checked=False, current=row, value=mode: self.set_mode(current, value)
+            )
+            buttons.addWidget(button)
+
+        line.addLayout(buttons, 4)
+
+        result_column = QVBoxLayout()
+        result_column.addWidget(result)
+        row['caption'] = QLabel('')
+        row['caption'].setAlignment(Qt.AlignCenter)
+        result_column.addWidget(row['caption'])
+        row['method_label'] = QLabel('')
+        row['method_label'].setAlignment(Qt.AlignCenter)
+        row['method_label'].setWordWrap(True)
+        row['method_label'].setTextFormat(Qt.PlainText)
+        result_column.addWidget(row['method_label'])
+        line.addLayout(result_column, 2)
+
+        self.list_layout.addWidget(frame)
+        self.rows.append(row)
+        self.set_mode(row, preset)
+
+    def set_all(self, mode):
+        for row in self.rows:
+            self.set_mode(row, mode)
+
+    def set_mode(self, row, mode):
+        row['mode'] = mode
+        for key, button in row['controls'].items():
+            button.setChecked(key == mode)
+        self.update_result(row)
+
+    def planned_modes(self):
+        return [row['mode'] for row in self.rows]
+
+    def load_next(self):
+        if not self.pending:
+            self.update_state()
+            return
+
+        row = self.pending.pop(0)
+        try:
+            from kim_photo_selection import read_thumbnail
+
+            source, stamp = read_thumbnail(
+                row['path'],
+                QSize(150, 112),
+                auto_orient=False,
+            )
+            if source.isNull():
+                raise ValueError('No supported source thumbnail decoder')
+
+            row['source'] = source
+            row['stamp'] = stamp
+            row['orig_dims'] = RotateBatchDialog._read_image_dimensions(row['path'])
+            RotateBatchDialog.display_image(row['original'], source)
+            self.update_result(row)
+        except Exception as exc:
+            row['error'] = str(exc)
+            row['original'].setText('Preview unavailable')
+            row['original'].setToolTip(str(exc))
+            row['result'].setText('Cannot verify result')
+
+        self.update_state()
+        if self.pending:
+            QTimer.singleShot(0, self.load_next)
+
+    def update_result(self, row):
+        if row['source'] is None or row['error']:
+            self.update_state()
+            return
+
+        row['result_error'] = None
+        try:
+            mode = row['mode']
+            if mode == 'SKIP':
+                output = row['source']
+            else:
+                output = row['source'].mirrored(mode == 'flop', mode == 'flip')
+
+            RotateBatchDialog.display_image(row['result'], output)
+            row['output_image'] = output
+
+            action_text = self._describe_flip(mode)
+            row['caption'].setText(action_text)
+            if mode == 'SKIP':
+                row['method'] = 'reencode'
+                row['method_summary'] = ''
+                row['method_reason'] = ''
+                row['method_label'].setText('')
+                row['method_label'].setToolTip('')
+                row['result'].setToolTip('No change')
+            else:
+                from kim_jpeg_lossless import plan_lossless_transform
+
+                plan = plan_lossless_transform(row['path'], '-' + mode)
+                row['method'] = plan.method
+                row['method_summary'] = plan.summary
+                row['method_reason'] = plan.reason
+                row['method_label'].setText(plan.summary)
+                row['method_label'].setToolTip(plan.reason or plan.summary)
+                tip = f'{action_text} — {plan.summary}'
+                if plan.reason:
+                    tip += f': {plan.reason}'
+                row['result'].setToolTip(tip)
+        except Exception as exc:
+            row['result_error'] = str(exc)
+            row['result'].clear()
+            row['result'].setText('Preview unavailable')
+            row['result'].setToolTip(str(exc))
+
+        self.update_state()
+
+    def selected_policy(self):
+        return 'overwrite' if self.overwrite_radio.isChecked() else 'create'
+
+    def validate_destination(self):
+        import os
+
+        if self.selected_policy() == 'overwrite':
+            return '', None
+
+        raw = self.destination_entry.text().strip()
+        if not raw:
+            return '', None
+
+        if (
+            not os.path.isabs(raw)
+            or os.path.islink(raw)
+            or not os.path.isdir(raw)
+            or not os.access(raw, os.W_OK | os.X_OK)
+        ):
+            return None, 'Choose an existing writable directory (not a symbolic link).'
+
+        return os.path.realpath(raw), None
+
+    def selected_destination(self):
+        resolved, _err = self.validate_destination()
+        return resolved or ''
+
+    def choose_destination(self):
+        import os
+
+        typed = self.destination_entry.text().strip()
+        initial = (
+            typed if typed and os.path.isdir(typed)
+            else os.path.dirname(self.rows[0]['path']) if self.rows else ''
+        )
+        selected = QFileDialog.getExistingDirectory(
+            self,
+            'Choose flip destination',
+            initial,
+        )
+        if selected:
+            self.destination_entry.setText(selected)
+            self.update_output_controls()
+
+    def update_output_controls(self):
+        policy = self.selected_policy()
+        is_create = policy == 'create'
+        self.destination_entry.setVisible(is_create)
+        self.browse_button.setVisible(is_create)
+
+        resolved, dest_error = self.validate_destination()
+        if not is_create:
+            self.destination_label.setText(
+                'Destination: Replace selected originals (confirmation required in Review Changes)'
+            )
+            self.destination_error.setText('')
+            self.destination_error.setVisible(False)
+        elif dest_error:
+            self.destination_label.setText('Destination: Invalid shared directory')
+            self.destination_error.setText(dest_error)
+            self.destination_error.setVisible(True)
+        else:
+            self.destination_label.setText(
+                'Destination: ' + (resolved or 'Beside each source')
+            )
+            self.destination_error.setText('')
+            self.destination_error.setVisible(False)
+
+        self.update_state()
+
+    def build_review_plan(self):
+        import os
+        from kim_jpeg_lossless import plan_lossless_transform
+        from kim_preview import absolute, allocate, base_entry, finish_entry
+
+        policy = self.selected_policy()
+        directory, dest_error = self.validate_destination()
+        if dest_error:
+            return None, [], [dest_error]
+
+        selected = {absolute(row['path']) for row in self.rows}
+        reserved = set()
+        seen = set()
+        entries = []
+        review_rows = []
+        errors = []
+
+        for row in self.rows:
+            mode = row['mode']
+            if mode == 'SKIP':
+                continue
+
+            source = row['path']
+            action_label = self._describe_flip(mode)
+            loss_plan = None
+            target = None
+            row_error = None
+
+            try:
+                entry = base_entry(source)
+                entry['atime_ns'] = os.lstat(entry['source']).st_atime_ns
+                source_identity = tuple(entry['identity'][:2])
+                if source_identity in seen:
+                    raise ValueError('Repeated source identity')
+                seen.add(source_identity)
+
+                loss_plan = plan_lossless_transform(entry['source'], '-' + mode)
+
+                if policy == 'overwrite':
+                    target = entry['source']
+                else:
+                    candidate = self.candidates.get(source) if mode == self.preset else None
+                    if candidate:
+                        proposed = (
+                            os.path.join(directory, os.path.basename(candidate))
+                            if directory
+                            else candidate
+                        )
+                    else:
+                        base = os.path.basename(entry['source'])
+                        stem, ext = os.path.splitext(base)
+                        if not stem:
+                            stem, ext = base, ''
+                        affix = 'flopped_horizontal' if mode == 'flop' else 'flipped_vertical'
+                        dest_dir = directory or os.path.dirname(entry['source'])
+                        proposed = os.path.join(dest_dir, f'{stem}_{affix}{ext}')
+                    target = allocate(entry['source'], proposed, policy, reserved, separator='_')
+                    if target in selected:
+                        raise ValueError('Output aliases a selected source')
+
+                entry['flip'] = mode
+                entry['method'] = loss_plan.method
+                entry['method_summary'] = loss_plan.summary
+                entry['method_reason'] = loss_plan.reason
+                finish_entry(entry, target, policy)
+                entries.append(entry)
+            except Exception as exc:
+                row_error = str(exc)
+                errors.append(f'{os.path.basename(source)}: {exc}')
+
+            orig_dims = row.get('orig_dims')
+            if orig_dims is None and loss_plan and loss_plan.raw_width > 0 and loss_plan.raw_height > 0:
+                orig_dims = (loss_plan.raw_width, loss_plan.raw_height)
+            result_dims = (
+                (loss_plan.target_width, loss_plan.target_height)
+                if loss_plan and loss_plan.target_width > 0 and loss_plan.target_height > 0
+                else orig_dims
+            )
+
+            review_rows.append({
+                'source': source,
+                'original': row.get('source'),
+                'result': row.get('output_image'),
+                'orig_dims': orig_dims,
+                'result_dims': result_dims,
+                'mode': mode,
+                'rotation_label': action_label,
+                'method': loss_plan.method if loss_plan else row.get('method', 'reencode'),
+                'method_summary': loss_plan.summary if loss_plan else row.get('method_summary', 'JPEG re-encoding'),
+                'method_reason': loss_plan.reason if loss_plan else row.get('method_reason', ''),
+                'target': target,
+                'policy': policy,
+                'error': row_error,
+            })
+
+        if errors or not entries:
+            return None, review_rows, errors
+
+        plan = {
+            'operation': 'transform',
+            'policy': policy,
+            'total': len(entries),
+            'config': {'flip': self.preset, 'destination': directory or ''},
+            'entries': entries,
+        }
+        try:
+            verify_flip_plan(plan)
+        except Exception as exc:
+            errors.append(str(exc))
+            return None, review_rows, errors
+
+        return plan, review_rows, errors
+
+    def update_state(self):
+        if not hasattr(self, 'apply'):
+            return
+
+        active = [row for row in self.rows if row['mode'] != 'SKIP']
+        blocked = [
+            row for row in active
+            if row['error'] or row['result_error'] or row['source'] is None
+        ]
+        _resolved, dest_error = self.validate_destination()
+
+        self.apply.setEnabled(
+            bool(active)
+            and not blocked
+            and not self.pending
+            and dest_error is None
+        )
+
+        self.status.setText(
+            f'{len(active)} image(s) to transform, '
+            f'{len(self.rows) - len(active)} skipped'
+            + (f', {len(blocked)} preview(s) unavailable' if blocked else '')
+            + (' — invalid destination' if dest_error else '')
+        )
+
+    def accept(self):
+        from kim_preview import identity
+
+        for row in self.rows:
+            if row['mode'] != 'SKIP' and row['source'] is not None and not row['error']:
+                try:
+                    if identity(row['path']) != row['stamp']:
+                        raise ValueError('Image changed since preview')
+                except Exception as exc:
+                    row['result_error'] = str(exc)
+                    row['result'].setToolTip(str(exc))
+
+        self.update_state()
         if self.apply.isEnabled():
             super().accept()
 
@@ -2156,7 +3311,7 @@ class FlipReviewDialog(QDialog):
         self.rows = []
         self.pending = []
 
-        self.setWindowTitle('KIMng - Flip - Review Changes')
+        self.setWindowTitle('KIMng - Flip and Flop - Review Changes')
         # Match the initial height to the batch rather than
         # reserving a large, mostly empty scroll area.
         # Four or more images use a bounded scrolling window.
@@ -2169,9 +3324,9 @@ class FlipReviewDialog(QDialog):
         outer = QVBoxLayout(self)
 
         description = (
-            'Flip Vertically (top to bottom)'
+            'Flip vertically (top to bottom)'
             if operation == 'flip'
-            else 'Flip Horizontally (left to right)'
+            else 'Flop horizontally (left to right)'
         )
 
         heading = QLabel(
@@ -2214,7 +3369,8 @@ class FlipReviewDialog(QDialog):
             source_directory.setToolTip(source_directory.text())
             result_name = QLabel()
             result_directory = QLabel()
-            for label in (source_directory, result_name, result_directory):
+            method_label = QLabel('')
+            for label in (source_directory, result_name, result_directory, method_label):
                 label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
                 label.setWordWrap(True)
                 label.setTextFormat(Qt.PlainText)
@@ -2223,18 +3379,19 @@ class FlipReviewDialog(QDialog):
                 widget.setFixedSize(180, 130)
                 widget.setAlignment(Qt.AlignCenter)
 
-            # Share all three rows so wrapping never offsets the preview pair.
-            row = 1 + index * 4
+            # Share all rows so wrapping never offsets the preview pair.
+            row = 1 + index * 5
             listing.addWidget(name, row, 0, Qt.AlignTop)
             listing.addWidget(result_name, row, 1, Qt.AlignTop)
             listing.addWidget(original, row + 1, 0, Qt.AlignHCenter)
             listing.addWidget(result, row + 1, 1, Qt.AlignHCenter)
             listing.addWidget(source_directory, row + 2, 0, Qt.AlignTop)
             listing.addWidget(result_directory, row + 2, 1, Qt.AlignTop)
+            listing.addWidget(method_label, row + 3, 1, Qt.AlignTop)
             if index < len(files) - 1:
                 separator = QFrame()
                 separator.setFrameShape(QFrame.HLine)
-                listing.addWidget(separator, row + 3, 0, 1, 2)
+                listing.addWidget(separator, row + 4, 0, 1, 2)
 
             self.rows.append({
                 'path': path,
@@ -2244,6 +3401,8 @@ class FlipReviewDialog(QDialog):
                 'result': result,
                 'result_name': result_name,
                 'result_directory': result_directory,
+                'method_label': method_label,
+                'method': 'reencode',
                 'target': None,
                 'stamp': None,
                 'ready': False,
@@ -2316,6 +3475,12 @@ class FlipReviewDialog(QDialog):
                 )
 
             row['stamp'] = stamp
+            from kim_jpeg_lossless import plan_lossless_transform
+
+            loss_plan = plan_lossless_transform(row['path'], '-' + self.operation)
+            row['method'] = loss_plan.method
+            row['method_label'].setText(loss_plan.summary)
+            row['method_label'].setToolTip(loss_plan.reason)
             row['ready'] = True
 
         except Exception as exc:
@@ -3346,7 +4511,7 @@ def email_ready_review(plan_path, mail_client):
 def verify_flip_plan(plan, entries=None):
     import os
     from kim_preview import verify_entry, verify_plan
-    if (plan.get('policy') != 'create' or
+    if (plan.get('policy') not in ('create', 'overwrite') or
             plan.get('config', {}).get('flip') not in ('flip', 'flop')):
         raise ValueError('Invalid Flip publication plan')
     if entries is None:
@@ -3358,6 +4523,10 @@ def verify_flip_plan(plan, entries=None):
     for entry in entries:
         if os.lstat(entry['source']).st_atime_ns != entry['atime_ns']:
             raise ValueError('Source access time changed after preview: ' + entry['source'])
+        if 'method' in entry and entry['method'] not in ('lossless', 'reencode'):
+            raise ValueError('Invalid Flip transformation method: ' + str(entry['method']))
+        if 'flip' in entry and entry['flip'] not in ('flip', 'flop'):
+            raise ValueError('Invalid Flip operation: ' + str(entry['flip']))
 
 
 def flip_source_read(plan_path, source, command):
@@ -3399,14 +4568,11 @@ def flip_source_read(plan_path, source, command):
 
 
 def flip_output_review(inputs_path, approved_path, policy, operation):
-    """Review exact Flip destinations before permitting publication."""
+    """Run native Flip configuration -> mandatory Review Changes -> approved plan."""
     import os
-    from kim_preview import (
-        absolute, allocate, base_entry, finish_entry,
-        save_plan,
-    )
+    from kim_preview import save_plan
 
-    if policy != 'create' or operation not in ('flip', 'flop'):
+    if policy not in ('create', 'overwrite') or operation not in ('flip', 'flop'):
         raise ValueError('Invalid Flip output policy')
 
     raw = inputs_path.read_bytes().split(b'\0')
@@ -3418,220 +4584,36 @@ def flip_output_review(inputs_path, approved_path, policy, operation):
         raise ValueError('Invalid Flip source and target pairs')
 
     pairs = list(zip(values[::2], values[1::2]))
+    sources = [source for source, _ in pairs]
+    candidates = {source: candidate for source, candidate in pairs}
+    dialog = FlipBatchDialog(sources, operation, candidates=candidates)
+    if policy == 'overwrite':
+        dialog.overwrite_radio.setChecked(True)
 
-    window = FlipReviewDialog([source for source, _ in pairs], operation, require_output_plan=True)
-    window.setWindowTitle('KIMng - Flip - Review Changes')
-    window.resize(960, min(740, window.height() + 90))
+    while True:
+        if dialog.exec() != QDialog.Accepted:
+            return 130
 
-    layout = window.layout()
-
-    introduction = QLabel(
-        f'{len(pairs)} selected images. Review the planned '
-        'filenames and destinations before processing.'
-    )
-    introduction.setWordWrap(True)
-    layout.insertWidget(2, introduction)
-
-    destination_label = QLabel(
-        'Destination: Beside each source'
-    )
-    destination_label.setWordWrap(True)
-
-    destination = QLineEdit(window)
-    destination.setPlaceholderText(
-        'Beside each source (leave empty)'
-    )
-    destination.setAccessibleName(
-        'Shared destination directory'
-    )
-
-    browse = QPushButton('Change destination…')
-
-    destination_row = QHBoxLayout()
-    destination_row.addWidget(destination, 1)
-    destination_row.addWidget(browse)
-
-    summary = QLabel()
-    summary.setWordWrap(True)
-
-    # Keep the result summary and destination controls together
-    # immediately above Apply changes and Cancel.
-    layout.insertWidget(layout.count() - 1, summary)
-    layout.insertWidget(layout.count() - 1, destination_label)
-    layout.insertLayout(layout.count() - 1, destination_row)
-
-    apply = window.apply
-    state = {'plan': None}
-
-    destination_timer = QTimer(window)
-    destination_timer.setSingleShot(True)
-    destination_timer.setInterval(300)
-    destination_timer.timeout.connect(lambda: refresh())
-
-    def invalidate(*_):
-        state['plan'] = None
-        window.output_plan = None
-        apply.setEnabled(False)
-        summary.setText('Updating destination review…')
-        destination_timer.start()
-
-    def refresh():
-        destination_timer.stop()
-        state['plan'] = None
-        window.output_plan = None
-        apply.setEnabled(False)
-
-        directory = destination.text().strip() or None
-
-        if directory is not None:
-            if (
-                not os.path.isabs(directory)
-                or os.path.islink(directory)
-                or not os.path.isdir(directory)
-                or not os.access(directory, os.W_OK | os.X_OK)
-            ):
-                destination_label.setText(
-                    'Destination: Invalid shared directory'
-                )
-                summary.setText(
-                    'Choose an existing writable directory.'
-                )
-                return
-
-            directory = os.path.realpath(directory)
-
-        destination_label.setText(
-            'Destination: '
-            + (directory or 'Beside each source')
+        plan, review_rows, errors = dialog.build_review_plan()
+        review = RotateReviewDialog(
+            dialog,
+            plan,
+            review_rows,
+            errors,
+            window_title='KIMng - Flip and Flop - Review Changes',
+            heading_verb='to transform',
+            action_field_label='Action',
+            plan_verifier=verify_flip_plan,
         )
+        review_rc = review.exec()
+        if review_rc == 131:
+            continue
+        if review_rc != QDialog.Accepted:
+            return 130
 
-        reserved = set()
-        seen = set()
-        selected = {
-            absolute(source) for source, _ in pairs
-        }
-
-        entries = []
-        errors = []
-
-        for row, (source, candidate) in enumerate(pairs):
-            try:
-                entry = base_entry(source)
-                entry['atime_ns'] = os.lstat(entry['source']).st_atime_ns
-                source_identity = tuple(entry['identity'][:2])
-
-                if source_identity in seen:
-                    raise ValueError('Repeated source identity')
-
-                seen.add(source_identity)
-
-                proposed = (
-                    os.path.join(
-                        directory,
-                        os.path.basename(candidate)
-                    )
-                    if directory is not None
-                    else candidate
-                )
-
-                target = allocate(entry['source'], proposed, policy, reserved, separator='_')
-                if target in selected:
-                    raise ValueError('Output aliases a selected source')
-
-                finish_entry(entry, target, policy)
-                entries.append(entry)
-
-                columns = (
-                    os.path.basename(source),
-                    os.path.basename(target),
-                    os.path.dirname(target),
-                    'Ready',
-                )
-                tooltip = target
-
-            except Exception as exc:
-                errors.append(
-                    f'{os.path.basename(source)}: {exc}'
-                )
-
-                columns = (
-                    os.path.basename(source),
-                    'Blocked',
-                    directory or os.path.dirname(candidate),
-                    'Blocked',
-                )
-                tooltip = str(exc)
-
-            preview_row = window.rows[row]
-            preview_row['target'] = target if columns[3] == 'Ready' else None
-            preview_row['result_name'].setText(columns[1])
-            preview_row['result_directory'].setText(columns[2])
-            preview_row['result_name'].setToolTip(tooltip)
-            preview_row['result_directory'].setToolTip(tooltip)
-
-        if errors:
-            summary.setText('\n'.join(errors[:4]))
-            return
-
-        plan = {
-            'operation': 'transform',
-            'policy': policy,
-            'total': len(pairs),
-            'config': {'flip': operation},
-            'entries': entries,
-        }
-
-        try:
-            verify_flip_plan(plan)
-        except Exception as exc:
-            summary.setText(f'Output plan changed: {exc}')
-            return
-
-        state['plan'] = plan
-        window.output_plan = plan
-
-        message = (
-            'Original images remain untouched. The approved '
-            'filenames are exact. A late collision will block '
-            'that output rather than silently rename it.'
-        )
-
-        summary.setText(
-            f'{len(entries)} outputs planned. {message}'
-        )
-        window.update_state()
-
-    def choose_directory():
-        initial = (
-            destination.text().strip()
-            or os.path.dirname(pairs[0][0])
-        )
-
-        selected = QFileDialog.getExistingDirectory(
-            window,
-            'Choose Flip destination',
-            initial,
-        )
-
-        if selected:
-            destination.setText(selected)
-            refresh()
-
-    destination.textChanged.connect(invalidate)
-    destination.editingFinished.connect(refresh)
-    browse.clicked.connect(choose_directory)
-
-    refresh()
-
-    if window.exec() != QDialog.Accepted:
-        return 130
-
-    if state['plan'] is None or window.output_plan is None:
-        return 125
-
-    verify_flip_plan(state['plan'])
-    save_plan(approved_path, state['plan'])
-    return 0
+        verify_flip_plan(plan)
+        save_plan(approved_path, plan)
+        return 0
 
 
 def main():
@@ -3704,19 +4686,7 @@ def main():
             raise ValueError('Unrecognized rotation preset')
 
         app = QApplication(sys.argv[:1])
-        dialog = RotateBatchDialog(files, preset)
-
-        if dialog.exec() != QDialog.Accepted:
-            return 130
-
-        Path(output).write_bytes(
-            b''.join(
-                value.encode('ascii') + b'\0'
-                for value in dialog.planned_angles()
-            )
-        )
-
-        return 0
+        return run_rotate_batch_workflow(output, preset, files)
     kind,result,*files=sys.argv[1:]; initial=None; policy='create'; preset='custom'
 
     convert_resume = None

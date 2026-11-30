@@ -26,6 +26,126 @@ class ConversionTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout.decode(), fmt + " 3x2")
 
+
+    def test_svg_embedded_png_conversion_review(self):
+        from PySide6.QtWidgets import QApplication
+        from kim_preview import base_entry, conversion_plan
+
+        app = QApplication.instance() or QApplication([])
+
+        embedded = self.workspace.png(
+            "input/embedded-reference.png"
+        )
+
+        payload = base64.b64encode(
+            embedded.read_bytes()
+        ).decode("ascii")
+
+        source = self.workspace.path(
+            "input/embedded.svg"
+        )
+
+        source.write_text(
+            '<svg xmlns="http://www.w3.org/2000/svg" '
+            'xmlns:xlink="http://www.w3.org/1999/xlink" '
+            'width="3" height="2" viewBox="0 0 3 2">'
+            '<image width="3" height="2" '
+            'xlink:href="data:image/png;base64,'
+            + payload
+            + '"/></svg>',
+            encoding="utf-8",
+        )
+
+        before = self.workspace.observe(source)
+        entry = base_entry(str(source))
+
+        conversion_plan(
+            entry,
+            {"format": "png"},
+            " PNG* rw+ PNG encoder",
+        )
+
+        self.assertEqual(entry["status"], "change")
+        self.assertEqual(entry["input_format"], "SVG")
+
+        self.assertTrue(
+            any(
+                "rasterized at 3 x 2" in warning
+                for warning in entry["warnings"]
+            )
+        )
+
+        self.assertEqual(
+            before, self.workspace.observe(source)
+        )
+
+    def test_real_svg_conversion_preserves_source(self):
+        source = self.workspace.path("input/vector.svg")
+
+        source.write_text(
+            '<svg xmlns="http://www.w3.org/2000/svg" '
+            'width="3" height="2" viewBox="0 0 3 2">'
+            '<rect width="2" height="2" fill="#ff0000"/>'
+            '</svg>',
+            encoding="utf-8",
+        )
+
+        before = self.workspace.observe(source)
+
+        self.workspace.use_real_conversion()
+
+        result = self.workspace.dispatch(
+            "convert", "png", source
+        )
+
+        self.assertEqual(
+            result.returncode, 0, result.stderr
+        )
+
+        self.assert_real_image(
+            source.with_suffix(".png"), "PNG"
+        )
+
+        self.assertEqual(
+            before, self.workspace.observe(source)
+        )
+
+        self.assert_clean()
+
+    def test_svg_external_reference_is_blocked(self):
+        from kim_preview import base_entry, conversion_plan
+
+        source = self.workspace.path(
+            "input/external.svg"
+        )
+
+        source.write_text(
+            '<svg xmlns="http://www.w3.org/2000/svg" '
+            'xmlns:xlink="http://www.w3.org/1999/xlink" '
+            'width="3" height="2">'
+            '<image width="3" height="2" '
+            'xlink:href="file:///etc/passwd"/>'
+            '</svg>',
+            encoding="utf-8",
+        )
+
+        before = self.workspace.observe(source)
+
+        with self.assertRaises(ValueError):
+            conversion_plan(
+                base_entry(str(source)),
+                {"format": "png"},
+                " PNG* rw+ PNG encoder",
+            )
+
+        self.assertEqual(
+            before, self.workspace.observe(source)
+        )
+
+        self.assertFalse(
+            source.with_suffix(".png").exists()
+        )
+
     def test_conversion_impacts_are_source_specific(self):
         from kim_preview import conversion_impact_warnings
 

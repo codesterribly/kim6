@@ -1,7 +1,7 @@
 # KIMng Dolphin Menu Actions
 
 KIMng integrates image and video operations into KDE Dolphin.
-Its 12 service-menu definitions expose **94 executable static actions** across eight image-related submenu categories and four video-related categories. 5 additional desktop action blocks are visual separators, not executable menu actions. 8 menu-entry references point to separator blocks.
+Its 13 service-menu definitions expose **95 executable static actions** across eight image-related submenu categories and four video-related categories. 5 additional desktop action blocks are visual separators, not executable menu actions. 8 menu-entry references point to separator blocks.
 
 The action inventory below is derived directly from the current `.desktop.in` files in `src/`. These are the actual static Dolphin menu labels and dispatcher commands, not historical descriptions.
 
@@ -241,7 +241,7 @@ labels and dispatcher commands.
 | `11Rotate270` | Rotate 90° counterclockwise | `kim_all rotate --preview --angle 270 -- %F` |
 | `12Rotate180` | Rotate 180° | `kim_all rotate --preview --angle 180 -- %F` |
 | `13RotateCustom` | Rotate custom… | `kim_all rotate --custom -- %F` |
-| `20FlipHorizontal` | Flip horizontally | `kim_all flipflop flop -- %F` |
+| `20FlipHorizontal` | Flop horizontally | `kim_all flipflop flop -- %F` |
 | `21FlipVertical` | Flip vertically | `kim_all flipflop flip -- %F` |
 
 ### `kim_compressandresizevideo.desktop.in`
@@ -323,6 +323,14 @@ labels and dispatcher commands.
 | `Animation` | Create an animated image… | `kim_all animate -- %F` |
 | `TiffJoin` | Create a multi-page TIFF… | `kim_all tiffjoin -- %F` |
 | `Emailfull` | Send via email… | `kim_all resizeandsend --size full -- %F` |
+
+### `kim_publication_icons.desktop.in`
+
+The icon generator appears in KIMng - Create/Publish for one supported still image or SVG. Run `kim_all icons` to choose a source from the dialog.
+
+| Action ID | Label | Command |
+|---|---|---|
+| `IconSet` | Create an icon set… | `kim_all icons -- %F` |
 
 ### `kim_recipes.desktop.in`
 
