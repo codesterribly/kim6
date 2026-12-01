@@ -212,7 +212,20 @@ preview_confirm() {
   local source dir base stem ext candidate
   : > "$KIMDIR/preview.inputs" || { progress_error 'Could not prepare Preview Changes inputs. No images were changed.'; return 1; }
   for source in "${files[@]}"; do
-    { IFS= read -r dir; IFS= read -r base; IFS= read -r stem; IFS= read -r ext; } < <(split_path "$source")
+    if [ "$operation" = convert ] && [[ "$source" = /* && "$source" != */ ]]; then
+      dir="${source%/*}"
+      [ -n "$dir" ] || dir=/
+      base="${source##*/}"
+      if [[ "$base" == .* && "$base" != *.*.* ]]; then
+        stem="$base"; ext=''
+      elif [[ "$base" == *.* ]]; then
+        stem="${base%.*}"; ext="${base##*.}"
+      else
+        stem="$base"; ext=''
+      fi
+    else
+      { IFS= read -r dir; IFS= read -r base; IFS= read -r stem; IFS= read -r ext; } < <(split_path "$source")
+    fi
     if [ "$operation" = convert ]; then
       candidate="${outdir:-$dir}/${stem}.${FORMAT}"
       if [ "$policy" = overwrite ] && [ "${ext,,}" = "$FORMAT" ]; then candidate="$dir/$base"; fi
@@ -372,7 +385,25 @@ enable_psd_sources() {
     *) return 0 ;;
   esac
   [ -z "${KIM_PSD_CACHE:-}" ] || return 0
+  [ "$#" -gt 0 ] || return 0
   local source psd_rc
+  if [ "${cmd:-}" = convert ] &&
+     [ "${preview:-false}" = true ]; then
+    # Reviewed conversions qualify PSD sources in the planner.
+    # Initialize the execution adapter only after approval.
+    preview_active || return 0
+    psd_rc=0
+    python3 "$DISPATCHER_DIR/kim_preview.py" any-psd "$@" || psd_rc=$?
+    case "$psd_rc" in
+      0)
+        require_action_tools "$cmd PSD sources" python3 exiftool || return 1
+        export KIM_PSD_CACHE="$KIMDIR/psd"
+        ;;
+      1) ;;
+      *) return 1 ;;
+    esac
+    return 0
+  fi
   for source in "$@"; do
     psd_rc=0
     is_psd_source "$source" || psd_rc=$?
@@ -395,7 +426,15 @@ _collect_valid_files() {
   local -n out_arr="$outvar"
   out_arr=()
 
-  local i previous
+  local i selection_identity
+  local batch_identity=false
+  local -A selected_identities=()
+
+  if [ "${cmd:-}" = convert ] &&
+     [ "${preview:-false}" = true ] &&
+     [ "$duplicates" = reject ]; then
+    batch_identity=true
+  fi
   for i in "$@"; do
     if [ -f "$i" ]; then
       if [[ "$i" == *$'\n'* || "$i" == *$'\r'* ]]; then
@@ -403,19 +442,31 @@ _collect_valid_files() {
         progress_error "$(gettext 'Selected filenames containing line breaks cannot be processed safely.')"
         return 1
       fi
-      if [ "$duplicates" = reject ]; then
-        # Detect inode aliases as well as repeated path strings.
-        for previous in "${out_arr[@]}"; do
-          if [[ "$i" -ef "$previous" ]]; then
-            out_arr=()
-            progress_error "$(gettext 'The same file was selected more than once. Nothing was changed.')"
-            return 1
-          fi
-        done
+      if [ "$duplicates" = reject ] && [ "$batch_identity" = false ]; then
+        # Detect repeated paths and inode aliases in linear time.
+        # This is selection validation, not publication authorization.
+        if ! selection_identity="$(stat -Lc '%d:%i' -- "$i")"; then
+          out_arr=()
+          progress_error "$(gettext 'A selected file is no longer available. Nothing was changed.')"
+          return 1
+        fi
+        if [[ -n "${selected_identities[$selection_identity]+present}" ]]; then
+          out_arr=()
+          progress_error "$(gettext 'The same file was selected more than once. Nothing was changed.')"
+          return 1
+        fi
+        selected_identities["$selection_identity"]=1
       fi
       out_arr+=("$i")
     fi
   done
+  if [ "$batch_identity" = true ] && [ "${#out_arr[@]}" -gt 0 ]; then
+    if ! preview_run python3 "$DISPATCHER_DIR/kim_preview.py" selection-identities "${out_arr[@]}"; then
+      out_arr=()
+      return 1
+    fi
+  fi
+
   enable_psd_sources "${out_arr[@]}"
 }
 
@@ -1099,18 +1150,21 @@ report_finish_dialog() {
   local title="$1"
 
   local job_cancelled=false
+  local -a not_scheduled=()
   if [ -f "${KIMDIR:-}/job.cancelled" ]; then
     job_cancelled=true
     case "${cmd:-}" in album|animate|contactsheet|collage|gallery|print|slideshow|tiffjoin) : ;;
       *)
-        # Successful/failed/cancelled items have an explicit outcome. Everything
-        # left after Cancel All was never scheduled, and is reported as skipped.
+        # Unscheduled inputs are not actual skipped operations.
+        # Keep their accounting distinct from completed outcomes.
         local processed=$((${REPORT_OK:-0}+${REPORT_FAIL:-0}+${REPORT_CANCELLED:-0}+${REPORT_SKIPPED:-0}))
-        local -a not_scheduled=()
         if declare -p files >/dev/null 2>&1; then not_scheduled=("${files[@]:processed}")
         elif declare -p sources >/dev/null 2>&1; then not_scheduled=("${sources[@]:processed}"); fi
-        REPORT_SKIPPED=$((${REPORT_SKIPPED:-0}+${#not_scheduled[@]}))
-        REPORT_SKIP_LIST+=("${not_scheduled[@]}") ;;
+        if [ "${cmd:-}" = compress ]; then
+          # Preserve the specialized compression result contract.
+          REPORT_SKIPPED=$((${REPORT_SKIPPED:-0}+${#not_scheduled[@]}))
+          REPORT_SKIP_LIST+=("${not_scheduled[@]}")
+        fi ;;
     esac
   fi
   if [ "${cmd:-}" = compress ]; then
@@ -1142,56 +1196,50 @@ report_finish_dialog() {
     return 0
   fi
 
-  local msg
-  msg="$(printf '%s\n\n%s %d\n%s %d' \
-    "$(gettext 'Some files could not be processed.')" \
-    "$(gettext 'Succeeded:')" "${REPORT_OK:-0}" \
-    "$(gettext 'Failed:')" "${REPORT_FAIL:-0}")"
+  local result_file="$KIMDIR/job-result"
+  local category item
 
-  msg="$msg
-$(gettext 'Cancelled:') ${REPORT_CANCELLED:-0}
-$(gettext 'Skipped:') ${REPORT_SKIPPED:-0}"
-  if [ "$job_cancelled" = true ]; then
-    msg="$msg
-$(gettext 'Job cancelled. Already saved results were kept; remaining files were not scheduled.')"
+  # NUL-delimited private job records preserve complete paths.
+  # Header: action, cancellation state and outcome counts.
+  printf '%s\0' \
+    "${cmd:-operation}" \
+    "$job_cancelled" \
+    "${REPORT_OK:-0}" \
+    "${REPORT_FAIL:-0}" \
+    "${REPORT_CANCELLED:-0}" \
+    "${REPORT_SKIPPED:-0}" \
+    "${#not_scheduled[@]}" \
+    > "$result_file"
+
+  for item in "${REPORT_FAIL_LIST[@]}"; do
+    printf '%s\0%s\0' failed "$item" >> "$result_file"
+  done
+
+  for item in "${REPORT_CANCEL_LIST[@]}"; do
+    printf '%s\0%s\0' cancelled "$item" >> "$result_file"
+  done
+
+  for item in "${REPORT_SKIP_LIST[@]}"; do
+    printf '%s\0%s\0' skipped "$item" >> "$result_file"
+  done
+
+  for item in "${not_scheduled[@]}"; do
+    printf '%s\0%s\0' unprocessed "$item" >> "$result_file"
+  done
+
+  if [ -n "${KIM_PSD_CACHE:-}" ] &&
+     [ -f "$KIM_PSD_CACHE/errors.txt" ]; then
+    printf '%s\0%s\0' diagnostic \
+      "$(cat -- "$KIM_PSD_CACHE/errors.txt")" >> "$result_file"
   fi
-  if [ "${#REPORT_CANCEL_LIST[@]}" -gt 0 ]; then
-    msg="$msg
 
-$(gettext 'Cancelled files:')
-$(printf '%s
-' "${REPORT_CANCEL_LIST[@]}")"
-  fi
-  if [ "${#REPORT_SKIP_LIST[@]}" -gt 0 ]; then
-    msg="$msg
-
-$(gettext 'Skipped files:')
-$(printf '%s
-' "${REPORT_SKIP_LIST[@]}")"
-  fi
-  if [ "${#REPORT_FAIL_LIST[@]}" -gt 0 ]; then
-    msg="$msg
-
-$(gettext 'Failed files (first 10):')
-$(printf '%s
-' "${REPORT_FAIL_LIST[@]}")"
-  fi
-
-  if [ -n "${KIM_PSD_CACHE:-}" ] && [ -f "$KIM_PSD_CACHE/errors.txt" ]; then
-    msg="$msg
-
-$(cat -- "$KIM_PSD_CACHE/errors.txt")"
-  fi
-  local shown saved
-  shown="$msg"
   if [ -s "${KIMDIR:-}/published.outputs" ]; then
-    while IFS= read -r -d '' saved; do
-      shown="$shown
-$(gettext 'Saved result retained:') $saved"
+    while IFS= read -r -d '' item; do
+      printf '%s\0%s\0' retained "$item" >> "$result_file"
     done < "$KIMDIR/published.outputs"
   fi
-  kdialog --title "$title" --error "$shown"
 
+  python3 "$DISPATCHER_DIR/kim_job.py" --batch-result "$result_file"
 }
 
 # ---------------------------------------------------------------------------
@@ -1443,20 +1491,30 @@ progress_cancelled() {
 
 progress_begin_item() {
   [ ! -f "$KIMDIR/preview.invalid" ] || return 1
-  local ref="$1" text="$2"
+  local ref="$1" text="$2" reviewed_source="${3:-}"
+  PREVIEW_ITEM_STATE=''
+  PREVIEW_ITEM_TARGET=''
   if [ "${location_plan:-}" = "$KIMDIR/preview.approved" ]; then
     preview_active || return 1
   fi
   if preview_active; then
-    local preview_source="${source:-${i:-}}" preview_target
+    local preview_source="${reviewed_source:-${source:-${i:-}}}" preview_target
     if [ -n "$preview_source" ]; then
-      if [ "${location_plan:-}" = "$KIMDIR/preview.approved" ]; then
-        # A combined read and live guard replaces four per-item helper calls.
-        # The values only select work; both publication guards reload approval.
-        python3 "$DISPATCHER_DIR/kim_preview.py" entry "$location_plan" "$preview_source" > "$KIMDIR/preview.item" || return 1
+      if [ -n "$reviewed_source" ] ||
+         [ "${location_plan:-}" = "$KIMDIR/preview.approved" ]; then
+        # Retrieve the reviewed entry and perform its live pre-item
+        # verification in one helper invocation. Publication guards
+        # continue to reload and verify the approved plan independently.
+        if ! python3 "$DISPATCHER_DIR/kim_preview.py" entry "$KIMDIR/preview.approved" "$preview_source" > "$KIMDIR/preview.item"; then
+          : > "$KIMDIR/preview.invalid"
+          return 1
+        fi
         local -a preview_item=()
         mapfile -d '' -t preview_item < "$KIMDIR/preview.item"
-        [ "${#preview_item[@]}" -eq 2 ] || return 1
+        if [ "${#preview_item[@]}" -ne 2 ] || [ -z "${preview_item[1]:-}" ]; then
+          : > "$KIMDIR/preview.invalid"
+          return 1
+        fi
         PREVIEW_ITEM_STATE="${preview_item[0]}"; PREVIEW_ITEM_TARGET="${preview_item[1]}"
       else
         preview_target="$(preview_value target "$preview_source")" || return 1
@@ -3112,6 +3170,17 @@ action_convert() {
       return "$convert_review_status"
     fi
   fi
+  if [ "$preview" = true ]; then
+    if ! python3 "$DISPATCHER_DIR/kim_preview.py" sources "$KIMDIR/preview.approved" > "$KIMDIR/convert.approved-sources"; then
+      progress_error 'Could not retrieve approved conversion sources. No images were changed.'
+      return 1
+    fi
+    mapfile -d '' -t files < "$KIMDIR/convert.approved-sources"
+    nbfiles="${#files[@]}"
+    [ "$nbfiles" -gt 0 ] || return 1
+    enable_psd_sources "${files[@]}" || return 1
+  fi
+
   local -a jpeg_options=()
   if [ "$(image_format_class "$FORMAT")" = JPEG ] &&
      { [ -n "$jpeg_scan" ] || [ "$jpeg_optimize" = true ]; }; then
@@ -3146,7 +3215,7 @@ action_convert() {
       IFS= read -r ext
     } < <(split_path "$i")
 
-    if ! progress_begin_item "$dbusRef" "$(gettext 'KIMng - Converting file: ')$base"; then
+    if ! progress_begin_item "$dbusRef" "$(gettext 'KIMng - Converting file: ')$base" "$i"; then
       report_fail "$i"
       progress_close "$dbusRef"
       report_finish_dialog "$(gettext 'KIMng')"
@@ -3164,8 +3233,9 @@ action_convert() {
     fi
 
     if preview_active; then
-      OUTFILE="$(preview_value target "$i")" || return 1
-      if [ "$(preview_value state "$i")" = skip ]; then report_skip "$i"; progress_value "$dbusRef" "$counter"; continue; fi
+      [ -n "$PREVIEW_ITEM_TARGET" ] || return 1
+      OUTFILE="$PREVIEW_ITEM_TARGET"
+      if [ "$PREVIEW_ITEM_STATE" = skip ]; then report_skip "$i"; progress_value "$dbusRef" "$counter"; continue; fi
       preview_guard "$OUTFILE" || { report_fail "$i: approved plan changed"; break; }
     fi
     local input_is_psd=false

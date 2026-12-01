@@ -30,11 +30,15 @@
     <main id="main" class="reference-content">
       <div class="reference-source">KIMng DOCUMENTATION · docs/DEVELOPMENT.md</div>
       <article class="markdown-body">
-<h1 id="kimng-development-guide">KIMng Development Guide</h1>
-<p>KIMng is a KDE Plasma 6 Dolphin service-menu extension for image and video processing. The original collection of standalone Bash scripts has been consolidated into a single executable, <code>src/bin/kim_all</code>.</p>
-<p>The original scripts are retained in the repository for historical reference. All current Dolphin menu actions use <code>kim_all</code>.</p>
-<p>This document covers the project structure, development conventions, testing, and the behavior that should be preserved when modifying KIMng.</p>
-<h2 id="repository-structure">Repository Structure</h2>
+<h1 id="kimng-development-guide">KIMng development guide</h1>
+<p>The authoritative design requirements are:</p>
+<ul>
+<li><a href="../KIMNG_UI_DESIGN.md">KIMng UI Design</a></li>
+<li><a href="../KIMNG_ARCHITECTURE.md">KIMng Architecture</a></li>
+</ul>
+<p>See <a href="../IMPLEMENTATION_STATUS.md">Implementation status</a> for the current development checkpoint and acceptance state.</p>
+<p>This guide provides practical repository navigation and development commands. It does not define additional policy.</p>
+<h2 id="repository-structure">Repository structure</h2>
 <table>
 <thead>
 <tr>
@@ -44,356 +48,179 @@
 </thead>
 <tbody>
 <tr>
-<td><code>src/bin/kim_all</code></td>
-<td>Main executable containing image and video processing functions.</td>
+<td>src/bin/kim_all</td>
+<td>Main Dolphin action dispatcher</td>
 </tr>
 <tr>
-<td><code>src/kim_*.desktop.in</code></td>
-<td>12 KDE Dolphin service-menu definitions containing 94 executable static actions and 5 desktop separator blocks (8 separator references).</td>
+<td>src/bin/kim_action_dialog.py</td>
+<td>Shared action settings</td>
 </tr>
 <tr>
-<td><code>src/gallery/</code></td>
-<td>Legacy gallery templates. The newer Gallery Publishing workflow uses the dedicated story editor, publication renderer, and publisher modules.</td>
+<td>src/bin/kim_review_ui.py</td>
+<td>Shared review controls</td>
 </tr>
 <tr>
-<td><code>tests/run.py</code></td>
-<td>Test runner.</td>
+<td>src/bin/kim_preview.py</td>
+<td>Generic planning, review and guards</td>
 </tr>
 <tr>
-<td><code>tests/support.py</code>, <code>tests/adapter.py</code></td>
-<td>Shared test fixtures and helpers.</td>
+<td>src/bin/kim_photo_selection.py</td>
+<td>Image selection and thumbnails</td>
 </tr>
 <tr>
-<td><code>tests/test_*.py</code></td>
-<td>Unit and integration tests.</td>
+<td>src/bin/kim_dialog_buttons.py</td>
+<td>Shared button presentation</td>
 </tr>
 <tr>
-<td><code>install.sh</code>, <code>uninstall.sh</code></td>
-<td>Installation and removal scripts.</td>
+<td>src/bin/kim_process.py</td>
+<td>Shared process and inspection helpers</td>
 </tr>
 <tr>
-<td><code>install_inventory.sh</code></td>
-<td>Shared authoritative runtime, menu and retirement inventory.</td>
+<td>src/bin/kim_job.py</td>
+<td>Job progress and accounting</td>
 </tr>
 <tr>
-<td><code>tools/build_manual.py</code></td>
-<td>Build or verify generated HTML reference pages.</td>
+<td>src/bin/kim_job_process.py</td>
+<td>Monitored external processes</td>
 </tr>
 <tr>
-<td><code>tools/extract_messages.py</code></td>
-<td>Rebuild or verify the English gettext template.</td>
+<td>src/bin/kim_image_encoding.py</td>
+<td>Shared encoder definitions</td>
 </tr>
 <tr>
-<td><code>po/</code></td>
-<td>English gettext message template and localization infrastructure.</td>
+<td>src/bin/kim_recipe_*.py</td>
+<td>Recipe library, planning and execution</td>
 </tr>
 <tr>
-<td><code>docs/</code></td>
-<td>User documentation and HTML User Guide.</td>
+<td>src/bin/kim_metadata_*.py</td>
+<td>Metadata inspection and proposals</td>
 </tr>
 <tr>
-<td><code>docs/archive/upstream/</code></td>
-<td>Archived documentation from earlier versions.</td>
+<td>src/bin/kim_location*.py</td>
+<td>GPS workflows and maps</td>
+</tr>
+<tr>
+<td>src/bin/kim_icon*.py</td>
+<td>Icon generation and SVG processing</td>
+</tr>
+<tr>
+<td>src/bin/kim_story*.py</td>
+<td>Gallery and photo story publication</td>
+</tr>
+<tr>
+<td>src/bin/kim_video*.py</td>
+<td>Video workflows</td>
+</tr>
+<tr>
+<td>src/recipes/</td>
+<td>Built-in recipe definitions</td>
+</tr>
+<tr>
+<td>src/kim_*.desktop.in</td>
+<td>Dolphin service-menu templates</td>
+</tr>
+<tr>
+<td>install_inventory.sh</td>
+<td>Shared installation ownership inventory</td>
+</tr>
+<tr>
+<td>install.sh</td>
+<td>Installer</td>
+</tr>
+<tr>
+<td>uninstall.sh</td>
+<td>Uninstaller</td>
+</tr>
+<tr>
+<td>tests/</td>
+<td>Automated verification</td>
+</tr>
+<tr>
+<td>tools/</td>
+<td>Development and documentation utilities</td>
+</tr>
+<tr>
+<td>po/</td>
+<td>Translation infrastructure</td>
+</tr>
+<tr>
+<td>docs/reference/</td>
+<td>Generated HTML references</td>
+</tr>
+<tr>
+<td>docs/images/</td>
+<td>User Guide image assets</td>
 </tr>
 </tbody>
 </table>
-<p><code>README.md</code> provides the project overview, and <code>INSTALL.md</code> covers installation and removal.</p>
-<p>The <code>docs/</code> directory contains additional references:</p>
-<ul>
-<li><code>ACTIONS.md</code> - Complete Dolphin menu and action inventory.</li>
-<li><code>commandconfig.md</code> - detailed descriptions of KIMng functionality, command-line options and configuration.</li>
-<li><code>FORMATS.md</code> - Supported image and video formats.</li>
-<li><code>RECIPES.md</code> - The Recipes submenu, editor, step definitions, preflight and derivative-only outputs.</li>
-<li><code>index.html</code> - HTML User Guide with CSS styling (<code>work.css</code>).</li>
-<li><code>reference/</code> - Generated HTML pages from the Markdown sources; never edit generated pages directly.</li>
-</ul>
-<h2 id="recipe-architecture">Recipe Architecture</h2>
-<p>The Recipes subsystem extends KIMng's Dolphin photo workflows with ordered, versioned JSON definitions and a Qt editor and runner. Files in <code>src/bin/</code> include <code>kim_recipe_core.py</code>, <code>kim_recipe_image.py</code>, <code>kim_recipe_dialog.py</code>, <code>kim_recipe_run.py</code>, and <code>kim_recipe_menu.py</code>; the shipped definitions are kept under <code>src/recipes/</code>.</p>
-<p>The Recipes submenu has two static entries, Run a recipe… and Recipe editor…; only user recipes assigned to Root get direct runtime-generated Dolphin shortcuts. Built-in, Root, named folders and Unfiled are selection groups in the Qt runner/editor. The run dialog validates each selected input before allowing execution. Steps can be disabled without removing them. PSD inputs that cannot produce a valid output format raise a preflight problem instead of selecting an encoder implicitly.</p>
-<p><strong>Safety contract:</strong> Recipes publish derivatives only, never overwrite selected source images, and must guard against output filename collisions. Costly source inspection and capability probes run in workers instead of blocking the Qt GUI thread. Stale preflight results must not revive invalidated plans; repair opens the editor using a completion signal rather than nesting another editor exec() loop. Standalone editor-to-run handoffs retain their existing modal dialog behavior and selected images. Cancellation or failed publication must never be presented as success.</p>
-<p>See <a href="RECIPES.html">RECIPES.md</a> for user-facing behavior and <a href="ACTIONS.html">ACTIONS.md</a> for service-menu entry points.</p>
-<h2 id="metadata-inspection-and-change-planning">Metadata inspection and change planning</h2>
-<p>KIMng has separate metadata inspection, comparison, planning, and operational GPS components.</p>
-<p><code>src/bin/kim_metadata_browser.py</code> provides read-only browsing and two-image comparison, supported by <code>kim_metadata_compare.py</code>, <code>kim_metadata_reader.py</code>, and <code>kim_metadata_sources.py</code>.</p>
-<p>Inspection preserves source provenance, duplicate tags, structured values, XMP language representations, and associated sidecars. The default display priority is embedded XMP, XMP sidecar, IPTC-IIM, then EXIF. Preferred representations and alternatives remain distinguishable. Read-only inspection must preserve image bytes and filesystem timestamps.</p>
-<p><code>src/bin/kim_metadata_editor.py</code> is currently a read-only metadata change planner. Individual and batch drafts distinguish Leave unchanged, Fill empty, Replace, and Clear. Proposals explicitly identify source representations and languages instead of silently redirecting edits.</p>
-<p>The Editor does not currently write metadata or sidecars. It must preserve pending drafts when opening the shared compact GPS field map or preparing a GPS proposal. Browser and Editor field controls use <code>show_field_map()</code> for View on map and can offer Edit GPS or Add GPS where supported. These controls do not activate metadata writing.</p>
-<p>Implementing metadata writing requires separate approval, combined Review Changes, validation, transaction and rollback protection, and safe RAW/sidecar handling.</p>
-<h3 id="operational-gps-architecture">Operational GPS architecture</h3>
-<p>The standalone GPS implementation is separate from the general read-only Metadata Editor.</p>
-<ul>
-<li><code>kim_location.py</code> validates GPS input, performs protected metadata inspection, builds reviewed plans, stages metadata changes and validates resulting metadata.</li>
-<li><code>kim_location_dialog.py</code> implements GPS viewing, location-source selection, per-image map proposals, optional advanced GPS fields and comparison review.</li>
-<li><code>kim_location_map.py</code> provides shared map rendering, tile loading, coordinate projection, selection and navigation.</li>
-<li><code>kim_location_ui.py</code> supplies shared GPS descriptions, measurement conversions, metadata presentation and operation-status helpers.</li>
-<li><code>kim_all</code> dispatches the location operation, obtains the settings and reviewed plan, and controls publication.</li>
-</ul>
-<p>The standalone map editor stores proposals in an <code>image_drafts</code> mapping keyed by selected source path. Each draft carries the proposed coordinates and optional altitude, image direction and direction reference.</p>
-<p>Existing recorded coordinates are inspection data, not implicit proposed changes. Undrafted images must not generate GPS write arguments or derivative publication targets. Selecting an image must not reuse another image's proposed coordinates.</p>
-<p>Altitude is stored internally in metres, independently of the displayed measurement units. Direction references distinguish true north and magnetic north.</p>
-<p>The dedicated comparison review presents Current and Proposed locations, the action inventory, additional metadata changes, and the exact planned destination. Returning from review restores the settings proposals.</p>
-<p>Map projection and inverse projection must agree for positive and negative coordinates, including positions near the antimeridian. Display maps reset to a local zoom when the displayed coordinates change.</p>
-<h3 id="gps-source-integrity">GPS source integrity</h3>
-<p>GPS inspection opens a protected source descriptor using <code>O_NOATIME</code>. ExifTool receives that descriptor through its supported stdin interface. Reopening <code>/proc/self/fd</code> can lose the protected open-file description and must not be substituted for the verified stdin mechanism.</p>
-<p>GPS staging makes a protected working copy and modifies the staging file rather than passing the original source to an ordinary metadata-writing operation.</p>
-<p>Source-integrity tests compare SHA-256, file size, <code>atime_ns</code>, <code>mtime_ns</code> and <code>ctime_ns</code>. They use disposable fixtures outside the active repository directory but on the same filesystem.</p>
-<p>Do not restore timestamps to make a failed integrity test pass. External file access must be distinguished from reads performed by the application.</p>
-<h2 id="image-publication-and-review">Image publication and review</h2>
-<p>Image transformations, standalone Crop, Recipes, PDF publication, and Gallery Publishing use their applicable planning and publication paths.</p>
-<p>Derivative-producing operations must protect selected originals and present their exact planned filenames, directories, source identities, warnings, and blocked items before publication.</p>
-<p>When execution is bound to an approved immutable plan, late destination collisions must block output rather than silently change the approved filename. Cancellation and atomic publication protections must be preserved.</p>
-<p>Gallery Publishing uses:</p>
-<ul>
-<li><code>kim_gallery_chooser.py</code></li>
-<li><code>kim_photo_story_dialog.py</code></li>
-<li><code>kim_photo_story_preview.py</code>
-<ul>
-<li>Renders local preview pages for the Photo story editor; it is not a separate Dolphin action.</li>
-</ul></li>
-<li><code>kim_story_publication.py</code></li>
-<li><code>kim_story_publish.py</code></li>
-<li><code>kim_gallery_viewer.py</code></li>
-</ul>
-<p>It supports image and narrative content, sections, single-page and multiple-page HTML output, and local folder or ZIP publication. Generated pages, images, and viewer assets belong in the reviewed output inventory.</p>
-<p>The older <code>gallery</code> command remains a separate legacy dispatcher route.</p>
-<h3 id="gallery-rendering-and-image-viewer">Gallery rendering and image viewer</h3>
-<p>The Photo story publication model records image quality settings and separate display-image and thumbnail paths.</p>
-<p><code>kim_story_publication.py</code> resolves the requested image quality, validates publication data and renders the static website. Display-image quality is independent of thumbnail quality.</p>
-<p>The thumbnail derivatives are included in the planned publication inventory. The HTML image grid references the thumbnails, while the viewer references the larger display images.</p>
-<p><code>kim_gallery_viewer.py</code> provides the self-contained browser viewer, including image navigation, zoom, panning, touch input and keyboard controls.</p>
-<p>The preview and final publication should use consistent layout and asset references. Generated folder and ZIP publications must contain the complete set of referenced assets and preserve relative links.</p>
-<h2 id="dolphin-service-menus">Dolphin Service Menus</h2>
-<p>KIMng uses 12 KDE service-menu definitions in <code>src/</code>, representing eight image-related and four video-related submenu categories. These menus call the <code>kim_all</code> executable with an action name, optional arguments, and the files selected in Dolphin.</p>
-<p>For example:</p>
-<pre class="sh"><code>kim_all compress --recommended -- %F</code></pre>
-<p>The <code>%F</code> placeholder supplies the selected file paths. The <code>--</code> separator marks the end of command options so filenames beginning with a hyphen are handled correctly.</p>
-<p>The service-menu definitions use KDE's <code>Type=Service</code>, <code>X-KDE-ServiceTypes=KonqPopupMenu/Plugin</code>, <code>X-KDE-Protocol=file</code>, and <code>X-KDE-Submenu</code> entries.</p>
-<p>When modifying menu actions:</p>
-<ul>
-<li>Preserve existing action IDs and command arguments unless intentionally changing their behavior.</li>
-<li>Use Bash arrays to handle filenames containing spaces or special characters.</li>
-<li>Keep MIME type restrictions appropriate for the selected action.</li>
-<li>Update the action reference and translations when menu labels or arguments change.</li>
-</ul>
-<p>The installer replaces the <code>kim_all</code> command in each menu with the absolute path to the installed executable.</p>
-<p>The dispatcher's command-line help is maintained in <code>src/bin/kim_all</code> and should remain consistent with the documented options.</p>
-<p>See <a href="ACTIONS.html">ACTIONS.md</a> for the complete menu definitions and <a href="commandconfig.html">commandconfig.md</a> for command-line arguments.</p>
-<h2 id="embedded-user-guide-rendering">Embedded User Guide rendering</h2>
-<p><code>src/bin/kim_manual_viewer.py</code> provides the shared manual-viewing implementation used by the standalone User Guide and the Settings dialog. <code>src/bin/kim_settings_dialog.py</code> embeds the installed <code>docs/index.html</code> using <code>PySide6.QtWebEngineWidgets.QWebEngineView</code>.</p>
-<p>Preserve shared navigation behavior, local documentation paths, fragment links and browser fallbacks when modifying either entry point. The binding is optional for general KIMng operation but required for the full HTML guide inside Settings/About.</p>
-<p>For Ubuntu or Debian, the package is <code>python3-pyside6.qtwebenginewidgets</code>. The Qt WebEngine runtime libraries alone do not provide the Python import. <code>install.sh</code> checks <code>from PySide6.QtWebEngineWidgets import QWebEngineView</code> and reports the missing optional dependency.</p>
-<p>The guide opens from a local file URL, so installed CSS, illustrations, and reference pages must retain their relative paths. The application keeps an external-browser action and a limited Markdown fallback.</p>
-<p>When modifying this tab, keep the status label hidden during successful HTML rendering and give the WebEngine widget the available vertical space. Restore a status message only for fallback or missing-file conditions. Do not disable HTML rendering merely because the process has SSH environment variables.</p>
-<h3 id="service-menu-executable-permissions">Service-menu executable permissions</h3>
-<p>KIMng installs its Dolphin service-menu <code>.desktop</code> files with permissions <code>0755</code>. Dolphin requires these files to be authorized for execution in the supported KDE environment. Changing them to <code>0644</code> causes authorization failures.</p>
-<p><code>install.sh</code> and dynamic recipe-menu generation must preserve the installed permissions. Do not confuse executable KDE service menus with ordinary nonexecutable desktop data files.</p>
-<h2 id="runtime-dependencies-and-format-support">Runtime Dependencies and Format Support</h2>
-<p>KIMng uses Bash and common command-line utilities, along with:</p>
-<ul>
-<li><strong>ImageMagick 7:</strong> Image processing, format conversion, galleries, and related operations.</li>
-<li><strong>ExifTool:</strong> Metadata, timestamps, and copyright information.</li>
-<li><strong>FFmpeg and ffprobe:</strong> Video processing and media inspection.</li>
-<li><strong>KDialog and qdbus:</strong> KDE dialogs, progress reporting, and cancellation.</li>
-</ul>
-<p>Specific operations may also require optional image encoders, format delegates, ICC profiles, <code>xdg-open</code>, email clients, or <code>setsid</code>. Installation from source uses the Python-based desktop-template renderer in <code>install.sh</code>; <code>intltool-merge</code> is not required.</p>
-<p>KIMng checks for required tools and probes optional format support where appropriate. An image extension alone does not guarantee that the installed ImageMagick build can read or write that format.</p>
-<p>Missing encoders or unsupported formats should produce an error rather than silently substituting another format.</p>
-<p>See <a href="FORMATS.html">FORMATS.md</a> for details about supported formats and dependencies.</p>
-<h2 id="configuration">Configuration</h2>
-<p>The user-facing entry point is <strong>Actions → KIMng - Settings/About → Settings</strong> in Dolphin. <code>src/bin/kim_settings_dialog.py</code> validates and atomically writes preferences to <code>${XDG_CONFIG_HOME:-$HOME/.config}/kimng/settings.conf</code>.</p>
-<p><code>kimng_load_user_settings()</code> in <code>src/bin/kim_all</code> reads supported <code>KEY=value</code> data without executing the file. Persisted settings include <code>KIM_POLICY</code>, <code>KIM_NAME_AFFIX_POSITION</code>, 21 allowlisted <code>KIM_AFFIX_*</code> labels, three web-export quality values (default 95), and three copyright fields. Labels are validated as 1–32 ASCII filename-safe characters. <code>affixed_filename()</code> resolves configured labels centrally, including compound GPS/AI and timestamped video frame names. The Output Filenames Settings tab provides editable labels, previews and Restore Defaults. User-chosen output names and Rename Images are unaffected. Explicit environment variables take precedence. <code>KIM_WEB_FORMAT</code> and <code>KIM_WEB_COLOR_MODE</code> are environment-only, not saved by Settings.</p>
-<p>The saved location preferences include <code>KIM_LOCATION_UNITS</code> and <code>KIM_LOCATION_ONLINE_MAPS</code>. These are normal Settings preferences rather than shell-environment overrides. The Metadata tab uses <code>QSettings("KIMng", "MetadataTools")</code> for metadata-source priority and display preferences, separately from <code>settings.conf</code>.</p>
-<p><code>KIM_POLICY</code> accepts <code>create</code> or <code>prompt</code>. <code>choose_output_mode()</code> implements the Create/Overwrite choice and the second overwrite warning. <code>confirm_inplace_overwrite()</code> handles operations that require original-file modification. No setting silently authorizes replacement. See <a href="commandconfig.html#configuration-and-defaults">Configuration and Defaults</a>.</p>
-<h2 id="file-safety-and-error-handling">File Safety and Error Handling</h2>
-<p>KIMng processes files that may be irreplaceable. Changes to image and video actions must preserve the following behavior:</p>
-<ol type="1">
-<li><p><strong>File paths:</strong> Treat selected filenames as untrusted input. Use Bash arrays and <code>--</code> separators. Check symbolic links and file aliases where appropriate. Spaces and Unicode are supported; filenames containing carriage returns or line feeds are rejected by operations that cannot safely process them.</p></li>
-<li><p><strong>Temporary files:</strong> Never write generated output directly to an original or final destination. Use <code>tmp_for_target()</code> to create temporary output on the destination filesystem, and validate the result before moving it into place.</p></li>
-<li><p><strong>Publishing results:</strong> <code>commit_tmp_to_target()</code> handles creating or overwriting output files. Create mode refuses to replace occupied paths, including symlinks. Overwriting must be explicitly authorized and use the supported atomic replacement mechanism rather than copying or truncating the destination.</p></li>
-<li><p><strong>Atomic replacement:</strong> On supported local filesystems, completed files are moved into place atomically. This prevents users from seeing partially written output, but it does not guarantee durability after a system crash or protect against changes made by other programs.</p></li>
-<li><p><strong>Cleanup:</strong> Remove only temporary files, directories, and child processes created by the current operation. Failed operations must preserve existing destination files and selected sources.</p></li>
-<li><p><strong>Cancellation:</strong> Use <code>progress_cancelled()</code> to detect cancellation. Missing, failed, or malformed D-Bus responses must be handled safely. Check cancellation before publishing results and before continuing with later files in a batch.</p></li>
-<li><p><strong>Output validation:</strong> Check that generated files contain valid results, not merely that a command returned successfully. Depending on the operation, this includes verifying format, dimensions, image frames, PDF pages, video streams, timestamps, color profiles, or metadata.</p></li>
-<li><p><strong>Metadata and timestamps:</strong> Preserve each action's documented behavior. Rotation preserves the original modification time; other transformations and metadata operations have their own rules. Do not apply metadata or timestamp restoration indiscriminately.</p></li>
-</ol>
-<p>See <a href="#file-publication-and-cancellation">File Publication and Cancellation</a> below for the implementation details and limitations.</p>
-<h2 id="shared-helper-functions">Shared Helper Functions</h2>
-<p>Several functions in <code>src/bin/kim_all</code> provide common behavior across multiple actions.</p>
-<h3 id="file-selection">File selection</h3>
-<p><code>collect_valid_files()</code> validates regular-file selections for actions using line-based file lists.</p>
-<p>Publication, date, and rename operations perform additional checks involving canonical paths, file identity, and symbolic links.</p>
-<h3 id="temporary-files-and-publication">Temporary files and publication</h3>
-<p><code>tmp_for_target()</code> creates a temporary staging directory beside the intended destination and returns a path for generated output.</p>
-<p><code>register_stage_dir()</code> and <code>cleanup_stages()</code> track temporary directories created by the current operation.</p>
-<p><code>commit_tmp_to_target()</code> moves validated output into place using the selected create or authorized overwrite policy.</p>
-<p><code>commit_tmp_to_target()</code> is used for publishing validated outputs. <code>atomic_overwrite_file()</code> is also defined in the dispatcher; current actions use <code>tmp_for_target()</code> and <code>commit_tmp_to_target()</code>.</p>
-<h3 id="progress-and-cancellation">Progress and cancellation</h3>
-<p>The following functions manage KDialog progress reporting:</p>
-<ul>
-<li><code>progress_open()</code></li>
-<li><code>progress_label()</code></li>
-<li><code>progress_value()</code></li>
-<li><code>progress_cancelled()</code></li>
-<li><code>progress_close()</code></li>
-</ul>
-<p>They manage the dialog's D-Bus service and object-path references.</p>
-<h3 id="video-processing">Video processing</h3>
-<p>Video helpers inspect files using <code>ffprobe</code>, execute FFmpeg operations, monitor progress, and manage cancellation.</p>
-<p>Process cleanup is restricted to child processes started by the current KIMng operation.</p>
-<p>These shared functions affect multiple actions. Changes should be tested against the operations that depend on them.</p>
-<h2 id="action-behavior">Action Behavior</h2>
-<p>Different KIMng actions have different file-handling requirements.</p>
-<h3 id="image-transformations">Image transformations</h3>
-<p>Resizing, compression, and conversion generate and validate output before publishing it. Most support creating new files or explicitly authorized overwriting.</p>
-<p>Rotation and EXIF auto-orientation support Create or explicitly authorized Overwrite where applicable. Horizontal and vertical Flip always publish separate reviewed copies and never replace selected originals.</p>
-<h3 id="metadata-and-dates">Metadata and dates</h3>
-<p>Metadata operations use ExifTool where appropriate, alongside native PNG, JPEG/WebP and GIF metadata engines and TIFF/ISOBMFF verification helpers. Result checks preserve image pixels, color profiles, permissions, and modification times where supported. Selective GPS removal targets recognized coordinate tags. Selective AI removal targets recognized IPTC AI prompt and system tags and removes <code>DigitalSourceType</code> only for recognized AI classifications. Neither selective mode guarantees removal of all related information; unrecognized generator-specific fields and signed C2PA / Content Credentials may remain.</p>
-<p>Date synchronization supports separate operations for filesystem timestamps and embedded image metadata. Before a direct original-file mtime update, the selected source's link count, device and inode are checked to detect unexpected path replacement. The create-copy path must not explicitly restore atime on the selected original. Camera-time shifting changes wall-clock date tags, not timezone interpretation; subsecond and timezone-offset metadata follow the documented per-action contract.</p>
-<h3 id="web-export">Web export</h3>
-<p>Web export always creates separate output files. By default, it uses ICC-managed conversion to sRGB for web compatibility. It refuses animated APNG rather than allowing an ImageMagick decoder to flatten the animation silently; nonanimated PNG remains supported. Conversion retains a dedicated APNG/FFmpeg backend path with frame and timing checks. Backend paths must not be confused with unconditionally enabled interactive support.</p>
-<h3 id="video-processing-1">Video processing</h3>
-<p>Video utilities create separate outputs. Video transcoding can replace an existing file only when authorized.</p>
-<p>Slideshow generation always creates a separate output file.</p>
-<h3 id="renaming">Renaming</h3>
-<p>Rename operations use filesystem move or copy behavior. They check the complete batch for naming conflicts before making changes and avoid unintentionally replacing existing files.</p>
-<p>Renaming does not use the same publication mechanism as image transformations.</p>
-<h3 id="special-image-formats">Special image formats</h3>
-<p>Not every image is a single-frame RGB image. Animated images, multipage documents, RAW formats, layered files, vector graphics, PDFs, and HDR images may require different processing or may be unsupported by particular actions.</p>
-<p>Format-specific validation is important when modifying conversion and transformation functions. In particular, ImageMagick can identify some animated APNG inputs as a single PNG frame. Conversion has a dedicated APNG/FFmpeg backend path, while Resize and Web Export must refuse animated APNG rather than relying on a misleading one-frame decoder result. Preserve any existing animation/ICC checks unless a targeted regression demonstrates they need changing.</p>
-<h2 id="adding-or-modifying-actions">Adding or Modifying Actions</h2>
-<p>Most KIMng functionality is implemented as action functions in <code>src/bin/kim_all</code>. Dolphin invokes these functions through the service-menu definitions in <code>src/</code>.</p>
-<p>When adding or changing an action:</p>
-<ol type="1">
-<li>Identify the relevant function and its command-line arguments.</li>
-<li>Check the supported input formats, output naming, and existing file-handling behavior.</li>
-<li>Reuse the existing helpers for file validation, temporary files, progress reporting, and cancellation.</li>
-<li>Add or update tests for the intended behavior, including error handling and preservation of existing files.</li>
-<li>Update the corresponding service-menu definition, translations, CLI help, and documentation when necessary.</li>
-</ol>
-<p>Test changes against temporary files rather than personal images or videos.</p>
-<p>See <a href="ACTIONS.html">ACTIONS.md</a> for the menu-action inventory and <a href="commandconfig.html">commandconfig.md</a> for dispatcher arguments.</p>
-<h2 id="testing">Testing</h2>
-<p>For required tools and installation instructions, see <a href="INSTALL.html">INSTALL.md</a>. Tests requiring optional image formats or video codecs may be skipped when those capabilities are unavailable.</p>
-<p>KIMng uses Python's <code>unittest</code> framework, with a custom test runner in <code>tests/run.py</code>.</p>
-<p>Regression coverage includes processing functions, file preservation, error handling, cancellation, installation, output authorization, and source/destination aliases. Overwrite tests simulate both dialog confirmations using the isolated <code>Workspace</code>. The APNG validation cases use animated fixtures when FFmpeg is available.</p>
-<p>Run an individual test module while developing:</p>
-<pre class="sh"><code>python3 -B tests/run.py --pattern test_resize.py</code></pre>
-<p>Run the full test suite:</p>
-<pre class="sh"><code>python3 -B tests/run.py</code></pre>
-<p>Tests use temporary directories and generated media files. Some tests run ImageMagick, ExifTool, or FFmpeg directly, while others use controlled command adapters to simulate failures.</p>
-<p>Before submitting changes, check Bash syntax and run ShellCheck:</p>
-<pre class="sh"><code>bash -n src/bin/kim_all install.sh uninstall.sh
-shellcheck --exclude=SC2015 src/bin/kim_all install.sh uninstall.sh
-git --no-pager diff --check</code></pre>
-<p>Installer tests should use temporary installation directories and isolated HOME/XDG settings rather than modifying the active Dolphin installation.</p>
-<p>The installation inventory is shared by the installer and uninstaller. Adding a runtime dependency, Python module, menu template or offline documentation asset requires an inventory review. Run the independent inventory tests with:</p>
-<pre><code>python3 -B tests/test_installation_inventory.py -v</code></pre>
-<p>These tests check packaging completeness, destination uniqueness, file modes, internal Python imports and retired-file exclusions. The installation lifecycle tests additionally exercise upgrades, interruption recovery, unsafe symlinks, unrelated-file preservation and repeated installation and removal.</p>
-<p>KDE service menus use <code>Type=Service</code>, which may not be handled correctly by generic desktop-entry validators. Use the project's KDE-specific menu tests for structural validation.</p>
-<p>Automated menu tests verify definitions and command arguments, but actual menu display and interaction should also be tested in Dolphin.</p>
-<h3 id="focused-gps-regression-tests">Focused GPS regression tests</h3>
-<p>Run the relevant GPS tests from the repository root.</p>
+<p>Use the actual source and runtime inventory when investigating a particular action. This table is a navigation aid, not an exhaustive module inventory.</p>
+<h2 id="development-checkpoint">Development checkpoint</h2>
+<p>The development repository is on natacha:</p>
+<pre><code>cd &quot;$HOME/tmp/kim6&quot;
+git status --short --branch
+git log -1 --oneline
+git diff --check</code></pre>
+<p>The development branch is recovery/kim-all.</p>
+<p>Read the canonical architecture standard before modifying processing, publication, dependencies or installation.</p>
+<p>Read the canonical UI design before changing dialogs, menus, navigation or preview behavior.</p>
+<h2 id="static-checks">Static checks</h2>
+<p>For applicable changed shell files:</p>
+<pre><code>bash -n src/bin/kim_all
+bash -n install.sh
+bash -n uninstall.sh</code></pre>
+<p>For changed Python files, run an appropriate syntax check.</p>
+<p>Use ShellCheck where available.</p>
+<pre><code>git diff --check</code></pre>
+<h2 id="focused-automated-tests">Focused automated tests</h2>
+<p>The test framework uses Python unittest and tests/run.py.</p>
+<p>Example:</p>
+<pre><code>python3 -B tests/run.py --pattern test_resize.py</code></pre>
+<p>Run the applicable focused test module or individual test.</p>
+<p>For Qt checks in an isolated headless environment:</p>
 <pre><code>export QT_QPA_PLATFORM=offscreen
-export PYTHONPATH=&quot;$PWD/src/bin:$PWD/tests&quot;
+export PYTHONPATH=&quot;$PWD/src/bin:$PWD/tests&quot;</code></pre>
+<p>The complete regression suite is available through:</p>
+<pre><code>python3 -B tests/run.py</code></pre>
+<p>Run it at designated stabilization and release checkpoints.</p>
+<p>Installer ownership and inventory checks are available through:</p>
+<pre><code>python3 -B tests/test_installation_inventory.py -v</code></pre>
+<p>Test adapters and shared fixtures are located in tests/support.py and tests/adapter.py.</p>
+<h2 id="installed-kdedolphin-testing">Installed KDE/Dolphin testing</h2>
+<p>Use the acceptance procedure in KIMNG_ARCHITECTURE.md.</p>
+<p>Typical complete working-tree deployment from natacha:</p>
+<pre><code>rsync -a --delete --exclude=&#39;.git/&#39; \
+    &quot;$HOME/tmp/kim6/&quot; \
+    coolian@homebase:/home/coolian/tmp/kim6/
 
-python3 -m unittest -v test_gps_source_io
-python3 -m unittest -v test_gps_ui_corrections
-python3 -m unittest -v test_metadata_gps_field_actions
-python3 -m unittest -v test_metadata_gps_formats
-python3 -m unittest -v test_acceptance_toolkit</code></pre>
-<p>Coverage includes independent map drafts, untouched sources, optional altitude and direction, coordinate projection, map zoom behavior, protected metadata inspection, reviewed destinations, cancellation and metadata publication.</p>
-<p>Offscreen Qt tests do not replace live testing in Dolphin.</p>
-<h3 id="github-fast-ci">GitHub fast CI</h3>
-<p>The fast workflow in <code>.github/workflows/ci.yaml</code> runs Bash syntax checks, ShellCheck, Python syntax checks, Dolphin UI and acceptance contracts, and selected critical overwrite and APNG regressions.</p>
-<p>A successful fast CI run does not indicate that every optional-format, graphical, source-integrity or integration test has run. Use the relevant focused tests during development and the complete regression suite for release verification.</p>
-<h2 id="installation-and-release-testing">Installation and Release Testing</h2>
-<p>The installation scripts support user, system-wide, and custom installation directories.</p>
-<p>The installer copies the KIMng executable, supporting resources, and Dolphin service menus. Running it again updates an existing installation.</p>
-<p>The uninstaller removes recognized KIMng-owned files and leaves unrelated files in place.</p>
-<p>Installation updates are performed one file at a time. An interrupted installation can be completed by running <code>install.sh</code> again.</p>
-<p>Before preparing a release:</p>
-<ol type="1">
-<li>Run the complete test suite and static checks.</li>
-<li>Verify all 12 Dolphin service-menu definitions, 94 executable static actions, and 5 separator blocks against the current source.</li>
-<li>Test installation, upgrading, and uninstallation using temporary directories.</li>
-<li>Test the menus in Dolphin on a supported KDE Plasma system.</li>
-<li>Review the installation instructions and user documentation.</li>
-</ol>
-<p>See <a href="INSTALL.html">INSTALL.md</a> for installation options.</p>
-<h2 id="contributions-and-translations">Contributions and Translations</h2>
-<p>Contributions should include a description of the change, relevant tests, and enough information to reproduce any bugs being fixed.</p>
-<p>Changes to file-processing operations should explain how existing source and destination files are preserved, particularly when error handling or overwriting is involved.</p>
-<p>Preserve historical author notices and GPL license headers.</p>
-<p>Translations are maintained in <code>po/</code> using the Python extraction tool and GNU gettext utilities (<code>xgettext</code>, <code>msgcat</code>, and <code>msgfmt</code>). When changing menu labels or other translated text, update the relevant translation sources and keep message identifiers consistent.</p>
-<p>For the project's origins and earlier contributors, see <a href="README.html#project-history">Project history</a>. More detailed upstream material remains in the source repository under <code>docs/archive/upstream/</code> and is not bundled with the offline User Guide.</p>
-<h2 id="file-publication-and-cancellation">File Publication and Cancellation</h2>
-<h3 id="staging-and-publication">Staging and publication</h3>
-<p>Generated media is first written to invocation-owned staging on the destination filesystem. The action checks the producer result and validates the staged artifact before publication. Create-new publication uses a no-clobber operation. Authorized replacement uses atomic replacement on supported local Linux filesystems. A failed rename is not followed by a destructive copy-over fallback.</p>
-<p>This provides atomic visibility for supported local filesystem operations; it is not a promise of crash durability. Directory-entry and file contents are not necessarily forced to stable storage. KIMng’s cooperative locking does not protect against every unrelated external writer. A non-cooperating program can still race with an operation or alter a target after it is published.</p>
-<p>Destination symlinks and ambiguous source/destination aliases are rejected where following them could change the object being processed. Safely resolved symlinked parent directories are allowed. Hard-linked selected files are rejected for in-place operations where modifying their shared inode could alter another name. Derived publication rejects source aliases. The current Gallery Publishing workflow creates a new directory or ZIP archive and does not recursively replace an occupied destination. Its publication snapshot includes the complete page and asset inventory, including multiple-page section output and unassigned content; approved paths are binding. Gallery chooser, editor, rendering, publishing, and browser verification are implemented in <code>kim_gallery_chooser.py</code>, <code>kim_photo_story_dialog.py</code>, <code>kim_story_publication.py</code>, <code>kim_story_publish.py</code>, and the gallery-specific tests. The <code>kim_all gallery</code> command opens the classic Image gallery creator directly and is also invoked by the Image gallery choice in the Dolphin <code>gallery-choose</code> workflow.</p>
-<p>Cleanup removes only staging files, directories and child processes owned by the current invocation. A producer failure, invalid result, cancellation or publication failure must not delete a pre-existing destination. Earlier completed batch results remain in place if a later item fails. Error and summary dialogs identify failed items rather than claiming a rejected output succeeded.</p>
-<h3 id="cancellation-and-process-ownership">Cancellation and process ownership</h3>
-<p>KDialog progress calls use the shared service/object reference parser. An explicit <code>wasCancelled=true</code> stops work. Explicit false permits work to continue. If the progress service disappears, the action treats that as an interruption and stops without claiming that disappearance proves the user clicked Cancel. A failed ownership query, failed method call while the service remains, or malformed reply is an error and also stops publication safely.</p>
-<p>Actions check for interruption before starting items and immediately before publishing staged output. Video producers run as invocation-owned FFmpeg processes; cancellation terminates only the owned producer, with bounded graceful termination and a forced stop if needed. Previously published batch outputs are retained.</p>
-<p>A KDE service-menu action accepts local files. Remote URL workflows are not silently treated as local pathnames; menu definitions restrict applicable selections to files. Newlines and certain ImageMagick filename metacharacters are rejected in actions whose current path or command syntax cannot represent them unambiguously. Spaces and Unicode are supported through quoted argument arrays and the selected-file argument boundary. Leading dashes are passed after <code>--</code> where the action supports that contract.</p>
-<h2 id="reporting-a-bug">Reporting a Bug</h2>
-<p>Include the KIMng version or commit, distribution/KDE and tool versions, exact action/options, a small synthetic or safely redacted sample when possible, expected and actual behavior, and the reported error. State whether the failure is repeatable. Never attach private images or videos without permission.</p>
-<h2 id="installer-safety-and-recovery">Installer Safety and Recovery</h2>
-<p>The installer uses the KIMng ownership marker, recognized dispatcher and service-menu ownership checks to distinguish managed content from unrelated files. A valid owned runtime with a missing dispatcher can be repaired. An unfamiliar dispatcher or unsafe symlink must still be refused. It refuses unrelated files with conflicting menu names and symlinked runtime or menu paths. Listed files are installed using temporary sibling files rather than broad filename globs. Unknown runtime files are preserved and prevent removal of their parent directory. Interrupted installations can be recovered by rerunning the installer.</p>
-<p>Installation is not a whole-tree transaction. There is no digest manifest, customization recovery copy, or automatic rollback. If interrupted, files already replaced stay replaced; rerunning the installer completes the remaining files. A hard kill or power loss can leave a hidden temporary sibling, which the installer does not glob-delete. Content at a known KIMng path is replaced on upgrade and removed on uninstall, so copy out any edits first. Each individual replacement uses a temporary sibling file, but the runtime and menus can temporarily contain files from different releases. Uninstall is likewise rerunnable but not transactional.</p>
-<h2 id="local-smoke-test">Local Smoke Test</h2>
-<p>Test web export with a synthetic JPEG rather than a personal image. Run from the repository root:</p>
-<pre class="sh"><code>work=$(mktemp -d)
-mkdir -- &quot;$work/output&quot;
-
-magick -size 640x480 xc:gray80 &quot;$work/input.jpg&quot;
-
-KIM_POLICY=create ./src/bin/kim_all webexport \
-  --output-dir &quot;$work/output&quot; \
-  --size 600x600 \
-  --quality 75 \
-  -- &quot;$work/input.jpg&quot;
-
-find &quot;$work/output&quot; -maxdepth 1 -type f -print</code></pre>
-<p>Check the output before removing the temporary directory. The original synthetic image is not overwritten. This test requires ImageMagick and the normal KIMng runtime dependencies.</p>
-<p>See <a href="commandconfig.html">Command and Configuration Reference</a> for additional options.</p>
-<h2 id="documentation-screenshot-assets">Documentation screenshot assets</h2>
-<p>Application screenshot assets are stored in <code>docs/images/screenshots/</code>. The illustrated documentation contains 23 screenshots of Dolphin menus and application dialogs. Replace these with approved, individually anonymized screenshots during release preparation.</p>
-<p>The User Guide places these images alongside the relevant workflow instructions.</p>
-<p>Screenshots must accurately depict KDE Plasma/Dolphin and KIMng. Preserve actual application controls, image previews, and maps. Remove identifying usernames, hostnames, personal paths, and identifying filenames before publication.</p>
-<p>Do not replace real image or map content with generic placeholders, and do not combine individual dialogs into screenshot montages.</p>
-<p>Preserve approved screenshots without recompression or resizing. Use descriptive alt text, task-oriented captions, and links to the full-resolution images.</p>
-<p>The generated HTML reference pages are built from Markdown sources. Regenerate them after documentation changes.</p>
-<h2 id="building-the-offline-html-user-guide">Building the offline HTML User Guide</h2>
-<p>Markdown is the authoritative documentation source. The illustrated landing page is maintained in <code>docs/index.html</code>, and the reference pages under <code>docs/reference/</code> are generated from Markdown.</p>
-<p>Pandoc is required to build the reference pages, but is not required for users viewing the installed User Guide.</p>
-<p>During a normal non-root installation from a writable checkout, <code>./install.sh</code> automatically regenerates the HTML reference pages when Python 3 and Pandoc are available. This happens before the files are installed, so a separate documentation build command is not normally necessary.</p>
-<p>If both tools are available but the installer is running as root or the reference directory is not writable, the installer checks the generated pages without modifying the checkout. Stale pages cause installation to stop with an error.</p>
-<p>If Python 3 or Pandoc is unavailable, installation uses the generated HTML already included in the repository. Release builds must therefore include current generated pages.</p>
-<p>The landing page (<code>docs/index.html</code>) is intentionally maintained by hand. Automatic regeneration covers the Markdown-derived reference pages, not the landing page's examples, illustrations, or layout.</p>
-<p>After editing Markdown, run:</p>
-<pre><code>python3 tools/build_manual.py</code></pre>
-<p>Check that the generated reference pages are up to date:</p>
-<pre><code>python3 tools/build_manual.py --check</code></pre>
-<p>Run the documentation tests:</p>
-<pre><code>python3 -B tests/run.py --pattern test_documentation.py</code></pre>
-<p>Commit generated HTML alongside its Markdown source changes. Do not edit <code>docs/reference/</code> directly.</p>
-<p>The landing page, stylesheet and illustrations are maintained separately. Their content and presentation must be reviewed when corresponding user-facing functionality changes.</p>
-<h2 id="deferred-enhancements">Deferred Enhancements</h2>
-<p>The following improvements are deferred. They are not implemented in the current development checkout.</p>
-<h3 id="format-aware-dolphin-menu-filtering">Format-aware Dolphin menu filtering</h3>
-<p>Investigate hiding redundant or inapplicable conversion actions according to the selected image format. For example, <strong>Convert to JPEG</strong> would normally be unnecessary when only JPEG images are selected.</p>
-<p>The design must account for KDE service-menu MIME filtering, mixed-format batch selections, and situations where same-format re-encoding remains useful. Runtime format and encoder validation must remain in place regardless of menu visibility.</p>
-<h3 id="translation-infrastructure-and-localization">Translation infrastructure and localization</h3>
-<p>KIMng currently ships with English source strings only. The seven obsolete translation catalogs were retired after the English interface and Dolphin service menus changed substantially.</p>
-<p>The gettext infrastructure remains available for future localization. The current <code>po/kimng.pot</code> template was rebuilt from the active unified dispatcher, active Python source files, and all active Dolphin menu templates. Archived scripts and historical documents were excluded.</p>
-<p>To regenerate the template after additional English UI changes, run:</p>
-<pre class="sh"><code>python3 -B tools/extract_messages.py
-python3 -B tools/extract_messages.py --check</code></pre>
-<p>The extractor requires GNU <code>xgettext</code>, <code>msgcat</code>, and <code>msgfmt</code>. It reads <code>gettext</code> calls in <code>src/bin/kim_all</code>, explicitly marked Python messages (<code>tr</code>, <code>_</code>, <code>N_</code>, <code>gettext</code>, and <code>ngettext</code>), and <code>_Name</code> / <code>_X-KDE-Submenu</code> values in all 12 desktop templates. It merges and validates a fresh template, so removed messages do not linger. Source references are relative to the repository, including desktop references. Temporary extraction files stay outside the checkout. The header date defaults to the last Git commit time; set <code>SOURCE_DATE_EPOCH</code> to use a different reproducible timestamp. The runtime gettext domain and template basename are both <code>kimng</code>.</p>
-<p>Future language catalogs can be created from this template. Do not reuse the retired catalogs as translations for the current application.</p>
-<p>Not every Python dialog string currently has a translation marker. Full graphical-interface localization remains future work. English source strings are used as the fallback without overriding the user's system locale settings.</p>
-<p>File-safety warnings, destructive-operation confirmations, placeholders, filenames, and command terminology require particular care when new translations are prepared.</p>
+ssh coolian@homebase \
+    &#39;cd /home/coolian/tmp/kim6 &amp;&amp; bash install.sh &amp;&amp; kbuildsycoca6&#39;</code></pre>
+<p>Launch the graphical test environment from natacha:</p>
+<pre><code>homebase-dolphin</code></pre>
+<p>Do not perform an unsolicited commit or push.</p>
+<h2 id="menus-and-action-references">Menus and action references</h2>
+<p>Dolphin service-menu templates use the selected file placeholder and an explicit option separator:</p>
+<pre><code>kim_all compress --recommended -- %F</code></pre>
+<p>Inspect the actual templates and dispatch implementation when changing an action. See:</p>
+<ul>
+<li><a href="ACTIONS.html">Action inventory</a></li>
+<li><a href="commandconfig.html">Command configuration</a></li>
+<li><a href="FORMATS.html">Supported formats</a></li>
+<li><a href="RECIPES.html">Recipes</a></li>
+</ul>
+<h2 id="documentation">Documentation</h2>
+<p>User-facing documentation is maintained in its appropriate Markdown source.</p>
+<p>Generated HTML reference pages must be regenerated using the repository's documentation builder, not edited directly.</p>
+<p>Inspect the supported builder options:</p>
+<pre><code>python3 tools/build_manual.py --help</code></pre>
+<p>User Guide screenshot assets belong in docs/images/screenshots/.</p>
+<p>For installation details, see <a href="INSTALL.html">INSTALL.md</a>.</p>
+<h2 id="translations-and-contributions">Translations and contributions</h2>
+<p>Translation sources are maintained under po/.</p>
+<p>Inspect the supported extraction options:</p>
+<pre><code>python3 tools/extract_messages.py --help</code></pre>
+<p>Preserve existing author notices and GPL license headers.</p>
+<p>Bug reports should identify the action, source format, settings, reproduction steps, actual result, expected result and relevant diagnostic output.</p>
+<p>Development reports should identify changed files, qualification, known limitations and acceptance status.</p>
 
       </article>
     </main>

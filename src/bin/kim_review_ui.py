@@ -1,8 +1,8 @@
 """Small native review display helpers. These never change processing plans."""
-from PySide6.QtCore import QByteArray, QDataStream, QRect, QSettings, QSize, Signal
+from PySide6.QtCore import QByteArray, QDataStream, QRect, QSettings, QSize, Signal, Qt
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import (
-    QApplication, QDialogButtonBox, QFileDialog, QHBoxLayout, QLabel,
+    QApplication, QComboBox, QDialogButtonBox, QFileDialog, QHBoxLayout, QLabel,
     QLineEdit, QPushButton, QVBoxLayout, QWidget,
 )
 from pathlib import Path
@@ -105,6 +105,111 @@ def review_buttons(row, approve, cancel, *, back=None):
     box.rejected.connect(cancel)
     row.addWidget(box)
     return apply, box, previous
+
+
+# Dedicated roles avoid colliding with existing action-specific roles.
+REVIEW_ENTRY_ROLE = Qt.UserRole + 20
+REVIEW_STATUS_ROLE = Qt.UserRole + 21
+
+
+class ReviewTableControls(QWidget):
+    """Sorting and status filtering without changing the approved plan."""
+
+    def __init__(self, table, parent=None):
+        super().__init__(parent)
+        self.table = table
+        self.populating = False
+        self.sort_column = -1
+        self.sort_order = Qt.AscendingOrder
+
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+
+        label = QLabel('Show:')
+        self.status = QComboBox()
+        self.status.setAccessibleName('Filter review status')
+
+        for text, value in (
+            ('All images', ''),
+            ('Ready', 'change'),
+            ('Skipped', 'skip'),
+            ('Blocked', 'error'),
+        ):
+            self.status.addItem(text, value)
+
+        label.setBuddy(self.status)
+        layout.addWidget(label)
+        layout.addWidget(self.status)
+        layout.addStretch()
+
+        header = self.table.horizontalHeader()
+        header.setSectionsClickable(True)
+        header.sortIndicatorChanged.connect(self.sort_changed)
+        self.status.currentIndexChanged.connect(self.apply_filter)
+
+    def begin_population(self):
+        self.populating = True
+        self.table.setSortingEnabled(False)
+        self.setEnabled(False)
+
+    def finish_population(self):
+        self.populating = False
+        header = self.table.horizontalHeader()
+
+        column = self.sort_column
+        if column >= self.table.columnCount():
+            column = -1
+
+        # Initially preserve the plan's original display order.
+        header.setSortIndicator(column, self.sort_order)
+        self.table.setSortingEnabled(True)
+        header.setSortIndicatorShown(column >= 0)
+
+        self.setEnabled(True)
+        self.apply_filter()
+
+    def sort_changed(self, column, order):
+        if self.populating:
+            return
+
+        self.sort_column = column
+        self.sort_order = order
+        self.table.horizontalHeader().setSortIndicatorShown(column >= 0)
+        self.apply_filter()
+
+    def apply_filter(self, *_):
+        if self.populating:
+            return
+
+        wanted = self.status.currentData()
+        table = self.table
+
+        current = table.currentRow()
+        first_visible = -1
+
+        table.setUpdatesEnabled(False)
+        try:
+            for row in range(table.rowCount()):
+                item = table.item(row, 0)
+                visible = item is not None and (
+                    not wanted or
+                    item.data(REVIEW_STATUS_ROLE) == wanted
+                )
+                table.setRowHidden(row, not visible)
+
+                if visible and first_visible < 0:
+                    first_visible = row
+        finally:
+            table.setUpdatesEnabled(True)
+
+        if current < 0 or table.isRowHidden(current):
+            table.clearSelection()
+            if first_visible >= 0:
+                table.setCurrentCell(first_visible, 0)
+                table.selectRow(first_visible)
+            else:
+                table.setCurrentCell(-1, -1)
+
 
 
 class DestinationControls(QWidget):

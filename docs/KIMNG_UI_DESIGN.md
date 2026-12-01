@@ -1,0 +1,485 @@
+# KIMng UI design
+
+Version 1.0 | December 1, 2026
+
+This is the sole authoritative KIMng user-interface and interaction
+design standard.
+
+Companion document: [KIMng Architecture](KIMNG_ARCHITECTURE.md).
+
+MUST denotes a mandatory requirement. SHOULD denotes the default,
+with justified exceptions. MAY denotes permitted behavior.
+
+Requirements apply to compatible workflows. Existing specialized,
+explicitly accepted behavior remains protected until deliberately
+changed. A design requirement does not by itself authorize unrelated
+implementation work.
+
+The accepted Convert PDF pages to images workflow remains a reference
+for compact settings, review, destination, progress and navigation.
+It is not a requirement that every dialog use identical controls.
+
+## UI01: Native KDE foundation
+
+- UI01-001 MUST use KDE Plasma 6, Dolphin, Qt 6 and native PySide6
+  widgets, with Breeze as the reference visual foundation.
+- UI01-002 MUST honor the active system theme, palette, fonts,
+  style metrics, scaling and accessibility.
+- UI01-003 MUST prefer existing shared semantic icon mappings and
+  QIcon.fromTheme. No competing icon library, custom action icon
+  assets or independently styled application theme.
+- UI01-004 MUST use text as well as color to communicate status.
+- UI01-005 MAY use approved KIMng branding artwork.
+- UI01-006 SHOULD use native file and directory dialogs, except
+  where specialized image selection provides necessary functionality.
+
+## UI02: Titles, language and menus
+
+- UI02-001 MUST use US English, sentence case, descriptive action
+  names and no em dashes. Prefer image over photo where practical.
+- UI02-002 MUST identify KIMng and the action in workflow titles.
+  Use consistent separators and distinguish Settings, Review Changes,
+  Progress and ordinary completion or inspection windows.
+- UI02-003 MUST use User Guide for the application manual.
+- UI02-004 MUST preserve approved menu labels, including:
+  - Resize with custom settings…
+  - Rotate by custom angle…
+  - Compress using recommended settings
+  - Compress using maximum compression
+  - Compress with custom settings…
+  - Send via email
+  - View GPS metadata
+  - Edit GPS metadata
+- UI02-005 SHOULD use ellipses for commands that request further
+  input, without reopening settled menu wording unnecessarily.
+- UI02-006 MUST preserve approved menu groupings. Conversion
+  precedes compression. Respect KF6 nested-submenu limitations.
+  PDF conversion and image extraction belong in Convert/Compress.
+- UI02-007 MUST preserve correct service-menu MIME registration,
+  mixed-selection handling and installed action mappings.
+
+## UI03: Layout and geometry
+
+- UI03-001 MUST use native layouts, size policies and sensible
+  spacing, rather than fixed widget positioning.
+- UI03-002 SHOULD place source selection on the leading side,
+  settings centrally and previews adjacent to the settings
+  they describe, where useful.
+- UI03-003 MUST keep navigation at the bottom and visible.
+  Scroll the content rather than clipping primary buttons.
+- UI03-004 MUST persist applicable window sizes and splitter
+  states. Leave positioning to KDE and clamp saved dimensions
+  to the current available screen geometry.
+- UI03-005 SHOULD keep small batches compact while allowing
+  larger reviews to expand and resize.
+- UI03-006 SHOULD avoid excessive empty areas, unnecessary
+  pages, nested dialogs and horizontal scrolling.
+- UI03-007 MUST support readable filenames, useful column widths
+  and user resizing of applicable table columns. Persist column
+  widths when this materially improves the workflow.
+- UI03-008 SHOULD prefer standard presets plus a Custom choice
+  for numerical settings with established presets.
+
+The accepted PDF resolution choices are 72, 96, 150, 200, 300
+and 600 DPI, plus Custom.
+
+## UI04: Buttons, roles and icons
+
+- UI04-001 MUST place Back at the far left with a theme left-arrow
+  icon. Show it only when a preceding workflow stage exists.
+- UI04-002 MUST use Review or Review Changes to advance to
+  review, and Apply or Apply Changes to authorize execution.
+  Use the approved green check convention.
+- UI04-003 MUST use Cancel with the approved red X convention.
+  Cancel is not Back, Delete or Discard.
+- UI04-004 MUST use appropriate QDialogButtonBox semantic roles
+  and native KDE ordering. Connect actual workflow callbacks.
+  AcceptRole and ApplyRole are not interchangeable.
+- UI04-005 MUST disable unavailable actions, prevent duplicate
+  execution and provide a discoverable reason for disabled actions.
+- UI04-006 SHOULD use recognizable icons with text. Icon-only
+  controls require meaningful accessible names and tooltips.
+- UI04-007 MUST verify actual Breeze icon appearance on homebase.
+  Do not install additional icon packages without approval.
+
+Standard navigation:
+
+    [Back]                        [Review / Apply] [Cancel]
+
+Candidate theme mappings include go-previous, dialog-ok-apply,
+dialog-cancel, document-open-folder, search, configure, list-add,
+list-remove and edit-delete. These are semantic candidates,
+not proof that every mapping is qualified on homebase.
+
+Use kim_dialog_buttons.py for established icon presentation.
+Use the applicable shared review/layout components for navigation.
+
+## UI05: Selection and source identification
+
+- UI05-001 MUST retain the actual selection and distinguish
+  applicable, unsupported, skipped and blocked sources.
+  Never silently omit files.
+- UI05-002 SHOULD reuse existing selection and protected
+  thumbnail infrastructure.
+- UI05-003 MUST show readable filenames, provide full paths
+  where necessary and distinguish duplicate basenames.
+- UI05-004 MUST preserve selection on Back and invalidate
+  plans when the selection changes.
+- UI05-005 MUST enforce genuine cardinality constraints:
+  Icons uses one image; Metadata Compare uses two images.
+- UI05-006 MUST support large selections without treating
+  ordinary batch sizes as exceptional conditions.
+
+## UI06: Settings and presets
+
+- UI06-001 MUST route presets through their common workflow.
+  Presets prefill settings and never bypass derivative review.
+- UI06-002 SHOULD reuse applicable dimension, aspect ratio,
+  resampling, quality, alignment, background, naming and
+  metadata-policy controls.
+- UI06-003 MUST show units, supported ranges and applicable
+  operation-specific limitations.
+- UI06-004 MUST preserve accepted format-specific settings,
+  including Lanczos, bicubic and nearest resampling where
+  supported. Do not equate unlike encoder quality scales.
+- UI06-005 MUST validate settings and explain invalid fields
+  inline where practical.
+
+Ordinary settings layout:
+
+1. Selected inputs and relevant source information.
+2. Operation-specific controls.
+3. Optional advanced controls.
+4. Applicable preview.
+5. Destination controls, where required.
+6. Bottom navigation.
+
+## UI07: Preview and initial responsiveness
+
+- UI07-001 MUST keep preview geometry stable during loading,
+  rerendering and error states.
+- UI07-002 MUST reject stale results and cancel superseded
+  work where feasible.
+- UI07-003 MUST distinguish Original and Planned previews.
+  Preserve specialized actual-size previews where accepted.
+- UI07-004 MUST use protected reads and identity-aware caches.
+  Do not rerender for filename or destination changes alone.
+- UI07-005 MUST communicate loading and failure clearly.
+  Never present stale previews as current.
+- UI07-006 MUST preserve aspect ratio, transparency and
+  specialized SVG, PSD, animation, PDF and video constraints.
+- UI07-007 MUST display the first usable window before costly
+  source inspection. Target one second where practical on
+  a local filesystem.
+- UI07-008 MUST keep expensive inspection, decoding and
+  rendering off the GUI thread.
+- UI07-009 MUST prioritize selected and visible images when
+  scheduling thumbnail work.
+- UI07-010 MUST keep thumbnail caches bounded and avoid
+  loading every full-resolution image into memory.
+- UI07-011 MUST keep navigation and cancellation responsive
+  during inspection, preview generation and large table loading.
+
+A representative preview is not proof of successful final encoding.
+The architecture standard governs rendering and validation fidelity.
+
+## UI08: Destination
+
+- UI08-001 MUST default independent derivatives to
+  Beside each source, including mixed source directories.
+- UI08-002 MUST place applicable destination controls near
+  the bottom, above navigation, with deliberate spacing.
+- UI08-003 MUST use an editable destination path field where
+  applicable. A blank field means Beside each source.
+- UI08-004 MUST provide Change Destination… using the native
+  directory chooser, and display the exact selected directory.
+- UI08-005 MUST update the reviewed plan when the destination
+  changes. Old approval becomes invalid.
+- UI08-006 MUST preserve specialized bundle semantics,
+  including exact folder or archive name and relative inventory.
+
+Ordinary presentation:
+
+    Destination                 [Change Destination…]
+    Beside each source
+    [blank editable path field]
+
+Do not replace an established editable field with an
+unnecessarily restrictive label.
+
+## UI09: Names and collision presentation
+
+- UI09-001 MUST display exact planned names, extensions and
+  output directories.
+- UI09-002 MUST distinguish existing-file and intra-batch
+  conflicts and show affected items and reasons.
+- UI09-003 MAY propose deterministic collision numbering
+  before approval where the operation permits it. Display
+  the exact resulting filename and warning.
+- UI09-004 MUST NOT silently rename or redirect a target
+  after approval.
+- UI09-005 MUST protect originals and require established
+  explicit authorization for applicable overwrite workflows.
+
+## UI10: Review Changes
+
+- UI10-001 MUST present mandatory Review Changes for all
+  derivative-producing workflows, including presets and Recipes.
+- UI10-002 MUST show the source, proposed operation, exact
+  output, destination, applicable original/planned preview,
+  warnings and skipped or blocked entries.
+- UI10-003 MUST use Original / Planned for equivalent image
+  columns and Current / Proposed for renaming or relevant
+  metadata changes. Preserve specialized PDF terminology:
+  Input, Pages, Output, Destination, Action, Status.
+- UI10-004 MUST retain specialized review models where
+  operation semantics differ, including bundle inventories,
+  PDF pages and metadata proposals.
+- UI10-005 MUST enable Apply only after required planning,
+  validation and previews are complete.
+- UI10-006 MUST bind execution to the exact approved plan.
+  Material input changes invalidate approval.
+- UI10-007 MUST display the exact folder or ZIP name and
+  output inventory for Icons and applicable bundle publishers.
+- UI10-008 MUST show concise counts of selected sources,
+  ready outputs, skipped items, warnings and blocked items.
+  Distinguish source counts from output counts.
+- UI10-009 MUST show readable selected-entry details and
+  applicable diagnostic reasons. Use real line breaks.
+  Avoid generic boilerplate and fabricated estimates.
+- UI10-010 MUST enable sorting of compatible data-oriented
+  columns, including source, planned output, destination,
+  action and status. Use numeric sorting for numeric values.
+- UI10-011 MUST associate selected details, previews,
+  diagnostics and background results with stable entry
+  identities, not mutable display row positions.
+- UI10-012 MUST provide status filtering for large review
+  inventories, including Ready, Skipped and Blocked where
+  those states are applicable.
+- UI10-013 MUST ensure sorting and filtering change only
+  presentation, never execution order, selection authorization
+  or approved source-to-output mappings.
+- UI10-014 MUST permit explicit partial approval of ready
+  entries in independent derivative-producing batches
+  where the operation's safety contract permits it.
+- UI10-015 MUST disclose the exact number and identity of
+  excluded blocked and skipped items, including reasons.
+  Apply must remain disabled if no actionable entries remain.
+- UI10-016 MUST NOT permit partial approval to bypass
+  interdependent, transactional or composed-operation
+  guarantees. These require specialized assessment.
+
+Sequence editors are not ordinary sortable inventories.
+Recipe steps, slideshow sequences, album pages and collage
+arrangements retain deliberate user-defined ordering.
+
+Blocked items must remain inspectable after filtering.
+Sorting must never cause the wrong preview or warning
+to be displayed for a selected image.
+
+- UI10-017 MUST keep the standard Apply Changes button label.
+  Actionable counts belong in the review summary.
+- UI10-018 MUST omit irrelevant zero-count warning, skipped
+  and blocked categories from review summaries.
+- UI10-019 MUST disclose independent partial approval concisely.
+  Use Only ready images will be processed where appropriate.
+  Retain individual reasons and status filtering.
+
+## UI11: Navigation and state
+
+- UI11-001 MUST preserve settings, selection and unsaved
+  drafts on Back and authorized subworkflow return.
+- UI11-002 MUST distinguish Back, Cancel, Apply and Close.
+  Preserve the accepted Crop Cancel-to-settings exception.
+- UI11-003 MUST ensure Enter, Escape and window close cannot
+  bypass approval or silently discard consequential edits.
+- UI11-004 SHOULD reuse existing review windows rather than
+  accumulate unnecessary nested modal dialogs.
+- UI11-005 MUST preserve metadata drafts across GPS viewing
+  and proposal preparation. Returning a proposal does not
+  authorize writing.
+
+## UI12: Progress and cancellation
+
+- UI12-001 MUST display meaningful progress during lengthy
+  inspection and execution, including action or recipe name,
+  current item, total and operation stage.
+- UI12-002 MUST keep cancellation responsive and distinguish
+  cancellation requested from cancellation completed.
+- UI12-003 MUST prevent repeated Apply while running and
+  report already published outputs accurately.
+- UI12-004 MUST report relevant succeeded, failed, skipped,
+  cancelled and remaining counts.
+- UI12-005 MUST distinguish sources, pages, frames and
+  outputs when one input produces multiple results.
+- UI12-006 MUST reuse existing progress infrastructure where
+  applicable, including established KDialog/D-Bus discovery
+  and job accounting.
+- UI12-007 MUST close owned progress windows after success,
+  failure or cancellation, including initialization errors.
+- UI12-008 MUST report progress service failures truthfully.
+  A missing service does not establish that the user clicked
+  Cancel or that processing succeeded.
+
+## UI13: Completion and errors
+
+- UI13-001 MUST report actual failures, skips, partial success
+  and relevant output locations.
+- UI13-002 MUST return ordinary successful file operations
+  to Dolphin without redundant completion popups.
+- UI13-003 MAY retain an interactive completed window where
+  specifically accepted or where another action is useful,
+  such as the Icon Generator's continuing workflow.
+- UI13-004 MUST reserve modal interruption for meaningful
+  blocking failures, confirmation or necessary acknowledgement.
+- UI13-005 MUST identify the affected source or output and
+  provide actionable diagnostic information.
+- UI13-006 MUST distinguish warnings from errors and never
+  conceal failures under the silent-success convention.
+
+- UI13-007 MUST distinguish deliberate cancellation from
+  processing failure. Use informational presentation when
+  the user cancelled and no processing failures occurred.
+- UI13-008 MUST distinguish completed skips, review exclusions,
+  cancelled active work and inputs never processed.
+- UI13-009 MUST present compact outcome counts by default.
+  Long filename lists and diagnostic text belong in optional
+  expandable, selectable, copyable details with word wrapping.
+- UI13-010 MUST preserve action-specific completion titles
+  and avoid error icons for successful deliberate cancellation.
+
+## UI14: Persistence
+
+- UI14-001 MUST persist appropriate non-sensitive preferences,
+  geometry and splitter state using existing infrastructure.
+- UI14-002 MUST reset destructive authorization and sensitive
+  transient state at new invocation.
+- UI14-003 MUST distinguish session state from persistent
+  preferences. Back does not authorize permanent storage
+  of sensitive data.
+
+## UI15: Metadata and specialized safety presentation
+
+- UI15-001 MUST present the actual safety contract defined
+  by KIMNG_ARCHITECTURE.md.
+- UI15-002 MUST preserve explicit metadata source, language
+  and sidecar targets. Metadata Editor remains a read-only
+  change planner until separately authorized writing exists.
+- UI15-003 MUST preserve source provenance, rights controls,
+  alternate representations and operation-specific warnings.
+- UI15-004 MUST keep GPS proposals separate from actual
+  writes and retain independent per-image location drafts.
+- UI15-005 MUST respect map-loading preferences, privacy
+  controls and system/metric unit settings.
+
+## UI16: Dialog archetypes
+
+| Type | Main regions |
+|---|---|
+| Settings | Selection, controls, preview, validation, navigation |
+| Review | Summary, exact plan, details, destination, navigation |
+| Inspection | Selection, search, details, authorized follow-on actions |
+| Structured editor | Tree/list, editor, optional preview, save/review controls |
+| Visual editor | Canvas/map, settings, preview and navigation |
+| Bundle publisher | Settings, inventory, exact output, preview, review |
+| Progress | Stage, source, counts, cancellation, actual outcome |
+| Preferences | Logical categories and appropriate standard buttons |
+| Simple utility | Minimal content and semantic navigation |
+
+UI16-001 MUST justify departures based on actual workflow
+requirements rather than forcing every dialog into a universal
+implementation.
+
+## UI17: Accessibility
+
+- UI17-001 MUST support keyboard traversal, visible focus,
+  label association, accessible names and readable contrast.
+- UI17-002 MUST avoid color-only status and tooltip-only
+  essential information.
+- UI17-003 SHOULD use sensible default focus, native keyboard
+  behavior and readable full paths.
+- UI17-004 SHOULD use QLabel buddies and explicit mnemonics
+  where appropriate. Avoid duplicate accessible names.
+- UI17-005 MUST provide selectable diagnostic details and
+  useful tooltips for truncated table values.
+
+## UI18: Shared component ownership
+
+- UI18-001 MUST inspect existing components before creating
+  new widgets or dialogs.
+- UI18-002 MUST reuse compatible navigation, selection,
+  destination, review and preview infrastructure.
+- UI18-003 MUST avoid universal monolithic dialogs, deep
+  inheritance and unnecessary action-specific conditionals
+  within generic components.
+- UI18-004 MUST preserve specialized renderers, models and
+  interaction requirements.
+- UI18-005 MUST extend shared table behavior and thumbnail
+  scheduling to compatible dialogs incrementally, rather
+  than repeatedly creating individual fixes.
+
+Primary existing component locations include:
+
+- kim_dialog_buttons.py
+- kim_review_ui.py
+- kim_photo_selection.py
+- kim_preview.py
+- kim_action_dialog.py
+- kim_image_ops_dialog.py
+- kim_job.py
+- kim_job_process.py
+
+## UI19: Recipe-specific interaction
+
+- UI19-001 MUST maintain prominent, readable Built-ins and
+  User navigation roots with appropriate folder hierarchy.
+- UI19-002 MUST share recipe discovery between editor and
+  runner, including case-insensitive multi-token AND search
+  over names, complete descriptions and ancestor folder paths.
+- UI19-003 MUST support descriptions of up to 255 Unicode
+  code points, with appropriate validation and a live counter.
+  Search the complete description, not its visible excerpt.
+- UI19-004 MUST protect shipped recipe definitions. Personal
+  copies and authorized local description overrides remain
+  distinct from packaged operations.
+- UI19-005 MUST preserve dirty drafts and the active recipe
+  during search, filtering and keyboard focus movement.
+  Deliberate recipe activation follows Save/Discard/Cancel.
+- UI19-006 MUST retain readable resizable editor regions,
+  ordered steps, parameters and a collapsible preview
+  or equivalent usable constrained-width layout.
+- UI19-007 MUST distinguish organizational folders from
+  Dolphin shortcut publication.
+- UI19-008 MUST show import/export grouping, destinations,
+  conflicts and relevant warnings without executing recipes.
+- UI19-009 MUST protect recipes when deleting folders.
+  Show descendant counts, require confirmation and move
+  affected recipes to Unfiled rather than deleting them.
+- UI19-010 MUST preserve selected image queues, recipe
+  preflight, destination settings, repair paths and mandatory
+  review when switching between editor and runner.
+
+## UI20: Acceptance
+
+Verify affected requirements in actual KDE/Dolphin on homebase.
+
+Check titles, native widgets, icon appearance, button ordering,
+keyboard behavior, theme readability, window sizing, selection,
+preview stability, sorting, filtering, destination mapping,
+warnings, progress and cancellation as applicable.
+
+For scalable workflows, verify selections of 1, 10, 100,
+500 and 1,000 images, including mixed valid and blocked inputs.
+
+Headless Qt tests do not establish graphical acceptance.
+Only explicit user acceptance closes an implementation milestone.
+
+## External references
+
+- KDE Human Interface Guidelines: https://develop.kde.org/hig/
+- Qt QDialogButtonBox: https://doc.qt.io/qt-6/qdialogbuttonbox.html
+- Qt QSplitter: https://doc.qt.io/qt-6/qsplitter.html
+- Qt geometry restoration: https://doc.qt.io/qt-6/restoring-geometry.html
+
+These references inform the design. They do not override
+explicitly accepted KIMng-specific interaction conventions.

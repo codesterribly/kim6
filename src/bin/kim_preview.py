@@ -4,6 +4,7 @@ Plans are invocation-private scratch data, never user exports. Only the existing
 kim_all publishers write images. Filename seeds come from its policy/affix rules.
 """
 import contextlib
+import copy
 import datetime as dt
 import json
 import os
@@ -544,13 +545,19 @@ def conversion_plan(entry,config,registry):
         )
 
 
-def build_plan(operation,policy,files,config=None,seeds=None,progress=lambda *_:None,cancelled=lambda:False):
+def build_plan(operation,policy,files,config=None,seeds=None,progress=lambda *_:None,cancelled=lambda:False,conversion_cache=None):
     config=dict(config or {},policy=policy); reserved=set(); identities=set(); entries=[]
     registry = None
+    conversion_context = None
     if operation == 'convert':
         with inspection_context(cancelled=cancelled):
             result = run_process(['magick', '-list', 'format'], text=True)
-            registry = FormatRegistry.parse(result.stdout if result.returncode == 0 else '')
+            registry_output = result.stdout if result.returncode == 0 else ''
+            registry = FormatRegistry.parse(registry_output)
+            conversion_context = (
+                json.dumps(config, sort_keys=True),
+                registry_output,
+            )
     number=[config.get('start',1),config.get('value',''),config.get('padding',3)]
     with inspection_context(cancelled=cancelled):
         for index,path in enumerate(files):
@@ -608,12 +615,42 @@ def build_plan(operation,policy,files,config=None,seeds=None,progress=lambda *_:
                     elif operation=='strip': removal_plan(entry,config)
                     elif operation=='date': date_plan(entry,config)
                     elif operation=='convert':
-                        try:
-                            conversion_plan(entry,config,registry)
-                        except InapplicableConversion as exc:
-                            entry['status']='skip'
-                            entry['skip_reason']=str(exc)
-                            entry['input_format']=entry.get('input_format','Image')
+                        # Source inspection is independent of the
+                        # proposed output directory. Cache only
+                        # successfully qualified source observations,
+                        # before allocating any destination.
+                        cache_key = (
+                            source,
+                            tuple(entry['identity']),
+                            conversion_context,
+                        )
+                        cached = (
+                            conversion_cache.get(cache_key)
+                            if conversion_cache is not None
+                            else None
+                        )
+
+                        if cached is not None:
+                            entry = copy.deepcopy(cached)
+                        else:
+                            try:
+                                conversion_plan(entry,config,registry)
+                            except InapplicableConversion as exc:
+                                entry['status']='skip'
+                                entry['skip_reason']=str(exc)
+                                entry['input_format']=entry.get('input_format','Image')
+
+                            if identity(source) != entry['identity']:
+                                raise ValueError(
+                                    'Source changed during inspection; '
+                                    'review a fresh plan.'
+                                )
+
+                            if conversion_cache is not None:
+                                conversion_cache[cache_key] = copy.deepcopy(entry)
+
+                        # Destination allocation and collision checks
+                        # below run afresh for every plan.
                     else: raise ValueError('Unsupported preview operation')
                     candidate=seeds[index] if seeds else source
                     effective='create' if entry.get('psd') else policy
@@ -720,6 +757,78 @@ def date_approval_plan(plan):
         for entry in approved['entries']
     ):
         raise ValueError('No eligible date changes to apply.')
+
+    verify_plan(approved)
+    return approved
+
+
+
+def convert_approval_plan(plan):
+    """Construct the exact authorized independent conversion subset."""
+    import copy
+
+    if plan.get('operation') != 'convert' or plan.get('policy') != 'create':
+        raise ValueError('Expected an independent create-only conversion.')
+
+    approved = copy.deepcopy(plan)
+
+    entries = plan['entries']
+
+    if any(
+        entry['status'] not in ('change', 'skip', 'error')
+        for entry in entries
+    ):
+        raise ValueError('Unexpected conversion review state.')
+
+    approved['excluded_entries'] = [
+        {
+            'source': entry['source'],
+            'status': entry['status'],
+            'reason': entry.get('error') or entry.get(
+                'skip_reason', 'No conversion required'
+            ),
+        }
+        for entry in entries
+        if entry['status'] != 'change'
+    ]
+
+    approved['entries'] = [
+        entry for entry in approved['entries']
+        if entry['status'] == 'change'
+    ]
+
+    if not approved['entries']:
+        raise ValueError('No eligible images to convert.')
+
+    # An output must not alias any selected source, even
+    # when that source is excluded from execution.
+    selected_paths = {
+        absolute(entry['source']) for entry in entries
+    }
+
+    selected_identities = {
+        tuple(entry['identity'][:2])
+        for entry in entries
+        if entry.get('identity')
+    }
+
+    targets = set()
+
+    for entry in approved['entries']:
+        if entry.get('publication') != 'create':
+            raise ValueError('Unexpected replacement authorization.')
+
+        target = absolute(entry['target'])
+
+        if target in selected_paths or target in targets:
+            raise ValueError('Unsafe approved conversion target: ' + target)
+
+        destination = entry.get('destination', {}).get('entry')
+
+        if destination and tuple(destination[:2]) in selected_identities:
+            raise ValueError('Destination aliases a selected original.')
+
+        targets.add(target)
 
     verify_plan(approved)
     return approved
@@ -850,7 +959,8 @@ def qt_classes():
                                   QDialog,QComboBox,QPlainTextEdit,QSizePolicy)
 
     from kim_review_ui import (DestinationControls, clamp_review_geometry, remember_dialog_size,
-                               review_buttons, review_title)
+                               review_buttons, review_title, ReviewTableControls,
+                               REVIEW_ENTRY_ROLE, REVIEW_STATUS_ROLE)
 
     class PreviewView(QWidget):
         def __init__(self,parent=None):
@@ -859,6 +969,9 @@ def qt_classes():
             self.table=QTableWidget(0,5); self.table.setWordWrap(False); self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
             self.table.setHorizontalScrollMode(QAbstractItemView.ScrollPerPixel); self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
             self.table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
+            self.table_controls = ReviewTableControls(self.table, self)
+            self.table_controls.setEnabled(False)
+            layout.addWidget(self.table_controls)
             layout.addWidget(self.table)
             self.table.setIconSize(QSize(84, 64))
 
@@ -906,11 +1019,21 @@ def qt_classes():
             if not self._conversion_rows:
                 return
 
-            row = self.table.currentRow()
-            if not 0 <= row < len(self._conversion_rows):
+            item = self.table.item(self.table.currentRow(), 0)
+            if item is None:
+                self.impact_details.clear()
                 return
 
-            entry = self._conversion_rows[row]
+            entry_index = item.data(REVIEW_ENTRY_ROLE)
+            if not isinstance(entry_index, int):
+                self.impact_details.clear()
+                return
+
+            if not 0 <= entry_index < len(self.plan['entries']):
+                self.impact_details.clear()
+                return
+
+            entry = self.plan['entries'][entry_index]
             notes = list(entry.get('warnings', []))
 
             if entry['status'] == 'skip':
@@ -948,10 +1071,9 @@ def qt_classes():
                 self._thumbnail_timer.stop()
                 return
 
-            row, path, skipped = self._thumbnail_jobs.pop(0)
-            item = self.table.item(row, 0)
+            item, path, skipped = self._thumbnail_jobs.pop(0)
 
-            if item is None:
+            if item.tableWidget() is not self.table:
                 return
 
             try:
@@ -1127,6 +1249,8 @@ def qt_classes():
             self.plan = plan
             self._thumbnail_timer.stop()
             self._thumbnail_jobs.clear()
+            self.table_controls.begin_population()
+            self.table.clearContents()
 
             operation = plan['operation']
             entries = plan['entries']
@@ -1201,19 +1325,36 @@ def qt_classes():
                     else 'Explicitly approved replacement'
                 )
 
+            counts = [
+                f'Selected: {plan["total"]}',
+                f'Ready: {ready}',
+            ]
+
+            for label, count in (
+                ('Skipped', skipped),
+                ('Warnings', warnings),
+                ('Blocked', blocked),
+            ):
+                if count:
+                    counts.append(f'{label}: {count}')
+
             summary = (
                 f'{name}: {policy}\n'
-                f'Selected: {plan["total"]}   '
-                f'Ready: {ready}   '
-                f'Skipped: {skipped}   '
-                f'Warnings: {warnings}   '
-                f'Blocked: {blocked}'
+                + '   '.join(counts)
             )
 
             if not ready and not blocked:
                 summary += (
                     '\nNo selected files require this operation.'
                 )
+
+            partial_convert = (
+                operation == 'convert'
+                and plan['policy'] == 'create'
+            )
+
+            if partial_convert and (blocked or skipped):
+                summary += '\nOnly ready images will be processed.'
 
             self.summary.setText(summary)
 
@@ -1331,7 +1472,7 @@ def qt_classes():
 
             row = 0
 
-            for entry in entries:
+            for entry_index, entry in enumerate(entries):
                 status = entry['status']
 
                 status_label = {
@@ -1504,6 +1645,8 @@ def qt_classes():
                     for column, value in enumerate(values):
                         item = QTableWidgetItem(str(value))
                         item.setToolTip(tooltip)
+                        item.setData(REVIEW_ENTRY_ROLE, entry_index)
+                        item.setData(REVIEW_STATUS_ROLE, status)
 
                         if operation == 'copyright':
                             item.setData(
@@ -1538,7 +1681,7 @@ def qt_classes():
 
                     if operation in ('strip', 'convert'):
                         self._thumbnail_jobs.append((
-                            row,
+                            self.table.item(row, 0),
                             entry['source'],
                             status == 'skip',
                         ))
@@ -1568,18 +1711,34 @@ def qt_classes():
                 self.table.selectRow(0)
                 self.show_conversion_impacts()
 
+            self.table_controls.finish_population()
+
             if self._thumbnail_jobs:
                 self._thumbnail_timer.start()
 
-            return not blocked and ready > 0
+            return ready > 0 and (
+                not blocked or partial_convert
+            )
 
     class PlanWorker(QThread):
         progress=Signal(int,int,str)
-        def __init__(self,operation,policy,files,config,seeds,parent):
-            super().__init__(parent); self.arguments=(operation,policy,files,config,seeds); self.plan=None; self.error=None
+        def __init__(self,operation,policy,files,config,seeds,parent,conversion_cache=None):
+            super().__init__(parent)
+            self.arguments=(operation,policy,files,config,seeds)
+            self.plan=None
+            self.error=None
+            self.conversion_cache = dict(conversion_cache or {})
+
         def run(self):
-            try: self.plan=build_plan(*self.arguments,progress=self.progress.emit,cancelled=self.isInterruptionRequested)
-            except Exception as exc: self.error=str(exc)
+            try:
+                self.plan=build_plan(
+                    *self.arguments,
+                    progress=self.progress.emit,
+                    cancelled=self.isInterruptionRequested,
+                    conversion_cache=self.conversion_cache,
+                )
+            except Exception as exc:
+                self.error=str(exc)
 
     class PreviewDialog(QDialog):
         def __init__(self, spec, parent=None):
@@ -1740,6 +1899,29 @@ def qt_classes():
 
             if self.spec['operation'] == 'convert':
                 remember_dialog_size(self, 'ConvertReview', QSize(960, 420))
+            self.conversion_cache = {}
+            self.initial_plan_pending = True
+            self.view.summary.setText(
+                'Preparing selected images…'
+            )
+
+            if self.destination_entry is not None:
+                self.destination_controls.setEnabled(False)
+
+        def paintEvent(self, event):
+            super().paintEvent(event)
+
+            if self.initial_plan_pending:
+                self.initial_plan_pending = False
+                QTimer.singleShot(0, self.start_initial_plan)
+
+        def start_initial_plan(self):
+            if self.closing or not self.isVisible():
+                return
+
+            if self.destination_entry is not None:
+                self.destination_controls.setEnabled(True)
+
             self.start_plan()
 
         def invalidate_convert_destination(self, *_):
@@ -1773,6 +1955,7 @@ def qt_classes():
 
             self.view._thumbnail_timer.stop()
             self.view._thumbnail_jobs.clear()
+            self.view.table_controls.begin_population()
             self.view.table.setRowCount(0)
 
             if self.worker is not None:
@@ -1807,12 +1990,20 @@ def qt_classes():
                 config,
                 seeds,
                 self,
+                conversion_cache=self.conversion_cache,
+            )
+
+            stage = (
+                'Checking planned destination for'
+                if self.spec['operation'] == 'convert'
+                and self.conversion_cache
+                else 'Inspecting'
             )
 
             self.worker.progress.connect(
                 lambda i, n, path:
                 self.view.summary.setText(
-                    f'Inspecting image {i+1} of {n}: '
+                    f'{stage} image {i+1} of {n}: '
                     f'{Path(path).name}'
                 )
             )
@@ -1828,6 +2019,7 @@ def qt_classes():
 
             self.view._thumbnail_timer.stop()
             self.view._thumbnail_jobs.clear()
+            self.view.table_controls.begin_population()
             self.view.table.setRowCount(0)
             self.view.summary.setText(
                 'Inspecting selected images…'
@@ -1899,6 +2091,25 @@ def qt_classes():
 
                 else:
                     self.plan = worker.plan
+
+                    if self.plan['operation'] == 'convert':
+                        # Retain only observations belonging to the
+                        # currently qualified selection. Do not grow
+                        # the cache across obsolete source identities.
+                        identities = {
+                            (
+                                entry['source'],
+                                tuple(entry['identity']),
+                            )
+                            for entry in self.plan['entries']
+                            if entry.get('identity')
+                        }
+
+                        self.conversion_cache = {
+                            key: value
+                            for key, value in worker.conversion_cache.items()
+                            if key[:2] in identities
+                        }
 
                     self.apply.setEnabled(
                         self.view.show_plan(self.plan)
@@ -1979,7 +2190,13 @@ def qt_classes():
                 return
 
             try:
-                verify_plan(self.plan)
+                if (
+                    self.plan['operation'] == 'convert'
+                    and self.plan['policy'] == 'create'
+                ):
+                    self.plan = convert_approval_plan(self.plan)
+                else:
+                    verify_plan(self.plan)
             except Exception as exc:
                 self.show_failure(str(exc))
                 return
@@ -1987,8 +2204,10 @@ def qt_classes():
             super().accept()
 
         def reject(self):
+            self.closing = True
+            self.initial_plan_pending = False
+
             if self.worker:
-                self.closing = True
                 self.worker.requestInterruption()
                 self.apply.setEnabled(False)
             else:
@@ -2006,6 +2225,37 @@ def qt_classes():
 
 def main():
     command,path,*args=sys.argv[1:]
+    if command=='selection-identities':
+        seen = set()
+
+        for source in (path, *args):
+            info = os.stat(source)
+            key = (info.st_dev, info.st_ino)
+
+            if key in seen:
+                print(
+                    'The same file was selected more than once. '
+                    'Nothing was changed.',
+                    file=sys.stderr,
+                )
+                return 2
+
+            seen.add(key)
+
+        return 0
+
+    if command=='any-psd':
+        try:
+            for source in (path, *args):
+                if Path(source).suffix.lower() == '.svg':
+                    continue
+                with inspection_path(source) as (_, fd):
+                    if os.read(fd, 4) == b'8BPS':
+                        return 0
+        except (OSError, ValueError) as exc:
+            print('Source inspection: ' + str(exc), file=sys.stderr)
+            return 2
+        return 1
     if command=='is-psd':
         with inspection_path(path) as (_,fd): return 0 if os.read(fd,4)==b'8BPS' else 1
     if command=='conversion-check':
@@ -2050,8 +2300,13 @@ def main():
                 verify_dependencies(plan)
             target=absolute(args[0]); entry=next(e for e in plan['entries'] if e.get('target')==target); verify_entry(entry)
         elif command == 'sources':
-            if plan.get('operation') != 'date':
-                raise ValueError('Expected a Set Dates approval.')
+            if plan.get('operation') not in ('date', 'convert'):
+                raise ValueError('Unsupported approved source inventory.')
+            if (
+                plan.get('operation') == 'convert'
+                and plan.get('policy') != 'create'
+            ):
+                raise ValueError('Expected create-only conversion approval.')
             verify_plan(plan)
             sys.stdout.buffer.write(
                 b''.join(

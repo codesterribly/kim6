@@ -257,6 +257,328 @@ def compression_result(path):
     dialog.setIcon(QMessageBox.Warning if failed or cancelled or stopped == 'true' else QMessageBox.Information)
     dialog.exec()
 
+
+BATCH_ACTION_NAMES = {
+    'convert': 'Conversion',
+    'resize': 'Resize',
+    'flipflop': 'Flip',
+    'rotate': 'Rotation',
+    'rotatewithexif': 'Rotation',
+    'rename': 'Rename',
+    'stripmeta': 'Metadata removal',
+    'copyright': 'Copyright',
+    'capturedate': 'Set dates',
+    'timeshift': 'Adjust dates',
+    'datesync': 'Set dates',
+    'webexport': 'Web export',
+    'location-gpx': 'GPS metadata',
+    'location-copy': 'GPS metadata',
+    'location-apply': 'GPS metadata',
+    'location-reduce': 'GPS metadata',
+    'album': 'PDF album',
+    'contactsheet': 'Contact sheet',
+    'collage': 'Collage',
+    'gallery': 'Gallery',
+    'slideshow': 'Slideshow',
+    'animate': 'Animation',
+    'print': 'Print PDF',
+    'tiffjoin': 'TIFF document',
+    'video': 'Video conversion',
+    'videoframes': 'Video frame extraction',
+    'videoaudio': 'Audio extraction',
+    'videogif': 'Video to GIF',
+}
+
+
+def read_batch_result(path):
+    """Read invocation-private outcome records without inspecting images."""
+    import json
+
+    path = Path(path)
+    fields = [
+        os.fsdecode(value)
+        for value in path.read_bytes().split(b'\0')[:-1]
+    ]
+
+    if len(fields) < 7 or (len(fields) - 7) % 2:
+        raise ValueError('Incomplete batch result records.')
+
+    action, stopped = fields[:2]
+    if stopped not in ('true', 'false'):
+        raise ValueError('Invalid cancellation state.')
+
+    counts = list(map(int, fields[2:7]))
+    if any(count < 0 for count in counts):
+        raise ValueError('Invalid batch result counts.')
+
+    ok, failed, cancelled, skipped, unprocessed = counts
+
+    groups = {
+        'failed': [],
+        'cancelled': [],
+        'skipped': [],
+        'unprocessed': [],
+        'excluded': [],
+        'diagnostic': [],
+        'retained': [],
+    }
+
+    for category, value in zip(fields[7::2], fields[8::2]):
+        if category not in groups:
+            raise ValueError('Unknown batch result category.')
+        groups[category].append(value)
+
+    # Convert's approved executable inventory excludes blocked
+    # and skipped review entries. Report them separately.
+    approval_path = path.parent / 'preview.approved'
+
+    if action == 'convert' and approval_path.is_file():
+        approval = json.loads(approval_path.read_text())
+
+        for entry in approval.get('excluded_entries', []):
+            reason = entry.get('reason') or 'Excluded during review'
+            groups['excluded'].append(
+                str(entry['source']) + '\n' + str(reason)
+            )
+
+    return {
+        'action': BATCH_ACTION_NAMES.get(
+            action, action.replace('-', ' ').capitalize()
+        ),
+        'stopped': stopped == 'true',
+        'succeeded': ok,
+        'failed': failed,
+        'cancelled': cancelled,
+        'skipped': skipped,
+        'unprocessed': unprocessed,
+        'excluded': len(groups['excluded']),
+        'groups': groups,
+    }
+
+
+def batch_result_heading(result):
+    action = result['action']
+
+    if result['stopped'] or result['cancelled']:
+        if result['failed']:
+            return action + ' cancelled with errors'
+        return action + ' cancelled'
+
+    if result['failed']:
+        if result['succeeded']:
+            return action + ' partially completed'
+        return action + ' failed'
+
+    return action + ' completed'
+
+
+def batch_result_rows(result):
+    rows = [
+        ('Succeeded', result['succeeded']),
+        ('Failed', result['failed']),
+    ]
+
+    for label, key in (
+        ('Cancelled during processing', 'cancelled'),
+        ('Skipped', 'skipped'),
+        ('Not processed', 'unprocessed'),
+        ('Excluded during review', 'excluded'),
+    ):
+        if result[key]:
+            rows.append((label, result[key]))
+
+    return rows
+
+
+def batch_result_details(result):
+    sections = []
+
+    for key, title in (
+        ('failed', 'Failed files (up to first 10)'),
+        ('cancelled', 'Cancelled files'),
+        ('skipped', 'Skipped files'),
+        ('unprocessed', 'Files not processed'),
+        ('excluded', 'Excluded during review'),
+        ('diagnostic', 'Additional diagnostics'),
+        ('retained', 'Saved results retained'),
+    ):
+        values = result['groups'][key]
+
+        if values:
+            sections.append(
+                title + '\n' + '\n\n'.join(values)
+            )
+
+    return '\n\n'.join(sections)
+
+
+def batch_result_dialog(result):
+    """Native compact result summary with optional wrapped details."""
+    from PySide6.QtCore import Qt
+    from PySide6.QtWidgets import (
+        QApplication, QDialog, QDialogButtonBox,
+        QFormLayout, QHBoxLayout, QLabel,
+        QPlainTextEdit, QPushButton, QStyle, QVBoxLayout,
+    )
+    from kim_review_ui import clamp_review_geometry
+
+    dialog = QDialog()
+    heading = batch_result_heading(result)
+    dialog.setWindowTitle('KIMng - ' + heading)
+
+    layout = QVBoxLayout(dialog)
+
+    header = QHBoxLayout()
+    icon = QLabel()
+
+    standard_icon = (
+        QStyle.SP_MessageBoxWarning
+        if result['failed']
+        else QStyle.SP_MessageBoxInformation
+    )
+
+    icon.setPixmap(
+        dialog.style().standardIcon(standard_icon).pixmap(36, 36)
+    )
+    icon.setAlignment(Qt.AlignTop)
+    header.addWidget(icon)
+
+    title = QLabel(heading)
+    title.setTextFormat(Qt.PlainText)
+    title.setWordWrap(True)
+    font = title.font()
+    font.setBold(True)
+    title.setFont(font)
+    header.addWidget(title, 1)
+
+    layout.addLayout(header)
+
+    if result['stopped'] or result['cancelled']:
+        explanation = (
+            'Processing was cancelled. '
+            'Previously saved results have been kept.'
+        )
+    else:
+        explanation = (
+            'Review the results below. '
+            'Successfully saved results have been kept.'
+        )
+
+    message = QLabel(explanation)
+    message.setTextFormat(Qt.PlainText)
+    message.setWordWrap(True)
+    layout.addWidget(message)
+
+    counts = QFormLayout()
+
+    for label, value in batch_result_rows(result):
+        number = QLabel(f'{value:,}')
+        number.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        counts.addRow(label + ':', number)
+
+    layout.addLayout(counts)
+
+    details_text = batch_result_details(result)
+
+    dialog.details = QPlainTextEdit()
+    dialog.details.setReadOnly(True)
+    dialog.details.setPlainText(details_text)
+    dialog.details.setLineWrapMode(QPlainTextEdit.WidgetWidth)
+    dialog.details.setHorizontalScrollBarPolicy(
+        Qt.ScrollBarAlwaysOff
+    )
+    dialog.details.setMinimumHeight(180)
+    dialog.details.hide()
+    layout.addWidget(dialog.details, 1)
+
+    button_row = QHBoxLayout()
+
+    dialog.details_button = QPushButton('Show details')
+    dialog.details_button.setCheckable(True)
+    dialog.details_button.setVisible(bool(details_text))
+
+    copy = QPushButton('Copy details')
+    copy.hide()
+    copy.clicked.connect(
+        lambda: QApplication.clipboard().setText(
+            dialog.details.toPlainText()
+        )
+    )
+
+    button_row.addWidget(dialog.details_button)
+    button_row.addWidget(copy)
+    button_row.addStretch()
+
+    buttons = QDialogButtonBox(QDialogButtonBox.Close)
+    buttons.rejected.connect(dialog.reject)
+    button_row.addWidget(buttons)
+
+    layout.addLayout(button_row)
+
+    def expand(opened):
+        dialog.details_button.setText(
+            'Hide details' if opened else 'Show details'
+        )
+        dialog.details.setVisible(opened)
+        copy.setVisible(opened)
+        layout.invalidate()
+        layout.activate()
+
+        if opened:
+            dialog.resize(
+                max(dialog.width(), 650),
+                max(dialog.height(), 440),
+            )
+        else:
+            dialog.adjustSize()
+            dialog.resize(
+                max(460, dialog.sizeHint().width()),
+                dialog.sizeHint().height(),
+            )
+
+        clamp_review_geometry(dialog)
+
+    dialog.details_button.toggled.connect(expand)
+
+    dialog.ensurePolished()
+    layout.activate()
+    dialog.adjustSize()
+    dialog.resize(
+        max(460, dialog.sizeHint().width()),
+        dialog.sizeHint().height(),
+    )
+    clamp_review_geometry(dialog)
+
+    return dialog
+
+
+def show_batch_result(path):
+    import sys
+
+    result = read_batch_result(path)
+
+    if not (
+        os.environ.get('DISPLAY')
+        or os.environ.get('WAYLAND_DISPLAY')
+    ):
+        print(batch_result_heading(result), file=sys.stderr)
+
+        for label, count in batch_result_rows(result):
+            print(f'{label}: {count}', file=sys.stderr)
+
+        details = batch_result_details(result)
+        if details:
+            print(details, file=sys.stderr)
+
+        return
+
+    from PySide6.QtWidgets import QApplication
+
+    app = QApplication.instance() or QApplication([])
+    dialog = batch_result_dialog(result)
+    dialog.exec()
+
+
 if __name__=='__main__':
     import sys
     if sys.argv[1:2] == ['--webexport-disclosed']:
@@ -265,6 +587,10 @@ if __name__=='__main__':
         show_shell_warnings(sys.argv[2], sys.argv[3])
     elif sys.argv[1:2] == ['--compression']:
         compression_result(sys.argv[2])
+    elif sys.argv[1:2] == ['--batch-result']:
+        if len(sys.argv) != 3:
+            raise SystemExit(2)
+        show_batch_result(sys.argv[2])
     elif len(sys.argv)>2 and sys.argv[2]=='--publication':
         directory,_,action,status,manifest=sys.argv[1:]
         path=Path(manifest)
