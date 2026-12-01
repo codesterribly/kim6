@@ -22,7 +22,7 @@ import zipfile
 from PySide6.QtCore import QRect, QRectF, Qt
 from PySide6.QtGui import QColor, QImage, QImageReader, QPainter
 
-from kim_image_encoding import FormatRegistry
+from kim_image_encoding import FormatRegistry, canonical_file_type
 import kim_icon_formats as formats
 import kim_icon_svg as svg
 import kim_recipe_image as image
@@ -288,7 +288,7 @@ def _inspect(path, fd, stamp):
     if path.suffix.lower() == '.svg' or xml_prefix.startswith(b'<'):
         return _vector_source(path, stamp, fd)
     info, kind, width, height = image.inspect_open_path(path, fd)
-    if info.get('FileType') != 'PSD' and image.canonical_file_type(info['FileType']).lower() != kind:
+    if info.get('FileType') != 'PSD' and canonical_file_type(info['FileType']).lower() != kind:
         raise ValueError('Image readers disagree on the source format')
     if not (0 < width <= 16384 and 0 < height <= 16384 and width * height <= PIXEL_LIMIT):
         raise ValueError('Raster source dimensions exceed the icon safety limit')

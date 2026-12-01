@@ -177,28 +177,81 @@ def record_warnings(directory, source, identity, warnings):
             log.write(json.dumps({'source':source,'identity':list(identity),'warning':warning})+'\n')
 
 
+class PNGInspectionError(ValueError):
+    """A PNG container could not be inspected safely."""
+
+
+def _png_chunks(fd):
+    """Yield bounded PNG chunk headers without reading pixel payloads.
+
+    The descriptor remains owned by the caller. Explicit-offset reads
+    do not alter its current position. This is structural inspection,
+    not a replacement for full image decoding or CRC validation.
+    """
+    if os.pread(fd, 8, 0) != b'\x89PNG\r\n\x1a\n':
+        raise PNGInspectionError('Invalid PNG signature')
+
+    filesize = os.fstat(fd).st_size
+    offset = 8
+
+    while True:
+        if offset + 12 > filesize:
+            raise PNGInspectionError('Truncated PNG')
+
+        header = os.pread(fd, 8, offset)
+
+        if len(header) != 8:
+            raise PNGInspectionError('Truncated PNG')
+
+        length = int.from_bytes(header[:4], 'big')
+        tag = header[4:8]
+
+        if length > filesize - offset - 12:
+            raise PNGInspectionError('Truncated PNG')
+
+        yield tag, length
+
+        if tag == b'IEND':
+            return
+
+        offset += length + 12
+
+
 def has_apng_control_chunk(fd):
-    """Walk PNG chunk boundaries on an already-opened protected descriptor."""
-    with os.fdopen(fd, 'rb') as stream:
-        if stream.read(8) != b'\x89PNG\r\n\x1a\n':
-            return False
-        filesize = os.fstat(stream.fileno()).st_size
-        offset = 8
-        while offset + 12 <= filesize:
-            header = stream.read(8)
-            if len(header) != 8:
-                return False
-            length = int.from_bytes(header[:4], 'big')
-            tag = header[4:8]
-            if length > filesize - offset - 12:
-                return False
+    """Identify a valid-sized APNG control chunk before image data.
+
+    Preserve the existing identification policy and descriptor
+    ownership contract.
+    """
+    try:
+        for tag, length in _png_chunks(fd):
             if tag == b'acTL':
                 return length == 8
             if tag in (b'IDAT', b'IEND'):
                 return False
-            offset += length + 12
-            stream.seek(offset, os.SEEK_SET)
-    return False
+
+        return False
+
+    except PNGInspectionError:
+        return False
+
+    finally:
+        os.close(fd)
+
+
+def inspect_still_png(fd):
+    """Reject animation markers and incomplete PNG chunk structures.
+
+    The caller retains ownership of the supplied descriptor.
+    """
+    for tag, length in _png_chunks(fd):
+        if tag in (b'acTL', b'fcTL', b'fdAT'):
+            raise PNGInspectionError(
+                'Animated PNG is unavailable in Recipes v1'
+            )
+
+        if tag == b'IEND' and length != 0:
+            raise PNGInspectionError('Invalid PNG end chunk')
 
 
 def _cli(argv):

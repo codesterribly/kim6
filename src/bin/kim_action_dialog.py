@@ -42,10 +42,8 @@ class SourceHeaders(QThread):
         import stat
 
         from kim_process import run_process, inspection_context
-        from kim_recipe_image import (
-            capture_date,
-            canonical_file_type,
-        )
+        from kim_recipe_image import capture_date
+        from kim_image_encoding import canonical_file_type
 
         def stamp(item):
             return (
@@ -185,7 +183,7 @@ class SourceHeaders(QThread):
         import stat
 
         from kim_process import run_process, inspection_context
-        from kim_recipe_image import canonical_file_type
+        from kim_image_encoding import canonical_file_type
 
         self.headers = {}
         self.stamps = {}

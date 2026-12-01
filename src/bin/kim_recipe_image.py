@@ -15,7 +15,7 @@ import tempfile
 from kim_settings_file import read_settings
 from kim_image_ops import CROP_DEFAULTS, OVERLAY_DEFAULTS
 from kim_psd_source import prepared, prepared_read, PSDError, WARNING as PSD_WARNING, protected_header as psd_header
-from kim_image_encoding import FormatRegistry, encoder_definition, find_srgb_profile, jpeg_options
+from kim_image_encoding import FormatRegistry, canonical_file_type, encoder_definition, find_srgb_profile, jpeg_options
 from kim_process import open_inspection_fd, run_process, metadata_diagnostics, session_warnings, stage
 from kim_recipe_core import RecipeError, OutputFormatRequired, keys, text, enabled_steps, config_path, format_output_pattern, display_output_pattern
 
@@ -197,7 +197,7 @@ def _normalize_tag_list(value):
     return result
 
 
-def read_descriptive_metadata(path):
+def _read_descriptive_metadata(path):
     """Read current XMP/IPTC description, language alternatives, and keywords."""
     data = json.loads(run([
         'exiftool', '-json', '-G1', '-a',
@@ -261,7 +261,7 @@ def selected_metadata(path, tags):
                       if key.split(':')[-1] == tag.split(':')[-1]), None) for tag in tags}
 
 
-def planning_metadata(path, *, psd=False):
+def _read_planning_metadata(path, *, psd=False):
     """One text-valued observation for the selected planning fields.
 
     Header/date numbers are deliberately read separately by inspect(). Family
@@ -290,6 +290,246 @@ def planning_metadata(path, *, psd=False):
     gps = any(any(matches(key, tag) for tag in GPS_TAGS) for key in data)
     profile = {key.split(':')[-1]: value for key, value in data.items() if key.startswith('ICC_Profile:')}
     return selected(copyright_tags), gps, selected(ai_tags), profile
+
+
+def _planning_observation(path, kind, reader):
+    """Cache detached source observations within one planning scope."""
+    from kim_process import checkpoint
+    checkpoint()
+
+    cache = _PLANNING_OBSERVATIONS.get()
+
+    if cache is None:
+        return reader(path)
+
+    fd = open_inspection_fd(path)
+
+    try:
+        before = inspection_identity(os.fstat(fd))
+        key = (os.path.abspath(path), kind)
+
+        if inspection_identity(
+            os.stat(path, follow_symlinks=False)
+        ) != before:
+            raise RecipeError(
+                'Source changed during metadata inspection; try again'
+            )
+
+        previous = cache.get(key)
+
+        if previous is not None and previous[0] == before:
+            result = copy.deepcopy(previous[1])
+        else:
+            result = reader(path)
+
+        checkpoint()
+
+        if (
+            inspection_identity(os.fstat(fd)) != before
+            or inspection_identity(
+                os.stat(path, follow_symlinks=False)
+            ) != before
+        ):
+            raise RecipeError(
+                'Source changed during metadata inspection; try again'
+            )
+
+        if previous is None or previous[0] != before:
+            if len(cache) >= _PLANNING_OBSERVATION_LIMIT:
+                cache.pop(next(iter(cache)))
+            cache[key] = (before, copy.deepcopy(result))
+
+        return result
+
+    finally:
+        os.close(fd)
+
+
+def planning_metadata(path, *, psd=False):
+    """Observe original rights, GPS, AI and ICC metadata."""
+    if psd:
+        return _read_planning_metadata(path, psd=True)
+
+    return _planning_observation(
+        path, 'planning', _read_planning_metadata
+    )
+
+
+def read_descriptive_metadata(path):
+    """Observe original descriptions, languages and keywords."""
+    # PSD descriptive observations retain their existing read path.
+    from kim_psd_source import protected_header
+    if protected_header(path) is not None:
+        return _read_descriptive_metadata(path)
+
+    return _planning_observation(
+        path, 'descriptive', _read_descriptive_metadata
+    )
+
+
+def _remove_inherited_jpeg_metadata(path):
+    """Remove inherited APP1 XMP/EXIF and APP2 MPF from a private JPEG.
+
+    Pixel data, ICC profiles, IPTC and other segments remain unchanged.
+    The metadata restoration stage reads the intact original separately.
+    """
+    import os
+    import tempfile
+    from pathlib import Path
+
+    path = Path(path)
+    data = path.read_bytes()
+
+    if not data.startswith(b'\xff\xd8'):
+        raise RecipeError('Invalid private JPEG derivative')
+
+    output = bytearray(data[:2])
+    offset = 2
+    removed = 0
+
+    while offset < len(data):
+        start = offset
+
+        if data[offset] != 255:
+            raise RecipeError('Invalid JPEG segment boundary')
+
+        while offset < len(data) and data[offset] == 255:
+            offset += 1
+
+        if offset >= len(data):
+            raise RecipeError('Truncated JPEG marker')
+
+        marker = data[offset]
+        offset += 1
+
+        if marker == 218:
+            output.extend(data[start:])
+            break
+
+        if marker == 217:
+            output.extend(data[start:])
+            break
+
+        if marker == 1 or 208 <= marker <= 215:
+            output.extend(data[start:offset])
+            continue
+
+        if offset + 2 > len(data):
+            raise RecipeError('Truncated JPEG segment')
+
+        length = int.from_bytes(
+            data[offset:offset + 2], 'big'
+        )
+
+        end = offset + length
+
+        if length < 2 or end > len(data):
+            raise RecipeError('Invalid JPEG segment length')
+
+        payload = data[offset + 2:end]
+
+        inherited = (
+            marker == 225 and payload.startswith((
+                b'Exif\x00\x00',
+                b'http://ns.adobe.com/xap/1.0/\x00',
+                b'http://ns.adobe.com/xmp/extension/\x00',
+            ))
+        ) or (
+            marker == 226
+            and payload.startswith(b'MPF\x00')
+        )
+
+        if inherited:
+            removed += 1
+        else:
+            output.extend(data[start:end])
+
+        offset = end
+
+    else:
+        raise RecipeError('JPEG has no image data')
+
+    if not removed:
+        return 0
+
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode='wb',
+            dir=path.parent,
+            prefix='.kimng-jpeg-metadata-',
+            delete=False,
+        ) as stream:
+            temporary = Path(stream.name)
+            stream.write(output)
+            stream.flush()
+            os.fsync(stream.fileno())
+
+        os.replace(temporary, path)
+        temporary = None
+
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
+
+    return removed
+
+
+_JPEG_AUXILIARY_XMP_GROUPS = (
+    'XMP-GCamera',
+    'XMP-GContainer',
+    'XMP-GContainerItem',
+    'XMP-hdrgm',
+    'XMP-GImage',
+    'XMP-GDepth',
+    'XMP-GFocus',
+)
+
+
+def _jpeg_extended_xmp(source):
+    return bool(run([
+        'exiftool', '-s3',
+        '-XMP-xmpNote:HasExtendedXMP', '-',
+    ], source=source).strip())
+
+
+def _restore_extended_jpeg_metadata(source, output, groups):
+    """Restore supported metadata on a private JPEG derivative."""
+    _remove_inherited_jpeg_metadata(output)
+
+    exclusions = [
+        '--XMP-xmpNote:HasExtendedXMP',
+        *[
+            '--' + group + ':all'
+            for group in _JPEG_AUXILIARY_XMP_GROUPS
+        ],
+    ]
+
+    selected = [
+        '-XMP:all' if group == '-XMP' else group
+        for group in groups
+    ]
+
+    run([
+        'exiftool', '-overwrite_original',
+        '-TagsFromFile', str(source),
+        *selected, *exclusions, str(output),
+    ])
+
+    observation = json.loads(run([
+        'exiftool', '-json', '-G1', '-a',
+        *[
+            '-' + group + ':all'
+            for group in _JPEG_AUXILIARY_XMP_GROUPS
+        ],
+        '-Warning', '-Error', str(output),
+    ]))[0]
+
+    if any(key != 'SourceFile' for key in observation):
+        raise RecipeError(
+            'Unexpected auxiliary metadata remains '
+            'in the JPEG derivative'
+        )
 
 
 TOOL_TIMEOUT = 180
@@ -335,13 +575,52 @@ def integer(value, low, high):
 
 
 _CHECKED_INPUTS = contextvars.ContextVar('kim_checked_input_headers',default=None)
+_ENCODER_CAPABILITIES = contextvars.ContextVar(
+    'kim_encoder_capabilities', default=None
+)
+_PLANNING_OBSERVATIONS = contextvars.ContextVar(
+    'kim_planning_observations', default=None
+)
+_PLANNING_OBSERVATION_LIMIT = 256
 
 
 @contextlib.contextmanager
 def checked_input_headers(cache):
-    token=_CHECKED_INPUTS.set(cache)
-    try: yield
-    finally: _CHECKED_INPUTS.reset(token)
+    token = _CHECKED_INPUTS.set(cache)
+    capability_token = _ENCODER_CAPABILITIES.set(
+        {} if cache is not None else None
+    )
+    metadata_token = _PLANNING_OBSERVATIONS.set(
+        {} if cache is not None else None
+    )
+    try:
+        yield
+    finally:
+        _PLANNING_OBSERVATIONS.reset(metadata_token)
+        _ENCODER_CAPABILITIES.reset(capability_token)
+        _CHECKED_INPUTS.reset(token)
+
+
+def encoder_capabilities():
+    """Reuse successful writer observations within one inspection scope."""
+    from kim_process import checkpoint
+    checkpoint()
+
+    cache = _ENCODER_CAPABILITIES.get()
+
+    if cache is not None and 'registry' in cache:
+        return cache['registry']
+
+    registry = FormatRegistry.parse(
+        run(['magick', '-list', 'format'])
+    )
+
+    checkpoint()
+
+    if cache is not None:
+        cache['registry'] = registry
+
+    return registry
 
 
 def inspection_identity(info):
@@ -397,9 +676,8 @@ def inspect_open_path(path, fd, output=False, pdf_scale=1):
         info['DateTimeOriginal'] = info['_xmp_capture']
         info.pop('SubSecTimeOriginal',None);info.pop('OffsetTimeOriginal',None)
         info['_capture_source'] = 'XMP-exif DateTimeOriginal'
-    if info.get('FileType') == 'HEIF': info['FileType'] = 'HEIC'
-    if info.get('FileType') == 'Extended WEBP':
-        info['FileType'] = 'WEBP'
+    if 'FileType' in info:
+        info['FileType'] = canonical_file_type(info['FileType'])
     if info.get('FileType') == 'APNG':
         raise RecipeError('Animated PNG is unavailable in Recipes; use the existing animation menus.')
     allowed = ('JPEG', 'PNG', 'WEBP', 'AVIF', 'TIFF', 'BMP', 'PPM', 'HEIC', 'PSD', 'GIF', 'JP2', 'JXL') + (('PDF',) if output else ())
@@ -419,25 +697,29 @@ def inspect_open_path(path, fd, output=False, pdf_scale=1):
                 if tag in (b'ANIM',b'ANMF'): raise RecipeError('Animated WebP is unavailable in Recipes; use the existing animation menus.')
                 stream.seek(length + length % 2,1)
     if info.get('FileType') == 'PNG':
-        os.lseek(fd, 0, os.SEEK_SET)
-        with os.fdopen(os.dup(fd), 'rb') as stream:
-            stream.read(8)
-            while True:
-                header = stream.read(8)
-                if len(header) != 8:
-                    raise RecipeError('Truncated PNG')
-                length, tag = struct.unpack('>I4s', header)
-                if tag in (b'acTL', b'fcTL', b'fdAT'):
-                    raise RecipeError('Animated PNG is unavailable in Recipes v1')
-                if tag == b'IEND':
-                    break
-                stream.seek(length + 4, 1)
+        from kim_process import inspect_still_png, PNGInspectionError
+        try:
+            inspect_still_png(fd)
+        except PNGInspectionError as exc:
+            raise RecipeError(str(exc)) from exc
     stage('Inspecting image dimensions')
     # Reject multiple frames/pages before any image execution.
     if output and info.get('FileType') == 'PDF':
         # identify ignores PDF density on some IM builds; the normal reader
         # honors it and supplies a complete decode for verification as well.
         frames = run(['magick','-density',str(72*pdf_scale),'-','-format','%m %w %h\n','info:'], source=path, fd=fd).splitlines()
+    elif not output and info.get('FileType') != 'PSD':
+        frames = run([
+            'magick', 'identify', '-ping', '-format',
+            '%m %w %h|%[colorspace]|%z\n',
+            magick_input(info['FileType'])
+        ], source=path, fd=fd).splitlines()
+        if len(frames) != 1:
+            raise RecipeError('Only single-frame images are supported')
+        dimensions, colorspace, depth = frames[0].split('|')
+        info['_magick_colorspace'] = colorspace.lower()
+        info['_magick_depth'] = int(depth)
+        frames = [dimensions]
     else:
         frames = run(['magick','identify','-ping','-format','%m %w %h\n',magick_input(info['FileType'])], source=path, fd=fd).splitlines()
     if len(frames) != 1:
@@ -495,10 +777,6 @@ def _input_name_filters():
         label+' ('+patterns+')' for label,patterns in enabled] + ['All Files (*)']
 
 
-def canonical_file_type(value):
-    return {'Extended WEBP':'WEBP','HEIF':'HEIC'}.get(value,value)
-
-
 def capture_date(info):
     raw = info.get('DateTimeOriginal')
     if not raw:
@@ -545,6 +823,83 @@ def planned_geometry(width, height, geometry):
         bound = int(w or width)*int(h or height) if method == '!' else math.ceil(width*ratio)*math.ceil(height*ratio)
     if bound > 100000000:
         raise RecipeError('Custom geometry exceeds the 100 megapixel safety limit. Choose smaller dimensions.')
+
+    # Common absolute geometries do not require allocating and
+    # resizing a synthetic ImageMagick canvas during planning.
+    # Keep unusual geometries and rounding boundaries on the
+    # original implementation.
+    absolute = re.fullmatch(
+        r'([0-9]*)x([0-9]*)([!^]?)([<>]?)',
+        geometry,
+    )
+    if (
+        absolute
+        and 0 < width <= 32768
+        and 0 < height <= 32768
+        and width * height <= 16000000
+    ):
+        raw_w, raw_h, method, condition = absolute.groups()
+        tw = int(raw_w) if raw_w else None
+        th = int(raw_h) if raw_h else None
+
+        if (
+            (tw is not None or th is not None)
+            and (tw is None or 0 < tw <= 32768)
+            and (th is None or 0 < th <= 32768)
+        ):
+            if method == '!':
+                if tw is not None and th is not None and not condition:
+                    if tw * th <= 16000000:
+                        return tw, th
+            elif method in ('', '^'):
+                if tw is None:
+                    numerator, denominator = th, height
+                elif th is None:
+                    numerator, denominator = tw, width
+                else:
+                    horizontal = tw * height
+                    vertical = th * width
+                    use_width = (
+                        horizontal >= vertical
+                        if method == '^'
+                        else horizontal <= vertical
+                    )
+                    numerator, denominator = (
+                        (tw, width)
+                        if use_width
+                        else (th, height)
+                    )
+
+                if condition == '>' and numerator > denominator:
+                    numerator = denominator
+                elif condition == '<' and numerator < denominator:
+                    numerator = denominator
+
+                def rounded_dimension(value):
+                    whole, remainder = divmod(
+                        value * numerator, denominator
+                    )
+                    # Delegate exact half-pixel ties to ImageMagick,
+                    # including its floating-point rounding behavior.
+                    if remainder * 2 == denominator:
+                        return None
+                    return max(
+                        1,
+                        whole + int(remainder * 2 > denominator),
+                    )
+
+                ow = rounded_dimension(width)
+                oh = rounded_dimension(height)
+
+                if (
+                    ow is not None
+                    and oh is not None
+                    and ow <= 32768
+                    and oh <= 32768
+                    and ow * oh <= 16000000
+                ):
+                    return ow, oh
+
     size = run(['magick','-limit','memory','256MiB','-limit','map','512MiB','-limit','disk','1GiB','-limit','thread','2','-size',f'{width}x{height}','xc:none','-resize',geometry,'-format','%w %h','info:'])
     width,height = map(int,size.split())
     return width,height
@@ -1028,9 +1383,17 @@ class ImageHandler:
             if document is None: raise RecipeError('Source changed during inspection; try again')
             if document[3] in (1, 4):
                 color_state += '; normalized to sRGB before image operations'
-        color_record = run(['magick','identify','-ping','-format','%[colorspace]|%z',magick_input(info['FileType'])], source=source).strip().lower()
-        colorspace, source_depth = color_record.split('|')
-        source_depth = int(source_depth)
+        # Ordinary source inspection already observes these properties
+        # through the protected, identity-validated header cache.
+        if '_magick_colorspace' in info and '_magick_depth' in info:
+            colorspace = info['_magick_colorspace']
+            source_depth = info['_magick_depth']
+        else:
+            # Preserve specialized PSD handling and compatibility with
+            # observations that do not contain the extended header.
+            color_record = run(['magick','identify','-ping','-format','%[colorspace]|%z',magick_input(info['FileType'])], source=source).strip().lower()
+            colorspace, source_depth = color_record.split('|')
+            source_depth = int(source_depth)
         timestamp_state = 'execution time (not predetermined)'
         quality, timestamp, timestamp_ns = None, None, None
         auto_oriented = False
@@ -1385,7 +1748,7 @@ class ImageHandler:
         if overlays and 'cmyk' in colorspace and not source_profile:
             raise RecipeError('Unprofiled CMYK has unknown source colors; supply a valid source ICC profile before overlaying')
         if encode:
-            registry = FormatRegistry.parse(run(['magick', '-list', 'format']))
+            registry = encoder_capabilities()
             if not registry.supports(CODERS[fmt], "write"):
                 raise RecipeError('ImageMagick ' + CODERS[fmt] + ' writer unavailable')
         stage('Checking metadata')
@@ -1513,7 +1876,7 @@ class ImageHandler:
                 'metadata': final_metadata, 'pixel_args': pixel_args, 'edits': edits, 'overlays': overlays,
                 'gps_reduce_args': gps_reduce_args, 'approved_gps_reduction': approved_gps_reduction,
                 'expected_description': expected_description, 'expected_keywords': expected_keywords,
-                'warnings': ([PSD_WARNING] if info.get('FileType') == 'PSD' else []) + session_warnings() + date_warnings + gps_reduce_warnings + [w for r in overlays for w in r['warnings']],
+                'warnings': ([PSD_WARNING] if info.get('FileType') == 'PSD' else []) + session_warnings() + date_warnings + gps_reduce_warnings + [w for r in overlays for w in r['warnings']] + (['This output is a still image. HDR gain maps, Motion Photo content and associated auxiliary metadata, if present, are not preserved.'] if encode and fmt == 'jpeg' and _jpeg_extended_xmp(source) else []),
                 'compression': compression, 'compression_label': compression_label,
                 'conversion': conversion, 'pixel_export': pixel_export, 'force_srgb': force_srgb, 'profile_srgb': srgb_pixels,
                 'encode': encode, 'quality': quality, 'timestamp': timestamp, 'timestamp_ns': timestamp_ns, 'auto_oriented': auto_oriented,
@@ -1588,12 +1951,23 @@ class ImageHandler:
                         # "repair" unrelated Photoshop structures (e.g. Manifest)
                         # and change digest/provenance data the user did not edit.
                         groups = ['-EXIF:all','-XMP'] + (['-IPTC'] if fmt not in NO_LEGACY_IPTC else [])
-                        run(['exiftool', '-overwrite_original', '-TagsFromFile', str(source)] + groups + [str(output)], allow_png_iptc=fmt == 'png')
-                    run(['exiftool', '-overwrite_original',
-                         '-EXIF:ExifImageWidth=' + str(state['properties']['width']),
-                         '-EXIF:ExifImageHeight=' + str(state['properties']['height']), str(output)])
+                        if fmt == 'jpeg' and _jpeg_extended_xmp(source):
+                            _restore_extended_jpeg_metadata(
+                                source, output, groups
+                            )
+                        else:
+                            run(['exiftool', '-overwrite_original', '-TagsFromFile', str(source)] + groups + [str(output)], allow_png_iptc=fmt == 'png')
+                    geometry_tags = [
+                        '-EXIF:ExifImageWidth=' + str(state['properties']['width']),
+                        '-EXIF:ExifImageHeight=' + str(state['properties']['height']),
+                    ]
                     if state['auto_oriented']:
-                        run(['exiftool', '-overwrite_original', '-EXIF:Orientation#=1', '-XMP-tiff:Orientation#=1', str(output)])
+                        geometry_tags += [
+                            '-EXIF:Orientation#=1',
+                            '-XMP-tiff:Orientation#=1',
+                        ]
+                    run(['exiftool', '-overwrite_original',
+                         *geometry_tags, str(output)])
 
             except RecipeError as metadata_error:
                 # A standalone watermark can still produce a

@@ -103,6 +103,16 @@ def format_class(name):
     return data["alias"].get(name, name)
 
 
+def canonical_file_type(value):
+    """Normalize the established content-type aliases only.
+
+    Unlike format_class(), this deliberately preserves distinctions
+    such as APNG versus PNG and JP2 versus raw JPEG 2000 codestreams.
+    Unknown values, including None, pass through unchanged.
+    """
+    return {'Extended WEBP':'WEBP','HEIF':'HEIC'}.get(value,value)
+
+
 def output_coder(name):
     """Name the exact ImageMagick coder used to probe a Convert output."""
     name = name.upper()

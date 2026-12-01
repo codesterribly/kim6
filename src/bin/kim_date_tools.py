@@ -9,7 +9,8 @@ from pathlib import Path
 import sys
 from kim_recipe_core import RecipeError
 from kim_recipe_dates import specific, explicit, timezone, assignments, display, epoch_ns
-from kim_recipe_image import capture_date, NO_LEGACY_IPTC, canonical_file_type
+from kim_recipe_image import capture_date, NO_LEGACY_IPTC
+from kim_image_encoding import canonical_file_type
 from kim_process import run_process, open_inspection_fd
 
 

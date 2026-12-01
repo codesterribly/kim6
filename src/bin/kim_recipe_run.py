@@ -433,12 +433,13 @@ class PreflightWorker(QThread):
 
             inspected_rows.append(row)
 
-            # Show inspection progress normally.
-            # The completed batch will replace these provisional
-            # rows with its final, collision-resolved output plan.
-            self.inspected.emit(
-                copy.deepcopy(row), index - 1
-            )
+            # Resolve individual output conflicts for immediate
+            # inspection feedback. Final batch approval still uses
+            # the original rows and cross-image collision checks.
+            provisional = copy.deepcopy(row)
+            if not provisional.properties.get('_cancelled'):
+                number_review_outputs([provisional])
+            self.inspected.emit(provisional, index - 1)
 
             if self.cancelled:
                 break
@@ -750,7 +751,19 @@ class RunRecipeDialog(QDialog):
             self.inputs.setColumnWidth(1, 175)
         else:
             self.inputs.header().setMinimumSectionSize(80)
-            self.inputs.header().setSectionResizeMode(1, QHeaderView.ResizeToContents)
+            self.inputs.header().setSectionResizeMode(1, QHeaderView.Interactive)
+            self.inputs.setColumnWidth(
+                1,
+                max(
+                    self.inputs.fontMetrics().horizontalAdvance(label)
+                    for label in (
+                        'Inspecting', 'Checking…', 'Pending',
+                        'Ready', 'Running…', 'Succeeded',
+                        'Failed', 'Skipped', 'Cancelled',
+                        'Blocked', 'Completed',
+                    )
+                ) + 44,
+            )
         self.inputs.setRootIsDecorated(False)
         initial_status = self._initial_queue_status()
         for source in self.files:
@@ -1212,7 +1225,7 @@ class RunRecipeDialog(QDialog):
         self.run_button.setEnabled(False)
         self.run_button.clicked.connect(self.start_execution)
         self.cancel_button = QPushButton('Cancel')
-        self.cancel_button.clicked.connect(self.reject)
+        self.cancel_button.clicked.connect(self.cancel_or_close)
 
         style_button(self.run_button, 'apply')
         style_button(self.cancel_button, 'cancel')
@@ -2260,7 +2273,10 @@ class RunRecipeDialog(QDialog):
         worker.inspected.connect(self.inspected)
         worker.stage_changed.connect(self.preflight_stage)
         worker.finished.connect(self.preflight_finished)
-        self.preflight_busy.show(); self.preflight_clock.start(); self.cancel_button.setText('Cancel all')
+        self.preflight_busy.show(); self.preflight_clock.start()
+        self.cancel_button.setText(
+            'Cancel all' if self.operation_title else 'Cancel inspection'
+        )
         worker.start()
 
     @Slot(str,int,int)
@@ -2288,7 +2304,7 @@ class RunRecipeDialog(QDialog):
         ):
             return
         self.preflight_active=(source,index,total,message,started)
-        item.setText(1,'Inspecting: '+message)
+        item.setText(1,'Inspecting')
         item.setToolTip(1, message)
         self.refresh_preflight_status()
 
@@ -2320,7 +2336,13 @@ class RunRecipeDialog(QDialog):
             self.repair_count += change * (item.properties.get('_repair') == 'add_convert_format')
         self.rows[index] = row
         self.inputs.topLevelItem(index).setToolTip(1, '\n'.join(row.problems))
-        self.inputs.topLevelItem(index).setText(1, 'Cancelled' if row.properties.get('_cancelled') else 'Blocked' if row.problems else 'Ready')
+        if row.properties.get('_cancelled'):
+            status = 'Cancelled'
+        elif row.problems:
+            status = 'Blocked'
+        else:
+            status = 'Ready'
+        self.inputs.topLevelItem(index).setText(1, status)
         if row.problems or (previous is not None and previous.problems):
             ordered = previous is None and index > self._last_problem_index
             self._last_problem_index = max(index, self._last_problem_index)
@@ -2355,6 +2377,29 @@ class RunRecipeDialog(QDialog):
             for index in range(len(self.files)):
                 if index not in self.rows: self.inputs.topLevelItem(index).setText(1,'Skipped')
             self.finish_close_if_idle(); return
+        if getattr(self, '_inspection_cancel_requested', False):
+            self._inspection_cancel_requested = False
+            self.cancel_button.setEnabled(True)
+            self._restart = False
+            if self.authored_recipe is not None:
+                self.open_settings_page()
+                self.summary.setText(
+                    'Inspection cancelled. Review changes to try again.'
+                )
+            else:
+                self.invalidate_preflight()
+                for index in range(len(self.files)):
+                    self.inputs.topLevelItem(index).setText(1, 'Pending')
+                self.summary.setText(
+                    'Inspection cancelled. No images were changed.'
+                )
+                self.run_button.clicked.disconnect(self.start_execution)
+                self.run_button.clicked.connect(
+                    self.retry_cancelled_inspection
+                )
+                self.run_button.setText('Retry inspection')
+                self.run_button.setEnabled(bool(self.files))
+            return
         if self._restart:
             self._restart = False
             if self.runner_phase == 'review' and self.execution_recipe is not None:
@@ -2778,6 +2823,48 @@ class RunRecipeDialog(QDialog):
                 elif worker.error:
                     summary_text += ' Execution error.'
                 self.summary.setText(summary_text)
+
+            failure_reasons = {}
+            for result in worker.results:
+                if (
+                    result.get('ok')
+                    or result.get('cancelled')
+                    or result.get('skipped')
+                ):
+                    continue
+
+                error = str(result.get('error', ''))
+                if 'Incomplete extended XMP' in error:
+                    reason = 'Metadata could not be preserved safely'
+                elif 'Source changed' in error:
+                    reason = 'Source changed during processing'
+                elif 'already exists' in error.lower():
+                    reason = 'Output already exists'
+                else:
+                    reason = 'Operation could not be completed safely'
+
+                failure_reasons[reason] = (
+                    failure_reasons.get(reason, 0) + 1
+                )
+
+            notices = []
+            for reason, count in failure_reasons.items():
+                noun = 'image' if count == 1 else 'images'
+                notices.append(f'{reason} ({count} {noun}).')
+
+            if metadata_warnings:
+                count = len(metadata_warnings)
+                noun = 'image' if count == 1 else 'images'
+                notices.append(
+                    f'Metadata warnings for {count} {noun}. '
+                    'See technical details.'
+                )
+
+            if notices:
+                self.summary.setText(
+                    self.summary.text() + '\n' + '\n'.join(notices)
+                )
+
             detail_lines = [f'Elapsed time: {elapsed:.2f} s']
             for r in worker.results + skipped:
                 if r.get('ok'):
@@ -2790,8 +2877,7 @@ class RunRecipeDialog(QDialog):
                 detail_lines.append(f'Error: {worker.error}')
             self.diagnostics.setPlainText('\n'.join(detail_lines))
             self.diagnostics.setMaximumHeight(160)
-            has_issues = bool(worker.error or not self.execution_succeeded or metadata_warnings)
-            self.technical_details_button.setChecked(has_issues)
+            self.technical_details_button.setChecked(False)
             self.sync_diagnostics()
             self._update_open_output_button()
         else:
@@ -2855,6 +2941,41 @@ class RunRecipeDialog(QDialog):
             self.update_file_actions()
         worker.deleteLater()
         if self._closing: super().reject()
+
+    def cancel_or_close(self):
+        if (
+            not self.operation_title
+            and self.preflight_worker is not None
+            and self.worker is None
+        ):
+            if getattr(self, '_inspection_cancel_requested', False):
+                return
+            self._inspection_cancel_requested = True
+            self._restart = False
+            self.generation += 1
+            self.reviewed_generation = None
+            self.validated_snapshot = None
+            self.approved_plan = None
+            self.run_button.setEnabled(False)
+            self.cancel_button.setEnabled(False)
+            self.preflight_worker.requestInterruption()
+            self.preflight_clock.stop()
+            self.summary.setText(
+                'Cancelling inspection; waiting for cleanup…'
+            )
+            return
+        self.reject()
+
+    def retry_cancelled_inspection(self):
+        self.run_button.clicked.disconnect(
+            self.retry_cancelled_inspection
+        )
+        self.run_button.clicked.connect(self.start_execution)
+        self.run_button.setText(
+            'Run Recipe on ' + str(len(self.files))
+            + (' image' if len(self.files) == 1 else ' images')
+        )
+        self.start_preflight()
 
     def reject(self):
         if self.filters_worker is not None:
