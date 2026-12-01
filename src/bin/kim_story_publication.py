@@ -825,10 +825,11 @@ def render_website(document: StoryDocument, *, hero: bool = True) -> RenderedWeb
 <div class="gallery-viewer__layout">
 <div class="gallery-viewer__topbar">
 <p class="gallery-viewer__status" aria-live="polite"></p>
-<div class="gallery-viewer__toolbar" role="toolbar" aria-label="Image zoom controls">
+<div class="gallery-viewer__toolbar" role="toolbar" aria-label="Image viewing controls">
 <button type="button" class="gallery-viewer__btn" data-viewer-action="zoom-out" aria-label="Zoom out" title="Zoom out (-)"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="5" y1="12" x2="19" y2="12"/></svg></button>
 <button type="button" class="gallery-viewer__btn" data-viewer-action="fit" aria-label="Fit image to screen" title="Fit to viewport (0)" aria-pressed="true">Fit</button>
 <button type="button" class="gallery-viewer__btn" data-viewer-action="zoom-in" aria-label="Zoom in" title="Zoom in (+)"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg></button>
+<button type="button" class="gallery-viewer__btn gallery-viewer__fullscreen" data-viewer-action="fullscreen" aria-label="Enter fullscreen" title="Enter fullscreen" aria-pressed="false" hidden><svg class="fullscreen-enter" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3H3v5 M16 3h5v5 M21 16v5h-5 M3 16v5h5"/></svg><svg class="fullscreen-exit" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8h5V3 M21 8h-5V3 M16 21v-5h5 M8 21v-5H3"/></svg></button>
 </div>
 <button type="button" class="gallery-viewer__btn gallery-viewer__close" data-viewer-action="close" aria-label="Close image viewer" title="Close (Esc)"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="6" y1="6" x2="18" y2="18"/><line x1="18" y1="6" x2="6" y2="18"/></svg></button>
 </div>

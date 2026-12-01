@@ -78,6 +78,24 @@ _STYLESHEET = r"""
     box-shadow: 0 2px 10px rgba(0, 0, 0, .38);
 }
 .gallery-viewer__close { justify-self: end; }
+.gallery-viewer__fullscreen[hidden] { display: none; }
+.gallery-viewer__fullscreen .fullscreen-exit { display: none; }
+.gallery-viewer__fullscreen[aria-pressed="true"] .fullscreen-enter {
+    display: none;
+}
+.gallery-viewer__fullscreen[aria-pressed="true"] .fullscreen-exit {
+    display: block;
+}
+@media (max-width: 420px) {
+    .gallery-viewer__topbar {
+        grid-template-columns: minmax(0, 1fr) auto auto;
+    }
+    .gallery-viewer__status {
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+}
 .gallery-viewer__btn {
     display: inline-flex;
     align-items: center;
@@ -265,6 +283,74 @@ _SCRIPT = r"""(() => {
   const zoomOutBtn = dialog.querySelector('[data-viewer-action="zoom-out"]');
   const fitBtn = dialog.querySelector('[data-viewer-action="fit"]');
   const closeBtn = dialog.querySelector('[data-viewer-action="close"]');
+  const fullscreenBtn = dialog.querySelector('[data-viewer-action="fullscreen"]');
+
+  const fullscreenSupported = Boolean(
+    fullscreenBtn
+    && document.fullscreenEnabled
+    && typeof document.documentElement.requestFullscreen === "function"
+    && typeof document.exitFullscreen === "function"
+  );
+
+  let viewerOwnsFullscreen = false;
+
+  function updateFullscreenControl() {
+    if (!fullscreenBtn) return;
+    const active = Boolean(
+      viewerOwnsFullscreen && document.fullscreenElement
+    );
+
+    fullscreenBtn.hidden = !fullscreenSupported;
+    fullscreenBtn.setAttribute("aria-pressed", String(active));
+    fullscreenBtn.setAttribute(
+      "aria-label",
+      active ? "Exit fullscreen" : "Enter fullscreen"
+    );
+    fullscreenBtn.title = active ? "Exit fullscreen" : "Enter fullscreen";
+  }
+
+  async function toggleFullscreen() {
+    if (!fullscreenSupported || !dialog.open) return;
+
+    try {
+      if (viewerOwnsFullscreen && document.fullscreenElement) {
+        await document.exitFullscreen();
+      } else if (!document.fullscreenElement) {
+        await document.documentElement.requestFullscreen();
+        viewerOwnsFullscreen = true;
+
+        // The viewer may have closed while the browser
+        // was entering fullscreen.
+        if (!dialog.open) {
+          await document.exitFullscreen();
+        }
+      }
+    } catch (_) {
+      // Browser permission or platform restrictions must
+      // never prevent ordinary gallery navigation.
+    }
+
+    updateFullscreenControl();
+  }
+
+  if (fullscreenBtn) {
+    updateFullscreenControl();
+
+    document.addEventListener("fullscreenchange", () => {
+      if (!document.fullscreenElement) {
+        viewerOwnsFullscreen = false;
+      }
+
+      updateFullscreenControl();
+
+      if (dialog.open) {
+        requestAnimationFrame(() => {
+          measureFit();
+          sizeImage();
+        });
+      }
+    });
+  }
   const MIN_ZOOM = 1;
   const MAX_ZOOM = 4;
   const ZOOM_STEP = 0.5;
@@ -296,6 +382,51 @@ _SCRIPT = r"""(() => {
   let returnScroll = [0, 0];
   let preViewerHash = "";
   let wheelTimer = 0;
+
+  // Keep at most the two adjacent display derivatives.
+  // Never preload the entire publication.
+  const adjacentImages = new Map();
+
+  function clearAdjacentImages() {
+    adjacentImages.clear();
+  }
+
+  function preloadAdjacent() {
+    if (!dialog.open || typeof Image !== "function") return;
+
+    const wanted = new Set();
+
+    for (const index of [current - 1, current + 1]) {
+      if (index < 0 || index >= triggers.length) continue;
+      const source = triggers[index].getAttribute("href");
+      if (source) wanted.add(source);
+    }
+
+    for (const source of adjacentImages.keys()) {
+      if (!wanted.has(source)) adjacentImages.delete(source);
+    }
+
+    // Respect an explicit browser data-saving preference.
+    if (typeof navigator !== "undefined"
+        && navigator.connection
+        && navigator.connection.saveData) return;
+
+    for (const source of wanted) {
+      if (adjacentImages.has(source)) continue;
+      const candidate = new Image();
+      candidate.decoding = "async";
+      candidate.fetchPriority = "low";
+      adjacentImages.set(source, candidate);
+
+      candidate.onerror = () => {
+        if (adjacentImages.get(source) === candidate) {
+          adjacentImages.delete(source);
+        }
+      };
+
+      candidate.src = source;
+    }
+  }
 
   let dragActive = false;
   let dragPointerId = null;
@@ -395,6 +526,7 @@ _SCRIPT = r"""(() => {
       setFeedback("");
       measureFit();
       sizeImage();
+      preloadAdjacent();
     }
     caption.textContent = link.getAttribute("data-viewer-caption") || "";
     status.textContent = `Image ${current + 1} of ${triggers.length}`;
@@ -453,12 +585,15 @@ _SCRIPT = r"""(() => {
   }
 
   image.addEventListener("load", () => {
+    if (!dialog.open) return;
     image.hidden = false;
     setFeedback("");
     measureFit();
     sizeImage();
+    preloadAdjacent();
   });
   image.addEventListener("error", () => {
+    if (!dialog.open) return;
     image.hidden = true;
     fitWidth = 0;
     fitHeight = 0;
@@ -596,7 +731,10 @@ _SCRIPT = r"""(() => {
   }, { passive: true });
 
   stage.addEventListener("touchmove", (event) => {
-    if (!dialog.open || !event.touches || event.touches.length !== 1) return;
+    if (!dialog.open || !event.touches || event.touches.length !== 1) {
+      touchMode = "";
+      return;
+    }
     if (touchMode === "pan") {
       const t = event.touches[0];
       event.preventDefault();
@@ -620,6 +758,10 @@ _SCRIPT = r"""(() => {
     }
   }, { passive: true });
 
+  stage.addEventListener("touchcancel", () => {
+    touchMode = "";
+  }, { passive: true });
+
   document.addEventListener("click", (event) => {
     const action = event.target.closest && event.target.closest("[data-viewer-action]");
     if (action && dialog.open) {
@@ -631,6 +773,7 @@ _SCRIPT = r"""(() => {
         case "zoom-in": setZoom(zoom + ZOOM_STEP); break;
         case "zoom-out": setZoom(zoom - ZOOM_STEP); break;
         case "fit": setZoom(1); break;
+        case "fullscreen": toggleFullscreen(); break;
       }
       return;
     }
@@ -664,6 +807,14 @@ _SCRIPT = r"""(() => {
     dialog._kimCloseHistoryHandled = false;
     endDrag();
     touchMode = "";
+    clearAdjacentImages();
+
+    if (viewerOwnsFullscreen && document.fullscreenElement) {
+      viewerOwnsFullscreen = false;
+      document.exitFullscreen().catch(() => {});
+    }
+
+    updateFullscreenControl();
     image.removeAttribute("src");
     image.hidden = true;
     setFeedback("");

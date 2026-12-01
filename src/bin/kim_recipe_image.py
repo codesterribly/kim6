@@ -75,7 +75,31 @@ GPS_TAGS = ('GPS:all', 'XMP-exif:GPS*', 'XMP:GPS*') + tuple(
     for location in ('LocationShown', 'LocationCreated', 'RatingRegion')
     for field in ('GPSLatitude', 'GPSLongitude', 'GPSAltitude', 'GPSAltitudeRef'))
 
+LOSSLESS_JPEG_OP = 'image.jpeg_lossless'
+
+LOSSLESS_JPEG_CHOICES = (
+    'Auto-orient',
+    'Rotate 90° clockwise',
+    'Rotate 90° counterclockwise',
+    'Rotate 180°',
+    'Flip horizontally',
+    'Flip vertically',
+)
+
+LOSSLESS_JPEG_ARGUMENTS = {
+    'Auto-orient': ('-auto-orient', ''),
+    'Rotate 90° clockwise': ('-rotate', '90'),
+    'Rotate 90° counterclockwise': ('-rotate', '270'),
+    'Rotate 180°': ('-rotate', '180'),
+    'Flip horizontally': ('-flop', ''),
+    'Flip vertically': ('-flip', ''),
+}
+
 DEFAULTS = {
+    LOSSLESS_JPEG_OP: {
+        'transform': 'Auto-orient',
+        'preserve_auxiliary': False,
+    },
     'image.crop': CROP_DEFAULTS, 'image.overlay': OVERLAY_DEFAULTS,
     'image.auto_orient': {}, 'image.rotate': {'degrees': 90},
     'image.flip': {'axis': 'horizontal'},
@@ -105,6 +129,7 @@ SETTING_FIELDS = {'metadata.creator': 'creator', 'metadata.copyright_notice': 'n
 SETTING_KEYS = {'creator': 'KIM_COPYRIGHT_CREATOR', 'notice': 'KIM_COPYRIGHT_NOTICE',
                 'rights': 'KIM_COPYRIGHT_USAGE_RIGHTS'}
 LABELS = {
+    LOSSLESS_JPEG_OP: 'Lossless JPEG Transform',
     'image.crop': 'Crop Image', 'image.overlay': 'Add Watermark / Overlay',
     'image.auto_orient': 'Auto-Orient', 'image.resize': 'Resize to Fit',
     'image.resize_percent': 'Resize by Percentage', 'image.resize_exact': 'Resize to Exact Dimensions', 'image.rotate': 'Rotate',
@@ -905,6 +930,278 @@ def planned_geometry(width, height, geometry):
     return width,height
 
 
+LOSSLESS_AUXILIARY_WARNING = (
+    'HDR and Motion Photo content will not be preserved '
+    'in the new image. The primary JPEG transform is lossless.'
+)
+
+
+def lossless_auxiliary_metadata(source):
+    return json.loads(run([
+        'exiftool', '-json', '-G1', '-a',
+        '-MPF:all',
+        '-XMP-xmpNote:HasExtendedXMP',
+        '-XMP-GCamera:all',
+        '-XMP-GContainer:all',
+        '-XMP-GContainerItem:all',
+        '-XMP-hdrgm:all',
+        '-XMP-GImage:all',
+        '-XMP-GDepth:all',
+        '-XMP-GFocus:all',
+        '-Trailer:all',
+        '-',
+    ], source=source))[0]
+
+
+def plan_recipe_lossless(source, steps, info, width, height):
+    from kim_jpeg_lossless import (
+        plan_lossless_transform,
+        normalize_operation,
+        compose_transform,
+        is_perfect_mcu_alignment,
+        SWAPS_DIMENSIONS,
+        _D4_COMPOSE,
+    )
+    from kim_process import checkpoint
+
+    transforms = [
+        step['transform']
+        for step in steps
+        if step['op'] == LOSSLESS_JPEG_OP
+    ]
+    if not transforms:
+        return None
+
+    if info.get('FileType') != 'JPEG':
+        raise RecipeError(
+            'Lossless JPEG Transform requires a JPEG source.'
+        )
+
+    if not shutil.which('jpegtran'):
+        raise RecipeError('Lossless JPEG support is unavailable.')
+
+    # Auxiliary images and appended video cannot safely be
+    # preserved by ordinary jpegtran marker copying.
+    auxiliary = lossless_auxiliary_metadata(source)
+
+    has_auxiliary = any(
+        key != 'SourceFile' for key in auxiliary
+    )
+
+    preserve_auxiliary = any(
+        step.get('preserve_auxiliary', False)
+        for step in steps
+        if step['op'] == LOSSLESS_JPEG_OP
+    )
+
+    if has_auxiliary and preserve_auxiliary:
+        raise RecipeError(
+            'Cannot safely preserve HDR or Motion Photo content. '
+            'Clear the preservation option to create a standard JPEG.'
+        )
+
+    orientation_records = run([
+        'exiftool', '-s3', '-n',
+        '-EXIF:Orientation',
+        '-XMP-tiff:Orientation', '-',
+    ], source=source).splitlines()
+
+    if (
+        any(value not in tuple(str(n) for n in range(1, 9))
+            for value in orientation_records)
+        or len(set(orientation_records)) > 1
+    ):
+        raise RecipeError(
+            'Conflicting or invalid JPEG orientation metadata.'
+        )
+
+    first = plan_lossless_transform(
+        source, *LOSSLESS_JPEG_ARGUMENTS[transforms[0]]
+    )
+
+    if not first.eligible or first.method != 'lossless':
+        raise RecipeError(
+            (
+                'This image cannot be transformed losslessly without '
+                'cropping. Use ordinary Rotate or Flip / Flop instead.'
+                if first.reason.startswith('Image dimensions prevent')
+                else first.reason or
+                'This JPEG does not support the requested lossless transform.'
+            )
+        )
+
+    if (
+        (first.raw_width, first.raw_height) != (width, height)
+        or first.exif_orientation != (info.get('Orientation') or 1)
+    ):
+        raise RecipeError(
+            'JPEG geometry or orientation observations disagree.'
+        )
+
+    combined = first.jpegtran_op
+    current_width = first.target_width
+    current_height = first.target_height
+    mcu_width = first.mcu_width
+    mcu_height = first.mcu_height
+
+    if combined in SWAPS_DIMENSIONS:
+        mcu_width, mcu_height = mcu_height, mcu_width
+
+    for transform in transforms[1:]:
+        checkpoint()
+        operation = normalize_operation(
+            *LOSSLESS_JPEG_ARGUMENTS[transform]
+        )
+        operation = compose_transform(operation, 1)
+
+        eligible, detail = is_perfect_mcu_alignment(
+            operation,
+            current_width, current_height,
+            mcu_width, mcu_height,
+        )
+
+        if not eligible:
+            raise RecipeError(
+                'Lossless JPEG transformation cannot preserve '
+                'the complete image: ' + detail
+            )
+
+        combined = _D4_COMPOSE[(operation, combined)]
+
+        if operation in SWAPS_DIMENSIONS:
+            current_width, current_height = (
+                current_height, current_width
+            )
+            mcu_width, mcu_height = mcu_height, mcu_width
+
+    eligible, detail = is_perfect_mcu_alignment(
+        combined,
+        first.raw_width, first.raw_height,
+        first.mcu_width, first.mcu_height,
+    )
+
+    if not eligible:
+        raise RecipeError(
+            'Combined lossless JPEG transformation is unavailable: '
+            + detail
+        )
+
+    return {
+        'transforms': transforms,
+        'operation': combined,
+        'raw_width': first.raw_width,
+        'raw_height': first.raw_height,
+        'width': current_width,
+        'height': current_height,
+        'orientation': first.exif_orientation,
+        'mcu_width': first.mcu_width,
+        'mcu_height': first.mcu_height,
+        'sampling': first.sampling,
+        'remove_auxiliary': has_auxiliary,
+    }
+
+
+def execute_recipe_lossless(source, output, steps, approved):
+    from pathlib import Path
+    from kim_jpeg_lossless import (
+        D4_JPEGTRAN_ARGS,
+        inspect_jpeg_header,
+        _normalize_jpeg_metadata,
+    )
+    from kim_process import checkpoint
+
+    checkpoint()
+    info, fmt, width, height = inspect(source)
+
+    current = plan_recipe_lossless(
+        source,
+        enabled_steps(steps),
+        info, width, height,
+    )
+
+    if current != approved:
+        raise RecipeError(
+            'Lossless JPEG plan changed; review the image again.'
+        )
+
+    before = inspection_identity(source.stat())
+
+    fd = open_inspection_fd(source)
+    try:
+        if inspection_identity(os.fstat(fd)) != before:
+            raise RecipeError('Staged JPEG source changed.')
+
+        completed = run_process([
+            shutil.which('jpegtran'),
+            '-copy', 'all', '-perfect',
+            *D4_JPEGTRAN_ARGS[approved['operation']],
+            '-outfile', str(output),
+        ], stdin=fd, timeout=120)
+
+        if completed.returncode:
+            raise RecipeError(
+                'Lossless JPEG transformation failed: '
+                + completed.stderr.decode(
+                    'utf-8', errors='replace'
+                ).strip()
+            )
+
+        if (
+            inspection_identity(os.fstat(fd)) != before
+            or inspection_identity(source.stat()) != before
+        ):
+            raise RecipeError('Staged JPEG source changed.')
+    finally:
+        os.close(fd)
+
+    checkpoint()
+
+    if approved.get('remove_auxiliary'):
+        stage('Preparing standard JPEG metadata')
+
+        _restore_extended_jpeg_metadata(
+            source, output,
+            ['-EXIF:all', '-XMP', '-IPTC'],
+        )
+
+    _normalize_jpeg_metadata(
+        Path(output),
+        approved['operation'],
+        approved['width'],
+        approved['height'],
+        approved['orientation'],
+    )
+
+    run([
+        'exiftool', '-overwrite_original',
+        '-EXIF:Orientation#=1',
+        '-XMP-tiff:Orientation#=1',
+        str(output),
+    ])
+
+    if approved.get('remove_auxiliary'):
+        remaining = lossless_auxiliary_metadata(output)
+
+        if any(key != 'SourceFile' for key in remaining):
+            raise RecipeError(
+                'Unsupported auxiliary metadata remains '
+                'in the transformed JPEG.'
+            )
+
+    header = inspect_jpeg_header(output)
+    if (
+        header is None
+        or (header.width, header.height) != (
+            approved['width'], approved['height']
+        )
+    ):
+        raise RecipeError(
+            'Lossless JPEG output dimensions failed verification.'
+        )
+
+    checkpoint()
+
+
 class ImageHandler:
     def operation_definitions(self):
         """Small UI contract owned by the media handler, including shared file steps."""
@@ -939,6 +1236,14 @@ class ImageHandler:
                 if key in choices:
                     spec['choices'] = choices[key]
                 parameters[key] = spec
+            if op == LOSSLESS_JPEG_OP:
+                parameters['transform'].update(
+                    label='Transformation',
+                    choices=LOSSLESS_JPEG_CHOICES,
+                )
+                parameters['preserve_auxiliary'].update(
+                    label='Preserve HDR and Motion Photo content (if present)',
+                )
             if op == 'metadata.shift_capture':
                 parameters['fields'] = {'type': 'text', 'default': 'capture', 'choices': ('capture', 'all'), 'label': 'Date fields'}
             if op == 'image.rotate':
@@ -989,6 +1294,13 @@ class ImageHandler:
                 definitions[op]['parameters']['quality'].update(settings_key='Web Export quality',settings_field='quality')
             if op == 'image.resize_exact': definitions[op]['description'] = 'Sets both dimensions exactly; the image may stretch.'
             descriptions = {
+                LOSSLESS_JPEG_OP: (
+                    'Transforms JPEG coefficients without re-encoding '
+                    'or cropping. Place before ordinary pixel operations. '
+                    'Incompatible geometry is blocked. HDR and Motion Photo '
+                    'content may be omitted from the new image. '
+                    'Later pixel operations may require a final re-encode.'
+                ),
                 'image.auto_orient': 'Rotates pixels to match the camera orientation tag and clears the orientation flag.',
                 'image.flip': 'Flops horizontally (left to right) or flips vertically (top to bottom).',
                 'image.resize': 'Fits the image within maximum width and height limits while keeping its aspect ratio. Use Resize Long Edge when you only want one pixel limit.',
@@ -1033,6 +1345,8 @@ class ImageHandler:
     def step_label(self, step):
         op = step['op']
         label = LABELS.get(op, op)
+        if op == LOSSLESS_JPEG_OP:
+            return label + ': ' + step['transform']
         if op == 'image.crop':
             return label + ': ' + step['aspect'] + ', ' + step['area'] + ('; target ' + str(step['target_width']) + ' × ' + str(step['target_height']) if step['resize'] else '')
         if op == 'image.overlay':
@@ -1142,6 +1456,8 @@ class ImageHandler:
         fields += [('Final format', row.format.upper()),
                    ('Quality', str(p['quality']) if p.get('quality') is not None else 'Not set by enabled steps'),
                    ('Output dimensions', f"{p.get('display_width', p.get('width', '?'))} × {p.get('display_height', p.get('height', '?'))} pixels (planned)")]
+        if p.get('lossless_jpeg'):
+            fields.append(('JPEG processing', p['lossless_jpeg']))
         if p.get('compression'): fields.append(('Compression',p['compression']))
         fields += [('Crop geometry', value) for value in p.get('crops', [])]
         fields += [('Visible overlay', value) for value in p.get('overlays', [])]
@@ -1190,7 +1506,15 @@ class ImageHandler:
         if op == 'metadata.shift_capture': optional += ('fields',)
         if op == 'metadata.copyright':
             required, optional = (), ('creator', 'notice', 'rights', 'year', 'enabled')
+        if op == LOSSLESS_JPEG_OP:
+            required = ('transform',)
+            optional += ('preserve_auxiliary',)
         keys(step, ('op',) + required, optional)
+        if op == LOSSLESS_JPEG_OP:
+            if type(step.get('preserve_auxiliary', False)) is not bool:
+                raise RecipeError('Invalid auxiliary content preference')
+            if step['transform'] not in LOSSLESS_JPEG_CHOICES:
+                raise RecipeError('Choose a supported lossless JPEG transformation')
         if op in SETTING_FIELDS and step.get('value') is not None:
             text(step['value'])
         if op == 'image.rotate':
@@ -1269,6 +1593,19 @@ class ImageHandler:
             if step['method'] == 'replace' and not step['value']: raise RecipeError('Enter the filename text to replace')
 
     def validate_order(self, steps):
+        pixel_step = None
+        for step in enabled_steps(steps):
+            op = step['op']
+            if op == LOSSLESS_JPEG_OP:
+                if pixel_step:
+                    raise RecipeError(
+                        'Move Lossless JPEG Transform before '
+                        + LABELS[pixel_step]
+                        + '; lossless transforms must precede pixel processing.'
+                    )
+            elif op.startswith(('image.', 'metadata.')):
+                pixel_step = pixel_step or op
+
         metadata_step = None
         overlay_seen = False
         declarations = set()
@@ -1362,6 +1699,11 @@ class ImageHandler:
         removed_at = None
         working_dates = dict(info.get('_date_fields', {}))
         original_width, original_height = width, height
+        self.validate_order(steps)
+        lossless_plan = plan_recipe_lossless(
+            source, steps, info, width, height
+        )
+        lossless_applied = False
         srgb_pixels = False
         name = (stem if stem is not None else source.stem) + '_recipe'
         pixel_args, edits = [], []
@@ -1408,6 +1750,15 @@ class ImageHandler:
         kw_state = None
         for step_number, step in numbered_steps:
             op = step['op']
+            if op == LOSSLESS_JPEG_OP:
+                if not lossless_applied:
+                    width = lossless_plan['width']
+                    height = lossless_plan['height']
+                    orientation = 1
+                    orientation_tag = 1
+                    auto_oriented = True
+                    lossless_applied = True
+                continue
             if op in ('image.rotate', 'image.flip', 'image.crop', 'image.overlay'):
                 # Explicit transforms act on the displayed image and bake orientation into pixels.
                 pixel_args += ['-auto-orient']
@@ -1815,7 +2166,7 @@ class ImageHandler:
                 else:
                     expected[tag] = value
         profile = None
-        if encode and not strip_all:
+        if (encode or lossless_plan) and not strip_all:
             profile = source_profile
             if srgb_pixels:
                 profile = json.loads(run(['exiftool', '-json', '-ICC_Profile:all', srgb_profile()]))[0]
@@ -1868,15 +2219,31 @@ class ImageHandler:
                                'display_width': height if orientation in (5, 6, 7, 8) else width,
                                'display_height': width if orientation in (5, 6, 7, 8) else height,
                                'source_format': info.get('FileType', '').lower(),
+                               'lossless_jpeg': (
+                                   '; '.join(lossless_plan['transforms'])
+                                   + (
+                                       '; subsequent pixel processing and final encoding'
+                                       if encode else
+                                       '; no JPEG pixel re-encoding'
+                                   )
+                                   if lossless_plan else None
+                               ),
                                'crops': crop_descriptions,
                                'overlays': [('Camera & EXIF details' if r['step']['kind'] == 'camera' else r['step']['kind']) + ' at ' + r['step']['anchor'].replace('_', ' ') + (': ' + r['text'] if r['text'] else ': ' + r['step']['logo'] if r['step']['kind'] == 'image' else ': no embedded fields; skipped') for r in overlays],
                                'strip_all': strip_all, 'strip_gps': strip_gps,
                                'strip_ai': any(s['op'] == 'metadata.strip_ai' for s in steps),
                                'width': width, 'height': height, 'dimensions': 'exact planned pixels', 'compressed_size': 'unknown', 'quality': quality, 'orientation': orientation_tag, 'compression': compression_label},
+                'lossless_plan': lossless_plan,
                 'metadata': final_metadata, 'pixel_args': pixel_args, 'edits': edits, 'overlays': overlays,
                 'gps_reduce_args': gps_reduce_args, 'approved_gps_reduction': approved_gps_reduction,
                 'expected_description': expected_description, 'expected_keywords': expected_keywords,
-                'warnings': ([PSD_WARNING] if info.get('FileType') == 'PSD' else []) + session_warnings() + date_warnings + gps_reduce_warnings + [w for r in overlays for w in r['warnings']] + (['This output is a still image. HDR gain maps, Motion Photo content and associated auxiliary metadata, if present, are not preserved.'] if encode and fmt == 'jpeg' and _jpeg_extended_xmp(source) else []),
+                'warnings': ([PSD_WARNING] if info.get('FileType') == 'PSD' else []) + session_warnings() + date_warnings + gps_reduce_warnings + [w for r in overlays for w in r['warnings']] + (
+                    [LOSSLESS_AUXILIARY_WARNING]
+                    if lossless_plan and lossless_plan.get('remove_auxiliary')
+                    else []
+                ) + (['This output is a still image. HDR gain maps, Motion Photo content and associated auxiliary metadata, if present, are not preserved.'] if encode and fmt == 'jpeg'
+                and not (lossless_plan and lossless_plan.get('remove_auxiliary'))
+                and _jpeg_extended_xmp(source) else []),
                 'compression': compression, 'compression_label': compression_label,
                 'conversion': conversion, 'pixel_export': pixel_export, 'force_srgb': force_srgb, 'profile_srgb': srgb_pixels,
                 'encode': encode, 'quality': quality, 'timestamp': timestamp, 'timestamp_ns': timestamp_ns, 'auto_oriented': auto_oriented,
@@ -1888,7 +2255,47 @@ class ImageHandler:
                 '_source_stem': stem}
 
     def execute(self, source, output, steps, state):
-        stage('Encoding image' if state['encode'] else 'Copying source')
+        if state.get('lossless_plan'):
+            stage('Transforming JPEG without re-encoding')
+            if state['encode']:
+                with tempfile.TemporaryDirectory(
+                    prefix='.kimng-lossless.',
+                    dir=output.parent,
+                ) as workspace:
+                    from pathlib import Path
+                    transformed = Path(workspace) / 'transformed.jpg'
+                    execute_recipe_lossless(
+                        source, transformed, steps,
+                        state['lossless_plan'],
+                    )
+                    self._execute_image(
+                        transformed
+                        if state['lossless_plan'].get('remove_auxiliary')
+                        else source,
+                        output, steps, state,
+                        pixel_source=transformed,
+                    )
+            else:
+                execute_recipe_lossless(
+                    source, output, steps,
+                    state['lossless_plan'],
+                )
+                self._execute_image(
+                    source, output, steps, state,
+                    lossless_output=True,
+                )
+            return
+        self._execute_image(source, output, steps, state)
+
+    def _execute_image(
+        self, source, output, steps, state, *,
+        pixel_source=None, lossless_output=False,
+    ):
+        stage(
+            'Encoding image' if state['encode']
+            else 'Preparing transformed image' if lossless_output
+            else 'Copying source'
+        )
         if state['encode']:
             args = []  # Final encoder options; shared overlays precede these.
             if state['quality'] is not None:
@@ -1921,7 +2328,7 @@ class ImageHandler:
             from kim_image_ops import overlay_arguments
             with tempfile.TemporaryDirectory(prefix='.kimng-overlay.', dir=output.parent) as workspace:
                 composites = overlay_arguments(source, state, workspace)
-                run(['magick', str(source)] + state['pixel_args'] + composites + args + [CODERS[fmt] + ':' + str(output)])
+                run(['magick', str(pixel_source or source)] + state['pixel_args'] + composites + args + [CODERS[fmt] + ':' + str(output)])
             if fmt == 'jp2' and state['profile']:
                 # Match Convert's explicit JP2 ICC restoration, from the profile
                 # actually used to encode the pixels (including a color step).
@@ -2077,7 +2484,7 @@ class ImageHandler:
                         'preserved. Check the final image.'
                     )
                 return
-        else:
+        elif not lossless_output:
             shutil.copyfile(source, output)
         if state['edits'] or state.get('gps_reduce_args'): stage('Updating metadata')
         for args in state['edits']:
