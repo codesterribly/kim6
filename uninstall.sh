@@ -110,11 +110,6 @@ dispatcher_is_kimng() {
     grep -Fq '# KIMng runtime dispatcher' "$1"
 }
 
-menu_is_kimng() {
-  [ -f "$1" ] && [ ! -L "$1" ] &&
-    grep -Fxq 'X-KIMng-Managed=true' "$1" &&
-    grep -Eq '^Exec=.*kimng/bin/kim_all(["[:space:]]|$)' "$1"
-}
 
 if [ "$quiet" = false ]; then
   printf '\n%sKIMng%s  |  Uninstaller\n' "$COLOR_BLUE" "$COLOR_RESET"

@@ -655,11 +655,6 @@ dispatcher_is_kimng() {
     grep -Fq '# KIMng runtime dispatcher' "$1"
 }
 
-menu_is_kimng() {
-  [ -f "$1" ] && [ ! -L "$1" ] &&
-    grep -Fxq 'X-KIMng-Managed=true' "$1" &&
-    grep -Fq 'kimng/bin/kim_all' "$1"
-}
 
 runtime_is_empty() {
   [ -z "$(find "$RUNTIME" -mindepth 1 -print -quit)" ]
@@ -942,9 +937,7 @@ menu_count=0
 for name in "${menu_names[@]}"; do
   menu="$PREFIX/$name"
 
-  if [ ! -f "$menu" ] || [ -L "$menu" ] ||
-     ! grep -Fxq 'X-KIMng-Managed=true' "$menu" ||
-     ! grep -Fq 'kimng/bin/kim_all' "$menu"; then
+  if ! menu_is_kimng "$menu"; then
     die "installed menu is missing or invalid: $menu"
   fi
 

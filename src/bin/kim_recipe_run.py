@@ -17,7 +17,7 @@ from kim_job import JobStatus, WarningGroups
 from kim_recipe_core import (CONCRETE_SCHEMA, AUTHORED_SCHEMA, RecipeError, PreviewRow, load_library, lookup_recipe,
                              recipe_title, RecipeLibrary, library_groups, handler, preview, execute, approve_rows, block_output_collisions, number_review_outputs, load_remembered_values, save_remembered_values, clear_remembered_values)
 
-from kim_review_ui import (exact_field, set_exact, restore_review_geometry,
+from kim_review_ui import (DestinationControls, exact_field, set_exact, restore_review_geometry,
                            clamp_review_geometry, restore_splitter, save_review_size)
 
 
@@ -123,6 +123,30 @@ class InputFilesView(QTreeWidget):
         super().__init__()
         self.setAcceptDrops(True)
         self.setSelectionMode(QTreeWidget.ExtendedSelection)
+        self.selection_items = []
+
+    def add_source(self, source, status):
+        item = QTreeWidgetItem([Path(source).name, status])
+        item.setToolTip(0, str(source))
+        item.setData(0, Qt.UserRole, len(self.selection_items))
+        self.selection_items.append(item)
+        self.addTopLevelItem(item)
+        return item
+
+    def source_item(self, index):
+        if 0 <= index < len(self.selection_items):
+            return self.selection_items[index]
+        return None
+
+    def source_index(self, item):
+        if item is None:
+            return -1
+        value = item.data(0, Qt.UserRole)
+        return value if isinstance(value, int) else -1
+
+    def clear(self):
+        self.selection_items.clear()
+        super().clear()
 
     def dragEnterEvent(self, event):
         if self.isEnabled() and event.mimeData().hasUrls(): event.acceptProposedAction()
@@ -357,6 +381,8 @@ class PreflightWorker(QThread):
         self, recipe, files, chosen=None, binding_error=None,
         parent=None, checked_inputs=None,
         omit_overlay_metadata=False,
+        number_batch_collisions=True,
+        reusable_rows=None,
     ):
         super().__init__(parent)
         self.recipe, self.files, self.chosen = (
@@ -365,12 +391,20 @@ class PreflightWorker(QThread):
         self.binding_error = binding_error
         self.checked_inputs = copy.deepcopy(checked_inputs or {})
         self.cancelled = False
+        self.number_batch_collisions = bool(number_batch_collisions)
+        self.reusable_rows = copy.deepcopy(reusable_rows or {})
+        self.completed_rows = {}
+        self.reused_count = 0
         self.omit_overlay_metadata = bool(omit_overlay_metadata)
 
     def run(self):
         from kim_image_ops import logo_inspections
-        from kim_recipe_image import standalone_overlay_metadata_policy
+        from kim_recipe_image import (
+            checked_input_headers,
+            standalone_overlay_metadata_policy,
+        )
         with (
+            checked_input_headers(self.checked_inputs),
             standalone_overlay_metadata_policy(
                 self.omit_overlay_metadata
             ),
@@ -392,21 +426,94 @@ class PreflightWorker(QThread):
 
             try:
                 from kim_process import inspection_context
-                from kim_recipe_image import checked_input_headers
 
-                with (
-                    inspection_context(
-                        self.stage_changed.emit,
-                        self.isInterruptionRequested
-                    ),
-                    checked_input_headers(self.checked_inputs)
+                with inspection_context(
+                    self.stage_changed.emit,
+                    self.isInterruptionRequested
                 ):
-                    row = preview(
-                        self.recipe,
-                        [source],
-                        self.chosen,
-                        start_index=index
-                    )[0]
+                    from kim_recipe_core import (
+                        rebind_review_row,
+                        source_identity,
+                    )
+
+                    cached = self.reusable_rows.get(index - 1)
+                    row = None
+
+                    if cached is not None:
+                        previous, identity = cached
+
+                        try:
+                            actual = source_identity(
+                                Path(source).lstat()
+                            )
+
+                            if actual != identity:
+                                raise RecipeError(
+                                    'Source changed during review.'
+                                )
+
+                            if previous.source != str(source):
+                                raise RecipeError(
+                                    'Source selection changed.'
+                                )
+
+                            if previous.approved is not None:
+                                row = rebind_review_row(
+                                    self.recipe,
+                                    previous,
+                                    self.chosen,
+                                )
+                            else:
+                                # Destination-independent failures
+                                # may also be reused. No publication
+                                # state is created for these rows.
+                                row = copy.deepcopy(previous)
+
+                            self.reused_count += 1
+
+                        except (OSError, ValueError):
+                            row = None
+
+                    if row is None:
+                        row = preview(
+                            self.recipe,
+                            [source],
+                            self.chosen,
+                            start_index=index
+                        )[0]
+
+                    # Store the original, unnumbered plan before
+                    # destination collision allocation.
+                    if not self.isInterruptionRequested():
+                        try:
+                            identity = source_identity(
+                                Path(source).lstat()
+                            )
+
+                            reusable_failure = (
+                                row.approved is None
+                                and bool(row.problems)
+                                and any(
+                                    'Trailer data after PNG IEND'
+                                    in problem
+                                    for problem in row.problems
+                                )
+                            )
+
+                            if (
+                                (
+                                    row.approved is not None
+                                    and row.identity == identity
+                                )
+                                or reusable_failure
+                            ):
+                                self.completed_rows[index - 1] = (
+                                    copy.deepcopy(row),
+                                    identity,
+                                )
+
+                        except OSError:
+                            pass
 
                 if self.binding_error:
                     row.problems.append(self.binding_error)
@@ -452,16 +559,29 @@ class PreflightWorker(QThread):
             # Block intra-batch duplicate output targets fail-closed before
             # resolving pre-existing filenames on disk. Conflicting selected
             # sources must never be silently renumbered into separate outputs.
-            block_output_collisions(inspected_rows)
-            non_duplicate = [
-                row for row in inspected_rows
-                if not any(
-                    'multiple selected sources target ' in p
-                    for p in row.problems
-                )
-            ]
-            if non_duplicate:
-                number_review_outputs(non_duplicate)
+            if self.number_batch_collisions:
+                eligible = [
+                    row for row in inspected_rows
+                    if row.approved is not None
+                    and all(
+                        problem.startswith(
+                            'Output collision: approved filename already exists:'
+                        )
+                        for problem in row.problems
+                    )
+                ]
+                number_review_outputs(eligible)
+            else:
+                block_output_collisions(inspected_rows)
+                non_duplicate = [
+                    row for row in inspected_rows
+                    if not any(
+                        'multiple selected sources target ' in p
+                        for p in row.problems
+                    )
+                ]
+                if non_duplicate:
+                    number_review_outputs(non_duplicate)
             # Re-verify across the entire batch in case numbering touched
             # another selected source's target or an aliased destination.
             block_output_collisions(inspected_rows)
@@ -606,6 +726,12 @@ class RunRecipeDialog(QDialog):
         self.reviewed_generation = None
         self.validated_snapshot = None
         self.approved_plan = None
+        self.approved_indices = ()
+        self.destination_reuse_rows = {}
+        self.destination_reuse_key = None
+        self.destination_restart = False
+        self.execution_indices = ()
+        self.excluded_review = []
         self.approval_error = ''
         self.library = RecipeLibrary() if operation_title else load_library()
         self.selected_id = recipe['id'] if recipe else None
@@ -767,8 +893,33 @@ class RunRecipeDialog(QDialog):
         self.inputs.setRootIsDecorated(False)
         initial_status = self._initial_queue_status()
         for source in self.files:
-            item = QTreeWidgetItem([Path(source).name, initial_status]); item.setToolTip(0, str(source)); self.inputs.addTopLevelItem(item)
+            self.inputs.add_source(source, initial_status)
         self.inputs.currentItemChanged.connect(self.show_selected)
+        self.status_filter = QComboBox()
+        self.status_filter.addItems([
+            'All images', 'Pending', 'Inspecting',
+            'Ready', 'Blocked',
+        ])
+        self.status_filter.setAccessibleName('Filter images by status')
+        self.status_filter.currentIndexChanged.connect(
+            self.apply_status_filter
+        )
+        filter_row = QHBoxLayout()
+        filter_label = QLabel('Show:')
+        filter_label.setBuddy(self.status_filter)
+        filter_row.addWidget(filter_label)
+        filter_row.addWidget(self.status_filter)
+        filter_row.addStretch(1)
+        inp_layout.addLayout(filter_row)
+        filter_label.setVisible(not operation_title)
+        self.status_filter.setVisible(not operation_title)
+        if not operation_title:
+            self.inputs.header().setSectionsClickable(True)
+            self.inputs.header().setSortIndicatorShown(False)
+            self.inputs.setSortingEnabled(False)
+            self.inputs.header().sectionClicked.connect(
+                self.sort_selected_images
+            )
         inp_layout.addWidget(self.inputs)
         actions = QHBoxLayout()
         self.add_photos = QPushButton('Add images…'); self.add_photos.clicked.connect(self.pick_files)
@@ -1082,36 +1233,87 @@ class RunRecipeDialog(QDialog):
         split.setSizes(
             [390, 730] if operation_title else [380, 680]
         )
-        dest = QHBoxLayout()
-        self.destination_caption = QLabel(
-            'Output location:' if operation_title else 'Destination:'
-        )
-        dest.addWidget(self.destination_caption)
-        self.destination_label = QLabel(); self.destination_label.setTextFormat(Qt.PlainText)
+        dest = QVBoxLayout()
+        self.destination_caption = QLabel('Output location:')
+        self.destination_label = QLabel()
+        self.destination_label.setTextFormat(Qt.PlainText)
         self.destination_label.setWordWrap(True)
-        self.choose_destination = QPushButton(QIcon.fromTheme('folder-open'), 'Choose output directory…')
-        self.choose_destination.clicked.connect(self.select_destination)
+
+        self.choose_destination = QPushButton(
+            QIcon.fromTheme('folder-open'),
+            'Choose output directory…',
+        )
+        self.choose_destination.clicked.connect(
+            self.select_destination
+        )
+
+        # Specialized standalone operation dialogs retain
+        # their existing destination presentation.
+        standalone_destination = QHBoxLayout()
+        standalone_destination.addWidget(
+            self.destination_caption
+        )
+        standalone_destination.addWidget(
+            self.destination_label, 1
+        )
+        standalone_destination.addWidget(
+            self.choose_destination
+        )
+        dest.addLayout(standalone_destination)
+
+        self.destination_caption.setVisible(
+            bool(operation_title)
+        )
+        self.destination_label.setVisible(
+            bool(operation_title)
+        )
         self.choose_destination.setVisible(
-            self.runner_phase == 'review'
+            bool(operation_title)
+            and self.runner_phase == 'review'
             and bool(recipe and recipe['destination'].get('ask'))
         )
-        self.destination_label.setText(
-            (
-                ('Destination: ' if operation_title else '')
-                + self.destination_description()
-            ) if recipe and self.runner_phase == 'review' else ''
+
+        initial_folder = (
+            str(Path(self.files[0]).parent)
+            if self.files else str(Path.home())
         )
-        self.destination_choice = QComboBox()
-        self.destination_choice.setAccessibleName('Destination for this run')
-        self.destination_choice.addItem('Use recipe default', 'default')
-        self.destination_choice.addItem('Beside each source', 'beside')
-        self.destination_choice.addItem('Choose another directory…', 'directory')
-        self.destination_choice.currentIndexChanged.connect(self.change_destination_mode)
-        self.destination_choice.setVisible(not operation_title)
-        self.destination_choice.setEnabled(bool(recipe))
-        dest.addWidget(self.destination_choice)
-        dest.addWidget(self.destination_label, 1)
-        dest.addWidget(self.choose_destination)
+
+        self.destination_controls = DestinationControls(
+            '',
+            initial_folder,
+            'Choose output directory',
+            editable=False,
+            parent=self,
+        )
+        self.destination_controls.submitted.connect(
+            self.submit_recipe_destination
+        )
+        dest.addWidget(self.destination_controls)
+
+        self.destination_controls.setVisible(
+            not operation_title
+            and self.runner_phase == 'review'
+        )
+
+        # A Recipe whose authored destination is a
+        # subfolder or fixed directory may also be
+        # overridden to beside each source.
+        from PySide6.QtWidgets import QMenu
+
+        self.destination_reset_menu = QMenu(
+            self.destination_controls
+        )
+        self.destination_reset_menu.addAction(
+            'Use recipe default',
+            self.restore_recipe_destination,
+        )
+        self.destination_reset_menu.addAction(
+            'Beside each source',
+            self.use_beside_source_destination,
+        )
+
+        self.sync_recipe_destination_controls()
+
         # Destination appears below the review workspace.
         self.summary = QLabel()
         self.summary.setTextFormat(Qt.PlainText)
@@ -1233,7 +1435,7 @@ class RunRecipeDialog(QDialog):
         buttons.addWidget(self.run_button)
         buttons.addWidget(self.cancel_button)
         layout.addLayout(buttons)
-        if self.files: self.inputs.setCurrentItem(self.inputs.topLevelItem(0))
+        if self.files: self.inputs.setCurrentItem(self.inputs.source_item(0))
         self.update_file_actions()
         self.update_edit_button()
         if not operation_title:
@@ -1273,7 +1475,7 @@ class RunRecipeDialog(QDialog):
     def _initial_queue_status(self):
         if self.runner_phase == 'settings':
             return ''
-        return 'Queued' if self.recipe else 'Select recipe'
+        return 'Pending' if self.recipe else 'Select recipe'
 
     def _sync_settings_example_source(self):
         if self.operation_title or not hasattr(self, 'settings_page'):
@@ -1281,7 +1483,7 @@ class RunRecipeDialog(QDialog):
         source = None
         item = self.inputs.currentItem()
         if item is not None:
-            index = self.inputs.indexOfTopLevelItem(item)
+            index = self.inputs.source_index(item)
             if 0 <= index < len(self.files):
                 source = self.files[index]
         if source is None and self.files:
@@ -1308,19 +1510,128 @@ class RunRecipeDialog(QDialog):
         )
 
     def normalize_destination_caption(self):
-        if self.operation_title:
+        if not self.operation_title:
+            self.sync_recipe_destination_controls()
+
+    def sync_recipe_destination_controls(self):
+        if (
+            self.operation_title
+            or not hasattr(self, 'destination_controls')
+        ):
             return
 
-        label = self.destination_label.text()
+        controls = self.destination_controls
+        recipe = self.execution_recipe
 
-        if label.startswith('Destination: '):
-            self.destination_label.setText(
-                label.removeprefix('Destination: ')
+        if recipe is None:
+            controls.set_current('')
+            controls.hide()
+            return
+
+        destination = recipe['destination']
+        mode = destination['mode']
+        path = ''
+
+        if mode == 'directory':
+            path = (
+                self.chosen
+                or destination.get('path')
+                or ''
             )
 
-        elif label.startswith('Output directory: '):
-            self.destination_label.setText(
-                label.removeprefix('Output directory: ')
+        controls.set_current(path)
+
+        base = (
+            self.base_execution_recipe
+            or recipe
+        )['destination']
+
+        # The shared reset action normally clears a
+        # directory override to beside each source.
+        # Nonstandard Recipe destinations additionally
+        # require an explicit authored-default choice.
+        reset = controls.beside
+        reset.setMenu(None)
+
+        if base['mode'] == 'beside':
+            reset.setText('Beside each source')
+            reset.setVisible(mode != 'beside')
+        else:
+            reset.setText('Use recipe default')
+            reset.setMenu(self.destination_reset_menu)
+            reset.setVisible(True)
+
+        if mode == 'subfolder':
+            controls.feedback.setText(
+                'Destination: '
+                + destination['folder']
+                + ' subfolder beside each source'
+            )
+        elif mode == 'directory' and not path:
+            controls.feedback.setText(
+                'Destination: Choose an output directory'
+            )
+
+        if self.files:
+            controls.initial_folder = str(
+                Path(self.files[0]).parent
+            )
+
+    def restore_recipe_destination(self):
+        self.set_recipe_destination_mode('default')
+
+    def use_beside_source_destination(self):
+        self.set_recipe_destination_mode('beside')
+
+    def submit_recipe_destination(self, directory):
+        if directory:
+            self.set_recipe_destination_mode(
+                'directory', directory
+            )
+        else:
+            self.restore_recipe_destination()
+
+    def set_recipe_destination_mode(
+        self, mode, directory=None
+    ):
+        if (
+            self.operation_title
+            or self.runner_phase != 'review'
+            or self.worker is not None
+            or self.base_execution_recipe is None
+        ):
+            return
+
+        previous = (
+            copy.deepcopy(self.execution_recipe),
+            self.chosen,
+        )
+
+        if self.destination_mode == 'default':
+            self.default_chosen = self.chosen
+
+        self.destination_mode = mode
+
+        if mode == 'default':
+            self.chosen = self.default_chosen
+            self.override_directory = ''
+        elif mode == 'beside':
+            self.chosen = None
+            self.override_directory = ''
+        elif mode == 'directory':
+            self.chosen = directory
+            self.override_directory = directory
+        else:
+            raise RecipeError('Unknown destination mode')
+
+        self.apply_destination_override()
+
+        if previous != (
+            self.execution_recipe,
+            self.chosen,
+        ):
+            self.start_preflight(
+                reuse_destination=True
             )
 
     def update_recipe_review_presentation(self):
@@ -1381,13 +1692,12 @@ class RunRecipeDialog(QDialog):
         # During construction, destination and action buttons are created
         # after the review workspace.
         if hasattr(self, 'destination_caption'):
-            self.destination_caption.setVisible(in_review)
-            self.destination_choice.setVisible(in_review)
-            self.destination_label.setVisible(in_review)
-            self.normalize_destination_caption()
-
-            if not in_review:
-                self.choose_destination.hide()
+            self.destination_caption.hide()
+            self.destination_label.hide()
+            self.choose_destination.hide()
+            self.destination_controls.setVisible(in_review)
+            if in_review:
+                self.sync_recipe_destination_controls()
 
         if hasattr(self, 'review_button'):
             self.review_button.setVisible(in_settings)
@@ -1598,11 +1908,11 @@ class RunRecipeDialog(QDialog):
         self.update_recipe_review_presentation()
         selected={os.path.abspath(p) for p in self.files}
         self.checked_inputs={key:value for key,value in self.checked_inputs.items() if key in selected}
+        self.status_filter.setCurrentIndex(0)
         self.inputs.clear()
         status_text = self._initial_queue_status()
         for source in self.files:
-            item = QTreeWidgetItem([Path(source).name, status_text])
-            item.setToolTip(0, str(source)); self.inputs.addTopLevelItem(item)
+            self.inputs.add_source(source, status_text)
         self.count.setText('Inputs: ' + file_count(len(self.files)))
         self.run_button.setText(
             ('Apply Changes to ' + file_count(len(self.files)).title()
@@ -1612,13 +1922,89 @@ class RunRecipeDialog(QDialog):
         )
         self.update_file_actions()
         if preflight: self.start_preflight()
-        if self.files: self.inputs.setCurrentItem(self.inputs.topLevelItem(0))
+        if self.files: self.inputs.setCurrentItem(self.inputs.source_item(0))
         self._sync_settings_example_source()
+
+    def sort_selected_images(self, column):
+        if self.operation_title:
+            return
+        if not self.inputs.isSortingEnabled():
+            self.inputs.header().setSortIndicator(
+                column, Qt.AscendingOrder
+            )
+            self.inputs.setSortingEnabled(True)
+            self.inputs.header().setSortIndicatorShown(True)
+        # Once enabled, Qt handles subsequent column clicks.
+
+    def status_matches_filter(self, item):
+        selected = self.status_filter.currentText()
+        status = item.text(1)
+        if selected == 'All images':
+            return True
+        if selected == 'Pending':
+            return status in (
+                '', 'Pending', 'Checking image…',
+                'Select recipe',
+            )
+        return selected == status
+
+    def configure_status_filter(self, results=False):
+        previous = self.status_filter.currentText()
+        choices = (
+            [
+                'All images', 'Succeeded', 'Failed',
+                'Cancelled', 'Not started', 'Blocked', 'Skipped',
+            ]
+            if results else
+            [
+                'All images', 'Pending', 'Inspecting',
+                'Ready', 'Blocked',
+            ]
+        )
+        self.status_filter.blockSignals(True)
+        self.status_filter.clear()
+        self.status_filter.addItems(choices)
+        self.status_filter.setCurrentIndex(
+            choices.index(previous)
+            if previous in choices else 0
+        )
+        self.status_filter.blockSignals(False)
+
+    def filter_source_item(self, index):
+        item = self.inputs.source_item(index)
+        if item is None or self.operation_title:
+            return
+        hidden = not self.status_matches_filter(item)
+        if hidden:
+            item.setSelected(False)
+        item.setHidden(hidden)
+
+    def apply_status_filter(self, *_):
+        if self.operation_title:
+            return
+        for index in range(len(self.files)):
+            self.filter_source_item(index)
+        current = self.inputs.currentItem()
+        if current is not None and current.isHidden():
+            self.inputs.setCurrentItem(None)
+            current = None
+        if current is None:
+            for index in range(self.inputs.topLevelItemCount()):
+                candidate = self.inputs.topLevelItem(index)
+                if not candidate.isHidden():
+                    self.inputs.setCurrentItem(candidate)
+                    break
+        self.show_selected()
+        self.update_file_actions()
 
     def remove_files(self):
         if self.add_worker is not None: return
-        selected = {self.inputs.indexOfTopLevelItem(item) for item in self.inputs.selectedItems()}
-        if selected: self.replace_files([path for i, path in enumerate(self.files) if i not in selected])
+        selected = {self.inputs.source_index(item) for item in self.inputs.selectedItems()}
+        if selected:
+            self.replace_files([
+                path for i, path in enumerate(self.files)
+                if i not in selected
+            ])
 
     def clear_files(self):
         if self.worker is not None or (not self.files and self.add_worker is None): return
@@ -1942,7 +2328,7 @@ class RunRecipeDialog(QDialog):
         self.preview_scroll.setVisible(
             recipe is not None or not self.operation_title
         )
-        self.destination_choice.setEnabled(recipe is not None)
+        self.destination_controls.setEnabled(recipe is not None)
         self.operations_button.setVisible(recipe is not None and not self.operation_title)
         self.operations_panel.setVisible(
             recipe is not None and not self.operation_title
@@ -1985,7 +2371,9 @@ class RunRecipeDialog(QDialog):
         if self.runner_phase == 'review':
             effective_dest = (self.base_execution_recipe or recipe)['destination']
             ask = bool(effective_dest.get('ask'))
-            self.choose_destination.setVisible(ask)
+            self.choose_destination.setVisible(
+                bool(self.operation_title) and ask
+            )
             self.destination_label.setText(
                 ('Output directory: ' + (self.chosen or 'choose before running')) if ask
                 else ('Destination: ' + self.destination_description())
@@ -2118,7 +2506,7 @@ class RunRecipeDialog(QDialog):
             selected = self.inputs.currentItem()
 
             if selected is not None:
-                index = self.inputs.indexOfTopLevelItem(selected)
+                index = self.inputs.source_index(selected)
 
                 if 0 <= index < len(self.files):
                     sample = dialog.widget.example_selector.findData(
@@ -2134,7 +2522,7 @@ class RunRecipeDialog(QDialog):
             self.diagnostics.setPlainText('Cannot open Recipe Editor: '+str(exc)); return
         self.editor_dialog=dialog; self.create_button.setEnabled(False)
         self.edit_button.setEnabled(False)
-        for control in (self.selector, self.search, self.destination_choice, self.choose_destination): control.setEnabled(False)
+        for control in (self.selector, self.search, self.destination_controls, self.choose_destination): control.setEnabled(False)
         if edit and dialog.widget.immutable:
             dialog.widget.status.setText('Choose Duplicate to Edit to create an editable User copy, then Save when ready.')
             dialog.widget.management_buttons['Duplicate to Edit'].setFocus()
@@ -2156,7 +2544,7 @@ class RunRecipeDialog(QDialog):
         )
         previous,previous_definition=self._editor_previous
         self.create_button.setEnabled(True)
-        for control in (self.selector, self.search, self.destination_choice, self.choose_destination): control.setEnabled(True)
+        for control in (self.selector, self.search, self.destination_controls, self.choose_destination): control.setEnabled(True)
         error=None
         try:
             self.library=load_library()
@@ -2221,6 +2609,8 @@ class RunRecipeDialog(QDialog):
         self.approved_plan = None
         self.approval_error = ''
         self.run_button.setEnabled(False)
+        self.approved_indices = ()
+        self.status_filter.setCurrentIndex(0)
         self.preflight_active=None; self.preflight_clock.stop(); self.preflight_busy.hide(); self.cancel_button.setText('Cancel')
         self.ready_count = self.problem_count = self.repair_count = 0
         self.problem_messages.clear(); self._last_problem_index = -1; self._selected_presentation = None
@@ -2233,14 +2623,63 @@ class RunRecipeDialog(QDialog):
         self.fix_recipe_button.hide()
         status_text = self._initial_queue_status()
         for index in range(len(self.files)):
-            self.inputs.topLevelItem(index).setText(1, status_text)
-            self.inputs.topLevelItem(index).setToolTip(1, '')
+            self.inputs.source_item(index).setText(1, status_text)
+            self.inputs.source_item(index).setToolTip(1, '')
         if self.preflight_worker is not None:
             self.preflight_worker.requestInterruption()
 
-    def start_preflight(self):
-        if self.worker is not None: return
+    def destination_cache_key(self):
+        if self.execution_recipe is None:
+            return None
+        recipe = copy.deepcopy(self.execution_recipe)
+        recipe.pop('destination', None)
+        return (
+            recipe,
+            tuple(self.files),
+            self.binding_error,
+            self.omit_overlay_metadata,
+        )
+
+    def collect_destination_cache(self, worker):
+        if self.operation_title:
+            return
+        key = self.destination_cache_key()
+        recipe = copy.deepcopy(worker.recipe)
+        recipe.pop('destination', None)
+        worker_key = (
+            recipe,
+            tuple(worker.files),
+            worker.binding_error,
+            worker.omit_overlay_metadata,
+        )
+        if key != worker_key:
+            return
+        if self.destination_reuse_key != key:
+            self.destination_reuse_rows.clear()
+        self.destination_reuse_key = key
+        self.destination_reuse_rows.update(
+            worker.completed_rows
+        )
+
+    def start_preflight(self, reuse_destination=False):
+        if self.worker is not None:
+            return
+
+        if self.operation_title:
+            reuse_destination = False
+
+        key = self.destination_cache_key()
+
+        if not reuse_destination:
+            self.destination_reuse_rows.clear()
+            self.destination_reuse_key = None
+        elif self.destination_reuse_key != key:
+            self.destination_reuse_rows.clear()
+            self.destination_reuse_key = key
+
         self.invalidate_preflight()
+        self.destination_restart = reuse_destination
+        self.configure_status_filter(results=False)
         if self.recipe is None:
             self.summary.setText('Waiting for recipe selection' if self.operation_title else '')
             return
@@ -2252,7 +2691,17 @@ class RunRecipeDialog(QDialog):
             return
         self._restart = False
         if self.editor_dialog is not None or self.add_worker is not None or self._addition_queue: return
-        self.summary.setText(file_count(len(self.files)) + ' selected; inspecting…')
+        cached = (
+            len(self.destination_reuse_rows)
+            if reuse_destination else 0
+        )
+        self.summary.setText(
+            file_count(len(self.files))
+            + (
+                ' selected; updating output destinations…'
+                if cached else ' selected; inspecting…'
+            )
+        )
         if not self.files:
             self.summary.setText(
                 '0 files selected; use Add images or drop images here.'
@@ -2266,6 +2715,11 @@ class RunRecipeDialog(QDialog):
             self,
             checked_inputs=self.checked_inputs,
             omit_overlay_metadata=self.omit_overlay_metadata,
+            number_batch_collisions=not bool(self.operation_title),
+            reusable_rows=(
+                self.destination_reuse_rows
+                if reuse_destination else None
+            ),
         )
         worker.generation = self.generation
         self.preflight_worker = worker
@@ -2282,7 +2736,7 @@ class RunRecipeDialog(QDialog):
     @Slot(str,int,int)
     def preflight_started(self,source,index,total):
         if self.sender().generation != self.generation or self._closing: return
-        item = self.inputs.topLevelItem(index - 1)
+        item = self.inputs.source_item(index - 1)
         if (
             item is None
             or not 0 <= index - 1 < len(self.files)
@@ -2296,7 +2750,7 @@ class RunRecipeDialog(QDialog):
     def preflight_stage(self, message):
         if self.sender().generation != self.generation or self._closing or not self.preflight_active: return
         source,index,total,_,started=self.preflight_active
-        item = self.inputs.topLevelItem(index - 1)
+        item = self.inputs.source_item(index - 1)
         if (
             item is None
             or not 0 <= index - 1 < len(self.files)
@@ -2314,13 +2768,13 @@ class RunRecipeDialog(QDialog):
         if self._closing: stage='Cancelling current operation; waiting for cleanup'
         self.summary.setText(f'Inspecting {index} of {total}: {Path(source).name}\n'
             f'{stage}…  Elapsed: {int(time.monotonic()-started)} s; '
-            f'{len(self.rows)} completed; {max(0,total-index)} queued.')
+            f'{len(self.rows)} completed; {max(0,total-index)} pending.')
         self.summary.setToolTip('')
 
     @Slot(object, int)
     def inspected(self, row, index):
         if self.sender().generation != self.generation: return
-        item = self.inputs.topLevelItem(index)
+        item = self.inputs.source_item(index)
         if (
             self._closing
             or item is None
@@ -2335,18 +2789,25 @@ class RunRecipeDialog(QDialog):
             self.problem_count += change * bool(item.problems)
             self.repair_count += change * (item.properties.get('_repair') == 'add_convert_format')
         self.rows[index] = row
-        self.inputs.topLevelItem(index).setToolTip(1, '\n'.join(row.problems))
+        self.inputs.source_item(index).setToolTip(1, '\n'.join(row.problems))
         if row.properties.get('_cancelled'):
             status = 'Cancelled'
         elif row.problems:
             status = 'Blocked'
         else:
             status = 'Ready'
-        self.inputs.topLevelItem(index).setText(1, status)
+        self.inputs.source_item(index).setText(1, status)
+        self.filter_source_item(index)
         if row.problems or (previous is not None and previous.problems):
             ordered = previous is None and index > self._last_problem_index
             self._last_problem_index = max(index, self._last_problem_index)
-            self.problem_messages[index] = [str(self.files[index]) + ': ' + issue for issue in row.problems]
+            if row.problems:
+                self.problem_messages[index] = [
+                    str(self.files[index]) + ': ' + issue
+                    for issue in row.problems
+                ]
+            else:
+                self.problem_messages.pop(index, None)
             if ordered: self.diagnostics.appendPlainText('\n'.join(self.problem_messages[index]))
             else: self.diagnostics.setPlainText('\n'.join(message for i in sorted(self.problem_messages) for message in self.problem_messages[i]))
             if self.operation_title: self.diagnostics.show()
@@ -2367,15 +2828,19 @@ class RunRecipeDialog(QDialog):
         if not self._closing:
             self.update_summary()
             selected = self.inputs.currentItem()
-            if selected is not None and self.inputs.indexOfTopLevelItem(selected) == index: self.show_selected()
+            if selected is not None and self.inputs.source_index(selected) == index: self.show_selected()
 
     @Slot()
     def preflight_finished(self):
         worker = self.preflight_worker; self.preflight_worker = None; worker.deleteLater()
+
+        if not self.operation_title:
+            self.collect_destination_cache(worker)
+
         self.preflight_active=None; self.preflight_clock.stop(); self.preflight_busy.hide(); self.cancel_button.setText('Cancel')
         if self._closing:
             for index in range(len(self.files)):
-                if index not in self.rows: self.inputs.topLevelItem(index).setText(1,'Skipped')
+                if index not in self.rows: self.inputs.source_item(index).setText(1,'Skipped')
             self.finish_close_if_idle(); return
         if getattr(self, '_inspection_cancel_requested', False):
             self._inspection_cancel_requested = False
@@ -2389,7 +2854,7 @@ class RunRecipeDialog(QDialog):
             else:
                 self.invalidate_preflight()
                 for index in range(len(self.files)):
-                    self.inputs.topLevelItem(index).setText(1, 'Pending')
+                    self.inputs.source_item(index).setText(1, 'Pending')
                 self.summary.setText(
                     'Inspection cancelled. No images were changed.'
                 )
@@ -2403,7 +2868,9 @@ class RunRecipeDialog(QDialog):
         if self._restart:
             self._restart = False
             if self.runner_phase == 'review' and self.execution_recipe is not None:
-                self.start_preflight()
+                self.start_preflight(
+                    reuse_destination=self.destination_restart
+                )
                 return
         if (
             self.runner_phase == 'review'
@@ -2415,10 +2882,24 @@ class RunRecipeDialog(QDialog):
             self.reviewed_generation = self.generation
             self.validated_snapshot = (copy.deepcopy(worker.recipe), list(worker.files), worker.chosen)
             self.approved_plan = None
-            if len(self.rows) == len(worker.files) and not any(row.problems for row in self.rows.values()):
+            self.approved_indices = ()
+            if len(self.rows) == len(worker.files):
+                indices = tuple(
+                    index for index in range(len(worker.files))
+                    if not self.rows[index].problems
+                    and not self.rows[index].properties.get('_cancelled')
+                )
+                if self.operation_title and len(indices) != len(worker.files):
+                    indices = ()
                 try:
-                    self.approved_plan = approve_rows(worker.recipe, worker.files,
-                        [self.rows[index] for index in range(len(worker.files))], worker.chosen)
+                    if indices:
+                        self.approved_plan = approve_rows(
+                            worker.recipe,
+                            [worker.files[index] for index in indices],
+                            [self.rows[index] for index in indices],
+                            worker.chosen,
+                        )
+                        self.approved_indices = indices
                 except (OSError, RecipeError) as exc:
                     self.approval_error = str(exc)
                     self.diagnostics.setPlainText(str(exc))
@@ -2480,6 +2961,14 @@ class RunRecipeDialog(QDialog):
 
             self.summary.setText('; '.join(parts))
         self.fix_recipe_button.setVisible(not self.operation_title and self.repair_count > 0 and self.editor_dialog is None and not self._pending_picker)
+        if not self.operation_title:
+            count = len(self.approved_indices)
+            if self.reviewed_generation != self.generation:
+                count = len(self.files)
+            self.run_button.setText(
+                f'Run Recipe on {count} '
+                + ('image' if count == 1 else 'images')
+            )
         self.run_button.setEnabled(
             self.recipe is not None
             and self.runner_phase == 'review'
@@ -2487,9 +2976,12 @@ class RunRecipeDialog(QDialog):
             and self.reviewed_generation == self.generation
             and bool(getattr(self, 'approved_plan', None))
             and bool(self.files)
-            and ready == len(self.files)
+            and bool(self.approved_indices)
+            and (
+                not self.operation_title
+                or (ready == len(self.files) and not problems)
+            )
             and not pending
-            and not problems
             and self.preflight_worker is None
             and self.worker is None
             and not self._closing
@@ -2519,6 +3011,10 @@ class RunRecipeDialog(QDialog):
             lines.append(caption + other[0].problems[0])
         if duplicates or occupied:
             lines.append("Change the recipe's filename pattern or destination, or select different images, then review again.")
+        if blocked and not self.operation_title:
+            lines.append(
+                'Blocked images will not be processed.'
+            )
         if self.approval_error:
             lines.append('Review could not be approved. See technical details, then review again.')
         self.blocking_summary.setText('\n'.join(lines))
@@ -2529,7 +3025,7 @@ class RunRecipeDialog(QDialog):
         if not self.operation_title and self.runner_phase == 'settings':
             self._sync_settings_example_source()
         item = self.inputs.currentItem()
-        index = self.inputs.indexOfTopLevelItem(item) if item else -1
+        index = self.inputs.source_index(item) if item else -1
         row = self.rows.get(index)
         previous = self._selected_presentation
         if previous is not None and previous[0] == (self.generation, index) and previous[1] is row and previous[2] is self.execution_recipe: return
@@ -2566,11 +3062,16 @@ class RunRecipeDialog(QDialog):
         if not results:
             return None
         item = self.inputs.currentItem()
-        index = self.inputs.indexOfTopLevelItem(item) if item else -1
-        if 0 <= index < len(results):
-            res = results[index]
-            if res.get('ok') and res.get('output'):
-                return Path(res['output']).parent
+        index = self.inputs.source_index(item) if item else -1
+        if 0 <= index < len(self.files):
+            source = os.path.abspath(self.files[index])
+            for res in results:
+                if (
+                    os.path.abspath(res['source']) == source
+                    and res.get('ok')
+                    and res.get('output')
+                ):
+                    return Path(res['output']).parent
         for res in results:
             if res.get('ok') and res.get('output'):
                 return Path(res['output']).parent
@@ -2614,36 +3115,47 @@ class RunRecipeDialog(QDialog):
         self.destination_label.setText('Destination: ' + description)
         self.destination_label.setToolTip(description)
         self.choose_destination.setVisible(
-            self.destination_mode == 'directory'
-            or (
-                self.destination_mode == 'default'
-                and bool(self.base_execution_recipe['destination'].get('ask'))
+            bool(self.operation_title)
+            and (
+                self.destination_mode == 'directory'
+                or (
+                    self.destination_mode == 'default'
+                    and bool(
+                        self.base_execution_recipe[
+                            'destination'
+                        ].get('ask')
+                    )
+                )
             )
         )
 
         self.normalize_destination_caption()
 
-    def change_destination_mode(self, *_):
-        if self.runner_phase != 'review':
+    def select_destination(self):
+        if (
+            self.runner_phase != 'review'
+            or self.worker is not None
+        ):
             return
-        previous_mode = self.destination_mode
-        if previous_mode == 'default': self.default_chosen = self.chosen
-        self.destination_mode = self.destination_choice.currentData()
-        if self.destination_mode == 'default': self.chosen = self.default_chosen
+
+        if not self.operation_title:
+            self.destination_controls.choose_directory()
+            return
+
+        directory = QFileDialog.getExistingDirectory(
+            self, 'Choose output directory'
+        )
+
+        if not directory or directory == self.chosen:
+            return
+
+        self.chosen = directory
+
+        if self.destination_mode == 'directory':
+            self.override_directory = directory
+
         self.apply_destination_override()
         self.start_preflight()
-        if self.destination_mode == 'directory' and not self.override_directory:
-            self.select_destination()
-
-    def select_destination(self):
-        if self.runner_phase != 'review':
-            return
-        directory = QFileDialog.getExistingDirectory(self, 'Choose output directory')
-        if directory:
-            self.chosen = directory
-            if self.destination_mode == 'directory': self.override_directory = directory
-            self.apply_destination_override()
-            self.start_preflight()
 
     def start_execution(self):
         if (
@@ -2669,14 +3181,30 @@ class RunRecipeDialog(QDialog):
         elif hasattr(self, 'settings_back_button'):
             self.settings_back_button.setEnabled(False)
         self.selector.setEnabled(False); self.search.setEnabled(False); self.create_button.setEnabled(False)
-        self.edit_button.setEnabled(False); self.destination_choice.setEnabled(False)
+        self.edit_button.setEnabled(False); self.destination_controls.setEnabled(False)
         self.add_photos.setEnabled(False); self.remove_selected.setEnabled(False); self.clear_list.setEnabled(False); self.inputs.setEnabled(False)
-        recipe, files, chosen = self.validated_snapshot
-        self.job_status = JobStatus(self.operation_title or 'Run recipe',len(self.files))
+        recipe, selected_files, chosen = self.validated_snapshot
+        self.execution_indices = tuple(self.approved_indices)
+        files = [
+            selected_files[index]
+            for index in self.execution_indices
+        ]
+        approved_set = set(self.execution_indices)
+        self.excluded_review = [
+            {
+                'source': str(selected_files[index]),
+                'error': '; '.join(self.rows[index].problems),
+            }
+            for index in range(len(selected_files))
+            if index not in approved_set
+        ]
+        self.job_status = JobStatus(
+            self.operation_title or 'Run recipe', len(files)
+        )
         self.progress = JobProgressDialog(
             ('Applying ' + self.operation_title + '…')
             if self.operation_title else 'Running recipe…',
-            'Cancel', 0, len(self.files), self
+            'Cancel', 0, len(files), self
         )
         if not self.operation_title:
             self.progress.setWindowTitle(
@@ -2754,8 +3282,8 @@ class RunRecipeDialog(QDialog):
     @Slot()
     def execution_finished(self):
         worker = self.worker; self.results = worker.results; self.worker = None
-        self.execution_succeeded = (bool(self.files) and not worker.cancelled and not worker.error
-                                    and len(worker.results) == len(self.files)
+        self.execution_succeeded = (bool(worker.files) and not worker.cancelled and not worker.error
+                                    and len(worker.results) == len(worker.files)
                                     and all(result['ok'] for result in worker.results))
         if (
             self.execution_succeeded
@@ -2786,13 +3314,34 @@ class RunRecipeDialog(QDialog):
                         pass
         self.progress.complete(); self.progress.deleteLater()
         skipped=[]
-        for index,result in enumerate(worker.results):
-            self.inputs.topLevelItem(index).setText(1,'Succeeded' if result['ok'] else 'Cancelled' if result.get('cancelled') else 'Failed')
+        for offset, result in enumerate(worker.results):
+            index = self.execution_indices[offset]
+            self.inputs.source_item(index).setText(
+                1, 'Succeeded' if result['ok']
+                else 'Cancelled' if result.get('cancelled')
+                else 'Skipped' if result.get('skipped')
+                else 'Failed'
+            )
+            self.filter_source_item(index)
         if worker.cancelled or worker.error:
-            for index in range(len(worker.results),len(self.files)):
-                result={'source':str(self.files[index]),'ok':False,'skipped':True,'error':'Not scheduled after cancellation' if worker.cancelled else 'Not scheduled after job error'}
-                skipped.append(result); self.job_status.finish(result)
-                self.inputs.topLevelItem(index).setText(1,'Skipped')
+            for offset in range(len(worker.results), len(worker.files)):
+                index = self.execution_indices[offset]
+                result = {
+                    'source': str(worker.files[offset]),
+                    'ok': False,
+                    'skipped': True,
+                    'error': (
+                        'Not scheduled after cancellation'
+                        if worker.cancelled
+                        else 'Not scheduled after job error'
+                    ),
+                }
+                skipped.append(result)
+                self.job_status.finish(result)
+                self.inputs.source_item(index).setText(
+                    1, 'Not started'
+                )
+                self.filter_source_item(index)
         elapsed = max(0.0, time.monotonic() - getattr(self, '_execution_started_at', time.monotonic()))
         ok, failed, cancelled, skipped_count, _remaining = self.job_status.counts()
         metadata_warnings = [
@@ -2815,8 +3364,16 @@ class RunRecipeDialog(QDialog):
                     parts.append(f'{failed} failed')
                 if cancelled:
                     parts.append(f'{cancelled} cancelled')
-                if skipped_count:
-                    parts.append(f'{skipped_count} skipped')
+                not_started = len(skipped)
+                intentionally_skipped = max(
+                    0, skipped_count - not_started
+                )
+                if not_started:
+                    parts.append(f'{not_started} not started')
+                if intentionally_skipped:
+                    parts.append(
+                        f'{intentionally_skipped} skipped'
+                    )
                 summary_text = (', '.join(parts) + '.') if parts else 'No images were processed.'
                 if failed:
                     summary_text += ' Failed outputs were not published.'
@@ -2865,7 +3422,20 @@ class RunRecipeDialog(QDialog):
                     self.summary.text() + '\n' + '\n'.join(notices)
                 )
 
+            if self.excluded_review:
+                count = len(self.excluded_review)
+                self.summary.setText(
+                    self.summary.text()
+                    + f' {count} blocked during review.'
+                )
+
             detail_lines = [f'Elapsed time: {elapsed:.2f} s']
+            for excluded in self.excluded_review:
+                detail_lines.append(
+                    'Excluded during review: '
+                    + excluded['source'] + ': '
+                    + excluded['error']
+                )
             for r in worker.results + skipped:
                 if r.get('ok'):
                     detail_lines.append(f"Created: {r['output']} (from {r['source']})")
@@ -2931,10 +3501,14 @@ class RunRecipeDialog(QDialog):
                 self.technical_details_button.hide()
 
         self.cancel_button.setText('Close')
+        if not self.operation_title:
+            self.configure_status_filter(results=True)
+            self.status_filter.setCurrentIndex(0)
+            self.apply_status_filter()
 
         if not self._closing:
             self.inputs.setEnabled(True)
-            for control in (self.selector,self.search,self.create_button,self.choose_destination,self.destination_choice): control.setEnabled(True)
+            for control in (self.selector,self.search,self.create_button,self.choose_destination,self.destination_controls): control.setEnabled(True)
             if hasattr(self, 'settings_back_button'):
                 self.settings_back_button.setEnabled(True)
             self.update_edit_button()

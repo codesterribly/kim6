@@ -173,3 +173,67 @@ retired_runtime_files=(
   docs/images/screenshots/kim6-video-utilities.png
   docs/reference/STEP2_IMPLEMENTATION.html
 )
+
+# Shared ownership contract for installed static service menus.
+# Both installer and uninstaller use the same exact runtime paths.
+menu_is_kimng() {
+  [ -f "$1" ] && [ ! -L "$1" ] || return 1
+
+  python3 -B - "$1" "$RUNTIME" "$SOURCE_DIR/src/bin" <<'KIMNG_MENU_OWNERSHIP'
+from pathlib import Path
+import sys
+
+path = Path(sys.argv[1])
+runtime = Path(sys.argv[2])
+
+sys.path.insert(0, sys.argv[3])
+
+from kim_desktop_exec import exec_argument
+
+try:
+    lines = path.read_text(encoding="utf-8").splitlines()
+
+    # Ownership must be declared in the Desktop Entry group.
+    section = None
+    managed = []
+    commands = []
+
+    for line in lines:
+        if line.startswith("[") and line.endswith("]"):
+            section = line
+
+        if (
+            section == "[Desktop Entry]"
+            and line.startswith("X-KIMng-Managed=")
+        ):
+            managed.append(line.split("=", 1)[1])
+
+        if line.startswith("Exec="):
+            commands.append(line.split("=", 1)[1])
+
+    if managed != ["true"] or not commands:
+        sys.exit(1)
+
+    dispatcher = exec_argument(str(runtime / "bin/kim_all"))
+    recipe = exec_argument(str(runtime / "bin/kim_recipe_core.py"))
+
+    allowed = (
+        dispatcher,
+        "python3 " + recipe,
+    )
+
+    def valid(command):
+        return any(
+            command == prefix
+            or command.startswith(prefix + " ")
+            or command.startswith(prefix + "\t")
+            for prefix in allowed
+        )
+
+    if not all(valid(command) for command in commands):
+        sys.exit(1)
+
+except (OSError, UnicodeError, ValueError):
+    sys.exit(1)
+KIMNG_MENU_OWNERSHIP
+}
