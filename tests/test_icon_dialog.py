@@ -514,9 +514,14 @@ class IconDialogTests(unittest.TestCase):
         actual = core.execute
         calls = []
 
-        def execute(current, approval):
+        def execute(current, approval, *, retained=None):
             calls.append((current, approval.plan))
-            output = actual(current, approval)
+            self.assertIsNotNone(retained)
+            self.assertIs(retained.plan, current)
+            self.assertTrue(retained.entries)
+            output = actual(
+                current, approval, retained=retained,
+            )
             # A late cancellation cannot reverse an already committed output.
             QThread.currentThread().requestInterruption()
             return output
@@ -544,7 +549,7 @@ class IconDialogTests(unittest.TestCase):
 
         entered = Event()
 
-        def execute(_plan, _approval):
+        def execute(_plan, _approval, *, retained=None):
             entered.set()
             deadline = time.monotonic() + 5
             while time.monotonic() < deadline:

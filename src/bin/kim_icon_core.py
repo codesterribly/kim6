@@ -118,6 +118,123 @@ class Approval:
     plan: Plan
 
 
+MAX_REUSED_RENDERS = 32
+MAX_REUSED_RENDER_BYTES = 32 * 1024 * 1024
+
+
+@dataclass(frozen=True)
+class _RetainedRender:
+    render: Render
+    data: bytes
+    sha256: str
+
+
+@dataclass(frozen=True)
+class _ReviewedRenders:
+    plan: Plan
+    entries: tuple[_RetainedRender, ...]
+
+
+def retain_reviewed_renders(reviewed, images):
+    """Capture trusted in-process preview PNGs for this exact plan.
+
+    Only already rendered output representations are eligible.
+    This is not an approval or an external artifact import API.
+    """
+    if not isinstance(reviewed, Plan):
+        raise ValueError('Expected an icon output plan')
+
+    checkpoint()
+    verify_source(reviewed.source)
+
+    available = tuple(dict.fromkeys(
+        render
+        for output in reviewed.outputs
+        for render in output.renders
+    ))
+
+    entries = []
+    total = 0
+
+    for render in available:
+        checkpoint()
+
+        data = images.get(render)
+
+        if data is None:
+            continue
+
+        if type(data) is not bytes or not data:
+            raise ValueError('Invalid retained icon preview')
+
+        if (
+            len(entries) >= MAX_REUSED_RENDERS
+            or total + len(data) > MAX_REUSED_RENDER_BYTES
+        ):
+            continue
+
+        entries.append(_RetainedRender(
+            render,
+            data,
+            hashlib.sha256(data).hexdigest(),
+        ))
+
+        total += len(data)
+
+    verify_source(reviewed.source)
+
+    return _ReviewedRenders(reviewed, tuple(entries))
+
+
+def _qualified_reuse(reviewed, retained):
+    """Validate the immutable snapshot before using any cached PNG."""
+    if retained is None:
+        return {}
+
+    if (
+        not isinstance(retained, _ReviewedRenders)
+        or retained.plan is not reviewed
+        or type(retained.entries) is not tuple
+        or len(retained.entries) > MAX_REUSED_RENDERS
+    ):
+        raise ValueError('Retained renders do not match the reviewed icon plan')
+
+    available = {
+        render
+        for output in reviewed.outputs
+        for render in output.renders
+    }
+
+    result = {}
+    total = 0
+
+    for entry in retained.entries:
+        checkpoint()
+
+        if (
+            not isinstance(entry, _RetainedRender)
+            or entry.render not in available
+            or entry.render in result
+            or type(entry.data) is not bytes
+            or not entry.data
+        ):
+            raise ValueError('Invalid retained icon representation')
+
+        total += len(entry.data)
+
+        if total > MAX_REUSED_RENDER_BYTES:
+            raise ValueError('Retained icon render budget exceeded')
+
+        if hashlib.sha256(entry.data).hexdigest() != entry.sha256:
+            raise ValueError('Retained icon render checksum mismatch')
+
+        # Full PNG validation remains in the common generation
+        # path, immediately before the payload becomes an asset.
+        result[entry.render] = entry.data
+
+    return result
+
+
 def _png(stem, sizes, *, background=None, maskable=False):
     return [(f'{stem}-{size}.png', 'png', ((size, size),), background, maskable)
             for size in sizes]
@@ -1071,16 +1188,27 @@ def preview_source(reviewed, edge=512):
             return _render(source, asset, Settings(), variant)
 
 
-def _generate(reviewed, fd, workspace, folder):
+def _generate(reviewed, fd, workspace, folder, retained=None):
     source = reviewed.source
+    cached = _qualified_reuse(reviewed, retained)
+
+    needed = tuple(dict.fromkeys(
+        render
+        for output in reviewed.outputs
+        for render in output.renders
+        if render not in cached
+    ))
+
     vector_pngs = {}
+    asset = None
+
     if source.kind == 'svg':
-        needed = tuple(r for output in reviewed.outputs for r in output.renders)
-        vector_pngs = _render_vectors(source, needed)
-    else:
-        asset = workspace / 'prepared.png'
+        if needed:
+            vector_pngs = _render_vectors(source, needed)
+    elif needed:
         asset = _prepare_icon_asset(
-            source, fd, reviewed.settings, asset,
+            source, fd, reviewed.settings,
+            workspace / 'prepared.png',
         )
     rendered = {}
     pixels = {}
@@ -1091,7 +1219,14 @@ def _generate(reviewed, fd, workspace, folder):
         for render in output.renders:
             checkpoint()
             if render not in rendered:
-                data = vector_pngs[render] if source.kind == 'svg' else _render(source, asset, reviewed.settings, render)
+                if render in cached:
+                    data = cached[render]
+                elif source.kind == 'svg':
+                    data = vector_pngs[render]
+                else:
+                    data = _render(
+                        source, asset, reviewed.settings, render,
+                    )
                 path = workspace / f'render-{len(rendered)}.png'
                 rendered[render] = path
                 pixels[path] = formats.png_image(data, render.width, render.height,
@@ -1205,7 +1340,7 @@ def _workspace(parent_fd):
         os.close(fd)
 
 
-def execute(reviewed, approval):
+def execute(reviewed, approval, *, retained=None):
     """Generate and validate privately, then commit exactly one reviewed target."""
     if reviewed.blocked or not isinstance(approval, Approval) or approval.plan != reviewed:
         raise ValueError('Review and approve the current icon settings and destination')
@@ -1228,7 +1363,9 @@ def execute(reviewed, approval):
             folder = workspace / 'icons'
             folder.mkdir()
             with source_session():
-                expected = _generate(reviewed, fd, workspace, folder)
+                expected = _generate(
+                    reviewed, fd, workspace, folder, retained,
+                )
             if set(expected) != set(reviewed.inventory):
                 raise ValueError('Generated icon inventory differs from review')
             _verify_folder(folder, expected)

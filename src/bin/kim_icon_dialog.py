@@ -240,10 +240,11 @@ class PreviewWorker(QThread):
 class ExecutionWorker(QThread):
     progress = Signal(str)
 
-    def __init__(self, plan, approval, parent):
+    def __init__(self, plan, approval, parent, *, retained=None):
         super().__init__(parent)
         self.plan = plan
         self.approval = approval
+        self.retained = retained
         self.output = None
         self.cancelled = False
         self.error = ''
@@ -252,7 +253,10 @@ class ExecutionWorker(QThread):
     def run(self):
         try:
             with inspection_context(progress=self.progress.emit, cancelled=self.isInterruptionRequested):
-                self.output = core.execute(self.plan, self.approval)
+                self.output = core.execute(
+                    self.plan, self.approval,
+                    retained=self.retained,
+                )
         except (ProcessError, InterruptedError) as exc:
             self.cancelled = self.isInterruptionRequested()
             self.error, self.diagnostic = operation_error(exc)
@@ -543,7 +547,17 @@ class ReviewDialog(QDialog):
         except (OSError, ValueError) as exc:
             self.set_status(str(exc))
             return
-        self.worker = worker = ExecutionWorker(plan, approval, self)
+        try:
+            retained = core.retain_reviewed_renders(
+                plan, self.preview_images,
+            )
+        except (OSError, ValueError) as exc:
+            self.set_status(str(exc))
+            return
+
+        self.worker = worker = ExecutionWorker(
+            plan, approval, self, retained=retained,
+        )
         self.back_button.setEnabled(False)
         self.destination.setEnabled(False)
         self.progress = progress = JobProgressDialog('Creating icon set…', 'Cancel', 0, 0, self)

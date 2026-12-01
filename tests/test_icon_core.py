@@ -576,6 +576,300 @@ class IconCoreTests(unittest.TestCase):
         self.assertEqual(tags, b'')
         self.assertEqual(signature(source), before)
 
+
+    def test_retained_raster_previews_render_only_missing_sizes(self):
+        from unittest.mock import patch
+        import kim_icon_core as core
+
+        settings = Settings(
+            platforms=('custom',),
+            custom_png=((16, 16), (32, 32), (64, 64)),
+        )
+
+        reviewed = plan(
+            self.source, settings,
+            self.root / 'reused-raster',
+        )
+
+        before = self.signature()
+
+        renders = tuple(
+            output.renders[0]
+            for output in reviewed.outputs
+        )
+
+        images = core.preview(reviewed, renders[:2])
+        retained = core.retain_reviewed_renders(
+            reviewed, images,
+        )
+
+        baseline = plan(
+            self.source, settings,
+            self.root / 'baseline-raster',
+        )
+
+        core.execute(baseline, core.approve(baseline))
+
+        with patch.object(
+            core, '_render', wraps=core._render,
+        ) as render:
+            core.execute(
+                reviewed, core.approve(reviewed),
+                retained=retained,
+            )
+
+        self.assertEqual(render.call_count, 1)
+        self.assertEqual(render.call_args.args[-1], renders[2])
+
+        for name in reviewed.inventory:
+            self.assertEqual(
+                (reviewed.destination / name).read_bytes(),
+                (baseline.destination / name).read_bytes(),
+            )
+
+        self.assertEqual(self.signature(), before)
+        self.assert_no_stage()
+
+    def test_fully_retained_raster_skips_source_preparation(self):
+        from unittest.mock import patch
+        import kim_icon_core as core
+
+        reviewed = plan(
+            self.source,
+            Settings(
+                platforms=('custom',),
+                custom_png=((32, 32), (64, 64)),
+            ),
+        )
+
+        before = self.signature()
+        images = core.preview(reviewed)
+
+        retained = core.retain_reviewed_renders(
+            reviewed, images,
+        )
+
+        with (
+            patch.object(
+                core, '_prepare_icon_asset',
+                side_effect=AssertionError('Unexpected preparation'),
+            ),
+            patch.object(
+                core, '_render',
+                side_effect=AssertionError('Unexpected render'),
+            ),
+        ):
+            core.execute(
+                reviewed, core.approve(reviewed),
+                retained=retained,
+            )
+
+        for output in reviewed.outputs:
+            self.assertEqual(
+                images[output.renders[0]],
+                (reviewed.destination / output.path).read_bytes(),
+            )
+
+        self.assertEqual(self.signature(), before)
+        self.assert_no_stage()
+
+    def test_retained_svg_previews_render_only_missing_sizes(self):
+        from unittest.mock import patch
+        import kim_icon_core as core
+
+        source = self.write_svg(
+            '<circle cx="16" cy="16" r="12" '
+            'fill="#267fc1" opacity=".6"/>'
+        )
+
+        settings = Settings(
+            platforms=('custom',),
+            custom_png=((16, 16), (48, 48), (128, 128)),
+        )
+
+        reviewed = plan(
+            source, settings,
+            self.root / 'reused-svg',
+        )
+
+        before = signature(source)
+
+        renders = tuple(
+            output.renders[0]
+            for output in reviewed.outputs
+        )
+
+        images = core.preview(reviewed, renders[:2])
+        retained = core.retain_reviewed_renders(
+            reviewed, images,
+        )
+
+        baseline = plan(
+            source, settings,
+            self.root / 'baseline-svg',
+        )
+
+        core.execute(baseline, core.approve(baseline))
+
+        with patch.object(
+            core.svg, 'render_batch',
+            wraps=core.svg.render_batch,
+        ) as renderer:
+            core.execute(
+                reviewed, core.approve(reviewed),
+                retained=retained,
+            )
+
+        self.assertEqual(renderer.call_count, 1)
+        self.assertEqual(len(renderer.call_args.args[1]), 1)
+
+        for name in reviewed.inventory:
+            self.assertEqual(
+                (reviewed.destination / name).read_bytes(),
+                (baseline.destination / name).read_bytes(),
+            )
+
+        self.assertEqual(signature(source), before)
+        self.assert_no_stage()
+
+    def test_retained_snapshot_rejects_different_plan(self):
+        import kim_icon_core as core
+
+        reviewed = plan(
+            self.source,
+            Settings(
+                platforms=('custom',),
+                custom_png=((32, 32),),
+            ),
+        )
+
+        retained = core.retain_reviewed_renders(
+            reviewed, core.preview(reviewed),
+        )
+
+        different = plan(
+            self.source,
+            dataclasses.replace(
+                reviewed.settings, padding=15,
+            ),
+            self.root / 'different',
+        )
+
+        with self.assertRaisesRegex(ValueError, 'reviewed icon plan'):
+            core.execute(
+                different, core.approve(different),
+                retained=retained,
+            )
+
+        self.assertFalse(different.destination.exists())
+        self.assert_no_stage()
+
+    def test_corrupt_retained_render_blocks_publication(self):
+        import kim_icon_core as core
+
+        reviewed = plan(
+            self.source,
+            Settings(
+                platforms=('custom',),
+                custom_png=((32, 32),),
+            ),
+        )
+
+        before = self.signature()
+
+        retained = core.retain_reviewed_renders(
+            reviewed, core.preview(reviewed),
+        )
+
+        entry = retained.entries[0]
+
+        damaged = bytearray(entry.data)
+        damaged[len(damaged) // 2] ^= 1
+
+        corrupt = dataclasses.replace(
+            retained,
+            entries=(
+                dataclasses.replace(
+                    entry, data=bytes(damaged),
+                ),
+            ),
+        )
+
+        with self.assertRaisesRegex(ValueError, 'checksum mismatch'):
+            core.execute(
+                reviewed, core.approve(reviewed),
+                retained=corrupt,
+            )
+
+        self.assertFalse(reviewed.destination.exists())
+        self.assertEqual(self.signature(), before)
+        self.assert_no_stage()
+
+    def test_retained_render_budget_falls_back_to_normal_rendering(self):
+        from unittest.mock import patch
+        import kim_icon_core as core
+
+        reviewed = plan(
+            self.source,
+            Settings(
+                platforms=('custom',),
+                custom_png=((32, 32),),
+            ),
+        )
+
+        before = self.signature()
+        images = core.preview(reviewed)
+
+        with patch.object(
+            core, 'MAX_REUSED_RENDER_BYTES', 1,
+        ):
+            retained = core.retain_reviewed_renders(
+                reviewed, images,
+            )
+
+        self.assertEqual(retained.entries, ())
+
+        with patch.object(
+            core, '_render', wraps=core._render,
+        ) as render:
+            core.execute(
+                reviewed, core.approve(reviewed),
+                retained=retained,
+            )
+
+        self.assertEqual(render.call_count, 1)
+        self.assertEqual(self.signature(), before)
+        self.assert_no_stage()
+
+    def test_changed_source_blocks_retained_render_publication(self):
+        import kim_icon_core as core
+
+        reviewed = plan(
+            self.source,
+            Settings(
+                platforms=('custom',),
+                custom_png=((32, 32),),
+            ),
+        )
+
+        retained = core.retain_reviewed_renders(
+            reviewed, core.preview(reviewed),
+        )
+
+        approval = core.approve(reviewed)
+
+        with self.source.open('ab') as stream:
+            stream.write(b'changed')
+
+        with self.assertRaises((OSError, ValueError)):
+            core.execute(
+                reviewed, approval,
+                retained=retained,
+            )
+
+        self.assertFalse(reviewed.destination.exists())
+        self.assert_no_stage()
+
     def test_preview_matches_publication(self):
         from unittest.mock import patch
         import kim_icon_core as core
@@ -588,12 +882,29 @@ class IconCoreTests(unittest.TestCase):
         reviewed = plan(self.source, settings)
         before = self.signature()
 
-        with patch.object(
-            core, '_prepare_raster',
-            wraps=core._prepare_raster,
-        ) as prepare:
+        with (
+            patch.object(
+                core, '_prepare_icon_asset',
+                wraps=core._prepare_icon_asset,
+            ) as prepare,
+            patch.object(
+                core, '_native_icon_raster',
+                wraps=core._native_icon_raster,
+            ) as native,
+            patch.object(
+                core, '_prepare_raster',
+                wraps=core._prepare_raster,
+            ) as fallback,
+        ):
             result = core.preview(reviewed)
+
+            # Prepare the source once for both representations.
             self.assertEqual(prepare.call_count, 1)
+
+            # Ordinary PNG artwork with automatic resampling
+            # uses the native decoder without a disk intermediate.
+            self.assertEqual(native.call_count, 1)
+            self.assertEqual(fallback.call_count, 0)
 
         self.assertEqual(len(result), 2)
         self.assertFalse(reviewed.destination.exists())
