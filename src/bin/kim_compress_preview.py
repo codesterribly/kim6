@@ -1,18 +1,21 @@
 """Render an invocation-private comparison using the selected Compress encoder."""
-from dataclasses import dataclass
-from datetime import datetime, timezone
 import hashlib
 import os
 from pathlib import Path
-import re
-import stat
 import subprocess
 import tempfile
 
 from PySide6.QtCore import QSize
-from PySide6.QtGui import QColorSpace
+from PySide6.QtGui import QColorSpace, QImage
 
-from kim_image_encoding import encoder_definition, jpeg_options
+from kim_compress_artifact import (
+    ArtifactCache,
+    CompressionOptions,
+    artifact_key,
+    check_source,
+    planned_token,
+    source_token,
+)
 from kim_photo_selection import read_thumbnail
 from kim_process import checkpoint, has_apng_control_chunk, open_inspection_fd, run_process
 
@@ -28,66 +31,10 @@ _LIMITS = (
     '-limit', 'map', '256MiB', '-limit', 'disk', '384MiB', '-limit', 'thread', '2',
 )
 _FORMATS = ('JPEG', 'PNG', 'WEBP', 'AVIF')
-_EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
-_STAMP = re.compile(r'(\d+):(\d+):(\d+):(\d+):(.+ [+-]\d{4}):(.+ [+-]\d{4})')
 
 
 class PreviewUnavailable(ValueError):
     """An otherwise eligible source exceeds the preview budget."""
-
-
-@dataclass(frozen=True)
-class CompressionOptions:
-    jpeg_quality: int
-    webp_quality: int
-    avif_quality: int
-    png_level: int
-    jpeg_scan: str
-    jpeg_optimize: bool
-
-    @classmethod
-    def from_args(cls, jpeg, webp, avif, png, scan, optimize):
-        values = tuple(int(value) for value in (jpeg, webp, avif, png))
-        if (not all(1 <= value <= 100 for value in values[:3]) or not 0 <= values[3] <= 9
-                or scan not in ('Plane', 'None') or optimize not in ('true', 'false')):
-            raise ValueError('Invalid compression preview settings')
-        return cls(*values, scan, optimize == 'true')
-
-    def flags(self, coder):
-        if coder == 'JPEG':
-            return jpeg_options(self.jpeg_scan, optimize=self.jpeg_optimize,
-                                quality=self.jpeg_quality)
-        if coder == 'PNG':
-            return encoder_definition('png-compression', self.png_level)
-        return ['-quality', str(self.webp_quality if coder == 'WEBP' else self.avif_quality)]
-
-
-def source_token(info):
-    if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
-        raise ValueError('Compression preview needs an independent regular source file')
-    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
-
-
-def planned_token(stamp):
-    """Read the existing GNU stat review stamp without truncating nanoseconds."""
-    match = _STAMP.fullmatch(stamp)
-    if not match or match[1] != '1':
-        raise ValueError('Compression review did not capture a regular source identity')
-
-    def timestamp(value):
-        first, fraction = value.split('.', 1)
-        nanos, offset = fraction.split()
-        if len(nanos) != 9 or not nanos.isdecimal():
-            raise ValueError('Invalid timestamp in compression review')
-        delta = datetime.fromisoformat(first + offset) - _EPOCH
-        return (delta.days * 86400 + delta.seconds) * 10**9 + int(nanos)
-
-    return (*map(int, match.groups()[1:4]), timestamp(match[5]), timestamp(match[6]))
-
-
-def check_source(source, expected):
-    if source_token(source.lstat()) != expected:
-        raise ValueError('Source changed since compression was planned')
 
 
 def _display_thumbnail(path):
@@ -109,7 +56,8 @@ def _tool(arguments, **kwargs):
     return result.stdout
 
 
-def _render(source, expected, options, scratch, original_ready=None):
+def _render(source, expected, options, scratch, original_ready=None,
+            cached_original=None):
     encoded = scratch / 'encoded'
     env = {**os.environ, 'MAGICK_TEMPORARY_PATH': str(scratch)}
     with os.fdopen(open_inspection_fd(source), 'rb') as stream:
@@ -154,7 +102,10 @@ def _render(source, expected, options, scratch, original_ready=None):
                 'Compression can still proceed.'
             )
 
-        original = _display_thumbnail(source)
+        original = (
+            cached_original if cached_original is not None
+            else _display_thumbnail(source)
+        )
         check_source(source, expected)
         checkpoint()
 
@@ -186,11 +137,21 @@ def _render(source, expected, options, scratch, original_ready=None):
 
 
 class PreviewCache:
-    """Only bounded thumbnails survive replanning within this invocation."""
+    """Bounded thumbnails and optional encoded artifacts."""
 
-    def __init__(self, directory):
+    def __init__(self, directory, artifact_directory=None):
         self.directory = Path(directory)
         self.directory.mkdir(mode=0o700, exist_ok=True)
+        self.artifacts = None
+
+        if artifact_directory is not None:
+            try:
+                self.artifacts = ArtifactCache(
+                    artifact_directory
+                )
+            except (OSError, ValueError):
+                pass
+
         self.total = sum(
             path.stat().st_size for path in self.directory.iterdir()
             if path.is_file() and path.suffix in ('.png', '.size')
@@ -207,10 +168,25 @@ class PreviewCache:
         source = Path(source)
         check_source(source, expected)
         key = hashlib.sha256(os.fsencode(repr((str(source), expected, options)))).hexdigest()
-        paths = tuple(self.directory / f'{key}-{kind}.png' for kind in ('original', 'planned'))
+        original_key = hashlib.sha256(os.fsencode(repr((
+            str(source), expected, PREVIEW_SIZE.width(),
+            PREVIEW_SIZE.height(), 'original-srgb-v1',
+        )))).hexdigest()
+        paths = (
+            self.directory / f'{original_key}-original.png',
+            self.directory / f'{key}-planned.png',
+        )
         size_path = self.directory / f'{key}.size'
 
-        if all(path.is_file() for path in paths) and size_path.is_file():
+        cached_original = None
+        if paths[0].is_file():
+            candidate = QImage(str(paths[0]))
+            if not candidate.isNull():
+                cached_original = candidate
+
+        if (cached_original is not None
+                and paths[1].is_file()
+                and size_path.is_file()):
             try:
                 encoded_bytes = int(size_path.read_text())
             except (OSError, ValueError):
@@ -221,10 +197,18 @@ class PreviewCache:
         with tempfile.TemporaryDirectory(prefix='render-', dir=self.directory) as folder:
             scratch = Path(folder)
             thumbnails, encoded_bytes = _render(
-                source, expected, options, scratch, original_ready
+                source, expected, options, scratch, original_ready,
+                cached_original=cached_original,
             )
-            saved = [scratch / path.name for path in paths]
-            for image, path in zip(thumbnails, saved):
+            pending = [
+                (image, path)
+                for index, (image, path) in enumerate(zip(thumbnails, paths))
+                if index != 0 or cached_original is None
+            ]
+            saved = [scratch / path.name for _, path in pending]
+            destinations = [path for _, path in pending]
+
+            for (image, _), path in zip(pending, saved):
                 if not image.save(str(path), 'PNG'):
                     raise ValueError('Cannot store compression preview thumbnail')
             saved_size = scratch / size_path.name
@@ -236,7 +220,7 @@ class PreviewCache:
             )
 
             previous_size = sum(
-                path.stat().st_size for path in (*paths, size_path)
+                path.stat().st_size for path in (*destinations, size_path)
                 if path.is_file()
             )
 
@@ -249,9 +233,20 @@ class PreviewCache:
                 )
             checkpoint()
             check_source(source, expected)
-            for temporary, final in zip(saved, paths):
+            for temporary, final in zip(saved, destinations):
                 os.replace(temporary, final)
             os.replace(saved_size, size_path)
             self.total += size - previous_size
+
+            if self.artifacts is not None:
+                try:
+                    self.artifacts.retain(
+                        source, expected, options,
+                        scratch / 'encoded',
+                    )
+                except OSError:
+                    # Retention is optional. A storage failure must
+                    # not invalidate an otherwise successful preview.
+                    pass
 
         return tuple(map(str, paths)), encoded_bytes

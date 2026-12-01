@@ -2718,7 +2718,43 @@ $(gettext 'JPEG Huffman optimization:') $optimize_setting" ;;
         COMPRESSION_SETTINGS+="${COMPRESSION_SETTINGS:+$'\n\n'}$format_settings"
         compression_formats[$input_kind]=true
       fi
-      magick -- "$f" +profile '!{icc,exif}' +set comment         "${encode_options[@]}" "$input_kind:$OUTTMP"         >/dev/null 2>&1 || rc=$?
+      local artifact_rc=0
+
+      # This cache is invocation-private and is not an approval.
+      # The existing review, source guards and publication checks
+      # remain authoritative.
+      if [ -e "$KIMDIR/compress-artifacts" ] ||
+         [ -L "$KIMDIR/compress-artifacts" ]; then
+        publication_run_monitored "$dbusRef" /dev/null \
+          "$KIMDIR/compress-artifact-errors" \
+          python3 "$DISPATCHER_DIR/kim_compress_artifact.py" stage-artifact \
+          "$KIMDIR/compress-artifacts" "$f" "$source_stamp" "$OUTTMP" \
+          "$jpeg_quality" "$webp_quality" "$avif_quality" "$png_level" \
+          "${jpeg_scan:-Plane}" "$jpeg_optimize" || artifact_rc=$?
+
+        if [ "$artifact_rc" -ne 0 ] &&
+           [ "$artifact_rc" -ne 3 ] &&
+           [ -s "$KIMDIR/compress-artifact-errors" ]; then
+          cat "$KIMDIR/compress-artifact-errors" >&2
+        fi
+      else
+        artifact_rc=3
+      fi
+
+      case "$artifact_rc" in
+        0)
+          # Verified bytes already occupy the destination-local stage.
+          ;;
+        3)
+          magick -- "$f" +profile '!{icc,exif}' +set comment \
+            "${encode_options[@]}" "$input_kind:$OUTTMP" \
+            >/dev/null 2>&1 || rc=$?
+          ;;
+        *)
+          # An invalid artifact is not a cache miss.
+          rc=1
+          ;;
+      esac
     fi
     actual=""
     if [ "$rc" -eq 0 ] && [ -s "$OUTTMP" ]; then
@@ -11111,7 +11147,7 @@ action_videoframes() {
   # Do not publish partially rendered frames on cancellation.
   local mode='' at='' format=png grid=3x3 interactive=false option source duration sample
   local index=0 ext stage ref target rc=0
-  local contact_config='' contact_info='' contact_error=''
+  local contact_config='' contact_info=''
   local KIM_VIDEO_FRAME_REVIEW_DIRECTORY=''
   local -a contact_fields=() frame_review_args=()
   local -a raw=() files=() args=()

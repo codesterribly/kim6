@@ -344,14 +344,23 @@ class ActionDialog(QDialog):
             if preset!='custom':
                 notice=QLabel({'recommended':'Starting with recommended settings. You can adjust them before applying.',
                               'maximum':'Starting with maximum compression settings. You can adjust them before applying.'}[preset])
-                notice.setWordWrap(True); self.layout.addWidget(notice)
+                notice.setWordWrap(True)
+                policy = notice.sizePolicy()
+                policy.setVerticalPolicy(QSizePolicy.Maximum)
+                notice.setSizePolicy(policy)
+                self.layout.addWidget(notice)
         self.form=QFormLayout(); self.layout.addLayout(self.form)
         if kind=='compress':
+            self.form.setFormAlignment(Qt.AlignTop)
+            self.layout.setAlignment(self.form, Qt.AlignTop)
             self.setMinimumWidth(560)
         else: self.resize(660,270 if kind=='rotate' else 460)
         self.message=QLabel(); self.message.setWordWrap(True); self.layout.addWidget(self.message)
         if kind=='compress':
             self.preview=QLabel(); self.preview.setWordWrap(True); self.preview.setTextFormat(Qt.PlainText)
+            policy = self.preview.sizePolicy()
+            policy.setVerticalPolicy(QSizePolicy.Maximum)
+            self.preview.setSizePolicy(policy)
             self.preview.setTextInteractionFlags(Qt.TextSelectableByMouse|Qt.TextSelectableByKeyboard)
         else:
             self.preview=QPlainTextEdit(); self.preview.setReadOnly(True)
@@ -596,6 +605,9 @@ class ActionDialog(QDialog):
             self.compression_type = CompressionFormatTabs()
             self.compression_type.setExpanding(False)
             self.compression_type.setUsesScrollButtons(True)
+            policy = self.compression_type.sizePolicy()
+            policy.setVerticalPolicy(QSizePolicy.Fixed)
+            self.compression_type.setSizePolicy(policy)
             self.compression_type.setAccessibleName(
                 "Compression format settings"
             )
@@ -738,6 +750,9 @@ class ActionDialog(QDialog):
                 self.compress_table,1
             )
             self.compress_pending=[]
+            self.layout.setStretch(
+                self.layout.indexOf(self.compress_table), 1
+            )
         elif kind=='copyright':
             self.setWindowTitle(
                 'KIMng - Set creator/copyright/usage'

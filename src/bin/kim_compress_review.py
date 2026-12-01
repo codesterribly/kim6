@@ -50,7 +50,12 @@ class PreviewWorker(QThread):
     def run(self):
         with inspection_context(cancelled=self.isInterruptionRequested):
             try:
-                cache = PreviewCache(self.cache_path)
+                cache = PreviewCache(
+                    self.cache_path,
+                    artifact_directory=(
+                        self.cache_path.parent / 'compress-artifacts'
+                    ),
+                )
             except OSError as error:
                 for index, record in enumerate(self.records):
                     if record[2] == "Ready":
@@ -181,8 +186,14 @@ def review(plan_path, request_path, policy, destination, interactive, options):
             item.setToolTip(f"{full_path}\n{note}" if full_path else note)
             table.setItem(index, column, item)
 
+    visible_rows = min(max(len(records), 1), 6)
     row_height = table.verticalHeader().defaultSectionSize()
-    table.setMinimumHeight(header.height() + row_height + 2 * table.frameWidth())
+    table_height = (
+        header.sizeHint().height()
+        + visible_rows * row_height
+        + 2 * table.frameWidth()
+    )
+    table.setMinimumHeight(table_height)
     layout.addWidget(table, 1)
 
     details = QLabel()
@@ -481,8 +492,7 @@ def review(plan_path, request_path, policy, destination, interactive, options):
     layout.addLayout(row)
     update_summary()
 
-    table_rows = min(len(records), 6)
-    height = dialog.minimumSizeHint().height() + (table_rows - 1) * row_height
+    height = dialog.minimumSizeHint().height()
     remember_dialog_size(dialog, "CompressReview", QSize(780, height))
     worker = PreviewWorker(records, options, Path(plan_path).parent / "compress-previews", dialog)
     dialog.preview_worker = worker
