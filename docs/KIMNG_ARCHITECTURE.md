@@ -10,7 +10,7 @@ Companion document: [KIMng UI Design](KIMNG_UI_DESIGN.md).
 MUST denotes a mandatory requirement. SHOULD denotes a preferred
 approach with justified exceptions. MAY denotes permitted behavior.
 
-Implementation status belongs in IMPLEMENTATION_STATUS.md.
+Implementation history belongs in Git and development records.
 Practical developer instructions belong in DEVELOPMENT.md.
 Do not create competing design specifications.
 
@@ -530,8 +530,7 @@ dependencies, performance and safety.
 DEVELOPMENT.md provides practical development instructions
 and source navigation. It must not establish competing policy.
 
-IMPLEMENTATION_STATUS.md records actual implementation,
-qualification, acceptance and deferred work.
+Implementation history is recorded in Git and development records.
 
 User-facing manuals, format references, action inventories
 and recipe instructions serve different audiences and
@@ -540,3 +539,7 @@ remain separate.
 Update the canonical document when a design decision changes.
 Remove superseded design documents rather than retaining
 historical copies, aliases or compatibility stubs.
+
+## Recipe-backed Web Export
+
+Web Export presets invoke the Recipe launcher directly. The former Bash action and dedicated review implementation are retired. Preset settings resolve through shared Recipe and Settings infrastructure. Planning, exact approved publication paths, metadata verification and batch reporting use the shared processing infrastructure.

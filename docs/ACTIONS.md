@@ -139,18 +139,18 @@ View metadata opens the existing read-only Metadata Browser with all selected im
 
 | Menu action | Dispatcher command |
 |---|---|
-| JPEG · Large (1600 × 1600) | `kim_all webexport --size 1600x1600 --format jpg -- %F` |
-| JPEG · Medium (800 × 800) | `kim_all webexport --size 800x800 --format jpg -- %F` |
-| JPEG · Thumbnail (128 × 128) | `kim_all webexport --size 128x128 --format jpg -- %F` |
-| PNG · Large (1600 × 1600) | `kim_all webexport --size 1600x1600 --format png -- %F` |
-| PNG · Medium (800 × 800) | `kim_all webexport --size 800x800 --format png -- %F` |
-| PNG · Thumbnail (128 × 128) | `kim_all webexport --size 128x128 --format png -- %F` |
-| WebP · Large (1600 × 1600) | `kim_all webexport --size 1600x1600 --format webp -- %F` |
-| WebP · Medium (800 × 800) | `kim_all webexport --size 800x800 --format webp -- %F` |
-| WebP · Thumbnail (128 × 128) | `kim_all webexport --size 128x128 --format webp -- %F` |
-| AVIF · Large (1600 × 1600) | `kim_all webexport --size 1600x1600 --format avif -- %F` |
-| AVIF · Medium (800 × 800) | `kim_all webexport --size 800x800 --format avif -- %F` |
-| AVIF · Thumbnail (128 × 128) | `kim_all webexport --size 128x128 --format avif -- %F` |
+| JPEG · Large (2048 px) | `python3 kim_recipe_core.py --web-export jpeg --web-size 2048 -- %F` |
+| JPEG · Medium (1200 px) | `python3 kim_recipe_core.py --web-export jpeg --web-size 1200 -- %F` |
+| JPEG · Small (640 px) | `python3 kim_recipe_core.py --web-export jpeg --web-size 640 -- %F` |
+| PNG · Large (2048 px) | `python3 kim_recipe_core.py --web-export png --web-size 2048 -- %F` |
+| PNG · Medium (1200 px) | `python3 kim_recipe_core.py --web-export png --web-size 1200 -- %F` |
+| PNG · Small (640 px) | `python3 kim_recipe_core.py --web-export png --web-size 640 -- %F` |
+| WebP · Large (2048 px) | `python3 kim_recipe_core.py --web-export webp --web-size 2048 -- %F` |
+| WebP · Medium (1200 px) | `python3 kim_recipe_core.py --web-export webp --web-size 1200 -- %F` |
+| WebP · Small (640 px) | `python3 kim_recipe_core.py --web-export webp --web-size 640 -- %F` |
+| AVIF · Large (2048 px) | `python3 kim_recipe_core.py --web-export avif --web-size 2048 -- %F` |
+| AVIF · Medium (1200 px) | `python3 kim_recipe_core.py --web-export avif --web-size 1200 -- %F` |
+| AVIF · Small (640 px) | `python3 kim_recipe_core.py --web-export avif --web-size 640 -- %F` |
 
 ## Video menus
 
@@ -211,7 +211,7 @@ Removing GPS or AI-related metadata does not guarantee complete anonymity. Other
 
 ### Web Export and Recipes
 
-The top-level Web Export submenu provides twelve format-and-size presets (JPEG, PNG, WebP, and AVIF at 1600 × 1600, 800 × 800, or 128 × 128 maximum dimensions). JPEG, WebP, and AVIF quality settings are independently configurable, with shipped defaults of 95; a screenshot may show the user's saved quality instead. The **KIMng - Recipes** submenu provides eight built-in multi-step Recipes across **Common** (**Web Export**, **Share Privately**), **Adventure** (**Protect Sensitive Locations**), and **Asset Management** (**Create Client Proofs**, **Prepare Client Delivery**, **Prepare Editorial Submission**, **Organize by Capture Date**, and **Apply Photographer Attribution**), plus 30 operations for custom Recipes. See [Recipes](RECIPES.md) for full details.
+The top-level Web Export submenu provides twelve format-and-size presets (JPEG, PNG, WebP, and AVIF at 2048, 1200, or 640 pixels on the longest edge). JPEG, WebP, and AVIF quality settings are independently configurable, with shipped defaults of 95; a screenshot may show the user's saved quality instead. The **KIMng - Recipes** submenu provides eight built-in multi-step Recipes across **Common** (**Web Export**, **Share Privately**), **Adventure** (**Protect Sensitive Locations**), and **Asset Management** (**Create Client Proofs**, **Prepare Client Delivery**, **Prepare Editorial Submission**, **Organize by Capture Date**, and **Apply Photographer Attribution**), plus 30 operations for custom Recipes. See [Recipes](RECIPES.md) for full details.
 
 ## Related documentation
 
@@ -376,15 +376,15 @@ The icon generator appears in KIMng - Create/Publish for one supported still ima
 
 | Action ID | Label | Command |
 |---|---|---|
-| `0101WebExport` | JPEG · Large (1600 × 1600) | `kim_all webexport --size 1600x1600 --format jpg -- %F` |
-| `0102WebExport` | JPEG · Medium (800 × 800) | `kim_all webexport --size 800x800 --format jpg -- %F` |
-| `0103WebExport` | JPEG · Thumbnail (128 × 128) | `kim_all webexport --size 128x128 --format jpg -- %F` |
-| `0201WebExport` | PNG · Large (1600 × 1600) | `kim_all webexport --size 1600x1600 --format png -- %F` |
-| `0202WebExport` | PNG · Medium (800 × 800) | `kim_all webexport --size 800x800 --format png -- %F` |
-| `0203WebExport` | PNG · Thumbnail (128 × 128) | `kim_all webexport --size 128x128 --format png -- %F` |
-| `0301WebExport` | WebP · Large (1600 × 1600) | `kim_all webexport --size 1600x1600 --format webp -- %F` |
-| `0302WebExport` | WebP · Medium (800 × 800) | `kim_all webexport --size 800x800 --format webp -- %F` |
-| `0303WebExport` | WebP · Thumbnail (128 × 128) | `kim_all webexport --size 128x128 --format webp -- %F` |
-| `0401WebExport` | AVIF · Large (1600 × 1600) | `kim_all webexport --size 1600x1600 --format avif -- %F` |
-| `0402WebExport` | AVIF · Medium (800 × 800) | `kim_all webexport --size 800x800 --format avif -- %F` |
-| `0403WebExport` | AVIF · Thumbnail (128 × 128) | `kim_all webexport --size 128x128 --format avif -- %F` |
+| `0101WebExport` | JPEG · Large (2048 px) | `python3 kim_recipe_core.py --web-export jpeg --web-size 2048 -- %F` |
+| `0102WebExport` | JPEG · Medium (1200 px) | `python3 kim_recipe_core.py --web-export jpeg --web-size 1200 -- %F` |
+| `0103WebExport` | JPEG · Small (640 px) | `python3 kim_recipe_core.py --web-export jpeg --web-size 640 -- %F` |
+| `0201WebExport` | PNG · Large (2048 px) | `python3 kim_recipe_core.py --web-export png --web-size 2048 -- %F` |
+| `0202WebExport` | PNG · Medium (1200 px) | `python3 kim_recipe_core.py --web-export png --web-size 1200 -- %F` |
+| `0203WebExport` | PNG · Small (640 px) | `python3 kim_recipe_core.py --web-export png --web-size 640 -- %F` |
+| `0301WebExport` | WebP · Large (2048 px) | `python3 kim_recipe_core.py --web-export webp --web-size 2048 -- %F` |
+| `0302WebExport` | WebP · Medium (1200 px) | `python3 kim_recipe_core.py --web-export webp --web-size 1200 -- %F` |
+| `0303WebExport` | WebP · Small (640 px) | `python3 kim_recipe_core.py --web-export webp --web-size 640 -- %F` |
+| `0401WebExport` | AVIF · Large (2048 px) | `python3 kim_recipe_core.py --web-export avif --web-size 2048 -- %F` |
+| `0402WebExport` | AVIF · Medium (1200 px) | `python3 kim_recipe_core.py --web-export avif --web-size 1200 -- %F` |
+| `0403WebExport` | AVIF · Small (640 px) | `python3 kim_recipe_core.py --web-export avif --web-size 640 -- %F` |

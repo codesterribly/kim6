@@ -3,6 +3,7 @@ import copy
 import contextlib
 import contextvars
 import datetime as dt
+import hashlib
 from functools import lru_cache
 import json
 import math
@@ -579,6 +580,56 @@ def run(args, allow_icc_removal=False, allow_png_iptc=False, *, source=None, fd=
     if result.returncode or 'Warning:' in diagnostics or 'Error:' in diagnostics:
         raise RecipeError(args[0] + ': ' + (result.stderr or result.stdout)[-1500:])
     return result.stdout
+
+
+def embedded_icc_bytes(path):
+    """Read actual ICC bytes through the existing protected source adapter."""
+    args = ['exiftool', '-b', '-ICC_Profile', '-']
+
+    try:
+        with prepared_read(args, path) as (resolved, stdin):
+            result = run_process(
+                resolved,
+                timeout=TOOL_TIMEOUT,
+                stdin=stdin,
+            )
+    except (OSError, subprocess.TimeoutExpired, PSDError) as exc:
+        raise RecipeError(
+            'Cannot inspect embedded ICC profile: ' + str(exc)
+        ) from exc
+
+    diagnostic = result.stderr.decode(
+        errors='replace'
+    ).strip()
+
+    if result.returncode or diagnostic:
+        raise RecipeError(
+            'Cannot inspect embedded ICC profile: ' + diagnostic
+        )
+
+    return result.stdout
+
+
+def remaining_stripped_metadata(output, state):
+    """Identify metadata prohibited by the removal policy."""
+    tags = ['-EXIF:all', '-XMP:all', '-IPTC:all']
+
+    if not state.get('retain_icc'):
+        tags.append('-ICC_Profile:all')
+
+    observation = json.loads(run([
+        'exiftool', '-json', '-G1', '-a',
+        *tags, str(output),
+    ]))[0]
+
+    return [
+        key for key in observation
+        if key != 'SourceFile'
+    ]
+
+
+def icc_digest(payload):
+    return hashlib.sha256(payload).hexdigest() if payload else None
 
 
 def magick_input(file_type):
@@ -1504,6 +1555,10 @@ class ImageHandler:
         if op == 'image.convert': optional += tuple(CONVERT_OPTIONS)
         if op == 'image.rotate': optional += ('condition',)
         if op == 'metadata.shift_capture': optional += ('fields',)
+        if op == 'metadata.strip_all':
+            optional += ('retain_icc',)
+            if type(step.get('retain_icc', False)) is not bool:
+                raise RecipeError('retain_icc must be boolean')
         if op == 'metadata.copyright':
             required, optional = (), ('creator', 'notice', 'rights', 'year', 'enabled')
         if op == LOSSLESS_JPEG_OP:
@@ -1639,6 +1694,33 @@ class ImageHandler:
         numbered_steps = [(number,step) for number,step in enumerate(steps,1) if step.get('enabled',True)]
         steps = [step for _,step in numbered_steps]
         settings = self.validate_context(steps)
+
+        retaining_steps = [
+            index for index, step in enumerate(steps)
+            if step['op'] == 'metadata.strip_all'
+            and step.get('retain_icc', False)
+        ]
+
+        retain_icc = bool(retaining_steps)
+
+        if retain_icc:
+            metadata_steps = [
+                index for index, step in enumerate(steps)
+                if step['op'].startswith('metadata.')
+            ]
+
+            if (
+                len(retaining_steps) != 1
+                or retaining_steps[0] != metadata_steps[-1]
+                or sum(
+                    step['op'] == 'metadata.strip_all'
+                    for step in steps
+                ) != 1
+            ):
+                raise RecipeError(
+                    'ICC-retaining metadata removal must be '
+                    'the final metadata operation.'
+                )
 
         omit_source_metadata = (
             _OMIT_STANDALONE_OVERLAY_METADATA.get()
@@ -1901,7 +1983,11 @@ class ImageHandler:
                 desc_state = None
                 kw_state = None
                 if op == 'metadata.strip_all':
-                    color_state = 'sRGB pixels; ICC profile stripped' if srgb_pixels else 'absent (ICC stripped)'
+                    if not step.get('retain_icc', False):
+                        color_state = (
+                            'sRGB pixels; ICC profile stripped'
+                            if srgb_pixels else 'absent (ICC stripped)'
+                        )
                     orientation_tag = None
                     orientation = 1
                 else: orientation_tag = orientation
@@ -2136,7 +2222,28 @@ class ImageHandler:
             raise RecipeError(fmt.upper() + ' cannot retain legacy IPTC; add Remove Descriptive Metadata / Remove All Metadata or choose TIFF/PNG/JPEG')
         # Opaque / non-profile containers require sRGB pixels before metadata
         # removal. Never assign an RGB profile to unknown CMYK samples.
-        force_srgb = fmt in ('bmp','pdf') or (encode and strip_requested)
+        if retain_icc:
+            if not encode:
+                raise RecipeError(
+                    'ICC-retaining metadata removal currently '
+                    'requires an encoding operation.'
+                )
+
+            if fmt not in ('jpeg', 'png', 'webp', 'avif'):
+                raise RecipeError(
+                    'ICC-retaining metadata removal is currently '
+                    'qualified for JPEG, PNG, WebP and AVIF.'
+                )
+
+            if omit_source_metadata:
+                raise RecipeError(
+                    'Conflicting metadata and ICC policies.'
+                )
+
+        force_srgb = (
+            fmt in ('bmp','pdf')
+            or (encode and strip_requested and not retain_icc)
+        )
         rgb_only = fmt in ('png','webp','avif','heic','heif','gif','bmp','pdf','jp2','jxl')
         transform = force_srgb or (rgb_only and 'cmyk' in colorspace)
         if ('cmyk' in colorspace) and not source_profile and (transform or srgb_pixels):
@@ -2145,7 +2252,12 @@ class ImageHandler:
             if not source_profile and colorspace in ('gray','lineargray'): pixel_args += ['-colorspace','sRGB']
             pixel_args += ['-profile',srgb_profile()]
             srgb_pixels = True
-            color_state = 'sRGB pixels' + ('; profile removed' if strip_requested or fmt in ('bmp','pdf') else '; sRGB ICC')
+            color_state = 'sRGB pixels' + (
+                '; profile removed'
+                if (strip_requested and not retain_icc)
+                or fmt in ('bmp','pdf')
+                else '; sRGB ICC'
+            )
         if fmt in ('png','bmp','gif','pdf','tiff') or (fmt == 'jp2' and (conversion or {}).get('jp2_mode','lossless') == 'lossless'): quality = None
         expected = {}
         strip_all = strip_gps = omit_source_metadata
@@ -2172,6 +2284,29 @@ class ImageHandler:
                 profile = json.loads(run(['exiftool', '-json', '-ICC_Profile:all', srgb_profile()]))[0]
                 profile.pop('SourceFile', None)
         if fmt in ('bmp','pdf'): profile = None
+
+        retained_icc_sha256 = None
+
+        if retain_icc:
+            if srgb_pixels:
+                with open(srgb_profile(), 'rb') as stream:
+                    retained_icc = stream.read()
+            else:
+                retained_icc = embedded_icc_bytes(source)
+
+            retained_icc_sha256 = icc_digest(retained_icc)
+
+            if srgb_pixels and not retained_icc_sha256:
+                raise RecipeError('Required sRGB profile is unavailable')
+
+            if retained_icc_sha256:
+                color_state = (
+                    'sRGB ICC retained'
+                    if srgb_pixels else 'Source ICC retained'
+                )
+            else:
+                color_state = 'No embedded source ICC profile'
+
         compression_label = None
         if compression:
             level = compression['png_level'] if compression['preset'] == 'custom' else 9 if compression['preset'] == 'maximum' else 6
@@ -2244,6 +2379,8 @@ class ImageHandler:
                 ) + (['This output is a still image. HDR gain maps, Motion Photo content and associated auxiliary metadata, if present, are not preserved.'] if encode and fmt == 'jpeg'
                 and not (lossless_plan and lossless_plan.get('remove_auxiliary'))
                 and _jpeg_extended_xmp(source) else []),
+                'retain_icc': retain_icc,
+                'retained_icc_sha256': retained_icc_sha256,
                 'compression': compression, 'compression_label': compression_label,
                 'conversion': conversion, 'pixel_export': pixel_export, 'force_srgb': force_srgb, 'profile_srgb': srgb_pixels,
                 'encode': encode, 'quality': quality, 'timestamp': timestamp, 'timestamp_ns': timestamp_ns, 'auto_oriented': auto_oriented,
@@ -2328,7 +2465,55 @@ class ImageHandler:
             from kim_image_ops import overlay_arguments
             with tempfile.TemporaryDirectory(prefix='.kimng-overlay.', dir=output.parent) as workspace:
                 composites = overlay_arguments(source, state, workspace)
-                run(['magick', str(pixel_source or source)] + state['pixel_args'] + composites + args + [CODERS[fmt] + ':' + str(output)])
+
+                if state.get('retain_icc'):
+                    if state['profile_srgb']:
+                        with open(srgb_profile(), 'rb') as stream:
+                            payload = stream.read()
+                    else:
+                        payload = embedded_icc_bytes(source)
+
+                    if (
+                        icc_digest(payload)
+                        != state['retained_icc_sha256']
+                    ):
+                        raise RecipeError(
+                            'ICC profile changed since review; review again'
+                        )
+
+                    if payload:
+                        profile_file = os.path.join(
+                            workspace, 'approved-profile.icc'
+                        )
+
+                        with open(profile_file, 'xb') as stream:
+                            stream.write(payload)
+
+                        args += ['-profile', profile_file]
+
+                run([
+                    'magick', str(pixel_source or source)
+                ] + state['pixel_args'] + composites + args + [
+                    CODERS[fmt] + ':' + str(output)
+                ])
+
+                # PNG writers can represent sRGB through native
+                # color chunks without retaining the ICC payload.
+                # Use the established explicit PNG ICC embedding
+                # approach when the approved bytes are missing.
+                if (
+                    state.get('retain_icc')
+                    and fmt == 'png'
+                    and payload
+                    and icc_digest(embedded_icc_bytes(output))
+                        != state['retained_icc_sha256']
+                ):
+                    run([
+                        'exiftool',
+                        '-overwrite_original',
+                        '-ICC_Profile<=' + profile_file,
+                        str(output),
+                    ])
             if fmt == 'jp2' and state['profile']:
                 # Match Convert's explicit JP2 ICC restoration, from the profile
                 # actually used to encode the pixels (including a color step).
@@ -2349,6 +2534,7 @@ class ImageHandler:
                 if (
                     not state['pixel_export']
                     and not state['omit_source_metadata']
+                    and not state.get('retain_icc')
                 ):
 
                     # Copy descriptive metadata without replacing the encoded color profile.
@@ -2488,7 +2674,11 @@ class ImageHandler:
             shutil.copyfile(source, output)
         if state['edits'] or state.get('gps_reduce_args'): stage('Updating metadata')
         for args in state['edits']:
-            if state['pixel_export'] and args == ['-all=']: continue
+            if args == ['-all='] and (
+                state['pixel_export'] or state.get('retain_icc')
+            ):
+                continue
+
             run(['exiftool', '-overwrite_original'] + args + [str(output)],
                 allow_icc_removal=args == ['-all='],
                 allow_png_iptc=state['format'] == 'png' and any(arg.startswith('-IPTC:') for arg in args))
@@ -2561,10 +2751,37 @@ class ImageHandler:
             if not matches_approved(summarize(out_raw), out_raw, state['approved_gps_reduction']):
                 raise RecipeError('Reduced GPS verification failed')
         if state['strip_all'] and not any(state['expected'].values()):
-            remaining = json.loads(run(['exiftool', '-json', '-EXIF:all', '-XMP:all',
-                                        '-IPTC:all', '-ICC_Profile:all', str(output)]))[0]
-            if len(remaining) > 1:
-                raise RecipeError('Metadata stripping verification failed')
+            if state.get('retain_icc'):
+                remaining = remaining_stripped_metadata(
+                    output, state
+                )
+
+                if remaining:
+                    raise RecipeError(
+                        'Metadata stripping verification failed: '
+                        + ', '.join(remaining)
+                    )
+            else:
+                remaining = json.loads(run([
+                    'exiftool', '-json',
+                    '-EXIF:all', '-XMP:all',
+                    '-IPTC:all', '-ICC_Profile:all',
+                    str(output),
+                ]))[0]
+
+                if len(remaining) > 1:
+                    raise RecipeError(
+                        'Metadata stripping verification failed'
+                    )
+
+        if state.get('retain_icc'):
+            if (
+                icc_digest(embedded_icc_bytes(output))
+                != state['retained_icc_sha256']
+            ):
+                raise RecipeError(
+                    'Output ICC profile failed binary verification'
+                )
         if state.get('timestamp_ns') is not None:
             os.utime(output, ns=(state['timestamp_ns'],state['timestamp_ns']))
             if output.stat().st_mtime_ns != state['timestamp_ns']:

@@ -9,14 +9,14 @@
         "op": "image.auto_orient"
       },
       {
-        "op": "image.resize",
-        "max_width": 1600,
-        "max_height": 1600,
-        "upscale": false
-      },
-      {
         "op": "image.color",
         "mode": "srgb"
+      },
+      {
+        "op": "image.resize",
+        "max_width": 2048,
+        "max_height": 2048,
+        "upscale": false
       },
       {
         "op": "image.convert",
@@ -24,19 +24,8 @@
         "quality": 95
       },
       {
-        "op": "metadata.strip_all"
-      },
-      {
-        "op": "metadata.creator",
-        "enabled": false
-      },
-      {
-        "op": "metadata.copyright_notice",
-        "enabled": false
-      },
-      {
-        "op": "metadata.usage_rights",
-        "enabled": false
+        "op": "metadata.strip_all",
+        "retain_icc": true
       },
       {
         "op": "file.rename_output",
@@ -44,10 +33,9 @@
       }
     ],
     "destination": {
-      "mode": "subfolder",
-      "folder": "Web"
+      "mode": "beside"
     },
-    "description": "Prepare images for web publishing. Auto-orient, resize to fit within 1600 × 1600 pixels, convert to sRGB JPEG, remove metadata, and create renamed copies in a Web subfolder.",
+    "description": "Prepare still images for online publishing. Correct orientation, resize without enlargement, convert to the selected web format, remove private metadata and retain the appropriate color profile. Original images remain unchanged.",
     "category": "Common"
   },
   {

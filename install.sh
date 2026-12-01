@@ -697,7 +697,7 @@ for directory in "$RUNTIME" "$RUNTIME/bin" "$RUNTIME/gallery" \
   check_dir "$directory"
 done
 
-for relative in "${runtime_files[@]}" "${retired_documentation_files[@]}" .kimng-owned .kimng-manifest; do
+for relative in "${runtime_files[@]}" "${retired_runtime_files[@]}" .kimng-owned .kimng-manifest; do
   check_file "$RUNTIME/$relative"
 done
 
@@ -786,6 +786,7 @@ stage '03  Configuring Dolphin'
 
 # Use the same Desktop Entry encoder as Recipe rendering and ownership checks.
 exec_path="$(python3 -B "$RUNTIME/bin/kim_desktop_exec.py" "$RUNTIME/bin/kim_all")"
+recipe_exec_path="$(python3 -B "$RUNTIME/bin/kim_desktop_exec.py" "$RUNTIME/bin/kim_recipe_core.py")"
 for name in "${menu_names[@]}"; do
   destination="$PREFIX/$name"
   temporary="$(mktemp "$PREFIX/.${name}.tmp.XXXXXX")"
@@ -819,7 +820,7 @@ target.write_text(content, encoding="utf-8")
 KIMNG_MENU_RENDER
 chmod 0755 -- "$temporary"
   # Pass data as arguments; a callable replacement adds no sed/regex escaping.
-  python3 - "$exec_path" "$temporary" <<'KIMNG_EXEC_REPLACE'
+  python3 - "$exec_path" "$temporary" "$recipe_exec_path" <<'KIMNG_EXEC_REPLACE'
 from pathlib import Path
 import re
 import sys
@@ -827,6 +828,12 @@ import sys
 path = Path(sys.argv[2])
 content = re.sub(r'^Exec=kim_all(?=[ \t]|$)', lambda _: 'Exec=' + sys.argv[1],
                  path.read_text(encoding='utf-8'), flags=re.MULTILINE)
+content = re.sub(
+    r'^Exec=python3 kim_recipe_core\.py(?=[ \t]|$)',
+    lambda _: 'Exec=python3 ' + sys.argv[3],
+    content,
+    flags=re.MULTILINE,
+)
 path.write_text(content, encoding='utf-8')
 KIMNG_EXEC_REPLACE
   if [ "$name" = kim_location.desktop ]; then
@@ -836,10 +843,40 @@ KIMNG_EXEC_REPLACE
       die "location menu must contain one Apply GPS entry and no redundant Copy GPS action"
     fi
   fi
-  if ! grep -Fq "kimng/bin/kim_all" "$temporary"; then
-    echo "install.sh: rendered menu does not reference the installed dispatcher: $name" >&2
-    exit 1
-  fi
+  # Every service action must use an approved installed entry point.
+  # Recipe-based actions do not require the legacy shell dispatcher.
+  python3 - "$temporary" "$exec_path" "$recipe_exec_path" <<'KIMNG_EXEC_VALIDATE'
+from pathlib import Path
+import sys
+
+path = Path(sys.argv[1])
+allowed = (
+    sys.argv[2],
+    'python3 ' + sys.argv[3],
+)
+
+commands = [
+    line.removeprefix('Exec=')
+    for line in path.read_text(encoding='utf-8').splitlines()
+    if line.startswith('Exec=')
+]
+
+if not commands:
+    raise SystemExit(
+        f"install.sh: no executable actions in {path.name}"
+    )
+
+for command in commands:
+    if not any(
+        command == entry
+        or command.startswith(entry + ' ')
+        or command.startswith(entry + '\\t')
+        for entry in allowed
+    ):
+        raise SystemExit(
+            f"install.sh: invalid installed entry point: {command}"
+        )
+KIMNG_EXEC_VALIDATE
   chmod 0755 -- "$temporary"
   if ! mv -f -- "$temporary" "$destination"; then
     echo "install.sh: could not install menu $destination" >&2
@@ -976,11 +1013,11 @@ for directory in "$RUNTIME/docs" "$RUNTIME/docs/images" \
     check_dir "$directory"
 done
 
-for relative in "${retired_documentation_files[@]}"; do
+for relative in "${retired_runtime_files[@]}"; do
     check_file "$RUNTIME/$relative"
 done
 
-for relative in "${retired_documentation_files[@]}"; do
+for relative in "${retired_runtime_files[@]}"; do
     if [ -f "$RUNTIME/$relative" ]; then
         rm -f -- "$RUNTIME/$relative"
         printf 'Removed retired documentation: %s\n' "$relative"

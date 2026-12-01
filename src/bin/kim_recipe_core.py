@@ -789,6 +789,145 @@ def builtins():
     return [recipe for _, recipe in builtin_catalog()]
 
 
+WEB_EXPORT_SIZES = (2048, 1200, 640)
+WEB_EXPORT_FORMATS = ('jpeg', 'png', 'webp', 'avif')
+
+
+def resolve_web_export_preset(
+    format_name, size, *, quality=None, color=None,
+    affix=None, affix_position=None, destination=None,
+    jpeg_progressive=False, jpeg_optimize=False,
+):
+    """Resolve a Dolphin preset using the shared Recipe settings."""
+    from kim_recipe_image import literal_settings, inherited_quality
+
+    settings = literal_settings({
+        'KIM_AFFIX_WEB': 'web',
+        'KIM_NAME_AFFIX_POSITION': 'suffix',
+        'KIM_WEB_COLOR_MODE': 'srgb',
+    })
+
+    if quality is None:
+        quality = (
+            100 if format_name == 'png'
+            else inherited_quality(format_name)
+        )
+
+    return web_export_recipe(
+        format_name,
+        size,
+        quality=quality,
+        color=color if color is not None
+            else settings['KIM_WEB_COLOR_MODE'],
+        affix=affix if affix is not None
+            else settings['KIM_AFFIX_WEB'],
+        affix_position=affix_position if affix_position is not None
+            else settings['KIM_NAME_AFFIX_POSITION'],
+        destination=destination,
+        jpeg_progressive=jpeg_progressive,
+        jpeg_optimize=jpeg_optimize,
+    )
+
+
+def web_export_recipe(
+    format_name,
+    size,
+    *,
+    quality=None,
+    color='srgb',
+    affix='web',
+    affix_position='suffix',
+    destination=None,
+    jpeg_progressive=False,
+    jpeg_optimize=False,
+):
+    """Resolve a Web Export preset into one concrete Recipe."""
+    from kim_recipe_params import resolve_recipe
+
+    if format_name == 'jpg':
+        format_name = 'jpeg'
+
+    if format_name not in WEB_EXPORT_FORMATS:
+        raise RecipeError('Choose JPEG, PNG, WebP or AVIF.')
+
+    if type(size) is not int or size not in WEB_EXPORT_SIZES:
+        raise RecipeError('Choose a supported Web Export size.')
+
+    if color not in ('srgb', 'preserve'):
+        raise RecipeError('Invalid Web Export color policy.')
+
+    if quality is None:
+        quality = 100 if format_name == 'png' else 95
+
+    if type(quality) is not int or not 1 <= quality <= 100:
+        raise RecipeError('Web Export quality must be between 1 and 100.')
+
+    if type(jpeg_progressive) is not bool or type(jpeg_optimize) is not bool:
+        raise RecipeError('Invalid JPEG encoding options.')
+
+    if format_name != 'jpeg' and (
+        jpeg_progressive or jpeg_optimize
+    ):
+        raise RecipeError('JPEG encoding options require JPEG output.')
+
+    if not isinstance(affix, str) or not re.fullmatch(
+        r'[A-Za-z0-9][A-Za-z0-9_-]{0,31}', affix
+    ):
+        raise RecipeError('Invalid Web Export filename affix.')
+
+    if affix_position not in ('prefix', 'suffix'):
+        raise RecipeError('Invalid filename affix position.')
+
+    definition = next(
+        item for item in builtins()
+        if item['id'] == 'web-export'
+    )
+
+    concrete = resolve_recipe(definition)
+
+    concrete['name'] = (
+        'Web Export - '
+        + {'jpeg': 'JPEG', 'png': 'PNG',
+           'webp': 'WebP', 'avif': 'AVIF'}[format_name]
+        + f' ({size} px)'
+    )
+
+    for step in concrete['steps']:
+        op = step['op']
+
+        if op == 'image.color':
+            step['mode'] = color
+
+        elif op == 'image.resize':
+            step['max_width'] = size
+            step['max_height'] = size
+            step['upscale'] = False
+
+        elif op == 'image.convert':
+            step['format'] = format_name
+            step['quality'] = quality
+
+            if format_name == 'jpeg':
+                step['jpeg_progressive'] = jpeg_progressive
+                step['jpeg_optimize'] = jpeg_optimize
+
+        elif op == 'file.rename_output':
+            step['pattern'] = (
+                affix + '_{filename}'
+                if affix_position == 'prefix'
+                else '{filename}_' + affix
+            )
+
+    if destination is not None:
+        concrete['destination'] = {
+            'mode': 'directory',
+            'ask': False,
+            'path': os.fspath(destination),
+        }
+
+    return validate(concrete)
+
+
 def load_library():
     library = read_library(config_path(), missing=True)
     if {r['id'] for r in library.recipes} & {r['id'] for r in builtins()}:
@@ -1152,6 +1291,103 @@ def recipe_inspections():
     with logo_inspections(): yield
 
 
+
+def rebind_review_row(recipe, previous, chosen=None):
+    """Reallocate a reviewed Recipe output without re-inspecting pixels."""
+    import copy
+
+    recipe = validate(recipe)
+
+    item = previous.approved
+
+    if item is None:
+        raise RecipeError(
+            'No reusable processing state is available.'
+        )
+
+    original_recipe = json.loads(item.recipe_json)
+
+    # Destination is the only permitted Recipe difference.
+    original_recipe.pop('destination', None)
+    current_recipe = copy.deepcopy(recipe)
+    current_recipe.pop('destination', None)
+
+    if original_recipe != current_recipe:
+        raise RecipeError(
+            'Recipe processing settings changed; inspect again.'
+        )
+
+    source = Path(item.source)
+
+    before = source.lstat()
+
+    if not stat.S_ISREG(before.st_mode):
+        raise RecipeError(
+            'Source is no longer a regular file.'
+        )
+
+    if source_identity(before) != item.identity:
+        raise RecipeError(
+            'Source changed after inspection; inspect again.'
+        )
+
+    state = json.loads(item.state_json)
+
+    directory = destination_for(
+        recipe, source, chosen, False, state=state
+    )
+
+    if directory is None:
+        raise RecipeError('Choose an output directory.')
+
+    binding = directory_binding(directory)
+
+    # Always allocate from the original naming pattern,
+    # never from a previously collision-numbered filename.
+    name = component(state['name']) + '.' + state['extension']
+    proposed = str(directory / name)
+
+    row = PreviewRow(
+        str(source),
+        proposed,
+        recipe['media'],
+        state['format'],
+        copy.deepcopy(state['properties']),
+        copy.deepcopy(state['metadata']),
+    )
+
+    row.identity = item.identity
+    row.warnings = list(previous.warnings)
+    row.properties['_proposed_output'] = proposed
+
+    if source_identity(source.lstat()) != item.identity:
+        raise RecipeError(
+            'Source changed during destination planning.'
+        )
+
+    if directory_binding(directory) != binding:
+        raise RecipeError(
+            'Destination directory changed during review.'
+        )
+
+    row.approved = ApprovedOutput(
+        str(source),
+        item.identity,
+        proposed,
+        binding,
+        json.dumps(recipe),
+        item.state_json,
+    )
+
+    if os.path.lexists(proposed):
+        row.problems.append(
+            'Output collision: approved filename already exists: '
+            + proposed
+        )
+
+    return row
+
+
 def number_review_outputs(rows):
     """Choose collision-free names before approval, never during publication.
 
@@ -1458,10 +1694,239 @@ def execute(recipe, sources, chosen=None, progress=None, start_index=1,
     return results
 
 
+def web_export_batch_result(
+    entries, sources, results, stopped=False, error=None,
+):
+    """Translate Recipe outcomes into the shared batch report."""
+    groups = {
+        category: []
+        for category in (
+            'failed', 'cancelled', 'skipped',
+            'unprocessed', 'excluded',
+            'diagnostic', 'retained',
+        )
+    }
+
+    report = {
+        'action': 'Web Export',
+        'stopped': bool(stopped),
+        'succeeded': 0,
+        'failed': 0,
+        'cancelled': 0,
+        'skipped': 0,
+        'unprocessed': 0,
+        'excluded': 0,
+        'groups': groups,
+    }
+
+    observed = set()
+
+    for result in results:
+        source = os.path.abspath(result['source'])
+        observed.add(source)
+
+        reason = result.get('error', '')
+        detail = source + ('\n' + reason if reason else '')
+
+        if result.get('ok'):
+            report['succeeded'] += 1
+
+            if result.get('warning'):
+                groups['diagnostic'].append(
+                    source + '\n' + result['warning']
+                )
+
+        elif result.get('cancelled'):
+            report['cancelled'] += 1
+            report['stopped'] = True
+            groups['cancelled'].append(detail)
+
+        elif result.get('skipped'):
+            report['skipped'] += 1
+            groups['skipped'].append(detail)
+
+        else:
+            report['failed'] += 1
+            groups['failed'].append(detail)
+
+    for source in sources:
+        if os.path.abspath(source) not in observed:
+            report['unprocessed'] += 1
+            groups['unprocessed'].append(str(source))
+
+    for entry in entries:
+        if entry['status'] == 'change':
+            continue
+
+        report['excluded'] += 1
+
+        reason = (
+            entry.get('skip_reason')
+            or entry.get('error')
+            or 'Excluded during review'
+        )
+
+        groups['excluded'].append(
+            entry['source'] + '\n' + reason
+        )
+
+    if error:
+        groups['diagnostic'].append(str(error))
+
+    if report['succeeded'] and (
+        report['stopped']
+        or report['failed']
+        or report['unprocessed']
+    ):
+        groups['retained'].append(
+            f"{report['succeeded']:,} successfully saved images."
+        )
+
+    return report
+
+
+def launch_web_export(recipe, files):
+    """Run a resolved Web Export Recipe through shared Review Changes."""
+    import sys
+    from PySide6.QtCore import Qt
+    from PySide6.QtWidgets import (
+        QApplication, QDialog, QMessageBox,
+    )
+    from kim_preview import qt_classes
+    from kim_recipe_run import RecipeWorker, JobProgressDialog
+
+    app = QApplication.instance() or QApplication(sys.argv[:1])
+
+    files = [os.path.abspath(path) for path in files]
+
+    if not files:
+        return 0
+
+    seen = set()
+
+    for filename in files:
+        if '\\n' in filename or '\\r' in filename:
+            raise RecipeError('Select image filenames without line breaks.')
+
+        info = os.lstat(filename)
+
+        if not stat.S_ISREG(info.st_mode):
+            raise RecipeError('Select regular image files, not symlinks.')
+
+        identity = (info.st_dev, info.st_ino)
+
+        if identity in seen:
+            raise RecipeError('The selection contains repeated source files.')
+
+        seen.add(identity)
+
+    conversion = next(
+        step for step in recipe['steps']
+        if step['op'] == 'image.convert'
+    )
+
+    destination = recipe['destination'].get('path', '')
+
+    spec = {
+        'operation': 'webexport',
+        'policy': 'create',
+        'files': files,
+        'seeds': files,
+        'config': {
+            'recipe': recipe,
+            'format': conversion['format'],
+            'directory': destination,
+        },
+    }
+
+    dialog = qt_classes()[2](spec)
+
+    if dialog.exec() != QDialog.Accepted:
+        return 0
+
+    plan = dialog.plan
+    sources = plan['approved_recipe_sources']
+    approved = plan['approved_recipe_outputs']
+
+    progress = JobProgressDialog(
+        'Exporting selected images…',
+        'Cancel',
+        0,
+        len(sources),
+    )
+
+    progress.setWindowTitle('KIMng - Web Export - Progress')
+
+    worker = RecipeWorker(
+        plan['recipe'],
+        sources,
+        approved_plan=approved,
+    )
+
+    def started(source, index):
+        progress.setLabelText(
+            f'Image {index} of {len(sources)}: '
+            + Path(source).name
+        )
+        progress.setValue(index - 1)
+
+    worker.item_started.connect(started)
+
+    worker.item_finished.connect(
+        lambda result, index: progress.setValue(index)
+    )
+
+    worker.stage_changed.connect(progress.setStatusText)
+    progress.canceled.connect(worker.requestInterruption)
+    worker.finished.connect(progress.complete)
+
+    worker.start()
+    progress.exec()
+    worker.wait()
+
+    from kim_job import batch_result_dialog
+
+    report = web_export_batch_result(
+        plan['entries'],
+        sources,
+        worker.results,
+        stopped=worker.cancelled,
+        error=worker.error,
+    )
+
+    if (
+        report['stopped']
+        or report['failed']
+        or report['skipped']
+        or report['unprocessed']
+        or report['excluded']
+        or report['groups']['diagnostic']
+    ):
+        batch_result_dialog(report).exec()
+
+    return int(bool(report['failed'] or worker.error))
+
+
 def main():
     parser = argparse.ArgumentParser(description='KIMng create-only media recipes')
     parser.add_argument('--recipe', help='Recipe id or JSON file containing one recipe')
     parser.add_argument('--destination')
+    parser.add_argument(
+        '--web-export', choices=WEB_EXPORT_FORMATS
+    )
+    parser.add_argument('--web-size', type=int)
+    parser.add_argument('--web-quality', type=int)
+    parser.add_argument('--web-color', choices=('srgb', 'preserve'))
+    parser.add_argument('--web-affix')
+    parser.add_argument(
+        '--web-affix-position', choices=('prefix', 'suffix')
+    )
+    parser.add_argument(
+        '--web-jpeg-progressive', action='store_true'
+    )
+    parser.add_argument(
+        '--web-jpeg-optimize', action='store_true'
+    )
     parser.add_argument('--sync-menu', action='store_true', help='Rebuild installed Root shortcuts from the saved library')
     parser.add_argument('--editor', action='store_true')
     parser.add_argument('--run-id', help='Open read-only confirmation for a saved recipe id')
@@ -1471,6 +1936,20 @@ def main():
     parser.add_argument('files', nargs='*')
     args = parser.parse_args()
     try:
+        if args.web_export:
+            resolved = resolve_web_export_preset(
+                args.web_export,
+                args.web_size,
+                quality=args.web_quality,
+                color=args.web_color,
+                affix=args.web_affix,
+                affix_position=args.web_affix_position,
+                destination=args.destination,
+                jpeg_progressive=args.web_jpeg_progressive,
+                jpeg_optimize=args.web_jpeg_optimize,
+            )
+            return launch_web_export(resolved, args.files)
+
         if args.sync_menu:
             from kim_recipe_menu import sync_menu
             sync_menu(); return 0

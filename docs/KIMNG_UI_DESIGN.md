@@ -483,3 +483,7 @@ Only explicit user acceptance closes an implementation milestone.
 
 These references inform the design. They do not override
 explicitly accepted KIMng-specific interaction conventions.
+
+## Recipe-backed Web Export review
+
+Web Export uses the shared progressive Review Changes table. Optional Recipe details describe the resolved steps. Column widths and window geometry persist. Destination changes preserve completed inspections and existing rows where source identities remain valid. Apply is disabled until the current plan is ready. Cancellation uses the shared batch-result dialog.

@@ -3,7 +3,7 @@ Type=Service
 Icon=applications-internet
 Name=KIMng
 X-KDE-ServiceTypes=KonqPopupMenu/Plugin
-MimeType=image/*;image/vnd.adobe.photoshop;application/x-photoshop;application/pdf;
+MimeType=image/*;image/vnd.adobe.photoshop;application/x-photoshop;
 X-KDE-Protocol=file
 Actions=0101WebExport;0102WebExport;0103WebExport;_SEPARATOR_;0201WebExport;0202WebExport;0203WebExport;_SEPARATOR_;0301WebExport;0302WebExport;0303WebExport;_SEPARATOR_;0401WebExport;0402WebExport;0403WebExport;
 _X-KDE-Submenu=KIMng - Web Export
@@ -11,63 +11,63 @@ X-KIMng-Managed=true
 
 [Desktop Action 0101WebExport]
 Icon=image-x-generic
-_Name=JPEG · Large (1600 × 1600)
-Exec=kim_all webexport --size 1600x1600 --format jpg -- %F
+_Name=JPEG · Large (2048 px)
+Exec=python3 kim_recipe_core.py --web-export jpeg --web-size 2048 -- %F
 
 [Desktop Action 0102WebExport]
 Icon=image-x-generic
-_Name=JPEG · Medium (800 × 800)
-Exec=kim_all webexport --size 800x800 --format jpg -- %F
+_Name=JPEG · Medium (1200 px)
+Exec=python3 kim_recipe_core.py --web-export jpeg --web-size 1200 -- %F
 
 [Desktop Action 0103WebExport]
 Icon=view-preview
-_Name=JPEG · Thumbnail (128 × 128)
-Exec=kim_all webexport --size 128x128 --format jpg -- %F
+_Name=JPEG · Small (640 px)
+Exec=python3 kim_recipe_core.py --web-export jpeg --web-size 640 -- %F
 
 [Desktop Action 0201WebExport]
 Icon=image-x-generic
-_Name=PNG · Large (1600 × 1600)
-Exec=kim_all webexport --size 1600x1600 --format png -- %F
+_Name=PNG · Large (2048 px)
+Exec=python3 kim_recipe_core.py --web-export png --web-size 2048 -- %F
 
 [Desktop Action 0202WebExport]
 Icon=image-x-generic
-_Name=PNG · Medium (800 × 800)
-Exec=kim_all webexport --size 800x800 --format png -- %F
+_Name=PNG · Medium (1200 px)
+Exec=python3 kim_recipe_core.py --web-export png --web-size 1200 -- %F
 
 [Desktop Action 0203WebExport]
 Icon=view-preview
-_Name=PNG · Thumbnail (128 × 128)
-Exec=kim_all webexport --size 128x128 --format png -- %F
+_Name=PNG · Small (640 px)
+Exec=python3 kim_recipe_core.py --web-export png --web-size 640 -- %F
 
 [Desktop Action 0301WebExport]
 Icon=document-export
-_Name=WebP · Large (1600 × 1600)
-Exec=kim_all webexport --size 1600x1600 --format webp -- %F
+_Name=WebP · Large (2048 px)
+Exec=python3 kim_recipe_core.py --web-export webp --web-size 2048 -- %F
 
 [Desktop Action 0302WebExport]
 Icon=document-export
-_Name=WebP · Medium (800 × 800)
-Exec=kim_all webexport --size 800x800 --format webp -- %F
+_Name=WebP · Medium (1200 px)
+Exec=python3 kim_recipe_core.py --web-export webp --web-size 1200 -- %F
 
 [Desktop Action 0303WebExport]
 Icon=view-preview
-_Name=WebP · Thumbnail (128 × 128)
-Exec=kim_all webexport --size 128x128 --format webp -- %F
+_Name=WebP · Small (640 px)
+Exec=python3 kim_recipe_core.py --web-export webp --web-size 640 -- %F
 
 [Desktop Action 0401WebExport]
 Icon=image-x-generic
-_Name=AVIF · Large (1600 × 1600)
-Exec=kim_all webexport --size 1600x1600 --format avif -- %F
+_Name=AVIF · Large (2048 px)
+Exec=python3 kim_recipe_core.py --web-export avif --web-size 2048 -- %F
 
 [Desktop Action 0402WebExport]
 Icon=image-x-generic
-_Name=AVIF · Medium (800 × 800)
-Exec=kim_all webexport --size 800x800 --format avif -- %F
+_Name=AVIF · Medium (1200 px)
+Exec=python3 kim_recipe_core.py --web-export avif --web-size 1200 -- %F
 
 [Desktop Action 0403WebExport]
 Icon=view-preview
-_Name=AVIF · Thumbnail (128 × 128)
-Exec=kim_all webexport --size 128x128 --format avif -- %F
+_Name=AVIF · Small (640 px)
+Exec=python3 kim_recipe_core.py --web-export avif --web-size 640 -- %F
 
 [Desktop Action _SEPARATOR_]
 Name=Separator

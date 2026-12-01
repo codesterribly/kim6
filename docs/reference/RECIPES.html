@@ -69,14 +69,15 @@
 <h3 id="common">Common</h3>
 <h4 id="web-export-web-export">Web Export (<code>web-export</code>)</h4>
 <ul>
-<li><strong>Purpose:</strong> Prepare standard sRGB JPEG copies for web publishing with embedded metadata removed.</li>
-<li><strong>Default operations:</strong> Auto-Orient, Resize to Fit (1600 × 1600, no enlargement), Color Profile (sRGB), Convert Format (JPEG, quality 95), Remove All Metadata, Rename Output File. Three attribution steps (Creator / Artist, Copyright Notice, Usage Rights) are included disabled.</li>
-<li><strong>Ordinary questions:</strong> None (fixed Recipe; opens directly in Review Changes).</li>
-<li><strong>Advanced settings:</strong> None.</li>
-<li><strong>Output format, dimensions, and quality:</strong> sRGB JPEG, max 1600 × 1600 pixels (no upscaling), quality 95.</li>
-<li><strong>Metadata behavior:</strong> Removes all EXIF, IPTC, XMP, GPS, and ICC profile metadata. Metadata removal does not guarantee complete anonymity or remove visible identifying details.</li>
-<li><strong>Filename suffix and output directory:</strong> <code>{filename}_web.jpg</code> in <code>Web/</code> beside each source.</li>
-<li><strong>Limitations:</strong> Distinct from the twelve direct presets in the top-level <strong>KIMng - Web Export</strong> Dolphin submenu, which use configurable Web Export quality and suffix settings.</li>
+<li><strong>Purpose:</strong> Prepare still images for online publishing.</li>
+<li><strong>Default operations:</strong> Auto-Orient, Color Profile (sRGB), Resize to Fit, Convert Format, Remove All Metadata with ICC retention, Rename Output File.</li>
+<li><strong>Default output:</strong> JPEG, quality 95, maximum long edge 2048 pixels, no enlargement.</li>
+<li><strong>Dolphin presets:</strong> JPEG, PNG, WebP and AVIF at 2048, 1200 or 640 pixels. Presets resolve configured quality and filename affix settings.</li>
+<li><strong>Metadata behavior:</strong> Removes private embedded metadata, including EXIF, IPTC, XMP and GPS, while retaining the appropriate ICC color profile. Metadata removal does not conceal identifying information in filenames or pixels.</li>
+<li><strong>Destination:</strong> Beside each source by default, with an optional shared destination.</li>
+<li><strong>Review:</strong> Progressive inspection, thumbnails, exact planned filenames, dimensions, readiness and destination. Destination changes reuse completed inspections where possible.</li>
+<li><strong>Publication:</strong> Creates separate derivatives, never overwrites originals, and refuses late collisions rather than silently changing approved filenames.</li>
+<li><strong>Limitations:</strong> Animated and unsupported inputs are excluded. JPEG transparency is flattened onto white.</li>
 </ul>
 <h4 id="share-privately-share-privately">Share Privately (<code>share-privately</code>)</h4>
 <ul>
@@ -212,7 +213,7 @@
 <p>See <a href="../index.html#gps-workflow">GPS editing</a> for that separate workflow.</p>
 <h2 id="practical-recipe-examples">Practical Recipe examples</h2>
 <ol type="1">
-<li><strong>Export images for a website:</strong> Select images in Dolphin, open <strong>KIMng - Recipes → Run a recipe… → Web Export</strong>, review the planned <code>Web/photo_web.jpg</code> outputs (1600 px max, sRGB JPEG Q95, metadata stripped), and click <strong>Run Recipe</strong>.</li>
+<li><strong>Export images for a website:</strong> Select images in Dolphin, open <strong>KIMng - Recipes → Run a recipe… → Web Export</strong>, review the planned <code>photo_web.jpg</code> outputs (2048 px max, sRGB JPEG Q95, private metadata removed and ICC retained), and click <strong>Run Recipe</strong>.</li>
 <li><strong>Share images privately:</strong> Run <strong>Share Privately</strong> to produce <code>Private Share/photo_private.jpg</code> (2048 px max, sRGB JPEG Q90, metadata removed) without modifying originals.</li>
 <li><strong>Protect a sensitive wildlife or archaeological location:</strong> Run <strong>Protect Sensitive Locations</strong>, choose <strong>Reduce GPS precision (approximate grid)</strong> and <strong>~5 km grid</strong>, review the planned displacement and cleared altitude/place tags, and publish <code>Protected Locations/photo_protected.jpg</code> without re-encoding pixels.</li>
 <li><strong>Create client proofs with an optional watermark:</strong> Run <strong>Create Client Proofs</strong>, enter <code>Acme</code> as the client/project name, expand <strong>Advanced settings</strong>, check <strong>Add watermark</strong>, pick <strong>Text watermark</strong> (or <strong>Image / logo watermark</strong> and choose a transparent PNG via <strong>Choose image…</strong>), review <code>Proofs/Acme/photo_proof.jpg</code>, and run.</li>

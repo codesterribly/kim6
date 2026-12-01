@@ -67,17 +67,21 @@ class RecipeContracts(unittest.TestCase):
     def test_single_builtin_web_export_defaults(self):
         recipes = core.builtins()
         self.assertGreaterEqual(len(recipes), 1)
-        r = recipes[0]
+        r = next(item for item in recipes if item['id'] == 'web-export')
         self.assertEqual((r['name'], r['media']), ('Web Export', 'image'))
-        self.assertEqual(r['destination'], {'mode': 'subfolder', 'folder': 'Web'})
+        self.assertEqual(r['destination'], {'mode': 'beside'})
         self.assertEqual([s['op'] for s in r['steps']], [
-            'image.auto_orient', 'image.resize', 'image.color', 'image.convert',
-            'metadata.strip_all', 'metadata.creator', 'metadata.copyright_notice',
-            'metadata.usage_rights', 'file.rename_output'])
-        self.assertEqual([s.get('enabled', True) for s in r['steps']], [True]*5 + [False]*3 + [True])
-        self.assertEqual(r['steps'][1], {'op': 'image.resize', 'max_width': 1600, 'max_height': 1600, 'upscale': False})
-        self.assertEqual(r['steps'][3], {'op': 'image.convert', 'format': 'jpeg', 'quality': 95})
-        self.assertEqual(r['steps'][-1]['pattern'], '{filename}_web')
+            'image.auto_orient', 'image.color', 'image.resize',
+            'image.convert', 'metadata.strip_all', 'file.rename_output'])
+        self.assertTrue(all(s.get('enabled', True) for s in r['steps']))
+        steps = {s['op']: s for s in r['steps']}
+        self.assertEqual(steps['image.resize']['max_width'], 2048)
+        self.assertEqual(steps['image.resize']['max_height'], 2048)
+        self.assertFalse(steps['image.resize']['upscale'])
+        self.assertEqual(steps['image.convert']['format'], 'jpeg')
+        self.assertEqual(steps['image.convert']['quality'], 95)
+        self.assertTrue(steps['metadata.strip_all']['retain_icc'])
+        self.assertEqual(steps['file.rename_output']['pattern'], '{filename}_web')
 
     def test_settings_are_literal_and_environment_precedence(self):
         from kim_recipe_image import copyright_settings, SETTING_KEYS

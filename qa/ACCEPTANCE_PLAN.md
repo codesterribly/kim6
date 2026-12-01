@@ -939,8 +939,8 @@ Each case has a disposable input copy under `qa/generated/cases/`. Actions must 
 - **Select for the Dolphin context menu:** orientation-6.jpg
 - **Files passed to dispatcher:** yes
 - **Interactive choices:** Choose the built-in Web Export recipe and review its plan; for the editor, inspect and close without saving.
-- **Suggested choices:** Choose Built-In → Web Export; review the output preview and run only on this case's disposable image. Keep the Web destination inside this case folder.
-- **Expected:** The built-in Web Export recipe creates a JPEG in this case's Web subfolder; source remains unchanged.
+- **Suggested choices:** Choose Built-In → Web Export; review the output preview and run only on this case's disposable image. Keep the destination inside this case folder.
+- **Expected:** The built-in Web Export recipe creates a JPEG beside the source; source remains unchanged.
 - **Source behavior:** `derived`. Inputs are case-local disposable copies.
 - **Dependencies:** python3, PySide6, magick, exiftool
 - **Technical validation:** Automated: decode and source preservation are checked for recipe outputs. Human: inspect the chosen recipe and its output preview, or confirm the editor opens and closes without saving.
@@ -1249,23 +1249,23 @@ Each case has a disposable input copy under `qa/generated/cases/`. Actions must 
 
 | Case ID | Action ID | Visible label | Dispatcher command | Sources | Source policy |
 |---|---|---|---|---|---|
-| `kim_webemail.desktop:0101WebExport` | `0101WebExport` | JPEG · Large (1600 × 1600) | `kim_all webexport --size 1600x1600 --format jpg -- %F` | profile-wide.jpg | derived |
-| `kim_webemail.desktop:0102WebExport` | `0102WebExport` | JPEG · Medium (800 × 800) | `kim_all webexport --size 800x800 --format jpg -- %F` | profile-wide.jpg | derived |
-| `kim_webemail.desktop:0103WebExport` | `0103WebExport` | JPEG · Thumbnail (128 × 128) | `kim_all webexport --size 128x128 --format jpg -- %F` | profile-wide.jpg | derived |
-| `kim_webemail.desktop:0201WebExport` | `0201WebExport` | PNG · Large (1600 × 1600) | `kim_all webexport --size 1600x1600 --format png -- %F` | profile-wide.jpg | derived |
-| `kim_webemail.desktop:0202WebExport` | `0202WebExport` | PNG · Medium (800 × 800) | `kim_all webexport --size 800x800 --format png -- %F` | profile-wide.jpg | derived |
-| `kim_webemail.desktop:0203WebExport` | `0203WebExport` | PNG · Thumbnail (128 × 128) | `kim_all webexport --size 128x128 --format png -- %F` | profile-wide.jpg | derived |
-| `kim_webemail.desktop:0301WebExport` | `0301WebExport` | WebP · Large (1600 × 1600) | `kim_all webexport --size 1600x1600 --format webp -- %F` | profile-wide.jpg | derived |
-| `kim_webemail.desktop:0302WebExport` | `0302WebExport` | WebP · Medium (800 × 800) | `kim_all webexport --size 800x800 --format webp -- %F` | profile-wide.jpg | derived |
-| `kim_webemail.desktop:0303WebExport` | `0303WebExport` | WebP · Thumbnail (128 × 128) | `kim_all webexport --size 128x128 --format webp -- %F` | profile-wide.jpg | derived |
-| `kim_webemail.desktop:0401WebExport` | `0401WebExport` | AVIF · Large (1600 × 1600) | `kim_all webexport --size 1600x1600 --format avif -- %F` | profile-wide.jpg | derived |
-| `kim_webemail.desktop:0402WebExport` | `0402WebExport` | AVIF · Medium (800 × 800) | `kim_all webexport --size 800x800 --format avif -- %F` | profile-wide.jpg | derived |
-| `kim_webemail.desktop:0403WebExport` | `0403WebExport` | AVIF · Thumbnail (128 × 128) | `kim_all webexport --size 128x128 --format avif -- %F` | profile-wide.jpg | derived |
+| `kim_webemail.desktop:0101WebExport` | `0101WebExport` | JPEG · Large (2048 px) | `python3 kim_recipe_core.py --web-export jpeg --web-size 2048 -- %F` | profile-wide.jpg | derived |
+| `kim_webemail.desktop:0102WebExport` | `0102WebExport` | JPEG · Medium (1200 px) | `python3 kim_recipe_core.py --web-export jpeg --web-size 1200 -- %F` | profile-wide.jpg | derived |
+| `kim_webemail.desktop:0103WebExport` | `0103WebExport` | JPEG · Small (640 px) | `python3 kim_recipe_core.py --web-export jpeg --web-size 640 -- %F` | profile-wide.jpg | derived |
+| `kim_webemail.desktop:0201WebExport` | `0201WebExport` | PNG · Large (2048 px) | `python3 kim_recipe_core.py --web-export png --web-size 2048 -- %F` | profile-wide.jpg | derived |
+| `kim_webemail.desktop:0202WebExport` | `0202WebExport` | PNG · Medium (1200 px) | `python3 kim_recipe_core.py --web-export png --web-size 1200 -- %F` | profile-wide.jpg | derived |
+| `kim_webemail.desktop:0203WebExport` | `0203WebExport` | PNG · Small (640 px) | `python3 kim_recipe_core.py --web-export png --web-size 640 -- %F` | profile-wide.jpg | derived |
+| `kim_webemail.desktop:0301WebExport` | `0301WebExport` | WebP · Large (2048 px) | `python3 kim_recipe_core.py --web-export webp --web-size 2048 -- %F` | profile-wide.jpg | derived |
+| `kim_webemail.desktop:0302WebExport` | `0302WebExport` | WebP · Medium (1200 px) | `python3 kim_recipe_core.py --web-export webp --web-size 1200 -- %F` | profile-wide.jpg | derived |
+| `kim_webemail.desktop:0303WebExport` | `0303WebExport` | WebP · Small (640 px) | `python3 kim_recipe_core.py --web-export webp --web-size 640 -- %F` | profile-wide.jpg | derived |
+| `kim_webemail.desktop:0401WebExport` | `0401WebExport` | AVIF · Large (2048 px) | `python3 kim_recipe_core.py --web-export avif --web-size 2048 -- %F` | profile-wide.jpg | derived |
+| `kim_webemail.desktop:0402WebExport` | `0402WebExport` | AVIF · Medium (1200 px) | `python3 kim_recipe_core.py --web-export avif --web-size 1200 -- %F` | profile-wide.jpg | derived |
+| `kim_webemail.desktop:0403WebExport` | `0403WebExport` | AVIF · Small (640 px) | `python3 kim_recipe_core.py --web-export avif --web-size 640 -- %F` | profile-wide.jpg | derived |
 
-### JPEG · Large (1600 × 1600) - `kim_webemail.desktop:0101WebExport`
+### JPEG · Large (2048 px) - `kim_webemail.desktop:0101WebExport`
 
-- **Menu path:** KIMng - Web Export → JPEG · Large (1600 × 1600)
-- **Dispatcher contract:** `kim_all webexport --size 1600x1600 --format jpg -- %F`
+- **Menu path:** KIMng - Web Export → JPEG · Large (2048 px)
+- **Dispatcher contract:** `python3 kim_recipe_core.py --web-export jpeg --web-size 2048 -- %F`
 - **Select for the Dolphin context menu:** profile-wide.jpg
 - **Files passed to dispatcher:** yes
 - **Interactive choices:** Export destination and configured output format/color policy.; Never overwrites selected sources.
@@ -1274,12 +1274,12 @@ Each case has a disposable input copy under `qa/generated/cases/`. Actions must 
 - **Source behavior:** `derived`. Inputs are case-local disposable copies.
 - **Dependencies:** magick, identify, exiftool, qdbus, kdialog
 - **Technical validation:** Actual output format, dimensions and profile are checked; source remains byte-identical.
-- **Human inspection:** Check that the menu starts the operation named ‘JPEG · Large (1600 × 1600)’. Open the result beside its input; check framing, orientation and visible detail. Automated checks cannot judge subjective quality.
+- **Human inspection:** Check that the menu starts the operation named ‘JPEG · Large (2048 px)’. Open the result beside its input; check framing, orientation and visible detail. Automated checks cannot judge subjective quality.
 
-### JPEG · Medium (800 × 800) - `kim_webemail.desktop:0102WebExport`
+### JPEG · Medium (1200 px) - `kim_webemail.desktop:0102WebExport`
 
-- **Menu path:** KIMng - Web Export → JPEG · Medium (800 × 800)
-- **Dispatcher contract:** `kim_all webexport --size 800x800 --format jpg -- %F`
+- **Menu path:** KIMng - Web Export → JPEG · Medium (1200 px)
+- **Dispatcher contract:** `python3 kim_recipe_core.py --web-export jpeg --web-size 1200 -- %F`
 - **Select for the Dolphin context menu:** profile-wide.jpg
 - **Files passed to dispatcher:** yes
 - **Interactive choices:** Export destination and configured output format/color policy.; Never overwrites selected sources.
@@ -1288,12 +1288,12 @@ Each case has a disposable input copy under `qa/generated/cases/`. Actions must 
 - **Source behavior:** `derived`. Inputs are case-local disposable copies.
 - **Dependencies:** magick, identify, exiftool, qdbus, kdialog
 - **Technical validation:** Actual output format, dimensions and profile are checked; source remains byte-identical.
-- **Human inspection:** Check that the menu starts the operation named ‘JPEG · Medium (800 × 800)’. Open the result beside its input; check framing, orientation and visible detail. Automated checks cannot judge subjective quality.
+- **Human inspection:** Check that the menu starts the operation named ‘JPEG · Medium (1200 px)’. Open the result beside its input; check framing, orientation and visible detail. Automated checks cannot judge subjective quality.
 
-### JPEG · Thumbnail (128 × 128) - `kim_webemail.desktop:0103WebExport`
+### JPEG · Small (640 px) - `kim_webemail.desktop:0103WebExport`
 
-- **Menu path:** KIMng - Web Export → JPEG · Thumbnail (128 × 128)
-- **Dispatcher contract:** `kim_all webexport --size 128x128 --format jpg -- %F`
+- **Menu path:** KIMng - Web Export → JPEG · Small (640 px)
+- **Dispatcher contract:** `python3 kim_recipe_core.py --web-export jpeg --web-size 640 -- %F`
 - **Select for the Dolphin context menu:** profile-wide.jpg
 - **Files passed to dispatcher:** yes
 - **Interactive choices:** Export destination and configured output format/color policy.; Never overwrites selected sources.
@@ -1302,12 +1302,12 @@ Each case has a disposable input copy under `qa/generated/cases/`. Actions must 
 - **Source behavior:** `derived`. Inputs are case-local disposable copies.
 - **Dependencies:** magick, identify, exiftool, qdbus, kdialog
 - **Technical validation:** Actual output format, dimensions and profile are checked; source remains byte-identical.
-- **Human inspection:** Check that the menu starts the operation named ‘JPEG · Thumbnail (128 × 128)’. Open the result beside its input; check framing, orientation and visible detail. Automated checks cannot judge subjective quality.
+- **Human inspection:** Check that the menu starts the operation named ‘JPEG · Small (640 px)’. Open the result beside its input; check framing, orientation and visible detail. Automated checks cannot judge subjective quality.
 
-### PNG · Large (1600 × 1600) - `kim_webemail.desktop:0201WebExport`
+### PNG · Large (2048 px) - `kim_webemail.desktop:0201WebExport`
 
-- **Menu path:** KIMng - Web Export → PNG · Large (1600 × 1600)
-- **Dispatcher contract:** `kim_all webexport --size 1600x1600 --format png -- %F`
+- **Menu path:** KIMng - Web Export → PNG · Large (2048 px)
+- **Dispatcher contract:** `python3 kim_recipe_core.py --web-export png --web-size 2048 -- %F`
 - **Select for the Dolphin context menu:** profile-wide.jpg
 - **Files passed to dispatcher:** yes
 - **Interactive choices:** Export destination and configured output format/color policy.; Never overwrites selected sources.
@@ -1316,12 +1316,12 @@ Each case has a disposable input copy under `qa/generated/cases/`. Actions must 
 - **Source behavior:** `derived`. Inputs are case-local disposable copies.
 - **Dependencies:** magick, identify, exiftool, qdbus, kdialog
 - **Technical validation:** Actual output format, dimensions and profile are checked; source remains byte-identical.
-- **Human inspection:** Check that the menu starts the operation named ‘PNG · Large (1600 × 1600)’. Open the result beside its input; check framing, orientation and visible detail. Automated checks cannot judge subjective quality.
+- **Human inspection:** Check that the menu starts the operation named ‘PNG · Large (2048 px)’. Open the result beside its input; check framing, orientation and visible detail. Automated checks cannot judge subjective quality.
 
-### PNG · Medium (800 × 800) - `kim_webemail.desktop:0202WebExport`
+### PNG · Medium (1200 px) - `kim_webemail.desktop:0202WebExport`
 
-- **Menu path:** KIMng - Web Export → PNG · Medium (800 × 800)
-- **Dispatcher contract:** `kim_all webexport --size 800x800 --format png -- %F`
+- **Menu path:** KIMng - Web Export → PNG · Medium (1200 px)
+- **Dispatcher contract:** `python3 kim_recipe_core.py --web-export png --web-size 1200 -- %F`
 - **Select for the Dolphin context menu:** profile-wide.jpg
 - **Files passed to dispatcher:** yes
 - **Interactive choices:** Export destination and configured output format/color policy.; Never overwrites selected sources.
@@ -1330,12 +1330,12 @@ Each case has a disposable input copy under `qa/generated/cases/`. Actions must 
 - **Source behavior:** `derived`. Inputs are case-local disposable copies.
 - **Dependencies:** magick, identify, exiftool, qdbus, kdialog
 - **Technical validation:** Actual output format, dimensions and profile are checked; source remains byte-identical.
-- **Human inspection:** Check that the menu starts the operation named ‘PNG · Medium (800 × 800)’. Open the result beside its input; check framing, orientation and visible detail. Automated checks cannot judge subjective quality.
+- **Human inspection:** Check that the menu starts the operation named ‘PNG · Medium (1200 px)’. Open the result beside its input; check framing, orientation and visible detail. Automated checks cannot judge subjective quality.
 
-### PNG · Thumbnail (128 × 128) - `kim_webemail.desktop:0203WebExport`
+### PNG · Small (640 px) - `kim_webemail.desktop:0203WebExport`
 
-- **Menu path:** KIMng - Web Export → PNG · Thumbnail (128 × 128)
-- **Dispatcher contract:** `kim_all webexport --size 128x128 --format png -- %F`
+- **Menu path:** KIMng - Web Export → PNG · Small (640 px)
+- **Dispatcher contract:** `python3 kim_recipe_core.py --web-export png --web-size 640 -- %F`
 - **Select for the Dolphin context menu:** profile-wide.jpg
 - **Files passed to dispatcher:** yes
 - **Interactive choices:** Export destination and configured output format/color policy.; Never overwrites selected sources.
@@ -1344,12 +1344,12 @@ Each case has a disposable input copy under `qa/generated/cases/`. Actions must 
 - **Source behavior:** `derived`. Inputs are case-local disposable copies.
 - **Dependencies:** magick, identify, exiftool, qdbus, kdialog
 - **Technical validation:** Actual output format, dimensions and profile are checked; source remains byte-identical.
-- **Human inspection:** Check that the menu starts the operation named ‘PNG · Thumbnail (128 × 128)’. Open the result beside its input; check framing, orientation and visible detail. Automated checks cannot judge subjective quality.
+- **Human inspection:** Check that the menu starts the operation named ‘PNG · Small (640 px)’. Open the result beside its input; check framing, orientation and visible detail. Automated checks cannot judge subjective quality.
 
-### WebP · Large (1600 × 1600) - `kim_webemail.desktop:0301WebExport`
+### WebP · Large (2048 px) - `kim_webemail.desktop:0301WebExport`
 
-- **Menu path:** KIMng - Web Export → WebP · Large (1600 × 1600)
-- **Dispatcher contract:** `kim_all webexport --size 1600x1600 --format webp -- %F`
+- **Menu path:** KIMng - Web Export → WebP · Large (2048 px)
+- **Dispatcher contract:** `python3 kim_recipe_core.py --web-export webp --web-size 2048 -- %F`
 - **Select for the Dolphin context menu:** profile-wide.jpg
 - **Files passed to dispatcher:** yes
 - **Interactive choices:** Export destination and configured output format/color policy.; Never overwrites selected sources.
@@ -1358,12 +1358,12 @@ Each case has a disposable input copy under `qa/generated/cases/`. Actions must 
 - **Source behavior:** `derived`. Inputs are case-local disposable copies.
 - **Dependencies:** magick, identify, exiftool, qdbus, kdialog
 - **Technical validation:** Actual output format, dimensions and profile are checked; source remains byte-identical.
-- **Human inspection:** Check that the menu starts the operation named ‘WebP · Large (1600 × 1600)’. Open the result beside its input; check framing, orientation and visible detail. Automated checks cannot judge subjective quality.
+- **Human inspection:** Check that the menu starts the operation named ‘WebP · Large (2048 px)’. Open the result beside its input; check framing, orientation and visible detail. Automated checks cannot judge subjective quality.
 
-### WebP · Medium (800 × 800) - `kim_webemail.desktop:0302WebExport`
+### WebP · Medium (1200 px) - `kim_webemail.desktop:0302WebExport`
 
-- **Menu path:** KIMng - Web Export → WebP · Medium (800 × 800)
-- **Dispatcher contract:** `kim_all webexport --size 800x800 --format webp -- %F`
+- **Menu path:** KIMng - Web Export → WebP · Medium (1200 px)
+- **Dispatcher contract:** `python3 kim_recipe_core.py --web-export webp --web-size 1200 -- %F`
 - **Select for the Dolphin context menu:** profile-wide.jpg
 - **Files passed to dispatcher:** yes
 - **Interactive choices:** Export destination and configured output format/color policy.; Never overwrites selected sources.
@@ -1372,12 +1372,12 @@ Each case has a disposable input copy under `qa/generated/cases/`. Actions must 
 - **Source behavior:** `derived`. Inputs are case-local disposable copies.
 - **Dependencies:** magick, identify, exiftool, qdbus, kdialog
 - **Technical validation:** Actual output format, dimensions and profile are checked; source remains byte-identical.
-- **Human inspection:** Check that the menu starts the operation named ‘WebP · Medium (800 × 800)’. Open the result beside its input; check framing, orientation and visible detail. Automated checks cannot judge subjective quality.
+- **Human inspection:** Check that the menu starts the operation named ‘WebP · Medium (1200 px)’. Open the result beside its input; check framing, orientation and visible detail. Automated checks cannot judge subjective quality.
 
-### WebP · Thumbnail (128 × 128) - `kim_webemail.desktop:0303WebExport`
+### WebP · Small (640 px) - `kim_webemail.desktop:0303WebExport`
 
-- **Menu path:** KIMng - Web Export → WebP · Thumbnail (128 × 128)
-- **Dispatcher contract:** `kim_all webexport --size 128x128 --format webp -- %F`
+- **Menu path:** KIMng - Web Export → WebP · Small (640 px)
+- **Dispatcher contract:** `python3 kim_recipe_core.py --web-export webp --web-size 640 -- %F`
 - **Select for the Dolphin context menu:** profile-wide.jpg
 - **Files passed to dispatcher:** yes
 - **Interactive choices:** Export destination and configured output format/color policy.; Never overwrites selected sources.
@@ -1386,12 +1386,12 @@ Each case has a disposable input copy under `qa/generated/cases/`. Actions must 
 - **Source behavior:** `derived`. Inputs are case-local disposable copies.
 - **Dependencies:** magick, identify, exiftool, qdbus, kdialog
 - **Technical validation:** Actual output format, dimensions and profile are checked; source remains byte-identical.
-- **Human inspection:** Check that the menu starts the operation named ‘WebP · Thumbnail (128 × 128)’. Open the result beside its input; check framing, orientation and visible detail. Automated checks cannot judge subjective quality.
+- **Human inspection:** Check that the menu starts the operation named ‘WebP · Small (640 px)’. Open the result beside its input; check framing, orientation and visible detail. Automated checks cannot judge subjective quality.
 
-### AVIF · Large (1600 × 1600) - `kim_webemail.desktop:0401WebExport`
+### AVIF · Large (2048 px) - `kim_webemail.desktop:0401WebExport`
 
-- **Menu path:** KIMng - Web Export → AVIF · Large (1600 × 1600)
-- **Dispatcher contract:** `kim_all webexport --size 1600x1600 --format avif -- %F`
+- **Menu path:** KIMng - Web Export → AVIF · Large (2048 px)
+- **Dispatcher contract:** `python3 kim_recipe_core.py --web-export avif --web-size 2048 -- %F`
 - **Select for the Dolphin context menu:** profile-wide.jpg
 - **Files passed to dispatcher:** yes
 - **Interactive choices:** Export destination and configured output format/color policy.; Never overwrites selected sources.
@@ -1400,12 +1400,12 @@ Each case has a disposable input copy under `qa/generated/cases/`. Actions must 
 - **Source behavior:** `derived`. Inputs are case-local disposable copies.
 - **Dependencies:** magick, identify, exiftool, qdbus, kdialog
 - **Technical validation:** Actual output format, dimensions and profile are checked; source remains byte-identical.
-- **Human inspection:** Check that the menu starts the operation named ‘AVIF · Large (1600 × 1600)’. Open the result beside its input; check framing, orientation and visible detail. Automated checks cannot judge subjective quality.
+- **Human inspection:** Check that the menu starts the operation named ‘AVIF · Large (2048 px)’. Open the result beside its input; check framing, orientation and visible detail. Automated checks cannot judge subjective quality.
 
-### AVIF · Medium (800 × 800) - `kim_webemail.desktop:0402WebExport`
+### AVIF · Medium (1200 px) - `kim_webemail.desktop:0402WebExport`
 
-- **Menu path:** KIMng - Web Export → AVIF · Medium (800 × 800)
-- **Dispatcher contract:** `kim_all webexport --size 800x800 --format avif -- %F`
+- **Menu path:** KIMng - Web Export → AVIF · Medium (1200 px)
+- **Dispatcher contract:** `python3 kim_recipe_core.py --web-export avif --web-size 1200 -- %F`
 - **Select for the Dolphin context menu:** profile-wide.jpg
 - **Files passed to dispatcher:** yes
 - **Interactive choices:** Export destination and configured output format/color policy.; Never overwrites selected sources.
@@ -1414,12 +1414,12 @@ Each case has a disposable input copy under `qa/generated/cases/`. Actions must 
 - **Source behavior:** `derived`. Inputs are case-local disposable copies.
 - **Dependencies:** magick, identify, exiftool, qdbus, kdialog
 - **Technical validation:** Actual output format, dimensions and profile are checked; source remains byte-identical.
-- **Human inspection:** Check that the menu starts the operation named ‘AVIF · Medium (800 × 800)’. Open the result beside its input; check framing, orientation and visible detail. Automated checks cannot judge subjective quality.
+- **Human inspection:** Check that the menu starts the operation named ‘AVIF · Medium (1200 px)’. Open the result beside its input; check framing, orientation and visible detail. Automated checks cannot judge subjective quality.
 
-### AVIF · Thumbnail (128 × 128) - `kim_webemail.desktop:0403WebExport`
+### AVIF · Small (640 px) - `kim_webemail.desktop:0403WebExport`
 
-- **Menu path:** KIMng - Web Export → AVIF · Thumbnail (128 × 128)
-- **Dispatcher contract:** `kim_all webexport --size 128x128 --format avif -- %F`
+- **Menu path:** KIMng - Web Export → AVIF · Small (640 px)
+- **Dispatcher contract:** `python3 kim_recipe_core.py --web-export avif --web-size 640 -- %F`
 - **Select for the Dolphin context menu:** profile-wide.jpg
 - **Files passed to dispatcher:** yes
 - **Interactive choices:** Export destination and configured output format/color policy.; Never overwrites selected sources.
@@ -1428,7 +1428,7 @@ Each case has a disposable input copy under `qa/generated/cases/`. Actions must 
 - **Source behavior:** `derived`. Inputs are case-local disposable copies.
 - **Dependencies:** magick, identify, exiftool, qdbus, kdialog
 - **Technical validation:** Actual output format, dimensions and profile are checked; source remains byte-identical.
-- **Human inspection:** Check that the menu starts the operation named ‘AVIF · Thumbnail (128 × 128)’. Open the result beside its input; check framing, orientation and visible detail. Automated checks cannot judge subjective quality.
+- **Human inspection:** Check that the menu starts the operation named ‘AVIF · Small (640 px)’. Open the result beside its input; check framing, orientation and visible detail. Automated checks cannot judge subjective quality.
 
 ## Status meanings
 

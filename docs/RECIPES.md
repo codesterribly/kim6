@@ -51,14 +51,15 @@ KIMng ships with **eight built-in Recipes** organized into three categories (**C
 
 #### Web Export (`web-export`)
 
-- **Purpose:** Prepare standard sRGB JPEG copies for web publishing with embedded metadata removed.
-- **Default operations:** Auto-Orient, Resize to Fit (1600 × 1600, no enlargement), Color Profile (sRGB), Convert Format (JPEG, quality 95), Remove All Metadata, Rename Output File. Three attribution steps (Creator / Artist, Copyright Notice, Usage Rights) are included disabled.
-- **Ordinary questions:** None (fixed Recipe; opens directly in Review Changes).
-- **Advanced settings:** None.
-- **Output format, dimensions, and quality:** sRGB JPEG, max 1600 × 1600 pixels (no upscaling), quality 95.
-- **Metadata behavior:** Removes all EXIF, IPTC, XMP, GPS, and ICC profile metadata. Metadata removal does not guarantee complete anonymity or remove visible identifying details.
-- **Filename suffix and output directory:** `{filename}_web.jpg` in `Web/` beside each source.
-- **Limitations:** Distinct from the twelve direct presets in the top-level **KIMng - Web Export** Dolphin submenu, which use configurable Web Export quality and suffix settings.
+- **Purpose:** Prepare still images for online publishing.
+- **Default operations:** Auto-Orient, Color Profile (sRGB), Resize to Fit, Convert Format, Remove All Metadata with ICC retention, Rename Output File.
+- **Default output:** JPEG, quality 95, maximum long edge 2048 pixels, no enlargement.
+- **Dolphin presets:** JPEG, PNG, WebP and AVIF at 2048, 1200 or 640 pixels. Presets resolve configured quality and filename affix settings.
+- **Metadata behavior:** Removes private embedded metadata, including EXIF, IPTC, XMP and GPS, while retaining the appropriate ICC color profile. Metadata removal does not conceal identifying information in filenames or pixels.
+- **Destination:** Beside each source by default, with an optional shared destination.
+- **Review:** Progressive inspection, thumbnails, exact planned filenames, dimensions, readiness and destination. Destination changes reuse completed inspections where possible.
+- **Publication:** Creates separate derivatives, never overwrites originals, and refuses late collisions rather than silently changing approved filenames.
+- **Limitations:** Animated and unsupported inputs are excluded. JPEG transparency is flattened onto white.
 
 #### Share Privately (`share-privately`)
 
@@ -191,7 +192,7 @@ separate workflow.
 
 ## Practical Recipe examples
 
-1. **Export images for a website:** Select images in Dolphin, open **KIMng - Recipes → Run a recipe… → Web Export**, review the planned `Web/photo_web.jpg` outputs (1600 px max, sRGB JPEG Q95, metadata stripped), and click **Run Recipe**.
+1. **Export images for a website:** Select images in Dolphin, open **KIMng - Recipes → Run a recipe… → Web Export**, review the planned `photo_web.jpg` outputs (2048 px max, sRGB JPEG Q95, private metadata removed and ICC retained), and click **Run Recipe**.
 2. **Share images privately:** Run **Share Privately** to produce `Private Share/photo_private.jpg` (2048 px max, sRGB JPEG Q90, metadata removed) without modifying originals.
 3. **Protect a sensitive wildlife or archaeological location:** Run **Protect Sensitive Locations**, choose **Reduce GPS precision (approximate grid)** and **~5 km grid**, review the planned displacement and cleared altitude/place tags, and publish `Protected Locations/photo_protected.jpg` without re-encoding pixels.
 4. **Create client proofs with an optional watermark:** Run **Create Client Proofs**, enter `Acme` as the client/project name, expand **Advanced settings**, check **Add watermark**, pick **Text watermark** (or **Image / logo watermark** and choose a transparent PNG via **Choose image…**), review `Proofs/Acme/photo_proof.jpg`, and run.

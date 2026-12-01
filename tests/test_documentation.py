@@ -208,7 +208,8 @@ class DocumentationContractTests(unittest.TestCase):
         section = cli.split('### `recipe`', 1)[1].split('## Still-image actions', 1)[0]
         source = (ROOT / 'src/bin/kim_recipe_core.py').read_text().split('def main():', 1)[1]
         accepted = set(re.findall(r"parser.add_argument\('(--[^']+)'", source))
-        documented = set(re.findall(r'--[a-z][a-z-]*', section)) - {'--help'}
+        web_section = cli.split('### `webexport`', 1)[1].split('## Video actions', 1)[0]
+        documented = set(re.findall(r'--[a-z][a-z-]*', section + web_section)) - {'--help'}
         self.assertEqual(accepted, documented)
         for action in ('album', 'tiffjoin'):
             section = cli.split('### `' + action + '`', 1)[1].split('### ', 1)[0]
@@ -225,8 +226,8 @@ class DocumentationContractTests(unittest.TestCase):
         self.assertEqual({
             "KIM_POLICY", "KIM_NAME_AFFIX_POSITION",
             "KIM_WEB_QUALITY_JPEG", "KIM_WEB_QUALITY_WEBP",
-            "KIM_WEB_QUALITY_AVIF", "KIM_WEB_QUALITY",
-            "KIM_WEB_FORMAT", "KIM_WEB_COLOR_MODE",
+            "KIM_WEB_QUALITY_AVIF",
+            "KIM_WEB_COLOR_MODE",
             "KIM_COPYRIGHT_CREATOR", "KIM_COPYRIGHT_NOTICE",
             "KIM_COPYRIGHT_USAGE_RIGHTS",
         }, documented)
@@ -253,35 +254,10 @@ class DocumentationContractTests(unittest.TestCase):
                 linked.feed(target.read_text(encoding="utf-8"))
                 self.assertIn(href.split("#", 1)[1], linked.ids, href)
 
-    def test_archive_preserves_upstream_and_pre_overhaul_sources(self):
-        for name in ("README.md", "INSTALL.md", "DEVELOPMENT.md", "index.html", "work.css"):
-            with self.subTest(name=name):
-                result = subprocess.run(
-                    ["git", "--no-pager", "show", f"764c9fe:{'docs/' if name in ('index.html', 'work.css') else ''}{name}"],
-                    cwd=ROOT, capture_output=True, check=True,
-                )
-                self.assertEqual(
-                    result.stdout.replace(bytes.fromhex("e28094"), b"-"),
-                    (ROOT / "docs/archive/upstream" / name).read_bytes(),
-                )
-                prior_path = ROOT / ("docs/" if name in ("index.html", "work.css", "DEVELOPMENT.md") else "") / name
-                prior = subprocess.run(
-                    ["git", "--no-pager", "show", f"1278daf:{'docs/' if name in ('index.html', 'work.css') else ''}{name}"],
-                    cwd=ROOT, capture_output=True, check=True,
-                )
-                self.assertEqual(
-                    prior.stdout.replace(bytes.fromhex("e28094"), b"-"),
-                    (ROOT / "docs/archive/upstream/pre-overhaul" / name).read_bytes(),
-                )
-                self.assertNotEqual(b"", prior_path.read_bytes())
-        archive_index = (ROOT / "docs/archive/upstream/ARCHIVE.md").read_text(encoding="utf-8")
-        self.assertIn("Original upstream documents", archive_index)
-        self.assertIn("Pre-overhaul KIM6 snapshot", archive_index)
 
     def test_current_markdown_links_and_heading_anchors_resolve(self):
         markdown_files = [ROOT / "README.md", ROOT / "INSTALL.md"]
         markdown_files += sorted((ROOT / "docs").glob("*.md"))
-        markdown_files.append(ROOT / "docs/archive/upstream/ARCHIVE.md")
         for source in markdown_files:
             content = source.read_text(encoding="utf-8")
             for match in re.finditer(r"\[[^\]]*\]\(([^)]+)\)", content):

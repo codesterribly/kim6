@@ -30,7 +30,7 @@ For the complete list of Dolphin menu entries, see [ACTIONS.md](ACTIONS.md).
 - [Recipes](#recipes)
 - [Publishing your image gallery](#publishing-your-image-gallery)
 - [Configuration and Defaults](#configuration-and-defaults)
-- [Still-image actions](#still-image-actions): album, animate, capturedate, checkextensions, collage, compress, contactsheet, convert, copyright, datesync, flipflop, gallery-choose, gallery, photo-story, location-gpx, location-copy, location-apply, location-report, location-reduce, metadata-view, metadata-edit, pdf-pages, pdf-extract, print, rename, resize, resizeandsend, rotate, rotatewithexif, stripmeta, tiffjoin, timeshift, webexport, crop, overlay
+- [Still-image actions](#still-image-actions): album, animate, capturedate, checkextensions, collage, compress, contactsheet, convert, copyright, datesync, flipflop, gallery-choose, gallery, photo-story, location-gpx, location-copy, location-apply, location-report, location-reduce, metadata-view, metadata-edit, pdf-pages, pdf-extract, print, rename, resize, resizeandsend, rotate, rotatewithexif, stripmeta, tiffjoin, timeshift, crop, overlay
 - [Video actions](#video-actions): slideshow, video, videoaudio, videoframes, videogif
 - [Information actions](#information-actions): about, license, manual, settings
 
@@ -161,9 +161,7 @@ These environment-only options are **not** stored by the Settings dialog:
 
 | Setting / environment variable | Default | Behavior |
 |---|---|---|
-| `KIM_WEB_FORMAT` | `jpg` | Default web-export format if not specified: `jpg`, `jpeg`, `png`, `webp`, `avif`, or `keep` where supported. |
 | `KIM_WEB_COLOR_MODE` | `srgb` | `srgb` converts supported profiles for web export; `preserve` retains a compatible embedded profile. |
-| `KIM_WEB_QUALITY` | `95` | Fallback quality when no format-specific value applies; JPEG/WebP/AVIF presets use their separate quality settings. |
 
 Explicit options, including `--quality`, `--format`, and `--color`, take precedence for that invocation. Environment overrides must be present in the running command's environment (or Dolphin's environment). `KIM_POLICY=prompt` does not itself permit overwriting: a second explicit confirmation is required.
 
@@ -820,13 +818,31 @@ Adds or subtracts the fixed offset from camera date tags. `all` (default) shifts
 
 ### `webexport`
 
+Web Export uses the Recipe launcher directly. It is not a command in the Bash dispatcher.
+
+From the source tree:
+
 ```sh
-kim_all webexport [--custom] [--size WIDTHxHEIGHT] [--quality 1..100] [--format jpg|jpeg|png|webp|avif|keep] [--jpeg-progressive|--jpeg-baseline] [--jpeg-optimize] [--color srgb|preserve] [--output-dir DIR] -- IMAGE...
+python3 src/bin/kim_recipe_core.py --web-export jpeg --web-size 1200 -- IMAGE...
 ```
 
-Use `--custom` to open custom Web Export settings. Web Export accepts an output directory and selected source files. The default destination is beside each source. Review Changes presents the planned filenames and destinations before processing. Default size is 1600×1600, default quality is 95 for JPEG, WebP and AVIF (independently configurable in Settings), format defaults to `KIM_WEB_FORMAT` (normally JPEG), and color defaults to ICC-managed sRGB. `keep` retains source format when supported. Web Export creates distinct derivatives, fits images within the specified dimensions without upscaling, and applies ImageMagick's `-strip` metadata policy. A compatible ICC profile can be retained or reapplied according to the selected color mode. Animated APNG input is refused rather than flattened. JPEG scan and optimization options apply only to JPEG output.
+The installed Dolphin service menus invoke the installed Recipe launcher with the same preset arguments.
 
-With `--color srgb` (the default), tagged images undergo ICC conversion to sRGB. Untagged RGB images are treated as sRGB, while ambiguous untagged CMYK images are rejected. Color-managed conversion requires an installed sRGB profile and the appropriate source profile. `--color preserve` retains embedded color profiles where supported.
+| Option | Purpose |
+| --- | --- |
+| `--web-export` | Output format: jpeg, png, webp or avif |
+| `--web-size` | Maximum long edge: 2048, 1200 or 640 |
+| `--web-quality` | Explicit encoder quality override |
+| `--web-color` | srgb or preserve |
+| `--web-affix` | Output filename affix |
+| `--web-affix-position` | prefix or suffix |
+| `--web-jpeg-progressive` | Progressive JPEG encoding |
+| `--web-jpeg-optimize` | JPEG coding optimization |
+| `--destination` | Optional shared output directory |
+
+Images retain their aspect ratio and are never enlarged. Review Changes is mandatory. The default destination is beside each source. Destination changes reuse completed inspections where possible.
+
+Private embedded metadata is removed while retaining the appropriate ICC color profile. Color conversion defaults to sRGB. Unsupported and animated inputs are excluded rather than silently flattened. Previously published derivatives remain available if processing is cancelled.
 
 ## Video actions
 

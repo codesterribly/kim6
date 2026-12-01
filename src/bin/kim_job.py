@@ -581,11 +581,7 @@ def show_batch_result(path):
 
 if __name__=='__main__':
     import sys
-    if sys.argv[1:2] == ['--webexport-disclosed']:
-        if len(sys.argv) != 4:
-            raise SystemExit(2)
-        show_shell_warnings(sys.argv[2], sys.argv[3])
-    elif sys.argv[1:2] == ['--compression']:
+    if sys.argv[1:2] == ['--compression']:
         compression_result(sys.argv[2])
     elif sys.argv[1:2] == ['--batch-result']:
         if len(sys.argv) != 3:

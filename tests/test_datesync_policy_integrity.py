@@ -17,7 +17,7 @@ class DateSyncPolicyIntegrityTests(unittest.TestCase):
     def test_direct_timestamp_write_has_identity_guard(self):
         source = SCRIPT.read_text()
         start = source.index("action_datesync() {")
-        end = source.index("\naction_webexport() {", start)
+        end = source.index("\n}", start) + 2
         body = source[start:end]
 
         self.assertIn("original_identities=()", body)

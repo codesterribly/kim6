@@ -246,7 +246,7 @@ def _expected(route: str, args: list[str]) -> str:
         "crop": "A separate cropped image in the case directory matching the preview; source remains unchanged.",
         "overlay": "A separate watermarked image in the case directory matching the preview; source remains unchanged.",
         "checkextensions": "A correctly named PNG copy with identical bytes; the mismatched source remains unchanged.",
-        "recipe": "The built-in Web Export recipe creates a JPEG in this case's Web subfolder; source remains unchanged.",
+        "recipe": "The built-in Web Export recipe creates a JPEG beside the source; source remains unchanged.",
         "compress": "A validated JPEG beside the selected image, tagged _compressed (or configured prefix), collision numbered.",
         "convert": "A validated output in the selected target format, in the case directory; choose it in the save dialog.",
         "resize": "A validated resized image beside the source, tagged _resized; percentage/preset geometry is visible in dimensions.",
@@ -1713,7 +1713,7 @@ def _case_guidance(case: dict[str, Any]) -> tuple[str, str]:
     if route == "recipe":
         if "--editor" in args:
             return "Inspect the built-in Web Export recipe in Recipe Editor, then close without saving or running.", case["expected"]
-        return "Choose Built-In → Web Export; review the output preview and run only on this case's disposable image. Keep the Web destination inside this case folder.", case["expected"]
+        return "Choose Built-In → Web Export; review the output preview and run only on this case's disposable image. Keep the destination inside this case folder.", case["expected"]
     if route == "location-report":
         return "Inspect the seeded GPS latitude 42 and longitude 3, then close the read-only inspector.", case["expected"]
     if route == "location-apply":

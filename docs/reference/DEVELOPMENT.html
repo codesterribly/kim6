@@ -36,7 +36,6 @@
 <li><a href="../KIMNG_UI_DESIGN.md">KIMng UI Design</a></li>
 <li><a href="../KIMNG_ARCHITECTURE.md">KIMng Architecture</a></li>
 </ul>
-<p>See <a href="../IMPLEMENTATION_STATUS.md">Implementation status</a> for the current development checkpoint and acceptance state.</p>
 <p>This guide provides practical repository navigation and development commands. It does not define additional policy.</p>
 <h2 id="repository-structure">Repository structure</h2>
 <table>
@@ -221,6 +220,9 @@ ssh coolian@homebase \
 <p>Preserve existing author notices and GPL license headers.</p>
 <p>Bug reports should identify the action, source format, settings, reproduction steps, actual result, expected result and relevant diagnostic output.</p>
 <p>Development reports should identify changed files, qualification, known limitations and acceptance status.</p>
+<h3 id="gallery-browser-verification">Gallery browser verification</h3>
+<p>Run the gallery regression and browser verification runner from the repository root:</p>
+<pre class="bash"><code>PYTHONDONTWRITEBYTECODE=1 python3 tests/run_gallery_verification.py</code></pre>
 
       </article>
     </main>

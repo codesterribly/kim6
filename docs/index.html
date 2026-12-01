@@ -204,7 +204,7 @@ and JSON details.</p>
           <article class="feature-block">
             <div class="feature-symbol" aria-hidden="true">↗</div>
             <h3>Web Export, ready to use</h3>
-            <p>Inside <strong>Run a recipe…</strong>, the built-in <strong>Web Export</strong> auto-orients and fits images within 1600 × 1600 pixels without upscaling, applies sRGB, saves JPEG at quality 95, and applies the Remove All Metadata operation. Metadata stripping does not guarantee anonymity. Results go into a <strong>Web</strong> subfolder beside each original.</p>
+            <p>Inside <strong>Run a recipe…</strong>, the built-in <strong>Web Export</strong> auto-orients images, converts to sRGB, fits within 2048 pixels without enlargement, saves JPEG at quality 95, and removes private embedded metadata while retaining the appropriate ICC profile. Results default to beside each original. Review Changes can select a shared destination. Metadata removal does not guarantee anonymity.</p>
             <div class="output">
               <span>vacation.jpg</span>
               <span class="output-arrow" aria-hidden="true">→</span>
@@ -388,7 +388,7 @@ color precision, embedded profiles, and metadata.</p>
       <section id="sharing" class="content-section" aria-labelledby="sharing-title">
         <p class="section-eyebrow"><span class="section-index">05</span> READY TO SEND</p>
         <h2 id="sharing-title">Share without changing the source.</h2>
-        <p class="section-intro">Prepare smaller files for the web or email while leaving the selected images intact. Direct Web Export offers JPEG, PNG, WebP and AVIF at three maximum sizes, with separately configurable quality settings for the lossy formats. The built-in Web Export recipe has its own fixed JPEG quality 95 and Web-subfolder workflow.</p>
+        <p class="section-intro">Prepare smaller files for the web or email while leaving the selected images intact. Direct Web Export offers JPEG, PNG, WebP and AVIF at three maximum sizes, with separately configurable quality settings for the lossy formats. The built-in Web Export recipe and direct presets share the same Recipe processing engine.</p>
         <div class="feature-pair">
           <article class="feature-block"><div class="feature-symbol" aria-hidden="true">↗</div><h3>Web export</h3><p>Prepare images for websites or sharing. Choose JPEG, PNG, WebP, or AVIF, select the output size, and save the results in a folder of your choice without changing your originals.</p></article>
           <article class="feature-block"><div class="feature-symbol" aria-hidden="true">✉</div><h3>Email preparation</h3><p>Prepare photos for email at their original size or resize them to make sharing easier. KIMng prepares the attachments for your email application without changing your original images.</p></article>
@@ -396,7 +396,7 @@ color precision, embedded profiles, and metadata.</p>
 
 <div class="kimng-doc-feature">
 <h3>Export images for sharing</h3>
-<p>The Web Export submenu provides twelve format-and-size presets. Its shipped JPEG, WebP and AVIF quality defaults are 95, but user settings can change them (the screenshot shows one configured value). Web Export - Review Changes displays output dimensions, format, quality, filenames, readiness, and destination choices before processing. These direct presets are distinct from the built-in Web Export recipe.</p>
+<p>The Web Export submenu provides twelve format-and-size presets. Its shipped JPEG, WebP and AVIF quality defaults are 95, but user settings can change them (the screenshot shows one configured value). Web Export - Review Changes displays output dimensions, format, quality, filenames, readiness, and destination choices before processing. These presets use the shared Recipe engine, progressive review and cancellation reporting.</p>
 
 <figure class="kimng-doc-shot" id="shot-09">
   <a href="images/screenshots/09-web-export.png" title="View full-size Web Export presets screenshot">

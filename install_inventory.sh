@@ -152,14 +152,14 @@ src/bin/kim_story_publication.py|bin/kim_story_publication.py|0644
 src/bin/kim_gallery_viewer.py|bin/kim_gallery_viewer.py|0644
 src/bin/kim_story_publish.py|bin/kim_story_publish.py|0644
 src/bin/kim_video_review.py|bin/kim_video_review.py|0644
-src/bin/kim_webexport_review.py|bin/kim_webexport_review.py|0644
 src/bin/kim_pdf_pages.py|bin/kim_pdf_pages.py|0644
 src/bin/kim_pdf_extract.py|bin/kim_pdf_extract.py|0644
 KIMNG_RUNTIME_FILES
 
 # Retired public documentation from earlier KIMng installations.
 # These exact paths are removed only inside an owned runtime.
-retired_documentation_files=(
+retired_runtime_files=(
+  bin/kim_webexport_review.py
   docs/images/screenshots/kim6-animated-gif-dialog.png
   docs/images/screenshots/kim6-collage-dialog.png
   docs/images/screenshots/kim6-convert-menu.png

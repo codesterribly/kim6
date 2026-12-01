@@ -4,6 +4,7 @@ Plans are invocation-private scratch data, never user exports. Only the existing
 kim_all publishers write images. Filename seeds come from its policy/affix rules.
 """
 import contextlib
+import time
 import copy
 import datetime as dt
 import json
@@ -545,8 +546,240 @@ def conversion_plan(entry,config,registry):
         )
 
 
-def build_plan(operation,policy,files,config=None,seeds=None,progress=lambda *_:None,cancelled=lambda:False,conversion_cache=None):
+def build_recipe_review(
+    files, config, progress, cancelled, entry_ready=None,
+    review_cache=None,
+):
+    """Present shared Recipe plans using the progressive review table."""
+    import dataclasses
+    import kim_recipe_core as core
+
+    recipe = core.validate(config['recipe'])
+    directory = config.get('directory') or None
+
+    if directory:
+        recipe['destination'] = {
+            'mode': 'directory',
+            'ask': False,
+            'path': directory,
+        }
+    else:
+        recipe['destination'] = {'mode': 'beside'}
+
+    recipe = core.validate(recipe)
+
+    rows = []
+    entries = []
+
+    cache = review_cache if review_cache is not None else {}
+
+    for index, path in enumerate(files):
+        checkpoint()
+
+        if cancelled():
+            raise ValueError('Planning cancelled')
+
+        progress(index, len(files), str(path))
+
+        cache_key = (
+            'recipe-review',
+            os.path.abspath(path),
+        )
+
+        cached = cache.get(cache_key)
+
+        row = None
+
+        if cached is not None:
+            previous, previous_entry = cached
+
+            try:
+                row = core.rebind_review_row(recipe, previous)
+            except (OSError, ValueError):
+                cache.pop(cache_key, None)
+
+        reused = row is not None
+
+        if row is None:
+            row = core.preview(
+                recipe, [path], number_collisions=False
+            )[0]
+
+        rows.append(row)
+
+        entry = {
+            'source': str(path),
+            'status': 'error',
+            'warnings': list(row.warnings),
+            'rows': [],
+            'args': [],
+        }
+
+        unresolved = [
+            problem for problem in row.problems
+            if not problem.startswith(
+                'Output collision: approved filename already exists:'
+            )
+        ]
+
+        if unresolved or row.approved is None:
+            reason = '; '.join(
+                unresolved or row.problems
+            )
+
+            if any(
+                text in reason.casefold()
+                for text in (
+                    'animated',
+                    'single-frame',
+                    'image sequences',
+                    'unsupported input image format',
+                )
+            ):
+                entry['status'] = 'skip'
+                entry['skip_reason'] = reason
+                entry['action_text'] = reason
+            else:
+                entry['error'] = reason
+
+        else:
+            entry['status'] = 'change'
+            entry['target'] = row.output
+            entry['action_text'] = (
+                f"{row.properties['width']:,}"
+                + ' × '
+                + f"{row.properties['height']:,}"
+            )
+
+            if reused:
+                entry['warnings'] = list(
+                    previous_entry.get('warnings', [])
+                )
+
+            elif (
+                row.format == 'jpeg'
+                and row.properties.get('source_format') != 'jpeg'
+            ):
+                from kim_recipe_image import (
+                    run, magick_input
+                )
+
+                try:
+                    opaque = run([
+                        'magick',
+                        magick_input(
+                            row.properties['source_format'].upper()
+                        ),
+                        '-format', '%[opaque]',
+                        'info:',
+                    ], source=Path(path)).strip().casefold()
+
+                    if opaque == 'false':
+                        entry['warnings'].append(
+                            'Transparent areas will be '
+                            'composited against white.'
+                        )
+
+                    elif opaque != 'true':
+                        entry['warnings'].append(
+                            'Image transparency could not '
+                            'be determined.'
+                        )
+
+                except (OSError, ValueError) as exc:
+                    entry['warnings'].append(
+                        'Image transparency could not '
+                        'be determined: ' + str(exc)
+                    )
+
+        if row.approved is not None:
+            cache[cache_key] = (
+                copy.deepcopy(row),
+                copy.deepcopy(entry),
+            )
+
+        entries.append(entry)
+
+        if entry_ready:
+            entry_ready(index, copy.deepcopy(entry))
+
+    core.number_review_outputs(rows)
+    core.block_output_collisions(rows)
+
+    # Reconcile the entire selection before approval.
+    for entry, row in zip(entries, rows):
+        if entry['status'] == 'skip':
+            continue
+
+        if row.problems:
+            entry['status'] = 'error'
+            entry['error'] = '; '.join(row.problems)
+            entry.pop('target', None)
+        else:
+            entry['status'] = 'change'
+            entry['target'] = row.output
+
+    return {
+        'operation': 'webexport',
+        'policy': 'create',
+        'total': len(files),
+        'config': config,
+        'entries': entries,
+        'recipe': recipe,
+        'recipe_rows': rows,
+    }
+
+
+def approve_recipe_review(plan):
+    """Authorize only the ready rows displayed during review."""
+    from kim_recipe_core import approve_rows
+
+    ready = [
+        (entry, row)
+        for entry, row in zip(
+            plan['entries'], plan['recipe_rows']
+        )
+        if entry['status'] == 'change'
+    ]
+
+    if not ready:
+        raise ValueError('No ready images to export.')
+
+    sources = [entry['source'] for entry, row in ready]
+    rows = [row for entry, row in ready]
+
+    for entry, row in ready:
+        if entry['target'] != row.output:
+            raise ValueError(
+                'The reviewed output filename changed.'
+            )
+
+    approved = approve_rows(
+        plan['recipe'], sources, rows
+    )
+
+    plan['approved_recipe_outputs'] = approved
+    plan['approved_recipe_sources'] = sources
+
+    return plan
+
+
+def build_plan(operation,policy,files,config=None,seeds=None,progress=lambda *_:None,cancelled=lambda:False,conversion_cache=None,entry_ready=None):
     config=dict(config or {},policy=policy); reserved=set(); identities=set(); entries=[]
+    if operation == 'webexport':
+        from kim_recipe_image import checked_input_headers
+        from kim_psd_source import source_session
+
+        with (
+            inspection_context(cancelled=cancelled),
+            source_session(),
+            checked_input_headers({}),
+        ):
+            return build_recipe_review(
+                files, config, progress, cancelled, entry_ready,
+                review_cache=conversion_cache,
+            )
+
     registry = None
     conversion_context = None
     if operation == 'convert':
@@ -676,6 +909,10 @@ def build_plan(operation,policy,files,config=None,seeds=None,progress=lambda *_:
                 entry['status']='error'; entry['error']=str(exc)
                 entry['rows']=[[Path(path).name,'','','','Blocking error: '+str(exc)]]
             entries.append(entry)
+
+            if entry_ready is not None:
+                entry_ready(index, copy.deepcopy(entry))
+
     # A derived target must never alias a different selected original.
     selected={tuple(e['identity'][:2]) for e in entries if 'identity' in e}
     for entry in entries:
@@ -960,12 +1197,18 @@ def qt_classes():
 
     from kim_review_ui import (DestinationControls, clamp_review_geometry, remember_dialog_size,
                                review_buttons, review_title, ReviewTableControls,
-                               REVIEW_ENTRY_ROLE, REVIEW_STATUS_ROLE)
+                               REVIEW_ENTRY_ROLE, REVIEW_STATUS_ROLE,
+                               RecipeReviewSummary, configure_review_columns,
+                               save_review_columns)
 
     class PreviewView(QWidget):
         def __init__(self,parent=None):
             super().__init__(parent); layout=QVBoxLayout(self); layout.setContentsMargins(0,0,0,0)
             self.summary=QLabel('Inspecting selected images…'); self.summary.setTextFormat(Qt.PlainText); self.summary.setWordWrap(True); layout.addWidget(self.summary)
+            self.recipe_summary = RecipeReviewSummary(self)
+            layout.addWidget(self.recipe_summary)
+            self._review_column_operation = None
+
             self.table=QTableWidget(0,5); self.table.setWordWrap(False); self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
             self.table.setHorizontalScrollMode(QAbstractItemView.ScrollPerPixel); self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
             self.table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
@@ -1002,17 +1245,43 @@ def qt_classes():
             layout.addWidget(self.impact_details)
             self.impact_details.hide()
 
+            self.plan = None
             self._conversion_rows = []
             self.table.itemSelectionChanged.connect(
                 self.show_conversion_impacts
             )
 
+            self._progressive_items = None
+            self._progressive_context = None
             self._thumbnail_jobs = []
+            self._thumbnail_worker = None
+            self._thumbnail_generation = 0
+            self._thumbnail_active = None
+            self._thumbnail_result = None
+            self._thumbnail_shutdown = False
             self._thumbnail_timer = QTimer(self)
             self._thumbnail_timer.setInterval(0)
             self._thumbnail_timer.timeout.connect(
                 self.load_next_thumbnail
             )
+
+            self.table.itemSelectionChanged.connect(
+                self.resume_thumbnails
+            )
+            self.table.verticalScrollBar().valueChanged.connect(
+                self.resume_thumbnails
+            )
+            self.table.horizontalHeader().sortIndicatorChanged.connect(
+                self.resume_thumbnails
+            )
+            self.table.model().layoutChanged.connect(
+                self.resume_thumbnails
+            )
+
+            for control in self.table_controls.findChildren(QComboBox):
+                control.currentIndexChanged.connect(
+                    self.resume_thumbnails
+                )
 
 
         def show_conversion_impacts(self):
@@ -1034,6 +1303,14 @@ def qt_classes():
                 return
 
             entry = self.plan['entries'][entry_index]
+
+            if entry['status'] == 'pending':
+                self.impact_details.setPlainText(
+                    Path(entry['source']).name
+                    + '\\nWaiting for source inspection.'
+                )
+                return
+
             notes = list(entry.get('warnings', []))
 
             if entry['status'] == 'skip':
@@ -1065,40 +1342,181 @@ def qt_classes():
             )
 
 
+        def cancel_thumbnails(self):
+            """Invalidate pending results before clearing table items."""
+            self._thumbnail_generation += 1
+            self._thumbnail_timer.stop()
+            self._thumbnail_jobs.clear()
+            self._thumbnail_active = None
+            self._thumbnail_result = None
+
+            if self._thumbnail_worker is not None:
+                self._thumbnail_worker.requestInterruption()
+
+        def shutdown_thumbnails(self):
+            """Finish the single active protected read before destruction."""
+            self._thumbnail_shutdown = True
+            self.cancel_thumbnails()
+
+            worker = self._thumbnail_worker
+
+            if worker is not None:
+                worker.wait()
+                self._thumbnail_worker = None
+                worker.deleteLater()
+
         def load_next_thumbnail(self):
-            """Fill filename cells without modifying source images."""
-            if not self._thumbnail_jobs:
-                self._thumbnail_timer.stop()
+            """Schedule one protected decode, prioritizing visible rows."""
+            self._thumbnail_timer.stop()
+
+            if (
+                self._thumbnail_shutdown
+                or self._thumbnail_worker is not None
+                or not self._thumbnail_jobs
+            ):
                 return
 
-            item, path, skipped = self._thumbnail_jobs.pop(0)
+            selected = self.table.item(self.table.currentRow(), 0)
+            viewport = self.table.viewport().rect()
 
-            if item.tableWidget() is not self.table:
+            # The pending inventory contains table items, not row numbers.
+            # Sorting can move an item without changing its identity.
+            visible_items = set()
+            first = self.table.rowAt(0)
+            last = self.table.rowAt(max(0, viewport.height() - 1))
+
+            if first >= 0:
+                if last < 0:
+                    last = self.table.rowCount() - 1
+
+                for row in range(first, last + 1):
+                    if not self.table.isRowHidden(row):
+                        item = self.table.item(row, 0)
+
+                        if item is not None:
+                            visible_items.add(id(item))
+
+            chosen = None
+            best = 3
+
+            for index, (item, path, skipped) in enumerate(
+                self._thumbnail_jobs
+            ):
+                if item.tableWidget() is not self.table:
+                    continue
+
+                if self.table.isRowHidden(item.row()):
+                    continue
+
+                priority = (
+                    0 if item is selected
+                    else 1 if id(item) in visible_items
+                    else 2
+                )
+
+                if priority < best:
+                    chosen = index
+                    best = priority
+
+                if best == 0:
+                    break
+
+            if chosen is None:
+                # Preserve filtered-out jobs for later filter changes.
                 return
+
+            item, path, skipped = self._thumbnail_jobs.pop(chosen)
+
+            from kim_photo_selection import (
+                ThumbnailWorker,
+                start_thumbnail_worker,
+            )
+
+            worker = ThumbnailWorker(
+                [path],
+                QSize(84, 64),
+                self,
+            )
+
+            self._thumbnail_worker = worker
+            self._thumbnail_active = (
+                self._thumbnail_generation,
+                item,
+                path,
+                skipped,
+            )
+            self._thumbnail_result = None
+
+            start_thumbnail_worker(
+                worker,
+                self.thumbnail_received,
+                self.thumbnail_finished,
+            )
+
+        def thumbnail_received(self, path, image, stamp):
+            """Receive a QImage on the GUI thread; never update stale rows."""
+            active = self._thumbnail_active
+
+            if (
+                active is None
+                or active[0] != self._thumbnail_generation
+                or active[2] != path
+                or self._thumbnail_shutdown
+            ):
+                return
+
+            self._thumbnail_result = (image, stamp)
+
+        def thumbnail_finished(self):
+            """Publish the result and schedule the next prioritized image."""
+            worker = self.sender()
+
+            if worker is not self._thumbnail_worker:
+                return
+
+            active = self._thumbnail_active
+            result = self._thumbnail_result
+
+            self._thumbnail_worker = None
+            self._thumbnail_active = None
+            self._thumbnail_result = None
 
             try:
-                from kim_photo_selection import read_thumbnail
+                if (
+                    not self._thumbnail_shutdown
+                    and active is not None
+                    and active[0] == self._thumbnail_generation
+                ):
+                    _, item, path, skipped = active
 
-                image, _stamp = read_thumbnail(
-                    path,
-                    QSize(84, 64)
-                )
+                    if item.tableWidget() is self.table:
+                        if result is not None and not result[0].isNull():
+                            skipped = (
+                                item.data(REVIEW_STATUS_ROLE) == 'skip'
+                            )
+                            item.setIcon(review_icon(result[0], skipped))
+                        elif path in worker.errors:
+                            item.setToolTip(
+                                item.toolTip()
+                                + '\\nPreview unavailable: '
+                                + worker.errors[path]
+                            )
+            finally:
+                worker.deleteLater()
 
-                if image.isNull():
-                    raise ValueError('No preview decoder')
+            if (
+                self._thumbnail_jobs
+                and not self._thumbnail_shutdown
+            ):
+                self._thumbnail_timer.start()
 
-                item.setIcon(
-                    review_icon(image, skipped)
-                )
-
-            except Exception as exc:
-                # An unavailable decoder does not invalidate a
-                # separately verified conversion plan.
-                item.setToolTip(
-                    item.toolTip()
-                    + '\nPreview unavailable: '
-                    + str(exc)
-                )
+        def resume_thumbnails(self, *_):
+            if (
+                self._thumbnail_jobs
+                and self._thumbnail_worker is None
+                and not self._thumbnail_shutdown
+            ):
+                self._thumbnail_timer.start()
 
         def show_rights_issue(self):
             if (
@@ -1245,12 +1663,345 @@ def qt_classes():
             ):
                 parent.resize_rights_review()
 
-        def show_plan(self, plan):
-            self.plan = plan
-            self._thumbnail_timer.stop()
-            self._thumbnail_jobs.clear()
+        def prepare_progressive_table(self, operation='convert'):
+            if operation not in ('convert', 'webexport'):
+                raise ValueError('Unsupported progressive review operation')
+
+            self.table.setColumnCount(5)
+            self.table.setHorizontalHeaderLabels((
+                'Original',
+                'Planned',
+                'Destination',
+                'Action',
+                'Status',
+            ))
+
+            if self._review_column_operation != operation:
+                settings_name = (
+                    'WebExportReview'
+                    if operation == 'webexport'
+                    else 'ConvertReview'
+                )
+
+                defaults = (
+                    [300, 260, 250, 190, 88]
+                    if operation == 'webexport'
+                    else [300, 230, 200, 120, 88]
+                )
+
+                configure_review_columns(
+                    self.table, settings_name, defaults
+                )
+
+                self._review_column_operation = operation
+
+        def begin_progressive_inspection(
+            self, files, config, policy, operation='convert'
+        ):
+            self.cancel_thumbnails()
             self.table_controls.begin_population()
-            self.table.clearContents()
+
+            self._progressive_items = []
+            self._progressive_context = {
+                'operation': operation,
+                'config': dict(config),
+            }
+
+            entries = [
+                {
+                    'source': str(path),
+                    'status': 'pending',
+                    'warnings': [],
+                    'rows': [],
+                }
+                for path in files
+            ]
+
+            # This is presentation-only state. The dialog's
+            # authoritative approval plan remains unset.
+            self.plan = {
+                'operation': operation,
+                'policy': policy,
+                'total': len(files),
+                'config': dict(config),
+                'entries': entries,
+            }
+
+            self._conversion_rows = entries
+            self.impact_details.setVisible(
+                operation == 'convert'
+            )
+
+            control = self.table_controls.status
+
+            if control.findData('pending') < 0:
+                control.addItem('Pending', 'pending')
+
+            self.table.setUpdatesEnabled(False)
+
+            try:
+                self.table.clearContents()
+                self.prepare_progressive_table(operation)
+                self.table.setRowCount(len(files))
+
+                for index, path in enumerate(files):
+                    items = []
+
+                    for column, value in enumerate((
+                        Path(path).name,
+                        '',
+                        '',
+                        '',
+                        'Pending',
+                    )):
+                        item = QTableWidgetItem(value)
+                        item.setData(REVIEW_ENTRY_ROLE, index)
+                        item.setData(REVIEW_STATUS_ROLE, 'pending')
+                        item.setToolTip(str(path))
+
+                        self.table.setItem(index, column, item)
+                        items.append(item)
+
+                    self.table.setRowHeight(index, 76)
+                    self._progressive_items.append(tuple(items))
+
+                    self._thumbnail_jobs.append((
+                        items[0],
+                        str(path),
+                        False,
+                    ))
+            finally:
+                self.table.setUpdatesEnabled(True)
+
+            self.table_controls.finish_population()
+
+            if self.table.rowCount() and self.table.currentRow() < 0:
+                self.table.selectRow(0)
+
+            self.summary.setText(
+                f'Inspecting images: 0 of {len(files):,} (0%)'
+            )
+
+            self.show_conversion_impacts()
+            self.resume_thumbnails()
+
+        def resume_progressive_review(
+            self, files, config, operation,
+        ):
+            """Reuse existing rows and thumbnails for a new destination."""
+            if self.plan is None:
+                return False
+
+            entries = self.plan.get('entries', [])
+
+            if (
+                len(entries) != len(files)
+                or self.table.rowCount() != len(files)
+                or self.plan.get('operation') != operation
+                or any(
+                    entry['source'] != str(path)
+                    for entry, path in zip(entries, files)
+                )
+            ):
+                return False
+
+            items = [None] * len(files)
+
+            for row in range(self.table.rowCount()):
+                original = self.table.item(row, 0)
+
+                if original is None:
+                    return False
+
+                index = original.data(REVIEW_ENTRY_ROLE)
+
+                if (
+                    type(index) is not int
+                    or not 0 <= index < len(files)
+                    or items[index] is not None
+                ):
+                    return False
+
+                columns = tuple(
+                    self.table.item(row, column)
+                    for column in range(5)
+                )
+
+                if any(item is None for item in columns):
+                    return False
+
+                items[index] = columns
+
+            if any(item is None for item in items):
+                return False
+
+            self._progressive_items = items
+            self._progressive_context = {
+                'operation': operation,
+                'config': dict(config),
+            }
+
+            self.impact_details.hide()
+
+            self.summary.setText(
+                'Updating destination and output filenames…'
+            )
+
+            return True
+
+        def progressive_entry_values(self, entry):
+            """Map an inspected record to the shared review columns."""
+            status = entry['status']
+            context = self._progressive_context
+            operation = context['operation']
+            config = context['config']
+
+            if status == 'change':
+                planned = Path(entry['target']).name
+                destination = str(Path(entry['target']).parent)
+            elif status == 'skip':
+                planned = '(no output)'
+                destination = 'No output'
+            else:
+                planned = ''
+                destination = ''
+
+            action = ''
+
+            if status != 'error':
+                if operation == 'convert':
+                    action = (
+                        str(entry.get('input_format') or 'Image').upper()
+                        + ' → '
+                        + config['format'].upper()
+                    )
+                elif operation == 'webexport':
+                    action = entry.get('action_text', '')
+
+            return (
+                Path(entry['source']).name,
+                planned,
+                destination,
+                action,
+                {
+                    'change': 'Ready',
+                    'skip': 'Skipped',
+                    'error': 'Blocked',
+                }[status],
+            )
+
+        def update_progressive_entries(self, updates):
+            if self._progressive_items is None:
+                return
+
+            # Stable item references remain valid while sorting
+            # changes their displayed row positions.
+            self.table_controls.begin_population()
+            self.table.setUpdatesEnabled(False)
+
+            try:
+                for index, entry in updates:
+                    if not 0 <= index < len(self._progressive_items):
+                        raise ValueError('Invalid inspection record index')
+
+                    previous = self.plan['entries'][index]
+
+                    if previous == entry:
+                        continue
+
+                    self.plan['entries'][index] = entry
+
+                    items = self._progressive_items[index]
+                    status = entry['status']
+
+                    tooltip = '\\n'.join(filter(None, [
+                        entry['source'],
+                        entry.get('error', ''),
+                        entry.get('skip_reason', ''),
+                        *entry.get('warnings', []),
+                    ]))
+
+                    for item, value in zip(
+                        items, self.progressive_entry_values(entry)
+                    ):
+                        item.setText(value)
+                        item.setToolTip(tooltip)
+                        item.setData(REVIEW_STATUS_ROLE, status)
+
+                    if (
+                        status == 'skip'
+                        and previous['status'] != 'skip'
+                        and not items[0].icon().isNull()
+                    ):
+                        image = items[0].icon().pixmap(
+                            QSize(84, 64)
+                        ).toImage()
+
+                        items[0].setIcon(
+                            review_icon(image, True)
+                        )
+
+                    review_row_style(
+                        self.table,
+                        items[0].row(),
+                        status == 'skip',
+                    )
+
+            finally:
+                self.table.setUpdatesEnabled(True)
+                self.table_controls.finish_population()
+
+            self.show_conversion_impacts()
+            self.resume_thumbnails()
+
+        def finish_progressive_inspection(self, plan):
+            entries = plan['entries']
+
+            if len(entries) != len(self._progressive_items):
+                raise ValueError(
+                    'Inspection inventory changed; review again.'
+                )
+
+            # Final cross-image validation may change provisional
+            # statuses. Reconcile from the authoritative plan.
+            self.update_progressive_entries(enumerate(entries))
+
+            self.plan = plan
+            self._conversion_rows = entries
+            self._progressive_items = None
+            self._progressive_context = None
+
+            control = self.table_controls.status
+            pending = control.findData('pending')
+
+            if pending >= 0:
+                if control.currentData() == 'pending':
+                    control.setCurrentIndex(control.findData(''))
+
+                control.removeItem(pending)
+
+            self.table_controls.apply_filter()
+            self.show_conversion_impacts()
+            self.resume_thumbnails()
+
+        def show_plan(self, plan):
+            self.recipe_summary.set_recipe(
+                plan.get('recipe')
+                or plan.get('config', {}).get('recipe')
+            )
+
+            progressive = (
+                plan['operation'] in ('convert', 'webexport')
+                and self._progressive_items is not None
+            )
+
+            if progressive:
+                self.finish_progressive_inspection(plan)
+            else:
+                self.plan = plan
+                self.cancel_thumbnails()
+                self.table_controls.begin_population()
+                self.table.clearContents()
 
             operation = plan['operation']
             entries = plan['entries']
@@ -1258,7 +2009,7 @@ def qt_classes():
             self.rights_issue.clear()
             self.rights_issue.hide()
 
-            self._conversion_rows = []
+            self._conversion_rows = entries if progressive else []
             self.impact_details.setVisible(
                 operation == 'convert'
             )
@@ -1279,6 +2030,7 @@ def qt_classes():
             labels = {
                 'rename': 'Rename Images',
                 'convert': 'Convert Format',
+                'webexport': 'Web Export',
                 'copyright': 'Set creator/copyright/usage',
                 'strip': 'Remove Metadata',
                 'date': 'Image Capture Dates',
@@ -1302,7 +2054,7 @@ def qt_classes():
                     'reference-to-file': 'Set File Modification Date',
                 }[plan['config']['kind']]
 
-            elif operation == 'convert':
+            elif operation in ('convert', 'webexport'):
                 name += ' - ' + plan['config']['format'].upper()
 
             elif operation == 'strip':
@@ -1349,7 +2101,7 @@ def qt_classes():
                 )
 
             partial_convert = (
-                operation == 'convert'
+                operation in ('convert', 'webexport')
                 and plan['policy'] == 'create'
             )
 
@@ -1357,6 +2109,11 @@ def qt_classes():
                 summary += '\nOnly ready images will be processed.'
 
             self.summary.setText(summary)
+
+            if progressive:
+                return ready > 0 and (
+                    not blocked or partial_convert
+                )
 
             if operation == 'rename':
                 headings = (
@@ -1722,6 +2479,7 @@ def qt_classes():
 
     class PlanWorker(QThread):
         progress=Signal(int,int,str)
+        entries_ready=Signal(object)
         def __init__(self,operation,policy,files,config,seeds,parent,conversion_cache=None):
             super().__init__(parent)
             self.arguments=(operation,policy,files,config,seeds)
@@ -1730,13 +2488,43 @@ def qt_classes():
             self.conversion_cache = dict(conversion_cache or {})
 
         def run(self):
+            batch = []
+            last_emit = time.monotonic()
+
+            def flush():
+                nonlocal last_emit
+
+                if batch and not self.isInterruptionRequested():
+                    self.entries_ready.emit(tuple(batch))
+                    batch.clear()
+                    last_emit = time.monotonic()
+
+            def entry_ready(index, entry):
+                batch.append((index, entry))
+
+                if (
+                    len(batch) >= 32
+                    or time.monotonic() - last_emit >= 0.08
+                ):
+                    flush()
+
+            progressive = self.arguments[0] in (
+                'convert', 'webexport'
+            )
+
             try:
                 self.plan=build_plan(
                     *self.arguments,
-                    progress=self.progress.emit,
+                    progress=(
+                        (lambda *_: None)
+                        if progressive else self.progress.emit
+                    ),
                     cancelled=self.isInterruptionRequested,
                     conversion_cache=self.conversion_cache,
+                    entry_ready=entry_ready if progressive else None,
                 )
+
+                flush()
             except Exception as exc:
                 self.error=str(exc)
 
@@ -1767,6 +2555,7 @@ def qt_classes():
             review_titles = {
                 'rename': 'Rename images',
                 'convert': 'Convert',
+                'webexport': 'Web Export',
                 'copyright': 'Set creator/copyright/usage',
                 'strip': 'Strip Metadata',
                 'date': 'Set dates',
@@ -1825,6 +2614,15 @@ def qt_classes():
                 layout.addWidget(note)
 
             self.view = PreviewView()
+            self.view.recipe_summary.set_recipe(
+                spec['config'].get('recipe')
+            )
+
+            if spec['operation'] in ('convert', 'webexport'):
+                self.view.prepare_progressive_table(
+                    spec['operation']
+                )
+
             if spec['operation'] == 'copyright':
                 layout.setAlignment(Qt.AlignTop)
                 self.view.layout().setSpacing(4)
@@ -1842,7 +2640,7 @@ def qt_classes():
                 layout.addWidget(
                     self.view, 0, Qt.AlignTop
                 )
-            elif spec['operation'] == 'convert':
+            elif spec['operation'] in ('convert', 'webexport'):
                 layout.addWidget(self.view, 1)
                 self.view.summary.setSizePolicy(
                     QSizePolicy.Preferred, QSizePolicy.Fixed
@@ -1857,7 +2655,7 @@ def qt_classes():
             self.destination_status = None
 
             if (
-                spec['operation'] == 'convert'
+                spec['operation'] in ('convert', 'webexport')
                 and spec['policy'] == 'create'
             ):
                 seed_parents = {str(Path(seed).parent) for seed in spec['seeds']}
@@ -1868,8 +2666,15 @@ def qt_classes():
                 ):
                     initial = next(iter(seed_parents))
 
+                if spec['operation'] == 'webexport':
+                    initial = spec['config'].get('directory', '')
+
                 self.destination_controls = DestinationControls(
-                    initial, str(Path(spec['files'][0]).parent), 'Choose Convert destination'
+                    initial,
+                    str(Path(spec['files'][0]).parent),
+                    'Choose Web Export destination'
+                    if spec['operation'] == 'webexport'
+                    else 'Choose Convert destination',
                 )
                 self.destination_entry = self.destination_controls.entry
                 self.destination_status = self.destination_controls.feedback
@@ -1897,8 +2702,29 @@ def qt_classes():
                     self.mode_changed
                 )
 
-            if self.spec['operation'] == 'convert':
-                remember_dialog_size(self, 'ConvertReview', QSize(960, 420))
+            if self.spec['operation'] in ('convert', 'webexport'):
+                remember_dialog_size(
+                    self,
+                    'WebExportReviewV2'
+                    if self.spec['operation'] == 'webexport'
+                    else 'ConvertReview',
+                    QSize(1200, 800)
+                    if self.spec['operation'] == 'webexport'
+                    else QSize(960, 420),
+                )
+            if self.spec['operation'] in ('convert', 'webexport'):
+                column_settings = (
+                    'WebExportReview'
+                    if self.spec['operation'] == 'webexport'
+                    else 'ConvertReview'
+                )
+
+                self.finished.connect(
+                    lambda _: save_review_columns(
+                        self.view.table, column_settings
+                    )
+                )
+
             self.conversion_cache = {}
             self.initial_plan_pending = True
             self.view.summary.setText(
@@ -1944,6 +2770,10 @@ def qt_classes():
         def apply_convert_destination(self, directory):
             self.destination_timer.stop()
             self.destination_controls.set_current(directory)
+
+            if self.spec['operation'] == 'webexport':
+                self.spec['config']['directory'] = directory
+
             self.spec['seeds'] = (
                 [str(Path(directory) / Path(seed).name) for seed in self.default_convert_seeds]
                 if directory else list(self.default_convert_seeds)
@@ -1953,10 +2783,14 @@ def qt_classes():
             self.plan = None
             self.apply.setEnabled(False)
 
-            self.view._thumbnail_timer.stop()
-            self.view._thumbnail_jobs.clear()
-            self.view.table_controls.begin_population()
-            self.view.table.setRowCount(0)
+            if self.spec['operation'] != 'webexport':
+                self.view.cancel_thumbnails()
+                self.view._progressive_items = None
+                self.view._progressive_context = None
+                self.view._conversion_rows = []
+                self.view.plan = None
+                self.view.table_controls.begin_population()
+                self.view.table.setRowCount(0)
 
             if self.worker is not None:
                 self.pending = True
@@ -1983,6 +2817,25 @@ def qt_classes():
                 config['mode'] = mode
                 seeds = self.spec['strip_seeds'][mode]
 
+            if self.spec['operation'] in ('convert', 'webexport'):
+                reuse_recipe_table = (
+                    self.spec['operation'] == 'webexport'
+                    and bool(self.conversion_cache)
+                    and self.view.resume_progressive_review(
+                        self.spec['files'],
+                        config,
+                        self.spec['operation'],
+                    )
+                )
+
+                if not reuse_recipe_table:
+                    self.view.begin_progressive_inspection(
+                        self.spec['files'],
+                        config,
+                        self.spec['policy'],
+                        self.spec['operation'],
+                    )
+
             self.worker = PlanWorker(
                 self.spec['operation'],
                 self.spec['policy'],
@@ -2008,17 +2861,59 @@ def qt_classes():
                 )
             )
 
+            self.worker.entries_ready.connect(
+                self.receive_inspection_entries
+            )
+
             self.worker.finished.connect(
                 self.plan_finished
             )
             self.worker.start()
 
+        def receive_inspection_entries(self, updates):
+            if (
+                self.sender() is not self.worker
+                or self.closing
+                or self.pending
+                or self.destination_dirty
+            ):
+                return
+
+            self.view.update_progressive_entries(updates)
+
+            completed = updates[-1][0] + 1
+            total = len(self.spec['files'])
+            percent = int(completed * 100 / max(1, total))
+
+            if self.spec['operation'] == 'webexport':
+                cached_count = len(self.conversion_cache)
+
+                if cached_count >= total:
+                    stage = 'Checking destination'
+                elif cached_count:
+                    stage = (
+                        'Updating destination and inspecting '
+                        'remaining images'
+                    )
+                else:
+                    stage = 'Inspecting images'
+            else:
+                stage = (
+                    'Checking destination'
+                    if self.conversion_cache
+                    else 'Inspecting images'
+                )
+
+            self.view.summary.setText(
+                f'{stage}: {completed:,} of {total:,} '
+                f'({percent}%)'
+            )
+
         def mode_changed(self, *_):
             self.apply.setEnabled(False)
             self.plan = None
 
-            self.view._thumbnail_timer.stop()
-            self.view._thumbnail_jobs.clear()
+            self.view.cancel_thumbnails()
             self.view.table_controls.begin_population()
             self.view.table.setRowCount(0)
             self.view.summary.setText(
@@ -2079,6 +2974,26 @@ def qt_classes():
             worker, self.worker = self.worker, None
 
             try:
+                if (
+                    self.spec['operation'] == 'webexport'
+                    and not self.closing
+                ):
+                    selected = {
+                        os.path.abspath(path)
+                        for path in self.spec['files']
+                    }
+
+                    self.conversion_cache = {
+                        key: value
+                        for key, value
+                        in worker.conversion_cache.items()
+                        if (
+                            len(key) == 2
+                            and key[0] == 'recipe-review'
+                            and key[1] in selected
+                        )
+                    }
+
                 if self.closing:
                     super().reject()
 
@@ -2134,7 +3049,9 @@ def qt_classes():
 
                     if self.spec['operation'] == 'copyright':
                         self.resize_rights_review()
-                    elif self.spec['operation'] != 'convert':
+                    elif self.spec['operation'] not in (
+                        'convert', 'webexport'
+                    ):
                         self.resize(
                             width,
                             min(
@@ -2145,7 +3062,9 @@ def qt_classes():
                                 ),
                             ),
                         )
-                    if self.spec['operation'] == 'convert':
+                    if self.spec['operation'] in (
+                        'convert', 'webexport'
+                    ):
                         self.view.table.setMaximumHeight(16777215)
                         self.view.table.setSizePolicy(
                             QSizePolicy.Expanding, QSizePolicy.Expanding
@@ -2195,6 +3114,8 @@ def qt_classes():
                     and self.plan['policy'] == 'create'
                 ):
                     self.plan = convert_approval_plan(self.plan)
+                elif self.plan['operation'] == 'webexport':
+                    self.plan = approve_recipe_review(self.plan)
                 else:
                     verify_plan(self.plan)
             except Exception as exc:
@@ -2203,7 +3124,12 @@ def qt_classes():
 
             super().accept()
 
+        def done(self, result):
+            self.view.shutdown_thumbnails()
+            super().done(result)
+
         def reject(self):
+            self.view.cancel_thumbnails()
             self.closing = True
             self.initial_plan_pending = False
 

@@ -5,9 +5,6 @@ The authoritative design requirements are:
 - [KIMng UI Design](KIMNG_UI_DESIGN.md)
 - [KIMng Architecture](KIMNG_ARCHITECTURE.md)
 
-See [Implementation status](IMPLEMENTATION_STATUS.md) for
-the current development checkpoint and acceptance state.
-
 This guide provides practical repository navigation and
 development commands. It does not define additional policy.
 
@@ -171,3 +168,11 @@ and relevant diagnostic output.
 
 Development reports should identify changed files, qualification,
 known limitations and acceptance status.
+
+### Gallery browser verification
+
+Run the gallery regression and browser verification runner from the repository root:
+
+```bash
+PYTHONDONTWRITEBYTECODE=1 python3 tests/run_gallery_verification.py
+```

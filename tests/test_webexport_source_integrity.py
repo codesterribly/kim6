@@ -1,4 +1,4 @@
-"""Strict 5-attribute source-integrity regression tests for standalone Web Export (kim_all webexport)."""
+"""Strict 5-attribute source-integrity regression tests for direct Recipe-based Web Export."""
 import json
 import os
 from pathlib import Path
@@ -81,36 +81,148 @@ class StandaloneWebExportSourceIntegrityTests(unittest.TestCase):
             for companion in (ROOT / 'src/bin').glob(pattern):
                 shutil.copy2(companion, self.bin_dir / companion.name)
 
-        # Drive the REAL WebExportReview Qt dialog non-blocking (accepting when Apply is enabled).
-        review_shim = self.bin_dir / 'kim_webexport_review.py'
-        review_shim.write_text(
-            f"""#!/usr/bin/env python3
-import os
-import sys
+        # Drive the actual shared review and publication pipeline.
+        # Only user interaction is automated; planning, encoding,
+        # verification and atomic publication remain real.
+        shutil.copytree(
+            ROOT / 'src/recipes',
+            self.base / 'recipes',
+        )
+
+        launcher = self.bin_dir / 'kim_recipe_core.py'
+        real_launcher = self.bin_dir / '_webexport_test_launcher.py'
+
+        real_launcher.write_text(launcher.read_text())
+
+        launcher.write_text(
+            """import os
+import runpy
 from pathlib import Path
-sys.path.insert(0, {str(ROOT / 'src/bin')!r})
+
+import sys
+import importlib.util
+
+spec = importlib.util.spec_from_file_location(
+    'kim_recipe_core',
+    Path(__file__).with_name(
+        '_webexport_test_launcher.py'
+    ),
+)
+core = importlib.util.module_from_spec(spec)
+sys.modules['kim_recipe_core'] = core
+spec.loader.exec_module(core)
 from PySide6.QtCore import QTimer
-import kim_webexport_review as real_review
-orig_exec = real_review.WebExportReview.exec
-def auto_exec(self):
-    def approve():
-        if not self.apply.isEnabled():
-            self.reject()
-            return
-        if os.environ.get("KIMNG_TEST_BESIDE") and self.destination:
-            self.destination_controls.beside.click()
-            return
-        self.accept()
-        if self.result() and (occupied := os.environ.get("KIMNG_TEST_OCCUPY")):
-            Path(occupied).write_bytes(b"late collision")
-    QTimer.singleShot(0, approve)
-    return orig_exec(self)
-real_review.WebExportReview.exec = auto_exec
-raise SystemExit(real_review.main())
+from PySide6.QtWidgets import QDialog
+
+import kim_preview
+import kim_job
+
+real_classes = kim_preview.qt_classes
+
+def test_classes():
+    view, worker, dialog = real_classes()
+    original_exec = dialog.exec
+
+    def auto_exec(self):
+        timer = QTimer(self)
+        timer.setInterval(20)
+        destination_reset = False
+
+        def approve():
+            nonlocal destination_reset
+
+            if self.worker is not None:
+                return
+
+            if self.plan is None:
+                if self.failure:
+                    timer.stop()
+                    self.reject()
+                return
+
+            if not self.apply.isEnabled():
+                timer.stop()
+                self.reject()
+                return
+
+            if (
+                os.environ.get('KIMNG_TEST_BESIDE')
+                and not destination_reset
+            ):
+                destination_reset = True
+                self.apply_convert_destination('')
+                return
+
+            timer.stop()
+            self.accept()
+
+            if self.result() == QDialog.Accepted:
+                occupied = os.environ.get(
+                    'KIMNG_TEST_OCCUPY'
+                )
+
+                if occupied:
+                    Path(occupied).write_bytes(
+                        b'late collision'
+                    )
+
+        timer.timeout.connect(approve)
+        timer.start()
+
+        try:
+            return original_exec(self)
+        finally:
+            timer.stop()
+
+    dialog.exec = auto_exec
+    return view, worker, dialog
+
+kim_preview.qt_classes = test_classes
+
+# Exercise the actual report construction, but do not
+# wait for an interactive Close click in the test.
+real_report = kim_job.batch_result_dialog
+
+def auto_report(result):
+    dialog = real_report(result)
+    QTimer.singleShot(0, dialog.accept)
+    return dialog
+
+kim_job.batch_result_dialog = auto_report
+
+# Inject a competing destination entry at the exact
+# atomic link boundary, after successful encoding and
+# verification.
+original_link = os.link
+
+def test_link(src, dst, *args, **kwargs):
+    collision = os.environ.get(
+        'KIMNG_TEST_COMMIT_COLLISION'
+    )
+
+    if (
+        collision
+        and os.fspath(dst) == Path(collision).name
+        and kwargs.get('dst_dir_fd') is not None
+    ):
+        fd = os.open(
+            dst,
+            os.O_WRONLY | os.O_CREAT | os.O_EXCL,
+            0o600,
+            dir_fd=kwargs['dst_dir_fd'],
+        )
+
+        with os.fdopen(fd, 'wb') as stream:
+            stream.write(b'commit collision')
+
+    return original_link(src, dst, *args, **kwargs)
+
+os.link = test_link
+
+raise SystemExit(core.main())
 """,
             encoding='utf-8',
         )
-        review_shim.chmod(0o755)
 
         # Minimal non-blocking kdialog & qdbus stubs (all image tools are 100% real).
         kdialog = self.stub_dir / 'kdialog'
@@ -143,8 +255,49 @@ raise SystemExit(real_review.main())
         env = dict(self.env)
         if extra_env:
             env.update(extra_env)
+        # Invoke the same direct Recipe entry point as Dolphin.
+        arguments = list(map(str, args))
+
+        # The existing fixture helper expresses format and size
+        # separately. Construct the current Recipe preset arguments.
+        preset = []
+        index = 0
+
+        while index < len(arguments):
+            argument = arguments[index]
+
+            if argument == '--':
+                preset.extend(arguments[index:])
+                break
+
+            if argument == '--size':
+                width, height = arguments[index + 1].split('x')
+                assert width == height
+                preset.extend(['--web-size', width])
+            elif argument == '--format':
+                fmt = arguments[index + 1]
+                preset.extend([
+                    '--web-export',
+                    'jpeg' if fmt == 'jpg' else fmt,
+                ])
+            elif argument == '--output-dir':
+                preset.extend([
+                    '--destination',
+                    arguments[index + 1],
+                ])
+            else:
+                raise AssertionError(
+                    'Unexpected test preset argument: ' + argument
+                )
+
+            index += 2
+
         return subprocess.run(
-            [str(self.bin_dir / 'kim_all'), 'webexport', *map(str, args)],
+            [
+                sys.executable,
+                str(self.bin_dir / 'kim_recipe_core.py'),
+                *preset,
+            ],
             env=env,
             capture_output=True,
             text=True,
@@ -164,7 +317,7 @@ raise SystemExit(real_review.main())
 
     def test_02_standalone_webexport_preserves_all_five_attributes_and_affix(self):
         src = self.work_dir / 'fixed_src.jpg'
-        make_fixture(src, width=200, height=100)
+        make_fixture(src, width=1200, height=600)
         subprocess.run(
             ['exiftool', '-overwrite_original', '-Artist=Original Artist', '-XMP-dc:Title=Keep Untouched', str(src)],
             check=True,
@@ -176,7 +329,7 @@ raise SystemExit(real_review.main())
         self.assertEqual(before, signature(src))
 
         result = self.run_webexport(
-            '--size', '100x100', '--format', 'jpg', '--', src,
+            '--size', '640x640', '--format', 'jpg', '--', src,
             extra_env={'KIM_AFFIX_WEB': 'WACKAWACKA'},
         )
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -186,7 +339,7 @@ raise SystemExit(real_review.main())
 
         out = src.parent / 'fixed_src_WACKAWACKA.jpg'
         self.assertTrue(out.exists(), list(src.parent.iterdir()))
-        self.assertEqual(image_info(out), ('JPEG', 100, 50))
+        self.assertEqual(image_info(out), ('JPEG', 640, 320))
         tags = json.loads(
             subprocess.check_output(['exiftool', '-j', '-Artist', '-XMP:Title', str(out)], timeout=15)
         )[0]
@@ -197,19 +350,19 @@ raise SystemExit(real_review.main())
         for ext in ('png', 'webp', 'tiff', 'gif', 'psd'):
             with self.subTest(ext=ext):
                 src = self.work_dir / f'sample_{ext}.{ext}'
-                make_fixture(src, width=96, height=72)
+                make_fixture(src, width=960, height=720)
                 age_file(src)
                 before = signature(src)
                 out_dir = self.work_dir / f'out_{ext}'
                 out_dir.mkdir()
                 result = self.run_webexport(
-                    '--size', '64x64', '--format', 'jpg', '--output-dir', out_dir, '--', src,
+                    '--size', '640x640', '--format', 'jpg', '--output-dir', out_dir, '--', src,
                 )
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(signature(src), before, f'{ext} source attributes changed')
                 outputs = list(out_dir.iterdir())
                 self.assertEqual(len(outputs), 1)
-                self.assertEqual(image_info(outputs[0]), ('JPEG', 64, 48))
+                self.assertEqual(image_info(outputs[0]), ('JPEG', 640, 480))
 
     def test_04_collision_numbering_preserves_occupied_and_source_integrity(self):
         src = self.work_dir / 'collide.jpg'
@@ -220,7 +373,7 @@ raise SystemExit(real_review.main())
         occupied.write_bytes(b'sentinel-occupied')
 
         result = self.run_webexport(
-            '--size', '80x60', '--format', 'jpg', '--', src,
+            '--size', '640x640', '--format', 'jpg', '--', src,
             extra_env={'KIM_AFFIX_WEB': 'WACKAWACKA'},
         )
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -236,7 +389,7 @@ raise SystemExit(real_review.main())
         approved = src.with_name('late_web.jpg')
 
         result = self.run_webexport(
-            '--size', '80x60', '--format', 'jpg', '--', src,
+            '--size', '640x640', '--format', 'jpg', '--', src,
             extra_env={'KIMNG_TEST_OCCUPY': str(approved), 'KIM_AFFIX_WEB': 'web'},
         )
         self.assertEqual(approved.read_bytes(), b'late collision')
@@ -250,17 +403,8 @@ raise SystemExit(real_review.main())
         age_file(src)
         before = signature(src)
         approved = src.with_name('commit_web.jpg')
-        ln = self.stub_dir / 'ln'
-        ln.write_text(
-            '#!/bin/bash\n'
-            'if [ "${@: -1}" = "$KIMNG_TEST_COMMIT_COLLISION" ]; then\n'
-            '  printf "commit collision" > "$KIMNG_TEST_COMMIT_COLLISION"\n'
-            'fi\n'
-            'exec /usr/bin/ln "$@"\n'
-        )
-        ln.chmod(0o755)
         result = self.run_webexport(
-            '--size', '80x60', '--format', 'jpg', '--', src,
+            '--size', '640x640', '--format', 'jpg', '--', src,
             extra_env={'KIMNG_TEST_COMMIT_COLLISION': str(approved), 'KIM_AFFIX_WEB': 'web'},
         )
         self.assertEqual(approved.read_bytes(), b'commit collision')
@@ -279,7 +423,7 @@ raise SystemExit(real_review.main())
             age_file(source)
         before = [signature(source) for source in (first, second)]
         result = self.run_webexport(
-            '--output-dir', shared, '--size', '80x60', '--format', 'jpg', '--', first, second,
+            '--output-dir', shared, '--size', '640x640', '--format', 'jpg', '--', first, second,
             extra_env={'KIMNG_TEST_BESIDE': '1', 'KIM_AFFIX_WEB': 'web'},
         )
         self.assertEqual(result.returncode, 0, result.stderr)

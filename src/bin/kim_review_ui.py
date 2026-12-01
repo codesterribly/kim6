@@ -296,3 +296,245 @@ class DestinationControls(QWidget):
             self.feedback.setText(str(error))
         else:
             self.submitted.emit(directory)
+
+
+class RecipeReviewSummary(QWidget):
+    """Optional presentation of a resolved Recipe and its steps."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+
+        from PySide6.QtWidgets import (
+            QToolButton, QPlainTextEdit,
+        )
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 4)
+        layout.setSpacing(4)
+
+        self.heading = QLabel()
+        self.heading.setTextFormat(Qt.PlainText)
+        self.heading.setWordWrap(True)
+
+        font = self.heading.font()
+        font.setBold(True)
+        self.heading.setFont(font)
+
+        layout.addWidget(self.heading)
+
+        self.steps = QLabel()
+        self.steps.setTextFormat(Qt.PlainText)
+        self.steps.setWordWrap(True)
+        layout.addWidget(self.steps)
+
+        self.settings = QLabel()
+        self.settings.setTextFormat(Qt.PlainText)
+        self.settings.setWordWrap(True)
+        layout.addWidget(self.settings)
+
+        self.toggle = QToolButton()
+        self.toggle.setText('Recipe details')
+        self.toggle.setCheckable(True)
+        self.toggle.setArrowType(Qt.RightArrow)
+        self.toggle.setToolButtonStyle(
+            Qt.ToolButtonTextBesideIcon
+        )
+        layout.addWidget(self.toggle, 0, Qt.AlignLeft)
+
+        self.details = QPlainTextEdit()
+        self.details.setReadOnly(True)
+        self.details.setMaximumHeight(180)
+        self.details.hide()
+        layout.addWidget(self.details)
+
+        self.toggle.toggled.connect(
+            self.details.setVisible
+        )
+
+        self.toggle.toggled.connect(
+            lambda expanded: self.toggle.setArrowType(
+                Qt.DownArrow if expanded else Qt.RightArrow
+            )
+        )
+
+        self.hide()
+
+    def set_recipe(self, recipe=None):
+        if not recipe:
+            self.hide()
+            self.toggle.setChecked(False)
+            self.details.clear()
+            return
+
+        from kim_recipe_core import handler
+
+        media_handler = handler(recipe['media'])
+
+        steps = [
+            step for step in recipe['steps']
+            if step.get('enabled', True)
+        ]
+
+        captions = []
+        details = []
+        settings = []
+
+        for index, step in enumerate(steps, 1):
+            op = step['op']
+
+            label, parameters = (
+                media_handler.operation_details(step)
+            )
+
+            if op == 'image.auto_orient':
+                caption = 'Auto-orient'
+
+            elif op == 'image.color':
+                caption = (
+                    'Convert to sRGB'
+                    if step['mode'] == 'srgb'
+                    else 'Preserve color'
+                )
+
+            elif op == 'image.resize':
+                width = step['max_width']
+                height = step['max_height']
+
+                if width == height:
+                    caption = f'Resize to {width:,} px'
+                else:
+                    caption = (
+                        f'Resize to {width:,} × '
+                        f'{height:,} px'
+                    )
+
+                if not step['upscale']:
+                    settings.append('No enlargement')
+
+            elif op == 'image.convert':
+                fmt = {
+                    'jpeg': 'JPEG',
+                    'png': 'PNG',
+                    'webp': 'WebP',
+                    'avif': 'AVIF',
+                }.get(
+                    step['format'],
+                    step['format'].upper()
+                )
+
+                caption = 'Encode ' + fmt
+
+                if (
+                    step.get('quality') is not None
+                    and step['format'] != 'png'
+                ):
+                    settings.append(
+                        f"Quality: {step['quality']}"
+                    )
+
+            elif op == 'metadata.strip_all':
+                caption = 'Remove metadata'
+
+                if step.get('retain_icc'):
+                    settings.append(
+                        'Retain appropriate ICC profile'
+                    )
+
+            elif op == 'file.rename_output':
+                caption = 'Name output'
+
+            else:
+                caption = label
+
+            captions.append(caption)
+            details.append(f'{index}. {label}')
+
+            for field, value in parameters:
+                details.append(f'    {field}: {value}')
+
+            if op == 'metadata.strip_all':
+                details.append(
+                    '    Retain ICC profile: '
+                    + (
+                        'Yes' if step.get('retain_icc')
+                        else 'No'
+                    )
+                )
+
+            details.append('')
+
+        settings.append('Originals untouched')
+
+        self.heading.setText(
+            'Recipe: ' + recipe['name']
+        )
+
+        self.steps.setText(
+            ' → '.join(captions)
+        )
+
+        self.settings.setText(
+            ' · '.join(dict.fromkeys(settings))
+        )
+
+        self.details.setPlainText(
+            '\n'.join(details).rstrip()
+        )
+
+        self.show()
+
+
+def configure_review_columns(
+    table, settings_name, defaults
+):
+    """Restore independent, user-resizable column widths."""
+    from PySide6.QtCore import QSettings
+    from PySide6.QtWidgets import QHeaderView
+
+    settings = QSettings('KIMng', settings_name)
+
+    header = table.horizontalHeader()
+    header.setStretchLastSection(False)
+    header.setMinimumSectionSize(60)
+
+    for index in range(table.columnCount()):
+        header.setSectionResizeMode(
+            index, QHeaderView.Interactive
+        )
+
+    try:
+        widths = [
+            int(value)
+            for value in settings.value(
+                'columnWidthsV2', defaults
+            )
+        ]
+
+        if (
+            len(widths) != table.columnCount()
+            or any(
+                width < 60 or width > 3000
+                for width in widths
+            )
+        ):
+            widths = defaults
+
+    except (ValueError, TypeError):
+        widths = defaults
+
+    for column, width in enumerate(widths):
+        table.setColumnWidth(column, width)
+
+
+def save_review_columns(table, settings_name):
+    from PySide6.QtCore import QSettings
+
+    settings = QSettings('KIMng', settings_name)
+
+    settings.setValue(
+        'columnWidthsV2',
+        [
+            table.columnWidth(index)
+            for index in range(table.columnCount())
+        ],
+    )

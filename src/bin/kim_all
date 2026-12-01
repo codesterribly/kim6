@@ -70,25 +70,6 @@ job_show_warnings() {
     return 0
   fi
 
-  # KIMNG_WEBEXPORT_NONMODAL_WARNINGS
-  # Source notices for Web Export belong in pre-approval review.
-  # Any remaining diagnostics go to stderr, never another modal.
-  if [ "${cmd:-}" = webexport ]; then
-    if [ -n "${KIM_PSD_CACHE:-}" ] &&
-       [ -f "$KIM_PSD_CACHE/warnings.jsonl" ]; then
-      if [ -s "$KIMDIR/webexport.disclosed.jsonl" ]; then
-        env -u DISPLAY -u WAYLAND_DISPLAY \
-          python3 "$DISPATCHER_DIR/kim_job.py" \
-          --webexport-disclosed "$KIM_PSD_CACHE" \
-          "$KIMDIR/webexport.disclosed.jsonl" || true
-      else
-        env -u DISPLAY -u WAYLAND_DISPLAY \
-          python3 "$DISPATCHER_DIR/kim_job.py" \
-          "$KIM_PSD_CACHE" || true
-      fi
-    fi
-    return 0
-  fi
   local status="${1:-0}" label=''
   case "${cmd:-}" in
     album) label='PDF Album' ;; contactsheet) label='Contact Sheet' ;; collage) label='Collage' ;;
@@ -104,12 +85,7 @@ job_show_warnings() {
       python3 "$DISPATCHER_DIR/kim_job.py" "${KIM_PSD_CACHE:-$KIMDIR/psd}" --publication "$label" "$result" "$KIMDIR/published.outputs" || true
     fi
   elif [ -n "${KIM_PSD_CACHE:-}" ] && [ -f "$KIM_PSD_CACHE/warnings.jsonl" ]; then
-    if [ "${cmd:-}" = webexport ] &&
-       [ -s "$KIMDIR/webexport.disclosed.jsonl" ]; then
-      python3 "$DISPATCHER_DIR/kim_job.py"         --webexport-disclosed "$KIM_PSD_CACHE"         "$KIMDIR/webexport.disclosed.jsonl" || true
-    else
-      python3 "$DISPATCHER_DIR/kim_job.py" "$KIM_PSD_CACHE" || true
-    fi
+    python3 "$DISPATCHER_DIR/kim_job.py" "$KIM_PSD_CACHE" || true
   fi
 }
 
@@ -265,23 +241,6 @@ job_run_tool() {
     command "${command[@]}" "$@"
   fi
 }
-webexport_run_tool_on_source() {
-  local source="$1" tool="$2"; shift 2
-  local -a command=("$tool")
-  if [ -n "${KIM_PSD_CACHE:-}" ]; then command=(python3 "$DISPATCHER_DIR/kim_psd_source.py" "$tool"); fi
-  if [ -n "${KIMDIR:-}" ] && [ -f "$KIMDIR/job.ref" ] && command -v python3 >/dev/null 2>&1; then
-    KIM_JOB_STAGE="$KIMDIR/job.stage" python3 "$DISPATCHER_DIR/kim_process.py" run-stdin "$source" -- \
-      python3 "$DISPATCHER_DIR/kim_job_process.py" "$KIMDIR" "${command[@]}" "$@"
-  else
-    python3 "$DISPATCHER_DIR/kim_process.py" run-stdin "$source" -- "${command[@]}" "$@"
-  fi
-}
-webexport_is_psd_source() {
-  python3 "$DISPATCHER_DIR/kim_process.py" is-psd "$1"
-}
-webexport_has_apng_control_chunk() {
-  python3 "$DISPATCHER_DIR/kim_process.py" has-apng "$1"
-}
 job_run_command() {
   if [ -n "${KIMDIR:-}" ] && [ -f "$KIMDIR/job.ref" ] && command -v python3 >/dev/null 2>&1; then
     python3 "$DISPATCHER_DIR/kim_job_process.py" "$KIMDIR" "$@"
@@ -365,10 +324,6 @@ is_psd_source() {
   if [ "${cmd:-}" = convert ] && [[ "${1,,}" == *.svg ]]; then
     return 1
   fi
-  if [ "${cmd:-}" = webexport ]; then
-    webexport_is_psd_source "$1"
-    return $?
-  fi
   if [ "${preview:-false}" = true ] && ! preview_active; then
     python3 "$DISPATCHER_DIR/kim_preview.py" is-psd "$1"
     return $?
@@ -381,7 +336,7 @@ is_psd_source() {
 
 enable_psd_sources() {
   case "${cmd:-}" in
-    convert|album|animate|contactsheet|gallery|collage|print|tiffjoin|resizeandsend|slideshow|webexport) ;;
+    convert|album|animate|contactsheet|gallery|collage|print|tiffjoin|resizeandsend|slideshow) ;;
     *) return 0 ;;
   esac
   [ -z "${KIM_PSD_CACHE:-}" ] || return 0
@@ -1462,7 +1417,7 @@ progress_open() {
     timeshift|datesync|capturedate) action_name="$(gettext 'Image Capture Dates')" ;;
     stripmeta) action_name="$(gettext 'Remove Metadata')" ;;
     rename) action_name="$(gettext 'Rename Images')" ;;
-    webexport|resizeandsend) action_name="$(gettext 'Export Images')" ;;
+    resizeandsend) action_name="$(gettext 'Export Images')" ;;
   esac
   printf '%s\n' "$action_name" > "$KIMDIR/job.action"
   printf '0\n' > "$KIMDIR/job.index"
@@ -8827,696 +8782,6 @@ action_datesync() {
   [ "$REPORT_FAIL" -eq 0 ] && [ "${REPORT_CANCELLED:-0}" -eq 0 ]
 }
 
-####################
-# Export images for web use by resizing and compressing.
-#
-# Usage: webexport <dir> <files...>
-#
-# Behavior:
-# - Uses <dir> as the export directory, prompting if it is not usable.
-# - Prompts for:
-#   - Maximum image size (example: 1600x1600)
-#   - JPEG quality (1–100), default comes from KIM_WEB_QUALITY (fallback 95)
-# - Always creates derived exports, regardless of KIM_POLICY.
-# - Writes <name>_web.<ext> by default, or web_<name>.<ext> in prefix mode.
-# - Adds _1, _2, ... for existing names.
-# - Original images are never replacement targets.
-# - Exports do NOT preserve original timestamps.
-# - Uses a progress dialog and supports Cancel.
-#
-# Notes:
-# - Uses `magick` for resize and compression.
-
-# Calculate Web Export dimensions without enlarging smaller sources.
-# The preset dimensions are maximum bounds, not target dimensions.
-# Keep the original dimensions when both axes already fit.
-resize_fit_dimensions_no_upscale() {
-  local dimensions="$1" max_width="$2" max_height="$3"
-  local width="${dimensions%x*}" height="${dimensions#*x}"
-
-  [[ "$width" =~ ^[1-9][0-9]*$ &&
-     "$height" =~ ^[1-9][0-9]*$ ]] || return 1
-
-  if (( width <= max_width && height <= max_height )); then
-    printf '%sx%s\n' "$width" "$height"
-  else
-    resize_fit_dimensions "$dimensions" "$max_width" "$max_height"
-  fi
-}
-
-action_webexport() {
-  # Web export creates validated derivatives with explicit ICC handling.
-  # Preserve animation only when the chosen output supports its frames.
-  local outdir='' size='' quality='' fmt='' color_mode='' custom=false jpeg_scan='' jpeg_optimize=false
-  local -a files=()
-  if [ "${1:-}" = "--" ] || [[ "${1:-}" == --* ]]; then
-    while [ "$#" -gt 0 ]; do
-      case "$1" in
-        --custom)
-          custom=true
-          shift
-          ;;
-        --jpeg-progressive)
-          [ -z "$jpeg_scan" ] || {
-            progress_error "$(gettext 'Select only one JPEG scan mode.')"
-            return 2
-          }
-          jpeg_scan=Plane
-          shift
-          ;;
-        --jpeg-baseline)
-          [ -z "$jpeg_scan" ] || {
-            progress_error "$(gettext 'Select only one JPEG scan mode.')"
-            return 2
-          }
-          jpeg_scan=None
-          shift
-          ;;
-        --jpeg-optimize)
-          jpeg_optimize=true
-          shift
-          ;;
-        --size|--quality|--format|--output-dir|--color)
-          [ "$#" -ge 2 ] || { kdialog --title "$(gettext 'KIMng')" --error "$(gettext 'webexport: option value missing.')"; return 2; }
-          case "$1" in
-            --size) size="$2" ;; --quality) quality="$2" ;; --format) fmt="$2" ;;
-            --output-dir) outdir="$2" ;;
-            --color) color_mode="$2" ;;
-          esac
-          shift 2 ;;
-        --)
-          shift
-          files+=("$@")
-          break
-          ;;
-        *) kdialog --title "$(gettext 'KIMng')" --error "$(gettext 'webexport: use -- before input files.')"; return 2 ;;
-      esac
-    done
-  elif [ "$#" -gt 0 ]; then
-    # Preserve the established dispatcher contract: directory first, then files.
-    outdir="$1"
-    shift
-  fi
-  if [ "${#files[@]}" -eq 0 ]; then files+=("$@"); fi
-  if ! collect_publication_inputs files "${files[@]}"; then
-    kdialog --title "$(gettext 'KIMng')" --error "$(gettext 'webexport: select regular, unambiguous image files.')"
-    return 1
-  fi
-  local nbfiles="${#files[@]}"
-  [ "$nbfiles" -le 0 ] && return 0
-
-  if [ "$custom" = true ]; then
-    fmt="$(kdialog --title "$(gettext 'KIMng - Web Export')"       --menu "$(gettext 'Choose output format:')"       jpg JPEG       webp WebP       avif AVIF       png PNG       keep "$(gettext 'Original Format')")" || return 1
-  fi
-
-  if [ -z "$size" ]; then
-    size="$(kdialog --inputbox "$(gettext 'Max image size (e.g. 1600x1600):')" "1600x1600")" || return 1
-  fi
-  [[ "$size" =~ ^([1-9][0-9]{0,8})x([1-9][0-9]{0,8})$ ]] || {
-    kdialog --title "$(gettext 'KIMng')" --error "$(gettext 'webexport: size must be positive WIDTHxHEIGHT.')"; return 1;
-  }
-  local max_width="${BASH_REMATCH[1]}" max_height="${BASH_REMATCH[2]}"
-
-  # Resolve format before applying saved quality defaults.
-  fmt="${fmt:-${KIM_WEB_FORMAT:-jpg}}"
-  fmt="${fmt,,}"
-  case "$fmt" in
-    jpeg) fmt="jpg" ;;
-  esac
-
-  if [ "$custom" = true ] && [ "$fmt" = png ]; then
-    quality=100
-  fi
-  # Preset exports are noninteractive. Use format-appropriate defaults.
-  # An explicit --quality option still takes precedence.
-  if [ -z "$quality" ]; then
-    case "${fmt,,}" in
-      jpg|jpeg) quality="${KIM_WEB_QUALITY_JPEG:-95}" ;;
-      webp) quality="${KIM_WEB_QUALITY_WEBP:-95}" ;;
-      avif) quality="${KIM_WEB_QUALITY_AVIF:-95}" ;;
-      png) quality=100 ;;
-      *) quality="${KIM_WEB_QUALITY:-95}" ;;
-    esac
-  fi
-  [[ "$quality" =~ ^[0-9]{1,3}$ ]] && [ "$quality" -ge 1 ] && [ "$quality" -le 100 ] || {
-    kdialog --title "$(gettext 'KIMng')" --error "$(gettext 'webexport: quality must be between 1 and 100.')"; return 1;
-  }
-
-  if { [ -n "$jpeg_scan" ] || [ "$jpeg_optimize" = true ]; } && [ "$fmt" != jpg ] && [ "$fmt" != keep ]; then
-    progress_error "$(gettext 'JPEG scan and optimization options require JPEG output.')"; return 2
-  fi
-
-  color_mode="${color_mode:-${KIM_WEB_COLOR_MODE:-srgb}}"
-  case "$color_mode" in srgb|preserve) ;; *)
-    kdialog --title "$(gettext 'KIMng')" --error "$(gettext 'webexport: --color must be srgb or preserve.')"
-    return 2 ;;
-  esac
-
-  case "$fmt" in
-    jpg|webp|avif|png|keep) : ;;
-    *) die "webexport: invalid KIM_WEB_FORMAT: $fmt" ;;
-  esac
-
-  # Default: place derivatives beside their source images.
-  # A nonempty outdir specifies one shared destination.
-  if [ -n "$outdir" ]; then
-    [ -d "$outdir" ] && [ ! -L "$outdir" ] &&
-      [ -w "$outdir" ] && [ -x "$outdir" ] || {
-      progress_error "Web Export destination is not accessible."
-      return 1
-    }
-    outdir="$(cd -P -- "$outdir" && pwd -P)" || return 1
-  fi
-
-  # Build a read-only plan before any Web Export processing.
-  local web_review_plan="$KIMDIR/webexport.review"
-  local web_destination_request="$KIMDIR/webexport.destination"
-  local web_review_result web_newdir
-  local web_source web_info web_format web_original
-  local web_dimensions web_frames web_colorspace web_orientation
-  local web_width web_height web_icc web_issue web_target
-  local web_ext web_dir web_stem web_input_ext
-  local web_number web_planned web_profile web_notice_tags web_plan_dir
-  local -A web_reserved=() web_approved_targets=()
-
-  local web_scan_ref web_scan_index
-
-  while :; do
-    : > "$web_review_plan" || return 1
-    rm -f -- "$web_destination_request" || return 1
-    web_reserved=()
-    web_approved_targets=()
-
-    web_scan_ref="$(progress_open "$nbfiles" "$(gettext 'Inspecting selected images…')" "$(gettext 'KIMng – Web Export')")" || return 1
-    web_scan_index=0
-
-  for web_source in "${files[@]}"; do
-    web_scan_index=$((web_scan_index + 1))
-
-    if progress_cancelled "$web_scan_ref"; then
-      progress_close "$web_scan_ref" || true
-      return 130
-    fi
-
-    if ! progress_label "$web_scan_ref"       "Inspecting image $web_scan_index of $nbfiles:
-${web_source##*/}"; then
-      progress_close "$web_scan_ref" || true
-      return 1
-    fi
-    web_issue=''
-    web_format=''
-    web_original=''
-    web_dimensions=''
-    web_frames=0
-    web_colorspace=''
-    web_icc=absent
-    web_target=''
-
-    web_info="$(webexport_run_tool_on_source "$web_source" identify -ping -format '%m|%w|%h|%[orientation]|%[colorspace]\n' - \
-      2>/dev/null)" || web_issue='Cannot inspect image'
-
-    if [ -z "$web_issue" ]; then
-      while IFS='|' read -r web_format_entry web_width web_height web_orientation web_color_entry; do
-        [[ "$web_width" =~ ^[1-9][0-9]*$ &&
-           "$web_height" =~ ^[1-9][0-9]*$ ]] || {
-          web_issue='Invalid image dimensions'
-          break
-        }
-
-        [ -n "$web_format" ] || web_format="$web_format_entry"
-        [ "$web_format" = "$web_format_entry" ] || {
-          web_issue='Mixed frame formats'
-          break
-        }
-
-        [ -n "$web_colorspace" ] || web_colorspace="$web_color_entry"
-
-        web_dimensions="$(oriented_image_dimensions \
-          "$web_width" "$web_height" "$web_orientation")" || {
-          web_issue='Invalid orientation'
-          break
-        }
-
-        if [ "$web_frames" -eq 0 ]; then
-          web_original="$web_dimensions"
-        fi
-
-        web_frames=$((web_frames + 1))
-      done <<< "$web_info"
-
-      [ "$web_frames" -gt 0 ] || web_issue='No decodable image frames'
-    fi
-
-    if [ -z "$web_issue" ]; then
-      local web_apng_rc=0
-      webexport_has_apng_control_chunk "$web_source" 2>/dev/null || web_apng_rc=$?
-      if [ "$web_apng_rc" -eq 0 ]; then
-        web_issue='Animated PNG export is unsupported'
-      elif [ "$web_apng_rc" -ge 2 ]; then
-        web_issue='Cannot inspect image safely'
-      fi
-    fi
-
-    web_profile="$KIMDIR/web-review-source.icc"
-    local web_icc_rc=0
-    webexport_run_tool_on_source "$web_source" exiftool -b -ICC_Profile - \
-      > "$web_profile" 2>/dev/null || web_icc_rc=$?
-    if [ "$web_icc_rc" -eq 125 ]; then
-      [ -n "$web_issue" ] || web_issue='Cannot inspect image safely'
-    elif [ "$web_icc_rc" -eq 0 ] && [ -s "$web_profile" ]; then
-      web_icc=present
-    fi
-
-    if [ -z "$web_issue" ] && [ "$color_mode" = srgb ] &&
-       [ "$web_icc" = absent ] &&
-       [[ "${web_colorspace,,}" == *cmyk* ]]; then
-      web_issue='Untagged CMYK cannot safely convert to sRGB'
-    fi
-
-    if [ -z "$web_issue" ]; then
-      web_planned="$(resize_fit_dimensions_no_upscale \
-        "$web_original" "$max_width" "$max_height")" ||
-        web_issue='Cannot calculate output dimensions'
-    else
-      web_planned=''
-    fi
-
-    if [ -z "$web_issue" ]; then
-      {
-        IFS= read -r web_dir
-        IFS= read -r
-        IFS= read -r web_stem
-        IFS= read -r web_input_ext
-      } < <(split_path "$web_source")
-
-      if [ "$fmt" = keep ]; then
-        web_ext="$(image_format_extension "$web_format")"
-        if image_extension_matches_format "$web_input_ext" "$web_format"; then
-          web_ext="$web_input_ext"
-        fi
-      else
-        web_ext="$fmt"
-      fi
-
-      if [ -z "$web_ext" ]; then
-        web_issue='Unsupported output extension'
-      else
-        web_plan_dir="$web_dir"
-        [ -z "$outdir" ] || web_plan_dir="$outdir"
-
-        if [ -z "$web_plan_dir" ] ||
-           [ ! -d "$web_plan_dir" ] ||
-           [ -L "$web_plan_dir" ] ||
-           [ ! -w "$web_plan_dir" ] ||
-           [ ! -x "$web_plan_dir" ]; then
-          web_issue="Destination directory is unavailable"
-        else
-          web_target="$web_plan_dir/$(affixed_filename "$web_stem" web "$web_ext")"
-          web_number=1
-
-          while [ -e "$web_target" ] ||
-                [ -L "$web_target" ] ||
-                [ -n "${web_reserved[$web_target]:-}" ]; do
-            web_target="$web_plan_dir/$(affixed_filename \
-              "$web_stem" web "$web_ext" "$web_number")"
-            web_number=$((web_number + 1))
-          done
-
-          web_reserved["$web_target"]=1
-          web_approved_targets["$web_source"]="$web_target"
-        fi
-      fi
-    fi
-
-    # Known Photoshop composite limitations are determined from
-    # the source signature, before approval or image conversion.
-    web_notice_tags=''
-
-    if is_psd_source "$web_source"; then
-      web_notice_tags=psd
-    fi
-
-    # The PSD-aware decoder is enabled for the entire selected batch
-    # when any input is a PSD. It can therefore report this warning
-    # for unprofiled JPEG, PNG and other RGB/grayscale sources too.
-    if [ -n "${KIM_PSD_CACHE:-}" ] &&
-       [ "$web_icc" = absent ]; then
-      case "${web_colorspace,,}" in
-        rgb|srgb|gray|grayscale)
-          if [ -n "$web_notice_tags" ]; then
-            web_notice_tags+=,unprofiled
-          else
-            web_notice_tags=unprofiled
-          fi
-          ;;
-      esac
-    fi
-
-    printf '%s\0' \
-      "$web_source" "$web_format" "$web_original" \
-      "$web_planned" "$web_frames" "$web_target" \
-      "$web_issue" "$web_icc" "$web_notice_tags" \
-      >> "$web_review_plan" || return 1
-
-    if ! progress_value "$web_scan_ref" "$web_scan_index"; then
-      progress_close "$web_scan_ref" || true
-      return 1
-    fi
-  done
-
-    progress_close "$web_scan_ref" || return 1
-
-    if preview_run python3 "$DISPATCHER_DIR/kim_webexport_review.py" \
-        "$web_review_plan" "$fmt" "$size" "$quality" \
-        "$color_mode" "$web_destination_request" "$outdir"         "$KIMDIR/webexport.disclosed.jsonl"; then
-      break
-    else
-      web_review_result=$?
-    fi
-
-    if [ "$web_review_result" -ne 130 ] ||
-       [ ! -s "$web_destination_request" ]; then
-      return "$web_review_result"
-    fi
-
-    web_newdir=''
-    IFS= read -r -d '' web_newdir < "$web_destination_request" || {
-      progress_error "Invalid Web Export destination request."
-      return 1
-    }
-
-    if [ -z "$web_newdir" ]; then
-      outdir=''
-    elif [[ "$web_newdir" = /* ]] && [ -d "$web_newdir" ] &&
-         [ ! -L "$web_newdir" ] && [ -w "$web_newdir" ] && [ -x "$web_newdir" ]; then
-      outdir="$(cd -P -- "$web_newdir" && pwd -P)" || return 1
-    else
-      progress_error "Selected Web Export destination is not accessible."
-      return 1
-    fi
-  done
-
-  # Approval must produce a readable disclosure manifest.
-  # Do not process when warning-disclosure state is corrupt.
-  if ! python3 -B - "$KIMDIR/webexport.disclosed.jsonl" <<'KIMNG_DISCLOSURE_CHECK'
-import json
-import sys
-from pathlib import Path
-
-path = Path(sys.argv[1])
-
-if not path.is_file():
-    raise SystemExit("Missing approved disclosure manifest")
-
-for line in path.read_text().splitlines():
-    if not line.strip():
-        continue
-    entry = json.loads(line)
-    if not isinstance(entry, dict):
-        raise SystemExit("Invalid disclosure entry")
-    if not isinstance(entry.get("source"), str):
-        raise SystemExit("Invalid disclosure source")
-    if entry.get("category") not in ("psd", "unprofiled"):
-        raise SystemExit("Invalid disclosure category")
-KIMNG_DISCLOSURE_CHECK
-  then
-    progress_error "Web Export warning disclosure failed validation. No images were changed."
-    return 1
-  fi
-
-  # Revalidate an explicitly selected shared destination.
-  # Without one, each source's directory is used.
-  if [ -n "$outdir" ]; then
-    [ -d "$outdir" ] && [ ! -L "$outdir" ] &&
-      [ -w "$outdir" ] && [ -x "$outdir" ] || {
-      progress_error "Web Export destination changed after review."
-      return 1
-    }
-  fi
-
-  # The existing Web Export engine retains all final validation,
-  # staging, collision handling and publication responsibilities.
-
-  local -a jpeg_options=()
-  if [ -n "$jpeg_scan" ] || [ "$jpeg_optimize" = true ]; then
-    load_jpeg_options jpeg_options "$jpeg_scan" "$jpeg_optimize" || return 1
-  fi
-
-  report_init
-
-  local dbusRef
-  dbusRef="$(progress_open "$nbfiles" "$(gettext 'Exporting selected images…')" "$(gettext 'KIMng – Web Export')")"
-
-  local counter=0
-  local i base ext out_ext OUTFILE OUTTMP rc input_info input_format source_frames
-  local output_records record actual_format actual_width actual_height actual_frames output_profiles
-  local expected_format coder srgb_profile colorspace has_icc profile_path
-  local output_profile_name
-  local source_width source_height orientation expected_dimensions source_dimensions
-  local -a input_dimensions=()
-  local interrupted=false failures=0
-
-  srgb_profile=''
-  if [ "$color_mode" = srgb ]; then
-    for profile_path in "${web_srgb_profiles[@]}"; do
-      if [ -s "$profile_path" ]; then srgb_profile="$profile_path"; break; fi
-    done
-    if [ -z "$srgb_profile" ]; then
-      kdialog --title "$(gettext 'KIMng')" --error "$(gettext 'webexport: an installed sRGB ICC profile is required for color-managed export.')"
-      progress_close "$dbusRef" || true
-      return 1
-    fi
-  fi
-
-  for i in "${files[@]}"; do
-    counter=$((counter + 1))
-
-    {
-      IFS= read -r
-      read -r base
-      IFS= read -r
-      read -r ext
-    } < <(split_path "$i")
-
-    if ! progress_begin_item "$dbusRef" "$(gettext 'KIMng - Exporting file: ')$base"; then
-      progress_close "$dbusRef"
-      report_finish_dialog "$(gettext 'KIMng')"
-      return 1
-    fi
-
-    rc=0
-    if progress_cancelled "$dbusRef"; then interrupted=true; break; fi
-
-    input_info="$(webexport_run_tool_on_source "$i" identify -ping -format '%m|%w|%h|%[orientation]|%n|%[colorspace]\n' - 2>/dev/null)" || rc=1
-    input_format=''
-    colorspace=''
-    source_frames=0
-    input_dimensions=()
-    while IFS= read -r record; do
-      IFS='|' read -r actual_format source_width source_height orientation _ actual_format_color <<< "$record"
-      [[ "$actual_format" =~ ^[A-Za-z0-9]+$ && "$source_width" =~ ^[1-9][0-9]*$ &&
-         "$source_height" =~ ^[1-9][0-9]*$ ]] || { rc=1; break; }
-      [ -n "$input_format" ] || input_format="$actual_format"
-      [ -n "$colorspace" ] || colorspace="$actual_format_color"
-      [ "$input_format" = "$actual_format" ] || { rc=1; break; }
-      [ "$colorspace" = "$actual_format_color" ] || { rc=1; break; }
-      input_dimensions+=("$(oriented_image_dimensions "$source_width" "$source_height" "$orientation")")
-      source_frames=$((source_frames + 1))
-    done <<< "$input_info"
-    [ "$source_frames" -gt 0 ] || rc=1
-    # Web export is not an animation editor. A decoded APNG may appear to
-    # ImageMagick as one still frame, so never publish a flattened export.
-    if [ "$rc" -eq 0 ]; then
-      local web_apng_rc=0
-      webexport_has_apng_control_chunk "$i" 2>/dev/null || web_apng_rc=$?
-      if [ "$web_apng_rc" -eq 0 ]; then
-        report_fail "$i: $(gettext 'Animated PNG web export is unavailable: the original animation is unchanged.')"
-        failures=$((failures + 1))
-        progress_value "$dbusRef" "$counter" || { interrupted=true; break; }
-        continue
-      elif [ "$web_apng_rc" -ge 2 ]; then
-        rc=1
-      fi
-    fi
-    has_icc=false
-    profile_path="$KIMDIR/web-source.icc"
-    local web_icc_rc=0
-    if [ "$rc" -eq 0 ]; then
-      webexport_run_tool_on_source "$i" exiftool -b -ICC_Profile - > "$profile_path" 2>/dev/null || web_icc_rc=$?
-      if [ "$web_icc_rc" -eq 125 ]; then
-        rc=1
-        profile_path=''
-      elif [ "$web_icc_rc" -eq 0 ] && [ -s "$profile_path" ]; then
-        has_icc=true
-      else
-        profile_path=''
-      fi
-    else
-      profile_path=''
-    fi
-    if [ "$color_mode" = srgb ] && [ "$has_icc" != true ] && [[ "${colorspace,,}" == *cmyk* ]]; then
-      kdialog --title "$(gettext 'KIMng')" --error \
-        "$(gettext 'webexport: untagged CMYK has ambiguous color and was not converted.')\n\n$base"
-      report_fail "$i"; failures=$((failures + 1)); progress_value "$dbusRef" "$counter"; continue
-    fi
-    if [ "$color_mode" = preserve ] && [ "$has_icc" != true ]; then profile_path=''; fi
-    if [ "$rc" -ne 0 ]; then
-      report_fail "$i"
-      failures=$((failures + 1))
-      progress_value "$dbusRef" "$counter" || { interrupted=true; break; }
-      continue
-    fi
-
-    # Choose the derived output extension.
-    if [ "$fmt" = "keep" ]; then
-      coder="$input_format"
-      out_ext="$(image_format_extension "$input_format")"
-      if image_extension_matches_format "$ext" "$input_format"; then out_ext="$ext"; fi
-    else
-      out_ext="$fmt"
-      case "$fmt" in jpg) coder=JPEG ;; webp) coder=WEBP ;; avif) coder=AVIF ;; png) coder=PNG ;; esac
-    fi
-    if [ -z "$coder" ] || [ -z "$out_ext" ]; then
-      report_fail "$i"
-      failures=$((failures + 1))
-      progress_value "$dbusRef" "$counter" || { interrupted=true; break; }
-      continue
-    fi
-    if { [ -n "$jpeg_scan" ] || [ "$jpeg_optimize" = true ]; } && [ "$(image_format_class "$coder")" != JPEG ]; then
-      progress_error "$(gettext 'JPEG-specific options cannot be used with this keep-format input:') $base"
-      report_fail "$i"; failures=$((failures + 1)); progress_value "$dbusRef" "$counter"; continue
-    fi
-
-    # The exact reviewed path is binding, even if an earlier numbered
-    # candidate has become free or a late collision now occupies it.
-    OUTFILE="${web_approved_targets[$i]:-}"
-    if [ -z "$OUTFILE" ] || [ -e "$OUTFILE" ] || [ -L "$OUTFILE" ]; then
-      report_fail "$i: approved output filename is unavailable; review again"
-      failures=$((failures + 1))
-      progress_value "$dbusRef" "$counter" || { interrupted=true; break; }
-      continue
-    fi
-    local web_output_dir="${OUTFILE%/*}"
-    web_output_dir="${web_output_dir:-/}"
-
-    if [ ! -d "$web_output_dir" ] ||
-       [ -L "$web_output_dir" ] ||
-       [ ! -w "$web_output_dir" ] ||
-       [ ! -x "$web_output_dir" ]; then
-      report_fail "$i"
-      failures=$((failures + 1))
-      progress_value "$dbusRef" "$counter" || {
-        interrupted=true
-        break
-      }
-      continue
-    fi
-
-    OUTTMP="$(tmp_for_target "$OUTFILE")" || OUTTMP=""
-    if [ -z "$OUTTMP" ]; then
-      report_fail "$i"
-      progress_value "$dbusRef" "$counter"
-      continue
-    fi
-    rm -f -- "$OUTTMP" >/dev/null 2>&1 || true
-
-    if [ -n "$OUTTMP" ] && [ "$rc" -eq 0 ]; then
-      if [ "$color_mode" = srgb ]; then
-        # With an embedded profile ImageMagick performs an ICC transform;
-        # without one, applying the sRGB profile records the documented RGB
-        # working-space assumption without changing sample values.
-        webexport_run_tool_on_source "$i" magick - -auto-orient -profile "$srgb_profile" -resize "${size}>" "${jpeg_options[@]}" \
-          -quality "$quality" -strip -profile "$srgb_profile" "$coder:$OUTTMP" \
-          >/dev/null 2>&1 || rc=$?
-      elif [ -n "$profile_path" ]; then
-        webexport_run_tool_on_source "$i" magick - -auto-orient -resize "${size}>" -quality "$quality" "${jpeg_options[@]}" -strip \
-          -profile "$profile_path" "$coder:$OUTTMP" >/dev/null 2>&1 || rc=$?
-      else
-        webexport_run_tool_on_source "$i" magick - -auto-orient -strip -resize "${size}>" -quality "$quality" "${jpeg_options[@]}" "$coder:$OUTTMP" \
-          >/dev/null 2>&1 || rc=$?
-      fi
-    else
-      rc=1
-    fi
-
-    # ImageMagick may write an sRGB PNG without an embedded ICC
-    # profile. Embed the selected profile before publication checks.
-    if [ "$rc" -eq 0 ] && [ "$color_mode" = srgb ] &&
-       [ "$(image_format_class "$coder")" = PNG ] &&
-       [ -s "$OUTTMP" ]; then
-      exiftool -overwrite_original "-ICC_Profile<=$srgb_profile" \
-        -- "$OUTTMP" >/dev/null 2>&1 || rc=1
-    fi
-
-    output_records=''
-    if [ "$rc" -eq 0 ] && [ -s "$OUTTMP" ]; then
-      output_records="$(publication_image_records "$OUTTMP" 2>/dev/null)" || rc=1
-    else
-      rc=1
-    fi
-    actual_frames=0
-    while IFS= read -r record; do
-      [ "$actual_frames" -lt "$source_frames" ] || { rc=1; break; }
-      IFS='|' read -r actual_format actual_width actual_height _ _ _ <<< "$record"
-      expected_format="$(image_format_class "$coder")"
-      actual_format="$(image_format_class "$actual_format")"
-      expected_dimensions="$(resize_fit_dimensions_no_upscale "${input_dimensions[actual_frames]}" "$max_width" "$max_height")"
-      if [ "$actual_format" != "$expected_format" ] ||
-         ! [[ "$actual_width" =~ ^[1-9][0-9]*$ && "$actual_height" =~ ^[1-9][0-9]*$ ]] ||
-         [ "${actual_width}x${actual_height}" != "$expected_dimensions" ]; then
-        rc=1
-        break
-      fi
-      # -strip is the established web metadata policy, including ICC profiles.
-      actual_frames=$((actual_frames + 1))
-    done <<< "$output_records"
-    [ "$actual_frames" -eq "$source_frames" ] || rc=1
-    if [ "$rc" -eq 0 ] && image_format_carries_icc "$coder" && \
-       { [ "$has_icc" = true ] ||
-         { [ "$color_mode" = srgb ] && [ "$(image_format_class "$coder")" != GIF ]; }; }; then
-      if [ "$color_mode" = srgb ] &&
-         [ "$(image_format_class "$coder")" = PNG ]; then
-        # ImageMagick profile properties can report success while
-        # returning no profile. Compare the actual embedded ICC bytes.
-        exiftool -b -ICC_Profile -- "$OUTTMP" \
-          > "$KIMDIR/web-output.icc" 2>/dev/null || rc=1
-        [ -s "$KIMDIR/web-output.icc" ] || rc=1
-        cmp -s -- "$srgb_profile" "$KIMDIR/web-output.icc" || rc=1
-      else
-        output_profiles="$(identify -format '%[profiles]\n' -- "$OUTTMP" 2>/dev/null)" || rc=1
-        [[ "${output_profiles,,}" == *icc* ]] || rc=1
-        output_profile_name="$(identify -format '%[profile:icc]' -- "$OUTTMP" 2>/dev/null)" || rc=1
-        if [ "$color_mode" = srgb ]; then
-          [[ "${output_profile_name,,}" == *srgb* ]] || rc=1
-        elif [ "$has_icc" = true ]; then
-          exiftool -b -ICC_Profile -- "$OUTTMP" > "$KIMDIR/web-output.icc" 2>/dev/null || rc=1
-          cmp -s -- "$profile_path" "$KIMDIR/web-output.icc" || rc=1
-        fi
-      fi
-    fi
-
-    if progress_cancelled "$dbusRef"; then interrupted=true; rc=1; fi
-    if [ "$rc" -eq 0 ] && [ "$interrupted" != true ] &&
-       commit_tmp_to_target "$OUTTMP" "$OUTFILE" create >/dev/null 2>&1; then
-      report_ok
-    else
-      if [ -e "$OUTFILE" ] || [ -L "$OUTFILE" ]; then
-        report_fail "$i: approved output filename is now occupied; review again"
-      else
-        report_fail "$i"
-      fi
-      failures=$((failures + 1))
-    fi
-    [ -z "$OUTTMP" ] || rm -f -- "$OUTTMP" >/dev/null 2>&1 || true
-    [ "$interrupted" != true ] || break
-    progress_value "$dbusRef" "$counter" || { interrupted=true; break; }
-  done
-
-  progress_close "$dbusRef"
-  report_finish_dialog "$(gettext 'KIMng')"
-  [ "$interrupted" != true ] && [ "$failures" -eq 0 ]
-}
-
 # Render a fixed-canvas collage from staged, validated images.
 # Action-local options support presets; the legacy scattered layout
 # remains in action_collage. Selected source files are never changed.
@@ -10099,22 +9364,6 @@ kimng_load_user_settings() {
         esac
         ;;
 
-      KIM_WEB_QUALITY_JPEG|KIM_WEB_QUALITY_WEBP|KIM_WEB_QUALITY_AVIF)
-        if [[ "$value" =~ ^[0-9]{1,3}$ ]] &&
-           [ "$value" -ge 1 ] && [ "$value" -le 100 ]; then
-          case "$key" in
-            KIM_WEB_QUALITY_JPEG)
-              [ -n "${KIM_WEB_QUALITY_JPEG+x}" ] ||
-                KIM_WEB_QUALITY_JPEG="$value" ;;
-            KIM_WEB_QUALITY_WEBP)
-              [ -n "${KIM_WEB_QUALITY_WEBP+x}" ] ||
-                KIM_WEB_QUALITY_WEBP="$value" ;;
-            KIM_WEB_QUALITY_AVIF)
-              [ -n "${KIM_WEB_QUALITY_AVIF+x}" ] ||
-                KIM_WEB_QUALITY_AVIF="$value" ;;
-          esac
-        fi
-        ;;
     esac
   done < "$config"
 }
@@ -10122,9 +9371,6 @@ kimng_load_user_settings() {
 kimng_load_user_settings
 
 : "${KIM_NAME_AFFIX_POSITION:=suffix}"
-: "${KIM_WEB_QUALITY:=95}"
-: "${KIM_WEB_FORMAT:=jpg}"
-: "${KIM_WEB_COLOR_MODE:=srgb}"
 
 action_about() {
   local about_file
@@ -12679,7 +11925,7 @@ Staged output: $stage"
 filter_selected_pdfs() {
   case "$cmd" in
     album|animate|compress|contactsheet|gallery|collage|print|resize|tiffjoin|\
-    convert|flipflop|rotate|rotatewithexif|stripmeta|webexport|resizeandsend|\
+    convert|flipflop|rotate|rotatewithexif|stripmeta|resizeandsend|\
     crop|overlay|copyright|timeshift|capturedate|datesync|\
     location-gpx|location-copy|location-apply|location-reduce|location-report|\
     checkextensions|metadata-view|metadata-compare|metadata-edit|recipe|rename|slideshow|photo-story|gallery-choose)
@@ -12959,24 +12205,6 @@ Commands:
       Width is a maximum; source video is never enlarged. All video utilities
       create derived files and never overwrite selected source media.
 
-  webexport [<dir>] <files...>
-  webexport [--custom] [--size WIDTHxHEIGHT] [--quality 1..100]
-            [--format jpg|jpeg|png|webp|avif|keep]
-            [--jpeg-progressive|--jpeg-baseline] [--jpeg-optimize]
-            [--color srgb|preserve] [--output-dir DIR] -- <files...>
-      Prepare images for web use. Positional directory syntax remains supported.
-      --custom opens the custom settings dialog. Review Changes is required.
-      Output defaults to beside each source. Images are not enlarged.
-      Metadata is stripped during preparation; color management follows
-      the selected profile policy.
-      JPEG scan and Huffman options apply only to JPEG output.
-      Web export always creates derived files; KIM_POLICY never replaces originals.
-      Creates derivatives using configured filename labels.
-      Output format uses KIM_WEB_FORMAT (default: jpg).
-      Color defaults to an ICC-managed sRGB transform. Untagged RGB is
-      assumed sRGB; untagged CMYK is rejected. --color preserve retains an
-      embedded ICC profile when the selected output format supports it.
-
   about | license | manual
       Show About information or open the installed License and User Guide.
 
@@ -12990,22 +12218,6 @@ Environment:
 
   If KIM_POLICY is unset or has another value:
       Use the safe prompt. No setting silently authorizes replacement.
-
-  KIM_WEB_QUALITY_JPEG, KIM_WEB_QUALITY_WEBP, KIM_WEB_QUALITY_AVIF
-      Format-specific web-export quality defaults (1..100).
-      Each defaults to 95 and can be saved through Settings.
-
-  KIM_WEB_QUALITY=1..100
-      Fallback quality when no format-specific setting applies.
-      Default: 95.
-
-  KIM_WEB_FORMAT=jpg|png|webp|avif|keep
-      Output format for webexport. Default: jpg.
-      keep uses the source file extension.
-
-  KIM_WEB_COLOR_MODE=srgb|preserve
-      Default web-export color policy. Default: srgb.
-      Environment-only override; not saved through Settings.
 
   KIM_COPYRIGHT_CREATOR, KIM_COPYRIGHT_NOTICE,
   KIM_COPYRIGHT_USAGE_RIGHTS
@@ -13097,13 +12309,13 @@ main() {
   fi
 
   case "$cmd" in
-    compress|convert|resizeandsend|webexport) load_image_encoding_data || return 1 ;;
+    compress|convert|resizeandsend) load_image_encoding_data || return 1 ;;
   esac
 
   case "$cmd" in
     album|animate|compress|contactsheet|gallery|collage|print|resize|tiffjoin)
       require_action_tools "$cmd" magick identify || exit 1 ;;
-    convert|flipflop|rotate|rotatewithexif|stripmeta|webexport|resizeandsend)
+    convert|flipflop|rotate|rotatewithexif|stripmeta|resizeandsend)
       require_action_tools "$cmd" magick identify exiftool || exit 1 ;;
     crop|overlay|copyright|timeshift|capturedate)
       require_action_tools "$cmd" magick identify exiftool || exit 1 ;;
@@ -13182,7 +12394,6 @@ main() {
     videoframes)     mk_workdir; action_videoframes "$@" ;;
     videoaudio)      mk_workdir; action_videoaudio "$@" ;;
     videogif)        mk_workdir; action_videogif "$@" ;;
-    webexport)       mk_workdir; action_webexport "$@" ;;
     settings)        action_settings "$@" ;;
     about)           action_about "$@" ;;
     license)         action_license "$@" ;;
