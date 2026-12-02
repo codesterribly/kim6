@@ -1388,72 +1388,297 @@ def rebind_review_row(recipe, previous, chosen=None):
     return row
 
 
-def number_review_outputs(rows):
-    """Choose collision-free names before approval, never during publication.
+def reusable_review_identity(source, row):
+    """Return identity only for a qualified, unchanged processing plan."""
+    item = row.approved
 
-    This is a planning-only operation. Output publication remains atomic
-    and no-replace, using the exact reviewed target.
+    if item is None:
+        return None
+
+    source = os.path.abspath(source)
+
+    if (
+        row.source != source
+        or item.source != source
+        or row.identity != item.identity
+        or row.properties.get('_cancelled')
+    ):
+        return None
+
+    try:
+        info = os.lstat(source)
+    except OSError:
+        return None
+
+    if not stat.S_ISREG(info.st_mode):
+        return None
+
+    actual = source_identity(info)
+
+    return actual if actual == item.identity else None
+
+
+def inspect_review_source(
+    recipe, source, chosen=None, *,
+    index=1, previous=None,
+):
+    """Inspect one source or safely rebind its existing processing plan.
+
+    The caller owns the batch inspection scope, selection order,
+    cancellation context and final output allocation.
+
+    Returns a detached review row and whether processing state
+    was reused. This function never publishes an output.
     """
-    reserved = set()
+    from kim_process import checkpoint
 
-    for row in rows:
+    checkpoint()
+
+    if (
+        previous is not None
+        and reusable_review_identity(source, previous) is not None
+    ):
+        try:
+            row = rebind_review_row(recipe, previous, chosen)
+        except (OSError, ValueError):
+            checkpoint()
+        else:
+            checkpoint()
+            return row, True
+
+    row = preview(
+        recipe,
+        [source],
+        chosen,
+        start_index=index,
+        number_collisions=False,
+    )[0]
+
+    checkpoint()
+
+    return row, False
+
+
+
+def review_worker_count(files, enabled=True):
+    if not enabled or any(
+        Path(name).suffix.lower() in ('.psd', '.psb')
+        for name in files
+    ):
+        return 1
+
+    try:
+        cpus = len(os.sched_getaffinity(0))
+    except AttributeError:
+        cpus = os.cpu_count() or 1
+
+    return max(1, min(8, cpus // 2, len(files)))
+
+
+def ordered_review_inspections(
+    files, inspect, cancelled, *,
+    workers=None,
+    started=lambda *_: None,
+    completed=lambda *_: None,
+    omit_overlay_metadata=False,
+):
+    """Bound outstanding inspections and preserve selection order."""
+    from concurrent.futures import ThreadPoolExecutor
+    import threading
+    from kim_image_ops import logo_inspections
+    from kim_recipe_image import (
+        checked_input_headers,
+        standalone_overlay_metadata_policy,
+    )
+
+    files = list(files)
+    total = len(files)
+
+    if workers is None:
+        workers = review_worker_count(files)
+
+    if workers <= 1:
+        for index, source in enumerate(files):
+            if cancelled():
+                break
+
+            started(index, source)
+            result = inspect(index, source)
+            completed(index, result)
+
+            if cancelled():
+                break
+
+            yield index, result
+
+        return
+
+    local = threading.local()
+
+    def task(index, source):
+        if not hasattr(local, 'headers'):
+            local.headers = {}
+
+        with (
+            checked_input_headers(local.headers),
+            standalone_overlay_metadata_policy(
+                omit_overlay_metadata
+            ),
+            logo_inspections(),
+        ):
+            return inspect(index, source)
+
+    executor = ThreadPoolExecutor(
+        max_workers=workers,
+        thread_name_prefix='kimng-inspect',
+    )
+
+    pending = {}
+    next_index = 0
+
+    def submit():
+        nonlocal next_index
+
+        if next_index < total and not cancelled():
+            index = next_index
+            pending[index] = executor.submit(
+                task, index, files[index]
+            )
+            next_index += 1
+
+    try:
+        for _ in range(workers):
+            submit()
+
+        for index, source in enumerate(files):
+            if cancelled():
+                break
+
+            started(index, source)
+
+            future = pending.pop(index)
+            result = future.result()
+
+            completed(index, result)
+
+            if cancelled():
+                break
+
+            submit()
+            yield index, result
+
+    finally:
+        for future in pending.values():
+            future.cancel()
+
+        executor.shutdown(
+            wait=True,
+            cancel_futures=True,
+        )
+
+        for index, future in pending.items():
+            if (
+                not future.cancelled()
+                and future.done()
+                and future.exception() is None
+            ):
+                completed(index, future.result())
+
+
+class ReviewOutputAllocator:
+    """Allocate reviewed filenames in original selection order.
+
+    Allocation state is private to one review batch. Occupied
+    candidates are not reconsidered until a fresh allocation.
+    Publication remains atomic, exact-path and no-replace.
+    """
+
+    def __init__(self):
+        self.reserved = set()
+        self.next_number = {}
+
+    def allocate(self, row):
         item = row.approved
+
         if item is None:
-            continue
+            return row
 
         original = Path(item.output)
-        candidate = original
-        number = 0
+        original_key = output_key(item)
+        number = self.next_number.get(original_key, 0)
 
-        def reserved_key(path):
-            return output_key(
-                ApprovedOutput(
-                    item.source,
-                    item.identity,
-                    str(path),
-                    item.destination,
-                    item.recipe_json,
-                    item.state_json,
-                )
-            )
+        def candidate_for(number):
+            if number == 0:
+                return original
 
-        while os.path.lexists(candidate) or reserved_key(candidate) in reserved:
-            number += 1
-            if number > 10000:
-                row.problems.append(
-                    "Unable to find a free numbered output filename"
-                )
-                break
-            candidate = original.with_name(
+            return original.with_name(
                 f"{original.stem}_{number}{original.suffix}"
             )
 
-        if number > 10000:
-            continue
-
-        reserved.add(reserved_key(candidate))
-
-        if candidate != original:
-            row.output = str(candidate)
-            row.approved = ApprovedOutput(
+        def candidate_item(path):
+            return ApprovedOutput(
                 item.source,
                 item.identity,
-                str(candidate),
+                str(path),
                 item.destination,
                 item.recipe_json,
                 item.state_json,
             )
+
+        while number <= 10000:
+            candidate = candidate_for(number)
+            proposed = candidate_item(candidate)
+            key = output_key(proposed)
+
+            if (
+                key not in self.reserved
+                and not os.path.lexists(candidate)
+            ):
+                break
+
+            number += 1
+
+        if number > 10000:
+            self.next_number[original_key] = number
+
+            issue = (
+                "Unable to find a free numbered output filename"
+            )
+
+            if issue not in row.problems:
+                row.problems.append(issue)
+
+            return row
+
+        self.reserved.add(key)
+        self.next_number[original_key] = number + 1
+
+        if candidate != original:
+            row.output = str(candidate)
+            row.approved = proposed
+
             row.problems = [
                 problem for problem in row.problems
                 if not problem.startswith(
                     "Output collision: approved filename already exists:"
                 )
             ]
+
             row.certainty = (
                 "Existing filename collision resolved during review. "
                 "The numbered filename is binding; a later collision "
                 "requires another review."
             )
+
+        return row
+
+
+def number_review_outputs(rows):
+    """Choose collision-free names before approval, never at publication."""
+    allocator = ReviewOutputAllocator()
+
+    for row in rows:
+        allocator.allocate(row)
 
     return rows
 

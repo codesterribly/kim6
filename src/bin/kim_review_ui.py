@@ -343,7 +343,8 @@ class RecipeReviewSummary(QWidget):
 
         self.details = QPlainTextEdit()
         self.details.setReadOnly(True)
-        self.details.setMaximumHeight(180)
+        self.details.setMaximumHeight(160)
+        self.details.setTabChangesFocus(True)
         self.details.hide()
         layout.addWidget(self.details)
 
@@ -450,18 +451,17 @@ class RecipeReviewSummary(QWidget):
             details.append(f'{index}. {label}')
 
             for field, value in parameters:
-                details.append(f'    {field}: {value}')
+                details.append(f'  {field}: {value}')
 
             if op == 'metadata.strip_all':
                 details.append(
-                    '    Retain ICC profile: '
+                    '  Retain ICC profile: '
                     + (
                         'Yes' if step.get('retain_icc')
                         else 'No'
                     )
                 )
 
-            details.append('')
 
         settings.append('Originals untouched')
 
@@ -479,6 +479,18 @@ class RecipeReviewSummary(QWidget):
 
         self.details.setPlainText(
             '\n'.join(details).rstrip()
+        )
+
+        metrics = self.details.fontMetrics()
+        content_height = (
+            metrics.lineSpacing() * len(details)
+            + 2 * self.details.frameWidth()
+            + 2 * self.details.document().documentMargin()
+            + 8
+        )
+
+        self.details.setFixedHeight(
+            max(48, min(160, int(content_height)))
         )
 
         self.show()

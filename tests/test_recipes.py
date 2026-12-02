@@ -152,6 +152,272 @@ class RecipeContracts(unittest.TestCase):
             path.unlink(); path.write_text('[{"bad":true}]')
             with self.assertRaises(core.RecipeError): core.read_recipes(path)
 
+    def allocation_rows(self, directory, names):
+        binding = core.directory_binding(directory)
+        rows = []
+
+        for index, name in enumerate(names):
+            source = str(directory / f"source-{index}.png")
+            output = str(directory / name)
+            identity = (1, index, 10, 20, 30)
+
+            row = core.PreviewRow(
+                source, output, "image", "jpeg"
+            )
+            row.identity = identity
+
+            row.approved = core.ApprovedOutput(
+                source,
+                identity,
+                output,
+                binding,
+                "{}",
+                "{}",
+            )
+
+            if os.path.lexists(output):
+                row.problems.append(
+                    "Output collision: approved filename already exists: "
+                    + output
+                )
+
+            rows.append(row)
+
+        return rows
+
+    def test_batch_allocator_existing_and_overlapping_names(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+
+            (directory / "image.jpg").write_bytes(b"occupied")
+            (directory / "image_2.jpg").write_bytes(b"occupied")
+
+            rows = self.allocation_rows(
+                directory,
+                [
+                    "image.jpg",
+                    "image.jpg",
+                    "image_1.jpg",
+                    "image.jpg",
+                    "other.jpg",
+                    "image_1.jpg",
+                ],
+            )
+
+            core.number_review_outputs(rows)
+            core.block_output_collisions(rows)
+
+            self.assertEqual(
+                [Path(row.output).name for row in rows],
+                [
+                    "image_1.jpg",
+                    "image_3.jpg",
+                    "image_1_1.jpg",
+                    "image_4.jpg",
+                    "other.jpg",
+                    "image_1_2.jpg",
+                ],
+            )
+
+            self.assertTrue(all(
+                not row.problems for row in rows
+            ))
+
+            self.assertTrue(all(
+                row.output == row.approved.output
+                for row in rows
+            ))
+
+            self.assertEqual(
+                (directory / "image.jpg").read_bytes(),
+                b"occupied",
+            )
+
+            self.assertEqual(
+                sorted(path.name for path in directory.iterdir()),
+                ["image.jpg", "image_2.jpg"],
+            )
+
+    def test_batch_allocator_large_same_name_selection(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+
+            rows = self.allocation_rows(
+                directory, ["image.jpg"] * 1030
+            )
+
+            with patch.object(
+                core.os.path, "lexists",
+                wraps=os.path.lexists,
+            ) as probe:
+                core.number_review_outputs(rows)
+
+            self.assertLessEqual(
+                probe.call_count, 2060
+            )
+
+            self.assertEqual(
+                [Path(row.output).name for row in rows],
+                ["image.jpg"] + [
+                    f"image_{index}.jpg"
+                    for index in range(1, 1030)
+                ],
+            )
+
+            self.assertEqual(
+                len({
+                    core.output_key(row.approved)
+                    for row in rows
+                }),
+                1030,
+            )
+
+            self.assertTrue(all(
+                not row.problems for row in rows
+            ))
+
+            self.assertEqual(list(directory.iterdir()), [])
+
+    def test_shared_review_source_cache_and_fallback(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            source = directory / "source.jpg"
+            source.write_bytes(b"fixture")
+
+            destination = directory / "output"
+            destination.mkdir()
+
+            identity = core.source_identity(source.lstat())
+
+            initial = core.validate(recipe())
+            redirected = copy.deepcopy(initial)
+
+            redirected["destination"] = {
+                "mode": "directory",
+                "ask": True,
+            }
+
+            row = core.PreviewRow(
+                str(source),
+                str(directory / "source_copy.jpg"),
+                "image",
+                "jpeg",
+            )
+            row.identity = identity
+
+            state = {
+                "name": "source_copy",
+                "extension": "jpg",
+                "format": "jpeg",
+                "properties": {},
+                "metadata": [],
+            }
+
+            row.approved = core.ApprovedOutput(
+                str(source),
+                identity,
+                row.output,
+                core.directory_binding(directory),
+                json.dumps(initial),
+                json.dumps(state),
+            )
+
+            self.assertEqual(
+                core.reusable_review_identity(source, row),
+                identity,
+            )
+
+            with patch.object(
+                core, "preview",
+                side_effect=AssertionError(
+                    "Valid cache must not inspect again"
+                ),
+            ):
+                rebound, reused = core.inspect_review_source(
+                    redirected,
+                    source,
+                    str(destination),
+                    previous=row,
+                )
+
+            self.assertTrue(reused)
+            self.assertEqual(
+                Path(rebound.output).parent,
+                destination,
+            )
+            self.assertEqual(
+                Path(row.output).parent,
+                directory,
+            )
+
+            # A replacement source cannot reuse the old plan.
+
+            replacement = directory / "replacement.jpg"
+            replacement.write_bytes(b"new fixture")
+            os.replace(replacement, source)
+
+            self.assertIsNone(
+                core.reusable_review_identity(source, row)
+            )
+
+            fresh = core.PreviewRow(str(source))
+
+            with patch.object(
+                core, "preview",
+                return_value=[fresh],
+            ) as inspect:
+                actual, reused = core.inspect_review_source(
+                    redirected,
+                    source,
+                    str(destination),
+                    index=7,
+                    previous=row,
+                )
+
+            self.assertFalse(reused)
+            self.assertIs(actual, fresh)
+
+            inspect.assert_called_once_with(
+                redirected,
+                [source],
+                str(destination),
+                start_index=7,
+                number_collisions=False,
+            )
+
+            # Failed rows never provide reusable state.
+
+            failed = core.PreviewRow(
+                str(source),
+                problems=["Malformed source"],
+            )
+            failed.identity = core.source_identity(
+                source.lstat()
+            )
+
+            self.assertIsNone(
+                core.reusable_review_identity(source, failed)
+            )
+
+    def test_shared_review_source_cancellation(self):
+        from kim_process import (
+            inspection_context,
+            ProcessError,
+        )
+
+        with inspection_context(cancelled=lambda: True):
+            with patch.object(
+                core, "preview",
+                side_effect=AssertionError(
+                    "Cancelled inspection must not begin"
+                ),
+            ):
+                with self.assertRaises(ProcessError):
+                    core.inspect_review_source(
+                        recipe(),
+                        "/unused/source.jpg",
+                    )
+
     def test_create_only_race_symlink_hardlink(self):
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp); staged = base/'stage'; staged.write_bytes(b'new')

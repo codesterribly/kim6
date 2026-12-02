@@ -15,7 +15,7 @@ from PySide6.QtWidgets import (QApplication, QDialog, QWidget, QVBoxLayout, QHBo
 from kim_dialog_buttons import style_button
 from kim_job import JobStatus, WarningGroups
 from kim_recipe_core import (CONCRETE_SCHEMA, AUTHORED_SCHEMA, RecipeError, PreviewRow, load_library, lookup_recipe,
-                             recipe_title, RecipeLibrary, library_groups, handler, preview, execute, approve_rows, block_output_collisions, number_review_outputs, load_remembered_values, save_remembered_values, clear_remembered_values)
+                             recipe_title, RecipeLibrary, library_groups, handler, preview, execute, approve_rows, block_output_collisions, number_review_outputs, ReviewOutputAllocator, load_remembered_values, save_remembered_values, clear_remembered_values)
 
 from kim_review_ui import (DestinationControls, exact_field, set_exact, restore_review_geometry,
                            clamp_review_geometry, restore_splitter, save_review_size)
@@ -412,165 +412,214 @@ class PreflightWorker(QThread):
         ):
             self.inspect_files()
 
+    @staticmethod
+    def numberable_review_row(row):
+        return (
+            row.approved is not None
+            and all(
+                problem.startswith(
+                    'Output collision: approved filename already exists:'
+                )
+                for problem in row.problems
+            )
+        )
+
+
+    def inspect_one_source(self, index, source, progress):
+        from kim_process import inspection_context
+        from kim_recipe_core import (
+            inspect_review_source,
+            reusable_review_identity,
+        )
+
+        cached_result = None
+        reused = False
+
+        try:
+            with inspection_context(
+                progress,
+                self.isInterruptionRequested,
+            ):
+                cached = self.reusable_rows.get(index - 1)
+                previous = None
+
+                if cached is not None:
+                    candidate, identity = cached
+                    if candidate.identity == identity:
+                        previous = candidate
+
+                row, reused = inspect_review_source(
+                    self.recipe,
+                    source,
+                    self.chosen,
+                    index=index,
+                    previous=previous,
+                )
+
+                identity = reusable_review_identity(
+                    source, row
+                )
+
+                if (
+                    identity is not None
+                    and not self.isInterruptionRequested()
+                ):
+                    cached_result = (
+                        copy.deepcopy(row),
+                        identity,
+                    )
+
+            if self.binding_error:
+                row.problems.append(self.binding_error)
+
+            if (
+                self.recipe['destination'].get('ask')
+                and not self.chosen
+            ):
+                row.problems.append(
+                    'Choose an output directory before running.'
+                )
+
+        except Exception as exc:
+            row = PreviewRow(
+                str(source), problems=[str(exc)]
+            )
+
+        if self.isInterruptionRequested():
+            row = PreviewRow(
+                str(source),
+                properties={'_cancelled': True},
+            )
+
+        return row, reused, cached_result
+
+    def inspection_worker_count(self):
+        from kim_recipe_core import review_worker_count
+
+        return review_worker_count(
+            self.files,
+            enabled=self.number_batch_collisions,
+        )
+
+    def ordered_inspections(self):
+        from kim_recipe_core import ordered_review_inspections
+
+        workers = self.inspection_worker_count()
+
+        def started(index, source):
+            self.file_started.emit(
+                str(source), index + 1, len(self.files)
+            )
+
+        def inspect(index, source):
+            return self.inspect_one_source(
+                index + 1,
+                source,
+                self.stage_changed.emit
+                if workers == 1 else lambda _: None,
+            )
+
+        def completed(index, result):
+            if result[2] is not None:
+                self.completed_rows[index] = result[2]
+
+        for index, result in ordered_review_inspections(
+            self.files,
+            inspect,
+            self.isInterruptionRequested,
+            workers=workers,
+            started=started,
+            completed=completed,
+            omit_overlay_metadata=self.omit_overlay_metadata,
+        ):
+            yield index + 1, result
+
     def inspect_files(self):
         inspected_rows = []
+        provisional_rows = []
 
-        for index, source in enumerate(self.files, 1):
+        allocator = (
+            ReviewOutputAllocator()
+            if self.number_batch_collisions
+            else None
+        )
+
+        for index, result in self.ordered_inspections():
+            row, reused, cached_result = result
+
+            if reused:
+                self.reused_count += 1
+
+            if cached_result is not None:
+                self.completed_rows[index - 1] = cached_result
+
             if self.isInterruptionRequested():
                 self.cancelled = True
                 break
-
-            self.file_started.emit(
-                str(source), index, len(self.files)
-            )
-
-            try:
-                from kim_process import inspection_context
-
-                with inspection_context(
-                    self.stage_changed.emit,
-                    self.isInterruptionRequested
-                ):
-                    from kim_recipe_core import (
-                        rebind_review_row,
-                        source_identity,
-                    )
-
-                    cached = self.reusable_rows.get(index - 1)
-                    row = None
-
-                    if cached is not None:
-                        previous, identity = cached
-
-                        try:
-                            actual = source_identity(
-                                Path(source).lstat()
-                            )
-
-                            if actual != identity:
-                                raise RecipeError(
-                                    'Source changed during review.'
-                                )
-
-                            if previous.source != str(source):
-                                raise RecipeError(
-                                    'Source selection changed.'
-                                )
-
-                            if previous.approved is not None:
-                                row = rebind_review_row(
-                                    self.recipe,
-                                    previous,
-                                    self.chosen,
-                                )
-                            else:
-                                # Destination-independent failures
-                                # may also be reused. No publication
-                                # state is created for these rows.
-                                row = copy.deepcopy(previous)
-
-                            self.reused_count += 1
-
-                        except (OSError, ValueError):
-                            row = None
-
-                    if row is None:
-                        row = preview(
-                            self.recipe,
-                            [source],
-                            self.chosen,
-                            start_index=index
-                        )[0]
-
-                    # Store the original, unnumbered plan before
-                    # destination collision allocation.
-                    if not self.isInterruptionRequested():
-                        try:
-                            identity = source_identity(
-                                Path(source).lstat()
-                            )
-
-                            reusable_failure = (
-                                row.approved is None
-                                and bool(row.problems)
-                                and any(
-                                    'Trailer data after PNG IEND'
-                                    in problem
-                                    for problem in row.problems
-                                )
-                            )
-
-                            if (
-                                (
-                                    row.approved is not None
-                                    and row.identity == identity
-                                )
-                                or reusable_failure
-                            ):
-                                self.completed_rows[index - 1] = (
-                                    copy.deepcopy(row),
-                                    identity,
-                                )
-
-                        except OSError:
-                            pass
-
-                if self.binding_error:
-                    row.problems.append(self.binding_error)
-
-                if (
-                    self.recipe['destination'].get('ask')
-                    and not self.chosen
-                ):
-                    row.problems.append(
-                        'Choose an output directory before running.'
-                    )
-
-            except Exception as exc:
-                row = PreviewRow(
-                    str(source), problems=[str(exc)]
-                )
-
-            if self.isInterruptionRequested():
-                self.cancelled = True
-                row = PreviewRow(
-                    str(source),
-                    properties={'_cancelled': True}
-                )
 
             inspected_rows.append(row)
 
-            # Resolve individual output conflicts for immediate
-            # inspection feedback. Final batch approval still uses
-            # the original rows and cross-image collision checks.
+            # Allocate ordinary Recipe outputs in original
+            # selection order. Retain the unnumbered rows for
+            # a fresh allocation if the directory changes.
             provisional = copy.deepcopy(row)
+
             if not provisional.properties.get('_cancelled'):
-                number_review_outputs([provisional])
-            self.inspected.emit(provisional, index - 1)
+                if allocator is not None:
+                    if self.numberable_review_row(provisional):
+                        allocator.allocate(provisional)
+                else:
+                    number_review_outputs([provisional])
+
+            if allocator is not None:
+                provisional_rows.append(provisional)
+                # Never share a mutable retained row with the UI.
+                self.inspected.emit(
+                    copy.deepcopy(provisional), index - 1
+                )
+            else:
+                self.inspected.emit(provisional, index - 1)
 
             if self.cancelled:
                 break
+
+        if self.isInterruptionRequested():
+            self.cancelled = True
 
         if (
             not self.cancelled
             and not self.isInterruptionRequested()
             and len(inspected_rows) == len(self.files)
         ):
-            # Block intra-batch duplicate output targets fail-closed before
-            # resolving pre-existing filenames on disk. Conflicting selected
-            # sources must never be silently renumbered into separate outputs.
+            # Ordinary Recipes allocate unique output filenames
+            # across the selection before approval. Specialized
+            # standalone operations retain strict duplicate handling.
+            # Publication must use the final reviewed filenames.
             if self.number_batch_collisions:
-                eligible = [
-                    row for row in inspected_rows
-                    if row.approved is not None
-                    and all(
-                        problem.startswith(
-                            'Output collision: approved filename already exists:'
-                        )
-                        for problem in row.problems
+                # Normally the incremental allocation is already
+                # authoritative. If a competing file appeared
+                # during inspection, allocate again from the
+                # original, unnumbered processing plans.
+                changed = any(
+                    self.numberable_review_row(original)
+                    and (
+                        bool(allocated.problems)
+                        or os.path.lexists(allocated.output)
                     )
-                ]
-                number_review_outputs(eligible)
+                    for original, allocated in zip(
+                        inspected_rows, provisional_rows
+                    )
+                )
+
+                if changed:
+                    eligible = [
+                        row for row in inspected_rows
+                        if self.numberable_review_row(row)
+                    ]
+                    number_review_outputs(eligible)
+                else:
+                    inspected_rows = provisional_rows
+
             else:
                 block_output_collisions(inspected_rows)
                 non_duplicate = [
@@ -2731,6 +2780,7 @@ class RunRecipeDialog(QDialog):
         self.cancel_button.setText(
             'Cancel all' if self.operation_title else 'Cancel inspection'
         )
+        self.preflight_batch_started = time.monotonic()
         worker.start()
 
     @Slot(str,int,int)
@@ -2743,7 +2793,7 @@ class RunRecipeDialog(QDialog):
             or str(self.files[index - 1]) != str(source)
         ):
             return
-        self.preflight_active=(source,index,total,'Inspecting source',time.monotonic())
+        self.preflight_active=(source,index,total,'Inspecting source',self.preflight_batch_started)
         item.setText(1,'Inspecting')
         self.refresh_preflight_status()
 

@@ -573,39 +573,36 @@ def build_recipe_review(
 
     cache = review_cache if review_cache is not None else {}
 
-    for index, path in enumerate(files):
-        checkpoint()
+    prior_cache = dict(cache)
 
-        if cancelled():
-            raise ValueError('Planning cancelled')
+    def inspect_one(index, path):
+        with inspection_context(
+            progress=lambda _: None,
+            cancelled=cancelled,
+        ):
+            return inspect_entry(index, path)
 
-        progress(index, len(files), str(path))
-
+    def inspect_entry(index, path):
         cache_key = (
             'recipe-review',
             os.path.abspath(path),
         )
 
-        cached = cache.get(cache_key)
+        cached = prior_cache.get(cache_key)
 
-        row = None
+        previous = None
+        previous_entry = None
 
         if cached is not None:
             previous, previous_entry = cached
 
-            try:
-                row = core.rebind_review_row(recipe, previous)
-            except (OSError, ValueError):
-                cache.pop(cache_key, None)
+        row, reused = core.inspect_review_source(
+            recipe,
+            path,
+            previous=previous,
+        )
 
-        reused = row is not None
 
-        if row is None:
-            row = core.preview(
-                recipe, [path], number_collisions=False
-            )[0]
-
-        rows.append(row)
 
         entry = {
             'source': str(path),
@@ -692,16 +689,44 @@ def build_recipe_review(
                         'be determined: ' + str(exc)
                     )
 
-        if row.approved is not None:
-            cache[cache_key] = (
+
+        checkpoint()
+
+        return cache_key, row, entry
+
+    def remember(index, result):
+        key, row, entry = result
+
+        if core.reusable_review_identity(
+            files[index], row
+        ) is not None:
+            cache[key] = (
                 copy.deepcopy(row),
                 copy.deepcopy(entry),
             )
+        else:
+            cache.pop(key, None)
 
+    for index, result in core.ordered_review_inspections(
+        files,
+        inspect_one,
+        cancelled,
+        started=lambda index, path:
+            progress(index, len(files), str(path)),
+        completed=remember,
+    ):
+        key, row, entry = result
+
+        rows.append(row)
         entries.append(entry)
 
         if entry_ready:
             entry_ready(index, copy.deepcopy(entry))
+
+    checkpoint()
+
+    if cancelled() or len(rows) != len(files):
+        raise ValueError('Planning cancelled')
 
     core.number_review_outputs(rows)
     core.block_output_collisions(rows)
