@@ -37,7 +37,7 @@ if sys.argv[1] == 'flip-output-review':
             if options.get('destination'):
                 ui.QFileDialog.getExistingDirectory = lambda *args: options['destination']
                 button = next(button for button in dialog.findChildren(ui.QPushButton)
-                              if button.text() == 'Change destination…')
+                              if button.text() == 'Change Destination…')
                 button.click()
             if not dialog.apply.isEnabled():
                 rows = [{'source': row['path'], 'target': None,

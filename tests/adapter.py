@@ -572,6 +572,11 @@ def main():
             owned(value)
         return subprocess.call([shutil.which('cmp', path=os.defpath), *args])
     elif tool == "stat":
+        if (len(args) == 4
+                and args[:3] == ["-Lc", "%d:%i", "--"]):
+            info = owned(args[3]).stat()
+            print(f"{info.st_dev}:{info.st_ino}")
+            return 0
         if len(args) != 4 or args[:1] != ["-c"] or args[2] != "--":
             raise ValueError("unsupported stat invocation")
         info = owned(args[3]).lstat()

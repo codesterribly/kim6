@@ -15,6 +15,7 @@ class DolphinUIAuditTests(unittest.TestCase):
     def _simulate_email_options_cancel(self):
         """Simulate cancellation at the current Qt dialog boundary."""
         import shlex
+        import sys
 
         marker = self.w.control / "email-options-cancelled"
         executable = self.w.bin / "python3"
@@ -25,15 +26,18 @@ class DolphinUIAuditTests(unittest.TestCase):
             raise RuntimeError(
                 "Expected isolated Python interpreter symlink"
             )
+        if executable.resolve() != Path(sys.executable).resolve():
+            raise RuntimeError("Unexpected test-local Python target")
         executable.unlink()
 
         executable.write_text(
             "#!/bin/sh\n"
-            'if [ "$2" = "email-options" ]; then\n'
+            'if [ "${1##*/}" = "kim_action_dialog.py" ] '
+            '&& [ "$2" = "email-options" ]; then\n'
             f"  printf cancelled > {shlex.quote(str(marker))}\n"
             "  exit 130\n"
             "fi\n"
-            "exit 97\n"
+            f'exec {shlex.quote(sys.executable)} "$@"\n'
         )
         executable.chmod(0o700)
         return marker

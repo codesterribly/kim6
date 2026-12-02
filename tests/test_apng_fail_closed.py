@@ -95,13 +95,6 @@ if helper == "kim_action_dialog.py":
             sys.exit(97)
         sys.exit(0)
 
-if helper == "kim_webexport_review.py":
-    fields = Path(sys.argv[2]).read_bytes().split(nul)
-    if b"Animated PNG export is unsupported" not in fields:
-        sys.exit(97)
-    (control / "apng-webexport-blocked").write_text("blocked")
-    sys.exit(130)
-
 os.execv(sys.executable, [sys.executable, *sys.argv[1:]])
 """
         )
@@ -121,21 +114,15 @@ os.execv(sys.executable, [sys.executable, *sys.argv[1:]])
             self.w.root.rglob(".kimng-stage.*")
         ))
 
-        if command == "webexport":
-            self.assertTrue(
-                (self.w.control / "apng-webexport-blocked").is_file(),
-                result.events,
-            )
-        else:
-            self.assertTrue(
-                (self.w.control / "apng-resize-blocked").is_file(),
-                result.events,
-            )
-            self.assertTrue(any(
-                "Animated PNG" in " ".join(call["argv"])
-                for call in result.calls
-                if call["tool"] == "kdialog"
-            ), result.events)
+        self.assertTrue(
+            (self.w.control / "apng-resize-blocked").is_file(),
+            result.events,
+        )
+        self.assertTrue(any(
+            "Animated PNG" in " ".join(call["argv"])
+            for call in result.calls
+            if call["tool"] == "kdialog"
+        ), result.events)
 
     def test_resize_refuses_real_animated_png(self):
         self.assert_refused(
@@ -187,22 +174,126 @@ os.execv(sys.executable, [sys.executable, *sys.argv[1:]])
         )
 
     def test_webexport_refuses_animated_png(self):
+        from metadata_integrity import sha256_noatime
+        import os
+
         destination = self.w.path("exports")
         destination.mkdir()
 
-        self.w.respond(
-            "identify",
-            stdout="PNG|16|16|TopLeft|1|sRGB\n",
+        executable = shutil.which("exiftool")
+        self.assertIsNotNone(executable)
+
+        # Use actual metadata inspection on this owned APNG fixture.
+        adapter = self.w.bin / "exiftool"
+        self.assertTrue(adapter.is_symlink())
+        adapter.unlink()
+        adapter.symlink_to(executable)
+
+        repo = Path(__file__).resolve().parents[1]
+
+        # Age the fixture before inspection so atime changes are visible.
+        os.utime(
+            self.source,
+            ns=(10**18, 15 * 10**17),
         )
 
-        self.assert_refused(
-            "webexport",
-            "--output-dir", destination,
-            "--size", "8x8",
-            "--quality", "80",
-            "--format", "keep",
-            "--", self.source,
+        def signature():
+            info = self.source.stat()
+            return (
+                sha256_noatime(self.source),
+                info.st_size,
+                info.st_atime_ns,
+                info.st_mtime_ns,
+                info.st_ctime_ns,
+            )
+
+        before = signature()
+
+        script = r"""
+import sys
+
+sys.path.insert(0, sys.argv[1])
+
+import kim_recipe_core as core
+import kim_preview
+
+source, destination = sys.argv[2:4]
+
+recipe = core.resolve_web_export_preset(
+    "png",
+    640,
+    color="preserve",
+    destination=destination,
+)
+
+plan = kim_preview.build_plan(
+    "webexport",
+    "create",
+    [source],
+    config={
+        "recipe": recipe,
+        "format": "png",
+        "directory": destination,
+    },
+    seeds=[source],
+)
+
+assert len(plan["entries"]) == 1, plan
+
+entry = plan["entries"][0]
+
+assert entry["source"] == source, entry
+assert entry["status"] == "skip", entry
+assert "Animated PNG" in entry["skip_reason"], entry
+assert not entry.get("target"), entry
+
+try:
+    kim_preview.approve_recipe_review(plan)
+except ValueError as exc:
+    assert "No ready images" in str(exc), str(exc)
+else:
+    raise AssertionError("APNG-only review was authorized")
+
+results = core.execute(recipe, [source])
+
+assert len(results) == 1, results
+assert results[0]["ok"] is False, results
+assert "Animated PNG" in results[0]["error"], results
+assert not results[0].get("output"), results
+
+print("PASS: APNG skipped in Web Export review")
+print("PASS: Review approval refused")
+print("PASS: Direct Recipe execution refused")
+"""
+
+        result = self.w._run([
+            sys.executable,
+            "-B",
+            "-c",
+            script,
+            str(repo / "src/bin"),
+            str(self.source),
+            str(destination),
+        ])
+
+        self.assertEqual(
+            result.returncode, 0,
+            (result.stdout, result.stderr, result.events),
         )
+        self.assertIn(
+            "PASS: Direct Recipe execution refused",
+            result.stdout,
+        )
+        self.assertEqual(signature(), before)
+        self.assertFalse(result.outputs)
+        self.assertFalse(list(destination.iterdir()))
+        self.assertFalse(any(
+            call["tool"] == "magick"
+            for call in result.calls
+        ), result.calls)
+        self.assertFalse(list(
+            self.w.root.rglob(".kimng-stage.*")
+        ))
 
 
 if __name__ == "__main__":

@@ -569,8 +569,13 @@ class TestLosslessWorkflows(unittest.TestCase):
         inv = (repo / "install_inventory.sh").read_text()
         inst = (repo / "install.sh").read_text()
         self.assertIn("src/bin/kim_jpeg_lossless.py|bin/kim_jpeg_lossless.py|0644", inv)
-        self.assertIn("optional|jpegtran|libjpeg-turbo jpegtran", inst)
-        self.assertIn("libjpeg-turbo-progs", inst)
+        self.assertIn(
+            "optional|jpegtran|jpegtran|Lossless JPEG transforms",
+            inst.splitlines(),
+        )
+        self.assertIn("apt:jpegtran) echo libjpeg-turbo-progs ;;", inst)
+        self.assertIn("dnf:jpegtran) echo libjpeg-turbo-utils ;;", inst)
+        self.assertIn("pacman:jpegtran) echo libjpeg-turbo ;;", inst)
 
 
 class TestInstallerJpegtranProvisioning(unittest.TestCase):
