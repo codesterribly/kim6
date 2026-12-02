@@ -15,7 +15,9 @@ import stat
 from functools import lru_cache
 import sys
 from kim_image_encoding import FormatRegistry, format_class, output_coder
-from kim_process import open_inspection_fd, run_process, inspection_context, checkpoint
+from kim_process import (PNG_SIGNATURE, checkpoint, inspection_context, is_psd_header,
+                         open_inspection_fd, png_review_features, psd_selection_status, run_process,
+                         selection_identity_status, webp_review_features)
 
 
 def identity(path):
@@ -396,20 +398,21 @@ def conversion_plan(entry,config,registry):
     if not capabilities.supports(coder, "write"):
         raise ValueError('Requested encoder is unavailable: '+fmt.upper())
     with inspection_path(entry['source']) as (opened,fd):
-        with os.fdopen(os.dup(fd),'rb') as stream: signature=stream.read(26)
-        psd=signature.startswith(b'8BPS')
+        signature = os.pread(fd, 26, 0)
+        svg = Path(entry['source']).suffix.lower() == '.svg'
+        psd = not svg and is_psd_header(signature)
         source_alpha = False
         source_depth = None
 
         if (
-            signature.startswith(bytes((137, 80, 78, 71, 13, 10, 26, 10)))
+            signature.startswith(PNG_SIGNATURE)
             and signature[12:16] == b'IHDR'
             and len(signature) >= 26
         ):
             source_depth = signature[24]
             source_alpha = signature[25] in (4, 6)
 
-        if Path(entry['source']).suffix.lower() == '.svg':
+        if svg:
             from kim_icon_core import conversion_raster
 
             try:
@@ -468,41 +471,12 @@ def conversion_plan(entry,config,registry):
             input_format=records[0][0]; frames=len(records)
         # Container control chunks, never a decoded frame count for preview.
         animated=False
-        with os.fdopen(os.dup(fd),'rb') as stream:
-            stream.seek(0); sig=stream.read(12)
-            if sig.startswith(b'\x89PNG\r\n\x1a\n') or (sig[:4]==b'RIFF' and sig[8:]==b'WEBP'):
-                import struct
-                png=sig.startswith(b'\x89PNG'); stream.seek(8 if png else 12)
-                size=os.fstat(fd).st_size
-                while stream.tell()+8<=size:
-                    checkpoint()
-                    raw=stream.read(8)
-                    length,tag=struct.unpack('>I4s',raw) if png else (lambda t,n:(n,t))(*struct.unpack('<4sI',raw))
-                    if stream.tell()+length+(4 if png else length%2)>size: raise ValueError('Truncated image container.')
-                    if tag in (b'acTL',b'ANIM',b'ANMF'):
-                        animated=True
-
-                    if png and tag == b'tRNS':
-                        source_alpha = True
-
-                    if not png and tag == b'ALPH':
-                        source_alpha = True
-
-                    if not png and tag == b'VP8X' and length:
-                        flags = stream.read(1)
-                        source_alpha |= bool(
-                            flags and flags[0] & 0x10
-                        )
-                        stream.seek(-1, 1)
-
-                    if not png and tag == b'VP8L' and length >= 5:
-                        header = stream.read(5)
-                        source_alpha |= bool(
-                            header[0] == 0x2f and header[4] & 0x10
-                        )
-                        stream.seek(-5, 1)
-
-                    stream.seek(length+(4 if png else length%2),1)
+        if signature.startswith(PNG_SIGNATURE):
+            animated, transparent = png_review_features(fd)
+            source_alpha |= transparent
+        elif signature[:4] == b'RIFF' and signature[8:12] == b'WEBP':
+            animated, transparent = webp_review_features(fd)
+            source_alpha |= transparent
         _,ext=split_name(entry['source'])
         entry['input_format']=input_format
         entry['psd']=psd
@@ -954,7 +928,7 @@ def verify_entry(entry):
     if target_snapshot(entry['target'])!=entry['destination']: raise ValueError('Destination changed after preview: '+entry['target'])
 
 
-def verify_plan(plan):
+def verify_dependencies(plan):
     config = plan.get('config') or {}
 
     if config.get('kind') in (
@@ -990,10 +964,14 @@ def verify_plan(plan):
                 'Review again.'
             )
 
-    if not plan['entries']: raise ValueError('No selected images.')
     if plan.get('operation') == 'location':
-        from kim_location import verify_dependencies
-        verify_dependencies(plan)
+        from kim_location import verify_dependencies as verify_location
+        verify_location(plan)
+
+
+def verify_plan(plan):
+    if not plan['entries']: raise ValueError('No selected images.')
+    verify_dependencies(plan)
     for entry in plan['entries']: verify_entry(entry)
 
 
@@ -3174,41 +3152,48 @@ def qt_classes():
     return PreviewView,PlanWorker,PreviewDialog
 
 
+def _plan_stamp(stream):
+    info = os.fstat(stream.fileno())
+    return f'{info.st_dev}:{info.st_ino}:{info.st_size}:{info.st_mtime_ns}:{info.st_ctime_ns}'
+
+
+def nul_fields(fields):
+    if any(not isinstance(field, str) or '\0' in field for field in fields):
+        raise ValueError('Invalid approved field.')
+    sys.stdout.buffer.write(b''.join(os.fsencode(field) + b'\0' for field in fields))
+
+
+def approved_arguments(entry, operation):
+    if entry['status'] == 'skip' or operation not in ('copyright', 'date'):
+        return []
+    if operation == 'date' and 'epoch_ns' in entry['date_result']:
+        epoch = entry['date_result']['epoch_ns']
+        if type(epoch) is not int:
+            raise ValueError('Invalid approved timestamp.')
+        return [str(epoch)]
+    values = entry['args']
+    if not isinstance(values, list) or not values or not all(
+        isinstance(arg, str) and arg.startswith('-') and '=' in arg for arg in values
+    ):
+        raise ValueError('Invalid approved metadata arguments.')
+    return values
+
+
 def main():
     command,path,*args=sys.argv[1:]
     if command=='selection-identities':
-        seen = set()
-
-        for source in (path, *args):
-            info = os.stat(source)
-            key = (info.st_dev, info.st_ino)
-
-            if key in seen:
-                print(
-                    'The same file was selected more than once. '
-                    'Nothing was changed.',
-                    file=sys.stderr,
-                )
-                return 2
-
-            seen.add(key)
-
-        return 0
+        status = selection_identity_status((path, *args))
+        if status == 1:
+            print('The same file was selected more than once. Nothing was changed.', file=sys.stderr)
+            return 2  # Historical preview command's duplicate status.
+        return status
 
     if command=='any-psd':
-        try:
-            for source in (path, *args):
-                if Path(source).suffix.lower() == '.svg':
-                    continue
-                with inspection_path(source) as (_, fd):
-                    if os.read(fd, 4) == b'8BPS':
-                        return 0
-        except (OSError, ValueError) as exc:
-            print('Source inspection: ' + str(exc), file=sys.stderr)
-            return 2
-        return 1
+        sources = (source for source in (path, *args) if Path(source).suffix.lower() != '.svg')
+        status = psd_selection_status(sources)
+        return 2 if status == 125 else status  # historical preview batch error
     if command=='is-psd':
-        with inspection_path(path) as (_,fd): return 0 if os.read(fd,4)==b'8BPS' else 1
+        return psd_selection_status([path])
     if command=='conversion-check':
         frames,apng,webp,fmt,policy,ext,scan,optimize,bmp=args
         print(conversion_rules(path,int(frames),apng=='true',webp=='true',
@@ -3241,15 +3226,40 @@ def main():
 
         save_plan(path+'.approved',dialog.plan)
     else:
-        plan=json.loads(Path(path).read_text())
-        if command=='verify': verify_plan(plan)
+        expected_stamp = os.environ.get('KIM_APPROVED_STAMP')
+        with open(path, 'rb') as stream:
+            stamp = _plan_stamp(stream)
+            plan = json.load(stream)
+            if stamp != _plan_stamp(stream):
+                raise ValueError('Approved plan changed while reading.')
+        if command == 'verify-stamp':
+            verify_plan(plan)
+            print(stamp)
+        elif expected_stamp and expected_stamp != stamp:
+            raise ValueError('Approved plan changed after verification.')
+        elif command=='verify': verify_plan(plan)
         elif command=='policy': print(plan['policy'])
         elif command=='config': print(plan['config'][args[0]])
         elif command=='guard':
-            if plan.get('operation') == 'location':
-                from kim_location import verify_dependencies
-                verify_dependencies(plan)
-            target=absolute(args[0]); entry=next(e for e in plan['entries'] if e.get('target')==target); verify_entry(entry)
+            verify_dependencies(plan)
+            target = absolute(args[0])
+            if len(args) == 2:
+                source = absolute(args[1])
+                entry = next(e for e in plan['entries'] if e['source'] == source)
+                if entry['target'] != target or entry['status'] != 'change':
+                    raise ValueError('Output is outside the approved entry.')
+            else:
+                entry = next(e for e in plan['entries'] if e.get('target') == target)
+            verify_entry(entry)
+        elif command == 'rename-targets':
+            if plan['operation'] != 'rename':
+                raise ValueError('Expected an approved rename plan.')
+            index = {e['source']: e['target'] for e in plan['entries']}
+            if len(index) != len(plan['entries']):
+                raise ValueError('Duplicate approved source.')
+            if len(args) != len(index) or any(not os.path.isabs(target) for target in index.values()):
+                raise ValueError('Incomplete approved rename targets.')
+            nul_fields([index[absolute(source)] for source in args])
         elif command == 'sources':
             if plan.get('operation') not in ('date', 'convert'):
                 raise ValueError('Unsupported approved source inventory.')
@@ -3267,13 +3277,18 @@ def main():
             )
         elif command == 'entry':
             # One pre-item observation; publication guards still reload the plan.
-            if plan.get('operation') == 'location':
-                from kim_location import verify_dependencies
-                verify_dependencies(plan)
+            verify_dependencies(plan)
             source = absolute(args[0])
             entry = next(e for e in plan['entries'] if e['source'] == source)
             verify_entry(entry)
-            sys.stdout.buffer.write(b''.join(value.encode() + b'\0' for value in (entry['status'], entry['target'])))
+            fields = [entry['status'], entry['target']]
+            if len(args) == 2:
+                operation = args[1]
+                if plan['operation'] != operation or entry['status'] not in ('change', 'skip'):
+                    raise ValueError('Unexpected approved operation or entry state.')
+                values = approved_arguments(entry, operation)
+                fields.extend([str(len(values)), *values])
+            nul_fields(fields)
         elif command in ('target','args','state','date'):
             source=absolute(args[0]); entry=next(e for e in plan['entries'] if e['source']==source)
             if command=='target': print(entry['target'])

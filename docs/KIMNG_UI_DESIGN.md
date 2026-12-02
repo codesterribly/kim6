@@ -213,9 +213,12 @@ unnecessarily restrictive label.
   output directories.
 - UI09-002 MUST distinguish existing-file and intra-batch
   conflicts and show affected items and reasons.
-- UI09-003 MAY propose deterministic collision numbering
-  before approval where the operation permits it. Display
-  the exact resulting filename and warning.
+- UI09-003 SHOULD automatically allocate a deterministic
+  available numbered filename during planning for independent
+  create-only derivatives where the operation supports it.
+  Display the exact resulting filename before approval.
+  A collision arising after approval MUST block publication
+  or require renewed approval; never silently rename.
 - UI09-004 MUST NOT silently rename or redirect a target
   after approval.
 - UI09-005 MUST protect originals and require established
@@ -284,6 +287,144 @@ to be displayed for a selected image.
 - UI10-019 MUST disclose independent partial approval concisely.
   Use Only ready images will be processed where appropriate.
   Retain individual reasons and status filtering.
+
+## UI10A: Preservation classifications
+
+These classifications apply to each planned derivative independently.
+They are not execution outcomes or file-type classifications.
+
+- UI10A-001 MUST classify a reviewed derivative as **Ready**,
+  **Partial** or **Blocked**.
+- UI10A-002 **Ready** means the requested operation can produce a
+  verified derivative without an additional known preservation loss.
+  It does not mean the derivative is byte-identical to the source.
+- UI10A-003 **Partial** means the derivative remains valid and
+  actionable, but a known preservation limitation requires a
+  disclosed omission, re-encoding, invalidated signature removal,
+  or comparable consequence beyond the requested transformation.
+- UI10A-004 **Blocked** means the requested derivative cannot
+  currently be produced and verified safely under an approved plan.
+- UI10A-005 MUST permit Ready and Partial entries to proceed through
+  the same mandatory Review Changes authorization. Partial does
+  not bypass validation, source protection, or publication guards.
+- UI10A-006 MUST show the exact limitation and affected component
+  for every Partial entry. Multiple applicable limitations must
+  all be represented.
+- UI10A-007 MUST summarize Ready, Partial and Blocked counts
+  independently. Do not count Partial entries as Ready.
+- UI10A-008 MUST provide filtering by the three classifications
+  in applicable review inventories. Filtering must not alter
+  execution authorization or frozen source/output bindings.
+- UI10A-009 MUST retain blocked-entry reasons and permit inspection
+  of their source and proposed operation.
+- UI10A-010 SHOULD consolidate identical batch warnings while
+  retaining source-specific traceability in technical details.
+- UI10A-011 MUST distinguish preservation warnings from ordinary
+  progress and informational messages. Only substantive known
+  preservation losses make an otherwise valid entry Partial.
+- UI10A-012 MUST not silently drop unsupported auxiliary content.
+  When a safe, verified fallback exists, offer Partial with
+  explicit disclosure rather than blocking unnecessarily.
+- UI10A-013 MUST not reclassify an invalid derivative as Partial
+  merely because the user would accept losing content.
+
+- UI10A-014 MUST avoid duplicating preservation warnings in selected-image property tables when Show Details already provides them.
+- UI10A-015 MUST use Ready, Partial and Blocked as the user-facing classifications.
+
+The Review Changes execution count includes both Ready and Partial
+entries. Blocked entries remain excluded under the existing
+independent-partial-approval rules. Existing accepted specialized
+workflows retain their publication contracts.
+
+- UI10A-016 MUST display the actual known image capture date,
+  not a metadata tag name or source-priority description.
+  Missing dates must not be invented.
+- UI10A-017 MUST label the image's AI metadata summary "AI".
+  When no recognized fields are present, display
+  "No recognized fields detected" without generic provenance
+  disclaimers.
+- UI10A-018 MUST restore the invoking Review Changes controls
+  when a Recipe Editor closes, including through its window
+  close button. Preserve unsaved-draft protection and any
+  valid reviewed plan when the recipe is unchanged.
+
+- UI10A-019 MUST show separate capture date and capture time
+  values when those values are known. The time-only row must
+  not repeat the capture date.
+- UI10A-020 MUST omit indeterminate future file-modification
+  timestamps from planned metadata properties when the only
+  available value is the eventual export time.
+- UI10A-021 MUST visually subdue absent or unset metadata
+  values, including italic treatment. Explicit removals and
+  preservation losses must remain clearly readable.
+- UI10A-022 MUST provide the established Cancel control in
+  the Recipe Editor when launched from Review Changes.
+  Back remains at the left; Cancel uses the standard
+  cancel styling at the right.
+- UI10A-023 MUST preserve the unsaved-change guard and
+  restore the invoking Review Changes controls after
+  Back, Cancel or a permitted window close.
+
+- UI10A-024 MUST render absent and unset metadata
+  values in the actual grouped RecipePreviewTree using
+  subdued italic text. Styling an unrelated flat table
+  does not satisfy this requirement.
+- UI10A-025 MUST display Blocked images in the
+  source inventory with subdued italic text in both
+  columns while keeping them selectable and inspectable.
+  Ready, Partial, and normal execution statuses retain
+  their standard appearance.
+
+### Accepted unavailable and blocked presentation (December 2, 2026)
+
+The Recipe Review Changes implementation was visually accepted
+on homebase using KDE Plasma 6 and Breeze on December 2, 2026.
+The following behavior is the common standard for KIMng.
+
+- UI-PRES-001 MUST render absent, unset, unavailable and
+  inapplicable property values in subdued, italic text.
+  Property labels remain normally styled.
+- UI-PRES-002 MUST distinguish these values from explicit
+  removals, changes, conflicts, warnings and errors. Those
+  meaningful conditions retain normal readable emphasis.
+- UI-PRES-003 MUST render Blocked source-list entries in
+  subdued, italic text across filename and status columns.
+  Where Skipped means an excluded, non-actionable source,
+  the same appearance SHOULD be used.
+- UI-PRES-004 MUST keep Blocked and Skipped entries enabled,
+  selectable, inspectable, sortable and filterable.
+  Text status and accessible explanations remain mandatory.
+- UI-PRES-005 MUST retain ordinary text for Ready and Partial
+  entries. Partial preservation warnings remain available
+  through Review Changes details.
+- UI-PRES-006 MUST update presentation when inspection,
+  validation or planning changes an entry's status.
+- UI-PRES-007 MUST use theme-aware, readable contrast.
+  Disabled-widget styling is not a substitute for clearly
+  representing an informational absence.
+- UI-PRES-008 MUST apply these rules to the actual displayed
+  widget, including grouped trees, tables, source lists,
+  metadata field editors and specialized review controls.
+  Tests of an unused or alternate widget do not qualify.
+- UI-PRES-009 MUST provide targeted Qt tests and installed
+  KDE/Dolphin visual acceptance for each migrated dialog.
+- UI-PRES-010 MUST implement the common policy through shared
+  styling helpers where feasible, retaining the current
+  accepted Recipe presentation and avoiding duplicated
+  per-dialog color and font calculations.
+
+Initial accepted scope: Recipe Review Changes, including
+grouped property values and Blocked source entries.
+
+Pending migration: Metadata Browser, Metadata Editor,
+GPS viewing/editing, Resize/Crop/Rotate/Flip, Convert/Compress,
+Icon Generator, Web Export/Gallery, Watermark,
+Rename/Set Dates/Organize Metadata, and other image review
+interfaces that display blocked entries or unavailable values.
+
+This is a presentation standard only. It does not change
+processing eligibility, publication plans, metadata values,
+or source-integrity protection.
 
 ## UI11: Navigation and state
 

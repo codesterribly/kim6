@@ -162,6 +162,61 @@ class OperationPicker(QDialog):
 
 
 
+from PySide6.QtCore import QSize
+from PySide6.QtWidgets import QStyledItemDelegate, QStyleOptionViewItem
+
+
+class PublicationValueDelegate(QStyledItemDelegate):
+    def initStyleOption(self, option, index):
+        super().initStyleOption(option, index)
+
+        if (
+            index.column() == 1
+            and index.parent().isValid()
+        ):
+            option.features |= QStyleOptionViewItem.WrapText
+            option.textElideMode = Qt.ElideNone
+
+    def sizeHint(self, option, index):
+        size = super().sizeHint(option, index)
+
+        if (
+            index.column() != 1
+            or not index.parent().isValid()
+        ):
+            return size
+
+        from PySide6.QtGui import QTextLayout, QTextOption
+
+        text = str(index.data() or "")
+        view = self.parent()
+        width = max(40, view.columnWidth(1) - 12)
+
+        layout = QTextLayout(text, option.font)
+        settings = QTextOption()
+        settings.setWrapMode(
+            QTextOption.WrapAtWordBoundaryOrAnywhere
+        )
+        layout.setTextOption(settings)
+        layout.beginLayout()
+
+        height = 0.0
+
+        while True:
+            line = layout.createLine()
+            if not line.isValid():
+                break
+            line.setLineWidth(width)
+            height += line.height()
+
+        layout.endLayout()
+
+        return QSize(
+            size.width(),
+            max(size.height(), int(height + 8)),
+        )
+
+
 class RecipePreviewTree(QTreeWidget):
     """Read-only grouping of the existing Recipe planner properties."""
 
@@ -204,6 +259,14 @@ class RecipePreviewTree(QTreeWidget):
         self.setSelectionMode(QTreeWidget.ExtendedSelection)
         self.setEditTriggers(QTreeWidget.NoEditTriggers)
         self.setAccessibleName("Grouped Recipe preview properties")
+        self.setWordWrap(True)
+        self.setUniformRowHeights(False)
+        self.setItemDelegateForColumn(
+            1, PublicationValueDelegate(self)
+        )
+        self.header().sectionResized.connect(
+            lambda *_: self.doItemsLayout()
+        )
 
         header = self.header()
         header.setSectionResizeMode(0, QHeaderView.Interactive)
@@ -347,6 +410,51 @@ class RecipePreviewTree(QTreeWidget):
                     item = QTreeWidgetItem([name, value])
                     item.setToolTip(0, name)
                     item.setToolTip(1, value)
+                    item.setTextAlignment(
+                        0, Qt.AlignLeft | Qt.AlignTop
+                    )
+                    item.setTextAlignment(
+                        1, Qt.AlignLeft | Qt.AlignTop
+                    )
+                    # Absent or unset values are secondary
+                    # information, not disabled controls.
+                    if value.casefold().startswith((
+                        "not included",
+                        "not set",
+                        "no recognized fields detected",
+                        "none detected",
+                        "not available",
+                        "absent",
+                    )):
+                        from PySide6.QtGui import (
+                            QBrush, QColor, QPalette,
+                        )
+
+                        font = item.font(1)
+                        font.setItalic(True)
+                        item.setFont(1, font)
+
+                        palette = self.palette()
+                        foreground = palette.color(
+                            QPalette.ColorRole.Text
+                        )
+                        background = palette.color(
+                            QPalette.ColorRole.Base
+                        )
+
+                        muted = QColor(
+                            round(foreground.red() * 0.45
+                                  + background.red() * 0.55),
+                            round(foreground.green() * 0.45
+                                  + background.green() * 0.55),
+                            round(foreground.blue() * 0.45
+                                  + background.blue() * 0.55),
+                        )
+
+                        item.setForeground(
+                            1, QBrush(muted)
+                        )
+
                     group.addChild(item)
 
                 expanded = self.expanded_preferences[title]
@@ -380,7 +488,7 @@ class RecipePreviewTree(QTreeWidget):
 
         if available > 100:
             self.setColumnWidth(
-                0, min(max(155, preferred), int(available * 0.46))
+                0, min(max(130, preferred), int(available * 0.38))
             )
 
     def remember_expansion(self, item):
@@ -4943,10 +5051,14 @@ class RecipeDialog(QDialog):
 
     def closeEvent(self, event):
         self.run_request = None
-        if self.widget.prepare_close():
-            event.accept()
-        else:
+        if not self.widget.prepare_close():
             event.ignore()
+            return
+        # Complete the dialog directly. Calling the base closeEvent()
+        # can invoke our overridden reject(), repeating prepare_close().
+        # done() emits finished() without a second unsaved-change check.
+        self.done(QDialog.Rejected)
+        event.accept()
 
 
 def make_editor_dialog(parent=None, from_run=False, files=(), recipe=None, repair=False, *, dev_draft=None):
@@ -5015,6 +5127,13 @@ def make_editor_dialog(parent=None, from_run=False, files=(), recipe=None, repai
         lambda checked=False: widget.load_photos_and_run()
     )
     buttons.addWidget(dialog.choose_images_button)
+
+    if from_run:
+        cancel = QPushButton('Cancel')
+        style_button(cancel, 'cancel')
+        cancel.clicked.connect(dialog.reject)
+        dialog.cancel_button = cancel
+        buttons.addWidget(cancel)
 
     def sync_selected_images():
         count = len(widget.files)

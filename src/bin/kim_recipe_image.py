@@ -10,7 +10,6 @@ import math
 import os
 import shutil
 import subprocess
-import struct
 import string
 import tempfile
 from kim_settings_file import read_settings
@@ -804,7 +803,7 @@ def inspect_for_planning(source):
 
 def _combined_planning_header(path, fd):
     """Read compatible numeric and formatted observations together."""
-    from kim_process import checkpoint
+    from kim_process import checkpoint, has_psd_signature
     import fnmatch
 
     cache = _PLANNING_OBSERVATIONS.get()
@@ -814,7 +813,7 @@ def _combined_planning_header(path, fd):
 
     # Retain the original Photoshop inspection path,
     # including documents with misleading extensions.
-    if os.pread(fd, 4, 0) == b'8BPS':
+    if has_psd_signature(fd):
         return None
 
     before = inspection_identity(os.fstat(fd))
@@ -983,14 +982,15 @@ def inspect_open_path(path, fd, output=False, pdf_scale=1):
     if not output and info.get('MajorBrand') in ('avis','msf1','hevs','hevm','heis'):
         raise RecipeError('Image sequences are unavailable in Recipes; select a single still image.')
     if not output and info.get('FileType') == 'WEBP':
-        os.lseek(fd, 0, os.SEEK_SET)
-        with os.fdopen(os.dup(fd), 'rb') as stream:
-            stream.read(12)
-            while block := stream.read(8):
-                if len(block) != 8: raise RecipeError('Truncated WebP')
-                tag,length = struct.unpack('<4sI',block)
-                if tag in (b'ANIM',b'ANMF'): raise RecipeError('Animated WebP is unavailable in Recipes; use the existing animation menus.')
-                stream.seek(length + length % 2,1)
+        from kim_process import webp_chunks, webp_extended_flags
+        try:
+            animated = any(tag in (b'ANIM', b'ANMF') or
+                           (tag == b'VP8X' and webp_extended_flags(fd, offset, length) & 2)
+                           for tag, offset, length in webp_chunks(fd))
+        except ValueError as exc:
+            raise RecipeError(str(exc)) from exc
+        if animated:
+            raise RecipeError('Animated WebP is unavailable in Recipes; use the existing animation menus.')
     if info.get('FileType') == 'PNG':
         from kim_process import inspect_still_png, PNGInspectionError
         try:
@@ -1264,12 +1264,6 @@ def plan_recipe_lossless(source, steps, info, width, height):
         if step['op'] == LOSSLESS_JPEG_OP
     )
 
-    if has_auxiliary and preserve_auxiliary:
-        raise RecipeError(
-            'Cannot safely preserve HDR or Motion Photo content. '
-            'Clear the preservation option to create a standard JPEG.'
-        )
-
     orientation_records = run([
         'exiftool', '-s3', '-n',
         '-EXIF:Orientation',
@@ -1356,9 +1350,42 @@ def plan_recipe_lossless(source, steps, info, width, height):
             + detail
         )
 
+    hdr = None
+
+    if preserve_auxiliary:
+        from kim_jpeg_gainmap import GainMapError, plan as plan_gainmap
+
+        try:
+            hdr = plan_gainmap(source, combined, has_auxiliary)
+        except GainMapError as exc:
+            raise RecipeError(
+                'Cannot safely preserve HDR or Motion Photo content: '
+                + str(exc)
+            ) from exc
+
+        if hdr:
+            permitted = {
+                LOSSLESS_JPEG_OP,
+                'file.name_transform',
+                'file.rename_output',
+                'file.sync_date',
+                'file.preserve_date',
+            }
+
+            if any(step['op'] not in permitted for step in steps):
+                raise RecipeError(
+                    'HDR preservation requires lossless JPEG transforms '
+                    'and optional filename or filesystem date steps.'
+                )
+
+            # Embedded EXIF previews are handled and verified by
+            # kim_jpeg_gainmap during HDR transformation. Do not
+            # duplicate an obsolete rejection in Recipe planning.
+
     return {
         'transforms': transforms,
         'operation': combined,
+        'hdr': hdr,
         'raw_width': first.raw_width,
         'raw_height': first.raw_height,
         'width': current_width,
@@ -1367,7 +1394,7 @@ def plan_recipe_lossless(source, steps, info, width, height):
         'mcu_width': first.mcu_width,
         'mcu_height': first.mcu_height,
         'sampling': first.sampling,
-        'remove_auxiliary': has_auxiliary,
+        'remove_auxiliary': has_auxiliary and hdr is None,
     }
 
 
@@ -1393,6 +1420,22 @@ def execute_recipe_lossless(source, output, steps, approved):
         raise RecipeError(
             'Lossless JPEG plan changed; review the image again.'
         )
+
+    if approved.get('hdr'):
+        from kim_jpeg_gainmap import GainMapError, execute as execute_gainmap
+
+        stage('Preserving HDR gain map')
+
+        try:
+            execute_gainmap(
+                source, output, approved['hdr'],
+                approved['orientation'],
+            )
+        except (GainMapError, RuntimeError) as exc:
+            raise RecipeError(str(exc)) from exc
+
+        checkpoint()
+        return
 
     before = inspection_identity(source.stat())
 
@@ -1442,12 +1485,24 @@ def execute_recipe_lossless(source, output, steps, approved):
         approved['orientation'],
     )
 
-    run([
-        'exiftool', '-overwrite_original',
-        '-EXIF:Orientation#=1',
-        '-XMP-tiff:Orientation#=1',
-        str(output),
-    ])
+    current_xmp_orientation = run([
+        'exiftool', '-s3', '-n',
+        '-XMP-tiff:Orientation', str(output),
+    ]).strip()
+
+    if current_xmp_orientation not in ('', '1'):
+        if current_xmp_orientation not in tuple(
+            str(value) for value in range(2, 9)
+        ):
+            raise RecipeError(
+                'Invalid transformed XMP orientation.'
+            )
+
+        run([
+            'exiftool', '-overwrite_original',
+            '-XMP-tiff:Orientation#=1',
+            str(output),
+        ])
 
     if approved.get('remove_auxiliary'):
         remaining = lossless_auxiliary_metadata(output)
@@ -1728,6 +1783,13 @@ class ImageHandler:
                    ('Output dimensions', f"{p.get('display_width', p.get('width', '?'))} × {p.get('display_height', p.get('height', '?'))} pixels (planned)")]
         if p.get('lossless_jpeg'):
             fields.append(('JPEG processing', p['lossless_jpeg']))
+        if p.get('hdr_preservation'):
+            fields.append(('HDR preservation', p['hdr_preservation']))
+        if p.get('content_credentials'):
+            fields.append((
+                'Content Credentials',
+                p['content_credentials'],
+            ))
         if p.get('compression'): fields.append(('Compression',p['compression']))
         fields += [('Crop geometry', value) for value in p.get('crops', [])]
         fields += [('Visible overlay', value) for value in p.get('overlays', [])]
@@ -1735,14 +1797,34 @@ class ImageHandler:
                  for field, tags in COPYRIGHT_TAGS.items() for tag in tags}
         for line in row.metadata:
             key, _, value = line.partition(': ')
+            if key == 'Image capture time' and value != 'absent':
+                import re
+                match = re.search(
+                    r'(?<!\d)\d{2}:\d{2}:\d{2}(?:\.\d+)?',
+                    value,
+                )
+                if match:
+                    value = match.group(0)
             if key == 'Output timestamp':
-                key = 'File modified'
                 if value == 'execution time (not predetermined)':
-                    value = 'When exported'
+                    # A future export timestamp is not useful in
+                    # the planned image-property inventory.
+                    continue
+                key = 'File modified'
             elif key == 'GPS':
                 value = ('Removed (recognized fields)' if p.get('strip_gps') else 'None detected (recognized fields)') if value.startswith('absent') else 'Preserved (recognized fields present)'
-            elif key == 'AI fields' and value.startswith('absent'):
-                value = ('Removed (recognized fields)' if p.get('strip_ai') or p.get('strip_all') else 'None detected (recognized fields)') + '; other provenance may remain'
+            elif key == 'AI fields':
+                key = 'AI'
+                if value.startswith('absent'):
+                    value = (
+                        'Removed recognized fields'
+                        if p.get('strip_ai') or p.get('strip_all')
+                        else 'No recognized fields detected'
+                    )
+                else:
+                    value = value.replace(
+                        '; other provenance may remain', ''
+                    )
             elif key == 'ICC':
                 if value == 'absent in input':
                     value = 'Not included: no input profile detected'
@@ -2340,7 +2422,7 @@ class ImageHandler:
                 if any(value in current for value in ('trainedAlgorithmicMedia', 'compositeWithTrainedAlgorithmicMedia', 'algorithmicMedia')):
                     args.append('-XMP-iptcExt:DigitalSourceType=')
                 edits.append(args)
-                ai_state = 'absent (recognized AI-generation fields); other provenance may remain'
+                ai_state = 'absent (recognized AI-generation fields)'
             elif op == 'metadata.copyright' or op in SETTING_FIELDS:
                 values = {k:self.parameter_value(step,k,settings) for k in COPYRIGHT_TAGS} if op == 'metadata.copyright' else {SETTING_FIELDS[op]: self.parameter_value(step, 'value', settings)}
                 args = []
@@ -2533,7 +2615,10 @@ class ImageHandler:
             if fmt == 'jpeg': compression_label += '; ' + ('progressive' if compression['jpeg_progressive'] else 'baseline') + ('; optimized Huffman coding' if compression['jpeg_optimize'] else '')
             compression_label += '; one final encode; smaller size is not guaranteed'
         final_metadata = ['Image capture time: ' + (display(capture,fraction) if capture else 'absent'),
-                          'Image capture date: ' + date_source,
+                          'Image capture date: ' + (
+                              capture.strftime('%Y-%m-%d')
+                              if capture is not None else 'Not included'
+                          ),
                           'Orientation: ' + (str(orientation_tag) if orientation_tag is not None else 'absent (normal display)'),
                           'GPS: ' + gps_state, 'AI fields: ' + ai_state,
                           'ICC: ' + color_state, 'Output timestamp: ' + timestamp_state]
@@ -2572,6 +2657,21 @@ class ImageHandler:
                                'display_width': height if orientation in (5, 6, 7, 8) else width,
                                'display_height': width if orientation in (5, 6, 7, 8) else height,
                                'source_format': info.get('FileType', '').lower(),
+                               'content_credentials': (
+                                   'Signed C2PA manifest removed from derivative; '
+                                   'original credentials unchanged'
+                                   if lossless_plan
+                                   and (lossless_plan.get('hdr') or {}).get(
+                                       'c2pa_removed'
+                                   )
+                                   else None
+                               ),
+                               'hdr_preservation': (
+                                   lossless_plan['hdr']['representation']
+                                   + '; both JPEG streams preserved losslessly'
+                                   if lossless_plan and lossless_plan.get('hdr')
+                                   else None
+                               ),
                                'lossless_jpeg': (
                                    '; '.join(lossless_plan['transforms'])
                                    + (
@@ -2590,13 +2690,44 @@ class ImageHandler:
                 'metadata': final_metadata, 'pixel_args': pixel_args, 'edits': edits, 'overlays': overlays,
                 'gps_reduce_args': gps_reduce_args, 'approved_gps_reduction': approved_gps_reduction,
                 'expected_description': expected_description, 'expected_keywords': expected_keywords,
-                'warnings': ([PSD_WARNING] if info.get('FileType') == 'PSD' else []) + session_warnings() + date_warnings + gps_reduce_warnings + [w for r in overlays for w in r['warnings']] + (
+                'warnings': ((([PSD_WARNING] if info.get('FileType') == 'PSD' else []) + session_warnings() + date_warnings + gps_reduce_warnings + [w for r in overlays for w in r['warnings']] + (
                     [LOSSLESS_AUXILIARY_WARNING]
                     if lossless_plan and lossless_plan.get('remove_auxiliary')
                     else []
                 ) + (['This output is a still image. HDR gain maps, Motion Photo content and associated auxiliary metadata, if present, are not preserved.'] if encode and fmt == 'jpeg'
                 and not (lossless_plan and lossless_plan.get('remove_auxiliary'))
-                and _jpeg_extended_xmp(source) else []),
+                and _jpeg_extended_xmp(source) else []) + (
+                    [
+                        'Signed C2PA Content Credentials will be removed '
+                        'from the derivative because this image operation '
+                        'invalidates the original signature. '
+                        'The original file and its credentials are unchanged.'
+                    ]
+                    if lossless_plan
+                    and (lossless_plan.get('hdr') or {}).get('c2pa_removed')
+                    else []
+                )) + ([
+        'HDR gain map will be re-encoded at JPEG quality 95 '
+        'because lossless transformation cannot retain every '
+        'gain-map pixel. The primary JPEG remains lossless. '
+        'The original image is unchanged.'
+    ]
+    if lossless_plan
+    and (lossless_plan.get('hdr') or {}).get('gain_method')
+        == 'reencode'
+    else []
+)) +
+([
+    'Motion Photo video is preserved byte-for-byte, but the '
+    'still image is transformed independently. The video is '
+    'not rotated, so still-image and video orientation may differ. '
+    'The original Motion Photo is unchanged.'
+]
+if lossless_plan
+and (lossless_plan.get('hdr') or {}).get('motion_length', 0) > 0
+and lossless_plan.get('operation') != 'identity'
+else [])
+,
                 'retain_icc': retain_icc,
                 'retained_icc_sha256': retained_icc_sha256,
                 'compression': compression, 'compression_label': compression_label,
@@ -2610,6 +2741,22 @@ class ImageHandler:
                 '_source_stem': stem}
 
     def execute(self, source, output, steps, state):
+        if (state.get('lossless_plan') or {}).get('hdr'):
+            if (
+                state['encode'] or state['edits']
+                or state.get('gps_reduce_args')
+                or state.get('strip_all')
+                or state.get('omit_source_metadata')
+            ):
+                raise RecipeError(
+                    'Later processing would invalidate HDR preservation.'
+                )
+
+            execute_recipe_lossless(
+                source, output, steps, state['lossless_plan']
+            )
+            return
+
         if state.get('lossless_plan'):
             stage('Transforming JPEG without re-encoding')
             if state['encode']:
@@ -2736,7 +2883,8 @@ class ImageHandler:
                 # Match Convert's explicit JP2 ICC restoration, from the profile
                 # actually used to encode the pixels (including a color step).
                 profile_source = srgb_profile() if state['profile_srgb'] else source
-                with prepared(['exiftool','-b','-ICC_Profile',str(profile_source)]) as resolved:
+                profile_args = ['exiftool','-b','-ICC_Profile',str(profile_source)]
+                with (contextlib.nullcontext(profile_args) if state['profile_srgb'] else prepared(profile_args)) as resolved:
                     try: result = run_process(resolved,timeout=180)
                     except (OSError,subprocess.TimeoutExpired,PSDError) as exc:
                         raise RecipeError('Could not read JPEG 2000 color profile: ' + str(exc)) from exc
@@ -2910,6 +3058,15 @@ class ImageHandler:
 
     def verify(self, output, state):
         stage('Verifying output')
+        hdr = (state.get('lossless_plan') or {}).get('hdr')
+
+        if hdr:
+            from kim_jpeg_gainmap import GainMapError, verify, protected_read
+
+            try:
+                verify(protected_read(output), hdr)
+            except GainMapError as exc:
+                raise RecipeError(str(exc)) from exc
         # Ghostscript rejects some very small page raster sizes at 72 DPI.
         # Verify those pages at an integer scale and compare logical dimensions;
         # this changes neither the PDF canvas nor the published image.
@@ -2919,7 +3076,10 @@ class ImageHandler:
             raise RecipeError('Output orientation failed verification')
         if state['auto_oriented'] and not state['strip_all'] and not state['pixel_export']:
             orientations = run(['exiftool', '-s3', '-n', '-EXIF:Orientation', '-XMP-tiff:Orientation', str(output)]).splitlines()
-            if not orientations or any(value != '1' for value in orientations):
+            if (
+                (not orientations and not hdr)
+                or any(value != '1' for value in orientations)
+            ):
                 raise RecipeError('Output orientation tags disagree')
         if CODERS.get(fmt, fmt.upper()) != CODERS[state['format']] or (width, height) != (state['properties']['width'], state['properties']['height']):
             raise RecipeError('Output format or dimensions failed verification')

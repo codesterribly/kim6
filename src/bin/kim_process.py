@@ -70,6 +70,11 @@ def stage(message):
     elif os.environ.get('KIM_JOB_STAGE'): Path(os.environ['KIM_JOB_STAGE']).write_text(message)
 
 
+def owned_exit(process):
+    """Observe an owned leader without freeing its PID before group cleanup."""
+    return os.waitid(os.P_PID, process.pid, os.WEXITED | os.WNOWAIT | os.WNOHANG)
+
+
 def stop_owned_group(process):
     try:
         os.killpg(process.pid, signal.SIGTERM)
@@ -80,7 +85,7 @@ def stop_owned_group(process):
     # ignore SIGTERM and close the pipes before communicate() sees it.
     deadline = time.monotonic() + 2
     while time.monotonic() < deadline:
-        if os.waitid(os.P_PID, process.pid, os.WEXITED | os.WNOWAIT | os.WNOHANG):
+        if owned_exit(process):
             break
         time.sleep(.01)
     try:
@@ -177,8 +182,50 @@ def record_warnings(directory, source, identity, warnings):
             log.write(json.dumps({'source':source,'identity':list(identity),'warning':warning})+'\n')
 
 
+def is_psd_header(data):
+    """Identify the Photoshop signature in an already-read header."""
+    return data.startswith(b'8BPS')
+
+
+def has_psd_signature(fd):
+    """Borrow a protected descriptor, preserving its position."""
+    return is_psd_header(os.pread(fd, 4, 0))
+
+
+def psd_selection_status(paths, *, require_all=False):
+    """Return 0 for a match, 1 for a mismatch and 125 for a protected I/O failure."""
+    inspected = matched = 0
+    failed = False
+    for path in paths:
+        try:
+            fd = open_inspection_fd(path)
+            try:
+                matches = has_psd_signature(fd)
+            finally:
+                os.close(fd)
+        except OSError as exc:
+            if not failed:
+                print(f'Source inspection: {path}: {exc}', file=sys.stderr)
+            failed = True
+            continue
+        inspected += 1
+        matched += matches
+
+    if failed:
+        return 125
+    qualifies = matched == inspected if require_all else matched > 0
+    return 0 if inspected and qualifies else 1
+
+
 class PNGInspectionError(ValueError):
     """A PNG container could not be inspected safely."""
+
+
+class _NotPNG(PNGInspectionError):
+    """The protected read succeeded and the signature does not identify PNG."""
+
+
+PNG_SIGNATURE = b'\x89PNG\r\n\x1a\n'
 
 
 def _png_chunks(fd):
@@ -188,8 +235,8 @@ def _png_chunks(fd):
     do not alter its current position. This is structural inspection,
     not a replacement for full image decoding or CRC validation.
     """
-    if os.pread(fd, 8, 0) != b'\x89PNG\r\n\x1a\n':
-        raise PNGInspectionError('Invalid PNG signature')
+    if os.pread(fd, 8, 0) != PNG_SIGNATURE:
+        raise _NotPNG('Invalid PNG signature')
 
     filesize = os.fstat(fd).st_size
     offset = 8
@@ -209,34 +256,87 @@ def _png_chunks(fd):
         if length > filesize - offset - 12:
             raise PNGInspectionError('Truncated PNG')
 
-        yield tag, length
+        yield tag, length, offset
 
         if tag == b'IEND':
             return
-
         offset += length + 12
 
 
-def has_apng_control_chunk(fd):
-    """Identify a valid-sized APNG control chunk before image data.
-
-    Preserve the existing identification policy and descriptor
-    ownership contract.
-    """
+def _apng_control(chunks, *, check_frame_order=False):
+    """Consume up to the first control or image data. Return the chunk header offset."""
     try:
-        for tag, length in _png_chunks(fd):
+        for tag, length, offset in chunks:
             if tag == b'acTL':
-                return length == 8
+                if length != 8:
+                    raise PNGInspectionError('Invalid APNG control length')
+                return offset
             if tag in (b'IDAT', b'IEND'):
-                return False
+                break
+            if check_frame_order and tag == b'fcTL':
+                raise PNGInspectionError('APNG frame control precedes animation control')
+    except _NotPNG:
+        pass
+    return None
 
-        return False
 
-    except PNGInspectionError:
-        return False
-
+def has_apng_control_chunk(fd):
+    """Take ownership of fd. Return a boolean, or raise on failed inspection."""
+    try:
+        return _apng_control(_png_chunks(fd)) is not None
     finally:
         os.close(fd)
+
+
+def _png_payload(fd, offset, length):
+    data = os.pread(fd, length, offset)
+    if len(data) != length:
+        raise PNGInspectionError('Truncated PNG payload')
+    return data
+
+
+def _apng_result(fd, mode):
+    """Borrow fd. Return None for no match, otherwise the requested CLI value."""
+    chunks = _png_chunks(fd)
+    verify_frames = mode in ('apng-signature', 'apng-verified-plays')
+    offset = _apng_control(chunks, check_frame_order=verify_frames)
+    if offset is None or mode in ('has-apng', 'apng-offset'):
+        return offset
+
+    control = _png_payload(fd, offset + 8, 8)
+    plays = int.from_bytes(control[4:], 'big')
+    if not verify_frames:
+        return plays
+
+    count = 0
+    declared = int.from_bytes(control[:4], 'big')
+    records = ['ACTL:' + control.hex()]
+    for tag, length, offset in chunks:
+        if tag == b'acTL':
+            raise PNGInspectionError('Duplicate APNG control')
+        if tag == b'fcTL':
+            if length != 26:
+                raise PNGInspectionError('Invalid APNG frame control length')
+            if count >= declared:
+                raise PNGInspectionError('APNG frame count mismatch')
+            frame = _png_payload(fd, offset + 12, 22)  # exclude the sequence number
+            if mode == 'apng-signature':
+                records.append(frame.hex())
+            count += 1
+
+    if not count or count != declared:
+        raise PNGInspectionError('APNG frame count mismatch')
+    return '\n'.join(records) if mode == 'apng-signature' else plays
+
+
+def png_review_features(fd):
+    """Borrow fd for the conversion planner's animation and transparency warnings."""
+    animated = transparent = False
+    for tag, _, _ in _png_chunks(fd):
+        checkpoint()
+        animated |= tag == b'acTL'
+        transparent |= tag == b'tRNS'
+    return animated, transparent
 
 
 def inspect_still_png(fd):
@@ -244,7 +344,7 @@ def inspect_still_png(fd):
 
     The caller retains ownership of the supplied descriptor.
     """
-    for tag, length in _png_chunks(fd):
+    for tag, length, _ in _png_chunks(fd):
         if tag in (b'acTL', b'fcTL', b'fdAT'):
             raise PNGInspectionError(
                 'Animated PNG is unavailable in Recipes v1'
@@ -254,24 +354,200 @@ def inspect_still_png(fd):
             raise PNGInspectionError('Invalid PNG end chunk')
 
 
+def _resize_source_stamp(info):
+    if not stat.S_ISREG(info.st_mode):
+        raise OSError('Expected a regular resize source')
+    return f'{info.st_dev}:{info.st_ino}:{info.st_size}:{info.st_mtime_ns}:{info.st_ctime_ns}'
+
+
+def _resize_apng_observation(source, previous):
+    """Reuse only a successful review observation of this exact file identity."""
+    if previous.startswith(('0 ', '1 ')):
+        if previous[2:] == _resize_source_stamp(os.lstat(source)):
+            return previous
+
+    fd = open_inspection_fd(source)
+    try:
+        stamp = _resize_source_stamp(os.fstat(fd))
+        animated = _apng_control(_png_chunks(fd)) is not None
+        if _resize_source_stamp(os.lstat(source)) != stamp:
+            raise OSError('Source changed during resize inspection')
+    finally:
+        os.close(fd)
+    return f'{0 if animated else 1} {stamp}'
+
+
+def _webp_read(fd, offset, size):
+    data = os.pread(fd, size, offset)
+    if len(data) != size:
+        raise ValueError('Truncated WebP container')
+    return data
+
+
+def webp_chunks(fd):
+    """Borrow a protected descriptor. Yield bounded payload ranges, excluding padding."""
+    size = os.fstat(fd).st_size
+    header = _webp_read(fd, 0, 12)
+    if (header[:4] != b'RIFF' or header[8:] != b'WEBP'
+            or int.from_bytes(header[4:8], 'little') + 8 != size):
+        raise ValueError('Invalid WebP container')
+    offset = 12
+    while offset < size:
+        checkpoint()
+        header = _webp_read(fd, offset, 8)
+        length = int.from_bytes(header[4:], 'little')
+        payload = offset + 8
+        offset = payload + length + length % 2
+        if offset > size:
+            raise ValueError('Truncated WebP chunk')
+        yield header[:4], payload, length
+
+
+def webp_extended_flags(fd, offset, length):
+    if length != 10:
+        raise ValueError('Invalid WebP extended header')
+    return _webp_read(fd, offset, 1)[0]
+
+
+def webp_review_features(fd):
+    animated = transparent = False
+    for tag, offset, length in webp_chunks(fd):
+        animated |= tag in (b'acTL', b'ANIM', b'ANMF')
+        if tag == b'ALPH':
+            transparent = True
+        elif tag == b'VP8X':
+            flags = webp_extended_flags(fd, offset, length)
+            transparent |= bool(flags & 0x10)
+            animated |= bool(flags & 0x02)
+        elif tag == b'VP8L' and length >= 5:
+            prefix = _webp_read(fd, offset, 5)
+            transparent |= prefix[0] == 0x2f and bool(prefix[4] & 0x10)
+    return animated, transparent
+
+
+def webp_animation_signature(fd):
+    """0 animated, 1 still, 3 other container. Malformed input raises."""
+    header = os.pread(fd, 12, 0)
+    if header[:4] != b'RIFF':
+        return 3, None
+    if len(header) < 12:
+        raise ValueError('Truncated RIFF header')
+    if header[8:] != b'WEBP':
+        return 3, None
+    extended = animation = None
+    frames = []
+    still_payload = False
+    for tag, offset, length in webp_chunks(fd):
+        if tag == b'VP8X':
+            if extended is not None or offset != 20 or length != 10:
+                raise ValueError('Invalid WebP extended header')
+            extended = _webp_read(fd, offset, 10)
+        elif tag == b'ANIM':
+            if not extended or not extended[0] & 2 or animation is not None or length != 6:
+                raise ValueError('Invalid WebP animation control')
+            animation = _webp_read(fd, offset, 6)
+        elif tag == b'ANMF':
+            if animation is None or length < 16:
+                raise ValueError('Invalid WebP animation frame')
+            frames.append(_webp_read(fd, offset, 16).hex())
+        elif tag in (b'VP8 ', b'VP8L'):
+            if still_payload or (extended and extended[0] & 2):
+                raise ValueError('Unexpected top-level WebP image payload')
+            prefix_size = 10 if tag == b'VP8 ' else 5
+            if length < prefix_size:
+                raise ValueError('Truncated WebP image header')
+            prefix = _webp_read(fd, offset, prefix_size)
+            if (tag == b'VP8 ' and prefix[3:6] != b'\x9d\x01\x2a'
+                    or tag == b'VP8L' and prefix[0] != 0x2f):
+                raise ValueError('Invalid WebP image header')
+            still_payload = True
+    if extended and extended[0] & 2:
+        if not frames:
+            raise ValueError('Missing WebP animation frames')
+        return 0, '\n'.join(['VP8X:' + extended.hex(), 'ANIM:' + animation.hex(), *frames])
+    if not still_payload:
+        raise ValueError('Missing WebP image payload')
+    return 1, None
+
+
+def selection_identity_status(paths):
+    """Follow aliases during selection only. Later authorization is independent."""
+    seen = set()
+    for path in paths:
+        try:
+            info = os.stat(path)
+            if not stat.S_ISREG(info.st_mode):
+                raise OSError('Expected a regular file')
+        except OSError as exc:
+            print(f'Selection inspection: {path}: {exc}', file=sys.stderr)
+            return 125
+        identity = info.st_dev, info.st_ino
+        if identity in seen:
+            return 1
+        seen.add(identity)
+    return 0
+
+
 def _cli(argv):
-    """Protected-read shell bridge reusing open_inspection_fd (fail closed)."""
+    """Inspection exits: 0 match, 1 inspected nonmatch, 125 unavailable or malformed.
+
+    Value modes print only a complete result. Errors go to stderr.
+    run-stdin retains the executed command's exit status.
+    """
     if len(argv) < 2:
         return 2
     mode, source = argv[0], argv[1]
+    if mode == 'webp-signature':
+        if len(argv) != 2:
+            return 2
+        try:
+            fd = open_inspection_fd(source)
+            try:
+                status, signature = webp_animation_signature(fd)
+            finally:
+                os.close(fd)
+        except (ValueError, OSError, MemoryError) as exc:
+            print(f'Source inspection: {source}: {exc}', file=sys.stderr)
+            return 125
+        if signature is not None:
+            print(signature)
+        return status
+    if mode == 'selection-identities':
+        return selection_identity_status(argv[1:])
+    if mode in ('is-psd', 'any-psd', 'all-psd'):
+        paths = [source] if mode == 'is-psd' else argv[1:]
+        return psd_selection_status(paths, require_all=mode == 'all-psd')
+    if mode == 'resize-apng-batch':
+        # argv preserves paths. stdin carries only prior, positional review records.
+        for path in argv[1:]:
+            previous = sys.stdin.readline().rstrip('\n')
+            try:
+                record = _resize_apng_observation(path, previous)
+            except (OSError, PNGInspectionError) as exc:
+                print(f'Source inspection: {path}: {exc}', file=sys.stderr)
+                record = '125'
+            sys.stdout.buffer.write(record.encode('ascii') + b'\0')
+        return 0
+    if mode in ('has-apng', 'apng-offset', 'apng-plays', 'apng-signature', 'apng-verified-plays'):
+        try:
+            fd = open_inspection_fd(source)
+            try:
+                value = _apng_result(fd, mode)
+            finally:
+                os.close(fd)
+        except (OSError, PNGInspectionError, MemoryError) as exc:
+            print(f'Source inspection: {source}: {exc}', file=sys.stderr)
+            return 125
+        if value is None:
+            return 1
+        if mode != 'has-apng':
+            print(value)
+        return 0
     try:
         fd = open_inspection_fd(source)
     except OSError as exc:
         print(str(exc), file=sys.stderr)
         return 125
-    if mode == 'is-psd':
-        try:
-            sig = os.pread(fd, 4, 0)
-        finally:
-            os.close(fd)
-        return 0 if sig == b'8BPS' else 1
-    if mode == 'has-apng':
-        return 0 if has_apng_control_chunk(fd) else 1
     if mode == 'run-stdin':
         if len(argv) < 4 or argv[2] != '--':
             os.close(fd)

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import binascii
+import os
 from pathlib import Path
 import struct
 import sys
@@ -522,7 +523,70 @@ def filter_png(data: bytes, mode: str, remove_ai=False) -> tuple[bytes, int]:
     return bytes(result), discarded
 
 
+def icc_chunks(data):
+    if not data.startswith(SIG):
+        raise ValueError("not PNG")
+
+    pos = len(SIG)
+    found = []
+    ended = False
+
+    while pos < len(data):
+        if len(data) - pos < 12:
+            raise ValueError("truncated chunk")
+
+        size = struct.unpack_from(">I", data, pos)[0]
+        end = pos + size + 12
+
+        if end > len(data):
+            raise ValueError("invalid chunk boundary")
+
+        kind = data[pos + 4:pos + 8]
+        payload = data[pos + 8:end - 4]
+        crc = struct.unpack_from(">I", data, end - 4)[0]
+
+        if binascii.crc32(kind + payload) & 0xffffffff != crc:
+            raise ValueError("invalid chunk CRC")
+
+        if kind == b"iCCP":
+            found.append(payload)
+
+        pos = end
+
+        if kind == b"IEND":
+            ended = True
+            break
+
+    if not ended or pos != len(data):
+        raise ValueError("invalid PNG termination")
+
+    if len(found) > 1:
+        raise ValueError("multiple ICC chunks")
+
+    return found
+
+
+
+def original_bytes(path):
+    from kim_process import open_inspection_fd
+    with os.fdopen(open_inspection_fd(path), 'rb') as stream:
+        return stream.read()
+
+
 def main() -> int:
+    if sys.argv[1:2] == ['compare-icc']:
+        if len(sys.argv) != 4:
+            return 2
+        try:
+            before = icc_chunks(original_bytes(sys.argv[2]))
+            after = icc_chunks(Path(sys.argv[3]).read_bytes())
+            if before != after:
+                raise ValueError('embedded ICC chunk changed')
+            return 0
+        except (OSError, ValueError) as exc:
+            print(f'KIMng PNG ICC verification failed: {exc}', file=sys.stderr)
+            return 1
+
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         '--mode', choices=('all', 'ai', 'gps'), required=True
@@ -534,13 +598,18 @@ def main() -> int:
     args = parser.parse_args()
 
     try:
-        source = args.input.read_bytes()
+        source = original_bytes(args.input)
+        source_size = len(source)
         result, removed = filter_png(source, args.mode, args.remove_ai)
 
+        del source
         with args.output.open('xb') as stream:
             stream.write(result)
 
         # Reinspect the exact output before declaring success.
+        if args.output.read_bytes() != result:
+            args.output.unlink(missing_ok=True)
+            raise UnsafePNG('staged PNG differs from reconstruction')
         checked, second = filter_png(result, args.mode, args.remove_ai)
 
         if checked != result or second != 0:
@@ -549,7 +618,7 @@ def main() -> int:
 
         print(
             f'removed={removed} '
-            f'bytes={len(source)}->{len(result)}'
+            f'bytes={source_size}->{len(result)}'
         )
 
         return 0

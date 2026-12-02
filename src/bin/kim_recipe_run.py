@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (QApplication, QDialog, QWidget, QVBoxLayout, QHBo
     QLabel, QPushButton, QLineEdit, QComboBox, QTreeWidget, QTreeWidgetItem, QSplitter, QGroupBox, QTableWidget,
     QTableWidgetItem, QHeaderView, QPlainTextEdit, QFileDialog, QMessageBox, QProgressBar, QScrollArea, QSizePolicy)
 from kim_dialog_buttons import style_button
+from kim_review_classification import classify_row, classification_counts
 from kim_job import JobStatus, WarningGroups
 from kim_recipe_core import (CONCRETE_SCHEMA, AUTHORED_SCHEMA, RecipeError, PreviewRow, load_library, lookup_recipe,
                              recipe_title, RecipeLibrary, library_groups, handler, preview, execute, approve_rows, block_output_collisions, number_review_outputs, ReviewOutputAllocator, load_remembered_values, save_remembered_values, clear_remembered_values)
@@ -186,10 +187,49 @@ class WarningView(QWidget):
                     + self.technical_text
                 )
 
-            warnings = chr(10).join(
-                caption + chr(10) + details
-                for caption, details in self.groups.groups()
-            )
+            warning_sections = []
+
+            for category, files in self.groups.categories.items():
+                captions = {
+                    'psd': 'Photoshop composite compatibility',
+                    'digest': 'IPTC digest notice',
+                    'unprofiled': 'Unprofiled input assumed sRGB',
+                }
+
+                count = len(files)
+                noun = 'file' if count == 1 else 'files'
+
+                caption = (
+                    f'{count} source {noun}: {category}'
+                )
+
+                # The batch caption already contains the complete
+                # warning. When every file has that exact warning,
+                # list only affected sources, without printing the
+                # same paragraph under every source path.
+                uniform = all(
+                    entry['details'] == [category]
+                    for entry in files.values()
+                )
+
+                if uniform:
+                    details = chr(10).join(
+                        entry['source']
+                        for entry in files.values()
+                    )
+                else:
+                    # Preserve individually distinct warning details.
+                    details = (chr(10) * 2).join(
+                        entry['source'] + chr(10)
+                        + chr(10).join(entry['details'])
+                        for entry in files.values()
+                    )
+
+                warning_sections.append(
+                    caption + chr(10) + details
+                )
+
+            warnings = (chr(10) * 2).join(warning_sections)
 
             if warnings:
                 sections.append(warnings)
@@ -198,6 +238,55 @@ class WarningView(QWidget):
                 (chr(10) * 2).join(sections)
             )
             self.details_dirty = False
+
+
+class _RecipeStatusItem(QTreeWidgetItem):
+    """Presentation-only styling for blocked image entries."""
+
+    def update_status_style(self):
+        blocked = self.text(1) == "Blocked"
+
+        from PySide6.QtGui import QColor, QBrush, QPalette
+
+        tree = self.treeWidget()
+
+        for column in (0, 1):
+            font = self.font(column)
+            font.setItalic(blocked)
+            self.setFont(column, font)
+
+            if blocked and tree is not None:
+                palette = tree.palette()
+                foreground = palette.color(
+                    QPalette.ColorRole.Text
+                )
+                background = palette.color(
+                    QPalette.ColorRole.Base
+                )
+
+                muted = QColor(
+                    round(foreground.red() * 0.45
+                          + background.red() * 0.55),
+                    round(foreground.green() * 0.45
+                          + background.green() * 0.55),
+                    round(foreground.blue() * 0.45
+                          + background.blue() * 0.55),
+                )
+
+                self.setForeground(
+                    column, QBrush(muted)
+                )
+            else:
+                self.setData(
+                    column,
+                    Qt.ItemDataRole.ForegroundRole,
+                    None,
+                )
+
+    def setText(self, column, value):
+        super().setText(column, value)
+        if column == 1:
+            self.update_status_style()
 
 
 class InputFilesView(QTreeWidget):
@@ -210,11 +299,12 @@ class InputFilesView(QTreeWidget):
         self.selection_items = []
 
     def add_source(self, source, status):
-        item = QTreeWidgetItem([Path(source).name, status])
+        item = _RecipeStatusItem([Path(source).name, status])
         item.setToolTip(0, str(source))
         item.setData(0, Qt.UserRole, len(self.selection_items))
         self.selection_items.append(item)
         self.addTopLevelItem(item)
+        item.update_status_style()
         return item
 
     def source_item(self, index):
@@ -273,17 +363,91 @@ def file_count(n):
     return f"{n} {'file' if n == 1 else 'files'}"
 
 
+class _MutedPropertyDelegate:
+    """Create a delegate that paints informational absences explicitly."""
+
+    @staticmethod
+    def install(table):
+        from PySide6.QtGui import QColor, QPainter
+        from PySide6.QtWidgets import (
+            QStyledItemDelegate, QStyle, QStyleOptionViewItem,
+        )
+
+        class Delegate(QStyledItemDelegate):
+            def paint(self, painter, option, index):
+                if not index.data(Qt.ItemDataRole.UserRole):
+                    super().paint(painter, option, index)
+                    return
+
+                opt = QStyleOptionViewItem(option)
+                self.initStyleOption(opt, index)
+
+                # Draw the normal Breeze cell background without
+                # asking the style to paint its text.
+                value = opt.text
+                opt.text = ""
+
+                widget = self.parent()
+                widget.style().drawControl(
+                    QStyle.ControlElement.CE_ItemViewItem,
+                    opt,
+                    painter,
+                    widget,
+                )
+
+                painter.save()
+                try:
+                    font = opt.font
+                    font.setItalic(True)
+                    painter.setFont(font)
+
+                    foreground = opt.palette.color(
+                        QPalette.ColorRole.Text
+                    )
+                    background = opt.palette.color(
+                        QPalette.ColorRole.Base
+                    )
+
+                    # Explicitly paint muted text rather than
+                    # relying on Breeze honoring ForegroundRole.
+                    muted = QColor(
+                        round(foreground.red() * 0.55
+                              + background.red() * 0.45),
+                        round(foreground.green() * 0.55
+                              + background.green() * 0.45),
+                        round(foreground.blue() * 0.55
+                              + background.blue() * 0.45),
+                    )
+                    painter.setPen(muted)
+
+                    painter.drawText(
+                        opt.rect.adjusted(4, 1, -4, -1),
+                        Qt.AlignmentFlag.AlignLeft
+                        | Qt.AlignmentFlag.AlignVCenter
+                        | Qt.TextFlag.TextWordWrap,
+                        value,
+                    )
+                finally:
+                    painter.restore()
+
+        instance = Delegate(table)
+        table.setItemDelegateForColumn(1, instance)
+        table._muted_property_delegate = instance
+
+
 class PropertyView(QTableWidget):
     def __init__(self, parent=None):
         super().__init__(0, 2, parent)
         self.setHorizontalHeaderLabels(['Property', 'Planned Value'])
         self.setEditTriggers(QTableWidget.NoEditTriggers)
         self.setWordWrap(True); self.setMinimumWidth(0)
+        self.setTextElideMode(Qt.ElideNone)
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.horizontalHeader().setSectionResizeMode(0, QHeaderView.Fixed)
-        self.setColumnWidth(0, 155)
+        self.setColumnWidth(0, 130)
         self.horizontalHeader().setSectionResizeMode(1, QHeaderView.Stretch)
         self.verticalHeader().setVisible(False)
+        _MutedPropertyDelegate.install(self)
         self.horizontalHeader().sectionResized.connect(lambda *_: self.resizeRowsToContents())
 
     def set_fields(self, fields):
@@ -291,9 +455,39 @@ class PropertyView(QTableWidget):
         for row, (key, value) in enumerate(fields):
             for column, text in enumerate((key, str(value))):
                 item = QTableWidgetItem(text); item.setToolTip(text)
-                if column == 1 and text.casefold().startswith(('removed', 'not included', 'none detected', 'when exported', 'not set')):
-                    font = item.font(); font.setItalic(True); item.setFont(font)
-                    item.setForeground(self.palette().brush(QPalette.Active, QPalette.Text))
+                item.setTextAlignment(Qt.AlignLeft | Qt.AlignTop)
+                unavailable = text.casefold().startswith((
+                    'not included',
+                    'no recognized fields detected',
+                    'none detected',
+                    'not set',
+                    'not available',
+                    'absent',
+                ))
+                if unavailable:
+                    item.setData(Qt.ItemDataRole.UserRole, True)
+                    font = item.font()
+                    font.setItalic(True)
+                    item.setFont(font)
+                    # An informational absence is not a disabled
+                    # control. Blend active text with the table base
+                    # to obtain readable, theme-aware muted text.
+                    from PySide6.QtGui import QColor, QBrush
+                    palette = self.palette()
+                    foreground = palette.color(
+                        QPalette.ColorRole.Text
+                    )
+                    background = palette.color(
+                        QPalette.ColorRole.Base
+                    )
+                    muted = QColor.fromRgb(*(
+                        round(
+                            0.55 * getattr(foreground, channel)()
+                            + 0.45 * getattr(background, channel)()
+                        )
+                        for channel in ("red", "green", "blue")
+                    ))
+                    item.setForeground(QBrush(muted))
                 self.setItem(row, column, item)
         self.resizeRowsToContents()
 
@@ -306,9 +500,6 @@ def property_fields(recipe, row):
     if row.problems:
         fields.append(('Output plan', 'Unavailable: resolve validation problems'))
     fields += [('Validation problem', problem) for problem in row.problems]
-    # Category notices belong to the batch disclosure, not every property row.
-    if not row.problems:
-        fields += [('Publication', row.certainty)]
     return fields + [('Originals', 'Always unchanged')]
 
 def operation_review_fields(recipe, row):
@@ -1508,12 +1699,6 @@ class RunRecipeDialog(QDialog):
         )
         self.technical_details_button.setCheckable(True)
         self.technical_details_button.hide()
-        self.open_output_button = QPushButton(
-            QIcon.fromTheme('folder-open'),
-            'Open output directory',
-        )
-        self.open_output_button.clicked.connect(self.open_selected_output_directory)
-        self.open_output_button.hide()
         if operation_title:
             layout.addWidget(self.technical_details_button)
 
@@ -1529,7 +1714,6 @@ class RunRecipeDialog(QDialog):
             self.completion_tools = QHBoxLayout()
             self.completion_tools.setContentsMargins(0, 0, 0, 0)
             self.completion_tools.setSpacing(8)
-            self.completion_tools.addWidget(self.open_output_button)
             self.completion_tools.addWidget(self.technical_details_button)
             self.completion_tools.addStretch(1)
             layout.insertLayout(layout.indexOf(self.diagnostics), self.completion_tools)
@@ -2191,7 +2375,7 @@ class RunRecipeDialog(QDialog):
             if results else
             [
                 'All images', 'Pending', 'Inspecting',
-                'Ready', 'Blocked',
+                'Ready', 'Partial', 'Blocked',
             ]
         )
         self.status_filter.blockSignals(True)
@@ -2552,8 +2736,6 @@ class RunRecipeDialog(QDialog):
         self._approved_run_remember = None
         self.results = []
         self._execution_completed = False
-        if hasattr(self, 'open_output_button'):
-            self.open_output_button.hide()
         self.recipe = copy.deepcopy(recipe)
         self.selected_id = recipe['id'] if recipe else None
         self.authored_recipe = None
@@ -3030,9 +3212,11 @@ class RunRecipeDialog(QDialog):
                 f'{filename} | {elapsed} s elapsed'
             )
         else:
+            classes = classification_counts(self.rows.values())
             self.summary.setText(
-                f'{self.ready_count} Ready; '
-                f'{self.problem_count} blocked. '
+                f'{classes["Ready"]} Full; '
+                f'{classes["Partial"]} Partial; '
+                f'{classes["Blocked"]} Blocked. '
                 f'| {elapsed} s elapsed'
             )
 
@@ -3069,10 +3253,10 @@ class RunRecipeDialog(QDialog):
         self.inputs.source_item(index).setToolTip(1, '\n'.join(row.problems))
         if row.properties.get('_cancelled'):
             status = 'Cancelled'
-        elif row.problems:
-            status = 'Blocked'
+        elif self.operation_title:
+            status = 'Blocked' if row.problems else 'Ready'
         else:
-            status = 'Ready'
+            status = classify_row(row) or 'Cancelled'
         self.inputs.source_item(index).setText(1, status)
         self.filter_source_item(index)
         previous_problems = (
@@ -3240,8 +3424,11 @@ class RunRecipeDialog(QDialog):
                 + (f'; {pending} pending' if pending else '')
             )
         else:
+            classes = classification_counts(self.rows.values())
             self.summary.setText(
-                f'{ready} Ready; {problems} blocked.'
+                f'{classes["Ready"]} Full; '
+                f'{classes["Partial"]} Partial; '
+                f'{classes["Blocked"]} Blocked.'
             )
         self.fix_recipe_button.setVisible(not self.operation_title and self.repair_count > 0 and self.editor_dialog is None and not self._pending_picker)
         if not self.operation_title:
@@ -3378,43 +3565,9 @@ class RunRecipeDialog(QDialog):
         if row is not None and self._scroll_review_to_top:
             self._scroll_review_to_top = False
             self.properties.scrollToTop()
-        self._update_open_output_button()
 
-    def _selected_output_directory(self):
-        results = getattr(self, 'results', None) or []
-        if not results:
-            return None
-        item = self.inputs.currentItem()
-        index = self.inputs.source_index(item) if item else -1
-        if 0 <= index < len(self.files):
-            source = os.path.abspath(self.files[index])
-            for res in results:
-                if (
-                    os.path.abspath(res['source']) == source
-                    and res.get('ok')
-                    and res.get('output')
-                ):
-                    return Path(res['output']).parent
-        for res in results:
-            if res.get('ok') and res.get('output'):
-                return Path(res['output']).parent
-        return None
 
-    def _update_open_output_button(self):
-        if self.operation_title or not hasattr(self, 'open_output_button'):
-            return
-        out_dir = self._selected_output_directory()
-        self.open_output_button.setVisible(out_dir is not None)
-        if out_dir is not None:
-            self.open_output_button.setToolTip(f'Open output directory: {out_dir}')
 
-    def open_selected_output_directory(self):
-        out_dir = self._selected_output_directory()
-        if out_dir is not None:
-            QDesktopServices.openUrl(QUrl.fromLocalFile(str(out_dir)))
-            vbar = self.properties.verticalScrollBar()
-            if vbar is not None:
-                vbar.setValue(vbar.minimum())
 
     def apply_destination_override(self):
         if self.recipe is None or self.base_execution_recipe is None:
@@ -3539,8 +3692,6 @@ class RunRecipeDialog(QDialog):
         self._execution_completed = False
         self.results = []
         self._execution_started_at = time.monotonic()
-        if hasattr(self, 'open_output_button'):
-            self.open_output_button.hide()
         self.worker = RecipeWorker(
             recipe, files, chosen, self,
             approved_plan=self.approved_plan,
@@ -3772,7 +3923,6 @@ class RunRecipeDialog(QDialog):
             self.diagnostics.setMaximumHeight(160)
             self.technical_details_button.setChecked(False)
             self.sync_diagnostics()
-            self._update_open_output_button()
         else:
             self.summary.setText(self.job_status.label().split('\n')[-1] + ('; cancelled before remaining files' if worker.cancelled else '') + ('; execution error' if worker.error else ''))
             report = [r['output'] if r['ok'] else r['source'] + ': ' + r['error'] for r in worker.results+skipped]

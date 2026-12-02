@@ -166,12 +166,33 @@ ${detail:-The preview helper exited with status $status.}"
 
 # Preview data is private to this invocation. Seeds use the same filename and
 # affix helpers as execution; approved names are never renumbered at publication.
-preview_active() { [ -f "$KIMDIR/preview.approved" ]; }
-preview_value() { python3 "$DISPATCHER_DIR/kim_preview.py" "$1" "$KIMDIR/preview.approved" "$2"; }
-preview_verify() { python3 "$DISPATCHER_DIR/kim_preview.py" verify "$KIMDIR/preview.approved"; }
+PREVIEW_PLAN_STAMP=''
+preview_active() { [ -n "$PREVIEW_PLAN_STAMP" ] || [ -f "$KIMDIR/preview.approved" ]; }
+
+preview_plan() {
+  local command="$1"; shift
+  KIM_APPROVED_STAMP="$PREVIEW_PLAN_STAMP" python3 "$DISPATCHER_DIR/kim_preview.py" \
+    "$command" "$KIMDIR/preview.approved" "$@"
+}
+
+preview_value() { preview_plan "$@"; }
+
+preview_verify() {
+  local stamp
+  if ! stamp="$(preview_plan verify-stamp 2> "$KIMDIR/preview.verify-error")"; then
+    progress_error "Preview Changes could not complete. No images were changed.
+$(<"$KIMDIR/preview.verify-error")"
+    return 1
+  fi
+  [[ "$stamp" =~ ^[0-9]+:[0-9]+:[0-9]+:-?[0-9]+:-?[0-9]+$ ]] || return 1
+  PREVIEW_PLAN_STAMP="$stamp"
+}
+
 preview_guard() {
   if preview_active; then
-    if ! python3 "$DISPATCHER_DIR/kim_preview.py" guard "$KIMDIR/preview.approved" "$1"; then
+    local -a binding=()
+    [ -z "${PREVIEW_ITEM_SOURCE:-}" ] || binding+=("$PREVIEW_ITEM_SOURCE")
+    if ! preview_plan guard "$1" "${binding[@]}"; then
       : > "$KIMDIR/preview.invalid"
       return 1
     fi
@@ -228,13 +249,20 @@ preview_confirm() {
   fi
   preview_run python3 "$DISPATCHER_DIR/kim_preview.py" spec "$KIMDIR/preview" "$operation" "$policy" "$@" || return 1
   preview_run python3 "$DISPATCHER_DIR/kim_preview.py" confirm "$KIMDIR/preview" || return $?
-  preview_run preview_verify || return 1
+  preview_verify || return 1
 }
 
-job_run_tool() {
-  local tool="$1"; shift
+job_run_tool() { job_read_tool '' "$@"; }
+
+# A nonempty source is opened inside the monitored group, before the optional
+# PSD adapter. Both wrappers exec their command and preserve streaming stdin.
+job_read_tool() {
+  local source="$1" tool="$2"; shift 2
   local -a command=("$tool")
   if [ -n "${KIM_PSD_CACHE:-}" ]; then command=(python3 "$DISPATCHER_DIR/kim_psd_source.py" "$tool"); fi
+  if [ -n "$source" ]; then
+    command=(python3 "$DISPATCHER_DIR/kim_process.py" run-stdin "$source" -- "${command[@]}")
+  fi
   if [ -n "${KIMDIR:-}" ] && [ -f "$KIMDIR/job.ref" ] && command -v python3 >/dev/null 2>&1; then
     KIM_JOB_STAGE="$KIMDIR/job.stage" python3 "$DISPATCHER_DIR/kim_job_process.py" "$KIMDIR" "${command[@]}" "$@"
   else
@@ -324,14 +352,7 @@ is_psd_source() {
   if [ "${cmd:-}" = convert ] && [[ "${1,,}" == *.svg ]]; then
     return 1
   fi
-  if [ "${preview:-false}" = true ] && ! preview_active; then
-    python3 "$DISPATCHER_DIR/kim_preview.py" is-psd "$1"
-    return $?
-  fi
-  local signature=''
-  [ -f "$1" ] || return 1
-  IFS= read -r -N 4 signature < "$1" || true
-  [ "$signature" = 8BPS ]
+  python3 "$DISPATCHER_DIR/kim_process.py" is-psd "$1"
 }
 
 enable_psd_sources() {
@@ -339,38 +360,37 @@ enable_psd_sources() {
     convert|album|animate|contactsheet|gallery|collage|print|tiffjoin|resizeandsend|slideshow) ;;
     *) return 0 ;;
   esac
-  [ -z "${KIM_PSD_CACHE:-}" ] || return 0
   [ "$#" -gt 0 ] || return 0
-  local source psd_rc
-  if [ "${cmd:-}" = convert ] &&
-     [ "${preview:-false}" = true ]; then
-    # Reviewed conversions qualify PSD sources in the planner.
-    # Initialize the execution adapter only after approval.
-    preview_active || return 0
-    psd_rc=0
-    python3 "$DISPATCHER_DIR/kim_preview.py" any-psd "$@" || psd_rc=$?
-    case "$psd_rc" in
-      0)
-        require_action_tools "$cmd PSD sources" python3 exiftool || return 1
-        export KIM_PSD_CACHE="$KIMDIR/psd"
-        ;;
-      1) ;;
-      *) return 1 ;;
-    esac
-    return 0
+  local source detail psd_rc=0
+  if [ "${cmd:-}" = convert ]; then
+    # Initialize the reviewed execution adapter only after approval.
+    if [ "${preview:-false}" = true ]; then preview_active || return 0; fi
+    local -a raster_sources=()
+    for source in "$@"; do
+      [[ "${source,,}" == *.svg ]] || raster_sources+=("$source")
+    done
+    set -- "${raster_sources[@]}"
+    [ "$#" -gt 0 ] || return 0
   fi
-  for source in "$@"; do
-    psd_rc=0
-    is_psd_source "$source" || psd_rc=$?
-    if [ "$psd_rc" -eq 0 ]; then
+  detail="$(python3 "$DISPATCHER_DIR/kim_process.py" any-psd "$@" 2>&1)" || psd_rc=$?
+  case "$psd_rc" in
+    0)
+      [ -z "${KIM_PSD_CACHE:-}" ] || return 0
       require_action_tools "$cmd PSD sources" python3 exiftool || return 1
       export KIM_PSD_CACHE="$KIMDIR/psd"
-      break
-    elif [ "$psd_rc" -ge 2 ]; then
-      return 1
-    fi
-  done
-  return 0
+      ;;
+    1) ;;
+    130) return 130 ;;
+    *)
+      # Publication collectors already report invalid selections in their dialogs.
+      if [ "$cmd" = convert ]; then
+        progress_error "$(gettext 'Cannot safely inspect the selected sources.')
+$detail"
+      else
+        printf '%s\n' "$detail" >&2
+      fi
+      return 1 ;;
+  esac
 }
 
 _collect_valid_files() {
@@ -381,15 +401,7 @@ _collect_valid_files() {
   local -n out_arr="$outvar"
   out_arr=()
 
-  local i selection_identity
-  local batch_identity=false
-  local -A selected_identities=()
-
-  if [ "${cmd:-}" = convert ] &&
-     [ "${preview:-false}" = true ] &&
-     [ "$duplicates" = reject ]; then
-    batch_identity=true
-  fi
+  local i identity_rc=0
   for i in "$@"; do
     if [ -f "$i" ]; then
       if [[ "$i" == *$'\n'* || "$i" == *$'\r'* ]]; then
@@ -397,32 +409,27 @@ _collect_valid_files() {
         progress_error "$(gettext 'Selected filenames containing line breaks cannot be processed safely.')"
         return 1
       fi
-      if [ "$duplicates" = reject ] && [ "$batch_identity" = false ]; then
-        # Detect repeated paths and inode aliases in linear time.
-        # This is selection validation, not publication authorization.
-        if ! selection_identity="$(stat -Lc '%d:%i' -- "$i")"; then
-          out_arr=()
-          progress_error "$(gettext 'A selected file is no longer available. Nothing was changed.')"
-          return 1
-        fi
-        if [[ -n "${selected_identities[$selection_identity]+present}" ]]; then
-          out_arr=()
-          progress_error "$(gettext 'The same file was selected more than once. Nothing was changed.')"
-          return 1
-        fi
-        selected_identities["$selection_identity"]=1
-      fi
       out_arr+=("$i")
     fi
   done
-  if [ "$batch_identity" = true ] && [ "${#out_arr[@]}" -gt 0 ]; then
-    if ! preview_run python3 "$DISPATCHER_DIR/kim_preview.py" selection-identities "${out_arr[@]}"; then
+  if [ "$duplicates" = reject ] && [ "${#out_arr[@]}" -gt 0 ]; then
+    python3 "$DISPATCHER_DIR/kim_process.py" selection-identities "${out_arr[@]}" || identity_rc=$?
+    if [ "$identity_rc" -ne 0 ]; then
       out_arr=()
+      if [ "$identity_rc" -eq 1 ]; then
+        progress_error "$(gettext 'The same file was selected more than once. Nothing was changed.')"
+      else
+        progress_error "$(gettext 'A selected file is no longer available. Nothing was changed.')"
+      fi
       return 1
     fi
   fi
 
-  enable_psd_sources "${out_arr[@]}"
+  enable_psd_sources "${out_arr[@]}" || {
+    local status=$?
+    out_arr=()
+    return "$status"
+  }
 }
 
 collect_valid_files() {
@@ -663,6 +670,15 @@ image_extension_matches_format() {
   [ -n "$1" ] && [ "$(image_format_class "$1")" = "$(image_format_class "$2")" ]
 }
 
+# Match the stream-capable coders used by Recipe image processing. Some
+# delegates (including HEIC) need ImageMagick's named scratch input via -.
+image_stdin_operand() {
+  case "$1" in
+    JPEG|PNG|WEBP|TIFF|GIF|BMP|PPM|JP2) printf '%s:fd:0\n' "$1" ;;
+    *) printf '%s\n' - ;;
+  esac
+}
+
 # Test the installed ImageMagick coder registry rather than assuming an
 # extension implies an encoder. The first column is the coder name and the
 # permissions column explicitly reports read/write support.
@@ -695,57 +711,35 @@ image_output_preserves_frames() {
 # Walk PNG chunk boundaries without decoding image data. Only an actual acTL
 # chunk before IDAT counts as animation; embedded metadata text does not.
 image_apng_control_offset() {
-  local path="$1" offset=8 header length signature filesize
-  local b0 b1 b2 b3 c0 c1 c2 c3 byte
-
-  signature="$(od -An -tu1 -N8 -- "$path" 2>/dev/null)" || return 1
-  [ "${signature//[$' \t\n\r']/}" = '13780787113102610' ] || return 1
-
-  # Reject truncated chunks before advancing by their declared size.
-  filesize="$(stat -c '%s' -- "$path" 2>/dev/null)" || return 1
-  [[ "$filesize" =~ ^[0-9]+$ ]] || return 1
-  while (( offset + 12 <= filesize )); do
-    header="$(od -An -tu1 -N8 -j "$offset" -- "$path" 2>/dev/null)" || return 1
-    read -r b0 b1 b2 b3 c0 c1 c2 c3 <<< "$header"
-
-    for byte in "$b0" "$b1" "$b2" "$b3" "$c0" "$c1" "$c2" "$c3"; do
-      [[ "$byte" =~ ^[0-9]{1,3}$ ]] || return 1
-      (( 10#$byte <= 255 )) || return 1
-    done
-
-    length=$(( b0 * 16777216 + b1 * 65536 + b2 * 256 + b3 ))
-    (( length <= filesize - offset - 12 )) || return 1
-
-    case "$c0 $c1 $c2 $c3" in
-      '97 99 84 76')
-        # acTL: four bytes of frame count, four bytes of playback count.
-        [ "$length" -eq 8 ] || return 1
-        printf '%s\n' "$offset"
-        return 0 ;;
-      '73 68 65 84'|'73 69 78 68')
-        # IDAT or IEND: animation control must precede image data.
-        return 1 ;;
-    esac
-
-    offset=$((offset + length + 12))
-  done
-
-  return 1
+  python3 "$DISPATCHER_DIR/kim_process.py" apng-offset "$1"
 }
 
 image_has_apng_control_chunk() {
-  image_apng_control_offset "$1" >/dev/null
+  python3 "$DISPATCHER_DIR/kim_process.py" has-apng "$1"
 }
 
 image_apng_play_count() {
-  local path="$1" offset plays
+  python3 "$DISPATCHER_DIR/kim_process.py" apng-plays "$1"
+}
 
-  offset="$(image_apng_control_offset "$path")" || return 1
-  plays="$(od -An -N4 -j "$((offset + 12))" -tu4 --endian=big -- "$path")" || return 1
-  plays="${plays//[$' \t\n\r']/}"
+# The selection order is fixed for the lifetime of one Resize review.
+# Accept the new generation only after every NUL-terminated record is validated.
+resize_apng_observations() {
+  local -n observations="$1"
+  shift
+  local reply="$KIMDIR/resize-apng.reply" record
+  local success_record='^[01] [0-9]+:[0-9]+:[0-9]+:-?[0-9]+:-?[0-9]+$'
+  local -a next=()
+  printf '%s\n' "${observations[@]}" |
+    python3 "$DISPATCHER_DIR/kim_process.py" resize-apng-batch "$@" > "$reply" || return $?
 
-  [[ "$plays" =~ ^[0-9]+$ ]] || return 1
-  printf '%s\n' "$plays"
+  while IFS= read -r -d '' record; do
+    (( ${#next[@]} < $# )) || return 1
+    [[ "$record" = 125 || "$record" =~ $success_record ]] || return 1
+    next+=("$record")
+  done < "$reply" || return 1
+  [[ -z "$record" && ${#next[@]} -eq $# ]] || return 1
+  observations=("${next[@]}")
 }
 
 # Compare encoded WebP animation metadata without decoding image payloads.
@@ -753,95 +747,14 @@ image_apng_play_count() {
 # while ANMF carries per-frame offsets, geometry, millisecond timing and flags.
 # Include VP8X canvas/feature flags because these affect playback composition.
 image_webp_animation_signature() {
-  local file="$1" size declared offset=12 length kind payload vp8x='' anim='' frames='' count=0
-  local -a bytes=()
-  size="$(stat -c '%s' -- "$file" 2>/dev/null)" || return 1
-  [[ "$size" =~ ^[0-9]+$ ]] && (( size >= 30 )) || return 1
-  read -r -a bytes <<< "$(od -An -tu1 -N12 -- "$file" 2>/dev/null)"
-  [ "${#bytes[@]}" -eq 12 ] || return 1
-  [ "${bytes[*]:0:4}" = '82 73 70 70' ] &&
-    [ "${bytes[*]:8:4}" = '87 69 66 80' ] || return 1
-  # RIFF size excludes the outer eight-byte header.
-  declared=$((bytes[4] + bytes[5]*256 + bytes[6]*65536 + bytes[7]*16777216))
-  (( declared + 8 == size )) || return 1
-  while (( offset + 8 <= size )); do
-    read -r -a bytes <<< "$(od -An -tu1 -N8 -j "$offset" -- "$file" 2>/dev/null)"
-    [ "${#bytes[@]}" -eq 8 ] || return 1
-    length=$((bytes[4] + bytes[5]*256 + bytes[6]*65536 + bytes[7]*16777216))
-    (( length <= size - offset - 8 )) || return 1
-    kind="${bytes[*]:0:4}"
-    case "$kind" in
-      '86 80 56 88') # VP8X: feature flags and canvas dimensions
-        [ -z "$vp8x" ] && [ "$length" -eq 10 ] || return 1
-        payload="$(od -An -tx1 -N10 -j "$((offset+8))" -- "$file" 2>/dev/null)" || return 1
-        vp8x="${payload//[[:space:]]/}"
-        [ "${#vp8x}" -eq 20 ] || return 1
-        # VP8X animation feature bit is 0x02.
-        read -r -a bytes <<< "$(od -An -tu1 -N1 -j "$((offset+8))" -- "$file" 2>/dev/null)"
-        [ "${#bytes[@]}" -eq 1 ] && (( (bytes[0] & 2) != 0 )) || return 1
-        ;;
-      '65 78 73 77') # ANIM: background and loop count
-        [ -n "$vp8x" ] && [ -z "$anim" ] && [ "$length" -eq 6 ] || return 1
-        payload="$(od -An -tx1 -N6 -j "$((offset+8))" -- "$file" 2>/dev/null)" || return 1
-        anim="${payload//[[:space:]]/}"
-        [ "${#anim}" -eq 12 ] || return 1
-        ;;
-      '65 78 77 70') # ANMF: 16-byte header precedes frame data
-        [ -n "$anim" ] && (( length >= 16 )) || return 1
-        payload="$(od -An -tx1 -N16 -j "$((offset+8))" -- "$file" 2>/dev/null)" || return 1
-        payload="${payload//[[:space:]]/}"
-        [ "${#payload}" -eq 32 ] || return 1
-        frames+="${payload}"$'\n'
-        count=$((count + 1))
-        ;;
-    esac
-    # RIFF chunks use even-byte alignment; a padded byte is not payload.
-    offset=$((offset + 8 + length + length % 2))
-  done
-  (( offset == size && count > 0 )) && [ -n "$vp8x" ] && [ -n "$anim" ] || return 1
-  printf 'VP8X:%s\nANIM:%s\n%s' "$vp8x" "$anim" "$frames"
+  python3 "$DISPATCHER_DIR/kim_process.py" webp-signature "$1"
 }
 
 # APNG control chunks explicitly record frame timing, canvas offsets,
 # blend/disposal modes and play count. Sequence numbers are bookkeeping and
 # must not be compared between two valid encodings.
 image_apng_animation_signature() {
-  local file="$1" size offset=8 length kind payload control='' frames='' declared=0 count=0
-  local -a bytes=()
-  image_has_apng_control_chunk "$file" || return 1
-  size="$(stat -c '%s' -- "$file" 2>/dev/null)" || return 1
-  [[ "$size" =~ ^[0-9]+$ ]] || return 1
-  while (( offset + 12 <= size )); do
-    read -r -a bytes <<< "$(od -An -tu1 -N8 -j "$offset" -- "$file" 2>/dev/null)"
-    [ "${#bytes[@]}" -eq 8 ] || return 1
-    length=$((bytes[0]*16777216 + bytes[1]*65536 + bytes[2]*256 + bytes[3]))
-    (( length <= size - offset - 12 )) || return 1
-    kind="${bytes[*]:4:4}"
-    case "$kind" in
-      '97 99 84 76') # acTL: 4-byte frame count and 4-byte play count
-        [ -z "$control" ] && [ "$length" -eq 8 ] || return 1
-        payload="$(od -An -tx1 -N8 -j "$((offset+8))" -- "$file" 2>/dev/null)" || return 1
-        control="${payload//[[:space:]]/}"
-        [ "${#control}" -eq 16 ] || return 1
-        read -r -a bytes <<< "$(od -An -tu1 -N4 -j "$((offset+8))" -- "$file" 2>/dev/null)"
-        [ "${#bytes[@]}" -eq 4 ] || return 1
-        declared=$((bytes[0]*16777216 + bytes[1]*65536 + bytes[2]*256 + bytes[3]))
-        ;;
-      '102 99 84 76') # fcTL: skip four-byte sequence number
-        [ -n "$control" ] && [ "$length" -eq 26 ] || return 1
-        payload="$(od -An -tx1 -N22 -j "$((offset+12))" -- "$file" 2>/dev/null)" || return 1
-        payload="${payload//[[:space:]]/}"
-        [ "${#payload}" -eq 44 ] || return 1
-        frames+="${payload}"$'\n'
-        count=$((count + 1))
-        ;;
-    esac
-    # PNG chunks have an eight-byte header plus a four-byte CRC.
-    offset=$((offset + 12 + length))
-    [ "$kind" != '73 69 78 68' ] || break # IEND
-  done
-  (( count > 0 && count == declared )) || return 1
-  printf 'ACTL:%s\n%s' "$control" "$frames"
+  python3 "$DISPATCHER_DIR/kim_process.py" apng-signature "$1"
 }
 
 # Compare packet presentation durations in milliseconds for GIF -> APNG.
@@ -1444,9 +1357,19 @@ progress_cancelled() {
   esac
 }
 
+read_preview_fields() {
+  local -n fields="$1"
+  local value
+  fields=()
+  while IFS= read -r -d '' value; do fields+=("$value"); done < "$2" || return 1
+  [ -z "$value" ]
+}
+
 progress_begin_item() {
   [ ! -f "$KIMDIR/preview.invalid" ] || return 1
   local ref="$1" text="$2" reviewed_source="${3:-}"
+  PREVIEW_ITEM_SOURCE=''
+  PREVIEW_ITEM_ARGS=()
   PREVIEW_ITEM_STATE=''
   PREVIEW_ITEM_TARGET=''
   if [ "${location_plan:-}" = "$KIMDIR/preview.approved" ]; then
@@ -1460,17 +1383,20 @@ progress_begin_item() {
         # Retrieve the reviewed entry and perform its live pre-item
         # verification in one helper invocation. Publication guards
         # continue to reload and verify the approved plan independently.
-        if ! python3 "$DISPATCHER_DIR/kim_preview.py" entry "$KIMDIR/preview.approved" "$preview_source" > "$KIMDIR/preview.item"; then
-          : > "$KIMDIR/preview.invalid"
-          return 1
-        fi
+        local operation="${4:-location}"
         local -a preview_item=()
-        mapfile -d '' -t preview_item < "$KIMDIR/preview.item"
-        if [ "${#preview_item[@]}" -ne 2 ] || [ -z "${preview_item[1]:-}" ]; then
+        if ! preview_plan entry "$preview_source" "$operation" > "$KIMDIR/preview.item" ||
+           ! read_preview_fields preview_item "$KIMDIR/preview.item" ||
+           (( ${#preview_item[@]} < 3 )) || [[ ${preview_item[1]} != /* ]] ||
+           [[ "${preview_item[0]}" != change && "${preview_item[0]}" != skip ]] ||
+           [[ "${preview_item[2]}" != "$((${#preview_item[@]} - 3))" ]]; then
           : > "$KIMDIR/preview.invalid"
           return 1
         fi
-        PREVIEW_ITEM_STATE="${preview_item[0]}"; PREVIEW_ITEM_TARGET="${preview_item[1]}"
+        PREVIEW_ITEM_SOURCE="$preview_source"
+        PREVIEW_ITEM_STATE="${preview_item[0]}"
+        PREVIEW_ITEM_TARGET="${preview_item[1]}"
+        PREVIEW_ITEM_ARGS=("${preview_item[@]:3}")
       else
         preview_target="$(preview_value target "$preview_source")" || return 1
         preview_guard "$preview_target" || return 1
@@ -1620,7 +1546,11 @@ collect_publication_inputs() {
     result_ref+=("$path")
   done
   [ "${#result_ref[@]}" -gt 0 ] || return 1
-  enable_psd_sources "${result_ref[@]}"
+  enable_psd_sources "${result_ref[@]}" || {
+    local status=$?
+    result_ref=()
+    return "$status"
+  }
 }
 
 # Resolve one explicitly selected output and choose a no-clobber destination.
@@ -1963,6 +1893,7 @@ PYGALLERY
 # A single owned process group per publication job. Children of the PSD
 # decoder, montage and PDF delegates stay in that group; unrelated jobs do not.
 PUBLICATION_OWNED_PID=''
+PUBLICATION_MONITOR_ACTIVE=false
 
 terminate_owned_process_group() {
   local pid="$1" attempt
@@ -1975,29 +1906,48 @@ terminate_owned_process_group() {
 }
 
 publication_stop_owned_child() {
-  local pid="${PUBLICATION_OWNED_PID:-}"
-  [ -n "$pid" ] || return 0
-  terminate_owned_process_group "$pid"
-  wait "$pid" 2>/dev/null || true
+  [ "$PUBLICATION_MONITOR_ACTIVE" = true ] || return 0
+  # The adapter retains its group leader until delegate cleanup. Request
+  # cancellation through our private workspace; never signal a saved PID.
+  : > "$KIMDIR/job.cancelled"
+  if [ -n "$PUBLICATION_OWNED_PID" ]; then
+    wait "$PUBLICATION_OWNED_PID" 2>/dev/null || true
+  else
+    # A signal can arrive between background launch and assignment of $!.
+    wait || true
+  fi
+  PUBLICATION_MONITOR_ACTIVE=false
   PUBLICATION_OWNED_PID=''
 }
 
-publication_run_monitored() {
-  local ref="$1" output="$2" errors="$3" pid rc=0; shift 3
+publication_run_stream() {
+  local ref="$1" input="$2" output="$3" errors="$4" rc=0 bus_error
+  shift 4
   if progress_cancelled "$ref"; then return 130; fi
-  setsid "$@" < /dev/null > "$output" 2> "$errors" &
-  pid=$!; PUBLICATION_OWNED_PID="$pid"
-  while kill -0 "$pid" 2>/dev/null; do
-    if progress_cancelled "$ref"; then
-      publication_stop_owned_child
-      return 130
-    fi
-    sleep 0.1
-  done
-  wait "$pid" || rc=$?
+  PUBLICATION_MONITOR_ACTIVE=true
+  python3 "$DISPATCHER_DIR/kim_job_process.py" "$KIMDIR" --publication "$ref" "$@" \
+    < "$input" > "$output" 2> "$errors" &
+  PUBLICATION_OWNED_PID=$!
+  wait "$PUBLICATION_OWNED_PID" || rc=$?
+  PUBLICATION_MONITOR_ACTIVE=false
   PUBLICATION_OWNED_PID=''
+  if [ -f "$KIMDIR/monitor.bus-error" ]; then
+    bus_error="$(<"$KIMDIR/monitor.bus-error")"
+    rm -f -- "$KIMDIR/monitor.bus-error"
+    if [ "$bus_error" = malformed ]; then
+      progress_abort "$ref" "$(gettext 'Unexpected progress cancellation reply. Processing stopped.')" || true
+    else
+      progress_bus_failure "$ref" "$(gettext 'Cannot check progress cancellation. Processing stopped.')" || true
+    fi
+    return 130
+  fi
   if progress_cancelled "$ref"; then return 130; fi
   return "$rc"
+}
+
+publication_run_monitored() {
+  local ref="$1" output="$2" errors="$3"; shift 3
+  publication_run_stream "$ref" /dev/null "$output" "$errors" "$@"
 }
 
 # KDialog exposes maximum through its existing D-Bus interface. Maximum 0
@@ -2036,7 +1986,12 @@ publication_prepare_source() {
   local ref="$1" file="$2" total="$3" label rc=0
   PUBLICATION_PREPARED_COUNT=$((PUBLICATION_PREPARED_COUNT + 1))
   label="$(gettext 'Preparing and validating source images')"
-  if is_psd_source "$file"; then label="$(gettext 'Decoding and staging PSD composite')"; fi
+  if is_psd_source "$file"; then
+    label="$(gettext 'Decoding and staging PSD composite')"
+  elif [ "$?" -ne 1 ]; then
+    publication_fail "$ref" '' "$(gettext 'Source preparation failed:') ${file##*/}"
+    return 1
+  fi
   progress_begin_item "$ref" "$label: $PUBLICATION_PREPARED_COUNT / $total: ${file##*/}" || return 1
   publication_run_image "$ref" identify -ping -format '%m|%w|%h|%n\n' -- "$file" || rc=$?
   if [ "$rc" -eq 130 ]; then return 1; fi
@@ -2208,6 +2163,9 @@ action_album() {
     label="$(gettext 'Preparing and validating source images'): $index / ${#files[@]}: ${file##*/}"
     if is_psd_source "$file"; then
       label="$(gettext 'Decoding and staging PSD composite'): $index / ${#files[@]}: ${file##*/}"
+    elif [ "$?" -ne 1 ]; then
+      publication_fail "$ref" '' "$(gettext 'Album: an input image could not be inspected:') ${file##*/}"
+      return 1
     fi
     progress_begin_item "$ref" "$label" || return 1
     rc=0
@@ -2830,14 +2788,21 @@ $(gettext 'JPEG Huffman optimization:') $optimize_setting" ;;
 # Inspection failures are not animation failures. Keep the actual decoder
 # diagnostic, especially PSD resource/policy errors, separate from APNG probes.
 convert_inspection_failure() {
-  local source="$1" diagnostic="$2" message lower="${2,,}"
+  local source="$1" diagnostic="$2" psd="${3:-}" message lower="${2,,}"
   case "$lower" in
     *'resource limit'*|*'cache resources exhausted'*|*'security policy'*|*'not authorized'*|*'exceeds the'*|*'exceeds limit'*|*'memoryallocationfailed'*|*'memory allocation failed'*|*'time limit'*|*'timed out'*)
       message="$(gettext 'Convert: a resource or security-policy limit was exceeded. Try a smaller image/batch or review the ImageMagick policy.')" ;;
     *'no decode delegate'*|*'unsupported'*)
       message="$(gettext 'Convert: invalid or unsupported image format. Check the file and available ImageMagick decoders.')" ;;
     *)
-      if is_psd_source "$source"; then
+      # Diagnostic only. Prefer the classification from this execution attempt.
+      if [ -z "$psd" ]; then
+        if is_psd_source "$source"; then psd=true
+        elif [ "$?" -eq 1 ]; then psd=false
+        else psd=unavailable
+        fi
+      fi
+      if [ "$psd" = true ]; then
         message="$(gettext 'Convert: PSD composite decoding or normalization failed. Check that the document has a usable composite/layers and valid color information.')"
       else
         message="$(gettext 'Convert: image identification or decoding failed. Check that the input is a complete, readable image.')"
@@ -3025,21 +2990,34 @@ action_convert() {
 
   local -a files=()
   if [ "$preview" = true ]; then preview_selection "${raw_files[@]}" || return 1; fi
-  collect_valid_files files "${raw_files[@]}" || return 1
+  collect_valid_files files "${raw_files[@]}" || return $?
   local nbfiles="${#files[@]}"
   [ "$nbfiles" -le 0 ] && return 0
 
-  local selected_path
+  local selected_path strip_detail='' strip_psd_rc=0
   for selected_path in "${files[@]}"; do
-    if [ "$strip_metadata" = true ] && { [ "$FORMAT" != pdf ] || ! is_psd_source "$selected_path"; }; then
-      die 'convert: --strip-metadata is available only for PSD to PDF; use the metadata menus for other exports'
-    fi
+    if [[ "${selected_path,,}" == *.svg ]]; then strip_psd_rc=1; fi
     # split_path uses newline records; refuse an ambiguous destination mapping.
     if [[ "$selected_path" == *$'\n'* ]]; then
       kdialog --title "$(gettext 'KIMng')" --error "$(gettext 'Convert: ambiguous filename.')"
       return 1
     fi
   done
+
+  if [ "$strip_metadata" = true ]; then
+    if [ "$FORMAT" != pdf ]; then
+      strip_psd_rc=1
+    elif [ "$strip_psd_rc" -eq 0 ]; then
+      strip_detail="$(python3 "$DISPATCHER_DIR/kim_process.py" all-psd "${files[@]}" 2>&1)" || strip_psd_rc=$?
+    fi
+    case "$strip_psd_rc" in
+      0) ;;
+      1) die 'convert: --strip-metadata is available only for PSD to PDF; use the metadata menus for other exports' ;;
+      130) return 130 ;;
+      *) progress_error "$(gettext 'Cannot safely inspect the selected sources.')
+$strip_detail"; return 1 ;;
+    esac
+  fi
 
   local mode
   if [ "$preview" = true ]; then
@@ -3126,14 +3104,14 @@ action_convert() {
     fi
   fi
   if [ "$preview" = true ]; then
-    if ! python3 "$DISPATCHER_DIR/kim_preview.py" sources "$KIMDIR/preview.approved" > "$KIMDIR/convert.approved-sources"; then
+    if ! preview_plan sources > "$KIMDIR/convert.approved-sources"; then
       progress_error 'Could not retrieve approved conversion sources. No images were changed.'
       return 1
     fi
-    mapfile -d '' -t files < "$KIMDIR/convert.approved-sources"
+    read_preview_fields files "$KIMDIR/convert.approved-sources" || return 1
     nbfiles="${#files[@]}"
     [ "$nbfiles" -gt 0 ] || return 1
-    enable_psd_sources "${files[@]}" || return 1
+    enable_psd_sources "${files[@]}" || return $?
   fi
 
   local -a jpeg_options=()
@@ -3170,7 +3148,7 @@ action_convert() {
       IFS= read -r ext
     } < <(split_path "$i")
 
-    if ! progress_begin_item "$dbusRef" "$(gettext 'KIMng - Converting file: ')$base" "$i"; then
+    if ! progress_begin_item "$dbusRef" "$(gettext 'KIMng - Converting file: ')$base" "$i" convert; then
       report_fail "$i"
       progress_close "$dbusRef"
       report_finish_dialog "$(gettext 'KIMng')"
@@ -3194,7 +3172,12 @@ action_convert() {
       preview_guard "$OUTFILE" || { report_fail "$i: approved plan changed"; break; }
     fi
     local input_is_psd=false
-    if is_psd_source "$i"; then input_is_psd=true; fi
+    if is_psd_source "$i"; then
+      input_is_psd=true
+    elif [ "$?" -ne 1 ]; then
+      report_fail "$i: Cannot safely inspect the source."
+      progress_value "$dbusRef" "$counter"; continue
+    fi
     rc=0
     : > "$KIMDIR/convert-output-error"
     input_is_apng=false
@@ -3220,7 +3203,7 @@ action_convert() {
 
       if ! input_records="$(job_run_tool python3 "$DISPATCHER_DIR/kim_icon_svg.py" prepare-conversion "$i" "$svg_raster" 2> "$KIMDIR/convert-inspection-error")"; then
         rm -f -- "$svg_raster" "$svg_identity"
-        convert_inspection_failure "$i" "Cannot safely rasterize the SVG source."
+        convert_inspection_failure "$i" "Cannot safely rasterize the SVG source." "$input_is_psd"
         report_fail "$i"
         progress_value "$dbusRef" "$counter"
         continue
@@ -3234,7 +3217,7 @@ action_convert() {
       if [[ "${inspection_diagnostic,,}" == *base64* ]]; then
         inspection_diagnostic="The decoder rejected embedded image data."
       fi
-      convert_inspection_failure "$i" "$inspection_diagnostic"
+      convert_inspection_failure "$i" "$inspection_diagnostic" "$input_is_psd"
       report_fail "$i"; progress_value "$dbusRef" "$counter"; continue
     fi
     input_frames=0
@@ -3251,12 +3234,19 @@ action_convert() {
       [ -n "$source_height" ] || source_height="$frame_height"
     done <<< "$input_records"
     if [ "$rc" -ne 0 ] || [ "$input_frames" -lt 1 ]; then
-      convert_inspection_failure "$i" "Invalid image dimensions or an empty image list."
+      convert_inspection_failure "$i" "Invalid image dimensions or an empty image list." "$input_is_psd"
       report_fail "$i"; progress_value "$dbusRef" "$counter"; continue
     fi
     # Only a decoded PNG with an actual animation control chunk reaches this
     # probe. Its error flag must never stand in for a general decode failure.
-    if [ "$(image_format_class "$input_format")" = PNG ] && image_has_apng_control_chunk "$i"; then
+    if [ "$(image_format_class "$input_format")" = PNG ]; then
+      if apng_loop="$(image_apng_play_count "$i")"; then
+        input_is_apng=true
+      elif [ "$?" -ne 1 ]; then
+        rc=1
+      fi
+    fi
+    if [ "$input_is_apng" = true ]; then
       apng_input_record="$(ffprobe -v error -select_streams v:0 -count_frames \
         -show_entries stream=codec_name,width,height,nb_read_frames -of default=noprint_wrappers=1 -i "$i" 2>/dev/null)" || rc=1
       apng_input_codec=''; apng_input_width=''; apng_input_height=''; apng_input_frames=''
@@ -3270,7 +3260,6 @@ action_convert() {
       done <<< "$apng_input_record"
       if [ "$apng_input_codec" = apng ] && [[ "$apng_input_frames" =~ ^[1-9][0-9]*$ &&
          "$apng_input_width" =~ ^[1-9][0-9]*$ && "$apng_input_height" =~ ^[1-9][0-9]*$ ]]; then
-        input_is_apng=true
         input_frames="$apng_input_frames"
         source_width="$apng_input_width"
         source_height="$apng_input_height"
@@ -3286,9 +3275,16 @@ action_convert() {
     fi
     # These header-based refusals/no-op rules also build Preview Changes.
     # APNG decoding above is deliberately deferred until after confirmation.
-    local conversion_state webp_animation=false
-    if [ "$input_frames" -eq 1 ] && [ "$(image_format_class "$input_format")" = WEBP ] &&
-       image_webp_animation_signature "$i" >/dev/null 2>> "$KIMDIR/convert-output-error"; then webp_animation=true; fi
+    local conversion_state webp_animation=false webp_rc=0
+    if [ "$(image_format_class "$input_format")" = WEBP ]; then
+      image_webp_animation_signature "$i" >/dev/null 2> "$KIMDIR/convert-output-error" || webp_rc=$?
+      case "$webp_rc" in
+        0) webp_animation=true ;;
+        1) ;;
+        *) progress_error "$base: $(gettext 'Cannot safely inspect the selected sources.')"
+           report_fail "$i"; progress_value "$dbusRef" "$counter"; continue ;;
+      esac
+    fi
     if ! conversion_state="$(python3 "$DISPATCHER_DIR/kim_preview.py" conversion-check \
         "$input_format" "$input_frames" "$input_is_apng" "$webp_animation" "$FORMAT" "$mode" "$ext" \
         "$jpeg_scan" "$jpeg_optimize" "$bmp5" 2> "$KIMDIR/convert-preflight-error")"; then
@@ -3338,12 +3334,10 @@ action_convert() {
         magick -- "$convert_pixels" "${svg_background[@]}" -define bmp:format=bmp5 "$OUTTMP" >/dev/null 2>> "$KIMDIR/convert-output-error" || rc=$?
       elif [ "$FORMAT" = apng ]; then
         apng_error="${OUTTMP}.stderr"
-        apng_loop=1
+        if [ "$input_is_apng" != true ] || [ "$input_frames" -le 1 ]; then apng_loop=1; fi
         apng_final_delay='0.1'
         if [ "$input_frames" -gt 1 ]; then
-          if [ "$input_is_apng" = true ]; then
-            apng_loop="$(image_apng_play_count "$i")" || rc=1
-          else
+          if [ "$input_is_apng" != true ]; then
             local iterations
             iterations="$(exiftool -s3 -AnimationIterations -- "$i" 2>/dev/null || true)"
             case "${iterations,,}" in infinite) apng_loop=0 ;; *)
@@ -3501,10 +3495,15 @@ action_convert() {
           WEBP:webp)
             # Still WebP is valid without ANIM; validate when there is an
             # ANIM/ANMF sequence, including a one-frame animation.
-            if [ "$input_frames" -gt 1 ] || image_webp_animation_signature "$i" >/dev/null 2>> "$KIMDIR/convert-output-error"; then
+            if [ "$input_frames" -gt 1 ] || [ "$webp_animation" = true ]; then
               animation_before="$(image_webp_animation_signature "$i")" || rc=1
               animation_after="$(image_webp_animation_signature "$OUTTMP")" || rc=1
               [ -n "$animation_before" ] && [ "$animation_before" = "$animation_after" ] || rc=1
+            else
+              # A still WebP must remain a structurally valid still WebP.
+              webp_rc=0
+              image_webp_animation_signature "$OUTTMP" >/dev/null 2>> "$KIMDIR/convert-output-error" || webp_rc=$?
+              [ "$webp_rc" -eq 1 ] || rc=1
             fi
             ;;
           PNG:apng)
@@ -3816,6 +3815,13 @@ EOF
       report_finish_dialog "$(gettext 'KIMng')"
       return 1
     fi
+    if is_psd_source "$file"; then
+      asset_name=png
+    elif [ "$?" -ne 1 ]; then
+      report_fail "$file"
+      publication_fail "$ref" "$tmp" "$(gettext 'Cannot safely inspect the source.') $file"
+      return 1
+    fi
     info="$(identify -ping -format '%m|%w|%h|%n\n' -- "$file" 2>/dev/null)" || rc=1
     source_frames=0
     if [ "$rc" -eq 0 ]; then
@@ -3825,14 +3831,13 @@ EOF
            "$height" =~ ^[1-9][0-9]*$ && "$scenes" =~ ^[1-9][0-9]*$ ]] || { rc=1; break; }
         if [ "$source_frames" -eq 0 ]; then
           source_format="$format"
-          asset_name="${format,,}"
+          [ -n "$asset_name" ] || asset_name="${format,,}"
         fi
         [ "$format" = "$source_format" ] || { rc=1; break; }
         source_frames=$((source_frames + 1))
       done <<< "$info"
       [ "$source_frames" -gt 0 ] || rc=1
     fi
-    if is_psd_source "$file"; then asset_name=png; fi
     n=$((n + 1))
     image_path="$gallery_dir/images/image_$n.$asset_name"
     thumb_path="$gallery_dir/thumbs/image_$n.png"
@@ -4877,6 +4882,9 @@ action_animate() {
         publication_fail "$ref" "$tmp" \
           'Animated APNG source cannot be used as one still frame.'
         return 1
+      elif [ "$?" -ne 1 ]; then
+        publication_fail "$ref" "$tmp" "Cannot safely inspect APNG frame: ${file##*/}"
+        return 1
       fi
 
       # Inspect headers through the existing PSD adapter and cancellation monitor.
@@ -4968,7 +4976,7 @@ action_animate() {
     out_height="$(sed -n 's/^height=//p' <<< "$probe")"
     out_frames="$(sed -n 's/^nb_read_frames=//p' <<< "$probe")"
 
-    play_count="$(image_apng_play_count "$tmp")" || play_count=''
+    play_count="$(python3 "$DISPATCHER_DIR/kim_process.py" apng-verified-plays "$tmp")" || play_count=''
     durations="$(image_animation_packet_durations "$tmp")" || durations=''
 
     if [[ "$codec" != apng ||
@@ -4976,7 +4984,6 @@ action_animate() {
           "$out_height" != "$canvas_height" ||
           "$out_frames" != "$frames" ||
           "$play_count" != "$loops" ]] ||
-       ! image_apng_animation_signature "$tmp" >/dev/null ||
        ! awk -v expected="$((delay * 10))" -v frames="$frames" '
          {
            if ($1 !~ /^[0-9]+$/ ||
@@ -5069,8 +5076,8 @@ action_rename() {
     local reviewed_policy=create
     action_options_dialog rename "$reviewed_policy" "$@" || return 1
     preview_run mv -- "$KIMDIR/options.approved" "$KIMDIR/preview.approved" || return 1
-    preview_run preview_verify || return 1
-    reviewed_policy="$(python3 "$DISPATCHER_DIR/kim_preview.py" policy "$KIMDIR/preview.approved")" || return 1
+    preview_verify || return 1
+    reviewed_policy="$(preview_plan policy)" || return 1
     case "$reviewed_policy" in create|overwrite) ;; *) return 1 ;; esac
     printf '%s\n' "$reviewed_policy" > "$KIMDIR/rename-policy"
     local -a choices=(); mapfile -d '' -t choices < "$KIMDIR/options"
@@ -5280,7 +5287,9 @@ Would you like to choose another rename method?"; then
   # Complete preflight precedes the first copy/link/removal. EXIF failures are
   # accounted for individually and skipped; all other mapping conflicts abort.
   if preview_active; then
-    for source in "${sources[@]}"; do targets+=("$(preview_value target "$source")"); done
+    preview_plan rename-targets "${sources[@]}" > "$KIMDIR/rename.targets" &&
+      read_preview_fields targets "$KIMDIR/rename.targets" &&
+      [ "${#targets[@]}" -eq "${#sources[@]}" ] || return 1
   else
   for source in "${sources[@]}"; do
     if progress_cancelled "$ref"; then
@@ -5365,7 +5374,7 @@ Would you like to choose another rename method?"; then
       progress_value "$ref" "$counter"
       continue
     fi
-    if ! progress_begin_item "$ref" "$(gettext 'KIMng - Renaming file: ')${source##*/}"; then
+    if ! progress_begin_item "$ref" "$(gettext 'KIMng - Renaming file: ')${source##*/}" "$source" rename; then
       report_fail "$source"
       break
     fi
@@ -5373,7 +5382,11 @@ Would you like to choose another rename method?"; then
       report_fail "$source"
       break
     fi
-    if preview_active && [ "$(preview_value state "$source")" = skip ]; then
+    if preview_active && [ "$target" != "$PREVIEW_ITEM_TARGET" ]; then
+      report_fail "$source: approved rename target changed"
+      break
+    fi
+    if preview_active && [ "$PREVIEW_ITEM_STATE" = skip ]; then
       report_skip "$source"
       progress_value "$ref" "$counter"
       continue
@@ -5621,7 +5634,8 @@ action_resize() {
   local resize_review_result resize_source resize_dir
   local resize_stem resize_ext resize_target
   local resize_status resize_note resize_number resize_newdir
-  local resize_policy_request
+  local resize_policy_request resize_index resize_apng_rc
+  local -a resize_observations=()
   local -A resize_reserved=() resize_targets=()
 
   while :; do
@@ -5630,7 +5644,15 @@ action_resize() {
     resize_reserved=()
     resize_targets=()
 
-    for resize_source in "${files[@]}"; do
+    resize_apng_rc=0
+    resize_apng_observations resize_observations "${files[@]}" || resize_apng_rc=$?
+    if [ "$resize_apng_rc" -ne 0 ]; then
+      [ "$resize_apng_rc" -ne 130 ] || return 130
+      progress_error "$(gettext 'Resize: could not obtain complete source inspection results.')"
+      return 1
+    fi
+    for resize_index in "${!files[@]}"; do
+      resize_source="${files[resize_index]}"
       resize_status=Ready
       resize_note='Will create a resized copy.'
       resize_target=''
@@ -5642,9 +5664,12 @@ action_resize() {
         IFS= read -r resize_ext
       } < <(split_path "$resize_source")
 
-      if image_has_apng_control_chunk "$resize_source"; then
+      if [[ "${resize_observations[resize_index]}" == '0 '* ]]; then
         resize_status=Blocked
         resize_note='Animated PNG cannot be resized safely.'
+      elif [[ "${resize_observations[resize_index]}" = 125 ]]; then
+        resize_status=Blocked
+        resize_note='Cannot safely inspect the source.'
       elif [ "$mode" = overwrite ]; then
         resize_target="$resize_source"
         resize_note='Overwrite explicitly selected original.'
@@ -5826,23 +5851,23 @@ action_resize() {
       report_fail "$i: $(gettext 'Animated PNG resizing is unavailable: the original animation is unchanged.')"
       progress_value "$dbusRef" "$counter"
       continue
+    elif [ "$?" -ne 1 ]; then
+      report_fail "$i: Cannot safely inspect the source."
+      progress_value "$dbusRef" "$counter"
+      continue
     fi
 
     rc=0
     source_info=""
-    read_hint=""
-    case "${ext^^}" in
-      TGA|ICB|VDA|VST)
-        read_hint=TGA
-        ;;
-    esac
+    read_hint="-"
     if [[ "$i" != *$'\n'* ]]; then
-      source_info="$(identify -regard-warnings +ping -format '%m %w %h\n' - < "$i" 2>/dev/null)" || rc=$?
-      if [ "$rc" -ne 0 ] && [ -n "$read_hint" ]; then
+      source_info="$(job_read_tool "$i" identify -regard-warnings +ping -format '%m %w %h\n' - 2>/dev/null)" || rc=$?
+      if [ "$rc" -ne 0 ] && [[ "${ext^^}" =~ ^(TGA|ICB|VDA|VST)$ ]]; then
+        read_hint="TGA:-"
         # Targa has no signature. A selected decoder still fully validates its
         # header and pixels; never use a filename alone as evidence of integrity.
         rc=0
-        source_info="$(identify -regard-warnings +ping -format '%m %w %h\n' "$read_hint:-" < "$i" 2>/dev/null)" || rc=$?
+        source_info="$(job_read_tool "$i" identify -regard-warnings +ping -format '%m %w %h\n' "$read_hint" 2>/dev/null)" || rc=$?
       fi
     else
       rc=1
@@ -5936,7 +5961,8 @@ action_resize() {
       resize_options+=(-filter "$resize_filter")
     fi
 
-    expected_dimensions="$(magick -- "$i" "${resize_options[@]}" -resize "$SCALE" -format '%w %h\n' -write info: "$OUTTMP" 2>/dev/null)" || rc=$?
+    if [ "$read_hint" = - ]; then read_hint="$(image_stdin_operand "$source_format")"; fi
+    expected_dimensions="$(job_read_tool "$i" magick "$read_hint" "${resize_options[@]}" -resize "$SCALE" -format '%w %h\n' -write info: "$OUTTMP" 2>/dev/null)" || rc=$?
     produced_frames=0
     while IFS= read -r dimensions; do
       if [[ "$dimensions" =~ ^[1-9][0-9]*\ [1-9][0-9]*$ ]]; then
@@ -6122,14 +6148,31 @@ action_resizeandsend() {
     fi
     # ImageMagick may decode animated PNG as one still frame. Full-size
     # attachments copy the original bytes, but resizing must fail closed.
-    if [ "$size" != full ] && image_has_apng_control_chunk "$i"; then
-      report_fail "$i: $(gettext 'Animated PNG email resizing is unavailable; use full size to keep the animation.')"
-      progress_value "$dbusRef" "$counter" || { interrupted=true; break; }
-      continue
+    local input_is_psd=false
+    if [ "$size" = full ]; then
+      if is_psd_source "$i"; then
+        input_is_psd=true
+      elif [ "$?" -ne 1 ]; then
+        report_fail "$i: $(gettext 'Cannot safely inspect the source.')"
+        progress_value "$dbusRef" "$counter" || { interrupted=true; break; }
+        continue
+      fi
+    else
+      local apng_status=0
+      image_has_apng_control_chunk "$i" || apng_status=$?
+      if [ "$apng_status" -ne 1 ]; then
+        if [ "$apng_status" -eq 0 ]; then
+          report_fail "$i: $(gettext 'Animated PNG email resizing is unavailable; use full size to keep the animation.')"
+        else
+          report_fail "$i: Cannot safely inspect the source."
+        fi
+        progress_value "$dbusRef" "$counter" || { interrupted=true; break; }
+        continue
+      fi
     fi
     rc=0
     input_dimensions=()
-    input_info="$(identify -ping -format '%m|%w|%h|%[orientation]|%n\n' - < "$i" 2>/dev/null)" || rc=1
+    input_info="$(job_read_tool "$i" identify -ping -format '%m|%w|%h|%[orientation]|%n\n' - 2>/dev/null)" || rc=1
     input_format=''; input_frames=0
     while IFS= read -r record; do
       IFS='|' read -r actual_format source_width source_height orientation _ <<< "$record"
@@ -6150,18 +6193,20 @@ action_resizeandsend() {
     done <<< "$input_info"
     [ "$input_frames" -gt 0 ] || rc=1
     coder="$input_format"
+    local email_input
+    email_input="$(image_stdin_operand "$input_format")"
     output_ext="$(image_format_extension "$input_format")"
     [ -n "$output_ext" ] || rc=1
     stage_index=$((stage_index + 1))
     out="$KIMDIR/${stem}__send_${stage_index}.${output_ext}"
     if [ "$rc" -eq 0 ] && [ "$size" = full ]; then
-      if is_psd_source "$i"; then
-        magick - "${coder}:$out" < "$i" >/dev/null 2>&1 || rc=$?
+      if [ "$input_is_psd" = true ]; then
+        job_read_tool "$i" magick "$email_input" "${coder}:$out" >/dev/null 2>&1 || rc=$?
       else
-        cp -- "$i" "$out" >/dev/null 2>&1 || rc=$?
+        job_run_command python3 "$DISPATCHER_DIR/kim_process.py" run-stdin "$i" -- cat > "$out" 2>&1 || rc=$?
       fi
     elif [ "$rc" -eq 0 ]; then
-      magick - -auto-orient -resize "$size" "$coder:$out" < "$i" >/dev/null 2>&1 || rc=$?
+      job_read_tool "$i" magick "$email_input" -auto-orient -resize "$size" "$coder:$out" >/dev/null 2>&1 || rc=$?
     fi
     if progress_cancelled "$dbusRef"; then
       interrupted=true
@@ -6578,7 +6623,7 @@ action_transform_in_place() {
       "$KIMDIR/preview.approved" \
       "$mode" "${operation#-}" || return $?
 
-    preview_run preview_verify || return 1
+    preview_verify || return 1
     mode="$(python3 "$DISPATCHER_DIR/kim_jpeg_lossless.py" flip-plan-policy "$KIMDIR/preview.approved" 2>/dev/null)" || return 1
   fi
 
@@ -7097,7 +7142,7 @@ action_stripmeta() {
       IFS= read -r ext
     } < <(split_path "$i")
 
-    if ! progress_begin_item "$dbusRef" "$(gettext 'KIMng - Stripping metadata from file: ')$base"; then
+    if ! progress_begin_item "$dbusRef" "$(gettext 'KIMng - Stripping metadata from file: ')$base" "$i" strip; then
       # Preserve stripmeta failure accounting when the shared check stops early.
       report_fail "$i"
       progress_close "$dbusRef"
@@ -7109,7 +7154,7 @@ action_stripmeta() {
       break
     fi
 
-    if preview_active && [ "$(preview_value state "$i")" = skip ]; then
+    if preview_active && [ "$PREVIEW_ITEM_STATE" = skip ]; then
       report_skip "$i"; progress_value "$dbusRef" "$counter"; continue
     fi
 
@@ -7314,70 +7359,7 @@ metadata_png_icc_equal() {
 
   command -v "$interpreter" >/dev/null 2>&1 || return 1
 
-  job_run_command "$interpreter" -B - "$source" "$target" <<'PYICC'
-import binascii
-import struct
-import sys
-
-SIGNATURE = b"\x89PNG\r\n\x1a\n"
-
-
-def profiles(filename):
-    data = open(filename, "rb").read()
-
-    if not data.startswith(SIGNATURE):
-        raise ValueError("not PNG")
-
-    pos = len(SIGNATURE)
-    found = []
-    ended = False
-
-    while pos < len(data):
-        if len(data) - pos < 12:
-            raise ValueError("truncated chunk")
-
-        size = struct.unpack_from(">I", data, pos)[0]
-        end = pos + size + 12
-
-        if end > len(data):
-            raise ValueError("invalid chunk boundary")
-
-        kind = data[pos + 4:pos + 8]
-        payload = data[pos + 8:end - 4]
-        crc = struct.unpack_from(">I", data, end - 4)[0]
-
-        if binascii.crc32(kind + payload) & 0xffffffff != crc:
-            raise ValueError("invalid chunk CRC")
-
-        if kind == b"iCCP":
-            found.append(payload)
-
-        pos = end
-
-        if kind == b"IEND":
-            ended = True
-            break
-
-    if not ended or pos != len(data):
-        raise ValueError("invalid PNG termination")
-
-    if len(found) > 1:
-        raise ValueError("multiple ICC chunks")
-
-    return found
-
-
-try:
-    before = profiles(sys.argv[1])
-    after = profiles(sys.argv[2])
-
-    if before != after:
-        raise ValueError("embedded ICC chunk changed")
-
-except (OSError, ValueError) as exc:
-    print(f"KIMng PNG ICC verification failed: {exc}", file=sys.stderr)
-    sys.exit(1)
-PYICC
+  job_run_command "$interpreter" -B "$DISPATCHER_DIR/kim_png_metadata.py" compare-icc "$source" "$target"
 }
 
 metadata_png_publish_one() {
@@ -7399,7 +7381,7 @@ metadata_png_publish_one() {
   [ ! -L "$source" ] && [ "$(stat -c '%h' -- "$source" 2>/dev/null)" = 1 ] || return 1
   metadata_is_raw "$source" && return 1
 
-  before="$(metadata_image_fingerprint "$source")" || return 1
+  before="$(metadata_image_fingerprint "$source" protected)" || return 1
   [ -n "$before" ] || return 1
   # The PNG profile is verified against the actual iCCP bytes
   # after reconstruction, not ExifTool's metadata representation.
@@ -7424,10 +7406,11 @@ metadata_png_publish_one() {
       rc=1
     fi
 
-    if image_has_apng_control_chunk "$source"; then
-      animation_before="$(image_apng_animation_signature "$source")" || rc=1
+    if animation_before="$(image_apng_animation_signature "$source")"; then
       animation_after="$(image_apng_animation_signature "$tmp")" || rc=1
       [ "$animation_before" = "$animation_after" ] || rc=1
+    elif [ "$?" -ne 1 ]; then
+      rc=1
     fi
   fi
 
@@ -7570,7 +7553,12 @@ metadata_isobmff_equal() {
 }
 
 metadata_image_fingerprint() {
-  identify -regard-warnings +ping -format '%m %w %h %[orientation] %[colorspace] %[gamma] %g %T %D %#\n' -- "$1" 2>/dev/null
+  local format='%m %w %h %[orientation] %[colorspace] %[gamma] %g %T %D %#\n'
+  if [ "${2:-}" = protected ]; then
+    job_read_tool "$1" identify -regard-warnings +ping -format "$format" - 2>/dev/null
+  else
+    identify -regard-warnings +ping -format "$format" -- "$1" 2>/dev/null
+  fi
 }
 
 metadata_icc_fingerprint() {
@@ -7797,7 +7785,14 @@ metadata_publish_one() {
 }
 
 metadata_output_path() {
-  if preview_active; then preview_value target "$1"; return $?; fi
+  if preview_active; then
+    if [ -n "${PREVIEW_ITEM_SOURCE:-}" ] && [ "$PREVIEW_ITEM_SOURCE" = "$1" ]; then
+      printf '%s\n' "$PREVIEW_ITEM_TARGET"
+    else
+      preview_value target "$1"
+    fi
+    return $?
+  fi
   local source="$1" tag="$2" publication_mode="$3" dir stem ext target n=1
   {
     IFS= read -r dir
@@ -7865,8 +7860,8 @@ action_stripmeta_selective() {
     counter=$((counter + 1))
     tag="$strip_mode"
     [ "$remove_ai" != true ] || tag="${tag}_ai"
-    progress_begin_item "$ref" "$(gettext 'KIMng - Updating metadata: ')${source##*/}" || { report_fail "$source"; break; }
-    if preview_active && [ "$(preview_value state "$source")" = skip ]; then
+    progress_begin_item "$ref" "$(gettext 'KIMng - Updating metadata: ')${source##*/}" "$source" strip || { report_fail "$source"; break; }
+    if preview_active && [ "$PREVIEW_ITEM_STATE" = skip ]; then
       report_skip "$source"
       progress_value "$ref" "$counter"
       continue
@@ -8052,7 +8047,7 @@ KIMNG_GPS_SELECTED_POLICY
     *) return "$review_status" ;;
   esac
   done
-  preview_run preview_verify || return 1
+  preview_verify || return 1
   # Preview acceptance never substitutes for choose_output_mode's explicit
   # replacement confirmation under KIM_POLICY=prompt.
   report_init; METADATA_INTERRUPTED=false
@@ -8145,8 +8140,8 @@ action_photo_date() {
     done
     preview_run python3 "$DISPATCHER_DIR/kim_date_dialog.py" "$kind" "$config" "$policy" "$KIMDIR/date-seeds" "${files[@]}" || return 1
     preview_run mv -- "$config.approved" "$KIMDIR/preview.approved" || return 1
-    preview_run preview_verify || return 1
-    policy="$(python3 "$DISPATCHER_DIR/kim_preview.py" policy "$KIMDIR/preview.approved")" || return 1
+    preview_verify || return 1
+    policy="$(preview_plan policy)" || return 1
     case "$policy" in create|overwrite) ;; *) return 1 ;; esac
   else
     python3 - "$config" "$kind" "$clock" "$zone" "$seconds" "$fields" <<'PYDATE'
@@ -8169,9 +8164,9 @@ PYDATE
   local -A photo_date_eligible=()
   local -a photo_date_sources=()
   if preview_active; then
-    python3 "$DISPATCHER_DIR/kim_preview.py"       sources "$KIMDIR/preview.approved"       > "$KIMDIR/date-authorized" || return 1
+    preview_plan sources       > "$KIMDIR/date-authorized" || return 1
 
-    mapfile -d '' -t photo_date_sources       < "$KIMDIR/date-authorized"
+    read_preview_fields photo_date_sources "$KIMDIR/date-authorized" || return 1
 
     for source in "${photo_date_sources[@]}"; do
       photo_date_eligible["$source"]=1
@@ -8193,14 +8188,15 @@ PYDATE
       progress_value "$ref" "$counter"
       continue
     fi
-    progress_begin_item "$ref" "$(gettext 'Planning date change:') ${source##*/}" || { report_fail "$source: approved plan changed or processing stopped"; break; }
+    progress_begin_item "$ref" "$(gettext 'Planning date change:') ${source##*/}" "$source" date || { report_fail "$source: approved plan changed or processing stopped"; break; }
     if preview_active; then
-      if [ "$(preview_value state "$source")" = skip ]; then report_skip "$source"; progress_value "$ref" "$counter"; continue; fi
-      preview_value date "$source" > "$result" || return 1
+      if [ "$PREVIEW_ITEM_STATE" = skip ]; then report_skip "$source"; progress_value "$ref" "$counter"; continue; fi
+      args=("${PREVIEW_ITEM_ARGS[@]}")
     elif ! python3 "$DISPATCHER_DIR/kim_date_tools.py" "$config" "$source" "$result" 2> "$KIMDIR/date-error"; then
       report_fail "$source: $(cat "$KIMDIR/date-error")"; progress_value "$ref" "$counter"; continue
+    else
+      mapfile -d '' -t args < "$result"
     fi
-    mapfile -d '' -t args < "$result"
     target="$(metadata_output_path "$source" dated "$policy")"; rc=0
     if [[ "${args[0]}" != -*=* ]]; then
       epoch="${args[0]}"
@@ -8285,14 +8281,13 @@ action_copyright() {
   report_init; ref="$(progress_open "${#files[@]}" "$(gettext 'KIMng - Initialising ...')")" || return 1
   for source in "${files[@]}"; do
     counter=$((counter + 1))
-    progress_begin_item "$ref" "$(gettext 'KIMng - Setting rights: ')${source##*/}" || {
+    progress_begin_item "$ref" "$(gettext 'KIMng - Setting rights: ')${source##*/}" "$source" copyright || {
       report_fail "$source"
       break
     }
     if preview_active; then
-      if [ "$(preview_value state "$source")" = skip ]; then report_skip "$source"; progress_value "$ref" "$counter"; continue; fi
-      preview_value args "$source" > "$KIMDIR/rights.args" || return 1
-      mapfile -d '' -t args < "$KIMDIR/rights.args"
+      if [ "$PREVIEW_ITEM_STATE" = skip ]; then report_skip "$source"; progress_value "$ref" "$counter"; continue; fi
+      args=("${PREVIEW_ITEM_ARGS[@]}")
       expected=()
       for option in "${args[@]}"; do expected+=("${option%%=*}"$'\034'"${option#*=}"); done
     else
@@ -11542,34 +11537,6 @@ action_videogif() {
   [ "$REPORT_FAIL" -eq 0 ] && [ "${REPORT_CANCELLED:-0}" -eq 0 ]
 }
 
-SLIDESHOW_OWNED_MAGICK_PID=''
-
-slideshow_stop_owned_magick() {
-  local pid="${SLIDESHOW_OWNED_MAGICK_PID:-}"
-  [ -n "$pid" ] || return 0
-  terminate_owned_process_group "$pid"
-  wait "$pid" 2>/dev/null || true
-  SLIDESHOW_OWNED_MAGICK_PID=''
-}
-
-slideshow_run_magick_monitored() {
-  local ref="$1" input="$2" output="$3"; shift 3
-  local pid rc=0
-  setsid "$@" < "$input" > "$output" 2>/dev/null &
-  pid=$!
-  SLIDESHOW_OWNED_MAGICK_PID="$pid"
-  while kill -0 "$pid" 2>/dev/null; do
-    if progress_cancelled "$ref"; then
-      slideshow_stop_owned_magick
-      return 130
-    fi
-    sleep 0.1
-  done
-  wait "$pid" || rc=$?
-  SLIDESHOW_OWNED_MAGICK_PID=''
-  return "$rc"
-}
-
 action_slideshow() {
   local target_number
   # Normalize input frames and color profiles before FFmpeg assembly.
@@ -11751,7 +11718,7 @@ action_slideshow() {
   report_init
   local video_progress_enabled=true video_progress_base=0
   ref="$(progress_open "$((100 * ${#ordered[@]} + 200))" "$(gettext 'KIMng - Preparing slideshow…')")" || return 1
-  trap 'slideshow_stop_owned_magick; video_cleanup_owned_process; exit 130' INT TERM HUP
+  trap 'publication_stop_owned_child; video_cleanup_owned_process; exit 130' INT TERM HUP
   stage="$(tmp_for_target "$target")" || { progress_close "$ref" || true; progress_error "$(gettext 'Slideshow staging failed.')"; return 1; }
   for source in "${ordered[@]}"; do
     index=$((index + 1))
@@ -11779,7 +11746,7 @@ action_slideshow() {
     printf -v frame_path '%s/slide_%04d.png' "${stage%/*}" "$index"
     local -a frame_encoder=(magick)
     if [ -n "${KIM_PSD_CACHE:-}" ]; then frame_encoder=(python3 "$DISPATCHER_DIR/kim_psd_source.py" magick); fi
-    if slideshow_run_magick_monitored "$ref" "$source" "$frame_path" "${frame_encoder[@]}" - -auto-orient -profile "$srgb_profile" -profile "$rec709_profile" -resize "${width}x${height}>" \
+    if publication_run_stream "$ref" "$source" "$frame_path" /dev/null "${frame_encoder[@]}" - -auto-orient -profile "$srgb_profile" -profile "$rec709_profile" -resize "${width}x${height}>" \
         -background "$background" -gravity center -extent "$size" PNG:-; then
       :
     else

@@ -148,6 +148,64 @@ authorized atomic replacement contract.
 
 Do not remove final safety checks merely to improve speed.
 
+## A04A: Auxiliary content and preservation planning
+
+- A04A-001 MUST inspect recognized auxiliary images, HDR gain maps,
+  embedded video, EXIF previews, extended metadata, container
+  references and signed credentials before approving a transformation
+  that might invalidate them.
+- A04A-002 MUST prefer retaining every safely supported component.
+  Source format, camera manufacturer and filename suffix alone do
+  not determine preservation compatibility.
+- A04A-003 MUST plan each component independently where the format
+  permits it. A primary JPEG may remain coefficient-lossless while
+  an auxiliary gain map requires disclosed re-encoding.
+- A04A-004 MUST preserve complete pixel geometry. Never silently
+  trim an image or gain map to satisfy MCU alignment.
+- A04A-005 MUST record any approved fallback method and consequential
+  loss in the frozen plan, revalidate the source at execution,
+  and verify the final derivative before publication.
+- A04A-006 MUST remove invalidated C2PA credentials from a
+  derivative only under explicit disclosure. The original source
+  and its credentials remain unchanged.
+- A04A-007 MUST rebuild and validate applicable MPF offsets,
+  component lengths and supported HDR metadata after transformation.
+  Unqualified structures remain blocked until safely supported.
+- A04A-008 MUST verify the primary image, applicable auxiliary
+  content, geometry, metadata and source identity under the
+  preservation guarantees actually promised by the plan.
+- A04A-009 MUST distinguish ready, partial and blocked preservation
+  from execution success, failure and cancellation. These are
+  different dimensions of status.
+- A04A-010 MUST use a shared classification contract across
+  derivative-producing workflows, not incompatible definitions
+  implemented independently by dialogs.
+- A04A-011 MUST retain explicit Review Changes approval for
+  partial preservation and must never treat warnings as permission
+  to ignore corruption, inconsistent references or unsafe output.
+- A04A-012 MUST retain the existing atomic publication, collision,
+  cancellation and original-integrity requirements for every
+  preservation class.
+
+Implemented and verified as of December 2, 2026:
+the Pixel Ultra HDR JPEG path supports lossless primary JPEG
+transformations, qualified gain-map transformations, a disclosed
+gain-map JPEG re-encoding fallback for incompatible MCU alignment,
+embedded EXIF thumbnail normalization, supported Extended XMP,
+HDR container reconstruction and invalidated C2PA removal.
+Sixteen focused HDR tests passed, and four real Pixel HDR images
+passed temporary-output qualification. Homebase installation and
+native Recipe planning have been exercised. Native acceptance of
+the fourth file's published derivative remains to be confirmed.
+
+Outstanding compatibility work includes Motion Photo container/video
+retention, additional gain-side metadata relocation, dual ISO/XMP
+compatibility reconciliation and broader format coverage. No
+unverified feature is designated complete by this document.
+
+
+Presentation clarification, December 2, 2026: the user-facing preservation classes are Ready, Partial and Blocked. Existing numbered filename allocation occurs before approval. Approved output paths remain immutable during execution.
+
 ## A05: Metadata and GPS boundaries
 
 - A05-001 MUST preserve duplicate tags, group provenance,
@@ -264,6 +322,78 @@ Performance measurements should distinguish:
   rather than creating new design documents per feature.
 
 ## A08: Audits and prioritization
+
+### Current implementation backlog (December 2, 2026)
+
+This queue records approved development targets, not
+authorization to implement multiple features together.
+Changes remain separately scoped, verified and accepted.
+
+**Priority 1: Shared unavailable/blocked UI presentation**
+
+Status: Approved; pending migration outside Recipe Review Changes.
+
+- Inventory the actual widgets and presentation models in
+  Metadata Browser, Metadata Editor and GPS viewers/editors.
+- Extract the accepted grey/italic policy into reusable
+  Qt/Breeze helpers without altering stored values or state.
+- Migrate source inventories with Blocked/Skipped entries
+  while retaining selection, inspection and accessibility.
+- Migrate unset, absent and unavailable field values.
+- Extend to Resize/Crop/Rotate/Flip, Convert/Compress,
+  Icon Generator, Web Export/Gallery, Watermark,
+  Rename/Set Dates/Organize Metadata and other applicable
+  review dialogs.
+- Perform focused widget tests and actual homebase Dolphin
+  acceptance incrementally, one workflow at a time.
+- Preserve approved Recipe behavior as a regression baseline.
+
+**Priority 2: Samsung Galaxy S24 SEF HDR compatibility**
+
+Status: Read-only SEF reader implemented and installed;
+HDR transformation and derivative publication pending.
+
+- Both S24 originals have verified SEF v107 directories
+  with six records per source.
+- Qualify the embedded HDR gain-map representation.
+- Implement full-frame transform fallback where lossless
+  MCU geometry is incompatible, with Partial disclosure.
+- Rebuild and verify compatible auxiliary metadata and
+  component references. Never silently discard the SEF
+  gain map or crop pixels.
+- Test both real images using temporary derivatives,
+  then obtain native Dolphin acceptance.
+
+**Priority 3: Older Pixel HDR and dual ISO/XMP compatibility**
+
+Status: Pending.
+
+- Reconcile older JPEG auxiliary layouts and missing
+  or nonstandard metadata structures.
+- Respect ISO gain-map representation precedence where
+  defined, while validating conflicting metadata and
+  image geometry.
+- Preserve existing qualified Pixel HDR and Motion Photo
+  behavior and fail closed on unverified layouts.
+
+**Priority 4: Native HEIC and iPhone Live Photo handling**
+
+Status: Pending.
+
+- Reuse existing working HEIC decoding/conversion support.
+- Implement container-aware HEIC rotation and inspection
+  without requiring a JPEG intermediate where avoidable.
+- Preserve supported color, metadata and auxiliary items.
+- Recognize separately paired Live Photo MOV resources
+  only when reliably identified and linked.
+- Apply the same Ready/Partial/Blocked review and
+  original-integrity requirements.
+
+Samsung, iPhone and Pixel remain first-class image inputs.
+Manufacturer names do not replace format and component
+validation. These priorities do not authorize unrelated
+refactoring, commits or pushes.
+
 
 Audit findings should identify checkpoint, source file,
 symbol, caller, observed behavior, affected requirement,
