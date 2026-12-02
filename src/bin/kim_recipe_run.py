@@ -103,6 +103,8 @@ class WarningView(QWidget):
         self.groups = WarningGroups()
         self.details_dirty = True
         self._reserve_space = False
+        self.technical_text = ''
+        self.combined_details = False
 
 
     def set_rows(self, rows):
@@ -117,31 +119,44 @@ class WarningView(QWidget):
 
     def refresh_summary(self):
         reserved = getattr(self, '_reserve_space', False)
-        self.setVisible(reserved or bool(self.groups.categories))
-        captions = list(self.groups.captions())
+        self.setVisible(
+            reserved
+            or bool(self.groups.categories)
+            or bool(self.technical_text)
+        )
+        captions = list(self.groups.captions(compact=True))
         extra = len(captions) - 2
         lines = captions[:2]
 
         if extra > 0:
             category = 'category' if extra == 1 else 'categories'
             lines.append(
-                f'{extra} more notice {category}; expand for details.'
+                f'{extra} additional notice' + ('s.' if extra != 1 else '.')
             )
 
-        summary = chr(10).join(lines)
+        summary = (
+            '' if self.combined_details
+            else chr(10).join(lines)
+        )
+
+        self.summary.setVisible(
+            not self.combined_details
+        )
 
         if self.summary.text() != summary:
             self.summary.setText(summary)
-        self.summary.setToolTip('\n'.join(captions))
-        self.expand.setEnabled(bool(captions))
+        self.summary.setToolTip(chr(10).join(self.groups.captions()))
+        self.expand.setEnabled(
+            bool(captions) or bool(self.technical_text)
+        )
         self.details_dirty = True
         if self.expand.isChecked(): self.refresh_details()
 
     def reserve_inspection_space(self, enabled):
         self._reserve_space = bool(enabled)
 
-        if enabled:
-            height = self.summary.fontMetrics().lineSpacing() * 4 + 4
+        if enabled and not self.combined_details:
+            height = self.summary.fontMetrics().lineSpacing() * 3 + 4
             self.summary.setFixedHeight(height)
             self.summary.setAlignment(Qt.AlignTop | Qt.AlignLeft)
             self.show()
@@ -153,15 +168,35 @@ class WarningView(QWidget):
 
     def refresh_details(self, *args):
         self.expand.setText(
-            'Hide warning details'
-            if self.expand.isChecked()
-            else 'Show warning details'
+            ('Hide Details' if self.expand.isChecked()
+             else 'Show Details')
+            if self.combined_details else
+            ('Hide warning details' if self.expand.isChecked()
+             else 'Show warning details')
         )
 
         if not self.expand.isChecked():
             return
         if getattr(self, 'details_dirty', False):
-            self.details.setPlainText('\n\n'.join(caption+'\n'+details for caption, details in self.groups.groups()))
+            sections = []
+
+            if self.technical_text:
+                sections.append(
+                    'Technical details' + chr(10)
+                    + self.technical_text
+                )
+
+            warnings = chr(10).join(
+                caption + chr(10) + details
+                for caption, details in self.groups.groups()
+            )
+
+            if warnings:
+                sections.append(warnings)
+
+            self.details.setPlainText(
+                (chr(10) * 2).join(sections)
+            )
             self.details_dirty = False
 
 
@@ -680,14 +715,32 @@ class PreflightWorker(QThread):
                 ]
                 if non_duplicate:
                     number_review_outputs(non_duplicate)
-            # Re-verify across the entire batch in case numbering touched
-            # another selected source's target or an aliased destination.
+            # Preserve the provisional diagnostics before the final
+            # collision check mutates the retained rows.
+            provisional_problems = [
+                tuple(row.problems)
+                for row in provisional_rows
+            ]
+
+            # Final collision reconciliation remains mandatory.
             block_output_collisions(inspected_rows)
 
             for index, row in enumerate(inspected_rows):
                 if self.isInterruptionRequested():
                     self.cancelled = True
                     break
+
+                if self.number_batch_collisions:
+                    if inspected_rows is provisional_rows:
+                        unchanged = (
+                            tuple(row.problems)
+                            == provisional_problems[index]
+                        )
+                    else:
+                        unchanged = row == provisional_rows[index]
+
+                    if unchanged:
+                        continue
 
                 self.inspected.emit(
                     copy.deepcopy(row), index
@@ -1415,7 +1468,9 @@ class RunRecipeDialog(QDialog):
         # Destination appears below the review workspace.
         self.summary = QLabel()
         self.summary.setTextFormat(Qt.PlainText)
-        layout.addWidget(self.summary)
+
+        if operation_title:
+            layout.addWidget(self.summary)
 
         self.metadata_policy_note = QLabel(
             "Source metadata will be omitted from this "
@@ -1429,7 +1484,18 @@ class RunRecipeDialog(QDialog):
         self.preflight_busy.setValue(0)
         self.preflight_busy.setFormat('%p%')
         self.preflight_busy.setAccessibleName('Inspecting selected images'); self.preflight_busy.hide()
-        layout.addWidget(self.preflight_busy)
+        if operation_title:
+            layout.addWidget(self.preflight_busy)
+        else:
+            status_row = QHBoxLayout()
+            status_row.setContentsMargins(0, 0, 0, 0)
+            status_row.setSpacing(10)
+
+            self.preflight_busy.setFixedWidth(220)
+            status_row.addWidget(self.preflight_busy)
+            status_row.addWidget(self.summary, 1)
+
+            layout.addLayout(status_row)
         self.problem_explanation = QLabel()
         self.problem_explanation.setWordWrap(True)
         self.problem_explanation.setTextFormat(Qt.PlainText)
@@ -1473,6 +1539,20 @@ class RunRecipeDialog(QDialog):
         self.fix_recipe_button.clicked.connect(self.fix_recipe); self.fix_recipe_button.hide(); layout.addWidget(self.fix_recipe_button)
         self.warning_view = WarningView()
         layout.addWidget(self.warning_view)
+
+        if not operation_title:
+            self.warning_view.combined_details = True
+            self.warning_view.expand.setText('Show Details')
+            self.warning_view.details.setMaximumHeight(150)
+
+            self.technical_details_button.hide()
+
+            self.technical_details_button.toggled.connect(
+                self.warning_view.expand.setChecked
+            )
+            self.warning_view.expand.toggled.connect(
+                self.technical_details_button.setChecked
+            )
         if operation_title:
             self.warning_view.expand.hide()
             self.warning_view.details.hide()
@@ -1488,8 +1568,8 @@ class RunRecipeDialog(QDialog):
             'and requires a new review. Finished results stay put '
             'if you cancel or something fails.'
             if operation_title else
-            'Originals remain unchanged. Outputs are saved exactly '
-            'as reviewed. Filename conflicts require a new review.'
+            'Originals unchanged. Exact reviewed filenames only. '
+            'No overwriting.'
         )
         safety.setWordWrap(True); layout.addWidget(safety)
 
@@ -1827,9 +1907,10 @@ class RunRecipeDialog(QDialog):
         enabled = bool(enabled)
         self._inspection_layout_reserved = enabled
 
+        self.blocking_summary.hide()
+
         for widget, lines in (
-            (self.summary, 2),
-            (self.blocking_summary, 4),
+            (self.summary, 1),
         ):
             if enabled:
                 height = widget.fontMetrics().lineSpacing() * lines + 4
@@ -1849,6 +1930,22 @@ class RunRecipeDialog(QDialog):
             )
 
     def sync_diagnostics(self, *_):
+        if not self.operation_title:
+            self.technical_details_button.hide()
+            self.diagnostics.hide()
+
+            if hasattr(self, 'warning_view'):
+                view = self.warning_view
+                text = self.diagnostics.toPlainText()
+
+                if view.technical_text != text:
+                    view.technical_text = text
+                    view.details_dirty = True
+
+                view.refresh_summary()
+
+            return
+
         present = bool(self.diagnostics.toPlainText())
         expanded = self.technical_details_button.isChecked()
 
@@ -2867,7 +2964,10 @@ class RunRecipeDialog(QDialog):
         self.reserve_inspection_layout(True)
         self.preflight_busy.setRange(0, len(self.files))
         self.preflight_busy.setValue(0)
-        self.preflight_busy.setFormat('%v of %m inspected (%p%)')
+        self.preflight_busy.setFormat(
+            '%v of %m inspected (%p%)'
+            if self.operation_title else '%v of %m (%p%)'
+        )
         self.preflight_busy.show()
         self.preflight_clock.start()
 
@@ -2910,13 +3010,35 @@ class RunRecipeDialog(QDialog):
         self.refresh_preflight_status()
 
     def refresh_preflight_status(self):
-        if not self.preflight_active: return
-        source,index,total,stage,started=self.preflight_active
-        if self._closing: stage='Cancelling current operation; waiting for cleanup'
-        self.summary.setText(f'Inspecting {index} of {total}: {Path(source).name}\n'
-            f'{stage}…  Elapsed: {int(time.monotonic()-started)} s; '
-            f'{len(self.rows)} completed; {max(0,total-index)} pending.')
-        self.summary.setToolTip('')
+        if not self.preflight_active:
+            return
+
+        source, index, total, stage, started = self.preflight_active
+        elapsed = int(time.monotonic() - started)
+
+        if self._closing:
+            stage = 'Cancelling; waiting for cleanup'
+
+        filename = self.summary.fontMetrics().elidedText(
+            Path(source).name,
+            Qt.ElideMiddle,
+            max(200, self.summary.width() - 180),
+        )
+
+        if self.operation_title:
+            self.summary.setText(
+                f'{filename} | {elapsed} s elapsed'
+            )
+        else:
+            self.summary.setText(
+                f'{self.ready_count} Ready; '
+                f'{self.problem_count} blocked. '
+                f'| {elapsed} s elapsed'
+            )
+
+        self.summary.setToolTip(
+            chr(10).join((str(source), stage))
+        )
 
     @Slot(object, int)
     def inspected(self, row, index):
@@ -2930,6 +3052,10 @@ class RunRecipeDialog(QDialog):
         ):
             return
         previous = self.rows.get(index)
+
+        if previous is not None and previous == row:
+            return
+
         for item, change in ((previous, -1), (row, 1)):
             if item is None: continue
             self.ready_count += change * (not item.problems and not item.properties.get('_cancelled'))
@@ -2949,7 +3075,11 @@ class RunRecipeDialog(QDialog):
             status = 'Ready'
         self.inputs.source_item(index).setText(1, status)
         self.filter_source_item(index)
-        if row.problems or (previous is not None and previous.problems):
+        previous_problems = (
+            previous.problems if previous is not None else []
+        )
+
+        if row.problems != previous_problems:
             ordered = previous is None and index > self._last_problem_index
             self._last_problem_index = max(index, self._last_problem_index)
             if row.problems:
@@ -2963,9 +3093,16 @@ class RunRecipeDialog(QDialog):
             else: self.diagnostics.setPlainText('\n'.join(message for i in sorted(self.problem_messages) for message in self.problem_messages[i]))
             if self.operation_title: self.diagnostics.show()
             else: self.sync_diagnostics()
-        if previous is not None and previous.warnings:
+        if previous is None:
+            self.warning_view.add_row(row)
+        elif (
+            previous.warnings != row.warnings
+            or (
+                row.warnings
+                and previous.identity != row.identity
+            )
+        ):
             self.warning_view.set_rows(self.rows.values())
-        else: self.warning_view.add_row(row)
         self.preflight_active=None
 
         if self.operation_title:
@@ -3103,15 +3240,9 @@ class RunRecipeDialog(QDialog):
                 + (f'; {pending} pending' if pending else '')
             )
         else:
-            parts = [f'{ready} ready']
-
-            if problems:
-                parts.append(f'{problems} blocked')
-
-            if pending:
-                parts.append(f'{pending} pending')
-
-            self.summary.setText('; '.join(parts))
+            self.summary.setText(
+                f'{ready} Ready; {problems} blocked.'
+            )
         self.fix_recipe_button.setVisible(not self.operation_title and self.repair_count > 0 and self.editor_dialog is None and not self._pending_picker)
         if not self.operation_title:
             count = len(self.approved_indices)
@@ -3147,9 +3278,40 @@ class RunRecipeDialog(QDialog):
         )
 
     def update_blocking_summary(self):
-        blocked = [row for row in self.rows.values() if row.problems]
-        duplicates = [row for row in blocked if any('multiple selected sources target ' in p for p in row.problems)]
-        occupied = [row for row in blocked if any('approved filename already exists:' in p for p in row.problems)]
+        if not self.operation_title:
+            self.blocking_summary.clear()
+            self.blocking_summary.hide()
+            return
+
+        blocked = []
+        duplicates = []
+        occupied = []
+        other = []
+
+        for row in self.rows.values():
+            if not row.problems:
+                continue
+
+            blocked.append(row)
+
+            duplicate = any(
+                'multiple selected sources target ' in p
+                for p in row.problems
+            )
+
+            exists = any(
+                'approved filename already exists:' in p
+                for p in row.problems
+            )
+
+            if duplicate:
+                duplicates.append(row)
+
+            if exists:
+                occupied.append(row)
+
+            if not duplicate and not exists:
+                other.append(row)
         lines = []
         if duplicates:
             targets = list(dict.fromkeys(row.output for row in duplicates))
@@ -3160,16 +3322,13 @@ class RunRecipeDialog(QDialog):
         if occupied:
             lines.append('1 image would use an output filename that already exists on disk.' if len(occupied) == 1 else
                          f'{len(occupied)} images would use output filenames that already exist on disk.')
-        other = [row for row in blocked if row not in duplicates and row not in occupied]
         if other:
-            caption = '1 image is blocked: ' if len(other) == 1 else f'{len(other)} images are blocked: '
+            caption = '1 image blocked: ' if len(other) == 1 else f'{len(other)} images blocked: '
             lines.append(caption + other[0].problems[0])
         if duplicates or occupied:
             lines.append("Change the recipe's filename pattern or destination, or select different images, then review again.")
         if blocked and not self.operation_title:
-            lines.append(
-                'Blocked images will not be processed.'
-            )
+            pass  # Blocked status already communicates exclusion.
         if self.approval_error:
             lines.append('Review could not be approved. See technical details, then review again.')
         self.blocking_summary.setText('\n'.join(lines))

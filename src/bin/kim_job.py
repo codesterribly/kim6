@@ -65,10 +65,32 @@ class WarningGroups:
             entry = files.setdefault(identity, {'source': source, 'details': []})
             if warning not in entry['details']: entry['details'].append(warning)
 
-    def captions(self):
+    def captions(self, compact=False):
         for category, files in self.categories.items():
             n = len(files)
             noun = 'file' if n == 1 else 'files'
+
+            if compact:
+                images = 'image' if n == 1 else 'images'
+
+                if category.startswith(
+                    'This output is a still image.'
+                ) and 'Motion Photo' in category:
+                    yield (
+                        f'{n} {images}: HDR/Motion Photo '
+                        'content not preserved.'
+                    )
+                    continue
+
+                short = {
+                    'psd': 'Photoshop composite compatibility.',
+                    'digest': 'IPTC digest notice.',
+                    'unprofiled': 'Unprofiled input assumed sRGB.',
+                }
+
+                if category in short:
+                    yield f'{n} {images}: {short[category]}'
+                    continue
 
             captions = {
                 'psd': (
