@@ -84,12 +84,26 @@ class JobProgressDialog(QDialog):
 class WarningView(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent); layout=QVBoxLayout(self); layout.setContentsMargins(0,0,0,0)
-        self.summary=QLabel(); self.summary.setWordWrap(True); layout.addWidget(self.summary)
-        self.expand=QPushButton('Show affected files and technical details'); self.expand.setCheckable(True); layout.addWidget(self.expand)
+        self.summary=QLabel()
+        self.summary.setWordWrap(True)
+        self.summary.setTextFormat(Qt.PlainText)
+        layout.addWidget(self.summary)
+        self.expand=QPushButton('Show warning details')
+        self.expand.setCheckable(True)
+        self.expand.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
+        layout.addWidget(self.expand, 0, Qt.AlignLeft)
         self.details=QPlainTextEdit(); self.details.setReadOnly(True); self.details.hide(); self.details.setMaximumHeight(100); layout.addWidget(self.details)
-        self.copy=QPushButton('Copy details'); self.copy.hide(); layout.addWidget(self.copy)
+        self.copy=QPushButton('Copy details')
+        self.copy.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
+        self.copy.hide()
+        layout.addWidget(self.copy, 0, Qt.AlignLeft)
         self.expand.toggled.connect(self.refresh_details); self.expand.toggled.connect(self.details.setVisible); self.expand.toggled.connect(self.copy.setVisible)
         self.copy.clicked.connect(lambda: QApplication.clipboard().setText(self.details.toPlainText()))
+
+        self.groups = WarningGroups()
+        self.details_dirty = True
+        self._reserve_space = False
+
 
     def set_rows(self, rows):
         self.groups = WarningGroups()
@@ -102,15 +116,50 @@ class WarningView(QWidget):
         self.refresh_summary()
 
     def refresh_summary(self):
-        self.setVisible(bool(self.groups.categories))
+        reserved = getattr(self, '_reserve_space', False)
+        self.setVisible(reserved or bool(self.groups.categories))
         captions = list(self.groups.captions())
-        self.summary.setText('\n'.join(captions[:2]) + (f'\n{len(captions)-2} more notice categories; expand for details.' if len(captions)>2 else ''))
+        extra = len(captions) - 2
+        lines = captions[:2]
+
+        if extra > 0:
+            category = 'category' if extra == 1 else 'categories'
+            lines.append(
+                f'{extra} more notice {category}; expand for details.'
+            )
+
+        summary = chr(10).join(lines)
+
+        if self.summary.text() != summary:
+            self.summary.setText(summary)
         self.summary.setToolTip('\n'.join(captions))
+        self.expand.setEnabled(bool(captions))
         self.details_dirty = True
         if self.expand.isChecked(): self.refresh_details()
 
+    def reserve_inspection_space(self, enabled):
+        self._reserve_space = bool(enabled)
+
+        if enabled:
+            height = self.summary.fontMetrics().lineSpacing() * 4 + 4
+            self.summary.setFixedHeight(height)
+            self.summary.setAlignment(Qt.AlignTop | Qt.AlignLeft)
+            self.show()
+        else:
+            self.summary.setMinimumHeight(0)
+            self.summary.setMaximumHeight(16777215)
+
+        self.refresh_summary()
+
     def refresh_details(self, *args):
-        self.expand.setText(('Hide' if self.expand.isChecked() else 'Show') + ' affected files and technical details')
+        self.expand.setText(
+            'Hide warning details'
+            if self.expand.isChecked()
+            else 'Show warning details'
+        )
+
+        if not self.expand.isChecked():
+            return
         if getattr(self, 'details_dirty', False):
             self.details.setPlainText('\n\n'.join(caption+'\n'+details for caption, details in self.groups.groups()))
             self.details_dirty = False
@@ -1375,7 +1424,10 @@ class RunRecipeDialog(QDialog):
         self.metadata_policy_note.setWordWrap(True)
         self.metadata_policy_note.hide()
         layout.addWidget(self.metadata_policy_note)
-        self.preflight_busy=QProgressBar(); self.preflight_busy.setRange(0,0)
+        self.preflight_busy=QProgressBar()
+        self.preflight_busy.setRange(0, 100)
+        self.preflight_busy.setValue(0)
+        self.preflight_busy.setFormat('%p%')
         self.preflight_busy.setAccessibleName('Inspecting selected images'); self.preflight_busy.hide()
         layout.addWidget(self.preflight_busy)
         self.problem_explanation = QLabel()
@@ -1768,6 +1820,34 @@ class RunRecipeDialog(QDialog):
         self.settings.setValue('properties_expanded', self.properties_button.isChecked())
         self.settings.setValue('technical_expanded', self.technical_details_button.isChecked())
 
+    def reserve_inspection_layout(self, enabled):
+        if self.operation_title:
+            return
+
+        enabled = bool(enabled)
+        self._inspection_layout_reserved = enabled
+
+        for widget, lines in (
+            (self.summary, 2),
+            (self.blocking_summary, 4),
+        ):
+            if enabled:
+                height = widget.fontMetrics().lineSpacing() * lines + 4
+                widget.setFixedHeight(height)
+                widget.setAlignment(Qt.AlignTop | Qt.AlignLeft)
+                widget.show()
+            else:
+                widget.setMinimumHeight(0)
+                widget.setMaximumHeight(16777215)
+
+        self.warning_view.reserve_inspection_space(enabled)
+        self.sync_diagnostics()
+
+        if not enabled:
+            self.blocking_summary.setVisible(
+                bool(self.blocking_summary.text())
+            )
+
     def sync_diagnostics(self, *_):
         present = bool(self.diagnostics.toPlainText())
         expanded = self.technical_details_button.isChecked()
@@ -1777,7 +1857,14 @@ class RunRecipeDialog(QDialog):
             else 'Show technical details'
         )
 
-        self.technical_details_button.setVisible(present)
+        reserved = getattr(
+            self, '_inspection_layout_reserved', False
+        )
+
+        self.technical_details_button.setVisible(
+            present or reserved
+        )
+        self.technical_details_button.setEnabled(present)
         self.diagnostics.setVisible(present and expanded)
 
     def update_operation_summary(self):
@@ -2651,6 +2738,7 @@ class RunRecipeDialog(QDialog):
         (self.fix_recipe_button if self.fix_recipe_button.isVisible() else self.selector).setFocus()
 
     def invalidate_preflight(self):
+        self.reserve_inspection_layout(False)
         self.generation += 1
         self._restart = False
         self.reviewed_generation = None
@@ -2776,7 +2864,16 @@ class RunRecipeDialog(QDialog):
         worker.inspected.connect(self.inspected)
         worker.stage_changed.connect(self.preflight_stage)
         worker.finished.connect(self.preflight_finished)
-        self.preflight_busy.show(); self.preflight_clock.start()
+        self.reserve_inspection_layout(True)
+        self.preflight_busy.setRange(0, len(self.files))
+        self.preflight_busy.setValue(0)
+        self.preflight_busy.setFormat('%v of %m inspected (%p%)')
+        self.preflight_busy.show()
+        self.preflight_clock.start()
+
+        if not self.operation_title:
+            self.run_button.setText('Inspecting images…')
+            self.run_button.setEnabled(False)
         self.cancel_button.setText(
             'Cancel all' if self.operation_title else 'Cancel inspection'
         )
@@ -2839,6 +2936,10 @@ class RunRecipeDialog(QDialog):
             self.problem_count += change * bool(item.problems)
             self.repair_count += change * (item.properties.get('_repair') == 'add_convert_format')
         self.rows[index] = row
+
+        if self.preflight_worker is not None:
+            self.preflight_busy.setValue(len(self.rows))
+
         self.inputs.source_item(index).setToolTip(1, '\n'.join(row.problems))
         if row.properties.get('_cancelled'):
             status = 'Cancelled'
@@ -2883,6 +2984,7 @@ class RunRecipeDialog(QDialog):
     @Slot()
     def preflight_finished(self):
         worker = self.preflight_worker; self.preflight_worker = None; worker.deleteLater()
+        self.reserve_inspection_layout(False)
 
         if not self.operation_title:
             self.collect_destination_cache(worker)
@@ -3015,10 +3117,13 @@ class RunRecipeDialog(QDialog):
             count = len(self.approved_indices)
             if self.reviewed_generation != self.generation:
                 count = len(self.files)
-            self.run_button.setText(
-                f'Run Recipe on {count} '
-                + ('image' if count == 1 else 'images')
-            )
+            if self.preflight_worker is not None:
+                self.run_button.setText('Inspecting images…')
+            else:
+                self.run_button.setText(
+                    f'Run Recipe on {count} '
+                    + ('image' if count == 1 else 'images')
+                )
         self.run_button.setEnabled(
             self.recipe is not None
             and self.runner_phase == 'review'
@@ -3068,8 +3173,17 @@ class RunRecipeDialog(QDialog):
         if self.approval_error:
             lines.append('Review could not be approved. See technical details, then review again.')
         self.blocking_summary.setText('\n'.join(lines))
-        self.blocking_summary.setToolTip('\n'.join(dict.fromkeys(row.output for row in blocked if row.output)))
-        self.blocking_summary.setVisible(bool(lines))
+        self.blocking_summary.setToolTip(
+            '\n'.join(lines)
+            + '\n\n'
+            + '\n'.join(dict.fromkeys(
+                row.output for row in blocked if row.output
+            ))
+        )
+        self.blocking_summary.setVisible(
+            bool(lines)
+            or getattr(self, '_inspection_layout_reserved', False)
+        )
 
     def show_selected(self, *args):
         if not self.operation_title and self.runner_phase == 'settings':

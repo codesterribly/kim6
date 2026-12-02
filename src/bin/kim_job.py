@@ -68,9 +68,27 @@ class WarningGroups:
     def captions(self):
         for category, files in self.categories.items():
             n = len(files)
-            yield {'psd': f'{n} PSD file(s) used Photoshop composites / best-effort reconstruction',
-                   'digest': f'{n} source file(s) emitted an IPTC staging digest notice',
-                   'unprofiled': f'{n} unprofiled RGB/grayscale source file(s) assumed sRGB'}.get(category, f'{n} source file(s): {category}')
+            noun = 'file' if n == 1 else 'files'
+
+            captions = {
+                'psd': (
+                    f'{n} PSD {noun} used Photoshop '
+                    'composites / best-effort reconstruction'
+                ),
+                'digest': (
+                    f'{n} source {noun} emitted an IPTC '
+                    'staging digest notice'
+                ),
+                'unprofiled': (
+                    f'{n} unprofiled RGB/grayscale '
+                    f'source {noun} assumed sRGB'
+                ),
+            }
+
+            yield captions.get(
+                category,
+                f'{n} source {noun}: {category}',
+            )
 
     def groups(self):
         return [(caption, '\n\n'.join(entry['source']+'\n'+'\n'.join(entry['details']) for entry in files.values()))
