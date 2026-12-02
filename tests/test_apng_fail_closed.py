@@ -118,11 +118,19 @@ os.execv(sys.executable, [sys.executable, *sys.argv[1:]])
             (self.w.control / "apng-resize-blocked").is_file(),
             result.events,
         )
-        self.assertTrue(any(
-            "Animated PNG" in " ".join(call["argv"])
-            for call in result.calls
-            if call["tool"] == "kdialog"
-        ), result.events)
+        # The shared batch reporter writes diagnostics to stderr
+        # when no desktop display is available.
+        self.assertIn(
+            "Succeeded: 0", result.stderr.splitlines(), result.stderr
+        )
+        self.assertIn(
+            "Failed: 1", result.stderr.splitlines(), result.stderr
+        )
+        self.assertIn(
+            f"{self.source}: Animated PNG resizing is unavailable: "
+            "the original animation is unchanged.",
+            result.stderr,
+        )
 
     def test_resize_refuses_real_animated_png(self):
         self.assert_refused(

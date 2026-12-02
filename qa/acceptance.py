@@ -79,10 +79,26 @@ def parse_menu(path: Path) -> list[dict[str, Any]]:
             words = shlex.split(command)
         except ValueError as error:
             raise InventoryError(f"{path.name}/{action_id}: malformed Exec: {error}") from error
-        if not words or words[0] != "kim_all":
-            raise InventoryError(f"{path.name}/{action_id}: expected kim_all Exec, got {command!r}")
-        if len(words) < 2:
-            raise InventoryError(f"{path.name}/{action_id}: missing dispatcher command")
+        if words and words[0] == "kim_all":
+            if len(words) < 2:
+                raise InventoryError(f"{path.name}/{action_id}: missing dispatcher command")
+            launcher = "kim_all"
+            dispatcher = words[1:]
+        elif (
+            path.name == "kim_webemail.desktop.in"
+            and len(words) == 8
+            and words[:3] == ["python3", "kim_recipe_core.py", "--web-export"]
+            and words[3] in {"jpeg", "png", "webp", "avif"}
+            and words[4] == "--web-size"
+            and words[5] in {"2048", "1200", "640"}
+            and words[6:] == ["--", "%F"]
+        ):
+            launcher = "recipe-webexport"
+            dispatcher = ["webexport", *words[2:]]
+        else:
+            raise InventoryError(
+                f"{path.name}/{action_id}: unsupported Exec: {command!r}"
+            )
         result.append({
             "menu": path.name,
             "menu_title": main.get("_X-KDE-Submenu", main.get("X-KDE-Submenu", main.get("Name", path.stem))),
@@ -90,7 +106,8 @@ def parse_menu(path: Path) -> list[dict[str, Any]]:
             "action_id": action_id,
             "label": label,
             "exec": command,
-            "dispatcher": words[1:],
+            "launcher": launcher,
+            "dispatcher": dispatcher,
             "mime": main.get("MimeType", ""),
         })
     return result
@@ -290,7 +307,7 @@ def _dependencies(route: str) -> list[str]:
             "compress": ["magick", "identify", "qdbus", "kdialog"],
             "convert": ["magick", "identify", "qdbus", "kdialog"],
             "resize": ["magick", "identify", "exiftool", "qdbus", "kdialog"],
-            "webexport": ["magick", "identify", "exiftool", "qdbus", "kdialog"],
+            "webexport": ["python3", "PySide6", "magick", "identify", "exiftool"],
             "resizeandsend": ["magick", "identify", "qdbus", "kdialog", "optional mail client"],
             "stripmeta": ["exiftool", "magick", "identify", "qdbus", "kdialog"],
             "copyright": ["exiftool", "magick", "identify", "qdbus", "kdialog"],
@@ -410,7 +427,10 @@ def _interactive_choices(route: str, args: list[str], label: str) -> list[str]:
         "recipe": ["Choose the built-in Web Export recipe and review its plan; for the editor, inspect and close without saving."],
         "compress": ["Custom quality when the menu entry is custom.", "Create or overwrite policy when not fixed by KIM_POLICY."],
         "resize": ["Custom geometry or percentage where requested.", "Create or overwrite policy when not fixed by KIM_POLICY."],
-        "webexport": ["Export destination and configured output format/color policy.", "Never overwrites selected sources."],
+        "webexport": [
+            "Review the fixed format and size preset, destination and planned filenames.",
+            "Apply only after reviewing the ready images; selected sources are never overwritten.",
+        ],
         "resizeandsend": ["Email size is fixed by the preset; the action chooses a supported mail client or persistent fallback."],
         "convert": ["Custom format for the custom entry; destination and create/overwrite prompts as provided by the action."],
         "rotate": ["Custom angle for the custom entry; output policy follows the in-place action dialog."],
@@ -524,9 +544,9 @@ def render_plan(cases: list[dict[str, Any]]) -> str:
         group = [case for case in cases if case["menu"] == menu]
         lines += [f"## {group[0]['menu_title']} (`{menu}`)", "", "| Case ID | Action ID | Visible label | Dispatcher command | Sources | Source policy |", "|---|---|---|---|---|---|"]
         for case in group:
-            args = " ".join(case["dispatcher"])
+            command = case["exec"]
             fixtures = ", ".join(case["fixtures"]) or "none"
-            lines.append(f"| `{case['id']}` | `{case['action_id']}` | {case['label']} | `kim_all {args}` | {fixtures} | {case['source_behavior']} |")
+            lines.append(f"| `{case['id']}` | `{case['action_id']}` | {case['label']} | `{command}` | {fixtures} | {case['source_behavior']} |")
         lines.append("")
         for case in group:
             lines += [f"### {case['label']} - `{case['id']}`", "",
@@ -1602,8 +1622,8 @@ def _instructions(case: dict[str, Any], case_dir: Path) -> str:
     lines = [f"KIMng Dolphin acceptance case: {case['label']}", f"Case ID: {case['id']}", "",
              f"1. Open this case directory in Dolphin: {case_dir}",
              f"2. Select: {', '.join(case['fixtures']) if case['fixtures'] else '(no files)' }.",
-             ("   The selected case files are passed to kim_all." if "%F" in case["exec"] or "%U" in case["exec"]
-              else "   The selected file only exposes the context menu; it is not passed to kim_all."),
+             ("   The selected case files are passed to the menu launcher." if "%F" in case["exec"] or "%U" in case["exec"]
+              else "   The selected file only exposes the context menu; it is not passed to the menu launcher."),
              f"3. Menu path: {case['submenu']} → {case['label']}.",
              f"4. {guidance}",
              f"5. Output location: {output_location}",
@@ -1745,9 +1765,15 @@ def _case_guidance(case: dict[str, Any]) -> tuple[str, str]:
         extra = " The BMP5 preset should produce a BMP5 bitmap." if "--bmp5" in args else ""
         return f"The menu preset targets {fmt}.{extra} If a destination or filename dialog appears, save in this case folder and keep the matching extension.", f"A readable {fmt} file with a matching extension in this case folder."
     if route == "webexport":
-        size, quality = _arg_value(args, "--size", "1600x1600"), _arg_value(args, "--quality", "75")
-        fmt = _arg_value(args, "--format", "configured web format")
-        return f"Use the {size} size and quality {quality} preset; select this case folder as the export destination. Format: {fmt}. The action always makes a derivative.", "A distinct web image in this case folder; the selected source remains unchanged."
+        size = _arg_value(args, "--web-size")
+        fmt = _arg_value(args, "--web-export").upper()
+        return (
+            f"Use the {fmt} preset with a maximum dimension of {size} pixels. "
+            "Keep the destination in this case folder. Inspect the planned filename, "
+            "format, dimensions and status in Review Changes before applying.",
+            f"A distinct readable {fmt} derivative within the {size}-pixel bounds; "
+            "the selected source remains unchanged.",
+        )
     if route == "resizeandsend":
         size = _arg_value(args, "--size", "full")
         return f"Use the {size} mail preset. Inspect the draft's attachment list, then close the draft without sending.", "A draft containing only prepared image attachments. Prepared attachments remain in the QA-owned persistent attachment area after the action exits."
@@ -2468,6 +2494,19 @@ def _check_isolated_install(generated: Path) -> int:
     if legacy_active:
         print("Installed legacy executable(s) are still active: " + ", ".join(sorted(legacy_active)), file=sys.stderr)
         return 1
+    recipe_runtime = runtime.with_name("kim_recipe_core.py")
+    if any(
+        entry["launcher"] == "recipe-webexport"
+        for entries in templates.values()
+        for entry in entries
+    ):
+        if (
+            recipe_runtime.is_symlink()
+            or not recipe_runtime.is_file()
+            or sha256(recipe_runtime) != sha256(ROOT / "src/bin/kim_recipe_core.py")
+        ):
+            print("Installed Recipe launcher is missing or differs from source.", file=sys.stderr)
+            return 1
     total = 0
     for menu_name, entries in templates.items():
         installed = prefix / menu_name
@@ -2516,17 +2555,29 @@ def _check_isolated_install(generated: Path) -> int:
                 print(f"Missing Exec for {entry['action_id']}", file=sys.stderr); return 1
             try: words = shlex.split(exec_value)
             except ValueError: return 1
-            if not words or words[0] != str(runtime):
-                print(f"Action {entry['action_id']} does not call the QA installed dispatcher", file=sys.stderr); return 1
-            if words[1:] != entry["dispatcher"]:
-                print(f"Argument mismatch for {entry['action_id']}: {words[1:]} != {entry['dispatcher']}", file=sys.stderr); return 1
+            if entry["launcher"] == "recipe-webexport":
+                expected_words = [
+                    "python3", str(recipe_runtime),
+                    *entry["dispatcher"][1:],
+                ]
+            else:
+                expected_words = [
+                    str(runtime), *entry["dispatcher"],
+                ]
+            if words != expected_words:
+                print(
+                    f"Launcher or argument mismatch for {entry['action_id']}: "
+                    f"{words} != {expected_words}",
+                    file=sys.stderr,
+                )
+                return 1
             for key, value in expected_fields.items():
                 if key in {"_Name", "Name", "Exec"}:
                     continue
                 if fields.get(key) != value:
                     print(f"Action field {key} differs for {entry['action_id']} in {installed}.", file=sys.stderr); return 1
             total += 1
-    print(f"Verified dispatcher hash and all {total} installed menu argument contracts.")
+    print(f"Verified launcher hashes and all {total} installed menu argument contracts.")
     system_roots = set(filter(None, os.environ.get("XDG_DATA_DIRS", "/usr/local/share:/usr/share").split(":")))
     system_roots.add("/usr/share")
     collisions = []

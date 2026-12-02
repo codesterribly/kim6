@@ -51,12 +51,26 @@ class AcceptanceInventoryTests(unittest.TestCase):
                 self.assertEqual(label, case["label"])
                 self.assertEqual(submenu, case["submenu"])
                 self.assertEqual(submenu, case["menu_title"])
-                self.assertEqual(["kim_all", *case["dispatcher"]], command)
-                self.assertEqual([case["route"], *case["args"]], command[1:])
-                self.assertTrue(
-                    re.search(rf"(?m)^    (?:[a-z0-9-]+\|)*{re.escape(case['route'])}(?:\|[a-z0-9-]+)*\)", dispatcher),
-                    f"Missing dispatcher route {case['route']}",
-                )
+                if command[0] == "python3":
+                    self.assertEqual(
+                        ["python3", "kim_recipe_core.py"],
+                        command[:2],
+                    )
+                    self.assertEqual("recipe-webexport", case["launcher"])
+                    self.assertEqual("webexport", case["route"])
+                    self.assertEqual(command[2:], case["args"])
+                    self.assertEqual(
+                        ["webexport", *command[2:]],
+                        case["dispatcher"],
+                    )
+                else:
+                    self.assertEqual("kim_all", case["launcher"])
+                    self.assertEqual(["kim_all", *case["dispatcher"]], command)
+                    self.assertEqual([case["route"], *case["args"]], command[1:])
+                    self.assertTrue(
+                        re.search(rf"(?m)^    (?:[a-z0-9-]+\|)*{re.escape(case['route'])}(?:\|[a-z0-9-]+)*\)", dispatcher),
+                        f"Missing dispatcher route {case['route']}",
+                    )
         for case in cases:
             with self.subTest(case=case["id"]):
                 for key in ("label", "dispatcher", "fixtures", "expected", "source_behavior",
@@ -67,6 +81,64 @@ class AcceptanceInventoryTests(unittest.TestCase):
         info = [case for case in cases if case["dispatcher"][0] in {"about", "license", "manual"}]
         self.assertEqual({"about", "license", "manual"}, {case["route"] for case in info})
         self.assertEqual(3, len(info))
+
+    def test_webexport_inventory_matches_all_twelve_presets(self):
+        cases = [
+            case for case in acceptance.load_cases(ROOT)
+            if case["route"] == "webexport"
+        ]
+        self.assertEqual(12, len(cases))
+
+        expected = {
+            (fmt, size)
+            for fmt in ("jpeg", "png", "webp", "avif")
+            for size in ("2048", "1200", "640")
+        }
+        actual = set()
+
+        for case in cases:
+            args = case["args"]
+            fmt, size = args[1], args[3]
+            actual.add((fmt, size))
+            self.assertEqual(
+                ["--web-export", fmt, "--web-size", size, "--", "%F"],
+                args,
+            )
+            self.assertEqual("derived", case["source_behavior"])
+            self.assertEqual(["profile-wide.jpg"], case["fixtures"])
+            self.assertIn("PySide6", case["dependencies"])
+
+            guidance, expected_result = acceptance._case_guidance(case)
+            self.assertIn(fmt.upper(), guidance)
+            self.assertIn(size, guidance)
+            self.assertIn("Review Changes", guidance)
+            self.assertIn("source remains unchanged", expected_result)
+
+        self.assertEqual(expected, actual)
+
+    def test_webexport_rejects_unapproved_launcher_contracts(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            menu = Path(tmp) / "kim_webemail.desktop.in"
+            template = (ROOT / "src" / menu.name).read_text()
+            original = (
+                "python3 kim_recipe_core.py --web-export jpeg "
+                "--web-size 2048 -- %F"
+            )
+            self.assertIn(original, template)
+
+            mutations = (
+                original.replace("kim_recipe_core.py", "other.py"),
+                original.replace("jpeg", "gif"),
+                original.replace("2048", "9999"),
+                original.replace("-- %F", "-- %U"),
+                original + " extra",
+            )
+
+            for command in mutations:
+                with self.subTest(command=command):
+                    menu.write_text(template.replace(original, command, 1))
+                    with self.assertRaises(acceptance.InventoryError):
+                        acceptance.parse_menu(menu)
 
     def test_case_instructions_use_real_submenu_and_action_specific_steps(self):
         cases = acceptance.load_cases(ROOT)
@@ -537,6 +609,8 @@ class AcceptanceStateAndSafetyTests(unittest.TestCase):
             runtime = prefix / "kimng" / "bin" / "kim_all"
             runtime.parent.mkdir(parents=True)
             shutil.copy2(ROOT / "src/bin/kim_all", runtime)
+            recipe_runtime = runtime.with_name("kim_recipe_core.py")
+            shutil.copy2(ROOT / "src/bin/kim_recipe_core.py", recipe_runtime)
             for resource in ("ABOUT", "LICENSE.md", "INSTALL.md", "docs/index.html", "docs/work.css",
                              "gallery/index.part1", "gallery/index.part2"):
                 destination = prefix / "kimng" / resource
@@ -546,10 +620,38 @@ class AcceptanceStateAndSafetyTests(unittest.TestCase):
             for template in (ROOT / "src").glob("kim_*.desktop.in"):
                 target = prefix / template.name.removesuffix(".in")
                 installed_text = template.read_text().replace("Exec=kim_all", f'Exec="{runtime}"')
+                installed_text = installed_text.replace(
+                    "Exec=python3 kim_recipe_core.py",
+                    f'Exec=python3 "{recipe_runtime}"',
+                )
                 installed_text = installed_text.replace("_Name=", "Name=").replace("_X-KDE-Submenu=", "X-KDE-Submenu=")
                 target.write_text(installed_text, encoding="utf-8")
                 target.chmod(0o755)
             self.assertEqual(0, acceptance._check_isolated_install(generated))
+            web_menu = prefix / "kim_webemail.desktop"
+            web_original = web_menu.read_text()
+
+            from contextlib import redirect_stderr
+            from io import StringIO
+
+            for replacement in (
+                web_original.replace(str(recipe_runtime), str(runtime)),
+                web_original.replace("--web-size 2048", "--web-size 9999", 1),
+            ):
+                with redirect_stderr(StringIO()):
+                    web_menu.write_text(replacement)
+                    self.assertEqual(1, acceptance._check_isolated_install(generated))
+
+            web_menu.write_text(web_original)
+
+            recipe_original = recipe_runtime.read_bytes()
+            recipe_runtime.write_bytes(recipe_original + b"\n# changed")
+            with redirect_stderr(StringIO()):
+                self.assertEqual(1, acceptance._check_isolated_install(generated))
+            recipe_runtime.write_bytes(recipe_original)
+
+            self.assertEqual(0, acceptance._check_isolated_install(generated))
+
             # Mutate only the temporary install: arguments, labels and separator
             # placement must still be checked independently of executable totals.
             installed_menu = prefix / "kim_compressandresize.desktop"

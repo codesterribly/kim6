@@ -1152,7 +1152,7 @@ report_finish_dialog() {
   fi
 
   local result_file="$KIMDIR/job-result"
-  local category item
+  local item
 
   # NUL-delimited private job records preserve complete paths.
   # Header: action, cancellation state and outcome counts.
