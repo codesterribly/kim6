@@ -305,6 +305,22 @@ def _read_planning_metadata(path, *, psd=False):
         profile_data = json.loads(run(['exiftool', '-json', '-G0:1', '-ICC_Profile:all', '-'], source=path))[0]
         data.update({key: value for key, value in profile_data.items() if key != 'SourceFile'})
 
+    return _project_planning_metadata(data)
+
+
+def _project_planning_metadata(data):
+    import fnmatch
+
+    copyright_tags = [
+        tag
+        for tags in COPYRIGHT_TAGS.values()
+        for tag in tags
+    ]
+
+    ai_tags = AI_TAGS + (
+        'XMP-iptcExt:DigitalSourceType',
+    )
+
     def matches(key, tag):
         parts = key.split(':')
         group, name = tag.split(':')
@@ -677,6 +693,43 @@ def checked_input_headers(cache):
         _CHECKED_INPUTS.reset(token)
 
 
+
+def planned_srgb_profile():
+    """Reuse a qualified installed profile within an inspection scope."""
+    from kim_process import checkpoint
+
+    checkpoint()
+
+    path = srgb_profile()
+    before = inspection_identity(os.stat(path))
+    cache = _ENCODER_CAPABILITIES.get()
+
+    key = ('srgb-profile', str(path))
+    previous = cache.get(key) if cache is not None else None
+
+    if previous is not None and previous[0] == before:
+        checkpoint()
+        return copy.deepcopy(previous[1])
+
+    profile = json.loads(run([
+        'exiftool', '-json', '-ICC_Profile:all', path
+    ]))[0]
+
+    profile.pop('SourceFile', None)
+
+    checkpoint()
+
+    if inspection_identity(os.stat(path)) != before:
+        raise RecipeError(
+            'sRGB ICC profile changed during inspection'
+        )
+
+    if cache is not None:
+        cache[key] = (before, copy.deepcopy(profile))
+
+    return profile
+
+
 def encoder_capabilities():
     """Reuse successful writer observations within one inspection scope."""
     from kim_process import checkpoint
@@ -726,11 +779,177 @@ def inspect(path, output=False, pdf_scale=1):
         os.close(fd)
 
 
+
+_PLANNING_HEADER = contextvars.ContextVar(
+    'kim_combined_planning_header',
+    default=False,
+)
+
+_PLANNING_HEADER_TAGS = (
+    'FileType', 'ImageWidth', 'ImageHeight',
+    'Orientation', 'DateTimeOriginal',
+    'OffsetTimeOriginal', 'SubSecTimeOriginal',
+    'CreateDate', 'ModifyDate', 'DateCreated',
+    'MajorBrand', 'AnimationIterations',
+)
+
+
+def inspect_for_planning(source):
+    token = _PLANNING_HEADER.set(True)
+    try:
+        return inspect(source)
+    finally:
+        _PLANNING_HEADER.reset(token)
+
+
+def _combined_planning_header(path, fd):
+    """Read compatible numeric and formatted observations together."""
+    from kim_process import checkpoint
+    import fnmatch
+
+    cache = _PLANNING_OBSERVATIONS.get()
+
+    if cache is None or not _PLANNING_HEADER.get():
+        return None
+
+    # Retain the original Photoshop inspection path,
+    # including documents with misleading extensions.
+    if os.pread(fd, 4, 0) == b'8BPS':
+        return None
+
+    before = inspection_identity(os.fstat(fd))
+
+    tags = list(dict.fromkeys(
+        [
+            tag
+            for values in COPYRIGHT_TAGS.values()
+            for tag in values
+        ]
+        + list(GPS_TAGS)
+        + list(AI_TAGS)
+        + [
+            'XMP-iptcExt:DigitalSourceType',
+            'ICC_Profile:all',
+        ]
+    ))
+
+    try:
+        data = json.loads(run(
+            ['exiftool', '-json', '-G0:1', '-a']
+            + [
+                '-' + tag + '#'
+                for tag in _PLANNING_HEADER_TAGS
+            ]
+            + ['-' + tag for tag in tags]
+            + ['-'],
+            source=path,
+            fd=fd,
+        ))[0]
+    except (RecipeError, ValueError, IndexError):
+        checkpoint()
+        return None
+
+    checkpoint()
+
+    if (
+        inspection_identity(os.fstat(fd)) != before
+        or inspection_identity(
+            os.stat(path, follow_symlinks=False)
+        ) != before
+    ):
+        raise RecipeError(
+            'Source changed during metadata inspection; try again'
+        )
+
+    header = {}
+    planning = {}
+    names = set()
+
+    for key, value in data.items():
+        if key == 'SourceFile':
+            header[key] = value
+            continue
+
+        parts = key.split(':')
+        groups = parts[:-1]
+        name = parts[-1]
+
+        is_header = name in _PLANNING_HEADER_TAGS
+
+        is_planning = any(
+            tag.split(':', 1)[0] in groups
+            and (
+                tag.split(':', 1)[1] == 'all'
+                or fnmatch.fnmatchcase(
+                    name, tag.split(':', 1)[1]
+                )
+            )
+            for tag in tags
+        )
+
+        # Do not guess how overlapping numeric and
+        # formatted observations should be interpreted.
+        if is_header and is_planning:
+            return None
+
+        if is_header:
+            projected = ':'.join(parts[-2:])
+
+            if projected in header:
+                return None
+
+            header[projected] = value
+
+        elif is_planning:
+            # GPS only contributes a presence flag.
+            # Other duplicate names may depend on
+            # ExifTool's original duplicate suppression.
+            gps_only = (
+                'GPS' in groups
+                or name.startswith('GPS')
+            )
+
+            if name in names and not gps_only:
+                return None
+
+            names.add(name)
+            planning[key] = value
+
+    file_type = next(
+        (
+            value for key, value in header.items()
+            if key.endswith(':FileType')
+        ),
+        None,
+    )
+
+    # Initially enable only the benchmark-qualified formats.
+    if file_type not in (
+        'JPEG', 'PNG', 'WEBP', 'AVIF', 'TIFF'
+    ):
+        return None
+
+    observation = _project_planning_metadata(planning)
+    key = (os.path.abspath(path), 'planning')
+
+    if (
+        key not in cache
+        and len(cache) >= _PLANNING_OBSERVATION_LIMIT
+    ):
+        cache.pop(next(iter(cache)))
+
+    cache[key] = (before, copy.deepcopy(observation))
+
+    return header
+
+
 def inspect_open_path(path, fd, output=False, pdf_scale=1):
     stage('Reading image metadata')
-    grouped = json.loads(run(['exiftool', '-json', '-G1', '-a', '-n', '-FileType', '-ImageWidth', '-ImageHeight',
-                           '-Orientation', '-DateTimeOriginal', '-OffsetTimeOriginal', '-SubSecTimeOriginal',
-                           '-CreateDate', '-ModifyDate', '-DateCreated', '-MajorBrand', '-AnimationIterations', '-'], source=path, fd=fd))[0]
+    grouped = None if output else _combined_planning_header(path, fd)
+    if grouped is None:
+        grouped = json.loads(run(['exiftool', '-json', '-G1', '-a', '-n', '-FileType', '-ImageWidth', '-ImageHeight',
+                               '-Orientation', '-DateTimeOriginal', '-OffsetTimeOriginal', '-SubSecTimeOriginal',
+                               '-CreateDate', '-ModifyDate', '-DateCreated', '-MajorBrand', '-AnimationIterations', '-'], source=path, fd=fd))[0]
     info = {key.split(':')[-1]:value for key,value in grouped.items()}
     # Keep date groups distinct: flattening XMP onto EXIF loses independent
     # clocks and passes XMP fractions/offsets to an EXIF-only parser.
@@ -1756,7 +1975,7 @@ class ImageHandler:
                     "and no explicit metadata-editing steps."
                 )
 
-        info, fmt, width, height = inspect(source)
+        info, fmt, width, height = inspect_for_planning(source)
         stage('Checking recipe operations')
         orientation_tag = info.get('Orientation')
         orientation = orientation_tag or 1
@@ -2281,8 +2500,7 @@ class ImageHandler:
         if (encode or lossless_plan) and not strip_all:
             profile = source_profile
             if srgb_pixels:
-                profile = json.loads(run(['exiftool', '-json', '-ICC_Profile:all', srgb_profile()]))[0]
-                profile.pop('SourceFile', None)
+                profile = planned_srgb_profile()
         if fmt in ('bmp','pdf'): profile = None
 
         retained_icc_sha256 = None

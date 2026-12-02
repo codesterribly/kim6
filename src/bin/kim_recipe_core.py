@@ -1461,10 +1461,7 @@ def inspect_review_source(
 
 
 def review_worker_count(files, enabled=True):
-    if not enabled or any(
-        Path(name).suffix.lower() in ('.psd', '.psb')
-        for name in files
-    ):
+    if not enabled:
         return 1
 
     try:
@@ -1514,8 +1511,24 @@ def ordered_review_inspections(
         return
 
     local = threading.local()
+    photoshop_lock = threading.Lock()
 
     def task(index, source):
+        if Path(source).suffix.lower() in ('.psd', '.psb'):
+            while not cancelled():
+                if photoshop_lock.acquire(timeout=.1):
+                    try:
+                        return inspect_task(index, source)
+                    finally:
+                        photoshop_lock.release()
+
+            # Let the normal protected inspection callback
+            # handle cancellation without opening the source.
+            return inspect_task(index, source)
+
+        return inspect_task(index, source)
+
+    def inspect_task(index, source):
         if not hasattr(local, 'headers'):
             local.headers = {}
 
