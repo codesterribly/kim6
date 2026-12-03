@@ -27,7 +27,7 @@ def drive_compression_dialogs():
     import traceback
 
     leaf = Path(sys.argv[0]).name
-    if leaf not in ('kim_compress.py', 'kim_action_dialog.py', 'kim_compress_review.py'):
+    if leaf != 'kim_compress.py':
         return
 
     from kim_photo_selection import ImageCanvas

@@ -1345,3 +1345,86 @@ historical copies, aliases or compatibility stubs.
 ## Recipe-backed Web Export
 
 Web Export presets invoke the Recipe launcher directly. The former Bash action and dedicated review implementation are retired. Preset settings resolve through shared Recipe and Settings infrastructure. Planning, exact approved publication paths, metadata verification and batch reporting use the shared processing infrastructure.
+
+
+### Superseded internal interface removal
+
+Internal backwards compatibility is not a migration requirement.
+Migrate runtime consumers and tests to authoritative interfaces,
+then delete superseded adapters, aliases, serialized transports,
+duplicate implementations and unreachable branches.
+
+Tests preserve functional and safety contracts rather than obsolete
+implementation details. A test-only consumer does not justify
+retaining a superseded runtime interface.
+
+Dead-code removal requires consumer inventory and focused
+qualification. Accepted behavior and source-integrity guarantees
+remain protected.
+
+PY-01C removes the superseded Compression planning, review,
+artifact staging and completion transports. Compression uses
+native structured outcomes and canonical approved-plan identities.
+
+Create-only publication remains mandatory until safe overwrite
+publication is independently approved and qualified.
+
+
+### PY-01C accepted consolidation checkpoint
+
+Accepted December 3, 2026, following focused automated
+qualification, installation on natacha and homebase, and
+native KDE/Dolphin user acceptance.
+
+Removed obsolete internal Compression planning, review,
+completion and artifact staging interfaces. Removed legacy
+settings serialization, compatibility aliases, unreachable
+overwrite implementation and duplicated timestamp transport.
+Preview and execution consume canonical structured identities.
+
+Tests were migrated to authoritative interfaces, including
+the actual production encoder callable. Obsolete interfaces
+are not retained solely to satisfy historical tests.
+
+Measured runtime footprint across the affected modules:
+
+| Metric | Lines |
+|---|---:|
+| Before PY-01 | 25272 |
+| Accepted PY-01 | 26195 |
+| Accepted PY-01C | 25785 |
+| Runtime lines removed by PY-01C | 410 |
+| Remaining net growth since pre-PY-01 | 513 |
+
+PY-01C recovered 44.42% of the original net
+PY-01 runtime growth.
+
+Accepted Compression behavior, protected source reads,
+mandatory Review Changes, create-only publication,
+destination selection, Back navigation and cancellation
+remain protected.
+
+### PY-01D: Compression infrastructure and performance
+
+Status: Next approved engineering campaign.
+
+Objectives:
+
+- Eliminate redundant eligibility inspection while preserving
+  identity verification at execution and publication boundaries.
+- Reduce unnecessary ExifTool and ImageMagick subprocesses.
+- Improve large-selection planning responsiveness.
+- Consolidate source identity ownership.
+- Identify reusable progress and cancellation infrastructure.
+- Consolidate equivalent output verification and staging contracts.
+- Remove remaining proven dead code and unnecessary dependencies.
+- Measure subprocess counts, elapsed time, memory and runtime footprint.
+- Preserve accepted native workflows and source-integrity guarantees.
+
+Use measured before-and-after evidence. Do not claim performance
+improvements solely from implementation changes.
+
+Do not introduce speculative abstractions or retain superseded
+internal interfaces for backwards compatibility.
+
+Safe overwrite publication remains a separate deferred feature.

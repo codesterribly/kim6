@@ -1,8 +1,6 @@
 #!/usr/bin/env python3
 """KIMng compression review with private preview encoding."""
 from dataclasses import dataclass
-import json
-import os
 import sys
 from pathlib import Path
 
@@ -16,12 +14,12 @@ from PySide6.QtWidgets import (
     QTableWidgetItem, QVBoxLayout,
 )
 
-from kim_compress_preview import (
-    CompressionOptions, PreviewCache, PreviewUnavailable,
-    check_source, planned_token,
+from kim_compress_artifact import (
+    CompressionOptions, check_source,
 )
+from kim_compress_preview import PreviewCache, PreviewUnavailable
 from kim_photo_selection import ImageCanvas
-from kim_preview import compression_review_records, save_plan, verify_plan
+from kim_preview import compression_review_records, verify_plan
 from kim_process import inspection_context
 from kim_review_ui import (
     DestinationControls,
@@ -32,21 +30,6 @@ from kim_review_ui import (
     review_title,
     save_review_columns,
 )
-
-
-
-def load_plan(filename):
-    plan = json.loads(Path(filename).read_text())
-
-    if (
-        plan.get('operation') != 'compress'
-        or plan.get('policy') not in ('create', 'overwrite')
-        or not plan.get('entries')
-    ):
-        raise ValueError('Invalid compression review plan.')
-
-    return plan
-
 
 
 class PreviewWorker(QThread):
@@ -75,20 +58,20 @@ class PreviewWorker(QThread):
                     if record[2] == "Ready":
                         self.pair_ready.emit(index, None, str(error))
                 return
-            for index, (source, _, status, _, stamp) in enumerate(self.records):
+            for index, (source, _, status, _, source_identity) in enumerate(self.records):
                 if self.isInterruptionRequested():
                     return
                 if status != "Ready":
                     continue
                 try:
                     result = cache.pair_info(
-                        source, planned_token(stamp), self.options,
+                        source, source_identity, self.options,
                         original_ready=lambda image, row=index:
                             self.original_ready.emit(row, image),
                     )
                 except PreviewUnavailable as reason:
                     try:
-                        check_source(Path(source), planned_token(stamp))
+                        check_source(Path(source), source_identity)
                     except (OSError, ValueError) as error:
                         self.pair_ready.emit(index, None, str(error))
                     else:
@@ -133,7 +116,7 @@ class CompressionReview(QDialog):
 @dataclass(frozen=True)
 class ReviewOutcome:
     """Structured in-process outcome from Compression Review Changes."""
-    action: str  # 'apply', 'back', 'policy', 'directory', 'cancel'
+    action: str  # 'apply', 'back', 'directory', 'cancel'
     value: str = ""
     approved_plan: dict | None = None
 
@@ -147,7 +130,6 @@ def run_compression_review(
     options: CompressionOptions,
     cache_dir: Path,
     artifact_dir: Path | None = None,
-    save_approved_path: Path | None = None,
 ) -> ReviewOutcome:
     """Run native Compression Review Changes in-process and return a structured outcome."""
     if policy not in ("create", "overwrite"):
@@ -350,7 +332,7 @@ def run_compression_review(
             canvas.update()
 
         try:
-            original_bytes = planned_token(records[index][4])[2]
+            original_bytes = records[index][4][2]
         except (ValueError, IndexError):
             original_bytes = None
 
@@ -466,30 +448,20 @@ def run_compression_review(
     if records:
         table.selectRow(0)
 
-    if policy == "create":
-        destination_controls = DestinationControls(
-            destination,
-            str(Path(records[0][0]).parent),
-            "Choose compression destination",
-            preserve_alias=True,
-            parent=dialog,
-        )
-        layout.addWidget(destination_controls)
-    else:
-        layout.addWidget(QLabel("Destination: Replace selected originals"))
+    destination_controls = DestinationControls(
+        destination,
+        str(Path(records[0][0]).parent),
+        "Choose compression destination",
+        preserve_alias=True,
+        parent=dialog,
+    )
+    layout.addWidget(destination_controls)
 
     outcome_holder = [ReviewOutcome("cancel")]
 
     def request_change(action, value, code):
         outcome_holder[0] = ReviewOutcome(action, value)
         dialog.done(code)
-
-    create.toggled.connect(
-        lambda checked: (
-            request_change("policy", "create", 132)
-            if checked and policy != "create" else None
-        )
-    )
 
     def edit_destination():
         nonlocal destination_dirty
@@ -505,40 +477,25 @@ def run_compression_review(
             destination_dirty = False
             update_summary()
 
-    if policy == "create":
-        destination_controls.edited.connect(edit_destination)
-        destination_controls.submitted.connect(submit_destination)
-        destination_controls.entry.editingFinished.connect(
-            destination_controls.submit
-        )
+    destination_controls.edited.connect(edit_destination)
+    destination_controls.submitted.connect(submit_destination)
+    destination_controls.entry.editingFinished.connect(
+        destination_controls.submit
+    )
 
     def approve():
         if not apply.isEnabled():
             return
-        for index, (source, _, _, _, stamp) in enumerate(records):
+        for index, (source, _, _, _, source_identity) in enumerate(records):
             try:
-                check_source(Path(source), planned_token(stamp))
+                check_source(Path(source), source_identity)
             except (OSError, ValueError) as error:
                 results.pop(index, None)
                 receive_preview(index, None, str(error))
         if not apply.isEnabled():
             return
-        if policy == "overwrite":
-            answer = QMessageBox.warning(
-                dialog,
-                "Confirm overwriting originals",
-                "Replace the selected original images?\n\n"
-                "This cannot be undone.",
-                QMessageBox.Yes | QMessageBox.Cancel,
-                QMessageBox.Cancel,
-            )
-            if answer != QMessageBox.Yes:
-                return
-
         try:
             verify_plan(plan)
-            if save_approved_path is not None:
-                save_plan(save_approved_path, plan)
         except (OSError, ValueError) as error:
             apply.setEnabled(False)
             QMessageBox.critical(
@@ -586,40 +543,6 @@ def run_compression_review(
 
     if result == QDialog.Accepted:
         return outcome_holder[0]
-    if result in (130, 131, 132):
+    if result in (130, 131):
         return outcome_holder[0]
     return ReviewOutcome("cancel")
-
-
-def review(plan_path, request_path, policy, destination, interactive, options):
-    plan = load_plan(plan_path)
-    outcome = run_compression_review(
-        plan,
-        policy=policy,
-        destination=destination,
-        interactive=interactive,
-        options=options,
-        cache_dir=Path(plan_path).parent / "compress-previews",
-        save_approved_path=Path(plan_path).with_name('preview.approved'),
-    )
-    if outcome.action == "apply":
-        return 0
-    if outcome.action == "back":
-        return 131
-    if outcome.action in ("policy", "directory"):
-        prefix = "policy:" if outcome.action == "policy" else "directory:"
-        Path(request_path).write_bytes(os.fsencode(prefix + outcome.value) + b"\0")
-        return 132 if outcome.action == "policy" else 130
-    return 129
-
-
-def main():
-    if (len(sys.argv) != 13 or sys.argv[1] != "review"
-            or sys.argv[6] not in ("true", "false")):
-        raise ValueError("Invalid compression review arguments")
-    return review(*sys.argv[2:6], interactive=sys.argv[6] == "true",
-                  options=CompressionOptions.from_args(*sys.argv[7:]))
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())

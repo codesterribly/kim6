@@ -19,16 +19,6 @@ from PySide6.QtWidgets import (
 )
 
 
-
-
-
-
-
-
-
-
-
-
 from kim_preview import (
     cached_frame_inspection as resize_frame_inspection,
     cached_image_geometry as resize_cached_geometry,
@@ -420,8 +410,6 @@ class SourceHeaders(QThread):
 
         except Exception as exc:
             self.error = str(exc)
-
-
 
 
 class GeometryPlan(QThread):
@@ -946,7 +934,6 @@ class ActionDialog(QDialog):
             self.setWindowTitle('KIMng – Compress images')
 
             from PySide6.QtWidgets import QStackedWidget
-            import os
 
             self.compression_stack = QStackedWidget()
             self.compression_stack.setSizePolicy(
@@ -1027,9 +1014,6 @@ class ActionDialog(QDialog):
             style_button(self.buttons.button(QDialogButtonBox.Cancel), 'cancel', workflow_colors=True)
 
             resume_opts = getattr(self, '_compression_resume_options', None)
-            resume_path = os.environ.get(
-                'KIM_COMPRESS_RESUME_FILE'
-            )
 
             if resume_opts is not None:
                 self.fields['jpeg_quality'].setValue(int(resume_opts.jpeg_quality))
@@ -1038,31 +1022,6 @@ class ActionDialog(QDialog):
                 self.fields['png'].setValue(int(resume_opts.png_level))
                 self.fields['progressive'].setChecked(resume_opts.jpeg_scan == 'Plane')
                 self.fields['optimize'].setChecked(bool(resume_opts.jpeg_optimize))
-            elif resume_path:
-                saved = Path(resume_path).read_bytes().split(b'\0')
-
-                if saved and saved[-1] == b'':
-                    saved.pop()
-
-                if len(saved) < 7:
-                    raise ValueError(
-                        'Invalid saved compression settings'
-                    )
-
-                for key, value in zip(
-                    ('jpeg_quality', 'webp_quality',
-                     'avif_quality', 'png'),
-                    saved[:4],
-                ):
-                    self.fields[key].setValue(int(value))
-
-                self.fields['progressive'].setChecked(
-                    saved[4] == b'Plane'
-                )
-                self.fields['optimize'].setChecked(
-                    saved[5] == b'true'
-                )
-
             self.message.hide()
 
             self.compress_table=QTableWidget(0,3)
@@ -2233,8 +2192,6 @@ class ActionDialog(QDialog):
                     return
         else: self.refresh()
         if self.apply.isEnabled(): super().accept()
-
-
 
 
 def _shared_transform_validate_destination(self):

@@ -61,7 +61,6 @@ def _plan_for(
     policy: str = "create",
     destination: str = "",
     options: kca.CompressionOptions | None = None,
-    plan_file: Path,
 ) -> dict:
     opts = options or kca.CompressionOptions(80, 75, 65, 6, "Plane", True)
     opt_args = [
@@ -72,17 +71,14 @@ def _plan_for(
         opts.jpeg_scan,
         "true" if opts.jpeg_optimize else "false",
     ]
-    kim_preview.prepare_compression_plan(
-        str(plan_file),
+    return kim_preview.build_compression_plan(
         policy,
         destination,
         "compressed",
         "suffix",
-        "",
         opt_args,
         [str(s) for s in sources],
     )
-    return json.loads(plan_file.read_text())
 
 
 class Py01HeadlessAndCliTests(unittest.TestCase):
@@ -128,7 +124,7 @@ class Py01ExecutionAndSafetyTests(unittest.TestCase):
             sources.append(misnamed)
 
             before = {s: _observe(s) for s in sources}
-            plan = _plan_for(sources, plan_file=td_path / "plan.json")
+            plan = _plan_for(sources)
             batch = kcc.execute_compression(plan, preset_label="Recommended")
 
             self.assertTrue(batch.succeeded_all, batch.results)
@@ -157,7 +153,7 @@ class Py01ExecutionAndSafetyTests(unittest.TestCase):
             td_path = Path(td)
             src = _make_image(td_path / "pic.jpg", "JPEG")
             opts = kca.CompressionOptions(80, 75, 65, 6, "Plane", True)
-            plan = _plan_for([src], options=opts, plan_file=td_path / "plan.json")
+            plan = _plan_for([src], options=opts)
             cache_dir = td_path / "artifacts"
             cache = kca.ArtifactCache(cache_dir)
 
@@ -167,15 +163,15 @@ class Py01ExecutionAndSafetyTests(unittest.TestCase):
             tok = tuple(plan["entries"][0]["identity"][:5])
             self.assertTrue(cache.retain(src, tok, opts, encoded))
 
-            # 1. Cache hit must NOT call encode_compression_source
-            with patch.object(kcc, "encode_compression_source", side_effect=AssertionError("should use artifact")):
+            # 1. Cache hit must NOT call encode_compression_image
+            with patch.object(kcc, "encode_compression_image", side_effect=AssertionError("should use artifact")):
                 batch = kcc.execute_compression(plan, artifact_cache=cache)
             self.assertTrue(batch.succeeded_all, batch.results)
             self.assertTrue(batch.results[0].used_artifact)
 
             # 2. Corrupt artifact must fail closed (NOT silently re-encode)
             src2 = _make_image(td_path / "pic2.jpg", "JPEG")
-            plan2 = _plan_for([src2], options=opts, plan_file=td_path / "plan2.json")
+            plan2 = _plan_for([src2], options=opts)
             encoded2 = td_path / "pre2.jpg"
             encoded2.write_bytes(src2.read_bytes())
             tok2 = tuple(plan2["entries"][0]["identity"][:5])
@@ -183,7 +179,7 @@ class Py01ExecutionAndSafetyTests(unittest.TestCase):
             key2 = kca.artifact_key(src2, tok2, opts)
             (cache_dir / key2 / "encoded").write_bytes(b"corrupted-bytes")
 
-            with patch.object(kcc, "encode_compression_source", side_effect=AssertionError("must not fall back on corrupt artifact")):
+            with patch.object(kcc, "encode_compression_image", side_effect=AssertionError("must not fall back on corrupt artifact")):
                 batch2 = kcc.execute_compression(plan2, artifact_cache=cache)
             self.assertEqual(batch2.ok, 0)
             self.assertEqual(batch2.failed, 1)
@@ -193,7 +189,7 @@ class Py01ExecutionAndSafetyTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             td_path = Path(td)
             src1 = _make_image(td_path / "changed.jpg", "JPEG")
-            plan1 = _plan_for([src1], plan_file=td_path / "plan1.json")
+            plan1 = _plan_for([src1])
             # Upfront changed source is rejected by verify_plan before execution begins
             src1.write_bytes(src1.read_bytes() + b"\x00")
             with self.assertRaises(ValueError):
@@ -203,7 +199,7 @@ class Py01ExecutionAndSafetyTests(unittest.TestCase):
             # Mid-batch late collision fails closed without overwriting occupied target
             src2 = _make_image(td_path / "first.jpg", "JPEG")
             src3 = _make_image(td_path / "collide.jpg", "JPEG")
-            plan2 = _plan_for([src2, src3], plan_file=td_path / "plan2.json")
+            plan2 = _plan_for([src2, src3])
             late = td_path / "collide_compressed.jpg"
 
             def inject_late_collision(idx, _tot, _src, stg):
@@ -226,7 +222,7 @@ class Py01ExecutionAndSafetyTests(unittest.TestCase):
             td_path = Path(td)
             src = _make_image(td_path / "nav.jpg", "JPEG")
             opts = kca.CompressionOptions(80, 75, 65, 6, "Plane", True)
-            plan = _plan_for([src], options=opts, plan_file=td_path / "plan.json")
+            plan = _plan_for([src], options=opts)
 
             # Drive Back button in-process
             orig_exec = QDialog.exec
@@ -269,7 +265,7 @@ class Py01ExecutionAndSafetyTests(unittest.TestCase):
             before_a = _observe(src_a)
             before_b = _observe(src_b)
 
-            plan = _plan_for([alias_a / "one.jpg", src_b], plan_file=td_path / "plan.json")
+            plan = _plan_for([alias_a / "one.jpg", src_b])
             batch = kcc.execute_compression(plan)
             self.assertTrue(batch.succeeded_all, batch.results)
             self.assertTrue((alias_a / "one_compressed.jpg").is_file())
@@ -373,16 +369,16 @@ class Py01ExecutionAndSafetyTests(unittest.TestCase):
                 "Temporarily unavailable pending safe overwrite publication support.",
             )
 
-            # 5. Controller rejects overwrite policy requests cleanly without modifying source.
+            # 5. Unknown review outcomes must not authorize execution.
             with mock.patch.object(
                 kcr,
                 "run_compression_review",
-                return_value=kcr.ReviewOutcome(action="policy", value="overwrite"),
-            ), mock.patch.object(kc, "_show_error") as show_err:
-                rc = kc.run_compression_workflow(["--quality", "80", "--", str(src)])
+                return_value=kcr.ReviewOutcome(action="unauthorized"),
+            ):
+                rc = kc.run_compression_workflow(
+                    ["--quality", "80", "--", str(src)]
+                )
             self.assertEqual(rc, 1)
-            show_err.assert_called_once()
-            self.assertIn("temporarily unavailable", show_err.call_args[0][1].lower())
             self.assertEqual(_observe(src), before)
             self.assertFalse((td_path / "over_compressed.jpg").exists())
 
@@ -391,7 +387,7 @@ class Py01ExecutionAndSafetyTests(unittest.TestCase):
             td_path = Path(td)
             src1 = _make_image(td_path / "c1.jpg", "JPEG")
             src2 = _make_image(td_path / "c2.jpg", "JPEG")
-            plan = _plan_for([src1, src2], plan_file=td_path / "plan.json")
+            plan = _plan_for([src1, src2])
             batch = kcc.execute_compression(plan, cancelled=lambda: True)
             self.assertTrue(batch.stopped)
             self.assertEqual(batch.ok, 0)
@@ -485,7 +481,7 @@ class Py01CorrectiveReviewTests(unittest.TestCase):
             td_path = Path(td)
             ok_src = _make_image(td_path / "ok.jpg", "JPEG")
             bad_src = _make_image(td_path / "bad.jpg", "JPEG")
-            plan = _plan_for([ok_src, bad_src], plan_file=td_path / "plan.json")
+            plan = _plan_for([ok_src, bad_src])
 
             status = JobStatus("Compress Images", 2)
             seen = []
@@ -517,13 +513,13 @@ class Py01CorrectiveReviewTests(unittest.TestCase):
             s2 = _make_image(td_path / "s2.jpg", "JPEG")
 
             # 1. Before image
-            p1 = _plan_for([s1, s2], plan_file=td_path / "p1.json")
+            p1 = _plan_for([s1, s2])
             b1 = kcc.execute_compression(p1, cancelled=lambda: True)
             self.assertTrue(b1.stopped)
             self.assertEqual((b1.ok, b1.cancelled, b1.skipped), (0, 0, 2))
 
             # 2. During active encoder
-            p2 = _plan_for([s1], plan_file=td_path / "p2.json")
+            p2 = _plan_for([s1])
             with mock.patch.object(kcc, "encode_compression_image", side_effect=ProcessCancelled("cancelled")):
                 b2 = kcc.execute_compression(p2)
             self.assertTrue(b2.stopped)
@@ -531,7 +527,7 @@ class Py01CorrectiveReviewTests(unittest.TestCase):
             self.assertFalse((td_path / "s1_compressed.jpg").exists())
 
             # 3. During verification
-            p3 = _plan_for([s1], plan_file=td_path / "p3.json")
+            p3 = _plan_for([s1])
             with mock.patch.object(kcc, "verify_staged_output", side_effect=ProcessCancelled("cancelled")):
                 b3 = kcc.execute_compression(p3)
             self.assertTrue(b3.stopped)
@@ -539,7 +535,7 @@ class Py01CorrectiveReviewTests(unittest.TestCase):
             self.assertFalse((td_path / "s1_compressed.jpg").exists())
 
             # 4. Immediately before publication
-            p4 = _plan_for([s1], plan_file=td_path / "p4.json")
+            p4 = _plan_for([s1])
             with mock.patch.object(kcc, "publish_reviewed_derivative", side_effect=ProcessCancelled("cancelled")):
                 b4 = kcc.execute_compression(p4)
             self.assertTrue(b4.stopped)
@@ -547,7 +543,7 @@ class Py01CorrectiveReviewTests(unittest.TestCase):
             self.assertFalse((td_path / "s1_compressed.jpg").exists())
 
             # 5. Between images after first image published
-            p5 = _plan_for([s1, s2], plan_file=td_path / "p5.json")
+            p5 = _plan_for([s1, s2])
             cancel_state = {"stop": False}
 
             def stop_after_first(_item):
@@ -563,7 +559,7 @@ class Py01CorrectiveReviewTests(unittest.TestCase):
             (td_path / "s1_compressed.jpg").unlink()
 
             # Unrelated ProcessError is classified as failed, NOT cancelled
-            p6 = _plan_for([s1], plan_file=td_path / "p6.json")
+            p6 = _plan_for([s1])
             with mock.patch.object(kcc, "encode_compression_image", side_effect=ProcessError("decoder crash")):
                 b6 = kcc.execute_compression(p6)
             self.assertFalse(b6.stopped)
@@ -693,7 +689,7 @@ class Py01CorrectiveReviewTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             td_path = Path(td)
             src = _make_image(td_path / "dur.jpg", "JPEG")
-            plan = _plan_for([src], plan_file=td_path / "plan.json")
+            plan = _plan_for([src])
             real_pub = kcc.publish_reviewed_derivative
 
             def _pub_then_sync_warn(entry, stage):

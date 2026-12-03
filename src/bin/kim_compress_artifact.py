@@ -5,7 +5,6 @@ Artifact retention is not authorization to publish.
 """
 
 from dataclasses import dataclass
-from datetime import datetime, timezone
 import hashlib
 import json
 import os
@@ -13,7 +12,6 @@ from pathlib import Path
 import re
 import shutil
 import stat
-import sys
 import tempfile
 
 from kim_image_encoding import encoder_definition, jpeg_options
@@ -21,9 +19,7 @@ from kim_process import checkpoint, open_inspection_fd
 
 MAX_ARTIFACT_CACHE = 256 * 1024**2
 
-_EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
 
-_STAMP = re.compile(r'(\d+):(\d+):(\d+):(\d+):(.+ [+-]\d{4}):(.+ [+-]\d{4})')
 
 @dataclass(frozen=True)
 class CompressionOptions:
@@ -55,21 +51,6 @@ def source_token(info):
         raise ValueError('Compression preview needs an independent regular source file')
     return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
 
-def planned_token(stamp):
-    """Read the existing GNU stat review stamp without truncating nanoseconds."""
-    match = _STAMP.fullmatch(stamp)
-    if not match or match[1] != '1':
-        raise ValueError('Compression review did not capture a regular source identity')
-
-    def timestamp(value):
-        first, fraction = value.split('.', 1)
-        nanos, offset = fraction.split()
-        if len(nanos) != 9 or not nanos.isdecimal():
-            raise ValueError('Invalid timestamp in compression review')
-        delta = datetime.fromisoformat(first + offset) - _EPOCH
-        return (delta.days * 86400 + delta.seconds) * 10**9 + int(nanos)
-
-    return (*map(int, match.groups()[1:4]), timestamp(match[5]), timestamp(match[6]))
 
 def check_source(source, expected):
     if source_token(source.lstat()) != expected:
@@ -335,42 +316,3 @@ class ArtifactCache:
             raise
 
         return True
-
-def main():
-    # Exit 0: verified artifact staged.
-    # Exit 3: artifact unavailable; normal encode permitted.
-    # Exit 1: invalid artifact or staging failure.
-    if len(sys.argv) != 12 or sys.argv[1] != 'stage-artifact':
-        return 2
-
-    directory, source, stamp, destination = sys.argv[2:6]
-
-    try:
-        options = CompressionOptions.from_args(*sys.argv[6:])
-        expected = planned_token(stamp)
-
-        check_source(Path(source), expected)
-
-        directory = Path(directory)
-
-        try:
-            directory.lstat()
-        except FileNotFoundError:
-            return 3
-
-        cache = ArtifactCache(directory)
-
-        return 0 if cache.stage(
-            source, expected, options, destination
-        ) else 3
-
-    except (OSError, ValueError) as error:
-        print(
-            'Compression artifact rejected: ' + str(error),
-            file=sys.stderr,
-        )
-        return 1
-
-
-if __name__ == '__main__':
-    raise SystemExit(main())

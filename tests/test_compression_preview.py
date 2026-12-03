@@ -45,7 +45,8 @@ class CompressionPreviewTests(unittest.TestCase):
     def test_four_formats_match_actual_selected_encode_and_keep_source_identity(self):
         from kim_photo_selection import read_thumbnail
         from kim_compress_preview import PREVIEW_SIZE
-        from kim_compress_preview import CompressionOptions, PreviewCache, source_token
+        from kim_compress_preview import PreviewCache
+        from kim_compress_artifact import CompressionOptions, source_token
 
         options = CompressionOptions(23, 31, 43, 2, 'None', True)
         commands = {
@@ -77,12 +78,13 @@ class CompressionPreviewTests(unittest.TestCase):
     def test_original_thumbnail_reused_across_encoder_settings(self):
         from dataclasses import replace
         import kim_compress_preview as preview
+        import kim_compress_artifact as artifact
 
         source = self.fixture('JPEG')
         before = source_signature(source)
-        expected = preview.source_token(source.stat())
+        expected = artifact.source_token(source.stat())
 
-        options = preview.CompressionOptions(
+        options = artifact.CompressionOptions(
             23, 31, 43, 2, 'None', True
         )
 
@@ -133,11 +135,12 @@ class CompressionPreviewTests(unittest.TestCase):
         import hashlib
         import json
         import kim_compress_preview as preview
+        import kim_compress_artifact as artifact
 
         source = self.fixture('JPEG')
         before = source_signature(source)
-        expected = preview.source_token(source.stat())
-        options = preview.CompressionOptions(
+        expected = artifact.source_token(source.stat())
+        options = artifact.CompressionOptions(
             85, 75, 60, 6, 'Plane', True
         )
 
@@ -199,11 +202,12 @@ class CompressionPreviewTests(unittest.TestCase):
 
     def test_artifact_budget_does_not_block_preview(self):
         import kim_compress_preview as preview
+        import kim_compress_artifact as artifact
 
         source = self.fixture('JPEG')
         before = source_signature(source)
-        expected = preview.source_token(source.stat())
-        options = preview.CompressionOptions(
+        expected = artifact.source_token(source.stat())
+        options = artifact.CompressionOptions(
             85, 75, 60, 6, 'Plane', True
         )
 
@@ -229,11 +233,12 @@ class CompressionPreviewTests(unittest.TestCase):
 
     def test_artifact_storage_failure_does_not_block_preview(self):
         import kim_compress_preview as preview
+        import kim_compress_artifact as artifact
 
         source = self.fixture('JPEG')
         before = source_signature(source)
-        expected = preview.source_token(source.stat())
-        options = preview.CompressionOptions(
+        expected = artifact.source_token(source.stat())
+        options = artifact.CompressionOptions(
             85, 75, 60, 6, 'Plane', True
         )
 
@@ -258,11 +263,12 @@ class CompressionPreviewTests(unittest.TestCase):
     def test_verified_artifact_staging_and_settings_isolation(self):
         from dataclasses import replace
         import kim_compress_preview as preview
+        import kim_compress_artifact as artifact
 
         image = self.fixture('JPEG')
         before = source_signature(image)
-        expected = preview.source_token(image.stat())
-        options = preview.CompressionOptions(
+        expected = artifact.source_token(image.stat())
+        options = artifact.CompressionOptions(
             85, 75, 60, 6, 'Plane', True
         )
 
@@ -309,11 +315,12 @@ class CompressionPreviewTests(unittest.TestCase):
 
     def test_corrupt_artifact_cannot_be_staged(self):
         import kim_compress_preview as preview
+        import kim_compress_artifact as artifact
 
         image = self.fixture('JPEG')
         before = source_signature(image)
-        expected = preview.source_token(image.stat())
-        options = preview.CompressionOptions(
+        expected = artifact.source_token(image.stat())
+        options = artifact.CompressionOptions(
             85, 75, 60, 6, 'Plane', True
         )
 
@@ -348,10 +355,11 @@ class CompressionPreviewTests(unittest.TestCase):
 
     def test_changed_source_cannot_reuse_artifact(self):
         import kim_compress_preview as preview
+        import kim_compress_artifact as artifact
 
         image = self.fixture('JPEG')
-        expected = preview.source_token(image.stat())
-        options = preview.CompressionOptions(
+        expected = artifact.source_token(image.stat())
+        options = artifact.CompressionOptions(
             85, 75, 60, 6, 'Plane', True
         )
 
@@ -381,12 +389,13 @@ class CompressionPreviewTests(unittest.TestCase):
 
     def test_cancelled_artifact_copy_removes_stage(self):
         import kim_compress_preview as preview
+        import kim_compress_artifact as artifact
         from kim_process import inspection_context, ProcessError
 
         image = self.fixture('JPEG')
         before = source_signature(image)
-        expected = preview.source_token(image.stat())
-        options = preview.CompressionOptions(
+        expected = artifact.source_token(image.stat())
+        options = artifact.CompressionOptions(
             85, 75, 60, 6, 'Plane', True
         )
 
@@ -415,11 +424,12 @@ class CompressionPreviewTests(unittest.TestCase):
 
     def test_missing_and_malformed_artifact_manifest(self):
         import kim_compress_preview as preview
+        import kim_compress_artifact as artifact
 
         image = self.fixture('JPEG')
         before = source_signature(image)
-        expected = preview.source_token(image.stat())
-        options = preview.CompressionOptions(
+        expected = artifact.source_token(image.stat())
+        options = artifact.CompressionOptions(
             85, 75, 60, 6, 'Plane', True
         )
 
@@ -496,7 +506,8 @@ print('Headless dependency boundary: PASS')
         )
 
     def test_stale_source_and_cancel_cannot_use_or_publish_a_preview(self):
-        from kim_compress_preview import CompressionOptions, PreviewCache, source_token
+        from kim_compress_preview import PreviewCache
+        from kim_compress_artifact import CompressionOptions, source_token
 
         options = CompressionOptions(23, 31, 43, 2, 'None', True)
         cache = PreviewCache(self.cache)
@@ -512,7 +523,8 @@ print('Headless dependency boundary: PASS')
         self.assertEqual(list(self.cache.glob('render-*')), [])
 
     def test_active_encoder_is_reaped_and_private_scratch_is_removed(self):
-        from kim_compress_preview import CompressionOptions, PreviewCache, source_token
+        from kim_compress_preview import PreviewCache
+        from kim_compress_artifact import CompressionOptions, source_token
 
         options = CompressionOptions(23, 31, 43, 2, 'None', False)
         cache = PreviewCache(self.cache)
@@ -538,7 +550,8 @@ print('Headless dependency boundary: PASS')
 
     def test_original_and_planned_keep_orientation_profile_and_alpha_for_display(self):
         from PySide6.QtGui import QColorSpace
-        from kim_compress_preview import CompressionOptions, PreviewCache, source_token
+        from kim_compress_preview import PreviewCache
+        from kim_compress_artifact import CompressionOptions, source_token
 
         options = CompressionOptions(31, 49, 51, 2, 'Plane', False)
         cache = PreviewCache(self.cache)

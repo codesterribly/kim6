@@ -22,7 +22,6 @@ from kim_compress_artifact import (
     ArtifactCache,
     CompressionOptions,
     check_source,
-    planned_token,
     source_token,
 )
 from kim_preview import (
@@ -439,9 +438,6 @@ def check_compression_eligibility(
     return coder, width, height
 
 
-inspect_compression_source = check_compression_eligibility
-
-
 def encode_compression_image(
     source: Path,
     expected_token: tuple[int, ...],
@@ -479,9 +475,6 @@ def encode_compression_image(
             raise ValueError("Source changed during encoding")
 
     check_source(source, expected_token)
-
-
-encode_compression_source = encode_compression_image
 
 
 def verify_staged_output(stage_path: Path, expected_coder: str, expected_w: int, expected_h: int) -> None:
@@ -639,18 +632,6 @@ def execute_compression(
             continue
 
         expected_token = tuple(entry["identity"][:5])
-        stamp = entry.get("stamp", "")
-        if stamp and planned_token(stamp) != expected_token:
-            _record(
-                CompressionItemResult(
-                    source=source_str,
-                    target=target_str,
-                    status="failed",
-                    error="Compression source token does not match approval",
-                )
-            )
-            continue
-
         original_bytes = int(expected_token[2])
         source_mode = stat.S_IMODE(int(entry["identity"][5]))
         stage_dir: Path | None = None

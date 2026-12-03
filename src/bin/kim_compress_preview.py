@@ -10,11 +10,8 @@ from PySide6.QtGui import QColorSpace, QImage
 
 from kim_compress_artifact import (
     ArtifactCache,
-    CompressionOptions,
     artifact_key,
     check_source,
-    planned_token,
-    source_token,
 )
 from kim_compress_core import (
     check_compression_eligibility,

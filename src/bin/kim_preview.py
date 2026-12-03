@@ -1052,9 +1052,6 @@ def verify_plan(plan):
     for entry in plan['entries']: verify_entry(entry)
 
 
-
-
-
 def cached_frame_inspection(source, workspace):
     """Reuse complete protected frame inspection within one invocation."""
     import hashlib
@@ -1604,12 +1601,6 @@ def publish_reviewed_derivative(entry, stage):
 def publish_reviewed_conversion(entry, stage):
     """Compatibility entry point for approved conversion."""
     return publish_reviewed_derivative(entry, stage)
-
-
-
-
-
-
 
 
 def save_plan(path,plan):
@@ -3932,65 +3923,6 @@ def prepare_resize_destinations(
     write_nul_records(seeds_path, seeds)
 
 
-def compression_stamp(source_identity):
-    """Compatibility token derived from the inspected identity.
-
-    The canonical plan keeps the full identity. Existing preview
-    and artifact consumers receive this lossless timestamp form.
-    """
-    def timestamp(nanoseconds):
-        seconds, fraction = divmod(nanoseconds, 10**9)
-
-        value = dt.datetime.fromtimestamp(
-            seconds, dt.timezone.utc
-        ).strftime('%Y-%m-%d %H:%M:%S')
-
-        return f'{value}.{fraction:09d} +0000'
-
-    device, inode, size, modified, changed = source_identity[:5]
-
-    return ':'.join((
-        '1', str(device), str(inode), str(size),
-        timestamp(modified), timestamp(changed),
-    ))
-
-
-def compression_settings_identities(options_path):
-    """Retain the identities inspected in interactive settings."""
-    if not options_path:
-        return {}
-
-    data = Path(options_path).read_bytes()
-
-    if not data.endswith(b'\0'):
-        raise ValueError('Incomplete compression settings.')
-
-    values = [
-        os.fsdecode(value)
-        for value in data[:-1].split(b'\0')
-    ]
-
-    if len(values) < 9 or (len(values) - 7) % 2:
-        raise ValueError('Invalid compression settings inventory.')
-
-    expected = {}
-
-    for index in range(7, len(values), 2):
-        source = logical_absolute(values[index])
-
-        if source in expected:
-            raise ValueError('Duplicate compression settings source.')
-
-        token = tuple(map(int, values[index + 1].split(':')))
-
-        if len(token) != 5:
-            raise ValueError('Invalid compression source identity.')
-
-        expected[source] = token
-
-    return expected
-
-
 def build_compression_plan(
     policy, destination, affix, position, settings, sources, *,
     expected_identities=None, previous_plan=None, check_eligibility=True,
@@ -4049,7 +3981,6 @@ def build_compression_plan(
             target='',
             status='error',
             note='',
-            stamp='',
         )
 
         try:
@@ -4081,7 +4012,6 @@ def build_compression_plan(
             seen.add(source_key)
 
             entry['identity'] = observed
-            entry['stamp'] = compression_stamp(observed)
 
             if check_eligibility:
                 # Re-use already verified format from previous_plan if identity unchanged
@@ -4094,29 +4024,18 @@ def build_compression_plan(
                     )
                     entry['format'] = coder
 
-            if policy == 'create':
-                seed = derivative_filename_seed(
-                    source, affix, position
-                )
+            seed = derivative_filename_seed(
+                source, affix, position
+            )
 
-                target, snapshot = allocate_derivative(
-                    source,
-                    seed,
-                    destination,
-                    reserved,
-                )
+            target, snapshot = allocate_derivative(
+                source,
+                seed,
+                destination,
+                reserved,
+            )
 
-                note = 'Will create a compressed copy.'
-            else:
-                target = source
-                snapshot = target_snapshot(target)
-
-                if snapshot['entry'] != observed:
-                    raise ValueError(
-                        'Source changed before overwrite review.'
-                    )
-
-                note = 'Will replace the original image.'
+            note = 'Will create a compressed copy.'
 
             entry.update(
                 target=target,
@@ -4142,34 +4061,6 @@ def build_compression_plan(
     )
 
 
-def prepare_compression_plan(
-    path, policy, destination, affix, position,
-    options_path, settings, sources, *, check_eligibility=True,
-):
-    """CLI/file wrapper around build_compression_plan()."""
-    expected = compression_settings_identities(options_path)
-    previous_plan = None
-    if Path(path).exists():
-        previous_plan = json.loads(Path(path).read_text())
-
-    plan = build_compression_plan(
-        policy,
-        destination,
-        affix,
-        position,
-        settings,
-        sources,
-        expected_identities=expected or None,
-        previous_plan=previous_plan,
-        check_eligibility=check_eligibility,
-    )
-
-    Path(path).write_text(
-        json.dumps(plan, ensure_ascii=True)
-    )
-    return plan
-
-
 def compression_review_records(plan):
     """Derive presentation records without a second plan format."""
     return [
@@ -4178,51 +4069,10 @@ def compression_review_records(plan):
             entry.get('target', ''),
             'Ready' if entry['status'] == 'change' else 'Blocked',
             entry.get('note', ''),
-            entry.get('stamp', ''),
+            tuple(entry.get('identity', ())[:5]),
         )
         for entry in plan['entries']
     ]
-
-
-def approved_compression_inventory(
-    plan, policy, settings, sources
-):
-    """Validate the exact approved sources, targets and settings."""
-    from kim_compress_artifact import planned_token
-
-    config = {'options': list(settings)}
-
-    inventory = classified_plan_inventory(
-        plan, 'compress', policy, config, sources
-    )
-
-    indexed = {
-        entry['source']: entry
-        for entry in plan['entries']
-    }
-
-    fields = []
-
-    for offset in range(0, len(inventory), 3):
-        source, status, target = inventory[offset:offset + 3]
-
-        if status != 'change':
-            raise ValueError(
-                'Unexpected excluded compression source.'
-            )
-
-        entry = indexed[source]
-        stamp = entry['stamp']
-
-        if tuple(entry['identity'][:5]) != planned_token(stamp):
-            raise ValueError(
-                'Compression source token does not match approval.'
-            )
-
-        fields.extend((source, target, stamp))
-
-    return fields
-
 
 
 def main():
@@ -4235,23 +4085,6 @@ def main():
                 raise ValueError('Invalid Resize planning arguments.')
 
             prepare_resize_destinations(*sys.argv[2:])
-            return 0
-
-        if command == 'prepare-compression':
-            arguments = sys.argv[2:]
-
-            if len(arguments) < 13:
-                raise ValueError('Incomplete compression planning arguments.')
-
-            path, policy, destination, affix, position, options_path = arguments[:6]
-            settings = arguments[6:12]
-            sources = arguments[12:]
-
-            prepare_compression_plan(
-                path, policy, destination, affix, position,
-                options_path, settings, sources,
-            )
-
             return 0
 
     command,path,*args=sys.argv[1:]
@@ -4382,18 +4215,6 @@ def main():
                     for entry in plan['entries']
                 )
             )
-
-        elif command == 'compression-inventory':
-            if len(args) < 8:
-                raise ValueError('Incomplete compression inventory request.')
-
-            policy = args[0]
-            settings = args[1:7]
-            sources = args[7:]
-
-            nul_fields(approved_compression_inventory(
-                plan, policy, settings, sources
-            ))
 
         elif command == 'classified-inventory':
             if len(args) < 4:

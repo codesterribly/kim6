@@ -417,16 +417,6 @@ def run_compression_workflow(argv: list[str] | tuple[str, ...]) -> int:
                 edit_settings = True
                 continue
 
-            if outcome.action == "policy":
-                if outcome.value != "create":
-                    _show_error(
-                        tr("KIMng – Compress"),
-                        "Overwrite publication is temporarily unavailable pending safe overwrite publication support.",
-                    )
-                    return 1
-                policy = "create"
-                continue
-
             if outcome.action == "directory":
                 chosen = outcome.value
                 if chosen:
@@ -450,7 +440,7 @@ def run_compression_workflow(argv: list[str] | tuple[str, ...]) -> int:
             )
             return 1
 
-        if policy == "create" and output_dir:
+        if output_dir:
             out_path = Path(output_dir)
             if not (out_path.is_dir() and os.access(out_path, os.W_OK | os.X_OK)):
                 _show_error(

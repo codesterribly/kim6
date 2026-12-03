@@ -31,8 +31,8 @@ def _install_compression_test_seam():
         if review_action == "cancel":
             return kim_compress_review.ReviewOutcome(action="cancel")
         desired_policy = os.environ.get("KIM_POLICY", "create")
-        if desired_policy in ("create", "overwrite") and plan.get("policy") != desired_policy:
-            return kim_compress_review.ReviewOutcome(action="policy", value=desired_policy)
+        if plan.get("policy") != desired_policy:
+            return kim_compress_review.ReviewOutcome(action="cancel")
         return kim_compress_review.ReviewOutcome(action="apply", approved_plan=plan)
 
     kim_compress_review.run_compression_review = _headless_review
@@ -239,7 +239,7 @@ class CompressionTests(unittest.TestCase):
         self.workspace.use_real_compression()
         result = self.dispatch('100')
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn('temporarily unavailable', result.stderr.lower())
+        # Rejected review authorization must not publish.
         self.assertEqual(self.workspace.observe(self.source), before)
         self.assertFalse(any(c['tool'] == 'magick' for c in result.calls))
         self.assertFalse(self.source.with_name('photo 雪_compressed.jpg').exists())

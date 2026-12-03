@@ -307,25 +307,6 @@ def show_compression_result(
     dialog.exec()
 
 
-def compression_result(path):
-    """Consume private job accounting; one result for success, failure or cancellation."""
-    fields = Path(path).read_bytes().decode('utf-8', errors='replace').split('\0')
-    ok, failed, cancelled, skipped, original, output, measured = map(int, fields[:7])
-    settings, stopped = fields[7:9]
-    show_compression_result(
-        ok=ok,
-        failed=failed,
-        cancelled=cancelled,
-        skipped=skipped,
-        original=original,
-        output=output,
-        measured=measured,
-        settings=settings,
-        stopped=(stopped == 'true'),
-        detail_lines=fields[9:-1],
-    )
-
-
 BATCH_ACTION_NAMES = {
     'convert': 'Conversion',
     'resize': 'Resize',
@@ -649,9 +630,7 @@ def show_batch_result(path):
 
 if __name__=='__main__':
     import sys
-    if sys.argv[1:2] == ['--compression']:
-        compression_result(sys.argv[2])
-    elif sys.argv[1:2] == ['--batch-result']:
+    if sys.argv[1:2] == ['--batch-result']:
         if len(sys.argv) != 3:
             raise SystemExit(2)
         show_batch_result(sys.argv[2])

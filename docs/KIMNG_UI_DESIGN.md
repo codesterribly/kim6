@@ -856,8 +856,8 @@ usable; ordinary successful completion and ordinary cancellation close the
 progress window and return directly to Dolphin without a completion dialog
 (displaying a result dialog only when actionable failures or publication
 durability warnings require user attention). Dual-host installation and
-native KDE/Dolphin user acceptance remain pending before designating
-Compression as an accepted architectural reference.
+native KDE/Dolphin user acceptance completed on December 3, 2026.
+Compression is an accepted architectural reference.
 
 ### UI migration acceptance
 
@@ -1028,3 +1028,22 @@ installation and native acceptance status statements in this
 document. It does not supersede unrelated pending UI work.
 
 Safe overwrite publication remains deferred.
+
+
+### PY-01C native acceptance
+
+Accepted December 3, 2026.
+
+Removal of obsolete Compression interfaces and serialized
+transports preserves the previously accepted native workflow.
+
+Settings, format tabs, eligibility classification, image
+previews, Review Changes, Back navigation, destination
+changes, create-only publication and cancellation retain
+their accepted behavior.
+
+Overwrite originals remains disabled pending independently
+approved safe overwrite publication infrastructure.
+
+No additional completion dialog appears after ordinary
+successful Compression.
