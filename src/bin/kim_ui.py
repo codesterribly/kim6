@@ -64,8 +64,24 @@ class HelpButton(QToolButton):
 
 
 def with_help(widget, topic, context=None):
-    row = QWidget(); layout = QHBoxLayout(row); layout.setContentsMargins(0,0,0,0)
-    layout.addWidget(widget, 1); layout.addWidget(HelpButton(topic,context=context)); return row
+    from PySide6.QtWidgets import QCheckBox
+
+    row = QWidget()
+    layout = QHBoxLayout(row)
+    layout.setContentsMargins(0, 0, 0, 0)
+    layout.setSpacing(6)
+
+    help_button = HelpButton(topic, context=context)
+
+    if isinstance(widget, QCheckBox):
+        layout.addWidget(widget, 0)
+        layout.addWidget(help_button, 0)
+        layout.addStretch(1)
+    else:
+        layout.addWidget(widget, 1)
+        layout.addWidget(help_button, 0)
+
+    return row
 
 
 class EmptyDateInput(QWidget):

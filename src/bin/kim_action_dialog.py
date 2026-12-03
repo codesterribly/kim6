@@ -599,6 +599,144 @@ class GeometryPlan(QThread):
             resize_timing("settings geometry worker", started)
 
 
+
+class ConvertSettingsInspection(QThread):
+    """Protected source-format inspection for Convert Settings."""
+
+    inspected = Signal(int, int, str, object, str)
+
+    def __init__(self, files, parent=None):
+        super().__init__(parent)
+        self.files = tuple(files)
+        self.headers = {}
+        self.stamps = {}
+        self.problems = {}
+        self.error = None
+
+    def run(self):
+        import os
+
+        from kim_process import (
+            check_source,
+            checkpoint,
+            inspection_context,
+            open_inspection_fd,
+            ProcessCancelled,
+            run_process,
+            source_token,
+        )
+
+        total = len(self.files)
+
+        with inspection_context(
+            cancelled=self.isInterruptionRequested
+        ):
+            for completed, filename in enumerate(
+                self.files, 1
+            ):
+                path = str(filename)
+                record = None
+                problem = ""
+
+                try:
+                    checkpoint()
+
+                    with os.fdopen(
+                        open_inspection_fd(Path(path)), "rb"
+                    ) as stream:
+                        token = source_token(
+                            os.fstat(stream.fileno())
+                        )
+
+                        result = run_process(
+                            [
+                                "identify",
+                                "-regard-warnings",
+                                "-ping",
+                                "-format",
+                                "%m %w %h\\n",
+                                "-",
+                            ],
+                            stdin=stream,
+                            timeout=30,
+                        )
+
+                        if result.returncode:
+                            diagnostic = (
+                                result.stderr.decode(
+                                    "utf-8", errors="replace"
+                                ).strip()
+                            )
+
+                            raise ValueError(
+                                diagnostic[:500]
+                                or "Source format inspection unavailable"
+                            )
+
+                        records = (
+                            result.stdout.decode(
+                                "ascii", errors="replace"
+                            ).strip().splitlines()
+                        )
+
+                        if not records:
+                            raise ValueError(
+                                "No image-format information returned"
+                            )
+
+                        parts = records[0].split()
+
+                        if len(parts) != 3:
+                            raise ValueError(
+                                "Invalid image-format information"
+                            )
+
+                        coder, width, height = parts
+
+                        width = int(width)
+                        height = int(height)
+
+                        if width <= 0 or height <= 0:
+                            raise ValueError(
+                                "Invalid image dimensions"
+                            )
+
+                        if source_token(
+                            os.fstat(stream.fileno())
+                        ) != token:
+                            raise ValueError(
+                                "Source changed during inspection"
+                            )
+
+                    check_source(Path(path), token)
+
+                    record = (
+                        width, height, coder, None
+                    )
+
+                    self.headers[path] = record
+                    self.stamps[path] = token
+
+                except ProcessCancelled:
+                    return
+
+                except Exception as exc:
+                    # A Settings thumbnail or identify limitation
+                    # does not establish conversion ineligibility.
+                    # Specialized conversion handling remains with
+                    # the authoritative conversion review planner.
+                    problem = str(exc)
+                    self.problems[path] = problem
+
+                self.inspected.emit(
+                    completed,
+                    total,
+                    path,
+                    record,
+                    problem,
+                )
+
+
 class ActionDialog(QDialog):
     def __init__(self, kind, files=(), parent=None, policy='create', preset='custom',
                  resume_options=None):
@@ -886,6 +1024,8 @@ class ActionDialog(QDialog):
             )
             self.update_resize_controls()
         elif kind=='convert':
+            self.setWindowTitle('KIMng - Convert images')
+            self.setMinimumWidth(560)
             self.form.setFieldGrowthPolicy(
                 QFormLayout.AllNonFixedFieldsGrow
             )
@@ -893,19 +1033,25 @@ class ActionDialog(QDialog):
             self.form.setVerticalSpacing(8)
             self.form.setHorizontalSpacing(12)
 
-            settings_heading = QLabel('Conversion settings')
-            font = settings_heading.font()
-            font.setBold(True)
-            settings_heading.setFont(font)
-            self.layout.insertWidget(0, settings_heading)
-
-            self.apply.setText('Review Changes…')
+            self.apply.setText('Review Changes')
             style_button_box(self.buttons, workflow_colors=True)
             self.choice('format','Output format',[(f.upper(),f) for f in ('jpeg','png','webp','avif','heic','bmp','gif','pdf','tiff','jp2','jxl')])
             self.configure_convert_formats()
             self.choice('jp2_mode','JPEG 2000',[('Lossless','lossless'),('Lossy','lossy')]); self.spin('jp2_quality','JPEG 2000 lossy quality',1,100,75)
-            self.fields['progressive']=QCheckBox('Progressive JPEG'); self.form.addRow(self.fields['progressive'])
-            self.fields['optimize']=QCheckBox('Optimize JPEG Huffman coding'); self.form.addRow(self.fields['optimize'])
+            self.fields['progressive'] = QCheckBox(
+                'Progressive JPEG'
+            )
+            self.fields['optimize'] = QCheckBox(
+                'Optimize JPEG Huffman coding'
+            )
+
+            self.jpeg_help_rows = {
+                key: with_help(self.fields[key], key)
+                for key in ('progressive', 'optimize')
+            }
+
+            for row in self.jpeg_help_rows.values():
+                self.form.addRow(row)
             self.fields['strip']=QCheckBox()
             self.format_profile_note = QLabel()
             self.format_profile_note.setWordWrap(True)
@@ -917,54 +1063,58 @@ class ActionDialog(QDialog):
 
             self.message.setText('')
 
-            self.convert_selector = QComboBox()
+            self.preview.hide()
+            self.message.setText('Inspecting selected images…')
+            self.message.show()
 
-            for filename in self.files:
-                self.convert_selector.addItem(
-                    Path(filename).name,
-                    filename
-                )
+            self.setup_image_settings_inventory()
 
-            self.form.addRow(
-                'Source image',
-                self.convert_selector
+            self.convert_inspection_summary = QLabel(
+                'Inspecting selected images…'
             )
-
-            self.convert_picture = QLabel(
-                'Source image preview'
-            )
-            self.convert_picture.setAlignment(Qt.AlignCenter)
-            self.convert_picture.setMinimumHeight(280)
-            self.convert_picture.setSizePolicy(
-                QSizePolicy.Ignored,
-                QSizePolicy.Expanding,
-            )
-            self.convert_picture.setWordWrap(True)
+            self.convert_inspection_summary.setWordWrap(True)
 
             self.layout.insertWidget(
-                self.layout.indexOf(self.buttons),
-                self.convert_picture,
-                1
+                self.layout.indexOf(self.compression_details),
+                self.convert_inspection_summary,
             )
 
-            # The source image replaces the generic text preview.
-            self.preview.hide()
-            self.message.setVisible(bool(self.message.text()))
+            from PySide6.QtCore import QSettings
+
+            self.convert_preferences = QSettings(
+                'KIMng', 'ConvertSettings'
+            )
+
+            saved_format = self.convert_preferences.value(
+                'output_format', '', type=str
+            )
+
+            combo = self.fields['format']
+            index = combo.findData(saved_format)
+
+            if index >= 0 and combo.model().item(index).isEnabled():
+                combo.setCurrentIndex(index)
+
+            def remember_convert_format():
+                value = combo.currentData()
+
+                if value:
+                    self.convert_preferences.setValue(
+                        'output_format', value
+                    )
+
+            self.buttons.accepted.connect(
+                remember_convert_format
+            )
+
+            self.apply.setEnabled(False)
 
             from kim_review_ui import remember_dialog_size
 
             remember_dialog_size(
-                self, 'ConvertSettingsV2', QSize(710, 560)
-            )
-
-            self.convert_selector.currentIndexChanged.connect(
-                self.update_convert_preview
-            )
-
-            # Initialize after Qt has constructed the full dialog.
-            QTimer.singleShot(
-                0,
-                self.update_convert_preview
+                self,
+                'ConvertSettingsV3',
+                QSize(640, 560),
             )
 
         elif kind=='compress':
@@ -1105,116 +1255,7 @@ class ActionDialog(QDialog):
                 self.fields['optimize'].setChecked(bool(resume_opts.jpeg_optimize))
             self.message.hide()
 
-            self.compress_table=QTableWidget(0,3)
-            self.compress_table.setHorizontalHeaderLabels(
-                ('Image', 'Format', 'Status')
-            )
-            self.compress_table.setEditTriggers(
-                QAbstractItemView.NoEditTriggers
-            )
-            self.compress_table.setSelectionBehavior(
-                QAbstractItemView.SelectRows
-            )
-            self.compress_table.setIconSize(QSize(84,64))
-            header=self.compress_table.horizontalHeader()
-            header.setSectionResizeMode(0,QHeaderView.Stretch)
-            header.setSectionResizeMode(1,QHeaderView.Fixed)
-            header.setSectionResizeMode(2,QHeaderView.Fixed)
-
-            metrics = self.compress_table.fontMetrics()
-            header.resizeSection(
-                1,
-                max(76, metrics.horizontalAdvance('Format') + 24),
-            )
-            header.resizeSection(
-                2,
-                max(108, metrics.horizontalAdvance('Inspecting…') + 24),
-            )
-
-            self.compress_table.setAlternatingRowColors(True)
-            vertical_header = self.compress_table.verticalHeader()
-            vertical_header.hide()
-            vertical_header.setSectionResizeMode(QHeaderView.Fixed)
-            vertical_header.setDefaultSectionSize(30)
-
-            self.layout.insertWidget(
-                self.layout.indexOf(self.buttons),
-                self.compress_table,1
-            )
-            self.compress_pending=[]
-            from kim_image_cache import OriginalImageCache
-
-            self.compression_original_cache = OriginalImageCache()
-            self.compression_thumbnails_loaded = set()
-
-            from PySide6.QtWidgets import QPlainTextEdit
-
-            self.compression_details = QPushButton('Show details')
-            self.compression_details.setAutoDefault(False)
-            self.compression_details.hide()
-
-            self.compression_details_panel = QPlainTextEdit()
-            self.compression_details_panel.setReadOnly(True)
-            self.compression_details_panel.setMaximumHeight(145)
-            self.compression_details_panel.setMinimumHeight(85)
-            self.compression_details_panel.hide()
-            self.compression_details.clicked.connect(
-                self.show_compression_inspection_details
-            )
-
-            self.layout.insertWidget(
-                self.layout.indexOf(self.compress_table),
-                self.compression_details,
-                0,
-                Qt.AlignLeft,
-            )
-
-            self.layout.insertWidget(
-                self.layout.indexOf(self.compress_table),
-                self.compression_details_panel,
-            )
-
-            self.compression_thumbnail_timer = QTimer(self)
-            self.compression_thumbnail_timer.setSingleShot(True)
-            self.compression_thumbnail_timer.setInterval(20)
-            self.compression_thumbnail_timer.timeout.connect(
-                self.load_compression_thumbnail
-            )
-
-            self.compress_table.verticalScrollBar().valueChanged.connect(
-                self.schedule_compression_thumbnails
-            )
-
-            from PySide6.QtWidgets import QProgressBar
-
-            self.compression_inspection_progress = QProgressBar()
-            self.compression_inspection_progress.setRange(
-                0, len(self.files)
-            )
-            self.compression_inspection_progress.setValue(0)
-            self.compression_inspection_progress.setFormat(
-                '%v of %m images inspected'
-            )
-            self.compression_inspection_progress.setTextVisible(True)
-
-            self.layout.insertWidget(
-                self.layout.indexOf(self.compress_table),
-                self.compression_inspection_progress,
-            )
-
-            self.compression_rows = {
-                str(filename): index
-                for index, filename in enumerate(self.files)
-            }
-
-            self.layout.setStretch(
-                self.layout.indexOf(self.compress_table), 1
-            )
-
-            self.compress_table.setSizePolicy(
-                QSizePolicy.Expanding,
-                QSizePolicy.Expanding,
-            )
+            self.setup_image_settings_inventory()
         elif kind=='copyright':
             self.setWindowTitle(
                 'KIMng - Set creator/copyright/usage'
@@ -1386,12 +1427,141 @@ class ActionDialog(QDialog):
                 )
             else:
                 self.worker.start()
+        if kind == 'convert':
+            self.populate_convert_inventory()
+
+            self.worker = ConvertSettingsInspection(
+                self.files, self
+            )
+            self.worker.inspected.connect(
+                self.update_convert_inspection
+            )
+            self.worker.finished.connect(
+                self.convert_inspection_finished
+            )
+
+            QTimer.singleShot(
+                0, self.start_compression_inspection
+            )
+
         self.refresh()
         if kind == 'compress':
             from kim_review_ui import remember_dialog_size
 
             self.populate_compression_table()
             remember_dialog_size(self, 'CompressSettings', QSize(640, self.sizeHint().height()))
+
+    def setup_image_settings_inventory(self):
+        """Build the shared ordinary-action Settings inventory."""
+        self.compress_table=QTableWidget(0,3)
+        self.compress_table.setHorizontalHeaderLabels(
+            ('Image', 'Format', 'Status')
+        )
+        self.compress_table.setEditTriggers(
+            QAbstractItemView.NoEditTriggers
+        )
+        self.compress_table.setSelectionBehavior(
+            QAbstractItemView.SelectRows
+        )
+        self.compress_table.setIconSize(QSize(84,64))
+        header=self.compress_table.horizontalHeader()
+        header.setSectionResizeMode(0,QHeaderView.Stretch)
+        header.setSectionResizeMode(1,QHeaderView.Fixed)
+        header.setSectionResizeMode(2,QHeaderView.Fixed)
+
+        metrics = self.compress_table.fontMetrics()
+        header.resizeSection(
+            1,
+            max(76, metrics.horizontalAdvance('Format') + 24),
+        )
+        header.resizeSection(
+            2,
+            max(108, metrics.horizontalAdvance('Inspecting…') + 24),
+        )
+
+        self.compress_table.setAlternatingRowColors(True)
+        vertical_header = self.compress_table.verticalHeader()
+        vertical_header.hide()
+        vertical_header.setSectionResizeMode(QHeaderView.Fixed)
+        vertical_header.setDefaultSectionSize(30)
+
+        self.layout.insertWidget(
+            self.layout.indexOf(self.buttons),
+            self.compress_table,1
+        )
+        self.compress_pending=[]
+        from kim_image_cache import OriginalImageCache
+
+        self.compression_original_cache = OriginalImageCache()
+        self.compression_thumbnails_loaded = set()
+
+
+        self.compression_details = QPushButton('Show details')
+        self.compression_details.setAutoDefault(False)
+        self.compression_details.hide()
+
+        self.compression_details_panel = QPlainTextEdit()
+        self.compression_details_panel.setReadOnly(True)
+        self.compression_details_panel.setMaximumHeight(145)
+        self.compression_details_panel.setMinimumHeight(85)
+        self.compression_details_panel.hide()
+        self.compression_details.clicked.connect(
+            self.show_compression_inspection_details
+        )
+
+        self.layout.insertWidget(
+            self.layout.indexOf(self.compress_table),
+            self.compression_details,
+            0,
+            Qt.AlignLeft,
+        )
+
+        self.layout.insertWidget(
+            self.layout.indexOf(self.compress_table),
+            self.compression_details_panel,
+        )
+
+        self.compression_thumbnail_timer = QTimer(self)
+        self.compression_thumbnail_timer.setSingleShot(True)
+        self.compression_thumbnail_timer.setInterval(20)
+        self.compression_thumbnail_timer.timeout.connect(
+            self.load_compression_thumbnail
+        )
+
+        self.compress_table.verticalScrollBar().valueChanged.connect(
+            self.schedule_compression_thumbnails
+        )
+
+        from PySide6.QtWidgets import QProgressBar
+
+        self.compression_inspection_progress = QProgressBar()
+        self.compression_inspection_progress.setRange(
+            0, len(self.files)
+        )
+        self.compression_inspection_progress.setValue(0)
+        self.compression_inspection_progress.setFormat(
+            '%v of %m images inspected'
+        )
+        self.compression_inspection_progress.setTextVisible(True)
+
+        self.layout.insertWidget(
+            self.layout.indexOf(self.compress_table),
+            self.compression_inspection_progress,
+        )
+
+        self.compression_rows = {
+            str(filename): index
+            for index, filename in enumerate(self.files)
+        }
+
+        self.layout.setStretch(
+            self.layout.indexOf(self.compress_table), 1
+        )
+
+        self.compress_table.setSizePolicy(
+            QSizePolicy.Expanding,
+            QSizePolicy.Expanding,
+        )
 
     def configure_convert_formats(self):
         """Disable output formats without ImageMagick write support."""
@@ -1450,71 +1620,11 @@ class ActionDialog(QDialog):
 
         return bool(available)
 
-    def update_convert_preview(self, *_):
-        """Display a bounded source thumbnail without altering pixels."""
-        if self.kind != 'convert':
-            return
 
-        self._convert_source_pixmap = None
-        filename = self.convert_selector.currentData()
-
-        if not filename:
-            self.convert_picture.clear()
-            self.convert_picture.setText('No image selected')
-            return
-
-        try:
-            from kim_photo_selection import read_thumbnail
-
-            image, _identity = read_thumbnail(
-                filename,
-                QSize(960, 720)
-            )
-
-            if image.isNull():
-                raise ValueError('No thumbnail decoder')
-
-            pixmap = QPixmap.fromImage(image)
-
-            self._convert_source_pixmap = pixmap
-            self.fit_convert_picture()
-
-            self.convert_picture.setToolTip(
-                'Source image: ' + Path(filename).name
-            )
-
-        except Exception as exc:
-            self.convert_picture.clear()
-            self.convert_picture.setText(
-                'Source preview unavailable for this format'
-            )
-            self.convert_picture.setToolTip(str(exc))
-
-    def fit_convert_picture(self):
-        pixmap = getattr(self, '_convert_source_pixmap', None)
-
-        if pixmap is None or pixmap.isNull():
-            return
-
-        size = self.convert_picture.contentsRect().size()
-
-        if size.width() > 0 and size.height() > 0:
-            self.convert_picture.setPixmap(
-                pixmap.scaled(
-                    size,
-                    Qt.KeepAspectRatio,
-                    Qt.SmoothTransformation,
-                )
-            )
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
 
-        if (
-            getattr(self, 'kind', None) == 'convert'
-            and hasattr(self, 'convert_picture')
-        ):
-            QTimer.singleShot(0, self.fit_convert_picture)
 
     def update_rotation_preview(self, *_):
         """Inspect only bounded thumbnails. Never write source pixels."""
@@ -1648,6 +1758,106 @@ class ActionDialog(QDialog):
         # table or changing settings eligibility prematurely.
         self.set_preview_text('Inspecting selected images…')
 
+
+
+    def populate_convert_inventory(self):
+        table = self.compress_table
+
+        table.setRowCount(len(self.files))
+
+        for row, filename in enumerate(self.files):
+            path = str(filename)
+
+            for column, value in enumerate((
+                Path(path).name,
+                '',
+                'Inspecting…',
+            )):
+                item = QTableWidgetItem(value)
+                item.setToolTip(path)
+                table.setItem(row, column, item)
+
+        table.setMinimumHeight(210)
+        table.setMaximumHeight(16777215)
+
+    def update_convert_inspection(
+        self, completed, total, path, record, problem
+    ):
+        if self.closing:
+            return
+
+        self.compression_inspection_progress.setValue(
+            completed
+        )
+
+        row = self.compression_rows.get(path)
+
+        if row is None:
+            return
+
+        if record:
+            values = (str(record[2]), 'Inspected')
+        else:
+            values = ('Unknown', 'Check in review')
+
+        for column, value in enumerate(values, 1):
+            item = self.compress_table.item(row, column)
+
+            if item is not None:
+                item.setText(value)
+                item.setToolTip(
+                    path + ("\\n" + problem if problem else "")
+                )
+
+        original = self.compress_table.item(row, 0)
+
+        if original is not None and problem:
+            original.setToolTip(path + "\\n" + problem)
+
+    def convert_inspection_finished(self):
+        worker, self.worker = self.worker, None
+
+        self.headers = dict(worker.headers)
+        self.header_stamps = dict(worker.stamps)
+        self.header_errors = dict(worker.problems)
+
+        worker.deleteLater()
+
+        if self.closing:
+            super().reject()
+            return
+
+        # Settings inspection does not authorize conversion.
+        # Every selected source continues to the existing
+        # operation-specific Review Changes planner.
+
+        self.compress_eligible = list(self.files)
+
+        self.compression_inspection_progress.hide()
+        self.compression_details.show()
+
+        self.compress_table.verticalHeader().setDefaultSectionSize(
+            74
+        )
+
+        self.compression_thumbnails_loaded.clear()
+
+        count = len(self.files)
+        inspected = len(self.headers)
+        pending = count - inspected
+
+        summary = f'{inspected} inspected'
+
+        if pending:
+            summary += f', {pending} to check in review'
+
+        self.convert_inspection_summary.setText(
+            summary + '.'
+        )
+
+        self.refresh()
+
+        self.schedule_compression_thumbnails()
 
     def populate_compression_types(self):
         from collections import Counter
@@ -1798,14 +2008,26 @@ class ActionDialog(QDialog):
                 for reason, count in counts.most_common()
             ]
 
-            lines.extend([
-                '',
-                'Eligible images retain their original format.',
-                'EXIF and ICC profiles are preserved.',
-            ])
+            if self.kind == 'convert':
+                lines.extend([
+                    '',
+                    'Conversion compatibility and metadata impacts '
+                    'are checked in Review Changes.',
+                ])
+            else:
+                lines.extend([
+                    '',
+                    'Eligible images retain their original format.',
+                    'EXIF and ICC profiles are preserved.',
+                ])
 
             if problems:
-                lines.extend(['', 'Individual blocked images:'])
+                lines.extend([
+                    '',
+                    'Individual inspection diagnostics:'
+                    if self.kind == 'convert'
+                    else 'Individual blocked images:',
+                ])
 
                 lines.extend(
                     f'{Path(path).name}: {reason}'
@@ -2487,6 +2709,10 @@ class ActionDialog(QDialog):
         finally:
             if self.kind in ('resize', 'convert'):
                 self.message.setVisible(bool(self.message.text()))
+
+        if self.kind == 'convert' and self.worker is not None:
+            self.apply.setEnabled(False)
+
 
     def start_rename_plan(self):
         self.apply.setEnabled(False)

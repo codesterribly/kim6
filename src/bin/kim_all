@@ -1031,6 +1031,13 @@ report_fail() {
 report_finish_dialog() {
   local title="$1"
 
+  # Ordinary Convert completion and cancellation require
+  # no additional dialog. Actual failures remain reportable.
+  if [ "${cmd:-}" = convert ] &&
+     [ "${REPORT_FAIL:-0}" -eq 0 ]; then
+    return 0
+  fi
+
   local job_cancelled=false
   local -a not_scheduled=()
   if [ -f "${KIMDIR:-}/job.cancelled" ]; then
@@ -2881,13 +2888,24 @@ $strip_detail"; return 1 ;;
           magick -- "$convert_pixels" "${svg_background[@]}" "$FORMAT:$OUTTMP" >/dev/null 2>> "$KIMDIR/convert-output-error" || rc=$?
         fi
       else
-        if [ "$format_coder" = JPEG ]; then
-          magick -- "$convert_pixels" "${svg_background[@]}" "${jpeg_options[@]}" "JPEG:$OUTTMP" >/dev/null 2>> "$KIMDIR/convert-output-error" || rc=$?
-        elif [ -n "$format_coder" ]; then
-          magick -- "$convert_pixels" "${svg_background[@]}" "$format_coder:$OUTTMP" >/dev/null 2>> "$KIMDIR/convert-output-error" || rc=$?
-        else
-          magick -- "$convert_pixels" "${svg_background[@]}" "${jpeg_options[@]}" "$OUTTMP" >/dev/null 2>> "$KIMDIR/convert-output-error" || rc=$?
+        local -a staged_convert_options=()
+
+        if [ "${#svg_background[@]}" -gt 0 ]; then
+          staged_convert_options+=(--background-white)
         fi
+
+        if [ -n "$jpeg_scan" ]; then
+          staged_convert_options+=(--jpeg-scan "$jpeg_scan")
+        fi
+
+        if [ "$jpeg_optimize" = true ]; then
+          staged_convert_options+=(--jpeg-optimize)
+        fi
+
+        job_run_tool python3 "$DISPATCHER_DIR/kim_image_encoding.py" \
+          staged-convert "$convert_pixels" "$OUTTMP" "$format_coder" \
+          "${staged_convert_options[@]}" \
+          >/dev/null 2>> "$KIMDIR/convert-output-error" || rc=$?
       fi
       if [ "$rc" -eq 0 ] && [ "$FORMAT" = jp2 ] && [ -s "$convert_source_icc" ]; then
         exiftool -overwrite_original "-ICC_Profile<=$convert_source_icc" -- "$OUTTMP" >/dev/null 2>> "$KIMDIR/convert-output-error" || rc=$?

@@ -1780,8 +1780,25 @@ def qt_classes():
             self.impact_details.setPlaceholderText(
                 'Select an image to review conversion impacts.'
             )
+            from PySide6.QtWidgets import QPushButton
+
+            self.impact_details_button = QPushButton(
+                'Show details', self
+            )
+            self.impact_details_button.setAutoDefault(False)
+            self.impact_details_button.setCheckable(True)
+            self.impact_details_button.hide()
+
+            layout.addWidget(
+                self.impact_details_button, 0, Qt.AlignLeft
+            )
+
             layout.addWidget(self.impact_details)
             self.impact_details.hide()
+
+            self.impact_details_button.toggled.connect(
+                self.toggle_impact_details
+            )
 
             self.plan = None
             self._conversion_rows = []
@@ -1822,6 +1839,12 @@ def qt_classes():
                 )
 
 
+        def toggle_impact_details(self, expanded):
+            self.impact_details_button.setText(
+                'Hide details' if expanded else 'Show details'
+            )
+            self.show_conversion_impacts()
+
         def show_conversion_impacts(self):
             if not self.plan or not self._conversion_rows:
                 self.impact_details.clear()
@@ -1860,6 +1883,33 @@ def qt_classes():
 
             notes = list(entry.get('warnings', []))
 
+            batch_notes = []
+
+            if operation == 'convert':
+                from collections import Counter
+
+                warning_counts = Counter(
+                    warning
+                    for image_entry in self.plan['entries']
+                    for warning in set(
+                        image_entry.get('warnings', [])
+                    )
+                )
+
+                for warning, count in warning_counts.most_common():
+                    if count > 1:
+                        batch_notes.append(
+                            f'{count} images: {warning}'
+                        )
+
+                # Repeated warnings are already represented
+                # in the batch-level section.
+                notes = [
+                    warning for warning in notes
+                    if warning_counts[warning] <= 1
+                ]
+
+
             if status == 'pending':
                 notes = ['Waiting for source inspection.']
 
@@ -1881,27 +1931,69 @@ def qt_classes():
                     )
                 )
 
-            if not notes and operation == 'convert':
+            if (
+                not notes
+                and not batch_notes
+                and operation == 'convert'
+            ):
                 notes = [
                     'No additional conversion impacts identified '
                     'from inspected source information. '
                     'Final output verification still applies.'
                 ]
 
-            visible = bool(notes) and (
+            visible = bool(notes or batch_notes) and (
                 operation == 'convert'
                 or status in ('error', 'skip')
                 or bool(entry.get('warnings'))
             )
 
-            self.impact_details.setVisible(visible)
+            if operation == 'convert':
+                self.impact_details_button.show()
+                expanded = self.impact_details_button.isChecked()
+            else:
+                self.impact_details_button.hide()
+                expanded = True
+
+            self.impact_details.setVisible(
+                visible and expanded
+            )
 
             if visible:
-                self.impact_details.setPlainText(
-                    Path(entry['source']).name
-                    + '\n'
-                    + '\n'.join(notes)
-                )
+                if operation == 'convert':
+                    detail_lines = []
+
+                    if batch_notes:
+                        detail_lines.extend(
+                            ['Batch conversion impacts:']
+                            + batch_notes
+                            + ['']
+                        )
+
+                    detail_lines.extend([
+                        'Selected image: ' + Path(entry['source']).name,
+                        'Source: ' + str(entry['source']),
+                    ])
+
+                    target = entry.get('target')
+
+                    if target:
+                        detail_lines.append(
+                            'Planned output: ' + str(target)
+                        )
+
+                    if notes:
+                        detail_lines.extend([''] + notes)
+
+                    self.impact_details.setPlainText(
+                        '\n'.join(detail_lines)
+                    )
+                else:
+                    self.impact_details.setPlainText(
+                        Path(entry['source']).name
+                        + '\n'
+                        + '\n'.join(notes)
+                    )
             else:
                 self.impact_details.clear()
 
@@ -2260,6 +2352,26 @@ def qt_classes():
 
                 self._review_column_operation = operation
 
+            if operation == 'convert':
+                self.table.setColumnHidden(2, True)
+                header = self.table.horizontalHeader()
+
+                header.setSectionResizeMode(
+                    0, QHeaderView.Stretch
+                )
+                header.setSectionResizeMode(
+                    1, QHeaderView.Stretch
+                )
+                header.setSectionResizeMode(
+                    3, QHeaderView.ResizeToContents
+                )
+                header.setSectionResizeMode(
+                    4, QHeaderView.ResizeToContents
+                )
+            else:
+                self.table.setColumnHidden(2, False)
+
+
         def begin_progressive_inspection(
             self, files, config, policy, operation='convert'
         ):
@@ -2567,6 +2679,7 @@ def qt_classes():
             self._conversion_rows = entries if progressive else []
             self.impact_details.setVisible(
                 operation == 'convert'
+                and self.impact_details_button.isChecked()
             )
 
             ready = sum(
@@ -2609,7 +2722,10 @@ def qt_classes():
                     'reference-to-file': 'Set File Modification Date',
                 }[plan['config']['kind']]
 
-            elif operation in ('convert', 'webexport'):
+            elif operation == 'convert':
+                name = 'Convert to ' + plan['config']['format'].upper()
+
+            elif operation == 'webexport':
                 name += ' - ' + plan['config']['format'].upper()
 
             elif operation == 'strip':
@@ -2646,7 +2762,13 @@ def qt_classes():
                     counts.append(f'{label}: {count}')
 
             summary = (
-                f'{name}: {policy}\n'
+                (
+                    name
+                    if operation == 'convert'
+                    and plan['policy'] == 'create'
+                    else f'{name}: {policy}'
+                )
+                + '\n'
                 + '   '.join(counts)
             )
 
@@ -2716,6 +2838,11 @@ def qt_classes():
 
             self.table.setColumnCount(len(headings))
             self.table.setHorizontalHeaderLabels(headings)
+
+            self.table.setColumnHidden(
+                2, operation == 'convert'
+            )
+
 
             self.table.setRowCount(
                 len(entries)
@@ -3198,6 +3325,36 @@ def qt_classes():
                 layout.addWidget(note)
 
             self.view = PreviewView()
+
+            if spec['operation'] == 'convert':
+                table = self.view.table
+                details = self.view.impact_details
+                inventory_layout = self.view.layout()
+
+                table.verticalHeader().hide()
+
+                table.setMinimumHeight(230)
+                table.setSizePolicy(
+                    QSizePolicy.Expanding,
+                    QSizePolicy.Expanding,
+                )
+                table.setVerticalScrollMode(
+                    QAbstractItemView.ScrollPerPixel
+                )
+
+                details.setMinimumHeight(85)
+                details.setMaximumHeight(145)
+                details.setSizePolicy(
+                    QSizePolicy.Expanding,
+                    QSizePolicy.Fixed,
+                )
+
+                inventory_layout.setStretchFactor(table, 1)
+                inventory_layout.setStretchFactor(details, 0)
+
+                self.view.impact_details_button.show()
+                details.hide()
+
             self.view.recipe_summary.set_recipe(
                 spec['config'].get('recipe')
             )
@@ -3295,7 +3452,7 @@ def qt_classes():
                     else 'ConvertReview',
                     QSize(1200, 800)
                     if self.spec['operation'] == 'webexport'
-                    else QSize(960, 420),
+                    else QSize(960, 650),
                 )
             if self.spec['operation'] in ('convert', 'webexport'):
                 column_settings = (
@@ -3344,6 +3501,7 @@ def qt_classes():
 
             if self.destination_entry is not None:
                 self.destination_controls.setEnabled(False)
+
 
         def paintEvent(self, event):
             super().paintEvent(event)
@@ -3756,6 +3914,9 @@ def qt_classes():
                 event.ignore()
             else:
                 event.accept()
+
+
+
 
     return PreviewView,PlanWorker,PreviewDialog
 

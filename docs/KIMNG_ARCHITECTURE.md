@@ -1721,3 +1721,58 @@ KDE-001 remains a separate upstream integration issue.
 
 Do not initiate another standalone Compression
 consolidation campaign before PY-02.
+
+
+### PY-02 ordinary conversion encoding boundary
+
+Ordinary Convert encoding is moving into the existing
+headless image encoding module.
+
+The staged conversion encoder does not select destination
+filenames, approve plans or publish outputs.
+
+The current Convert dispatcher retains its existing
+specialized format handling, metadata and ICC validation,
+animation validation, destination guards and publication.
+
+The headless encoding boundary is intended for subsequent
+shared demand-driven preview consumption. Preview rendering
+must not independently reconstruct encoder policies.
+
+Full Python-first Convert orchestration and shared preview
+artifact retention remain outstanding until the specialized
+conversion paths are migrated and qualified.
+
+
+### PY-02 accepted Convert checkpoint
+
+December 3, 2026.
+
+Accepted changes:
+
+- Shared Compress and Convert Settings inventory.
+- Protected progressive source inspection.
+- Visible-row thumbnail loading and original-image caching.
+- Inline, initially collapsed inspection details.
+- Last-selected conversion output format preference.
+- Shared contextual JPEG help controls.
+- Improved Convert Review Changes inventory layout.
+- Consolidated conversion warnings.
+- Ordinary cancellation returns directly to Dolphin.
+- Ordinary staged conversion encoding boundary in Python.
+
+Remaining implementation:
+
+- Shared demand-driven Original and Planned previews.
+- Shared verified encoded-artifact retention and reuse.
+- Invocation-owned Convert settings and inspection state.
+- In-process Back navigation.
+- Python-first conversion execution and progress.
+- Migration of specialized conversion policies.
+- Removal of superseded internal shell orchestration.
+
+Preserve the accepted Compress implementation.
+
+The remaining migration should use existing shared
+publication primitives and establish operation-neutral
+infrastructure only where both operations consume it.

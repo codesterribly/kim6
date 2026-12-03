@@ -146,7 +146,133 @@ def find_srgb_profile():
     return next((name for name in _encoding_data()["profile"].values() if Path(name).is_file()), None)
 
 
+
+def encode_staged_conversion(
+    source, destination, *,
+    coder="",
+    jpeg_flags=(),
+    background_flags=(),
+):
+    """Encode an ordinary conversion to caller-owned staging.
+
+    Publication, format eligibility, metadata policy and
+    encoded-output validation remain caller responsibilities.
+
+    This function preserves the existing ordinary Convert
+    ImageMagick argument order.
+    """
+    from pathlib import Path
+    from kim_process import run_process, checkpoint
+
+    source = Path(source)
+    destination = Path(destination)
+
+    checkpoint()
+
+    output = (
+        f"{coder}:{destination}"
+        if coder
+        else str(destination)
+    )
+
+    result = run_process(
+        [
+            "magick",
+            "--",
+            str(source),
+            *background_flags,
+            *jpeg_flags,
+            output,
+        ],
+        timeout=180,
+    )
+
+    checkpoint()
+
+    if result.returncode:
+        diagnostic = result.stderr.decode(
+            "utf-8", errors="replace"
+        ).strip()
+
+        raise ValueError(
+            diagnostic
+            or "Conversion encoder failed"
+        )
+
+    if (
+        not destination.is_file()
+        or destination.stat().st_size <= 0
+    ):
+        raise ValueError(
+            "Conversion encoder produced no output"
+        )
+
+
+def staged_conversion_main(argv):
+    """Internal dispatcher entry for ordinary staged encoding."""
+    import argparse
+    import sys
+
+    parser = argparse.ArgumentParser(
+        prog="kim_image_encoding staged-convert"
+    )
+
+    parser.add_argument("source")
+    parser.add_argument("destination")
+    parser.add_argument("coder")
+    parser.add_argument(
+        "--background-white",
+        action="store_true",
+    )
+    parser.add_argument(
+        "--jpeg-scan",
+        choices=("", "Plane", "None"),
+        default="",
+    )
+    parser.add_argument(
+        "--jpeg-optimize",
+        action="store_true",
+    )
+
+    args = parser.parse_args(argv)
+
+    background = (
+        ("-background", "white", "-alpha", "remove", "-alpha", "off")
+        if args.background_white
+        else ()
+    )
+
+    flags = (
+        jpeg_options(
+            args.jpeg_scan,
+            args.jpeg_optimize,
+        )
+        if args.jpeg_scan or args.jpeg_optimize
+        else ()
+    )
+
+    try:
+        encode_staged_conversion(
+            args.source,
+            args.destination,
+            coder=args.coder,
+            jpeg_flags=flags,
+            background_flags=background,
+        )
+    except Exception as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+
+    return 0
+
+
 def main(argv):
+
+    import sys
+
+    if sys.argv[1:2] == ["staged-convert"]:
+        return staged_conversion_main(sys.argv[2:])
+
     match argv:
         case ["encoding-data"]:
             for kind, values in _encoding_data().items():

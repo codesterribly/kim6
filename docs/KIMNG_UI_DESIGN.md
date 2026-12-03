@@ -1125,3 +1125,60 @@ Mandatory plan validation remains independent of optional
 visual preview completion.
 
 Native acceptance remains pending.
+
+
+### Shared ordinary-action Settings inventory
+
+Compress and Convert use the same native Settings inventory
+construction, thumbnail dimensions, visible-row loading,
+bounded original-image caching and inline inspection
+diagnostics.
+
+Operation-specific controls remain above the inventory.
+The inventory receives the available expandable vertical
+space. Single-image selector and large Settings preview
+implementations are retired from Convert.
+
+Convert Settings inspection does not authorize a particular
+source and target format combination. Specialized format
+compatibility, metadata impacts and output verification
+remain the responsibility of the mandatory conversion
+review and execution policies.
+
+Convert and Compress use the same ordinary completion and
+cancellation convention: return directly to Dolphin unless
+an actionable failure requires a report.
+
+
+### Convert Settings consistency
+
+Convert uses the shared ordinary-action image inventory.
+The source inspection summary remains visible above
+inline details. JPEG options use the same contextual
+help controls as Compression.
+
+The last accepted output-format preference is retained
+when its encoder remains available.
+
+Review Changes remains mandatory.
+
+
+### Contextual help and Convert review density
+
+Contextual checkbox help appears immediately beside
+the associated checkbox label, not at the opposite
+edge of the dialog.
+
+Convert Review Changes prioritizes Original and Planned
+filenames, Action and Status in the visible inventory.
+
+Exact source and planned destination paths remain available
+in inline details. Destination controls continue to define
+and display the reviewed publication policy.
+
+Identical conversion warnings are consolidated into
+batch-level counts. Individual errors, skipped states and
+unique warnings remain accessible for the selected image.
+
+Details remain collapsed until explicitly requested.
+Progressive inspection must not expand them automatically.
