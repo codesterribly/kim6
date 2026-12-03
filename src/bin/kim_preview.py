@@ -71,8 +71,13 @@ def logical_convert_plan(plan):
 
 
 def approved_path(plan, path):
-    if logical_convert_plan(plan) or plan.get('operation') in (
-        'resize', 'compress'
+    if (
+        logical_convert_plan(plan)
+        or plan.get('operation') in ('resize', 'compress')
+        or (
+            plan.get('operation') in ('transform', 'rotate-batch')
+            and plan.get('policy') == 'create'
+        )
     ):
         return logical_absolute(path)
 
@@ -2778,6 +2783,34 @@ def qt_classes():
                     QHeaderView.ResizeToContents
                 )
 
+            ordinary_column_names = {
+                'rename': 'RenameReviewV2',
+                'date': 'DateReviewV2',
+                'strip': 'StripReviewV2',
+            }
+
+            ordinary_column_name = ordinary_column_names.get(
+                operation
+            )
+
+            if ordinary_column_name:
+                from kim_review_ui import (
+                    configure_image_review_table,
+                )
+
+                default_widths = [
+                    280 if column == 0
+                    else max(90, self.table.columnWidth(column))
+                    for column in range(len(headings))
+                ]
+
+                configure_image_review_table(
+                    self.table,
+                    ordinary_column_name,
+                    default_widths,
+                    compact_columns=(len(headings) - 1,),
+                )
+
             row = 0
 
             for entry_index, entry in enumerate(entries):
@@ -3274,6 +3307,32 @@ def qt_classes():
                 self.finished.connect(
                     lambda _: save_review_columns(
                         self.view.table, column_settings
+                    )
+                )
+
+            # Other ordinary image reviews use the same
+            # geometry and column persistence as Convert.
+            ordinary_review_names = {
+                'rename': 'RenameReviewV2',
+                'date': 'DateReviewV2',
+                'strip': 'StripReviewV2',
+            }
+
+            ordinary_settings_name = ordinary_review_names.get(
+                self.spec['operation']
+            )
+
+            if ordinary_settings_name:
+                remember_dialog_size(
+                    self,
+                    ordinary_settings_name,
+                    QSize(960, 460),
+                )
+
+                self.finished.connect(
+                    lambda _: save_review_columns(
+                        self.view.table,
+                        ordinary_settings_name,
                     )
                 )
 
@@ -4211,7 +4270,7 @@ def main():
             if (
                 len(args) != 3
                 or plan.get('policy') != 'create'
-                or operation not in ('convert', 'resize', 'compress')
+                or operation not in ('convert', 'resize', 'compress', 'transform', 'rotate-batch')
                 or (
                     command == 'publish-convert'
                     and not logical_convert_plan(plan)

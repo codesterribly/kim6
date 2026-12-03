@@ -1,6 +1,6 @@
 # KIMng UI design
 
-Version 1.2 | December 3, 2026
+Version 1.3 | December 3, 2026
 
 This is the sole authoritative KIMng user-interface and interaction
 design standard.
@@ -719,6 +719,149 @@ Primary existing component locations include:
 - kim_image_ops_dialog.py
 - kim_job.py
 - kim_job_process.py
+
+## UI18A: Python-backed workflow architecture
+
+Approved December 3, 2026.
+
+Native KDE UI excellence is a primary engineering
+requirement alongside correctness and Python-first
+architectural consolidation.
+
+- UI18A-001 MUST separate Qt presentation and user
+  interaction from headless image processing.
+- UI18A-002 MUST consume shared Python processing
+  services rather than implementing equivalent
+  processing independently in individual dialogs.
+- UI18A-003 MUST prefer reusable native components
+  for equivalent settings, selection, preview,
+  destination, review, progress and completion behavior.
+- UI18A-004 MUST preserve specialized workflow models
+  where their interaction or safety contracts differ.
+  Do not introduce a universal action dialog.
+- UI18A-005 MUST preserve accepted UI behavior during
+  backend migrations unless an identified defect or
+  explicitly approved improvement requires a change.
+- UI18A-006 MUST retain user input, selected images,
+  applicable settings and navigation state across Back
+  and destination replanning.
+- UI18A-007 MUST use structured workflow outcomes
+  within Python where components share a process.
+  Avoid unnecessary numeric return-code protocols
+  and temporary-file communication.
+- UI18A-008 MUST keep processing ownership and
+  cancellation independent of presentation widgets.
+- UI18A-009 MUST share progress infrastructure while
+  retaining meaningful action-specific stage labels
+  and completion information.
+- UI18A-010 MUST prevent cancellation, dialog closure
+  and stale asynchronous results from causing
+  unauthorized publication or unsafe resource cleanup.
+- UI18A-011 MUST keep essential controls, status
+  information and navigation readable and accessible
+  for large image selections.
+- UI18A-012 MUST qualify large-batch presentation,
+  including the observed 655-image Convert case.
+- UI18A-013 MUST preserve native KDE style, palette,
+  typography, semantic button roles, icon mappings,
+  geometry and accessibility during standardization.
+- UI18A-014 MUST justify departures from established
+  UI conventions with a genuine workflow requirement.
+- UI18A-015 MUST keep appropriate UI work asynchronous
+  throughout architectural migration. The later
+  performance campaign does not defer responsiveness.
+- UI18A-016 MUST obtain actual installed KDE/Dolphin
+  acceptance. Headless or offscreen testing alone
+  does not establish graphical acceptance.
+
+- UI18A-017 MUST keep settings-preview captions concise.
+  Display the selected operation and a concise Blocked
+  indicator where applicable. Do not display technical
+  processing-method descriptions beneath previews.
+  Retain consequential disclosures, preservation methods
+  and technical explanations in Review Changes details.
+
+- UI18A-018 MUST initialize Review Changes technical
+  details in the collapsed state, including reviews
+  containing Partial, Blocked or failed entries.
+- UI18A-019 MUST NOT automatically expand technical
+  details in response to inspection, selection changes,
+  warnings or validation failures.
+- UI18A-020 MUST preserve manual details expansion
+  choices during the current review session.
+- UI18A-021 MUST prioritize the file list, previews
+  and navigation over technical details. Expanded
+  details must not make the primary file inventory
+  inaccessible.
+- UI18A-022 MUST retain concise visible status summaries
+  and consequential approval safeguards independently
+  of the technical details panel.
+
+- UI18A-023 MUST load review previews at resolutions
+  appropriate to their actual display canvas. Small
+  settings thumbnails must not be enlarged into blurry
+  Review Changes previews.
+- UI18A-024 MUST load larger previews on demand for the
+  selected image, retain bounded resources and reject
+  superseded results.
+- UI18A-025 MUST derive file-list heights from actual
+  native header, row, font and style metrics. Compact
+  selections must remain readable across environments,
+  while larger selections provide usable scrolling.
+
+### Compression reference workflow
+
+Compression is the first complete Python-first
+vertical migration.
+
+Retain the existing accepted settings, presets,
+Review Changes presentation, destination controls,
+navigation and completion behavior.
+
+The target workflow consists of:
+
+1. Thin dispatcher entry point.
+2. Python workflow controller.
+3. Existing native compression settings interface.
+4. Authoritative headless planning.
+5. Mandatory Review Changes.
+6. Headless execution of the approved plan.
+7. Native progress and cancellation presentation.
+8. Accurate completion reporting.
+
+Preset selection does not authorize processing.
+Back returns to editable settings. Material changes
+invalidate affected approval. Destination changes
+preserve qualified inspection results where valid.
+Cancel does not authorize publication.
+
+The workflow controller coordinates these stages
+without owning codec implementation details.
+
+This is an approved migration target, not evidence
+that Compression has already completed migration.
+
+The accepted Convert PDF pages to images workflow
+remains an existing visual reference. Compression
+becomes an additional architectural reference only
+after implementation, qualification and acceptance.
+
+### UI migration acceptance
+
+Each vertical migration must qualify:
+
+- Existing settings and navigation behavior.
+- Stable preview geometry and asynchronous state.
+- Exact approved destinations and output filenames.
+- Readable settings and selected-entry properties.
+- Visible approval, cancellation and error controls.
+- Concise status summaries and accessible details.
+- Small and large image selections.
+- Applicable palette, font, scaling and geometry cases.
+- Actual installed Dolphin integration.
+
+Adoption of shared components must not regress
+specialized workflows that have already been accepted.
 
 ## UI19: Recipe-specific interaction
 

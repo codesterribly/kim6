@@ -630,29 +630,32 @@ class ImageOperationDialog(QDialog):
         self.table.setHorizontalHeaderLabels([
             'Image', 'Original', 'Planned', 'Status'
         ])
-        self.table.setEditTriggers(QAbstractItemView.NoEditTriggers); self.table.setWordWrap(True)
-        header = self.table.horizontalHeader()
-        header.setStretchLastSection(False)
-        header.setResizeContentsPrecision(40)
-
-        header.setSectionResizeMode(
-            0, QHeaderView.Stretch
-        )
-        header.setSectionResizeMode(
-            1, QHeaderView.Interactive
-        )
-        header.setSectionResizeMode(
-            2, QHeaderView.Interactive
-        )
-        header.setSectionResizeMode(
-            3, QHeaderView.Interactive
+        from kim_review_ui import (
+            configure_image_review_table,
+            save_review_columns,
         )
 
-        self.table.setColumnWidth(1, 125)
-        self.table.setColumnWidth(2, 125)
-        self.table.setColumnWidth(3, 90)
+        table_settings = (
+            'CropOperationColumnsV2' if self.crop
+            else 'WatermarkOperationColumnsV2'
+        )
+
+        configure_image_review_table(
+            self.table,
+            table_settings,
+            [320, 125, 125, 95],
+            compact_columns=(1, 2, 3),
+        )
+
         self.table.setMinimumHeight(115)
         self.table.setMaximumHeight(175)
+
+        self.finished.connect(
+            lambda _: save_review_columns(
+                self.table, table_settings
+            )
+        )
+
         if self.crop:
             self.table.hide()
             self.batch_summary = QLabel()
@@ -699,6 +702,15 @@ class ImageOperationDialog(QDialog):
                 workflow_colors=True,
             )
 
+        if self.standalone:
+            style_button(
+                self.apply, 'review', workflow_colors=True
+            )
+            style_button(
+                self.buttons.button(QDialogButtonBox.Cancel),
+                'cancel', workflow_colors=True,
+            )
+
         self.buttons.accepted.connect(self.accept); self.buttons.rejected.connect(self.reject); layout.addWidget(self.buttons)
         self.timer = QTimer(self); self.timer.setSingleShot(True); self.timer.setInterval(250); self.timer.timeout.connect(self.refresh)
         self.canvas.message = (
@@ -716,6 +728,26 @@ class ImageOperationDialog(QDialog):
             restore_splitter(
                 split, settings, 'splitter', [420, 700]
             )
+            self.finished.connect(
+                lambda _: settings.setValue(
+                    'splitter', split.sizes()
+                )
+            )
+
+        if self.standalone and not self.crop:
+            remember_dialog_size(
+                self, 'WatermarkSettingsV2',
+                QSize(1120, 690),
+            )
+
+            settings = QSettings(
+                'KIMng', 'WatermarkSettingsV2'
+            )
+
+            restore_splitter(
+                split, settings, 'splitter', [380, 720]
+            )
+
             self.finished.connect(
                 lambda _: settings.setValue(
                     'splitter', split.sizes()
@@ -1425,7 +1457,7 @@ class ImageOperationDialog(QDialog):
                 parent=self,
             )
             result = runner.exec()
-            if result == 131:
+            if result in (131, QDialog.Rejected):
                 runner.deleteLater()
                 return
             self.overlay_result = int(

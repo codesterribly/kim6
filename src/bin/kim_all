@@ -910,11 +910,21 @@ $(gettext 'Writing / publishing output')" || return 1
   fi
   if { [ "${cmd:-}" = convert ] ||
        [ "${cmd:-}" = resize ] ||
-       [ "${cmd:-}" = compress ]; } &&
+       [ "${cmd:-}" = compress ] ||
+       [ "${KIM_FLIP_OUTPUT_REVIEW:-0}" = 1 ]; } &&
      [ "$mode" = create ] && preview_active; then
     [ -n "${PREVIEW_ITEM_SOURCE:-}" ] || return 1
 
     preview_plan publish-derivative       "$target" "$tmp" "$PREVIEW_ITEM_SOURCE" || return 1
+
+    publication_record_output "$target"
+    rm -f -- "$tmp" || true
+    return 0
+  fi
+
+  if [ -n "${rotate_plan_file:-}" ] && [ "$mode" = create ] && [ -n "${PREVIEW_ITEM_SOURCE:-}" ]; then
+    python3 "$DISPATCHER_DIR/kim_preview.py" publish-derivative \
+      "$rotate_plan_file" "$target" "$tmp" "$PREVIEW_ITEM_SOURCE" || return 1
 
     publication_record_output "$target"
     rm -f -- "$tmp" || true
@@ -6580,8 +6590,11 @@ action_transform_in_place() {
       [ "${#rotate_methods[@]}" -eq "${#files[@]}" ] || return 1
       for chosen in "${rotate_methods[@]}"; do
         case "$chosen" in
-          lossless|reencode) ;;
-          *) return 1 ;;
+          lossless|reencode|preserved) ;;
+          *)
+            progress_error "Invalid approved rotation method: $chosen"
+            return 1
+            ;;
         esac
       done
     fi
@@ -6610,7 +6623,7 @@ action_transform_in_place() {
   if [ "$operation" = -rotate-batch ] &&
      [ -f "${plan_file}.plan" ] && [ ! -L "${plan_file}.plan" ]; then
     rotate_plan_file="${plan_file}.plan"
-    mode="$(python3 "$DISPATCHER_DIR/kim_jpeg_lossless.py" rotate-plan-policy "$rotate_plan_file" 2>/dev/null)" || return 1
+    mode="$(python3 "$DISPATCHER_DIR/kim_jpeg_lossless.py" rotate-plan-policy "$rotate_plan_file")" || return 1
   elif [ "${KIM_FLIP_OUTPUT_REVIEW:-0}" = 1 ]; then
     mode=create
   else
@@ -6682,7 +6695,7 @@ action_transform_in_place() {
     if [ "${KIM_FLIP_OUTPUT_REVIEW:-0}" = 1 ]; then
       local -a flip_entry=()
       if ! mapfile -d '' -t flip_entry < <(
-        python3 "$DISPATCHER_DIR/kim_jpeg_lossless.py" flip-plan-entry "$KIMDIR/preview.approved" "$i" 2>/dev/null
+        python3 "$DISPATCHER_DIR/kim_jpeg_lossless.py" flip-plan-entry "$KIMDIR/preview.approved" "$i"
       ) || [ "${#flip_entry[@]}" -ne 3 ]; then
         report_fail "$i"
         progress_value "$ref" "$counter"
@@ -6700,6 +6713,9 @@ action_transform_in_place() {
     if ! progress_begin_item "$ref" "$(gettext 'KIMng - Processing file: ')${i##*/}"; then
       report_fail "$i"
       break
+    fi
+    if [ "${KIM_FLIP_OUTPUT_REVIEW:-0}" = 1 ]; then
+      PREVIEW_ITEM_SOURCE="$i"
     fi
     if progress_cancelled "$ref"; then
       report_fail "$i"
@@ -6745,7 +6761,7 @@ action_transform_in_place() {
     read_hint='-'
     if [ "$rc" -eq 0 ]; then
       if [ "${KIM_FLIP_OUTPUT_REVIEW:-0}" = 1 ]; then
-        source_info="$(flip_source_read "$i" identify -regard-warnings +ping -format '%m %w %h\n' - 2>/dev/null)" || rc=$?
+        source_info="$(flip_source_read "$i" identify -regard-warnings +ping -format '%m %w %h\n' -)" || rc=$?
       else
         source_info="$(python3 "$DISPATCHER_DIR/kim_jpeg_lossless.py" source-read "$i" identify -regard-warnings +ping -format '%m %w %h\n' - 2>/dev/null)" || rc=$?
       fi
@@ -6812,14 +6828,25 @@ action_transform_in_place() {
     if [ -n "$rotate_plan_file" ]; then
       local -a rotate_entry=()
       if ! mapfile -d '' -t rotate_entry < <(
-        python3 "$DISPATCHER_DIR/kim_jpeg_lossless.py" rotate-plan-entry "$rotate_plan_file" "$i" 2>/dev/null
-      ) || [ "${#rotate_entry[@]}" -ne 2 ] || [ -z "${rotate_entry[1]}" ]; then
+        python3 "$DISPATCHER_DIR/kim_jpeg_lossless.py" rotate-plan-entry "$rotate_plan_file" "$i"
+      ) || [ "${#rotate_entry[@]}" -ne 2 ]; then
+        report_fail "$i"
+        progress_value "$ref" "$counter"
+        continue
+      fi
+      if [ "${rotate_entry[0]}" = SKIP ]; then
+        report_skip "$i"
+        progress_value "$ref" "$counter"
+        continue
+      fi
+      if [ -z "${rotate_entry[1]}" ]; then
         report_fail "$i"
         progress_value "$ref" "$counter"
         continue
       fi
       approved_rotate_method="${rotate_entry[0]}"
       target="${rotate_entry[1]}"
+      PREVIEW_ITEM_SOURCE="$i"
 
     elif [ "${KIM_FLIP_OUTPUT_REVIEW:-0}" = 1 ]; then
       # Publication uses the exact approved filename and directory.
@@ -6874,7 +6901,7 @@ action_transform_in_place() {
       transform_method="${rotate_methods[$((counter - 1))]}"
     elif [ "$format" = JPEG ] && [ "$count" -eq 1 ]; then
       transform_method="$(python3 -c 'import json,sys; print(json.loads(sys.stdin.read()).get("method","reencode"))' \
-        < <(python3 "$DISPATCHER_DIR/kim_jpeg_lossless.py" plan "$i" "$effective_operation" "${transform[1]:-}" 2>/dev/null) \
+        < <(python3 "$DISPATCHER_DIR/kim_jpeg_lossless.py" plan "$i" "$effective_operation" "${transform[1]:-}") \
         2>/dev/null || printf reencode)"
     fi
 
@@ -6882,21 +6909,21 @@ action_transform_in_place() {
     # decoding below verifies the encoded frames without a second transformation.
     # Explicit encoder retains actual input encoding even for a missing or
     # misleading extension; a rotation must not silently convert the image.
-    if [ "$transform_method" = lossless ]; then
+    if [ "$transform_method" = lossless ] || [ "$transform_method" = preserved ]; then
       if [ -n "$rotate_plan_file" ]; then
-        expected="$(python3 "$DISPATCHER_DIR/kim_jpeg_lossless.py" transform --rotate-plan "$rotate_plan_file" "$i" "$tmp" "$effective_operation" "${transform[1]:-}" 2>/dev/null)" || rc=$?
+        expected="$(python3 "$DISPATCHER_DIR/kim_jpeg_lossless.py" transform --rotate-plan "$rotate_plan_file" "$i" "$tmp" "$effective_operation" "${transform[1]:-}")" || rc=$?
       elif [ "${KIM_FLIP_OUTPUT_REVIEW:-0}" = 1 ]; then
-        expected="$(python3 "$DISPATCHER_DIR/kim_jpeg_lossless.py" transform --flip-plan "$KIMDIR/preview.approved" "$i" "$tmp" "$effective_operation" "${transform[1]:-}" 2>/dev/null)" || rc=$?
+        expected="$(python3 "$DISPATCHER_DIR/kim_jpeg_lossless.py" transform --flip-plan "$KIMDIR/preview.approved" "$i" "$tmp" "$effective_operation" "${transform[1]:-}")" || rc=$?
       else
-        expected="$(python3 "$DISPATCHER_DIR/kim_jpeg_lossless.py" transform "$i" "$tmp" "$effective_operation" "${transform[1]:-}" 2>/dev/null)" || rc=$?
+        expected="$(python3 "$DISPATCHER_DIR/kim_jpeg_lossless.py" transform "$i" "$tmp" "$effective_operation" "${transform[1]:-}")" || rc=$?
       fi
-      # Lossless JPEG composes EXIF orientation with the requested transform,
+      # Lossless and preserved HDR/Motion Photo transforms compose EXIF orientation,
       # so expected dimensions are authoritative over raw-pixel swap heuristics.
       swap=unknown
     elif [ "${KIM_FLIP_OUTPUT_REVIEW:-0}" = 1 ]; then
-      expected="$(flip_source_read "$i" magick "$read_hint" "${transform[@]}" -format '%w %h\n' -write info: "$format:$tmp" 2>/dev/null)" || rc=$?
+      expected="$(flip_source_read "$i" magick "$read_hint" "${transform[@]}" -format '%w %h\n' -write info: "$format:$tmp")" || rc=$?
     else
-      expected="$(magick -- "$i" "${transform[@]}" -format '%w %h\n' -write info: "$format:$tmp" 2>/dev/null)" || rc=$?
+      expected="$(magick -- "$i" "${transform[@]}" -format '%w %h\n' -write info: "$format:$tmp")" || rc=$?
     fi
     produced=0
     while IFS= read -r dimensions; do

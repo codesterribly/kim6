@@ -1037,3 +1037,422 @@ def prepare_review_in_background(parent, operation, prepare):
         raise error
 
     return result
+
+
+
+class ImageReviewComparison(QWidget):
+    """Shared selected-image comparison for reviewed transformations."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+
+        from kim_photo_selection import ImageCanvas
+
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+
+        self.labels = []
+        self.canvases = []
+
+        for name in ('Original', 'Planned'):
+            pane = QVBoxLayout()
+
+            label = QLabel(name)
+            pane.addWidget(label)
+
+            canvas = ImageCanvas(self)
+            canvas.setMinimumHeight(145)
+            canvas.setAccessibleName(name + ' image preview')
+
+            pane.addWidget(canvas, 1)
+            layout.addLayout(pane, 1)
+
+            self.labels.append(label)
+            self.canvases.append(canvas)
+
+    def show_images(
+        self, original=None, planned=None,
+        original_dimensions=None, planned_dimensions=None,
+        message=''
+    ):
+        from PySide6.QtGui import QImage
+
+        for index, (name, image, dimensions) in enumerate((
+            ('Original', original, original_dimensions),
+            ('Planned', planned, planned_dimensions),
+        )):
+            label = name
+
+            if dimensions:
+                label += (
+                    f': {dimensions[0]} × {dimensions[1]}'
+                )
+
+            self.labels[index].setText(label)
+
+            canvas = self.canvases[index]
+            canvas.image = (
+                QImage(image)
+                if image is not None
+                else QImage()
+            )
+            canvas.message = message or 'Preview unavailable'
+            canvas.update()
+
+    def clear(self, message='Select an image'):
+        self.show_images(message=message)
+
+
+def configure_persistent_review(
+    dialog, table, settings_name, widths,
+    compact_columns=(), default_size=None,
+):
+    """Attach shared column presentation and persistent geometry."""
+    from PySide6.QtCore import QSize
+
+    configure_image_review_table(
+        table,
+        settings_name,
+        widths,
+        compact_columns=compact_columns,
+    )
+
+    dialog.finished.connect(
+        lambda _: save_review_columns(table, settings_name)
+    )
+
+    if default_size is not None:
+        remember_dialog_size(
+            dialog, settings_name,
+            QSize(*default_size),
+        )
+
+
+
+def fit_transform_review_rows(table, maximum_rows=6):
+    """Fit native row metrics without reserving empty table space."""
+    from PySide6.QtWidgets import QStyle, QSizePolicy
+
+    table.ensurePolished()
+
+    header = table.horizontalHeader()
+    header.ensurePolished()
+
+    visible_rows = min(table.rowCount(), maximum_rows)
+
+    for row in range(visible_rows):
+        table.resizeRowToContents(row)
+
+    header_height = max(
+        header.height(),
+        header.sizeHint().height(),
+    )
+
+    minimum_row = (
+        table.fontMetrics().height()
+        + 2 * table.style().pixelMetric(
+            QStyle.PM_FocusFrameVMargin,
+            None,
+            table,
+        )
+        + 4
+    )
+
+    rows_height = sum(
+        max(table.rowHeight(row), minimum_row)
+        for row in range(visible_rows)
+    )
+
+    horizontal_scroll = 0
+
+    if header.length() > table.viewport().width():
+        horizontal_scroll = table.horizontalScrollBar().sizeHint().height()
+
+    height = (
+        header_height
+        + rows_height
+        + 2 * table.frameWidth()
+        + horizontal_scroll
+        + 4
+    )
+
+    table.setSizePolicy(
+        QSizePolicy.Expanding,
+        QSizePolicy.Fixed,
+    )
+
+    table.setFixedHeight(height)
+
+
+class TransformReviewPreview(QWidget):
+    """Selected-image preview loading with bounded retained images.
+
+    Preview work never authorizes publication or changes the plan.
+    """
+
+    def __init__(self, parent, comparison, plan):
+        super().__init__(parent)
+
+        from collections import OrderedDict
+        from PySide6.QtCore import QTimer
+
+        self.hide()
+        self.comparison = comparison
+        self.cache = OrderedDict()
+        self.maximum_cached = 4
+
+        self.entries = {
+            entry["source"]: entry
+            for entry in (plan or {}).get("entries", [])
+        }
+
+        self.generation = 0
+        self.requested = None
+        self.worker = None
+        self.closed = False
+
+        self.timer = QTimer(self)
+        self.timer.setSingleShot(True)
+        self.timer.setInterval(100)
+        self.timer.timeout.connect(self.start)
+
+        parent.finished.connect(self.close_preview)
+
+    def clear(self):
+        self.generation += 1
+        self.requested = None
+        self.timer.stop()
+        self.comparison.clear()
+
+    def close_preview(self, *_):
+        self.closed = True
+        self.generation += 1
+        self.requested = None
+        self.timer.stop()
+        self.cache.clear()
+
+    def request(self, item):
+        self.generation += 1
+        self.timer.stop()
+
+        self.requested = dict(item)
+
+        self.comparison.show_images(
+            item.get("original"),
+            item.get("result"),
+            item.get("orig_dims"),
+            item.get("result_dims"),
+            message=item.get("error") or "",
+        )
+
+        if item.get("error"):
+            self.requested = None
+            return
+
+        self.timer.start()
+
+    def start(self):
+        if self.closed or self.requested is None:
+            return
+
+        if self.worker is not None:
+            return
+
+        from PySide6.QtCore import QObject, QThread, Signal
+        from PySide6.QtGui import QTransform
+
+        item = self.requested
+        generation = self.generation
+
+        source = item["source"]
+        entry = self.entries.get(source)
+
+        if entry is None:
+            return
+
+        angle = str(item.get("angle", entry.get("angle", "")))
+
+        operation = str(
+            entry.get("operation", "")
+        ).lower()
+
+        label = str(
+            item.get("rotation_label", "")
+        ).lower()
+
+        if not operation:
+            if label.startswith("flop"):
+                operation = "flop"
+            elif label.startswith("flip"):
+                operation = "flip"
+
+        operation = operation.lstrip("-")
+
+        expected = tuple(entry.get("identity") or ())
+
+        if not expected:
+            return
+
+        size = self.comparison.size()
+        ratio = self.comparison.devicePixelRatioF()
+
+        edge = min(
+            2048,
+            max(
+                1024,
+                int(max(size.width(), size.height()) * ratio),
+            ),
+        )
+
+        key = (
+            source,
+            expected,
+            angle,
+            operation,
+            edge,
+        )
+
+        if key in self.cache:
+            from kim_preview import identity
+
+            try:
+                if tuple(identity(source)) != expected:
+                    self.cache.pop(key, None)
+                    raise ValueError("Image changed since review")
+            except (OSError, ValueError) as exc:
+                self.comparison.show_images(
+                    None,
+                    None,
+                    item.get("orig_dims"),
+                    item.get("result_dims"),
+                    message=str(exc),
+                )
+                return
+
+            original, planned = self.cache[key]
+            self.cache.move_to_end(key)
+
+            self.comparison.show_images(
+                original,
+                planned,
+                item.get("orig_dims"),
+                item.get("result_dims"),
+            )
+            return
+
+        class PreviewThread(QThread):
+            result = Signal(int, object, object, object, str)
+
+            def run(thread):
+                from kim_photo_selection import read_thumbnail
+                from kim_preview import identity
+
+                try:
+                    original, stamp = read_thumbnail(
+                        source,
+                        QSize(edge, edge),
+                        auto_orient=False,
+                        allow_upscale=False,
+                    )
+
+                    if tuple(stamp) != expected:
+                        raise ValueError("Image changed since review")
+
+                    if operation in ("flip", "flop"):
+                        planned = original.mirrored(
+                            operation == "flop",
+                            operation == "flip",
+                        )
+
+                    elif angle == "EXIF":
+                        planned, oriented_stamp = read_thumbnail(
+                            source,
+                            QSize(edge, edge),
+                            auto_orient=True,
+                            allow_upscale=False,
+                        )
+
+                        if tuple(oriented_stamp) != expected:
+                            raise ValueError("Image changed since review")
+
+                    elif angle == "SKIP":
+                        planned = original
+
+                    elif angle:
+                        planned = original.transformed(
+                            QTransform().rotate(float(angle)),
+                            Qt.SmoothTransformation,
+                        )
+
+                    else:
+                        raise ValueError(
+                            "Unsupported review preview transformation"
+                        )
+
+                    if tuple(identity(source)) != expected:
+                        raise ValueError("Image changed during preview")
+
+                    if original.isNull() or planned.isNull():
+                        raise ValueError("Preview unavailable")
+
+                    thread.result.emit(
+                        generation, key, original, planned, ""
+                    )
+
+                except Exception as exc:
+                    thread.result.emit(
+                        generation, key, None, None, str(exc)
+                    )
+
+        # Keep a running thread owned independently of dialog lifetime.
+        thread = PreviewThread(QApplication.instance())
+
+        self.worker = thread
+        self.running_generation = generation
+
+        thread.result.connect(self.receive)
+        thread.finished.connect(self.worker_finished)
+        thread.finished.connect(thread.deleteLater)
+
+        thread.start()
+
+    def receive(self, generation, key, original, planned, error):
+        if self.closed or generation != self.generation:
+            return
+
+        item = self.requested
+
+        if item is None:
+            return
+
+        if error:
+            self.comparison.show_images(
+                None,
+                None,
+                item.get("orig_dims"),
+                item.get("result_dims"),
+                message=error,
+            )
+            return
+
+        self.cache[key] = original, planned
+        self.cache.move_to_end(key)
+
+        while len(self.cache) > self.maximum_cached:
+            self.cache.popitem(last=False)
+
+        self.comparison.show_images(
+            original,
+            planned,
+            item.get("orig_dims"),
+            item.get("result_dims"),
+        )
+
+    def worker_finished(self):
+        self.worker = None
+
+        if self.closed or self.requested is None:
+            return
+
+        if self.running_generation != self.generation:
+            self.timer.start()

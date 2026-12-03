@@ -147,7 +147,7 @@ class LosslessPlan:
     source: str
     operation: str
     eligible: bool
-    method: str  # "lossless" or "reencode"
+    method: str  # "lossless", "reencode", "preserved", or "blocked"
     reason: str
     summary: str
     is_jpeg: bool = False
@@ -160,6 +160,10 @@ class LosslessPlan:
     mcu_width: int = 0
     mcu_height: int = 0
     sampling: str = ""
+    preservation: dict | None = None
+    preservation_class: str = "Ready"
+    warnings: tuple[str, ...] = ()
+    blocked_reason: str = ""
 
 
 def _parse_jpeg_header_bytes(data: bytes) -> JpegHeaderInfo | None:
@@ -306,17 +310,95 @@ def is_perfect_mcu_alignment(d4_op: str, width: int, height: int, mcu_w: int, mc
     return False, f"unsupported lossless transform {d4_op}"
 
 
+_D4_MAGICK_THUMB_ARGS = {
+    "identity": (),
+    "rotate_90": ("-rotate", "90"),
+    "rotate_180": ("-rotate", "180"),
+    "rotate_270": ("-rotate", "270"),
+    "flip_h": ("-flop",),
+    "flip_v": ("-flip",),
+    "transpose": ("-transpose",),
+    "transverse": ("-transverse",),
+}
+
+
+def _has_jpeg_auxiliary_content(source: str) -> bool:
+    """Return True if a JPEG has any auxiliary HDR/MPF/SEF/Motion Photo markers or trailer."""
+    from kim_jpeg_gainmap import ISO, MPF, XMP, locate, payload, protected_read, scan
+
+    data = protected_read(source)
+    end, segments = scan(data)
+    if end < len(data):
+        return True
+    if locate(data, segments, 0xe2, MPF) is not None or locate(data, segments, 0xe2, ISO) is not None:
+        return True
+    xmp_seg = locate(data, segments, 0xe1, XMP)
+    if xmp_seg is not None:
+        pkt = payload(data, xmp_seg, XMP)
+        if b"Container:Directory" in pkt or b"MicroVideo" in pkt:
+            return True
+    return False
+
+
+def _preservation_summary(pres: dict) -> str:
+    rep = pres.get("representation") or "HDR / Motion Photo"
+    pm = pres.get("primary_method", "lossless")
+    gm = pres.get("gain_method")
+    if pm == "lossless" and (gm in (None, "lossless")):
+        return f"{rep} (Lossless)"
+    if pm == "lossless" and gm == "reencode":
+        return f"{rep} (Primary lossless; gain map re-encoded)"
+    return f"{rep} (Full-frame re-encoding)"
+
+
 def plan_lossless_transform(path: str | Path, operation: str, angle: str = "", *,
-                            jpegtran_path: str | None = None) -> LosslessPlan:
-    """Determine lossless eligibility and exact method for one image during Review Changes."""
+                            jpegtran_path: str | None = None,
+                            inspect_preservation: bool = True) -> LosslessPlan:
+    """Determine lossless and auxiliary-preservation eligibility during Review Changes."""
     source = str(path)
     canonical = normalize_operation(operation, angle)
     if canonical is None:
+        try:
+            header = inspect_jpeg_header(source)
+        except Exception:
+            header = None
+        if header is not None and inspect_preservation:
+            try:
+                if _has_jpeg_auxiliary_content(source):
+                    reason = (
+                        "Custom angle rotation cannot safely preserve HDR gain-map, "
+                        "Samsung SEF, or Motion Photo auxiliary content."
+                    )
+                    return LosslessPlan(
+                        source=source, operation=f"{operation} {angle}".strip(),
+                        eligible=False, method="blocked",
+                        reason=reason,
+                        summary="Blocked (custom angle unsupported for HDR / Motion Photo)",
+                        is_jpeg=True, raw_width=header.width, raw_height=header.height,
+                        mcu_width=header.mcu_width, mcu_height=header.mcu_height,
+                        sampling=header.sampling,
+                        preservation_class="Blocked",
+                        blocked_reason=reason,
+                    )
+            except Exception as exc:
+                reason = str(exc)
+                return LosslessPlan(
+                    source=source, operation=f"{operation} {angle}".strip(),
+                    eligible=False, method="blocked",
+                    reason=reason,
+                    summary="Blocked (auxiliary inspection failed)",
+                    is_jpeg=True, raw_width=header.width, raw_height=header.height,
+                    mcu_width=header.mcu_width, mcu_height=header.mcu_height,
+                    sampling=header.sampling,
+                    preservation_class="Blocked",
+                    blocked_reason=reason,
+                )
         return LosslessPlan(
             source=source, operation=f"{operation} {angle}".strip(),
             eligible=False, method="reencode",
             reason="Custom angles require re-encoding.",
             summary="Re-encoding (custom angle)",
+            is_jpeg=header is not None,
         )
 
     try:
@@ -345,6 +427,73 @@ def plan_lossless_transform(path: str | Path, operation: str, angle: str = "", *
             mcu_width=header.mcu_width, mcu_height=header.mcu_height, sampling=header.sampling,
         )
 
+    exif_orient, _present = read_exif_orientation(source)
+    composed = compose_transform(canonical, exif_orient)
+    swaps = composed in SWAPS_DIMENSIONS
+    target_w = header.height if swaps else header.width
+    target_h = header.width if swaps else header.height
+
+    if inspect_preservation:
+        from kim_jpeg_gainmap import GainMapError, plan as plan_gainmap
+
+        try:
+            pres = plan_gainmap(
+                source, composed, reported_auxiliary=False, allow_primary_reencode=True
+            )
+        except GainMapError as exc:
+            reason = str(exc)
+            return LosslessPlan(
+                source=source, operation=canonical, eligible=False, method="blocked",
+                reason=reason,
+                summary="Blocked (auxiliary content cannot be safely preserved)",
+                is_jpeg=True, jpegtran_op=composed, exif_orientation=exif_orient,
+                raw_width=header.width, raw_height=header.height,
+                target_width=target_w, target_height=target_h,
+                mcu_width=header.mcu_width, mcu_height=header.mcu_height,
+                sampling=header.sampling,
+                preservation=None,
+                preservation_class="Blocked",
+                blocked_reason=reason,
+            )
+
+        if pres is not None:
+            disclosures = tuple(pres.get("disclosures") or ())
+            p_class = "Partial" if disclosures else "Ready"
+            jpegtran = jpegtran_path if jpegtran_path is not None else shutil.which("jpegtran")
+            if (
+                (pres.get("primary_method") == "lossless" or pres.get("gain_method") == "lossless")
+                and not jpegtran
+            ):
+                reason = "Lossless JPEG support (jpegtran) is unavailable for this preserved container."
+                return LosslessPlan(
+                    source=source, operation=canonical, eligible=False, method="blocked",
+                    reason=reason,
+                    summary="Blocked (jpegtran unavailable)",
+                    is_jpeg=True, jpegtran_op=composed, exif_orientation=exif_orient,
+                    raw_width=header.width, raw_height=header.height,
+                    target_width=target_w, target_height=target_h,
+                    mcu_width=header.mcu_width, mcu_height=header.mcu_height,
+                    sampling=header.sampling,
+                    preservation=None,
+                    preservation_class="Blocked",
+                    blocked_reason=reason,
+                )
+            return LosslessPlan(
+                source=source, operation=canonical,
+                eligible=(pres.get("primary_method") == "lossless"),
+                method="preserved",
+                reason=" ".join(disclosures),
+                summary=_preservation_summary(pres),
+                is_jpeg=True, jpegtran_op=composed, exif_orientation=exif_orient,
+                raw_width=header.width, raw_height=header.height,
+                target_width=target_w, target_height=target_h,
+                mcu_width=header.mcu_width, mcu_height=header.mcu_height,
+                sampling=header.sampling,
+                preservation=pres,
+                preservation_class=p_class,
+                warnings=disclosures,
+            )
+
     jpegtran = jpegtran_path if jpegtran_path is not None else shutil.which("jpegtran")
     if not jpegtran:
         return LosslessPlan(
@@ -354,12 +503,6 @@ def plan_lossless_transform(path: str | Path, operation: str, angle: str = "", *
             is_jpeg=True, raw_width=header.width, raw_height=header.height,
             mcu_width=header.mcu_width, mcu_height=header.mcu_height, sampling=header.sampling,
         )
-
-    exif_orient, _present = read_exif_orientation(source)
-    composed = compose_transform(canonical, exif_orient)
-    swaps = composed in SWAPS_DIMENSIONS
-    target_w = header.height if swaps else header.width
-    target_h = header.width if swaps else header.height
 
     ok, _detail = is_perfect_mcu_alignment(
         composed, header.width, header.height, header.mcu_width, header.mcu_height
@@ -386,6 +529,56 @@ def plan_lossless_transform(path: str | Path, operation: str, angle: str = "", *
     )
 
 
+def _transform_embedded_thumbnail(thumb_bytes: bytes, composed_op: str) -> bytes | None:
+    """Transform an embedded EXIF JPEG thumbnail losslessly or via ImageMagick fallback."""
+    orig_hdr = _parse_jpeg_header_bytes(thumb_bytes)
+    expected_dims = None
+    if orig_hdr is not None:
+        expected_dims = (
+            (orig_hdr.height, orig_hdr.width)
+            if composed_op in SWAPS_DIMENSIONS
+            else (orig_hdr.width, orig_hdr.height)
+        )
+
+    transformed = None
+    jpegtran = shutil.which("jpegtran")
+    t_args = D4_JPEGTRAN_ARGS.get(composed_op, ())
+    if jpegtran and t_args:
+        jt = subprocess.run(
+            [jpegtran, "-copy", "none", "-perfect", *t_args],
+            input=thumb_bytes,
+            capture_output=True,
+            timeout=20,
+            check=False,
+        )
+        if jt.returncode == 0 and jt.stdout.startswith(b"\xff\xd8"):
+            transformed = jt.stdout
+
+    if transformed is None:
+        magick = shutil.which("magick")
+        m_args = _D4_MAGICK_THUMB_ARGS.get(composed_op, ())
+        if magick and m_args:
+            mg = subprocess.run(
+                [magick, "jpeg:-", *m_args, "-strip", "-quality", "85", "jpeg:-"],
+                input=thumb_bytes,
+                capture_output=True,
+                timeout=30,
+                check=False,
+            )
+            if mg.returncode == 0 and mg.stdout.startswith(b"\xff\xd8"):
+                transformed = mg.stdout
+
+    if transformed is None:
+        return None
+
+    new_hdr = _parse_jpeg_header_bytes(transformed)
+    if new_hdr is None or new_hdr.width <= 0 or new_hdr.height <= 0:
+        return None
+    if expected_dims is not None and (new_hdr.width, new_hdr.height) != expected_dims:
+        return None
+    return transformed
+
+
 def _normalize_jpeg_metadata(tmp_path: Path, composed_op: str, target_w: int, target_h: int,
                              exif_orientation: int) -> None:
     """Update EXIF Orientation, dimensions, and embedded thumbnail without re-encoding main pixels."""
@@ -397,8 +590,9 @@ def _normalize_jpeg_metadata(tmp_path: Path, composed_op: str, target_w: int, ta
 
     # Inspect which EXIF dimension/orientation/thumbnail tags exist in the transformed copy.
     probe = run_process(
-        [exiftool, "-j", "-n", "-EXIF:Orientation", "-EXIF:ExifImageWidth",
-         "-EXIF:ExifImageHeight", "-EXIF:ThumbnailImage", "--", str(tmp_path)],
+        [exiftool, "-j", "-n", "-G1", "-EXIF:Orientation", "-IFD1:Orientation",
+         "-EXIF:ExifImageWidth", "-EXIF:ExifImageHeight", "-EXIF:ThumbnailImage",
+         "--", str(tmp_path)],
         timeout=30,
     )
     if probe.returncode != 0 or not probe.stdout:
@@ -410,37 +604,33 @@ def _normalize_jpeg_metadata(tmp_path: Path, composed_op: str, target_w: int, ta
 
     args = [exiftool, "-overwrite_original", "-n"]
     has_changes = False
-    if "Orientation" in info or exif_orientation != 1:
+    if any(k.endswith(":Orientation") for k in info) or exif_orientation != 1:
         args.append("-EXIF:Orientation#=1")
         has_changes = True
-    if "ExifImageWidth" in info:
+    if "IFD1:Orientation" in info:
+        args.append("-IFD1:Orientation#=1")
+        has_changes = True
+    if any(k.endswith(":ExifImageWidth") for k in info):
         args.append(f"-EXIF:ExifImageWidth={target_w}")
         has_changes = True
-    if "ExifImageHeight" in info:
+    if any(k.endswith(":ExifImageHeight") for k in info):
         args.append(f"-EXIF:ExifImageHeight={target_h}")
         has_changes = True
 
     thumb_tmp = None
+    expected_thumb_dims = None
     try:
-        if "ThumbnailImage" in info and composed_op != "identity":
-            # Extract embedded thumbnail and transform it to match the new orientation
-            # without touching the main image's DCT coefficients.
+        has_thumb = any(k.endswith(":ThumbnailImage") for k in info)
+        if has_thumb and composed_op != "identity":
+            # Extract embedded thumbnail and transform/regenerate it to match the new
+            # orientation without touching the main image's DCT coefficients.
             ext = run_process([exiftool, "-b", "-EXIF:ThumbnailImage", "--", str(tmp_path)], timeout=20)
             if ext.returncode == 0 and ext.stdout.startswith(b"\xff\xd8"):
-                jpegtran = shutil.which("jpegtran")
-                t_args = D4_JPEGTRAN_ARGS[composed_op]
-                transformed_thumb = None
-                if jpegtran and t_args:
-                    jt = subprocess.run(
-                        [jpegtran, "-copy", "none", *t_args],
-                        input=ext.stdout,
-                        capture_output=True,
-                        timeout=20,
-                        check=False,
-                    )
-                    if jt.returncode == 0 and jt.stdout.startswith(b"\xff\xd8"):
-                        transformed_thumb = jt.stdout
+                transformed_thumb = _transform_embedded_thumbnail(ext.stdout, composed_op)
                 if transformed_thumb is not None:
+                    th = _parse_jpeg_header_bytes(transformed_thumb)
+                    if th is not None:
+                        expected_thumb_dims = (th.width, th.height)
                     fd, thumb_name = tempfile.mkstemp(prefix=".kimng-thumb-", suffix=".jpg", dir=str(tmp_path.parent))
                     thumb_tmp = Path(thumb_name)
                     with os.fdopen(fd, "wb") as stream:
@@ -457,6 +647,13 @@ def _normalize_jpeg_metadata(tmp_path: Path, composed_op: str, target_w: int, ta
             if res.returncode != 0:
                 detail = res.stderr.decode("utf-8", errors="replace").strip()
                 raise RuntimeError(f"Failed to normalize EXIF metadata after lossless transform: {detail}")
+
+        # Verify normalized EXIF orientation and embedded thumbnail geometry.
+        if expected_thumb_dims is not None:
+            v_ext = run_process([exiftool, "-b", "-EXIF:ThumbnailImage", "--", str(tmp_path)], timeout=20)
+            v_hdr = _parse_jpeg_header_bytes(v_ext.stdout) if v_ext.returncode == 0 else None
+            if v_hdr is None or (v_hdr.width, v_hdr.height) != expected_thumb_dims:
+                raise RuntimeError("Embedded EXIF thumbnail failed post-normalization geometry verification")
     finally:
         if thumb_tmp is not None and thumb_tmp.exists():
             thumb_tmp.unlink(missing_ok=True)
@@ -516,6 +713,59 @@ def execute_lossless_transform(source: str | Path, tmp_output: str | Path,
     return out_header.width, out_header.height
 
 
+def execute_preserved_transform(source: str | Path, tmp_output: str | Path,
+                                preservation: dict, exif_orientation: int = 1, *,
+                                expected_identity: tuple | None = None) -> tuple[int, int]:
+    """Execute a frozen HDR / Samsung SEF / Motion Photo preservation plan."""
+    from kim_jpeg_gainmap import execute as execute_gainmap
+
+    source_str = str(source)
+    tmp_path = Path(tmp_output)
+    before = tuple(identity(source_str))
+    if expected_identity is not None and before != tuple(expected_identity):
+        raise ValueError("Source image changed after Review Changes")
+
+    if not isinstance(preservation, dict) or not preservation.get("source_sha256"):
+        raise ValueError("Missing frozen preservation plan")
+
+    try:
+        execute_gainmap(source_str, tmp_path, preservation, exif_orientation)
+    except Exception:
+        tmp_path.unlink(missing_ok=True)
+        raise
+
+    if tuple(identity(source_str)) != before:
+        tmp_path.unlink(missing_ok=True)
+        raise ValueError("Source image changed during preserved transformation")
+
+    out_header = inspect_jpeg_header(tmp_path)
+    expected_dims = tuple(preservation.get("base_dimensions") or ())
+    if out_header is None or (out_header.width, out_header.height) != expected_dims:
+        tmp_path.unlink(missing_ok=True)
+        raise RuntimeError("Preserved JPEG output failed dimension verification")
+
+    return out_header.width, out_header.height
+
+
+def _find_plan_entry(plan_data: dict, source: str) -> dict | None:
+    """Locate an approved plan entry by logical or canonical source path."""
+    from kim_preview import absolute, approved_path
+
+    candidates = set()
+    try:
+        candidates.add(approved_path(plan_data, source))
+    except Exception:
+        pass
+    try:
+        candidates.add(absolute(source))
+    except Exception:
+        pass
+    for entry in plan_data.get("entries", []):
+        if isinstance(entry, dict) and entry.get("source") in candidates:
+            return entry
+    return None
+
+
 def verify_rotate_plan(plan: dict, entries: list[dict] | None = None) -> None:
     """Verify an approved native Rotate Review Changes plan before publication."""
     from kim_preview import verify_entry, verify_plan
@@ -531,8 +781,11 @@ def verify_rotate_plan(plan: dict, entries: list[dict] | None = None) -> None:
     for entry in entries:
         if os.lstat(entry["source"]).st_atime_ns != entry["atime_ns"]:
             raise ValueError("Source access time changed after review: " + entry["source"])
-        if entry.get("method") not in ("lossless", "reencode"):
-            raise ValueError("Invalid Rotate transformation method: " + str(entry.get("method")))
+        method = entry.get("method")
+        if method not in ("lossless", "reencode", "preserved"):
+            raise ValueError("Invalid Rotate transformation method: " + str(method))
+        if method == "preserved" and not isinstance(entry.get("preservation"), dict):
+            raise ValueError("Missing frozen preservation plan for Rotate entry")
         if not entry.get("angle") or entry.get("angle") == "SKIP":
             raise ValueError("Invalid Rotate angle in approved plan")
 
@@ -568,20 +821,32 @@ def main(argv: list[str] | None = None) -> int:
         source, tmp_output, operation = rest[0], rest[1], rest[2]
         angle = rest[3] if len(rest) >= 4 else ""
         expected_identity = None
+        entry = None
         try:
             if plan_path is not None:
-                from kim_preview import absolute
-
                 plan_data = json.loads(plan_path.read_text())
-                abs_src = absolute(source)
-                entry = next(e for e in plan_data["entries"] if e["source"] == abs_src)
-                if os.lstat(abs_src).st_atime_ns != entry["atime_ns"]:
+                entry = _find_plan_entry(plan_data, source)
+                if entry is None:
+                    raise ValueError("Source is not in the approved plan")
+                if os.lstat(entry["source"]).st_atime_ns != entry["atime_ns"]:
                     raise ValueError("Source access time changed after preview")
                 expected_identity = tuple(entry["identity"])
-            w, h = execute_lossless_transform(
-                source, tmp_output, operation, angle,
-                expected_identity=expected_identity,
-            )
+            if entry is not None and entry.get("method") == "preserved":
+                w, h = execute_preserved_transform(
+                    entry["source"],
+                    tmp_output,
+                    entry["preservation"],
+                    int(entry.get("exif_orientation", 1)),
+                    expected_identity=expected_identity,
+                )
+            else:
+                w, h = execute_lossless_transform(
+                    entry["source"] if entry is not None else source,
+                    tmp_output,
+                    operation,
+                    angle,
+                    expected_identity=expected_identity,
+                )
         except Exception as exc:
             print(str(exc), file=sys.stderr)
             return 1
@@ -590,13 +855,10 @@ def main(argv: list[str] | None = None) -> int:
     if cmd == "source-read" and len(args) >= 3:
         return run_source_read(args[1], args[2:])
     if cmd == "flip-method" and len(args) == 3:
-        from kim_preview import absolute
-
         plan_data = json.loads(Path(args[1]).read_text())
-        abs_src = absolute(args[2])
-        entry = next((e for e in plan_data.get("entries", []) if e.get("source") == abs_src), None)
+        entry = _find_plan_entry(plan_data, args[2])
         method = entry.get("method", "reencode") if isinstance(entry, dict) else "reencode"
-        print(method if method in ("lossless", "reencode") else "reencode")
+        print(method if method in ("lossless", "reencode", "preserved") else "reencode")
         return 0
     if cmd == "flip-plan-policy" and len(args) == 2:
         try:
@@ -611,11 +873,8 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if cmd == "flip-plan-entry" and len(args) == 3:
         try:
-            from kim_preview import absolute
-
             plan_data = json.loads(Path(args[1]).read_text())
-            abs_src = absolute(args[2])
-            entry = next((e for e in plan_data.get("entries", []) if e.get("source") == abs_src), None)
+            entry = _find_plan_entry(plan_data, args[2])
             if entry is None:
                 sys.stdout.buffer.write(b"SKIP\0\0\0")
                 return 0
@@ -623,7 +882,7 @@ def main(argv: list[str] | None = None) -> int:
             if op not in ("flip", "flop"):
                 raise ValueError("Invalid Flip operation in approved plan")
             method = entry.get("method", "reencode")
-            if method not in ("lossless", "reencode"):
+            if method not in ("lossless", "reencode", "preserved"):
                 raise ValueError("Invalid Flip transformation method in approved plan")
             target = entry.get("target")
             if not target:
@@ -646,11 +905,11 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if cmd == "rotate-plan-entry" and len(args) == 3:
         try:
-            from kim_preview import absolute
-
             plan_data = json.loads(Path(args[1]).read_text())
-            abs_src = absolute(args[2])
-            entry = next(e for e in plan_data["entries"] if e["source"] == abs_src)
+            entry = _find_plan_entry(plan_data, args[2])
+            if entry is None:
+                sys.stdout.buffer.write(b"SKIP\0\0")
+                return 0
             verify_rotate_plan(plan_data, [entry])
         except Exception as exc:
             print(str(exc), file=sys.stderr)

@@ -544,19 +544,14 @@ class CropReview(QDialog):
         self.details.setPlainText("\\n".join(details))
         self.details_button.setVisible(bool(details))
 
-        show_errors = (
-            ready_count == 0
-            and blocked_count > 0
-            and bool(details)
+        expanded = (
+            bool(details) and not self.details.isHidden()
         )
 
         self.details_button.setText(
-            "Hide details" if show_errors else "Show details"
+            "Hide details" if expanded else "Show details"
         )
-        self.details.setVisible(show_errors)
-
-        if show_errors:
-            QTimer.singleShot(0, self.compact_review)
+        self.details.setVisible(expanded)
 
         self.apply_button.setEnabled(
             not blocking

@@ -32,7 +32,8 @@ def button_kind(label):
     ):
         return "review"
 
-    if value in ("apply changes", "apply"):
+    if (value in ("apply changes", "apply")
+            or value.startswith("apply changes to ")):
         return "apply"
 
     if value == "cancel":
@@ -101,7 +102,7 @@ def style_button(button, kind=None, *, workflow_colors=False):
         button.setIcon(icon)
 
 
-def style_button_box(box, *, workflow_colors=False):
+def style_button_box(box, *, workflow_colors=True):
     """Style standard roles already present in a button box."""
     for standard in (
         QDialogButtonBox.Ok,

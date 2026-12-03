@@ -1,6 +1,6 @@
 # KIMng architecture
 
-Version 1.2 | December 3, 2026
+Version 1.3 | December 3, 2026
 
 This is the sole authoritative KIMng architecture, dependency,
 processing, safety, performance and engineering standard.
@@ -54,6 +54,15 @@ Do not create competing design specifications.
 | D15 | Stable presentation during asynchronous inspection |
 | D16 | Cross-environment compatibility qualification |
 
+| D17 | Python-first implementation with a thin Bash launcher |
+| D18 | Headless processing services independent of Qt |
+| D19 | Shared processing implementations for equivalent operations |
+| D20 | Python standard library first; justified dependencies only |
+| D21 | Incremental internal Python package organization |
+| D22 | Remove superseded internal interfaces after caller verification |
+| D23 | Major performance optimization after architectural consolidation |
+| D24 | Retain qualified native codecs and external processing tools |
+
 ## A02: Modularity and maintainability
 
 - A02-001 MUST prefer existing infrastructure and dependencies.
@@ -80,6 +89,115 @@ Do not create competing design specifications.
 - A02-009 MUST preserve separate logical and physical
   filesystem representations wherever a workflow requires both.
   Presentation paths must not substitute for verified identities.
+
+## A02A: Python-first implementation architecture
+
+Approved December 3, 2026.
+
+Correctness, source safety, Python standardization and
+native UI excellence govern the architecture migration.
+Major performance engineering follows consolidation.
+
+### Implementation language and ownership
+
+- A02A-001 MUST make Python the primary runtime
+  implementation language.
+- A02A-002 MUST reduce kim_all incrementally to a thin
+  launcher and dispatcher, retaining the established
+  installed command and necessary desktop integration.
+- A02A-003 MUST place processing, planning, validation,
+  resource ownership, batch execution, caching and
+  publication in cohesive Python services.
+- A02A-004 MUST NOT translate oversized Bash functions
+  mechanically into equally oversized Python functions.
+  Migration must improve responsibility boundaries.
+- A02A-005 MUST preserve headless processing services
+  independently of Qt, KDE and graphical-session state.
+- A02A-006 MUST keep presentation, interaction and user
+  authorization in appropriate workflow controllers.
+- A02A-007 MUST reuse existing qualified processing
+  implementations before introducing new implementations.
+- A02A-008 MUST share equivalent processing behavior
+  between ordinary actions and Recipes while preserving
+  their distinct approval and publication contracts.
+- A02A-009 SHOULD use Python standard-library facilities
+  for routine filesystem, process, parsing, serialization,
+  hashing, temporary-file and resource-management work.
+- A02A-010 MUST justify additional dependencies through
+  demonstrated correctness, capability, maintainability
+  or performance benefits.
+- A02A-011 MUST retain qualified native processing tools
+  where they provide appropriate codec, metadata or
+  container capabilities. Python orchestration does not
+  require reimplementing mature native codecs.
+
+### Interfaces and structured data
+
+- A02A-012 SHOULD use explicit type annotations for new
+  and substantially refactored public Python interfaces.
+- A02A-013 SHOULD use appropriate structured objects for
+  processing settings, source identities, approved plans,
+  publication bindings and execution results.
+- A02A-014 MUST avoid unnecessary serialization between
+  components operating within the same Python process.
+  Retain serialization where persistence, isolation or
+  a genuine process boundary requires it.
+- A02A-015 MUST expose intentional public interfaces
+  for shared processing and filesystem safety primitives.
+- A02A-016 MUST distinguish immutable computation reuse
+  from live source and publication authorization.
+- A02A-017 MUST permit headless execution and behavioral
+  testing of processing services without permitting
+  unauthorized bypass of mandatory Review Changes.
+- A02A-018 SHOULD organize runtime modules incrementally
+  into an internal Python package where this reduces
+  coupling and simplifies imports, testing and installation.
+  Packaging is not an independent rewrite campaign.
+
+### Migration discipline
+
+- A02A-019 MUST migrate complete vertical workflows,
+  beginning with Compression.
+- A02A-020 MUST extract shared components in response to
+  demonstrated existing or imminent consumers.
+- A02A-021 MUST favor cohesive interfaces that hide
+  substantial implementation complexity from callers.
+- A02A-022 MUST assess locality, dependency direction,
+  information hiding and interface complexity when
+  reviewing architectural changes.
+- A02A-023 MUST apply the deletion test to proposed and
+  existing abstractions. An abstraction must justify
+  the complexity it introduces.
+- A02A-024 MUST account for runtime, dynamic, test and
+  installation callers before removing implementations.
+- A02A-025 MUST remove superseded internal implementations
+  and adapters after their callers have migrated.
+  Do not retain compatibility layers without a demonstrated
+  requirement.
+- A02A-026 MUST preserve supported user-facing behavior,
+  settings and entry points unless an explicit change
+  has been approved.
+- A02A-027 MUST keep unrelated feature development
+  separate from architectural migration.
+- A02A-028 MUST record actual implementation, qualification
+  and acceptance status without conflating them.
+
+### Canonical transformation terminology
+
+Horizontal image mirroring is Flop. Vertical image
+mirroring is Flip.
+
+The established derivative labels are flopped_horizontal
+and flipped_vertical.
+
+Superseded horizontal Flip terminology, internal aliases
+and compatibility translation branches do not require
+backward compatibility. Verify and migrate all callers
+before removal. Preserve transformation behavior and
+the approved filename conventions.
+
+Third-party codec terminology and format-defined names
+must retain their technically correct meanings.
 
 ## A03: Workflow and processing contracts
 
@@ -229,21 +347,68 @@ Do not remove final safety checks merely to improve speed.
   cancellation and original-integrity requirements for every
   preservation class.
 
-Implemented and verified as of December 2, 2026:
-the Pixel Ultra HDR JPEG path supports lossless primary JPEG
-transformations, qualified gain-map transformations, a disclosed
-gain-map JPEG re-encoding fallback for incompatible MCU alignment,
-embedded EXIF thumbnail normalization, supported Extended XMP,
-HDR container reconstruction and invalidated C2PA removal.
-Sixteen focused HDR tests passed, and four real Pixel HDR images
-passed temporary-output qualification. Homebase installation and
-native Recipe planning have been exercised. Native acceptance of
-the fourth file's published derivative remains to be confirmed.
+Implemented production support and automated qualification as of
+December 3, 2026:
+- **Unified preservation engine (`kim_jpeg_gainmap.py`,
+  `kim_samsung_sef.py`, `kim_jpeg_lossless.py`)**: Shared across
+  Recipe lossless transforms and ordinary Rotate / Flip workflows
+  (`kim_action_dialog.py`, `kim_preview.py`, `kim_all`). Auxiliary
+  content is inspected before approval, the complete preservation
+  plan is frozen during Review Changes, and execution binds to that
+  exact plan with Ready, Partial and Blocked classifications and
+  independent partial approval.
+- **Pixel Ultra HDR JPEG**: Lossless primary and gain-map transforms,
+  independent full-frame re-encoding fallback (quality 95, no MCU
+  trimming), embedded EXIF thumbnail normalization and verification,
+  attribute and child-element `Container:Directory` XMP, flexible
+  2-image MPF layouts, ISO 21496-1-only / XMP-only / Dual ISO/XMP
+  representations, ISO rational quantization tolerance, single-channel
+  ISO-precedence XMP reconciliation with Partial disclosure, minimal
+  gain-side `ExifVersion` and version-only `MPF` relocation, benign
+  2-byte Pixel APP11 preservation, Extended XMP verification, and
+  invalidated C2PA removal.
+- **Samsung Galaxy S24 SEF HDR**: Verified SEF v107 directory and
+  contiguous record preservation, APP4 camera metadata preservation,
+  gain-side minimal MPF relocation, lossless (`flip_h`, `rotate_270`)
+  and disclosed full-frame re-encoding (`rotate_90`, `rotate_180`,
+  `flip_v`) primary/gain-map transforms, and full post-reconstruction
+  verification.
+- **Motion Photo compatibility**: Legacy `MicroVideoOffset`, modern
+  `Container:Directory` Motion Photos (with or without HDR gain map),
+  alternative component ordering (`Primary + MotionPhoto + GainMap`),
+  declared `Item:Padding`, Extended XMP, exact MP4 byte retention
+  (`SHA-256` and ISO BMFF box validation), and explicit Partial
+  disclosure when still-image orientation changes while embedded
+  video remains unchanged.
 
-Outstanding compatibility work includes Motion Photo container/video
-retention, additional gain-side metadata relocation, dual ISO/XMP
-compatibility reconciliation and broader format coverage. No
-unverified feature is designated complete by this document.
+Qualified sample representations (temporary derivatives only; originals
+untouched):
+- Both real Samsung Galaxy S24 SEF v107 HDR originals (`20261202_153615.jpg`,
+  `20261202_153617.jpg`) passed lossless (`flip_h`) and full-frame
+  re-encoding (`rotate_90`) temporary-derivative qualification.
+- Real Pixel HDR and Motion Photo samples passed temporary-derivative
+  qualification across Ultra HDR XMP, Dual ISO/XMP (including `1/4096`
+  rational quantization and child-element `Container:Directory`),
+  minimal gain-side EXIF relocation, benign 2-byte APP11, and
+  HDR + Motion Photo layouts.
+
+Remaining blocked representations (fail closed):
+- Multi-image Portrait / depth-map MPF containers (`> 2` MPF images).
+- Stale/detached MPF or XMP headers whose offsets disagree with file
+  boundaries (e.g., third-party edited JPEGs with stripped trailers).
+- Non-standard camera debug trailers (e.g., `aecDebug`).
+- Genuine multi-channel ISO 21496-1 vs scalar XMP conflicts.
+- Gain-map aspect-ratio mismatches beyond one gain-map pixel of
+  rounding.
+- Custom-angle rotations on HDR / Samsung SEF / Motion Photo JPEGs.
+- Unsupported or corrupt SEF structures and truncated MP4 boxes.
+
+Native Dolphin acceptance still required:
+- Installed homebase KDE/Dolphin graphical acceptance for ordinary
+  Rotate and Flip (Ready, Partial, Blocked, directory-alias create
+  mode, overwrite mode, Samsung S24 SEF HDR, Pixel HDR, and Motion
+  Photo derivatives) has NOT yet been performed. No unverified
+  native acceptance is claimed by this document.
 
 
 Presentation clarification, December 2, 2026: the user-facing preservation classes are Ready, Partial and Blocked. Existing numbered filename allocation occurs before approval. Approved output paths remain immutable during execution.
@@ -430,6 +595,50 @@ Performance measurements should distinguish:
 7. Cancellation latency.
 8. Rendering, encoding, validation and publication.
 
+### Performance campaign sequencing
+
+- A06-018 MUST establish correctness and consolidate
+  equivalent processing services before undertaking
+  major system-wide performance optimization.
+- A06-019 MUST preserve existing accepted optimizations
+  throughout architectural migration.
+- A06-020 MUST record representative performance
+  observations and investigate substantial regressions
+  during migration.
+- A06-021 SHOULD defer speculative optimization,
+  extensive tuning and alternative codec benchmarking
+  until the affected shared implementation is stable.
+- A06-022 SHOULD initially keep newly migrated batch
+  processing sequential unless existing accepted
+  behavior or a demonstrated requirement justifies
+  concurrency.
+- A06-023 MUST retain asynchronous UI workers where
+  necessary for responsive interaction.
+- A06-024 MUST introduce additional processing concurrency
+  only with bounded resources, explicit ownership,
+  cancellation, deterministic result association and
+  measured benefit.
+- A06-025 MUST prioritize optimization of shared services
+  over repeated action-specific optimization.
+- A06-026 MUST use appropriate comparative measurements
+  during the final performance campaign, including
+  latency, throughput, subprocess counts, memory,
+  scratch-space consumption and cancellation latency.
+
+The migration sequence is:
+
+1. Correct processing and safety contracts.
+2. Python-first architectural consolidation.
+3. Native UI consistency and usability.
+4. Functional and compatibility qualification.
+5. System-wide performance engineering.
+6. Final regression, documentation and release acceptance.
+
+Correctness and UI responsiveness remain mandatory
+throughout all stages. The sequence does not authorize
+postponing known safety defects or introducing avoidable
+performance regressions.
+
 ## A07: Development and infrastructure
 
 - A07-001 MUST account for menu templates, generated menus,
@@ -486,11 +695,243 @@ Performance measurements should distinguish:
 
 ## A08: Audits and prioritization
 
-### Current implementation backlog (December 2, 2026)
+### Current implementation backlog (December 3, 2026)
 
 This queue records approved development targets, not
 authorization to implement multiple features together.
 Changes remain separately scoped, verified and accepted.
+
+### R7: Python-first vertical migration program
+
+Status: Architecture direction approved. Migration and
+qualification remain outstanding unless separately
+verified and explicitly accepted.
+
+Compression is the first complete reference migration.
+Shared infrastructure is extracted when required by
+that workflow and subsequently adopted by other actions.
+
+| ID | Migration target |
+|---|---|
+| PY-01 | Complete Compression vertical migration |
+| PY-02 | Shared source identity and protected inspection |
+| PY-03 | Shared naming and destination allocation |
+| PY-04 | Shared staging and atomic publication |
+| PY-05 | Shared process ownership, progress and cancellation |
+| PY-06 | Headless planning and approval boundaries |
+| PY-07 | Resize |
+| PY-08 | Convert |
+| PY-09 | Rotate, Flip and Flop |
+| PY-10 | Metadata and GPS processing |
+| PY-11 | Rename and extension correction |
+| PY-12 | Date processing and synchronization |
+| PY-13 | Image composition and creation workflows |
+| PY-14 | Resize and Send |
+| PY-15 | Shared Recipe and ordinary processing services |
+| PY-16 | Existing video orchestration; deferred |
+| PY-17 | Remove superseded Bash implementations and adapters |
+| PY-18 | Complete thin-launcher dispatcher architecture |
+
+PY-02 through PY-06 are enabling work performed within
+actual vertical migrations, not speculative infrastructure
+projects that must all precede Compression.
+
+Preserve the existing accepted Resize, Convert and
+Compress planning and derivative publication
+consolidation. Extend it rather than recreating it.
+
+### Accepted transformation checkpoint (December 3, 2026)
+
+Installed native acceptance has been reported for ordinary
+Rotate, Flip and Flop workflows, including the following
+UI and execution corrections:
+
+- Corrected preserved-method dispatch for HDR rotation.
+- Custom rotation angle initialized to 90 degrees.
+- Concise transformation preview captions.
+- Technical details collapsed by default in Review Changes.
+- Higher-resolution selected-image comparison previews.
+- Native row-aware review file-list sizing.
+
+Installed testing exercised a mixed four-image Flop batch
+containing two Samsung S24 HDR JPEGs, a Pixel Motion Photo
+and a Pixel HDR JPEG. Both Samsung entries were classified
+Ready; both Pixel entries were classified Partial.
+The user reported successful operation and accepted the
+tested workflow.
+
+Earlier automated qualification remains applicable to the
+specific supported HDR and Motion Photo representations.
+Do not represent native Flop acceptance as exhaustive
+qualification of every rotation, auxiliary container or
+preservation combination.
+
+Unsupported and corrupt representations remain fail-closed.
+Further format expansion is separate compatibility work.
+
+The next major architectural implementation is PY-01,
+the complete Python-first Compression migration.
+
+### PY-01: Compression reference migration
+
+Status: Approved implementation target; not yet complete.
+
+| ID | Deliverable |
+|---|---|
+| CMP-01 | Record existing behavioral and representative performance baselines |
+| CMP-02 | Consolidate protected source inspection and identity |
+| CMP-03 | Share compression settings and encoder option construction |
+| CMP-04 | Implement headless approved-plan batch execution |
+| CMP-05 | Reuse verified preview artifacts |
+| CMP-06 | Adopt Python-owned staging and publication |
+| CMP-07 | Integrate progress, cancellation and completion reporting |
+| CMP-08 | Integrate existing settings and Review Changes interfaces |
+| CMP-09 | Route Compression directly from Bash into Python |
+| CMP-10 | Remove superseded Compression-specific shell processing |
+| CMP-11 | Run focused correctness and comparative qualification |
+| CMP-12 | Complete installed KDE/Dolphin acceptance |
+
+Preserve JPEG, PNG, WebP and AVIF behavior, presets,
+custom settings, Back navigation, destination changes,
+approved source subsets, exact planned targets,
+source-integrity guarantees and completion statistics.
+
+Use existing CompressionOptions, ArtifactCache,
+authoritative review plans and qualified publishers
+where their contracts apply.
+
+A missing preview artifact permits normal encoding.
+An invalid artifact is not a cache miss and must not
+silently permit processing.
+
+The headless executor consumes the approved plan.
+It does not allocate replacement filenames, change
+settings or independently authorize publication.
+
+Completion of this migration establishes the reference
+architecture for subsequent ordinary actions.
+
+### Integrated outstanding work
+
+The following queue supplements the existing compatibility
+campaigns and priorities below. Existing identifiers and
+acceptance requirements remain authoritative.
+
+| ID | Outstanding target |
+|---|---|
+| COR-01 | Samsung SEF HDR implemented; native Flop accepted; remaining rotation variants require targeted qualification |
+| COR-02 | Qualified Pixel HDR layouts implemented; native workflow accepted; remaining unusual representations separate |
+| COR-03 | Qualified Motion Photo layouts implemented; native Flop accepted; remaining layout expansion separate |
+| COR-04 | Expanded gain-side metadata support implemented; remaining representations require targeted qualification |
+| COR-05 | Native HEIC auxiliary-content preservation |
+| COR-06 | Reliably linked Apple Live Photo handling |
+| COR-07 | Lossless JPEG installer and acceptance reconciliation |
+| COR-08 | PSD-derived JPEG content-format recognition investigation |
+| COR-09 | Remaining filesystem and publication compatibility under FS-01 |
+| COR-10 | Shared Ready, Partial and Blocked preservation classification |
+| UI-01 | Convert large-batch spacing and scrolling defect, observed with 655 images |
+| UI-02 | Large-selection responsiveness and readable presentation |
+| UI-03 | Shared Review Changes navigation and approval behavior |
+| UI-04 | Shared preview lifecycle and stale-result rejection |
+| UI-05 | Shared native dialog layout and geometry behavior |
+| UI-06 | Applicable window and splitter persistence |
+| UI-07 | Concise blocked-item summaries and detailed diagnostics |
+| UI-08 | Shared progress and completion presentation |
+| UI-09 | Metadata Browser, Compare and Editor acceptance reconciliation |
+| UI-10 | Shared GPS viewer and editor integration |
+| UI-11 | Watermark workflow and UI improvements |
+| UI-12 | Cross-environment native visual regression qualification |
+| META-01 | Shared protected metadata inspection |
+| META-02 | Metadata interface integration and acceptance reconciliation |
+| META-03 | Browser View on map |
+| META-04 | Editor View/Edit GPS and Add GPS location |
+| META-05 | Combined metadata Review Changes |
+| META-06 | Separately approved transactional metadata writing |
+| META-07 | RAW and sidecar writing qualification |
+| META-08 | Approved batch metadata writing |
+| QA-01 | Reconcile outstanding R7 regression evidence |
+| QA-02 | Complete FS-01 compatibility qualification |
+| QA-03 | Complete UI-C graphical qualification |
+| QA-04 | Verify installation inventory throughout migration |
+| QA-05 | Clean installation and uninstallation qualification |
+| QA-06 | Cross-workflow source-integrity regression |
+| QA-07 | Collision and changed-source regression |
+| QA-08 | Cancellation and partial-result regression |
+| QA-09 | Documentation and User Guide reconciliation |
+| QA-10 | Final installed release acceptance |
+
+Reconcile the current implementation and acceptance
+status of each item before scheduling work. An item
+listed for reconciliation is not necessarily unimplemented.
+
+### System-wide performance backlog
+
+Major optimization is deferred until the shared Python
+architecture is sufficiently consolidated.
+
+| ID | Performance target |
+|---|---|
+| PERF-01 | Repeatable per-action and shared-service baselines |
+| PERF-02 | Interpreter and external process startup overhead |
+| PERF-03 | Redundant ImageMagick and ExifTool invocations |
+| PERF-04 | Qualified source inspection reuse |
+| PERF-05 | Verified preview artifact reuse |
+| PERF-06 | Bounded caches and invalidation |
+| PERF-07 | Unnecessary image decoding |
+| PERF-08 | Unnecessary copying and temporary files |
+| PERF-09 | Bounded parallel execution |
+| PERF-10 | Large-batch UI model and layout overhead |
+| PERF-11 | Cancellation latency |
+| PERF-12 | Peak memory and scratch-space consumption |
+| PERF-13 | Qualified codec and native library alternatives |
+| PERF-14 | Cross-version performance comparison |
+
+Existing accepted optimizations remain protected.
+
+Use representative single-image and large-batch
+measurements during migration. Include the observed
+655-image UI regression case where applicable.
+
+### Architecture quality backlog
+
+Apply these investigations within vertical migrations
+and the final architecture qualification campaign.
+
+| ID | Architectural target |
+|---|---|
+| ARCH-01 | Duplicated domain knowledge |
+| ARCH-02 | Unnecessary module coupling |
+| ARCH-03 | Explicit public interfaces |
+| ARCH-04 | Headless processing boundaries |
+| ARCH-05 | Deletion test and abstraction review |
+| ARCH-06 | Unreachable and obsolete runtime code |
+| ARCH-07 | Superseded compatibility interfaces |
+| ARCH-08 | Dependency consolidation |
+| ARCH-09 | Standard-library adoption |
+| ARCH-10 | Unnecessary shell pipelines and utilities |
+| ARCH-11 | Incremental internal Python package organization |
+| ARCH-12 | Redundant tests without loss of behavioral coverage |
+| ARCH-13 | Architecture and implementation reconciliation |
+| ARCH-14 | Independent vertical migration review |
+
+### Accepted and deferred scope
+
+- Icon Generator acceptance and SVG conversion visual
+  compatibility have been explicitly accepted. Do not
+  reopen their original implementation milestones.
+  Shared-component migrations still require applicable
+  regression qualification.
+- GPU worker integration is shelved.
+- CSV metadata import remains deferred.
+- Broader video processing and video metadata features
+  remain deferred.
+- Advanced Recipe schema and exchange improvements
+  remain separate future work.
+- Metadata writing requires its established separate
+  implementation authorization.
+
+The backlog records engineering targets. It does not
+authorize overlapping implementations or unrelated work.
 
 ### Cross-cutting compatibility campaign
 
@@ -561,31 +1002,35 @@ Status: Approved; pending migration outside Recipe Review Changes.
 
 **Priority 2: Samsung Galaxy S24 SEF HDR compatibility**
 
-Status: Read-only SEF reader implemented and installed;
-HDR transformation and derivative publication pending.
+Status: Implemented in shared preservation engine and ordinary
+Rotate/Flip workflows; qualified on temporary derivatives of both
+real S24 originals; native Dolphin acceptance pending.
 
 - Both S24 originals have verified SEF v107 directories
-  with six records per source.
-- Qualify the embedded HDR gain-map representation.
-- Implement full-frame transform fallback where lossless
-  MCU geometry is incompatible, with Partial disclosure.
-- Rebuild and verify compatible auxiliary metadata and
-  component references. Never silently discard the SEF
-  gain map or crop pixels.
-- Test both real images using temporary derivatives,
-  then obtain native Dolphin acceptance.
+  with six records per source (`20261202_153615.jpg`,
+  `20261202_153617.jpg`).
+- Lossless (`flip_h`, `rotate_270`) and full-frame re-encoding
+  fallback (`rotate_90`, `rotate_180`, `flip_v`) with Partial
+  disclosure are implemented and automatically qualified.
+- Native homebase Dolphin acceptance remains open.
 
-**Priority 3: Older Pixel HDR and dual ISO/XMP compatibility**
+**Priority 3: Older Pixel HDR, dual ISO/XMP and Motion Photo compatibility**
 
-Status: Pending.
+Status: Implemented in shared preservation engine and ordinary
+Rotate/Flip workflows; qualified on synthetic and real temporary
+derivatives; native Dolphin acceptance pending.
 
-- Reconcile older JPEG auxiliary layouts and missing
-  or nonstandard metadata structures.
-- Respect ISO gain-map representation precedence where
-  defined, while validating conflicting metadata and
-  image geometry.
-- Preserve existing qualified Pixel HDR and Motion Photo
-  behavior and fail closed on unverified layouts.
+- Flexible 2-image MPF layouts, attribute and child-element
+  `Container:Directory` XMP, ISO 21496-1 rational quantization
+  tolerance, single-channel ISO-precedence XMP reconciliation
+  with Partial disclosure, minimal gain-side `ExifVersion`/`MPF`
+  relocation, benign 2-byte APP11, Extended XMP, legacy
+  `MicroVideoOffset`, modern Motion Photos, alternative ordering
+  and declared `Item:Padding` are implemented.
+- Multi-image Portrait/depth MPF, multi-channel ISO/XMP conflicts,
+  detached/stale MPF headers, `aecDebug` trailers and aspect
+  mismatches remain fail-closed Blocked.
+- Native homebase Dolphin acceptance remains open.
 
 **Priority 4: Native HEIC and iPhone Live Photo handling**
 

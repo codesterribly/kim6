@@ -1296,7 +1296,8 @@ def plan_recipe_lossless(source, steps, info, width, height):
         )
 
     first = plan_lossless_transform(
-        source, *LOSSLESS_JPEG_ARGUMENTS[transforms[0]]
+        source, *LOSSLESS_JPEG_ARGUMENTS[transforms[0]],
+        inspect_preservation=False,
     )
 
     if not first.eligible or first.method != 'lossless':
@@ -2742,6 +2743,13 @@ class ImageHandler:
 if lossless_plan
 and (lossless_plan.get('hdr') or {}).get('motion_length', 0) > 0
 and lossless_plan.get('operation') != 'identity'
+else []) +
+([
+    'Conflicting gain-map XMP metadata will be reconciled to match '
+    'the authoritative ISO 21496-1 gain-map parameters.'
+]
+if lossless_plan
+and (lossless_plan.get('hdr') or {}).get('iso_xmp_reconciled')
 else [])
 ,
                 'retain_icc': retain_icc,

@@ -40,6 +40,7 @@ EXTENDED_XMP = b"http://ns.adobe.com/xmp/extension/\0"
 HDR = "{http://ns.adobe.com/hdr-gain-map/1.0/}"
 ITEM = "{http://ns.google.com/photos/1.0/container/item/}"
 CONTAINER = "{http://ns.google.com/photos/1.0/container/}"
+GCAMERA = "{http://ns.google.com/photos/1.0/camera/}"
 RDF = "{http://www.w3.org/1999/02/22-rdf-syntax-ns#}"
 XMPMETA = "{adobe:ns:meta/}"
 
@@ -223,14 +224,68 @@ def payload(data, segment, prefix=b""):
     return data[segment.payload+len(prefix):segment.end]
 
 
-def mp_index(data, segments):
+def _is_minimal_gain_exif(segment_payload):
+    """Return True iff payload is a minimal geometry-free EXIF segment (ExifVersion only)."""
+    if not segment_payload.startswith(EXIF):
+        return False
+    b = segment_payload[len(EXIF):]
+    order = {b"MM": ">", b"II": "<"}.get(b[:2])
+    if order is None or len(b) < 26:
+        return False
+    magic, ifd0_off = struct.unpack_from(order + "HI", b, 2)
+    if magic != 42 or ifd0_off < 8 or ifd0_off + 2 > len(b):
+        return False
+    count0 = struct.unpack_from(order + "H", b, ifd0_off)[0]
+    if count0 != 1 or ifd0_off + 2 + 12 + 4 > len(b):
+        return False
+    tag0, kind0, val_count0, exif_ifd_off = struct.unpack_from(order + "HHII", b, ifd0_off + 2)
+    next_ifd0 = struct.unpack_from(order + "I", b, ifd0_off + 14)[0]
+    if tag0 != 0x8769 or kind0 != 4 or val_count0 != 1 or next_ifd0 != 0:
+        return False
+    if exif_ifd_off < 8 or exif_ifd_off + 2 + 12 + 4 > len(b):
+        return False
+    count1 = struct.unpack_from(order + "H", b, exif_ifd_off)[0]
+    if count1 != 1:
+        return False
+    tag1, kind1, val_count1 = struct.unpack_from(order + "HHI", b, exif_ifd_off + 2)
+    next_ifd1 = struct.unpack_from(order + "I", b, exif_ifd_off + 14)[0]
+    return tag1 == 0x9000 and kind1 == 7 and val_count1 == 4 and next_ifd1 == 0
+
+
+def _is_minimal_gain_mpf(segment_payload):
+    """Return True iff payload is a 1-tag version-only MPF segment (no entries)."""
+    if not segment_payload.startswith(MPF):
+        return False
+    b = segment_payload[len(MPF):]
+    order = {b"MM": ">", b"II": "<"}.get(b[:2])
+    if order is None or len(b) < 26:
+        return False
+    magic, ifd_offset = struct.unpack_from(order + "HI", b, 2)
+    if magic != 42 or ifd_offset < 8 or ifd_offset + 2 > len(b):
+        return False
+    count = struct.unpack_from(order + "H", b, ifd_offset)[0]
+    if count != 1 or ifd_offset + 2 + 12 + 4 > len(b):
+        return False
+    tag, kind, val_count = struct.unpack_from(order + "HHI", b, ifd_offset + 2)
+    val_bytes = b[ifd_offset + 10:ifd_offset + 14]
+    next_ifd = struct.unpack_from(order + "I", b, ifd_offset + 14)[0]
+    return (
+        tag == 0xb000
+        and kind == 7
+        and val_count == 4
+        and val_bytes == b"0100"
+        and next_ifd == 0
+    )
+
+
+def _mp_index_with_offset(data, segments):
     s = locate(data, segments, 0xe2, MPF, True)
     t = s.payload + len(MPF)
     b = data[t:s.end]
 
     order = {b"MM": ">", b"II": "<"}.get(b[:2])
 
-    if order is None or len(b) != 82:
+    if order is None or len(b) < 82:
         raise GainMapError("Unsupported MPF index layout.")
 
     def unpack(fmt, offset):
@@ -241,23 +296,33 @@ def mp_index(data, segments):
 
         return struct.unpack_from(order + fmt, b, offset)
 
-    if unpack("HIH", 2) != (42, 8, 3):
+    magic, ifd_offset = unpack("HI", 2)
+    if magic != 42 or ifd_offset < 8 or ifd_offset + 2 > len(b):
+        raise GainMapError("Unsupported MPF header.")
+
+    tag_count = unpack("H", ifd_offset)[0]
+    if tag_count < 3 or tag_count > 16:
         raise GainMapError("Unsupported MPF header.")
 
     tags = {}
 
-    for i in range(3):
-        pos = 10 + 12*i
+    for i in range(tag_count):
+        pos = ifd_offset + 2 + 12 * i
         tag, kind, count = unpack("HHI", pos)
 
         if tag in tags:
             raise GainMapError("Duplicate MPF tag.")
 
-        tags[tag] = (kind, count, pos+8)
+        tags[tag] = (kind, count, pos + 8)
+
+    next_ifd_pos = ifd_offset + 2 + 12 * tag_count
+    required_tags = {0xb000, 0xb001, 0xb002}
+    allowed_extra_tags = {0xb003, 0xb004}
 
     if (
-        set(tags) != {0xb000, 0xb001, 0xb002}
-        or unpack("I", 46)[0] != 0
+        not required_tags.issubset(tags)
+        or not set(tags).issubset(required_tags | allowed_extra_tags)
+        or unpack("I", next_ifd_pos)[0] != 0
     ):
         raise GainMapError("Unsupported MPF tags.")
 
@@ -272,19 +337,27 @@ def mp_index(data, segments):
         raise GainMapError("Expected exactly two MP images.")
 
     kind, count, pos = tags[0xb002]
+    entry_offset = unpack("I", pos)[0]
 
-    if (kind, count, unpack("I", pos)[0]) != (7, 32, 50):
+    if (kind, count) != (7, 32) or entry_offset + 32 > len(b):
         raise GainMapError("Unsupported MPF entry table.")
 
-    a = unpack("IIIHH", 50)
-    g = unpack("IIIHH", 66)
+    a = unpack("IIIHH", entry_offset)
+    g = unpack("IIIHH", entry_offset + 16)
 
     if (
-        a[0], a[2], a[3], a[4],
-        g[0], g[3], g[4],
-    ) != (0x030000, 0, 0, 0, 0, 0, 0):
+        (a[0] & 0x00ffffff) != 0x030000
+        or a[2] != 0 or a[3] != 0 or a[4] != 0
+        or (g[0] & 0x00ffffff) not in (0x000000, 0x050000)
+        or g[3] != 0 or g[4] != 0
+    ):
         raise GainMapError("Unsupported auxiliary image attributes.")
 
+    return s, t, order, a, g, entry_offset
+
+
+def mp_index(data, segments):
+    s, t, order, a, g, _ = _mp_index_with_offset(data, segments)
     return s, t, order, a, g
 
 
@@ -337,39 +410,359 @@ def _validate_motion_video(video):
         )
 
 
+@dataclass(frozen=True)
+class ContainerItemSpec:
+    semantic: str
+    mime: str
+    length: int | None
+    padding: int
+
+
+@dataclass(frozen=True)
+class ContainerLayout:
+    container_type: str  # ultrahdr, ultrahdr_motion, samsung_sef_hdr, motion_photo, microvideo
+    primary: bytes
+    gain: bytes | None
+    video: bytes
+    sef_suffix: bytes
+    order: tuple[str, ...]
+    primary_padding: bytes
+    between_padding: bytes
+    trailing_padding: bytes
+    microvideo_offset: int | None = None
+
+
+def _item_field(item, name):
+    """Read a Container:Item field from either XML attribute or child element."""
+    key = ITEM + name
+    if key in item.attrib:
+        return item.attrib[key]
+    child = item.find(key)
+    if child is not None and child.text is not None:
+        return child.text.strip()
+    return None
+
+
+def _gcamera_field(root, name):
+    """Read a GCamera property from either attribute or child element."""
+    key = GCAMERA + name
+    values = []
+    for node in root.iter():
+        if key in node.attrib:
+            values.append(node.attrib[key].strip())
+        if node.tag == key and node.text is not None:
+            values.append(node.text.strip())
+    if len(values) > 1:
+        raise GainMapError(f"Ambiguous GCamera:{name} metadata.")
+    return values[0] if values else None
+
+
+def parse_container_directory(packet):
+    """Parse Google Container:Directory items, or return None if absent."""
+    root = xml_root(packet)
+    directories = list(root.iter(CONTAINER + "Directory"))
+    if not directories:
+        return None
+    if len(directories) > 1:
+        raise GainMapError("Ambiguous HDR or Motion Photo XMP directory.")
+    sequences = list(directories[0].iter(RDF + "Seq"))
+    if len(sequences) != 1:
+        raise GainMapError("Unsupported XMP container directory structure.")
+    items = list(sequences[0].iter(CONTAINER + "Item"))
+    if not items:
+        raise GainMapError("Empty XMP container directory.")
+
+    parsed = []
+    for item in items:
+        semantic = _item_field(item, "Semantic")
+        mime = _item_field(item, "Mime")
+        length_raw = _item_field(item, "Length")
+        padding_raw = _item_field(item, "Padding")
+
+        if not semantic or not mime:
+            raise GainMapError("Unsupported HDR XMP item semantics.")
+
+        if length_raw is None:
+            length = None
+        else:
+            if not re.fullmatch(r"\d+", length_raw):
+                raise GainMapError("Invalid XMP item length.")
+            length = int(length_raw)
+
+        if padding_raw is None:
+            padding = 0
+        else:
+            if not re.fullmatch(r"\d+", padding_raw):
+                raise GainMapError("Invalid XMP item padding.")
+            padding = int(padding_raw)
+
+        parsed.append(ContainerItemSpec(semantic, mime, length, padding))
+
+    return tuple(parsed)
+
+
+def parse_microvideo_xmp(packet):
+    """Return legacy MicroVideo offset (int) if present and valid, else None."""
+    root = xml_root(packet)
+    flag = _gcamera_field(root, "MicroVideo")
+    offset_raw = _gcamera_field(root, "MicroVideoOffset")
+    if flag is None and offset_raw is None:
+        return None
+    if flag != "1" or offset_raw is None or not re.fullmatch(r"\d+", offset_raw):
+        raise GainMapError("Invalid legacy MicroVideo metadata.")
+    offset = int(offset_raw)
+    if offset <= 0:
+        raise GainMapError("Invalid legacy MicroVideo offset.")
+    return offset
+
+
+def split_components_full(data):
+    """Parse and validate primary JPEG, optional gain map, optional video, and optional SEF."""
+    end, segments = scan(data)
+
+    # 1. Samsung SEF HDR container: primary JPEG + gain-map JPEG + SEF trailer
+    if end < len(data) and data.endswith(b"SEFT"):
+        from kim_samsung_sef import SEFError, split_samsung_hdr
+        try:
+            parts = split_samsung_hdr(data, primary_end=end, scan_jpeg=scan)
+        except SEFError as exc:
+            raise GainMapError(f"Unsupported Samsung SEF container: {exc}") from exc
+
+        _, t, _, primary_entry, gain_entry, _ = _mp_index_with_offset(parts.primary, segments)
+        if (
+            primary_entry[1] <= 0
+            or primary_entry[1] > len(parts.primary)
+            or gain_entry[1] != len(parts.gain_map)
+            or t + gain_entry[2] != len(parts.primary)
+        ):
+            raise GainMapError("Samsung SEF MPF references disagree with JPEG boundaries.")
+
+        return ContainerLayout(
+            container_type="samsung_sef_hdr",
+            primary=parts.primary,
+            gain=parts.gain_map,
+            video=b"",
+            sef_suffix=parts.sef_suffix,
+            order=("Primary", "GainMap"),
+            primary_padding=b"",
+            between_padding=b"",
+            trailing_padding=b"",
+        )
+
+    mpf_seg = locate(data, segments, 0xe2, MPF)
+    xmp_seg = locate(data, segments, 0xe1, XMP)
+    xmp_pkt = payload(data, xmp_seg, XMP) if xmp_seg else None
+    dir_items = parse_container_directory(xmp_pkt) if xmp_pkt else None
+
+    # 2. MPF-associated HDR gain map (with optional Motion Photo in standard or alternative order)
+    if mpf_seg is not None:
+        _, t, _, primary_entry, gain_entry, _ = _mp_index_with_offset(data, segments)
+        gain_start = t + gain_entry[2]
+        gain_length = gain_entry[1]
+        gain_end = gain_start + gain_length
+
+        if (
+            primary_entry[1] <= 0
+            or primary_entry[1] > end
+            or gain_length <= 0
+            or gain_start < end
+            or gain_end > len(data)
+        ):
+            raise GainMapError("MPF references disagree with JPEG boundaries.")
+
+        base = data[:end]
+        gain = data[gain_start:gain_end]
+
+        if scan(gain)[0] != len(gain):
+            raise GainMapError("MPF gain-map length does not match JPEG boundaries.")
+
+        # Standard or padded order: Primary [+ pad] + GainMap [+ pad] [+ MotionPhoto [+ pad]]
+        # Alternative order: Primary [+ pad] + MotionPhoto [+ pad] + GainMap [+ pad]
+        if dir_items is not None:
+            semantics = tuple(item.semantic for item in dir_items)
+            if semantics == ("Primary", "MotionPhoto", "GainMap"):
+                p_pad = dir_items[0].padding
+                m_len = dir_items[1].length or 0
+                m_pad = dir_items[1].padding
+                g_len = dir_items[2].length or 0
+                g_pad = dir_items[2].padding
+
+                if (
+                    dir_items[0].mime != "image/jpeg"
+                    or dir_items[1].mime != "video/mp4"
+                    or dir_items[2].mime != "image/jpeg"
+                    or dir_items[0].length not in (None, 0)
+                    or m_len <= 0
+                    or g_len != gain_length
+                ):
+                    raise GainMapError("Unsupported HDR XMP item semantics.")
+
+                m_start = end + p_pad
+                m_end = m_start + m_len
+                expected_gain_start = m_end + m_pad
+                if expected_gain_start != gain_start or gain_end + g_pad != len(data):
+                    raise GainMapError("HDR Motion Photo component offsets disagree with container directory.")
+
+                video = data[m_start:m_end]
+                _validate_motion_video(video)
+                return ContainerLayout(
+                    container_type="ultrahdr_motion",
+                    primary=base,
+                    gain=gain,
+                    video=video,
+                    sef_suffix=b"",
+                    order=("Primary", "MotionPhoto", "GainMap"),
+                    primary_padding=data[end:m_start],
+                    between_padding=data[m_end:gain_start],
+                    trailing_padding=data[gain_end:],
+                )
+
+            if semantics == ("Primary", "GainMap", "MotionPhoto"):
+                p_pad = dir_items[0].padding
+                g_len = dir_items[1].length or 0
+                g_pad = dir_items[1].padding
+                m_len = dir_items[2].length or 0
+                m_pad = dir_items[2].padding
+
+                if (
+                    dir_items[0].mime != "image/jpeg"
+                    or dir_items[1].mime != "image/jpeg"
+                    or dir_items[2].mime != "video/mp4"
+                    or dir_items[0].length not in (None, 0)
+                    or g_len != gain_length
+                    or m_len <= 0
+                ):
+                    raise GainMapError("Unsupported HDR XMP item semantics.")
+
+                if end + p_pad != gain_start:
+                    raise GainMapError("Primary padding disagrees with MPF gain-map offset.")
+                m_start = gain_end + g_pad
+                m_end = m_start + m_len
+                if m_end + m_pad != len(data):
+                    raise GainMapError("Motion Photo XMP video length disagrees with file boundary.")
+
+                video = data[m_start:m_end]
+                _validate_motion_video(video)
+                return ContainerLayout(
+                    container_type="ultrahdr_motion",
+                    primary=base,
+                    gain=gain,
+                    video=video,
+                    sef_suffix=b"",
+                    order=("Primary", "GainMap", "MotionPhoto"),
+                    primary_padding=data[end:gain_start],
+                    between_padding=data[gain_end:m_start],
+                    trailing_padding=data[m_end:],
+                )
+
+            if semantics == ("Primary", "GainMap"):
+                p_pad = dir_items[0].padding
+                g_len = dir_items[1].length or 0
+                g_pad = dir_items[1].padding
+                if (
+                    dir_items[0].mime != "image/jpeg"
+                    or dir_items[1].mime != "image/jpeg"
+                    or dir_items[0].length not in (None, 0)
+                    or g_len != gain_length
+                ):
+                    raise GainMapError("Unsupported HDR XMP item semantics.")
+                if end + p_pad != gain_start or gain_end + g_pad != len(data):
+                    raise GainMapError("HDR XMP padding disagrees with container boundaries.")
+                return ContainerLayout(
+                    container_type="ultrahdr",
+                    primary=base,
+                    gain=gain,
+                    video=b"",
+                    sef_suffix=b"",
+                    order=("Primary", "GainMap"),
+                    primary_padding=data[end:gain_start],
+                    between_padding=b"",
+                    trailing_padding=data[gain_end:],
+                )
+
+            raise GainMapError("Unsupported HDR auxiliary item count or semantics.")
+
+        # No XMP Container:Directory (e.g. ISO 21496-1-only)
+        if gain_start != end:
+            raise GainMapError("MPF references disagree with JPEG boundaries.")
+        video = data[gain_end:]
+        _validate_motion_video(video)
+        return ContainerLayout(
+            container_type="ultrahdr_motion" if video else "ultrahdr",
+            primary=base,
+            gain=gain,
+            video=video,
+            sef_suffix=b"",
+            order=("Primary", "GainMap", "MotionPhoto") if video else ("Primary", "GainMap"),
+            primary_padding=b"",
+            between_padding=b"",
+            trailing_padding=b"",
+        )
+
+    # 3. Motion Photo without HDR gain map: Modern Container:Directory
+    if dir_items is not None:
+        semantics = tuple(item.semantic for item in dir_items)
+        if semantics == ("Primary", "MotionPhoto"):
+            p_pad = dir_items[0].padding
+            m_len = dir_items[1].length or 0
+            m_pad = dir_items[1].padding
+            if (
+                dir_items[0].mime != "image/jpeg"
+                or dir_items[1].mime != "video/mp4"
+                or dir_items[0].length not in (None, 0)
+                or m_len <= 0
+            ):
+                raise GainMapError("Unsupported Motion Photo XMP item semantics.")
+            m_start = end + p_pad
+            m_end = m_start + m_len
+            if m_end + m_pad != len(data):
+                raise GainMapError("Motion Photo video length disagrees with file boundary.")
+            video = data[m_start:m_end]
+            _validate_motion_video(video)
+            return ContainerLayout(
+                container_type="motion_photo",
+                primary=data[:end],
+                gain=None,
+                video=video,
+                sef_suffix=b"",
+                order=("Primary", "MotionPhoto"),
+                primary_padding=data[end:m_start],
+                between_padding=b"",
+                trailing_padding=data[m_end:],
+            )
+        raise GainMapError("Unsupported auxiliary XMP container directory.")
+
+    # 4. Legacy MicroVideo Motion Photo (GCamera:MicroVideo=1 + GCamera:MicroVideoOffset)
+    if xmp_pkt is not None:
+        mv_offset = parse_microvideo_xmp(xmp_pkt)
+        if mv_offset is not None:
+            m_start = len(data) - mv_offset
+            if m_start < end or m_start >= len(data):
+                raise GainMapError("Legacy MicroVideo offset disagrees with JPEG boundary.")
+            video = data[m_start:]
+            _validate_motion_video(video)
+            return ContainerLayout(
+                container_type="microvideo",
+                primary=data[:end],
+                gain=None,
+                video=video,
+                sef_suffix=b"",
+                order=("Primary", "MicroVideo"),
+                primary_padding=data[end:m_start],
+                between_padding=b"",
+                trailing_padding=b"",
+                microvideo_offset=mv_offset,
+            )
+
+    raise GainMapError("Unsupported or unrecognized auxiliary JPEG container.")
+
+
 def split_components(data):
     """Return the primary JPEG, HDR gain map and optional MP4."""
-
-    end, segments = scan(data)
-    _, t, _, primary_entry, gain_entry = mp_index(
-        data, segments
-    )
-
-    gain_length = gain_entry[1]
-    gain_end = end + gain_length
-
-    if (
-        primary_entry[1] <= 0
-        or primary_entry[1] > end
-        or gain_length <= 0
-        or t + gain_entry[2] != end
-        or gain_end > len(data)
-    ):
-        raise GainMapError(
-            "MPF references disagree with JPEG boundaries."
-        )
-
-    base = data[:end]
-    gain = data[end:gain_end]
-    video = data[gain_end:]
-
-    if scan(gain)[0] != len(gain):
-        raise GainMapError(
-            "MPF gain-map length does not match JPEG boundaries."
-        )
-
-    _validate_motion_video(video)
-    return base, gain, video
+    layout = split_components_full(data)
+    if layout.gain is None:
+        raise GainMapError("Missing HDR gain map.")
+    return layout.primary, layout.gain, layout.video
 
 
 def split(data):
@@ -378,7 +771,7 @@ def split(data):
 
 
 def motion_video(data):
-    return split_components(data)[2]
+    return split_components_full(data).video
 
 
 
@@ -445,78 +838,46 @@ def directory(data, segments, gain_length, motion_length=0):
         return None
 
     packet = payload(data, s, XMP)
-    root = xml_root(packet)
+    items = parse_container_directory(packet)
+    if items is None:
+        return None
 
-    directories = list(root.iter(CONTAINER + "Directory"))
-
-    if len(directories) != 1:
-        raise GainMapError(
-            "Missing or ambiguous HDR XMP directory."
+    if gain_length > 0 and motion_length > 0:
+        valid_orders = (
+            (("Primary", "image/jpeg"), ("GainMap", "image/jpeg"), ("MotionPhoto", "video/mp4")),
+            (("Primary", "image/jpeg"), ("MotionPhoto", "video/mp4"), ("GainMap", "image/jpeg")),
         )
-
-    directory_node = directories[0]
-    sequences = list(directory_node.iter(RDF + "Seq"))
-
-    if len(sequences) != 1:
-        raise GainMapError(
-            "Unsupported HDR directory structure."
+    elif gain_length > 0:
+        valid_orders = (
+            (("Primary", "image/jpeg"), ("GainMap", "image/jpeg")),
         )
-
-    items = list(sequences[0].iter(CONTAINER + "Item"))
-
-    if len(items) != (3 if motion_length else 2):
-        raise GainMapError(
-            "Unsupported HDR auxiliary item count."
+    elif motion_length > 0:
+        valid_orders = (
+            (("Primary", "image/jpeg"), ("MotionPhoto", "video/mp4")),
         )
+    else:
+        raise GainMapError("Unsupported HDR auxiliary item count.")
 
-    expected = (
-        ("Primary", "image/jpeg"),
-        ("GainMap", "image/jpeg"),
-    ) + (
-        (("MotionPhoto", "video/mp4"),)
-        if motion_length else ()
-    )
+    actual_pairs = tuple((it.semantic, it.mime) for it in items)
+    if actual_pairs not in valid_orders:
+        raise GainMapError("Unsupported HDR XMP item semantics.")
 
-    for index, item in enumerate(items):
-        semantic, mime = expected[index]
-
-        if (
-            item.attrib.get(ITEM + "Semantic") != semantic
-            or item.attrib.get(ITEM + "Mime") != mime
-        ):
-            raise GainMapError(
-                "Unsupported HDR XMP item semantics."
-            )
-
-        length = item.attrib.get(ITEM + "Length")
-
-        if index == 0:
-            if length not in (None, "0"):
-                raise GainMapError(
-                    "Invalid primary XMP item length."
-                )
-        elif index == 1:
-            if length != str(gain_length):
-                raise GainMapError(
-                    "Gain-map XMP length is invalid."
-                )
-        elif length != str(motion_length):
-            raise GainMapError(
-                "Motion Photo XMP video length is invalid."
-            )
-
-        padding = item.attrib.get(ITEM + "Padding")
-
-        if padding not in (None, "0"):
-            raise GainMapError(
-                "Unsupported HDR XMP item padding."
-            )
+    for it in items:
+        if it.semantic == "Primary":
+            if it.length not in (None, 0):
+                raise GainMapError("Invalid primary XMP item length.")
+        elif it.semantic == "GainMap":
+            if it.length != gain_length:
+                raise GainMapError("Gain-map XMP length is invalid.")
+        elif it.semantic == "MotionPhoto":
+            if it.length != motion_length:
+                raise GainMapError("Motion Photo XMP video length is invalid.")
 
     return s, packet
 
 
-def iso_parameters(data):
-    """Supported ISO v0 independent-rational representation."""
+def _iso_parameters_with_denoms(data):
+    """Supported ISO v0 independent-rational representation with denominators."""
 
     if len(data) < 21 or data[:4] != b"\0\0\0\0":
         raise GainMapError("Unsupported ISO gain-map version.")
@@ -545,19 +906,20 @@ def iso_parameters(data):
         if not d:
             raise GainMapError("Invalid ISO rational denominator.")
 
-        return n/d
+        return n/d, d
 
-    low = fraction()
-    high = fraction()
+    low, low_d = fraction()
+    high, high_d = fraction()
 
     values = []
+    denoms = []
 
     for _ in range(channels):
-        minimum = fraction(True)
-        maximum = fraction(True)
-        gamma = fraction()
-        offset_sdr = fraction(True)
-        offset_hdr = fraction(True)
+        minimum, min_d = fraction(True)
+        maximum, max_d = fraction(True)
+        gamma, gam_d = fraction()
+        offset_sdr, sdr_d = fraction(True)
+        offset_hdr, hdr_d = fraction(True)
 
         if (
             minimum > maximum
@@ -572,11 +934,84 @@ def iso_parameters(data):
             minimum, maximum, gamma,
             offset_sdr, offset_hdr, low, high,
         ))
+        denoms.append((
+            min_d, max_d, gam_d,
+            sdr_d, hdr_d, low_d, high_d,
+        ))
 
     if not 0 <= low <= high <= 32:
         raise GainMapError("Invalid ISO HDR capacity.")
 
-    return values
+    return values, denoms
+
+
+def iso_parameters(data):
+    """Supported ISO v0 independent-rational representation."""
+    return _iso_parameters_with_denoms(data)[0]
+
+
+def _iso_xmp_within_rational_quantization(iso_values, iso_denoms, xmp_values):
+    """Return True if ISO and XMP agree within ISO rational quantization precision."""
+    for channel, ch_denoms in zip(iso_values, iso_denoms):
+        for iso_v, denom, xmp_v in zip(channel, ch_denoms, xmp_values):
+            # Rational quantization with denominator d introduces up to 1/d drift
+            # (half-ULP 0.5/d for rounding, up to 1/d for truncation).
+            abs_tol = max(1e-6, (1.0 / denom) if denom >= 1000 else 1e-6)
+            if not math.isclose(iso_v, xmp_v, rel_tol=1e-5, abs_tol=abs_tol):
+                return False
+    return True
+
+
+def _iso_is_single_channel_equivalent(iso_values):
+    """Return True if ISO has 1 channel or 3 identical channels representable in scalar XMP."""
+    if len(iso_values) == 1:
+        return True
+    first = iso_values[0]
+    return all(
+        all(math.isclose(a, b, rel_tol=1e-6, abs_tol=1e-7) for a, b in zip(first, ch))
+        for ch in iso_values[1:]
+    )
+
+
+def _format_reconciled_hdrgm_xmp(channel_values):
+    """Build a canonical Ultra HDR v1.1 hdrgm XMP packet from authoritative ISO parameters."""
+    low, high, gamma, sdr, hdr, cap_min, cap_max = channel_values
+    return (
+        '<x:xmpmeta xmlns:x="adobe:ns:meta/" x:xmptk="KIMng">\n'
+        ' <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">\n'
+        '  <rdf:Description rdf:about=""\n'
+        '    xmlns:hdrgm="http://ns.adobe.com/hdr-gain-map/1.0/"\n'
+        '    hdrgm:Version="1.0"\n'
+        f'    hdrgm:GainMapMin="{low:.6f}"\n'
+        f'    hdrgm:GainMapMax="{high:.6f}"\n'
+        f'    hdrgm:Gamma="{gamma:.6f}"\n'
+        f'    hdrgm:OffsetSDR="{sdr:.6f}"\n'
+        f'    hdrgm:OffsetHDR="{hdr:.6f}"\n'
+        f'    hdrgm:HDRCapacityMin="{cap_min:.6f}"\n'
+        f'    hdrgm:HDRCapacityMax="{cap_max:.6f}"\n'
+        '    hdrgm:BaseRenditionIsHDR="False"/>\n'
+        ' </rdf:RDF>\n'
+        '</x:xmpmeta>\n'
+    ).encode("utf-8")
+
+
+def reconcile_gain_xmp(gain_bytes, channel_values):
+    """Replace gain-side hdrgm XMP with values matching authoritative ISO 21496-1."""
+    end, segments = scan(gain_bytes)
+    if end != len(gain_bytes):
+        raise GainMapError("Unexpected gain-map trailer during XMP reconciliation.")
+    seg = locate(gain_bytes, segments, 0xe1, XMP, True)
+    packet = _format_reconciled_hdrgm_xmp(channel_values)
+    full = XMP + packet
+    if len(full) + 2 > 65535:
+        raise GainMapError("Reconciled gain-map XMP exceeds APP1 capacity.")
+    return (
+        gain_bytes[:seg.start]
+        + b"\xff\xe1"
+        + struct.pack(">H", len(full) + 2)
+        + full
+        + gain_bytes[seg.end:]
+    )
 
 
 def xmp_parameters(packet):
@@ -648,18 +1083,36 @@ def xmp_parameters(packet):
     return values
 
 
-def check_app_segments(data, segments, primary):
+def _is_c2pa_app11(p):
+    return (
+        len(p) >= 16
+        and p[:4] == b"JP\0\x01"
+        and int.from_bytes(p[8:12], "big") + 8 == len(p)
+        and b"c2pa" in p.lower()
+    )
+
+
+def _is_benign_empty_app11(p):
+    """Pixel 9 camera writes a 2-byte zero APP11 segment (\\xff\\xeb\\x00\\x04\\x00\\x00)."""
+    return p == b"\x00\x00"
+
+
+def check_app_segments(data, segments, primary, *, samsung_sef=False):
     """Refuse auxiliary metadata that this implementation cannot relocate."""
 
     allowed = {
         0xe0: (JFIF,),
         0xe1: (XMP, EXIF, EXTENDED_XMP),
         0xe2: (ICC, ISO, MPF),
-        0xeb: (b"JP\0",) if primary else (),
+        0xeb: (b"JP\0", b"\x00\x00") if primary else (),
     }
 
     for s in segments:
         if 0xe0 <= s.marker <= 0xef:
+            if s.marker == 0xe4 and primary and samsung_sef:
+                # Samsung Galaxy S24 primary JPEGs include an APP4 tuning block.
+                continue
+
             if not any(
                 data.startswith(prefix, s.payload, s.end)
                 for prefix in allowed.get(s.marker, ())
@@ -671,12 +1124,7 @@ def check_app_segments(data, segments, primary):
             if s.marker == 0xeb:
                 p = payload(data, s)
 
-                if (
-                    len(p) < 16
-                    or p[:4] != b"JP\0\x01"
-                    or int.from_bytes(p[8:12], "big") + 8 != len(p)
-                    or b"c2pa" not in p.lower()
-                ):
+                if not (_is_c2pa_app11(p) or _is_benign_empty_app11(p)):
                     raise GainMapError(
                         "Unsupported APP11/JUMBF metadata."
                     )
@@ -687,6 +1135,13 @@ def check_app_segments(data, segments, primary):
                 if len(p) != 14 or p[-2:] != b"\0\0":
                     raise GainMapError(
                         "Embedded JFIF thumbnail is unsupported."
+                    )
+
+            if not primary and s.marker == 0xe2:
+                p = payload(data, s)
+                if p.startswith(MPF) and not _is_minimal_gain_mpf(p):
+                    raise GainMapError(
+                        "Unsupported gain-side MPF index structure."
                     )
 
 
@@ -725,13 +1180,124 @@ def validate_gainmap_geometry(primary, gain):
         )
 
 
-def inspect_container(data):
-    base, gain, video = split_components(data)
-    bs = scan(base)[1]
-    gs = scan(gain)[1]
+def _validate_extended_xmp(base, bs):
+    extension_segments = [
+        s for s in bs
+        if s.marker == 0xe1
+        and base.startswith(
+            EXTENDED_XMP, s.payload, s.end
+        )
+    ]
 
-    check_app_segments(base, bs, True)
-    check_app_segments(gain, gs, False)
+    if not extension_segments:
+        return
+
+    regular_xmp = payload(
+        base, locate(base, bs, 0xe1, XMP), XMP
+    )
+
+    if not regular_xmp or b"HasExtendedXMP" not in regular_xmp:
+        raise GainMapError(
+            "Extended XMP has no primary packet reference."
+        )
+
+    guid = extended_xmp_guid(regular_xmp)
+    chunks = []
+    total = None
+
+    for segment in extension_segments:
+        p = payload(base, segment, EXTENDED_XMP)
+
+        if len(p) < 40 or p[:32].upper() != guid:
+            raise GainMapError(
+                "Extended XMP identifier mismatch."
+            )
+
+        expected_size = int.from_bytes(p[32:36], "big")
+        offset = int.from_bytes(p[36:40], "big")
+        part = p[40:]
+
+        if (
+            expected_size > LIMIT
+            or offset + len(part) > expected_size
+        ):
+            raise GainMapError(
+                "Invalid Extended XMP chunk bounds."
+            )
+
+        if total is None:
+            total = expected_size
+        elif total != expected_size:
+            raise GainMapError(
+                "Inconsistent Extended XMP lengths."
+            )
+
+        chunks.append((offset, part))
+
+    cursor = 0
+    content = bytearray()
+
+    for offset, part in sorted(chunks):
+        if offset != cursor:
+            raise GainMapError(
+                "Incomplete or overlapping Extended XMP."
+            )
+
+        content.extend(part)
+        cursor += len(part)
+
+    if cursor != total:
+        raise GainMapError(
+            "Incomplete Extended XMP."
+        )
+
+    if hashlib.md5(content).hexdigest().upper().encode() != guid:
+        raise GainMapError(
+            "Extended XMP checksum mismatch."
+        )
+
+
+@dataclass(frozen=True)
+class InspectedContainer:
+    layout: ContainerLayout
+    representation: str
+    base_header: object
+    gain_header: object | None
+    iso_xmp_reconcile_values: tuple[float, ...] | None = None
+
+
+def inspect_container_full(data, *, allow_iso_xmp_reconcile=False):
+    layout = split_components_full(data)
+    base = layout.primary
+    gain = layout.gain
+    video = layout.video
+    samsung_sef = layout.container_type == "samsung_sef_hdr"
+
+    bs = scan(base)[1]
+    check_app_segments(base, bs, True, samsung_sef=samsung_sef)
+    _validate_extended_xmp(base, bs)
+
+    bh = header(base)
+
+    # Motion Photo only (no HDR gain map)
+    if gain is None:
+        if layout.container_type == "motion_photo":
+            directory(base, bs, 0, len(video))
+            representation = "Motion Photo"
+        elif layout.container_type == "microvideo":
+            representation = "Legacy MicroVideo Motion Photo"
+        else:
+            raise GainMapError("Incomplete or unknown auxiliary representation.")
+        return InspectedContainer(
+            layout=layout,
+            representation=representation,
+            base_header=bh,
+            gain_header=None,
+            iso_xmp_reconcile_values=None,
+        )
+
+    gs = scan(gain)[1]
+    check_app_segments(gain, gs, False, samsung_sef=samsung_sef)
 
     primary_iso = payload(
         base, locate(base, bs, 0xe2, ISO), ISO
@@ -749,130 +1315,93 @@ def inspect_container(data):
 
     if (
         (primary_iso is None) != (gain_iso is None)
-        or bool(primary_xmp) != bool(gain_xmp)
         or (gain_iso is None and gain_xmp is None)
+        or (gain_xmp is not None and primary_xmp is None)
+        or (primary_xmp is not None and gain_xmp is None and gain_iso is None)
     ):
         raise GainMapError("Incomplete or unknown gain-map representation.")
 
     iso_values = None
+    iso_denoms = None
     xmp_values = None
+    reconcile_values = None
 
     if gain_iso is not None:
         if primary_iso != b"\0\0\0\0":
             raise GainMapError("Unsupported primary ISO version.")
 
-        iso_values = iso_parameters(gain_iso)
+        iso_values, iso_denoms = _iso_parameters_with_denoms(gain_iso)
 
     if gain_xmp is not None:
         xmp_values = xmp_parameters(gain_xmp)
 
     if iso_values is not None and xmp_values is not None:
-        if not all(
-            math.isclose(a, b, rel_tol=1e-5, abs_tol=1e-6)
-            for channel in iso_values
-            for a, b in zip(channel, xmp_values)
-        ):
-            raise GainMapError("Conflicting ISO and XMP gain-map parameters.")
+        if not _iso_xmp_within_rational_quantization(iso_values, iso_denoms, xmp_values):
+            # Per ISO/TS 21496-1 and Android Ultra HDR v1.1, ISO 21496-1 is
+            # authoritative when both representations are present. Only
+            # single-channel-equivalent ISO parameters can be safely reconciled
+            # into scalar hdrgm XMP; multi-channel conflicts remain blocked.
+            if allow_iso_xmp_reconcile and _iso_is_single_channel_equivalent(iso_values):
+                reconcile_values = iso_values[0]
+            else:
+                raise GainMapError("Conflicting ISO and XMP gain-map parameters.")
 
-    extension_segments = [
-        s for s in bs
-        if s.marker == 0xe1
-        and base.startswith(
-            EXTENDED_XMP, s.payload, s.end
-        )
-    ]
-
-    if extension_segments:
-        regular_xmp = payload(
-            base, locate(base, bs, 0xe1, XMP), XMP
-        )
-
-        if not regular_xmp or b"HasExtendedXMP" not in regular_xmp:
-            raise GainMapError(
-                "Extended XMP has no primary packet reference."
-            )
-
-        # Extended XMP must be complete and linked.
-        import re as _re
-
-        guid = extended_xmp_guid(regular_xmp)
-        chunks = []
-        total = None
-
-        for segment in extension_segments:
-            p = payload(base, segment, EXTENDED_XMP)
-
-            if len(p) < 40 or p[:32].upper() != guid:
-                raise GainMapError(
-                    "Extended XMP identifier mismatch."
-                )
-
-            expected_size = int.from_bytes(p[32:36], "big")
-            offset = int.from_bytes(p[36:40], "big")
-            part = p[40:]
-
-            if (
-                expected_size > LIMIT
-                or offset + len(part) > expected_size
-            ):
-                raise GainMapError(
-                    "Invalid Extended XMP chunk bounds."
-                )
-
-            if total is None:
-                total = expected_size
-            elif total != expected_size:
-                raise GainMapError(
-                    "Inconsistent Extended XMP lengths."
-                )
-
-            chunks.append((offset, part))
-
-        cursor = 0
-        content = bytearray()
-
-        for offset, part in sorted(chunks):
-            if offset != cursor:
-                raise GainMapError(
-                    "Incomplete or overlapping Extended XMP."
-                )
-
-            content.extend(part)
-            cursor += len(part)
-
-        if cursor != total:
-            raise GainMapError(
-                "Incomplete Extended XMP."
-            )
-
-        import hashlib as _hashlib
-
-        if _hashlib.md5(content).hexdigest().upper().encode() != guid:
-            raise GainMapError(
-                "Extended XMP checksum mismatch."
-            )
-
-    if gain_iso is not None and gain_xmp is not None:
+    if samsung_sef:
+        representation = "Samsung SEF Dual ISO/XMP" if (gain_iso and gain_xmp) else "Samsung SEF HDR"
+    elif gain_iso is not None and gain_xmp is not None:
         representation = "Dual ISO/XMP"
     elif gain_iso is not None:
         representation = "ISO 21496-1"
     else:
         representation = "Ultra HDR XMP"
 
-    bh = header(base)
     gh = header(gain)
-
     validate_gainmap_geometry(bh, gh)
 
-    return base, gain, representation, bh, gh
+    return InspectedContainer(
+        layout=layout,
+        representation=representation,
+        base_header=bh,
+        gain_header=gh,
+        iso_xmp_reconcile_values=reconcile_values,
+    )
 
 
-def metadata_signature(base, gain, motion_length=0):
+def inspect_container(data):
+    inspected = inspect_container_full(data, allow_iso_xmp_reconcile=False)
+    if inspected.layout.gain is None:
+        raise GainMapError("Missing HDR gain map.")
+    return (
+        inspected.layout.primary,
+        inspected.layout.gain,
+        inspected.representation,
+        inspected.base_header,
+        inspected.gain_header,
+    )
+
+
+def _normalize_xmp_lengths_for_signature(packet):
+    """Mask variable GainMap/MotionPhoto Item:Length values in attribute or element form."""
+    packet = re.sub(
+        rb'(\b[\w.-]+:Length\s*=\s*["\'])\d+(["\'])',
+        rb'\g<1>ITEM_LENGTH\g<2>',
+        packet,
+    )
+    packet = re.sub(
+        rb'(<[\w.-]+:Length>)\s*\d+\s*(</[\w.-]+:Length>)',
+        rb'\g<1>ITEM_LENGTH\g<2>',
+        packet,
+    )
+    return packet
+
+
+def metadata_signature(base, gain, motion_length=0, *, ignore_gain_xmp=False):
     """Preserved payloads, excluding the relocated MPF and EXIF geometry."""
 
     values = []
+    streams = ((0, base),) + (((1, gain),) if gain is not None else ())
 
-    for index, stream in enumerate((base, gain)):
+    for index, stream in streams:
         _, segments = scan(stream)
 
         for s in segments:
@@ -884,34 +1413,108 @@ def metadata_signature(base, gain, motion_length=0):
             if p.startswith((MPF, EXIF)):
                 continue
 
-            if s.marker == 0xeb and p.startswith(b"JP\0"):
+            if s.marker == 0xeb and _is_c2pa_app11(p):
+                continue
+
+            if index == 1 and ignore_gain_xmp and p.startswith(XMP):
                 continue
 
             if index == 0 and p.startswith(XMP):
-                info = directory(base, segments, len(gain), motion_length)
+                gain_len = len(gain) if gain is not None else 0
+                info = directory(base, segments, gain_len, motion_length)
 
                 if info:
                     _, packet = info
-
-                    p = re.sub(
-                        rb'(\b[\w.-]+:Length\s*=\s*["\'])'
-                        rb'\d+(["\'])',
-                        rb'\g<1>GAIN_LENGTH\g<2>',
-                        packet,
-                    )
+                    p = _normalize_xmp_lengths_for_signature(packet)
 
             values.append((index, s.marker, digest(p)))
 
     return sorted(values)
 
 
-def plan(source, operation, reported_auxiliary=False):
+def _update_gainmap_xmp_length(packet, old_gain_length, new_gain_length):
+    """Update only the GainMap item's Length in attribute or child-element syntax."""
+    old_bytes = str(old_gain_length).encode("ascii")
+    new_bytes = str(new_gain_length).encode("ascii")
+
+    # Match GainMap item block first when possible so MotionPhoto with equal length is untouched.
+    attr_pattern = (
+        rb'(?<=\s)([A-Za-z_][\w.-]*:Length\s*=\s*)'
+        rb'(["\'])'
+        + old_bytes
+        + rb'\2'
+    )
+    elem_pattern = (
+        rb'(<[A-Za-z_][\w.-]*:Length>\s*)'
+        + old_bytes
+        + rb'(\s*</[A-Za-z_][\w.-]*:Length>)'
+    )
+
+    # Scoped replacement inside the <Container:Item ...> containing GainMap
+    item_block_pattern = rb'<[A-Za-z_][\w.-]*:Item\b[^>]*?(?:/>|>.*?</[A-Za-z_][\w.-]*:Item>)'
+    updated_blocks = 0
+
+    def _replace_block(match):
+        nonlocal updated_blocks
+        block = match.group(0)
+        if b"GainMap" not in block:
+            return block
+        new_block, c1 = re.subn(
+            attr_pattern,
+            lambda m: m[1] + m[2] + new_bytes + m[2],
+            block,
+        )
+        if c1 == 1:
+            updated_blocks += 1
+            return new_block
+        new_block, c2 = re.subn(
+            elem_pattern,
+            lambda m: m[1] + new_bytes + m[2],
+            block,
+        )
+        if c2 == 1:
+            updated_blocks += 1
+            return new_block
+        return block
+
+    candidate = re.sub(item_block_pattern, _replace_block, packet, flags=re.DOTALL)
+    if updated_blocks == 1:
+        return candidate
+
+    # Fallback: single unambiguous match in packet
+    candidate, c1 = re.subn(
+        attr_pattern,
+        lambda m: m[1] + m[2] + new_bytes + m[2],
+        packet,
+    )
+    if c1 == 1:
+        return candidate
+
+    candidate, c2 = re.subn(
+        elem_pattern,
+        lambda m: m[1] + new_bytes + m[2],
+        packet,
+    )
+    if c2 == 1:
+        return candidate
+
+    raise GainMapError("Ambiguous gain-map XMP length.")
+
+
+def plan(source, operation, reported_auxiliary=False, *, allow_primary_reencode=False):
     data = protected_read(source)
     end, segments = scan(data)
 
-    has_markers = any(
-        locate(data, segments, marker, prefix) is not None
-        for marker, prefix in ((0xe2, MPF), (0xe2, ISO))
+    xmp_seg = locate(data, segments, 0xe1, XMP)
+    xmp_pkt = payload(data, xmp_seg, XMP) if xmp_seg else b""
+
+    has_markers = (
+        any(
+            locate(data, segments, marker, prefix) is not None
+            for marker, prefix in ((0xe2, MPF), (0xe2, ISO))
+        )
+        or b"Container:Directory" in xmp_pkt
+        or b"MicroVideo" in xmp_pkt
     )
 
     if end == len(data) and not has_markers:
@@ -922,8 +1525,15 @@ def plan(source, operation, reported_auxiliary=False):
 
         return None
 
-    base, gain, representation, bh, gh = inspect_container(data)
-    video = motion_video(data)
+    inspected = inspect_container_full(data, allow_iso_xmp_reconcile=True)
+    layout = inspected.layout
+    base = layout.primary
+    gain = layout.gain
+    video = layout.video
+    representation = inspected.representation
+    bh = inspected.base_header
+    gh = inspected.gain_header
+    samsung_sef = layout.container_type == "samsung_sef_hdr"
 
     eligible, detail = is_perfect_mcu_alignment(
         operation,
@@ -931,39 +1541,50 @@ def plan(source, operation, reported_auxiliary=False):
         bh.mcu_width, bh.mcu_height,
     )
 
-    if not eligible:
+    if eligible:
+        primary_method = "lossless"
+    elif allow_primary_reencode:
+        if shutil.which("magick") is None:
+            raise GainMapError(
+                "Primary full-frame re-encoding requires ImageMagick."
+            )
+        primary_method = "reencode"
+    else:
         raise GainMapError(
             "Primary JPEG cannot be transformed losslessly: " + detail
         )
 
-    gain_eligible, gain_detail = is_perfect_mcu_alignment(
-        operation,
-        gh.width, gh.height,
-        gh.mcu_width, gh.mcu_height,
-    )
+    gain_method = None
+    if gain is not None and gh is not None:
+        gain_eligible, _gain_detail = is_perfect_mcu_alignment(
+            operation,
+            gh.width, gh.height,
+            gh.mcu_width, gh.mcu_height,
+        )
 
-    gain_method = "lossless" if gain_eligible else "reencode"
+        gain_method = "lossless" if gain_eligible else "reencode"
 
-    if gain_method == "reencode":
-        # Gain-side EXIF and MPF may contain their own geometry or
-        # relative references. Do not copy those structures unchanged
-        # into a re-encoded image.
-        for segment in scan(gain)[1]:
-            if segment.marker not in range(0xe0, 0xf0):
-                continue
+        if gain_method == "reencode":
+            # Gain-side EXIF and multi-entry MPF may contain their own geometry
+            # or relative references. Only minimal version-only MPF is relocatable.
+            for segment in scan(gain)[1]:
+                if segment.marker not in range(0xe0, 0xf0):
+                    continue
 
-            p = payload(gain, segment)
+                p = payload(gain, segment)
 
-            if p.startswith((EXIF, MPF)):
+                if (p.startswith(EXIF) and not _is_minimal_gain_exif(p)) or (
+                    p.startswith(MPF) and not _is_minimal_gain_mpf(p)
+                ):
+                    raise GainMapError(
+                        "Gain-map re-encoding requires relocation of "
+                        "unsupported gain-side EXIF or MPF metadata."
+                    )
+
+            if shutil.which("magick") is None:
                 raise GainMapError(
-                    "Gain-map re-encoding requires relocation of "
-                    "unsupported gain-side EXIF or MPF metadata."
+                    "Gain-map re-encoding requires ImageMagick."
                 )
-
-        if shutil.which("magick") is None:
-            raise GainMapError(
-                "Gain-map re-encoding requires ImageMagick."
-            )
 
     def target(h):
         if operation in SWAPS_DIMENSIONS:
@@ -973,58 +1594,105 @@ def plan(source, operation, reported_auxiliary=False):
 
     c2pa_segments = [
         s for s in scan(base)[1]
-        if s.marker == 0xeb
-        and base.startswith(b"JP\0", s.payload, s.end)
+        if s.marker == 0xeb and _is_c2pa_app11(payload(base, s))
     ]
+    c2pa_removed = bool(c2pa_segments)
+    iso_xmp_reconciled = inspected.iso_xmp_reconcile_values is not None
+
+    disclosures = []
+    if primary_method == "reencode":
+        disclosures.append(
+            "The primary JPEG will be re-encoded at full resolution "
+            "(quality 95) because lossless transformation cannot retain "
+            "every pixel without cropping."
+        )
+    if gain_method == "reencode":
+        disclosures.append(
+            "The HDR gain map will be re-encoded at full resolution "
+            "(quality 95) because lossless transformation cannot retain "
+            "every gain-map pixel."
+            + (
+                " The primary JPEG remains lossless."
+                if primary_method == "lossless"
+                else ""
+            )
+        )
+    if c2pa_removed:
+        disclosures.append(
+            "C2PA Content Credentials are invalidated by transformation "
+            "and will be removed from the new image. The original file "
+            "is unchanged."
+        )
+    if iso_xmp_reconciled:
+        disclosures.append(
+            "Conflicting gain-map XMP metadata will be reconciled to match "
+            "the authoritative ISO 21496-1 gain-map parameters."
+        )
+    if video and operation != "identity":
+        disclosures.append(
+            "The embedded Motion Photo video will be preserved unchanged "
+            "and will not be rotated or flipped, so still-image and video "
+            "orientation may differ."
+        )
 
     return {
-        "c2pa_removed": bool(c2pa_segments),
+        "container_type": layout.container_type,
+        "c2pa_removed": c2pa_removed,
+        "iso_xmp_reconciled": iso_xmp_reconciled,
+        "samsung_sef": samsung_sef,
+        "sef_sha256": digest(layout.sef_suffix) if layout.sef_suffix else None,
         "representation": representation,
         "operation": operation,
+        "primary_method": primary_method,
+        "primary_quality": GAIN_REENCODE_QUALITY if primary_method == "reencode" else None,
         "motion_length": len(video),
         "motion_sha256": digest(video) if video else None,
         "gain_method": gain_method,
-        "gain_quality": 95 if gain_method == "reencode" else None,
+        "gain_quality": GAIN_REENCODE_QUALITY if gain_method == "reencode" else None,
+        "disclosures": disclosures,
         "source_sha256": digest(data),
         "base_dimensions": target(bh),
-        "gain_dimensions": target(gh),
+        "gain_dimensions": target(gh) if gh is not None else None,
         "metadata": [
             list(v) for v in metadata_signature(
-            base, gain, len(video)
-        )
+                base, gain, len(video),
+                ignore_gain_xmp=iso_xmp_reconciled,
+            )
         ],
     }
 
 
-def rebuild(base, gain, old_gain_length, video=b''):
+def rebuild(base, gain, old_gain_length, video=b'', *, layout=None):
     end, segments = scan(base)
 
-    if end != len(base) or scan(gain)[0] != len(gain):
-        raise GainMapError("Incomplete transformed JPEG.")
+    if end != len(base):
+        raise GainMapError("Incomplete transformed primary JPEG.")
+
+    if gain is not None and scan(gain)[0] != len(gain):
+        raise GainMapError("Incomplete transformed gain-map JPEG.")
+
+    primary_padding = layout.primary_padding if layout is not None else b""
+    between_padding = layout.between_padding if layout is not None else b""
+    trailing_padding = layout.trailing_padding if layout is not None else b""
+    order_seq = layout.order if layout is not None else (
+        ("Primary", "GainMap", "MotionPhoto") if video else ("Primary", "GainMap")
+    )
+    container_type = layout.container_type if layout is not None else "ultrahdr"
+
+    # Motion Photo without gain map
+    if gain is None:
+        if container_type == "microvideo":
+            result = base + primary_padding + video
+        else:
+            result = base + primary_padding + video + trailing_padding
+        inspect_container_full(result)
+        return result
 
     info = directory(base, segments, old_gain_length, len(video))
 
     if info:
         s, packet = info
-
-        pattern = (
-            rb'(?<=\s)([A-Za-z_][\w.-]*:Length\s*=\s*)'
-            rb'(["\'])'
-            + str(old_gain_length).encode()
-            + rb'\2'
-        )
-
-        packet, count = re.subn(
-            pattern,
-            lambda m: (
-                m[1] + m[2] + str(len(gain)).encode() + m[2]
-            ),
-            packet,
-        )
-
-        if count != 1:
-            raise GainMapError("Ambiguous gain-map XMP length.")
-
+        packet = _update_gainmap_xmp_length(packet, old_gain_length, len(gain))
         p = XMP + packet
 
         if len(p) + 2 > 65535:
@@ -1039,22 +1707,47 @@ def rebuild(base, gain, old_gain_length, video=b''):
         )
 
     _, segments = scan(base)
-    _, t, order, _, _ = mp_index(base, segments)
+    _, t, order, _, _, entry_offset = _mp_index_with_offset(base, segments)
 
     result = bytearray(base)
 
-    struct.pack_into(order+"I", result, t+54, len(base))
+    if order_seq == ("Primary", "MotionPhoto", "GainMap"):
+        gain_start = len(base) + len(primary_padding) + len(video) + len(between_padding)
+    else:
+        gain_start = len(base) + len(primary_padding)
+
+    struct.pack_into(order+"I", result, t + entry_offset + 4, len(base))
 
     struct.pack_into(
         order+"II", result,
-        t+70, len(gain), len(base)-t,
+        t + entry_offset + 20, len(gain), gain_start - t,
     )
 
-    result = bytes(result) + gain + video
+    if order_seq == ("Primary", "MotionPhoto", "GainMap"):
+        assembled = (
+            bytes(result)
+            + primary_padding
+            + video
+            + between_padding
+            + gain
+            + trailing_padding
+        )
+    else:
+        assembled = (
+            bytes(result)
+            + primary_padding
+            + gain
+            + between_padding
+            + video
+            + trailing_padding
+        )
 
-    inspect_container(result)
+    if layout is not None and layout.sef_suffix:
+        assembled = assembled + layout.sef_suffix
 
-    return result
+    inspect_container_full(assembled)
+
+    return assembled
 
 
 
@@ -1163,7 +1856,9 @@ def reencode_gainmap(data, operation, workspace):
 
         p = payload(data, segment)
 
-        if p.startswith((EXIF, MPF)):
+        if (p.startswith(EXIF) and not _is_minimal_gain_exif(p)) or (
+            p.startswith(MPF) and not _is_minimal_gain_mpf(p)
+        ):
             raise GainMapError(
                 "Gain-side EXIF or MPF metadata cannot be safely "
                 "relocated by the re-encoding fallback."
@@ -1193,7 +1888,7 @@ def reencode_gainmap(data, operation, workspace):
 
     # Remove encoder-generated APP metadata and restore the
     # qualified source APP segments, including gain-map XMP,
-    # ISO parameters, and applicable ICC information.
+    # ISO parameters, minimal version-only MPF, and applicable ICC.
     for segment in reversed(encoded_segments):
         if 0xe0 <= segment.marker <= 0xef:
             encoded = (
@@ -1231,6 +1926,97 @@ def reencode_gainmap(data, operation, workspace):
     ) != expected:
         raise GainMapError(
             "Re-encoded gain-map dimensions are incorrect."
+        )
+
+    gain_fallback_mae(
+        data, encoded, operation, workspace
+    )
+
+    checkpoint()
+    return encoded
+
+
+def reencode_primary(data, operation, workspace, *, samsung_sef=False):
+    """Transform a primary JPEG via full-frame re-encoding, preserving qualified APP metadata."""
+
+    checkpoint()
+
+    if operation not in _GAIN_D4_MAGICK:
+        raise GainMapError("Unsupported primary transformation.")
+
+    end, segments = scan(data)
+
+    if end != len(data):
+        raise GainMapError("Unexpected primary JPEG trailer.")
+
+    original_header = header(data)
+
+    application = []
+    for segment in segments:
+        if not 0xe0 <= segment.marker <= 0xef:
+            continue
+        p = payload(data, segment)
+        if segment.marker == 0xeb and _is_c2pa_app11(p):
+            continue
+        application.append(data[segment.start:segment.end])
+
+    encoded = _magick_gain(
+        data,
+        [
+            *_GAIN_D4_MAGICK[operation],
+            "-strip",
+            "-quality",
+            str(GAIN_REENCODE_QUALITY),
+            "jpeg:-",
+        ],
+        workspace,
+        "primary-input.jpg",
+    )
+
+    encoded_end, encoded_segments = scan(encoded)
+
+    if encoded_end != len(encoded):
+        raise GainMapError(
+            "Re-encoded primary JPEG has an unexpected trailer."
+        )
+
+    for segment in reversed(encoded_segments):
+        if 0xe0 <= segment.marker <= 0xef:
+            encoded = (
+                encoded[:segment.start]
+                + encoded[segment.end:]
+            )
+
+    encoded = (
+        encoded[:2]
+        + b"".join(application)
+        + encoded[2:]
+    )
+
+    if scan(encoded)[0] != len(encoded):
+        raise GainMapError(
+            "Reconstructed primary JPEG is incomplete."
+        )
+
+    output_header = header(encoded)
+
+    if operation in SWAPS_DIMENSIONS:
+        expected = (
+            original_header.height,
+            original_header.width,
+        )
+    else:
+        expected = (
+            original_header.width,
+            original_header.height,
+        )
+
+    if (
+        output_header.width,
+        output_header.height,
+    ) != expected:
+        raise GainMapError(
+            "Re-encoded primary JPEG dimensions are incorrect."
         )
 
     gain_fallback_mae(
@@ -1294,6 +2080,7 @@ def normalize_primary(base, operation, width, height,
             base.startswith(p, s.payload, s.end)
             for p in (MPF, ISO, XMP)
         )
+        or s.marker == 0xe4
     ]
 
     isolated = base
@@ -1324,8 +2111,14 @@ def normalize_primary(base, operation, width, height,
 
 
 def verify(data, approved):
-    base, gain, representation, bh, gh = inspect_container(data)
-    video = motion_video(data)
+    inspected = inspect_container_full(data, allow_iso_xmp_reconcile=False)
+    layout = inspected.layout
+    base = layout.primary
+    gain = layout.gain
+    video = layout.video
+    representation = inspected.representation
+    bh = inspected.base_header
+    gh = inspected.gain_header
 
     if (
         len(video) != approved.get("motion_length", 0)
@@ -1337,26 +2130,38 @@ def verify(data, approved):
             "Motion Photo video preservation verification failed."
         )
 
+    if approved.get("samsung_sef"):
+        if not layout.sef_suffix or digest(layout.sef_suffix) != approved.get("sef_sha256"):
+            raise GainMapError(
+                "Samsung SEF trailer verification failed."
+            )
+
+    streams = (base,) + ((gain,) if gain is not None else ())
     if any(
-        s.marker == 0xeb
-        for stream in (base, gain)
+        s.marker == 0xeb and _is_c2pa_app11(payload(stream, s))
+        for stream in streams
         for s in scan(stream)[1]
     ):
         raise GainMapError(
-            "C2PA or unqualified APP11 metadata remains in the output."
+            "C2PA metadata remains in the output."
         )
+
+    expected_gain_dims = approved.get("gain_dimensions")
+    actual_gain_dims = [gh.width, gh.height] if gh is not None else None
+    ignore_gain_xmp = bool(approved.get("iso_xmp_reconciled"))
 
     if (
         representation != approved["representation"]
         or [bh.width, bh.height] != approved["base_dimensions"]
-        or [gh.width, gh.height] != approved["gain_dimensions"]
+        or actual_gain_dims != expected_gain_dims
         or [
             list(v) for v in metadata_signature(
-            base, gain, len(video)
-        )
+                base, gain, len(video),
+                ignore_gain_xmp=ignore_gain_xmp,
+            )
         ] != approved["metadata"]
     ):
-        raise GainMapError("HDR preservation verification failed.")
+        raise GainMapError("HDR or Motion Photo preservation verification failed.")
 
 
 def execute(source, output, approved, orientation):
@@ -1365,9 +2170,16 @@ def execute(source, output, approved, orientation):
     if digest(data) != approved["source_sha256"]:
         raise GainMapError("HDR source changed since review.")
 
-    base, gain, _, _, _ = inspect_container(data)
-    video = motion_video(data)
+    inspected = inspect_container_full(
+        data,
+        allow_iso_xmp_reconcile=bool(approved.get("iso_xmp_reconciled")),
+    )
+    layout = inspected.layout
+    base = layout.primary
+    gain = layout.gain
+    video = layout.video
     operation = approved["operation"]
+    samsung_sef = layout.container_type == "samsung_sef_hdr"
 
     if (
         len(video) != approved.get("motion_length", 0)
@@ -1384,8 +2196,7 @@ def execute(source, output, approved, orientation):
 
         manifests = [
             s for s in segments
-            if s.marker == 0xeb
-            and base.startswith(b"JP\0", s.payload, s.end)
+            if s.marker == 0xeb and _is_c2pa_app11(payload(base, s))
         ]
 
         if not manifests:
@@ -1400,27 +2211,53 @@ def execute(source, output, approved, orientation):
         prefix=".kimng-hdr.", dir=Path(output).parent
     ) as workspace:
 
-        new_base = transform_jpeg(base, operation, workspace)
-
-        gain_method = approved.get("gain_method", "lossless")
-
-        if gain_method == "lossless":
-            new_gain = transform_jpeg(gain, operation, workspace)
+        primary_method = approved.get("primary_method", "lossless")
+        if primary_method == "lossless":
+            new_base = transform_jpeg(base, operation, workspace)
         elif (
-            gain_method == "reencode"
-            and approved.get("gain_quality") == GAIN_REENCODE_QUALITY
+            primary_method == "reencode"
+            and approved.get("primary_quality") == GAIN_REENCODE_QUALITY
         ):
-            new_gain = reencode_gainmap(
-                gain, operation, workspace
+            new_base = reencode_primary(
+                base, operation, workspace, samsung_sef=samsung_sef
             )
         else:
             raise GainMapError(
-                "Unrecognized or changed approved gain-map method."
+                "Unrecognized or changed approved primary transformation method."
             )
 
-        comparisons = [(base, new_base)]
+        new_gain = None
+        gain_method = approved.get("gain_method", "lossless" if gain is not None else None)
 
-        if gain_method == "lossless":
+        if gain is not None:
+            if gain_method == "lossless":
+                new_gain = transform_jpeg(gain, operation, workspace)
+            elif (
+                gain_method == "reencode"
+                and approved.get("gain_quality") == GAIN_REENCODE_QUALITY
+            ):
+                new_gain = reencode_gainmap(
+                    gain, operation, workspace
+                )
+            else:
+                raise GainMapError(
+                    "Unrecognized or changed approved gain-map method."
+                )
+
+            if approved.get("iso_xmp_reconciled"):
+                if inspected.iso_xmp_reconcile_values is None:
+                    raise GainMapError(
+                        "Approved ISO/XMP reconciliation no longer matches the source."
+                    )
+                new_gain = reconcile_gain_xmp(
+                    new_gain, inspected.iso_xmp_reconcile_values
+                )
+
+        comparisons = []
+        if primary_method == "lossless":
+            comparisons.append((base, new_base))
+
+        if gain is not None and gain_method == "lossless":
             comparisons.append((gain, new_gain))
 
         for original, transformed in comparisons:
@@ -1448,7 +2285,20 @@ def execute(source, output, approved, orientation):
             orientation, workspace,
         )
 
-        result = rebuild(new_base, new_gain, len(gain), video)
+        old_gain_len = len(gain) if gain is not None else 0
+        result = rebuild(new_base, new_gain, old_gain_len, video, layout=layout)
+
+        if samsung_sef:
+            from kim_samsung_sef import SEFError, assemble_samsung_hdr
+            try:
+                core_end, _ = scan(result)
+                core_primary = result[:core_end]
+                core_gain = result[core_end:len(result) - len(layout.sef_suffix)]
+                result = assemble_samsung_hdr(
+                    data, core_primary, core_gain, scan_jpeg=scan
+                )
+            except SEFError as exc:
+                raise GainMapError(f"Samsung SEF reconstruction failed: {exc}") from exc
 
         verify(result, approved)
 

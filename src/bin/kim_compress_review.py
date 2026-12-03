@@ -385,10 +385,6 @@ def review(plan_path, request_path, policy, destination, interactive, options):
 
         summary.setText(message)
 
-        if pending == 0 and ready == 0 and blocked_total:
-            details.show()
-            details_button.setText("Hide details")
-
         apply.setEnabled(
             bool(records) and ready == len(records)
             and not blocked and not errors and not destination_dirty
