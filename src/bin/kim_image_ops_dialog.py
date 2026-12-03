@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Shared visual controls for standalone and Recipe crop / visible overlays."""
 from kim_dialog_buttons import style_button, style_button_box
+from kim_review_ui import remember_dialog_size, restore_splitter
+from PySide6.QtCore import QSettings
 import copy
 from collections import OrderedDict
 import html
@@ -23,6 +25,7 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QColorDialog, QComboBox,
 from kim_image_ops import (ANCHORS, ASPECTS, CROP_DEFAULTS, KINDS, OVERLAY_DEFAULTS,
     PLACEMENTS, TEXT_FIELDS, CAMERA_FIELDS, camera_fields, crop_plan, crop_ratio, watermark_fields)
 from kim_recipe_core import RecipeError, validate
+from kim_image_ops import linked_dimensions
 
 
 def paint_checkerboard(painter, rect):
@@ -575,7 +578,8 @@ class ImageOperationDialog(QDialog):
         self.loading = True; self.worker = None; self.generation = 0; self.pending = False; self.closing = False
         self.dimensions = None; self.checked_generation = None
         self.fields = {}
-        self.setWindowTitle('KIMng - Crop images' if self.crop and self.standalone else 'Crop image' if self.crop else 'KIMng - Add watermark / overlay'); self.resize(1100, 820)
+        self._target_axis = 'width'
+        self.setWindowTitle('KIMng - Crop Images' if self.crop and self.standalone else 'Crop image' if self.crop else 'KIMng - Add watermark / overlay'); self.resize(1100, 820)
         if self.standalone and not self.crop:
             self.setWindowTitle('KIMng - Add watermark - Settings')
             self.resize(1120, 690)
@@ -602,6 +606,15 @@ class ImageOperationDialog(QDialog):
         split.handle(1).setToolTip('Drag to resize the controls and image preview')
         split.setStretchFactor(0, 0); split.setStretchFactor(1, 1)
         split.setSizes([420, 700])
+
+        if self.standalone and self.crop:
+            scroll.setMinimumWidth(420)
+            self.form.setVerticalSpacing(8)
+            self.form.setHorizontalSpacing(12)
+            self.form.setFieldGrowthPolicy(
+                QFormLayout.AllNonFixedFieldsGrow
+            )
+
         if self.standalone and not self.crop:
             scroll.setMinimumWidth(300)
             split.setStretchFactor(0, 1)
@@ -648,7 +661,7 @@ class ImageOperationDialog(QDialog):
         elif self.standalone:
             self.table.hide()
             self.batch_summary = QLabel(
-                f'{len(self.files)} images selected. '
+                f"{len(self.files)} image{'s' if len(self.files) != 1 else ''} selected. "
                 'Final validation occurs in Review Changes.'
             )
             self.batch_summary.setWordWrap(True)
@@ -674,6 +687,18 @@ class ImageOperationDialog(QDialog):
         )
         if self.standalone and not self.crop:
             self.apply.setText('Review Changes')
+
+        if self.standalone and self.crop:
+            self.apply.setText('Review Changes…')
+            style_button(
+                self.apply, 'review', workflow_colors=True
+            )
+            style_button(
+                self.buttons.button(QDialogButtonBox.Cancel),
+                'cancel',
+                workflow_colors=True,
+            )
+
         self.buttons.accepted.connect(self.accept); self.buttons.rejected.connect(self.reject); layout.addWidget(self.buttons)
         self.timer = QTimer(self); self.timer.setSingleShot(True); self.timer.setInterval(250); self.timer.timeout.connect(self.refresh)
         self.canvas.message = (
@@ -681,6 +706,22 @@ class ImageOperationDialog(QDialog):
             if self.files else 'Choose an image to preview.'
         )
         self.canvas.update()
+
+        if self.standalone and self.crop:
+            remember_dialog_size(
+                self, 'CropSettings', QSize(1100, 760)
+            )
+
+            settings = QSettings('KIMng', 'CropSettings')
+            restore_splitter(
+                split, settings, 'splitter', [420, 700]
+            )
+            self.finished.connect(
+                lambda _: settings.setValue(
+                    'splitter', split.sizes()
+                )
+            )
+
         self.loading = False; self.sync_visibility(); self.schedule()
 
     def combo(self, key, title, values):
@@ -717,15 +758,44 @@ class ImageOperationDialog(QDialog):
             'Drag the crop edges to resize, or drag inside to move.'
         )
         hint.setWordWrap(True); self.form.addRow(hint)
+        if self.standalone:
+            self.manual_details = QPushButton(
+                'Show advanced positioning'
+            )
+            self.manual_details.setCheckable(True)
+            self.manual_details.setAutoDefault(False)
+            self.manual_details.toggled.connect(
+                self.toggle_manual_details
+            )
+            self.form.addRow(self.manual_details)
+
         for key, title in [('x', 'Manual left (%)'), ('y', 'Manual top (%)'), ('w', 'Manual width (%)'), ('h', 'Manual height (%)')]:
             widget = QDoubleSpinBox(); widget.setRange(0 if key in ('x', 'y') else .001, 100); widget.setDecimals(3)
             widget.setValue(self.step[key] * 100); widget.setAccessibleName(title); self.fields[key] = widget; self.form.addRow(title, widget)
             widget.valueChanged.connect(lambda *_, k=key: self.control_changed(k))
         resize_note = QLabel('Output size')
-        resize_note.setWordWrap(True); self.form.addRow(resize_note)
+        font = resize_note.font()
+        font.setBold(True)
+        resize_note.setFont(font)
+        resize_note.setWordWrap(True)
+        self.form.addRow(resize_note)
         self.check('resize', 'Resize after cropping')
         self.spin('target_width', 'Target width (pixels)', 1, 100000); self.spin('target_height', 'Target height (pixels)', 1, 100000)
         self.check('upscale', 'Allow enlargement of cropped output')
+
+        if self.standalone:
+            self.linked_size_note = QLabel(
+                'Width and height stay proportional to the crop.'
+            )
+            self.linked_size_note.setWordWrap(True)
+            self.form.addRow(self.linked_size_note)
+
+    def toggle_manual_details(self, expanded):
+        self.manual_details.setText(
+            'Hide advanced positioning' if expanded
+            else 'Show advanced positioning'
+        )
+        self.sync_visibility()
 
     def watermark_heading(self, title):
         if not self.standalone or self.crop:
@@ -848,7 +918,14 @@ class ImageOperationDialog(QDialog):
         self.output_format.setAccessibleName('Output image format'); self.form.addRow('Format', self.output_format)
         self.output_format.currentIndexChanged.connect(self.schedule)
         self.destination = QComboBox()
-        for label, value in [('Beside each original', 'beside'), ('Subfolder beside each original', 'subfolder'), ('One directory', 'directory')]: self.destination.addItem(label, value)
+        destination_subject = 'source' if self.crop else 'original'
+
+        for label, value in (
+            (f'Beside each {destination_subject}', 'beside'),
+            (f'Subfolder beside each {destination_subject}', 'subfolder'),
+            ('One directory', 'directory'),
+        ):
+            self.destination.addItem(label, value)
         self.form.addRow('Destination', self.destination); self.destination.currentIndexChanged.connect(self.schedule)
         self.folder = QLineEdit('cropped' if self.crop else 'watermarked'); self.form.addRow('Subfolder', self.folder); self.folder.textChanged.connect(self.schedule)
         self.directory = QLineEdit(); self.form.addRow('Directory', self.directory); self.directory.textChanged.connect(self.schedule)
@@ -909,6 +986,11 @@ class ImageOperationDialog(QDialog):
         self.step[key] = value
         self.loading = True
         if self.crop:
+            if self.standalone:
+                if key == 'target_width':
+                    self._target_axis = 'width'
+                elif key == 'target_height':
+                    self._target_axis = 'height'
             if (key == 'placement' and value == 'manual') or (key == 'area' and value == 'manual'):
                 r = self.canvas.selection
                 for k, v in zip(('x', 'y', 'w', 'h'), (r.x(), r.y(), r.width(), r.height())): self.set_field(k, v)
@@ -942,12 +1024,31 @@ class ImageOperationDialog(QDialog):
     def sync_visibility(self):
         if self.crop:
             for key in ('ratio_width', 'ratio_height'): self.form.setRowVisible(self.fields[key], self.step['aspect'] == 'custom')
-            self.form.setRowVisible(
-                self.fields[key],
-                self.step['area'] == 'pixels'
-            )
-            for key in ('x', 'y', 'w', 'h'): self.form.setRowVisible(self.fields[key], self.step['area'] == 'manual')
+            for key in ('crop_width', 'crop_height'):
+                self.form.setRowVisible(
+                    self.fields[key],
+                    self.step['area'] == 'pixels'
+                )
+
+            manual = self.step['area'] == 'manual'
+            expanded = True
+
+            if self.standalone:
+                self.form.setRowVisible(
+                    self.manual_details, manual
+                )
+                expanded = self.manual_details.isChecked()
+
+            for key in ('x', 'y', 'w', 'h'):
+                self.form.setRowVisible(
+                    self.fields[key], manual and expanded
+                )
             for key in ('target_width', 'target_height', 'upscale'): self.form.setRowVisible(self.fields[key], self.step['resize'])
+            if self.standalone:
+                self.form.setRowVisible(
+                    self.linked_size_note,
+                    self.step['resize'],
+                )
         else:
             kind = self.step['kind']; text = kind != 'image'
             self.form.setRowVisible(self.camera_grid, kind == 'camera')
@@ -981,6 +1082,22 @@ class ImageOperationDialog(QDialog):
             width, height = self.dimensions
             if not keep_drag: self.canvas.selection = QRectF(result['x'] / width, result['y'] / height, result['width'] / width, result['height'] / height)
             self.canvas.ratio = crop_ratio(step, width, height); self.canvas.update()
+            if self.standalone and self.step['resize']:
+                axis = self._target_axis
+                key = 'target_' + axis
+
+                tw, th = linked_dimensions(
+                    result['width'],
+                    result['height'],
+                    self.step[key],
+                    axis,
+                )
+
+                self.set_field('target_width', tw)
+                self.set_field('target_height', th)
+
+            output = crop_plan(width, height, self.step)
+
             unchanged = (
                 result['x'] == 0
                 and result['y'] == 0
@@ -990,15 +1107,20 @@ class ImageOperationDialog(QDialog):
             )
             self.geometry.setText(
                 f"Preview: {width} × {height} → "
-                f"{result['output_width']} × "
-                f"{result['output_height']} pixels"
+                f"{output['output_width']} × "
+                f"{output['output_height']} pixels"
                 + (" (no crop)" if unchanged else "")
             )
             if self.step['area'] != 'pixels':
                 for key, v in (('crop_width', result['width']), ('crop_height', result['height'])):
                     self.step[key] = v
                     self.fields[key].blockSignals(True); self.fields[key].setValue(v); self.fields[key].blockSignals(False)
-        except RecipeError as exc: self.geometry.setText(str(exc))
+            return True
+        except (RecipeError, ValueError) as exc:
+            self.geometry.setText(str(exc))
+            if self.standalone:
+                self.apply.setEnabled(False)
+            return False
 
     def build_recipe(self):
         step = copy.deepcopy(self.step); step['enabled'] = True
@@ -1038,13 +1160,12 @@ class ImageOperationDialog(QDialog):
             self.checked_generation = None
             self.sync_visibility()
             try:
+                if not self.update_crop_boundary():
+                    self.apply.setEnabled(False)
+                    return
+
                 self.build_recipe()
-                from kim_image_ops import crop_plan
-                crop_plan(
-                    *self.dimensions,
-                    dict(self.step, resize=False)
-                )
-                self.update_crop_boundary()
+                crop_plan(*self.dimensions, self.step)
             except (RecipeError, OSError, ValueError) as exc:
                 self.status.setText(str(exc))
                 self.apply.setEnabled(False)
@@ -1117,15 +1238,17 @@ class ImageOperationDialog(QDialog):
                 self._crop_preview_source = worker.sample
                 self.canvas.message = ''
                 self.canvas.update()
-                self.update_crop_boundary()
+                valid_crop = self.update_crop_boundary()
 
                 self.batch_summary.setText(
-                    f'{len(self.files)} images selected. '
+                    f"{len(self.files)} image{'s' if len(self.files) != 1 else ''} selected. "
                     'Final validation occurs in Review Changes.'
                 )
                 self.status.setText('')
-                self.checked_generation = self.generation
-                self.apply.setEnabled(True)
+                self.checked_generation = (
+                    self.generation if valid_crop else None
+                )
+                self.apply.setEnabled(bool(valid_crop))
             else:
                 self._crop_preview_source = None
                 self.canvas.image = QImage()

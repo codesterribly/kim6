@@ -1114,20 +1114,37 @@ def source_identity(info):
     return (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
 
 
-def directory_binding(directory):
+def directory_binding(directory, *, allow_aliases=False):
     """Bind every path component without following symlinks, including ancestors.
 
     Only the final component may be absent (a new approved directory). Its
     existing parent is still bound and mkdir must subsequently create it anew.
     """
     directory = Path(directory)
-    fd = os.open(directory.anchor, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    flags = os.O_RDONLY | os.O_DIRECTORY
+
+    if not allow_aliases:
+        flags |= os.O_NOFOLLOW
+
+    fd = os.open(
+        directory.anchor,
+        os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    )
     identities = [source_identity(os.fstat(fd))[:2]]
     try:
         for index, part in enumerate(directory.parts[1:], 1):
             try:
-                child = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
+                child = os.open(part, flags, dir_fd=fd)
             except FileNotFoundError:
+                try:
+                    os.stat(part, dir_fd=fd, follow_symlinks=False)
+                except FileNotFoundError:
+                    pass
+                else:
+                    raise RecipeError(
+                        'Destination contains an unavailable directory alias'
+                    )
+
                 for remaining in directory.parts[index:]:
                     component(remaining)
                     identities.append(None)
@@ -1138,6 +1155,10 @@ def directory_binding(directory):
     finally:
         os.close(fd)
     return tuple(identities)
+
+
+def recipe_directory_binding(directory):
+    return directory_binding(directory, allow_aliases=True)
 
 
 def output_key(item):
@@ -1196,10 +1217,29 @@ class Plan:
     row: PreviewRow
 
 
+def resolve_existing_directory(directory):
+    """Resolve an existing directory alias before protected binding."""
+    try:
+        resolved = Path(directory).resolve(strict=True)
+    except (OSError, RuntimeError) as exc:
+        raise RecipeError(
+            'Destination directory is unavailable: '
+            + str(directory) + ': ' + str(exc)
+        ) from exc
+
+    if not resolved.is_dir():
+        raise RecipeError(
+            'Destination is not a directory: ' + str(directory)
+        )
+
+    return resolved
+
+
 def destination_for(recipe, source, chosen=None, create=False, *, state=None):
     dest = recipe['destination']
     if dest['mode'] == 'beside':
         directory = source.parent
+        resolve_existing_directory(directory)
     elif dest['mode'] == 'subfolder':
         parts = subfolder_parts(dest['folder'], allow_date_tokens=True)
         resolved_parts = []
@@ -1220,6 +1260,7 @@ def destination_for(recipe, source, chosen=None, create=False, *, state=None):
                 raise RecipeError('Choose a destination directory')
         else:
             root = source.parent
+        resolve_existing_directory(root)
         directory = root
         for part in resolved_parts:
             directory = directory / part
@@ -1233,7 +1274,10 @@ def destination_for(recipe, source, chosen=None, create=False, *, state=None):
         directory = Path(chosen or ('' if dest['ask'] else dest.get('path', '')))
         if not directory.is_absolute():
             raise RecipeError('Choose a destination directory')
-    if directory.is_symlink() or (directory.exists() and not directory.is_dir()):
+        if directory != directory.parent:
+            resolve_existing_directory(directory.parent)
+
+    if directory.exists() and not directory.is_dir():
         raise RecipeError('Unsafe destination directory')
     if not directory.exists():
         if create:
@@ -1245,7 +1289,7 @@ def destination_for(recipe, source, chosen=None, create=False, *, state=None):
         if check.is_symlink():
             raise RecipeError('Unsafe destination directory')
         check = check.parent
-    if check.is_symlink() or not check.is_dir():
+    if not check.is_dir():
         raise RecipeError('Unsafe destination directory')
     if not os.access(check, os.W_OK | os.X_OK):
         raise RecipeError('Destination is not writable')
@@ -1265,7 +1309,7 @@ def plan(recipe, source, index=1, chosen=None, create=False):
     if (before.st_dev,before.st_ino,before.st_size,before.st_mtime_ns,before.st_ctime_ns) != (after.st_dev,after.st_ino,after.st_size,after.st_mtime_ns,after.st_ctime_ns):
         raise RecipeError('Source changed during inspection; try again')
     directory = destination_for(recipe, source, chosen, create, state=state)
-    binding = directory_binding(directory) if directory is not None else None
+    binding = recipe_directory_binding(directory) if directory is not None else None
     from kim_process import stage as job_stage
     job_stage('Planning output filename')
     name = component(state['name']) + '.' + state['extension']
@@ -1276,7 +1320,7 @@ def plan(recipe, source, index=1, chosen=None, create=False):
     row.warnings.extend(state.get('warnings', []))
     row.properties['_proposed_output'] = proposed
     if directory is not None:
-        if directory_binding(directory) != binding:
+        if recipe_directory_binding(directory) != binding:
             raise RecipeError('Destination directory changed during inspection; review again')
         row.approved = ApprovedOutput(str(source), row.identity, proposed,
                                       binding, json.dumps(recipe), json.dumps(state))
@@ -1340,7 +1384,7 @@ def rebind_review_row(recipe, previous, chosen=None):
     if directory is None:
         raise RecipeError('Choose an output directory.')
 
-    binding = directory_binding(directory)
+    binding = recipe_directory_binding(directory)
 
     # Always allocate from the original naming pattern,
     # never from a previously collision-numbered filename.
@@ -1365,7 +1409,7 @@ def rebind_review_row(recipe, previous, chosen=None):
             'Source changed during destination planning.'
         )
 
-    if directory_binding(directory) != binding:
+    if recipe_directory_binding(directory) != binding:
         raise RecipeError(
             'Destination directory changed during review.'
         )
@@ -1762,7 +1806,7 @@ def publish(stage, directory_fd, name):
 
 def verify_directory_binding(directory, binding):
     try:
-        if directory_binding(directory) == binding: return
+        if recipe_directory_binding(directory) == binding: return
     except OSError:
         pass
     raise RecipeError('Destination directory changed since review; review again')
@@ -1785,8 +1829,11 @@ def open_approved_directory(item, cache, stack):
         cur_path = Path(parts[0])
         for i in range(1, len(parts)):
             cur_path = cur_path / parts[i]
-            if i > deepest and str(cur_path) in created_map:
-                effective_expected[i] = created_map[str(cur_path)]
+            parent_identity = effective_expected[i - 1]
+            created_key = (parent_identity, parts[i])
+
+            if i > deepest and created_key in created_map:
+                effective_expected[i] = created_map[created_key]
         verify_directory_binding(directory, tuple(effective_expected))
 
         # Walk from deepest existing/batch-created ancestor to target, creating missing levels safely.
@@ -1797,18 +1844,25 @@ def open_approved_directory(item, cache, stack):
                 part = parts[i]
                 cur_path = cur_path / part
                 exp_id = effective_expected[i]
+                parent_identity = source_identity(os.fstat(cur_fd))[:2]
+
                 if exp_id is None:
                     # Must not exist yet (any independent creation fails closed).
                     os.mkdir(part, mode=0o700, dir_fd=cur_fd)
                     os.fsync(cur_fd)
-                child = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=cur_fd)
+                flags = os.O_RDONLY | os.O_DIRECTORY
+
+                if exp_id is None:
+                    flags |= os.O_NOFOLLOW
+
+                child = os.open(part, flags, dir_fd=cur_fd)
                 os.close(cur_fd)
                 cur_fd = child
                 actual_id = source_identity(os.fstat(cur_fd))[:2]
                 if exp_id is not None and actual_id != exp_id:
                     raise RecipeError('Destination directory changed since review')
                 if exp_id is None:
-                    created_map[str(cur_path)] = actual_id
+                    created_map[(parent_identity, part)] = actual_id
             fd = cur_fd
             cur_fd = None
         finally:
@@ -1816,7 +1870,7 @@ def open_approved_directory(item, cache, stack):
                 os.close(cur_fd)
 
         stack.callback(os.close, fd)
-        binding = directory_binding(directory)
+        binding = recipe_directory_binding(directory)
         if binding[:deepest + 1] != expected[:deepest + 1] or source_identity(os.fstat(fd))[:2] != binding[-1]:
             raise RecipeError('Destination directory changed since review')
         cache[key] = fd, binding, item.destination
@@ -1907,6 +1961,15 @@ def execute(recipe, sources, chosen=None, progress=None, start_index=1,
                         if not output.is_file() or output.is_symlink() or output.stat().st_size == 0:
                             raise RecipeError('Missing or invalid staged output')
                         media_handler.verify(output, state)
+
+                        current_directory = destination_for(
+                            recipe, source_path, chosen, state=state
+                        )
+                        if current_directory != directory:
+                            raise RecipeError(
+                                'Approved destination changed during execution; review again'
+                            )
+
                         verify_directory_binding(directory, binding)
                         current = os.stat(source_path, follow_symlinks=False)
                         if not stat.S_ISREG(current.st_mode) or source_identity(current) != item.identity:

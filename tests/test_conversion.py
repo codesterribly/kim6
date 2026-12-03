@@ -317,16 +317,34 @@ class ConversionTests(unittest.TestCase):
 
         def wait_for_plan():
             deadline = time.monotonic() + 20
-            while (
-                dialog.worker is not None
-                and time.monotonic() < deadline
-            ):
+
+            while time.monotonic() < deadline:
                 app.processEvents()
+
+                if dialog.failure is not None:
+                    self.fail(
+                        "Convert inspection failed: "
+                        + str(dialog.failure)
+                    )
+
+                if (
+                    dialog.worker is None
+                    and dialog.plan is not None
+                    and not dialog.initial_plan_pending
+                ):
+                    break
+
                 time.sleep(0.01)
 
-            app.processEvents()
-            self.assertIsNone(dialog.worker)
-            self.assertIsNotNone(dialog.plan)
+            self.assertIsNone(
+                dialog.worker,
+                "Convert inspection worker did not finish."
+            )
+            self.assertIsNotNone(
+                dialog.plan,
+                "Convert inspection did not produce a plan. "
+                + str(dialog.failure or dialog.view.summary.text())
+            )
 
         try:
             dialog.show()
@@ -503,6 +521,149 @@ class ConversionTests(unittest.TestCase):
         result = self.workspace.dispatch("convert", "png", alias / self.source.name)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assert_real_image(self.source.with_suffix(".png"), "PNG")
+        self.assert_clean()
+
+
+    def test_review_preserves_logical_conversion_paths(self):
+        from kim_preview import build_plan, convert_approval_plan
+
+        alias = self.workspace.path("alias")
+        alias.symlink_to(self.source.parent, target_is_directory=True)
+
+        selected = alias / self.source.name
+        target = selected.with_suffix(".png")
+
+        plan = build_plan(
+            "convert", "create",
+            [str(selected)],
+            {"format": "png"},
+            [str(target)],
+        )
+
+        entry = convert_approval_plan(plan)["entries"][0]
+
+        self.assertEqual(entry["source"], str(selected))
+        self.assertEqual(entry["target"], str(target))
+        self.assertEqual(entry["rows"][0][2], str(alias))
+
+        info = self.source.parent.stat()
+        self.assertEqual(
+            entry["destination"]["parent"],
+            [info.st_dev, info.st_ino],
+        )
+
+    def test_review_alias_collision_keys_are_physical(self):
+        from kim_preview import allocate
+
+        alias = self.workspace.path("alias")
+        alias.symlink_to(self.source.parent, target_is_directory=True)
+
+        reserved = set()
+
+        first = self.source.with_suffix(".png")
+        second = alias / first.name
+
+        first_target = allocate(
+            str(self.source), str(first), "create", reserved,
+            preserve_alias=True,
+        )
+
+        second_target = allocate(
+            str(self.source), str(second), "create", reserved,
+            preserve_alias=True,
+        )
+
+        self.assertEqual(first_target, str(first))
+        self.assertEqual(
+            second_target,
+            str(alias / (first.stem + "_1.png")),
+        )
+
+    def test_reviewed_conversion_alias_publication(self):
+        import tempfile
+        from kim_preview import (
+            build_plan, convert_approval_plan,
+            publish_reviewed_conversion,
+        )
+
+        physical = self.workspace.path("destination")
+        physical.mkdir()
+
+        alias = self.workspace.path("destination-alias")
+        alias.symlink_to(physical, target_is_directory=True)
+
+        target = alias / "converted.png"
+
+        plan = build_plan(
+            "convert", "create",
+            [str(self.source)],
+            {"format": "png"},
+            [str(target)],
+        )
+
+        entry = convert_approval_plan(plan)["entries"][0]
+
+        fixture = self.workspace.png("fixture.png")
+        before = self.workspace.observe(self.source)
+
+        with tempfile.TemporaryDirectory(
+            prefix=".kimng-stage.", dir=physical
+        ) as scratch:
+            stage = Path(scratch) / "converted.png"
+            shutil.copyfile(fixture, stage)
+
+            publish_reviewed_conversion(entry, stage)
+
+        self.assertEqual(entry["target"], str(target))
+        self.assertTrue((physical / target.name).is_file())
+        self.assertEqual(self.workspace.observe(self.source), before)
+        self.assert_clean()
+
+    def test_reviewed_conversion_alias_redirection_blocks_publication(self):
+        import tempfile
+        from kim_preview import (
+            build_plan, convert_approval_plan,
+            publish_reviewed_conversion,
+        )
+
+        first = self.workspace.path("first")
+        second = self.workspace.path("second")
+        first.mkdir()
+        second.mkdir()
+
+        alias = self.workspace.path("destination-alias")
+        alias.symlink_to(first, target_is_directory=True)
+
+        target = alias / "converted.png"
+
+        plan = build_plan(
+            "convert", "create",
+            [str(self.source)],
+            {"format": "png"},
+            [str(target)],
+        )
+
+        entry = convert_approval_plan(plan)["entries"][0]
+        fixture = self.workspace.png("fixture.png")
+        before = self.workspace.observe(self.source)
+
+        with tempfile.TemporaryDirectory(
+            prefix=".kimng-stage.", dir=first
+        ) as scratch:
+            stage = Path(scratch) / "converted.png"
+            shutil.copyfile(fixture, stage)
+
+            alias.unlink()
+            alias.symlink_to(second, target_is_directory=True)
+
+            with self.assertRaisesRegex(
+                ValueError, "Destination changed"
+            ):
+                publish_reviewed_conversion(entry, stage)
+
+        self.assertFalse((first / target.name).exists())
+        self.assertFalse((second / target.name).exists())
+        self.assertEqual(self.workspace.observe(self.source), before)
         self.assert_clean()
 
     def test_same_format_overwrite_is_unchanged_noop(self):

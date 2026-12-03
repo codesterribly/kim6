@@ -202,6 +202,263 @@ class RecipePublicationSafety(unittest.TestCase):
         self.assertFalse(result['ok'])
         self.assertEqual(list((self.root / 'new').iterdir()), [])
 
+
+    def test_directory_alias_beside_source(self):
+        real = self.root / 'mounted'
+        real.mkdir()
+        nested = real / 'images'
+        nested.mkdir()
+
+        source = nested / 'sample.png'
+        source.write_bytes(self.before[0])
+
+        alias = self.root / 'newstuff'
+        alias.symlink_to(real, target_is_directory=True)
+
+        selected = alias / 'images' / source.name
+
+        rows = core.preview(self.recipe, [selected])
+        self.assertEqual(rows[0].problems, [])
+        self.assertEqual(
+            Path(rows[0].output).parent,
+            alias / 'images'
+        )
+
+        approved = core.approve_rows(
+            self.recipe, [selected], rows
+        )
+
+        results = core.execute(
+            self.recipe, [selected], approved_plan=approved
+        )
+
+        self.assertTrue(results[0]['ok'], results)
+        self.assertEqual(results[0]['output'], rows[0].output)
+        self.assertTrue(Path(rows[0].output).is_file())
+        self.assertEqual(source.read_bytes(), self.before[0])
+
+    def test_direct_parent_directory_alias(self):
+        real = self.root / 'mounted'
+        real.mkdir()
+
+        source = real / 'sample.png'
+        source.write_bytes(self.before[0])
+
+        alias = self.root / 'alias'
+        alias.symlink_to(real, target_is_directory=True)
+        selected = alias / source.name
+
+        rows = core.preview(self.recipe, [selected])
+        self.assertEqual(rows[0].problems, [])
+
+        approved = core.approve_rows(
+            self.recipe, [selected], rows
+        )
+
+        results = core.execute(
+            self.recipe, [selected], approved_plan=approved
+        )
+
+        self.assertTrue(results[0]['ok'], results)
+        self.assertEqual(
+            Path(results[0]['output']).parent,
+            alias
+        )
+        self.assertEqual(source.read_bytes(), self.before[0])
+
+    def test_redirected_directory_alias_blocks_execution(self):
+        first = self.root / 'first'
+        second = self.root / 'second'
+        first.mkdir()
+        second.mkdir()
+
+        source = first / 'sample.png'
+        source.write_bytes(self.before[0])
+        (second / source.name).write_bytes(self.before[0])
+
+        alias = self.root / 'alias'
+        alias.symlink_to(first, target_is_directory=True)
+        selected = alias / source.name
+
+        rows = core.preview(self.recipe, [selected])
+        self.assertEqual(rows[0].problems, [])
+
+        approved = core.approve_rows(
+            self.recipe, [selected], rows
+        )
+
+        alias.unlink()
+        alias.symlink_to(second, target_is_directory=True)
+
+        results = core.execute(
+            self.recipe, [selected], approved_plan=approved
+        )
+
+        self.assertFalse(results[0]['ok'], results)
+        self.assertFalse(Path(rows[0].output).exists())
+        self.assertEqual(list(second.iterdir()), [second / source.name])
+
+    def test_shared_destination_with_directory_alias_ancestor(self):
+        real = self.root / 'mounted'
+        real.mkdir()
+        destination = real / 'Web'
+        destination.mkdir()
+
+        alias = self.root / 'alias'
+        alias.symlink_to(real, target_is_directory=True)
+
+        recipe = copy.deepcopy(self.recipe)
+        recipe['destination'] = {
+            'mode': 'directory',
+            'ask': False,
+            'path': str(alias / 'Web'),
+        }
+
+        rows = core.preview(recipe, [self.source])
+        self.assertEqual(rows[0].problems, [])
+
+        approved = core.approve_rows(
+            recipe, [self.source], rows
+        )
+
+        results = core.execute(
+            recipe, [self.source], approved_plan=approved
+        )
+
+        self.assertTrue(results[0]['ok'], results)
+        self.assertEqual(
+            Path(results[0]['output']).parent,
+            alias / 'Web'
+        )
+
+    def test_generated_subfolder_symlink_remains_blocked(self):
+        destination = self.root / 'actual'
+        destination.mkdir()
+
+        (self.root / 'Web').symlink_to(
+            destination, target_is_directory=True
+        )
+
+        recipe = copy.deepcopy(self.recipe)
+        recipe['destination'] = {
+            'mode': 'subfolder',
+            'folder': 'Web',
+        }
+
+        rows = core.preview(recipe, [self.source])
+        self.assertTrue(rows[0].problems)
+        self.assertIsNone(rows[0].approved)
+        self.assertEqual(list(destination.iterdir()), [])
+
+    def test_directory_alias_retarget_during_processing_blocks(self):
+        from kim_recipe_image import ImageHandler
+
+        first = self.root / 'first'
+        second = self.root / 'second'
+        first.mkdir()
+        second.mkdir()
+
+        alias = self.root / 'alias'
+        alias.symlink_to(first, target_is_directory=True)
+
+        (first / 'Web').mkdir()
+        (second / 'Web').mkdir()
+
+        recipe = copy.deepcopy(self.recipe)
+        recipe['destination'] = {
+            'mode': 'directory',
+            'ask': False,
+            'path': str(alias / 'Web'),
+        }
+
+        rows = core.preview(recipe, [self.source])
+        self.assertEqual(rows[0].problems, [])
+
+        approved = core.approve_rows(
+            recipe, [self.source], rows
+        )
+
+        verify = ImageHandler.verify
+
+        def redirect(handler, output, state):
+            verify(handler, output, state)
+            alias.unlink()
+            alias.symlink_to(second, target_is_directory=True)
+
+        with patch.object(ImageHandler, 'verify', redirect):
+            results = core.execute(
+                recipe, [self.source], approved_plan=approved
+            )
+
+        self.assertFalse(results[0]['ok'], results)
+        self.assertIn(
+            'destination directory changed',
+            results[0]['error'].lower()
+        )
+        self.assertEqual(list((first / 'Web').iterdir()), [])
+        self.assertEqual(list((second / 'Web').iterdir()), [])
+
+
+    def test_alias_output_keys_match_physical_destination(self):
+        real = self.root / 'mounted'
+        real.mkdir()
+
+        alias = self.root / 'alias'
+        alias.symlink_to(real, target_is_directory=True)
+
+        source = real / 'sample.png'
+        source.write_bytes(self.before[0])
+
+        direct = core.preview(self.recipe, [source])[0]
+        linked = core.preview(
+            self.recipe, [alias / source.name]
+        )[0]
+
+        self.assertEqual(direct.problems, [])
+        self.assertEqual(linked.problems, [])
+        self.assertNotEqual(direct.output, linked.output)
+
+        self.assertEqual(
+            core.output_key(direct.approved),
+            core.output_key(linked.approved)
+        )
+
+    def test_alias_shared_destination_preserves_report_path(self):
+        real = self.root / 'mounted'
+        real.mkdir()
+
+        alias = self.root / 'alias'
+        alias.symlink_to(real, target_is_directory=True)
+
+        recipe = copy.deepcopy(self.recipe)
+        recipe['destination'] = {
+            'mode': 'directory',
+            'ask': False,
+            'path': str(alias),
+        }
+
+        rows = core.preview(recipe, [self.source])
+        self.assertEqual(rows[0].problems, [])
+        self.assertEqual(
+            Path(rows[0].output).parent,
+            alias
+        )
+
+        approved = core.approve_rows(
+            recipe, [self.source], rows
+        )
+
+        results = core.execute(
+            recipe, [self.source],
+            approved_plan=approved
+        )
+
+        self.assertTrue(results[0]['ok'], results)
+        self.assertEqual(results[0]['output'], rows[0].output)
+        self.assertTrue(
+            (real / Path(rows[0].output).name).is_file()
+        )
+
     def test_atomic_link_observes_only_a_complete_synced_stage(self):
         approved = self.approved()
         real_link, real_fsync = os.link, os.fsync

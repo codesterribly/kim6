@@ -3,20 +3,28 @@ import os
 from pathlib import Path
 
 
-def validate_shared_directory(value):
+def validate_shared_directory(value, *, preserve_alias=False):
     """Return a canonical directory or the empty per-source choice.
 
-    Existing symlink ancestors may resolve normally. The selected directory
-    itself must be real, writable and searchable. Execution validates again.
+    Existing directory aliases, including the selected directory itself,
+    resolve to a canonical writable and searchable directory.
+    The canonical path is presented for review and used for publication.
+    Execution validates the approved destination again.
     """
     if value == '':
         return ''
     folder = Path(value)
-    if folder.is_absolute() and not folder.is_symlink():
+    if (
+        folder.is_absolute()
+        and '\\n' not in str(folder)
+        and '\\r' not in str(folder)
+    ):
         try:
             resolved = folder.resolve(strict=True)
             if resolved.is_dir() and os.access(resolved, os.W_OK | os.X_OK):
-                return str(resolved)
+                if any(c in str(resolved) for c in ('\\n', '\\r')):
+                    raise ValueError('Destination contains a line break.')
+                return value if preserve_alias else str(resolved)
         except (OSError, RuntimeError):
             pass
-    raise ValueError('Choose an existing writable directory (not a symbolic link).')
+    raise ValueError('Choose an existing writable directory.')

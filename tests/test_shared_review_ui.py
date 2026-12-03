@@ -53,20 +53,139 @@ class SharedReviewTests(unittest.TestCase):
         first, second = splitter.sizes()
         self.assertAlmostEqual(first / (first + second), .40, delta=.02)
 
-    def test_shared_destination_rejects_invalid_and_symlink_keeps_blank_separate(self):
+    def test_shared_destination_resolves_directory_aliases(self):
         from kim_destination import validate_shared_directory
 
         directory = self.root / 'working'
         directory.mkdir()
+
         alias = self.root / 'alias'
-        alias.symlink_to(directory)
+        alias.symlink_to(directory, target_is_directory=True)
+
+        nested_alias = self.root / 'nested-alias'
+        nested_alias.symlink_to(alias, target_is_directory=True)
+
         child = directory / 'child'
         child.mkdir()
+
         self.assertEqual(validate_shared_directory(''), '')
-        self.assertEqual(validate_shared_directory(str(alias / 'child')), str(child))
-        for forbidden in ('relative', str(alias), str(self.root / 'missing')):
-            with self.subTest(forbidden=forbidden), self.assertRaises(ValueError):
-                validate_shared_directory(forbidden)
+
+        for value, expected in (
+            (directory, directory),
+            (alias, directory),
+            (nested_alias, directory),
+            (alias / 'child', child),
+            (nested_alias / 'child', child),
+        ):
+            with self.subTest(value=value):
+                self.assertEqual(
+                    validate_shared_directory(str(value)),
+                    str(expected.resolve())
+                )
+
+    def test_shared_destination_rejects_unsafe_paths(self):
+        from kim_destination import validate_shared_directory
+
+        file = self.root / 'file'
+        file.write_text('not a directory')
+
+        file_alias = self.root / 'file-alias'
+        file_alias.symlink_to(file)
+
+        broken = self.root / 'broken'
+        broken.symlink_to(self.root / 'missing')
+
+        loop = self.root / 'loop'
+        loop.symlink_to(loop)
+
+        newline = self.root / 'line\\nbreak'
+        newline.mkdir()
+
+        for forbidden in (
+            'relative',
+            str(self.root / 'missing'),
+            str(file),
+            str(file_alias),
+            str(broken),
+            str(loop),
+            str(newline),
+        ):
+            with self.subTest(forbidden=forbidden):
+                with self.assertRaises(ValueError):
+                    validate_shared_directory(forbidden)
+
+    def test_destination_alias_cannot_redirect_canonical_selection(self):
+        from kim_destination import validate_shared_directory
+
+        first = self.root / 'first'
+        second = self.root / 'second'
+        first.mkdir()
+        second.mkdir()
+
+        alias = self.root / 'alias'
+        alias.symlink_to(first, target_is_directory=True)
+
+        selected = validate_shared_directory(str(alias))
+
+        alias.unlink()
+        alias.symlink_to(second, target_is_directory=True)
+
+        self.assertEqual(selected, str(first.resolve()))
+        self.assertEqual(
+            validate_shared_directory(str(alias)),
+            str(second.resolve())
+        )
+
+    def test_destination_controls_submit_canonical_alias(self):
+        from kim_review_ui import DestinationControls
+
+        directory = self.root / 'working'
+        directory.mkdir()
+
+        alias = self.root / 'alias'
+        alias.symlink_to(directory, target_is_directory=True)
+
+        control = DestinationControls(
+            '', str(self.root), 'Choose destination'
+        )
+
+        submitted = []
+        control.submitted.connect(submitted.append)
+        control.entry.setText(str(alias))
+        control.submit()
+
+        self.assertEqual(
+            submitted, [str(directory.resolve())]
+        )
+
+
+    def test_destination_controls_preserve_requested_alias(self):
+        from kim_review_ui import DestinationControls
+
+        real = self.root / 'working'
+        real.mkdir()
+
+        alias = self.root / 'alias'
+        alias.symlink_to(real, target_is_directory=True)
+
+        control = DestinationControls(
+            '', str(self.root), 'Choose destination',
+            preserve_alias=True
+        )
+
+        submitted = []
+        control.submitted.connect(submitted.append)
+        control.entry.setText(str(alias))
+        control.entry.setCursorPosition(5)
+
+        control.submit()
+
+        self.assertEqual(submitted, [str(alias)])
+
+        control.set_current(submitted[0])
+
+        self.assertEqual(control.entry.text(), str(alias))
+        self.assertEqual(control.entry.cursorPosition(), 5)
 
     def test_destination_controls_signal_valid_directory_then_beside(self):
         from kim_review_ui import DestinationControls
@@ -110,7 +229,7 @@ class SharedReviewTests(unittest.TestCase):
 
         control.set_current(str(self.root))
 
-        self.assertEqual(control.feedback.text(), 'Destination: Shared folder')
+        self.assertEqual(control.feedback.text(), 'Destination:')
         self.assertEqual(control.entry.text(), str(self.root))
         self.assertFalse(control.beside.isHidden())
 

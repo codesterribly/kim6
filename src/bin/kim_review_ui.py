@@ -218,10 +218,16 @@ class DestinationControls(QWidget):
     edited = Signal()
     submitted = Signal(str)
 
-    def __init__(self, directory, initial_folder, chooser_title, *, editable=True, parent=None):
+    def __init__(
+        self, directory, initial_folder, chooser_title, *,
+        editable=True, parent=None, preserve_alias=False,
+        validator=None
+    ):
         super().__init__(parent)
         self.initial_folder = initial_folder
         self.chooser_title = chooser_title
+        self.preserve_alias = preserve_alias
+        self.validator = validator
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -268,19 +274,30 @@ class DestinationControls(QWidget):
         self.edited.emit()
 
     def set_current(self, directory):
-        blocked = self.entry.blockSignals(True)
-        set_exact(self.entry, directory)
-        self.entry.blockSignals(blocked)
+        if self.entry.text() != directory:
+            blocked = self.entry.blockSignals(True)
+            try:
+                set_exact(self.entry, directory)
+            finally:
+                self.entry.blockSignals(blocked)
         self.beside.setVisible(bool(directory))
         self.feedback.setText(
-            'Destination: Shared folder' if directory
+            'Destination:' if directory
             else 'Destination: Beside each source'
         )
 
     def choose_directory(self):
         value = self.entry.text().strip()
         initial = value if value and Path(value).is_dir() else self.initial_folder
-        selected = QFileDialog.getExistingDirectory(self, self.chooser_title, initial)
+        if self.preserve_alias:
+            selected = QFileDialog.getExistingDirectory(
+                self, self.chooser_title, initial,
+                QFileDialog.ShowDirsOnly | QFileDialog.DontResolveSymlinks,
+            )
+        else:
+            selected = QFileDialog.getExistingDirectory(
+                self, self.chooser_title, initial
+            )
         if selected:
             self.entry.setText(selected)
             self.submit()
@@ -291,7 +308,13 @@ class DestinationControls(QWidget):
 
     def submit(self):
         try:
-            directory = validate_shared_directory(self.entry.text().strip())
+            if self.validator is not None:
+                directory = self.validator(self.entry.text())
+            else:
+                directory = validate_shared_directory(
+                    self.entry.text(),
+                    preserve_alias=self.preserve_alias,
+                )
         except ValueError as error:
             self.feedback.setText(str(error))
         else:
@@ -496,8 +519,199 @@ class RecipeReviewSummary(QWidget):
         self.show()
 
 
+
+from PySide6.QtCore import QObject, QEvent, QTimer
+from PySide6.QtWidgets import QHeaderView, QStyle
+
+
+class AdaptiveReviewColumns(QObject):
+    """Fit review columns to the current viewport and native style."""
+
+    def __init__(self, table, widths, compact_columns=()):
+        super().__init__(table)
+        self.table = table
+        self.header = table.horizontalHeader()
+        self.weights = list(widths)
+        self.compact_columns = frozenset(compact_columns)
+        self.adjusting = False
+
+        self.timer = QTimer(self)
+        self.timer.setSingleShot(True)
+        self.timer.timeout.connect(self.fit)
+
+        table.viewport().installEventFilter(self)
+        table.installEventFilter(self)
+
+        table.verticalScrollBar().rangeChanged.connect(
+            self.schedule
+        )
+        table.horizontalScrollBar().rangeChanged.connect(
+            self.schedule
+        )
+
+        self.header.sectionResized.connect(self.section_resized)
+        self.schedule()
+
+    def detach(self):
+        self.timer.stop()
+        self.table.viewport().removeEventFilter(self)
+        self.table.removeEventFilter(self)
+
+        self.table.verticalScrollBar().rangeChanged.disconnect(
+            self.schedule
+        )
+        self.table.horizontalScrollBar().rangeChanged.disconnect(
+            self.schedule
+        )
+
+        self.header.sectionResized.disconnect(
+            self.section_resized
+        )
+
+    def schedule(self, *_):
+        if not self.timer.isActive():
+            self.timer.start(0)
+
+    def eventFilter(self, watched, event):
+        if event.type() in (
+            QEvent.Resize,
+            QEvent.Show,
+            QEvent.FontChange,
+            QEvent.StyleChange,
+        ):
+            self.schedule()
+
+        return False
+
+    def section_resized(self, *_):
+        if self.adjusting:
+            return
+
+        widths = [
+            self.table.columnWidth(i)
+            for i in range(self.table.columnCount())
+        ]
+
+        if all(width > 0 for width in widths):
+            if self.compact_columns:
+                minimums = self.minimum_widths()
+                self.weights = [
+                    max(1, width - minimum)
+                    for width, minimum in zip(widths, minimums)
+                ]
+            else:
+                self.weights = widths
+
+        self.schedule()
+
+    def minimum_widths(self):
+        metrics = self.header.fontMetrics()
+        margin = self.table.style().pixelMetric(
+            QStyle.PM_HeaderMargin, None, self.header
+        )
+
+        padding = max(16, margin * 2 + 8)
+
+        widths = []
+
+        for column in range(self.table.columnCount()):
+            item = self.table.horizontalHeaderItem(column)
+            text = item.text() if item else ''
+
+            width = max(
+                self.header.minimumSectionSize(),
+                metrics.horizontalAdvance(text) + padding,
+            )
+
+            if column in self.compact_columns:
+                cell_metrics = self.table.fontMetrics()
+
+                for row in range(self.table.rowCount()):
+                    cell = self.table.item(row, column)
+                    if cell is not None:
+                        width = max(
+                            width,
+                            cell_metrics.horizontalAdvance(
+                                cell.text()
+                            ) + padding,
+                        )
+
+            elif text == 'Original':
+                width = max(
+                    width,
+                    self.table.iconSize().width()
+                    + metrics.horizontalAdvance('MMMM')
+                    + padding,
+                )
+
+            elif text == 'Status':
+                width = max(
+                    width,
+                    metrics.horizontalAdvance('Blocked')
+                    + padding,
+                    metrics.horizontalAdvance('Skipped')
+                    + padding,
+                )
+
+            widths.append(width)
+
+        return widths
+
+    def fit(self):
+        if self.adjusting:
+            return
+
+        count = self.table.columnCount()
+        available = self.table.viewport().width()
+
+        if (
+            count != len(self.weights)
+            or available <= 0
+        ):
+            return
+
+        minimums = self.minimum_widths()
+
+        if available < sum(minimums):
+            # At an exceptionally narrow size, preserve readable
+            # headings rather than conceal or crush columns.
+            widths = minimums
+        else:
+            extra = available - sum(minimums)
+            weights = [
+                0 if index in self.compact_columns else weight
+                for index, weight in enumerate(self.weights)
+            ]
+
+            if not any(weights):
+                weights = list(self.weights)
+
+            weight_total = sum(weights)
+
+            widths = [
+                minimum + int(extra * weight / weight_total)
+                for minimum, weight in zip(minimums, weights)
+            ]
+
+            first_flexible = next(
+                index for index, weight in enumerate(weights)
+                if weight > 0
+            )
+            widths[first_flexible] += available - sum(widths)
+
+        self.adjusting = True
+
+        try:
+            for column, width in enumerate(widths):
+                if self.table.columnWidth(column) != width:
+                    self.table.setColumnWidth(column, width)
+        finally:
+            self.adjusting = False
+
+
 def configure_review_columns(
-    table, settings_name, defaults
+    table, settings_name, defaults, *, adaptive=False,
+    compact_columns=()
 ):
     """Restore independent, user-resizable column widths."""
     from PySide6.QtCore import QSettings
@@ -537,11 +751,54 @@ def configure_review_columns(
     for column, width in enumerate(widths):
         table.setColumnWidth(column, width)
 
+    if adaptive:
+        previous = getattr(table, '_adaptive_columns', None)
+        if previous is not None:
+            previous.detach()
+            previous.deleteLater()
+
+        weights = widths
+
+        if compact_columns:
+            try:
+                saved_weights = [
+                    int(value)
+                    for value in settings.value(
+                        'columnWeightsV1', defaults
+                    )
+                ]
+
+                if (
+                    len(saved_weights) == table.columnCount()
+                    and all(
+                        0 < weight <= 100000
+                        for weight in saved_weights
+                    )
+                ):
+                    weights = saved_weights
+                else:
+                    weights = defaults
+
+            except (ValueError, TypeError):
+                weights = defaults
+
+        table._adaptive_columns = AdaptiveReviewColumns(
+            table, weights, compact_columns
+        )
+
 
 def save_review_columns(table, settings_name):
     from PySide6.QtCore import QSettings
 
     settings = QSettings('KIMng', settings_name)
+
+    controller = getattr(table, '_adaptive_columns', None)
+
+    if controller is not None and controller.compact_columns:
+        settings.setValue(
+            'columnWeightsV1',
+            list(controller.weights),
+        )
 
     settings.setValue(
         'columnWidthsV2',
@@ -549,4 +806,53 @@ def save_review_columns(table, settings_name):
             table.columnWidth(index)
             for index in range(table.columnCount())
         ],
+    )
+
+
+def fit_review_rows(table, maximum_rows=6):
+    """Size a bounded review table using native row metrics."""
+    table.resizeRowsToContents()
+
+    height = (
+        table.horizontalHeader().height()
+        + 2 * table.frameWidth()
+        + sum(
+            table.rowHeight(index)
+            for index in range(
+                min(table.rowCount(), maximum_rows)
+            )
+        )
+        + 4
+    )
+
+    if table.horizontalScrollBar().isVisible():
+        height += table.horizontalScrollBar().sizeHint().height()
+
+    table.setFixedHeight(height)
+
+
+def compact_review_dialog(dialog):
+    """Fit the layout vertically without discarding its width."""
+    dialog.layout().activate()
+    dialog.resize(dialog.width(), dialog.sizeHint().height())
+    clamp_review_geometry(dialog)
+
+
+def configure_image_review_table(table, settings_name, widths,
+                                 compact_columns):
+    """Common presentation for image transformation reviews."""
+    from PySide6.QtWidgets import QAbstractItemView
+
+    table.setSelectionBehavior(QAbstractItemView.SelectRows)
+    table.setSelectionMode(QAbstractItemView.SingleSelection)
+    table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+    table.setAlternatingRowColors(True)
+    table.setWordWrap(False)
+    table.verticalHeader().hide()
+    table.setHorizontalScrollMode(QAbstractItemView.ScrollPerPixel)
+
+    configure_review_columns(
+        table, settings_name, widths,
+        adaptive=True,
+        compact_columns=compact_columns,
     )

@@ -11,6 +11,7 @@ import hashlib
 import os
 from pathlib import Path
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -93,6 +94,69 @@ def main():
             and scratch.parent.name == "compress-previews"):
         return run_compress_preview_tool(tool, args, scratch)
     plan = json.loads((CONTROL / "plan.json").read_text())
+    # Resize Review Changes uses a protected stdin inspection.
+    # This is independent of execution-stage decoder fault injection.
+    # Permit only the exact read-only review command, using an owned,
+    # bounded fixture and the real installed decoder.
+    if (
+        tool == "identify"
+        and len(args) == 5
+        and args[:3] == [
+            "-regard-warnings", "+ping", "-format"
+        ]
+        and args[3] == "%w %h %[orientation]\n"
+        and args[4] in ("-", "TGA:-")
+    ):
+        fixture = owned(os.readlink("/proc/self/fd/0"))
+
+        if not fixture.is_file():
+            raise ValueError(
+                "Resize review requires an owned regular fixture"
+            )
+
+        limit = 8388608
+
+        if fixture.stat().st_size > limit:
+            raise ValueError(
+                "Resize review fixture exceeds its test bound"
+            )
+
+        payload = sys.stdin.buffer.read(limit + 1)
+
+        if not payload or len(payload) > limit:
+            raise ValueError(
+                "Invalid Resize review fixture size"
+            )
+
+        executable = shutil.which(
+            "identify", path=os.defpath
+        )
+
+        if not executable:
+            raise ValueError(
+                "Resize review image validator unavailable"
+            )
+
+        result = subprocess.run(
+            [
+                executable,
+                "-limit", "width", "16384",
+                "-limit", "height", "16384",
+                "-limit", "memory", "768MiB",
+                "-limit", "map", "0",
+                "-limit", "disk", "0",
+                *args,
+            ],
+            input=payload,
+            capture_output=True,
+            timeout=60,
+            env=dict(os.environ, PATH=os.defpath),
+        )
+
+        sys.stdout.buffer.write(result.stdout)
+        sys.stderr.buffer.write(result.stderr)
+        return result.returncode
+
     response = plan["responses"].get(tool)
     counter_name = tool
     for argument, routed in plan.get("routes", {}).get(tool, {}).items():

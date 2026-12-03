@@ -37,6 +37,44 @@ def absolute(path):
     return str(path.parent.resolve(strict=True)/path.name)
 
 
+def logical_absolute(path):
+    """Validate a path without replacing its directory aliases."""
+    path = Path(path).absolute()
+
+    if any(c in str(path) for c in ('\\n', '\\r')):
+        raise ValueError('Paths containing line breaks are unsupported.')
+
+    physical_parent = path.parent.resolve(strict=True)
+
+    if any(c in str(physical_parent) for c in ('\\n', '\\r')):
+        raise ValueError('Resolved directory contains a line break.')
+
+    if not physical_parent.is_dir():
+        raise ValueError('Parent directory is unavailable: ' + str(path.parent))
+
+    return str(path)
+
+
+def physical_target_key(target):
+    """Identify an output entry independently of its directory spelling."""
+    path = Path(target)
+    info = path.parent.stat()
+    return (info.st_dev, info.st_ino, path.name)
+
+
+def logical_convert_plan(plan):
+    return (
+        plan.get('operation') == 'convert'
+        and plan.get('policy') == 'create'
+    )
+
+
+def approved_path(plan, path):
+    if logical_convert_plan(plan):
+        return logical_absolute(path)
+    return absolute(path)
+
+
 @contextlib.contextmanager
 def inspection_path(path):
     # Inspect through an inherited descriptor so even access times stay intact.
@@ -87,10 +125,13 @@ def target_snapshot(target):
             'entry':identity(target) if os.path.lexists(target) else None}
 
 
-def allocate(source, candidate, policy, reserved, separator='_', sequential=None, rename=False):
-    candidate=absolute(candidate); stem,ext=split_name(candidate); n=1
+def allocate(source, candidate, policy, reserved, separator='_',
+             sequential=None, rename=False, *, preserve_alias=False):
+    normalize = logical_absolute if preserve_alias else absolute
+    key = physical_target_key if preserve_alias else lambda path: path
+    candidate=normalize(candidate); stem,ext=split_name(candidate); n=1
     target=candidate
-    while os.path.lexists(target) or target in reserved:
+    while os.path.lexists(target) or key(target) in reserved:
         checkpoint()
         if rename and policy=='overwrite' and target==source: break
         if policy=='overwrite' and not rename: break
@@ -102,8 +143,9 @@ def allocate(source, candidate, policy, reserved, separator='_', sequential=None
             target=str(Path(candidate).parent/(sequential[1]+str(sequential[0]).zfill(sequential[2])+ext))
         else:
             target=str(Path(candidate).parent/(stem+(separator or '_')+str(n)+ext)); n+=1
-    if target in reserved: raise ValueError('Two images would use the same destination: '+target)
-    reserved.add(target)
+    if key(target) in reserved:
+        raise ValueError('Two images would use the same destination: '+target)
+    reserved.add(key(target))
     return target
 
 
@@ -114,8 +156,8 @@ def finish_entry(entry, target, policy):
         entry['warnings'].append('Replace existing derived output (explicitly approved).')
 
 
-def base_entry(path):
-    source=absolute(path)
+def base_entry(path, *, preserve_alias=False):
+    source = logical_absolute(path) if preserve_alias else absolute(path)
     if '\n' in source or '\r' in source: raise ValueError('Filenames containing line breaks are unsupported.')
     return dict(source=source,identity=identity(source),status='change',warnings=[],rows=[],args=[])
 
@@ -796,7 +838,12 @@ def build_plan(operation,policy,files,config=None,seeds=None,progress=lambda *_:
             if cancelled(): raise ValueError('Planning cancelled')
             progress(index,len(files),str(path)); entry=dict(source=str(path),status='error',warnings=[],rows=[],args=[])
             try:
-                entry=base_entry(path)
+                preserve_alias = (
+                    operation == 'convert' and policy == 'create'
+                )
+                entry = base_entry(
+                    path, preserve_alias=preserve_alias
+                )
                 key=tuple(entry['identity'][:2])
                 if key in identities: raise ValueError('The same source identity was selected more than once.')
                 identities.add(key); source=entry['source']
@@ -888,11 +935,31 @@ def build_plan(operation,policy,files,config=None,seeds=None,progress=lambda *_:
                     effective='create' if entry.get('psd') else policy
                     if entry['status']=='skip':
                         target=source
-                        reserved.add(source)
+                        reserved.add(
+                            physical_target_key(source)
+                            if preserve_alias else source
+                        )
+                        planned_parent = None
                     else:
-                        target=allocate(source,candidate,effective,reserved,'_' if operation=='convert' else '-')
+                        planned_parent = (
+                            physical_target_key(candidate)[:2]
+                            if preserve_alias else None
+                        )
+                        target=allocate(
+                            source, candidate, effective, reserved,
+                            '_' if operation=='convert' else '-',
+                            preserve_alias=preserve_alias,
+                        )
                     finish_entry(entry,target,effective)
-                    if entry['status']!='skip' and target!=absolute(candidate):
+                    if (
+                        planned_parent is not None
+                        and tuple(entry['destination']['parent']) != planned_parent
+                    ):
+                        raise ValueError(
+                            'Destination directory changed during review.'
+                        )
+                    normalize = logical_absolute if preserve_alias else absolute
+                    if entry['status']!='skip' and target!=normalize(candidate):
                         entry['warnings'].append('Filename collision: the displayed filename includes planned collision numbering.')
                     if operation=='convert':
                         skipped=entry['status']=='skip'
@@ -1043,7 +1110,9 @@ def convert_approval_plan(plan):
     # An output must not alias any selected source, even
     # when that source is excluded from execution.
     selected_paths = {
-        absolute(entry['source']) for entry in entries
+        physical_target_key(entry['source'])
+        for entry in entries
+        if entry.get('identity')
     }
 
     selected_identities = {
@@ -1058,9 +1127,10 @@ def convert_approval_plan(plan):
         if entry.get('publication') != 'create':
             raise ValueError('Unexpected replacement authorization.')
 
-        target = absolute(entry['target'])
+        target = entry['target']
+        target_key = physical_target_key(target)
 
-        if target in selected_paths or target in targets:
+        if target_key in selected_paths or target_key in targets:
             raise ValueError('Unsafe approved conversion target: ' + target)
 
         destination = entry.get('destination', {}).get('entry')
@@ -1068,10 +1138,80 @@ def convert_approval_plan(plan):
         if destination and tuple(destination[:2]) in selected_identities:
             raise ValueError('Destination aliases a selected original.')
 
-        targets.add(target)
+        targets.add(target_key)
 
     verify_plan(approved)
     return approved
+
+
+def publish_reviewed_conversion(entry, stage):
+    """Publish an approved conversion through a verified directory fd."""
+    from kim_process import _open_directory_chain
+    from kim_recipe_core import publish
+
+    if (
+        entry['status'] != 'change'
+        or entry['publication'] != 'create'
+        or entry['destination']['entry'] is not None
+    ):
+        raise ValueError('Expected an approved create-only conversion.')
+
+    verify_entry(entry)
+
+    target = Path(entry['target'])
+    physical_parent = target.parent.resolve(strict=True)
+    expected = tuple(entry['destination']['parent'])
+
+    stage = Path(stage)
+
+    if not stage.is_absolute():
+        raise ValueError('Invalid conversion staging path.')
+
+    if not stage.parent.name.startswith('.kimng-stage.'):
+        raise ValueError('Conversion staging directory is not private.')
+
+    parent_fd = _open_directory_chain(physical_parent)
+    stage_fd = None
+
+    try:
+        info = os.fstat(parent_fd)
+
+        if (info.st_dev, info.st_ino) != expected:
+            raise ValueError('Destination directory changed since review.')
+
+        stage_parent = stage.parent.parent.stat()
+
+        if (stage_parent.st_dev, stage_parent.st_ino) != expected:
+            raise ValueError('Conversion staging is not destination-local.')
+
+        stage_fd = os.open(
+            stage.parent.name,
+            os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW,
+            dir_fd=parent_fd,
+        )
+
+        stage_info = os.fstat(stage_fd)
+
+        if (
+            stage_info.st_uid != os.getuid()
+            or stage_info.st_mode & 0o077
+        ):
+            raise ValueError('Conversion staging directory is not private.')
+
+        pinned_stage = Path(
+            f'/proc/self/fd/{stage_fd}'
+        ) / stage.name
+
+        # Revalidate the logical alias and source immediately
+        # before the existing atomic no-replace publisher.
+        verify_entry(entry)
+
+        publish(pinned_stage, parent_fd, target.name)
+
+    finally:
+        if stage_fd is not None:
+            os.close(stage_fd)
+        os.close(parent_fd)
 
 
 def save_plan(path,plan):
@@ -1241,7 +1381,13 @@ def qt_classes():
 
             self.impact_details = QPlainTextEdit(self)
             self.impact_details.setReadOnly(True)
-            self.impact_details.setFixedHeight(76)
+            metrics = self.impact_details.fontMetrics()
+            self.impact_details.setMinimumHeight(
+                metrics.lineSpacing() * 3 + 16
+            )
+            self.impact_details.setMaximumHeight(
+                metrics.lineSpacing() * 6 + 24
+            )
             self.impact_details.setPlaceholderText(
                 'Select an image to review conversion impacts.'
             )
@@ -1288,61 +1434,87 @@ def qt_classes():
 
 
         def show_conversion_impacts(self):
-            if not self._conversion_rows:
+            if not self.plan or not self._conversion_rows:
+                self.impact_details.clear()
+                self.impact_details.hide()
                 return
 
-            item = self.table.item(self.table.currentRow(), 0)
+            operation = self.plan.get('operation')
+
+            if operation not in ('convert', 'webexport'):
+                self.impact_details.hide()
+                return
+
+            item = self.table.item(
+                self.table.currentRow(), 0
+            )
+
             if item is None:
                 self.impact_details.clear()
+                self.impact_details.hide()
                 return
 
             entry_index = item.data(REVIEW_ENTRY_ROLE)
-            if not isinstance(entry_index, int):
-                self.impact_details.clear()
-                return
 
-            if not 0 <= entry_index < len(self.plan['entries']):
+            if (
+                not isinstance(entry_index, int)
+                or not 0 <= entry_index < len(
+                    self.plan['entries']
+                )
+            ):
                 self.impact_details.clear()
+                self.impact_details.hide()
                 return
 
             entry = self.plan['entries'][entry_index]
-
-            if entry['status'] == 'pending':
-                self.impact_details.setPlainText(
-                    Path(entry['source']).name
-                    + '\\nWaiting for source inspection.'
-                )
-                return
+            status = entry['status']
 
             notes = list(entry.get('warnings', []))
 
-            if entry['status'] == 'skip':
+            if status == 'pending':
+                notes = ['Waiting for source inspection.']
+
+            elif status == 'skip':
                 notes.insert(
                     0,
-                    'Skipped: ' + entry.get(
-                        'skip_reason', 'Conversion not applicable'
-                    )
-                )
-            elif entry['status'] == 'error':
-                notes.insert(
-                    0,
-                    'Blocked: ' + entry.get(
-                        'error', 'Source inspection failed'
+                    'Skipped: ' + (
+                        entry.get('skip_reason')
+                        or 'No applicable change'
                     )
                 )
 
-            if not notes:
+            elif status == 'error':
+                notes.insert(
+                    0,
+                    'Blocked: ' + (
+                        entry.get('error')
+                        or 'Source inspection failed'
+                    )
+                )
+
+            if not notes and operation == 'convert':
                 notes = [
                     'No additional conversion impacts identified '
                     'from inspected source information. '
                     'Final output verification still applies.'
                 ]
 
-            self.impact_details.setPlainText(
-                Path(entry['source']).name
-                + '\n'
-                + '\n'.join(notes)
+            visible = bool(notes) and (
+                operation == 'convert'
+                or status in ('error', 'skip')
+                or bool(entry.get('warnings'))
             )
+
+            self.impact_details.setVisible(visible)
+
+            if visible:
+                self.impact_details.setPlainText(
+                    Path(entry['source']).name
+                    + '\n'
+                    + '\n'.join(notes)
+                )
+            else:
+                self.impact_details.clear()
 
 
         def cancel_thumbnails(self):
@@ -1693,7 +1865,8 @@ def qt_classes():
                 )
 
                 configure_review_columns(
-                    self.table, settings_name, defaults
+                    self.table, settings_name, defaults,
+                    adaptive=True
                 )
 
                 self._review_column_operation = operation
@@ -1866,8 +2039,8 @@ def qt_classes():
                 planned = '(no output)'
                 destination = 'No output'
             else:
-                planned = ''
-                destination = ''
+                planned = '(no output)'
+                destination = 'No output'
 
             action = ''
 
@@ -1931,24 +2104,14 @@ def qt_classes():
                         item.setToolTip(tooltip)
                         item.setData(REVIEW_STATUS_ROLE, status)
 
-                    if (
-                        status == 'skip'
-                        and previous['status'] != 'skip'
-                        and not items[0].icon().isNull()
-                    ):
-                        image = items[0].icon().pixmap(
-                            QSize(84, 64)
-                        ).toImage()
+                    # Native foreground and selection palette.
+                    # The Status column identifies skipped rows
+                    # without requiring low-contrast text.
+                    from PySide6.QtGui import QBrush
 
-                        items[0].setIcon(
-                            review_icon(image, True)
-                        )
-
-                    review_row_style(
-                        self.table,
-                        items[0].row(),
-                        status == 'skip',
-                    )
+                    for item in items:
+                        item.setForeground(QBrush())
+                        item.setBackground(QBrush())
 
             finally:
                 self.table.setUpdatesEnabled(True)
@@ -2114,6 +2277,7 @@ def qt_classes():
             self.summary.setText(summary)
 
             if progressive:
+                self.show_conversion_impacts()
                 return ready > 0 and (
                     not blocked or partial_convert
                 )
@@ -2678,6 +2842,7 @@ def qt_classes():
                     'Choose Web Export destination'
                     if spec['operation'] == 'webexport'
                     else 'Choose Convert destination',
+                    preserve_alias=True,
                 )
                 self.destination_entry = self.destination_controls.entry
                 self.destination_status = self.destination_controls.feedback
@@ -3240,11 +3405,29 @@ def main():
         elif command=='verify': verify_plan(plan)
         elif command=='policy': print(plan['policy'])
         elif command=='config': print(plan['config'][args[0]])
+        elif command == 'publish-convert':
+            if not logical_convert_plan(plan) or len(args) != 3:
+                raise ValueError('Invalid approved conversion publication.')
+
+            target, stage, source = args
+            target = approved_path(plan, target)
+            source = approved_path(plan, source)
+
+            entry = next(
+                e for e in plan['entries']
+                if e['source'] == source
+            )
+
+            if entry['target'] != target:
+                raise ValueError('Output is outside the approved entry.')
+
+            publish_reviewed_conversion(entry, stage)
+
         elif command=='guard':
             verify_dependencies(plan)
-            target = absolute(args[0])
+            target = approved_path(plan, args[0])
             if len(args) == 2:
-                source = absolute(args[1])
+                source = approved_path(plan, args[1])
                 entry = next(e for e in plan['entries'] if e['source'] == source)
                 if entry['target'] != target or entry['status'] != 'change':
                     raise ValueError('Output is outside the approved entry.')
@@ -3278,7 +3461,7 @@ def main():
         elif command == 'entry':
             # One pre-item observation; publication guards still reload the plan.
             verify_dependencies(plan)
-            source = absolute(args[0])
+            source = approved_path(plan, args[0])
             entry = next(e for e in plan['entries'] if e['source'] == source)
             verify_entry(entry)
             fields = [entry['status'], entry['target']]
@@ -3290,7 +3473,7 @@ def main():
                 fields.extend([str(len(values)), *values])
             nul_fields(fields)
         elif command in ('target','args','state','date'):
-            source=absolute(args[0]); entry=next(e for e in plan['entries'] if e['source']==source)
+            source=approved_path(plan, args[0]); entry=next(e for e in plan['entries'] if e['source']==source)
             if command=='target': print(entry['target'])
             elif command=='state': print(entry['status'])
             else:

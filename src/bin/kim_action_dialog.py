@@ -366,34 +366,47 @@ class ActionDialog(QDialog):
             self.preview=QPlainTextEdit(); self.preview.setReadOnly(True)
         self.layout.addWidget(self.preview)
         if kind == 'resize':
+            from kim_review_ui import (
+                configure_image_review_table,
+                remember_dialog_size,
+            )
+
+            self.form.setFieldGrowthPolicy(
+                QFormLayout.AllNonFixedFieldsGrow
+            )
+            self.form.setFormAlignment(Qt.AlignTop)
+            self.form.setVerticalSpacing(8)
+            self.form.setHorizontalSpacing(12)
+
+            settings_heading = QLabel('Resize settings')
+            font = settings_heading.font()
+            font.setBold(True)
+            settings_heading.setFont(font)
+            self.layout.insertWidget(0, settings_heading)
+
             self.resize_rows = []
+            self.message.setVisible(bool(self.message.text()))
             self.resize_heading = QLabel('Preview changes')
+            font = self.resize_heading.font()
+            font.setBold(True)
+            self.resize_heading.setFont(font)
             self.layout.addWidget(self.resize_heading)
             self.resize_table = QTableWidget(0, 3, self)
             self.resize_table.setHorizontalHeaderLabels(
                 ['Image', 'Original', 'Planned']
             )
-            self.resize_table.setEditTriggers(
-                QAbstractItemView.NoEditTriggers
+            configure_image_review_table(
+                self.resize_table,
+                "ResizeSettingsColumnsV2",
+                [440, 100, 160],
+                compact_columns=(1, 2),
             )
-            self.resize_table.setSelectionBehavior(
-                QAbstractItemView.SelectRows
-            )
-            self.resize_table.setAlternatingRowColors(True)
-            self.resize_table.verticalHeader().hide()
 
-            header = self.resize_table.horizontalHeader()
-            header.setSectionResizeMode(0, QHeaderView.Stretch)
-            header.setSectionResizeMode(1, QHeaderView.Interactive)
-            header.setSectionResizeMode(2, QHeaderView.Interactive)
-            self.resize_table.setColumnWidth(1, 115)
-            self.resize_table.setColumnWidth(2, 150)
-
-            visible_rows = min(len(self.files), 10)
-            table_height = min(
-                340, max(145, 38 + visible_rows * 29)
+            self.resize_table.setFixedHeight(
+                self.resize_table.horizontalHeader().height()
+                + 4
             )
-            self.resize_table.setFixedHeight(table_height)
+
             self.layout.addWidget(self.resize_table)
 
             self.resize_summary = QLabel()
@@ -401,10 +414,13 @@ class ActionDialog(QDialog):
             self.layout.addWidget(self.resize_summary)
             self.preview.setMaximumHeight(100)
             self.resize_table.hide()
-            self.resize(
-                710,
-                min(600, max(350, 220 + len(self.files) * 30))
+            from PySide6.QtCore import QSize
+
+            remember_dialog_size(
+                self, 'ResizeSettingsV2', QSize(710, 420)
             )
+
+            self._resize_initial_compact = True
         self.buttons=QDialogButtonBox(QDialogButtonBox.Ok|QDialogButtonBox.Cancel)
         style_button_box(self.buttons)
         self.apply=self.buttons.button(QDialogButtonBox.Ok); self.apply.setText('Apply')
@@ -476,8 +492,8 @@ class ActionDialog(QDialog):
         elif kind == 'resize':
             self.setWindowTitle('KIMng - Resize')
             self.choice('method', 'Sizing', [
-                ('Resize to Fit', 'fit'),
-                ('Exact Dimensions', 'exact'),
+                ('Resize to fit', 'fit'),
+                ('Exact dimensions', 'exact'),
                 ('Percentage', 'percent'),
             ])
             self.choice('resize_filter', 'Resampling algorithm', [
@@ -499,6 +515,17 @@ class ActionDialog(QDialog):
             self.spin('height', 'Height (pixels)', 1, 100000, 1600)
             self.spin('percent', 'Percentage (%)', 1, 1000, 50)
 
+            for key in ('width', 'height', 'percent'):
+                field = self.fields[key]
+                field.setMaximumWidth(
+                    max(
+                        field.sizeHint().width(),
+                        field.fontMetrics().horizontalAdvance(
+                            '000000000000'
+                        ) + 32,
+                    )
+                )
+
             self.fields['upscale'] = QCheckBox('Allow enlargement')
             self.form.addRow(self.fields['upscale'])
             self.resize_help_label = QLabel()
@@ -509,7 +536,10 @@ class ActionDialog(QDialog):
             self.fields['method'].currentIndexChanged.connect(
                 self.update_resize_controls
             )
-            self.apply.setText('Review changes…')
+            self.apply.setText('Review Changes…')
+            style_button_box(
+                self.buttons, workflow_colors=True
+            )
             self.update_resize_controls()
         elif kind=='convert':
             self.apply.setText('Review Changes')
@@ -1398,17 +1428,33 @@ class ActionDialog(QDialog):
                     item.setToolTip(filename)
                 self.resize_table.setItem(index, column, item)
 
+        count = len(rows)
+
         self.resize_heading.setText(
-            f'Preview changes: {len(rows)} selected images'
+            f"Preview changes: {count} selected image"
+            + ("s" if count != 1 else "")
         )
+
         self.resize_summary.setText(
-            f'{unchanged} unchanged, '
-            f'{len(rows) - unchanged} resized. '
-            'No changes applied yet.'
+            f'{unchanged} Unchanged; '
+            f'{count - unchanged} Resized.'
+        )
+
+        from kim_review_ui import (
+            fit_review_rows,
+            compact_review_dialog,
         )
 
         self.preview.hide()
         self.resize_table.show()
+        self.resize_table._adaptive_columns.fit()
+        fit_review_rows(self.resize_table)
+
+        if self._resize_initial_compact:
+            self._resize_initial_compact = False
+            QTimer.singleShot(
+                0, lambda: compact_review_dialog(self)
+            )
 
     def set_preview_text(self, text):
         if self.kind == 'resize':
@@ -1634,6 +1680,10 @@ class ActionDialog(QDialog):
                 self.set_preview_text(str(exc))
             self.apply.setEnabled(False)
             if self.kind=='rename': self.rename_table.setRowCount(0)
+
+        finally:
+            if self.kind == 'resize':
+                self.message.setVisible(bool(self.message.text()))
 
     def start_rename_plan(self):
         self.apply.setEnabled(False)
@@ -3467,6 +3517,16 @@ def resize_output_review(
     import subprocess
     from kim_preview import identity, inspection_path
     from kim_recipe_image import planned_geometry
+    from kim_review_ui import (
+        DestinationControls,
+        configure_image_review_table,
+        fit_review_rows,
+        compact_review_dialog,
+        restore_review_geometry,
+        save_review_size,
+        save_review_columns,
+    )
+    from PySide6.QtCore import QSettings
 
     payload = plan_path.read_bytes()
 
@@ -3503,7 +3563,7 @@ def resize_output_review(
     )
 
     dialog = QDialog()
-    dialog.setWindowTitle("KIMng - Resize - Review Changes")
+    dialog.setWindowTitle(review_title("Resize"))
 
     layout = QVBoxLayout(dialog)
     layout.setContentsMargins(12, 10, 12, 10)
@@ -3543,65 +3603,31 @@ def resize_output_review(
     create_radio.setChecked(policy == "create")
     overwrite_radio.setChecked(policy == "overwrite")
 
-    destination_row = QHBoxLayout()
-
-    if policy == "create":
-        destination_text = (
-            f"Destination: {destination}"
-            if destination
-            else "Destination: Beside each source"
-        )
-    else:
-        destination_text = "Destination: Replace selected originals"
-
-    destination_label = QLabel(destination_text)
-    destination_label.setWordWrap(True)
-    destination_label.setTextInteractionFlags(
-        Qt.TextSelectableByMouse
+    destination_controls = DestinationControls(
+        destination,
+        os.path.dirname(records[0][0]),
+        "Choose Resize destination",
+        parent=dialog,
     )
 
-    destination_entry = QLineEdit(dialog)
-    destination_entry.setPlaceholderText(
-        "Beside each source (leave empty)"
+    destination_label = QLabel(
+        "Destination: Replace selected originals"
     )
-    destination_entry.setAccessibleName(
-        "Shared destination directory"
-    )
-    destination_entry.setText(destination)
-    destination_row.addWidget(destination_entry, 1)
 
-    browse_button = QPushButton("Change destination…")
-    if policy == "create":
-        destination_row.addWidget(browse_button)
-
-    table = QTableWidget(len(records), 6)
+    table = QTableWidget(len(records), 5)
     table.setHorizontalHeaderLabels([
-        "Source image",
+        "Image",
         "Original",
         "Planned",
-        "Output filename",
-        "Destination",
+        "Output",
         "Status",
     ])
-    table.setSelectionBehavior(
-        QAbstractItemView.SelectRows
+    configure_image_review_table(
+        table,
+        "ResizeReviewColumnsV3",
+        [360, 100, 100, 360, 80],
+        compact_columns=(1, 2, 4),
     )
-    table.setSelectionMode(
-        QAbstractItemView.SingleSelection
-    )
-    table.setEditTriggers(
-        QAbstractItemView.NoEditTriggers
-    )
-    table.verticalHeader().setVisible(False)
-
-    table.setHorizontalScrollMode(
-        QAbstractItemView.ScrollPerPixel
-    )
-    table.horizontalHeader().setStretchLastSection(False)
-
-    widths = (185, 100, 100, 205, 190, 78)
-    for column, width in enumerate(widths):
-        table.setColumnWidth(column, width)
 
     reviewed_identities = {}
     displayed_records = []
@@ -3656,6 +3682,7 @@ def resize_output_review(
             )
 
         frames = []
+        unchanged = True
 
         for line in lines:
             fields = line.split()
@@ -3706,6 +3733,18 @@ def resize_output_review(
 
             result_width, result_height = geometry_cache[key]
 
+            if (
+                (width, height)
+                != (result_width, result_height)
+                or (
+                    auto_orient
+                    and fields[2] not in (
+                        "Undefined", "TopLeft"
+                    )
+                )
+            ):
+                unchanged = False
+
             frames.append((
                 f"{width} × {height}",
                 f"{result_width} × {result_height}",
@@ -3741,6 +3780,7 @@ def resize_output_review(
             planned_size,
             detail,
             source_stamp,
+            unchanged,
         )
 
     for row, (source, target, status, note) in enumerate(records):
@@ -3757,9 +3797,18 @@ def resize_output_review(
                     planned_size,
                     dimension_detail,
                     source_stamp,
+                    unchanged,
                 ) = inspect_dimensions(source)
 
                 reviewed_identities[source] = source_stamp
+
+                if unchanged:
+                    display_status = "Skipped"
+                    display_note = (
+                        "No change in image dimensions."
+                    )
+                    target = ""
+
 
             except Exception as exc:
                 display_status = "Blocked"
@@ -3771,8 +3820,7 @@ def resize_output_review(
             os.path.basename(source),
             original_size,
             planned_size,
-            os.path.basename(target) if target else "None",
-            os.path.dirname(target) if target else "None",
+            os.path.basename(target) if target else "No output",
             display_status,
         )
 
@@ -3797,74 +3845,100 @@ def resize_output_review(
             item.setToolTip(tooltip)
             table.setItem(row, column, item)
 
-    visible_rows = min(len(records), 8)
-    table.setFixedHeight(48 + 32 * visible_rows)
+    fit_review_rows(table)
     layout.addWidget(table)
 
-    details = QLabel()
-    details.setWordWrap(True)
-    details.setMinimumHeight(35)
-    layout.addWidget(details)
 
-    def update_details():
-        row = table.currentRow()
-        if row >= 0:
-            source, _, status, note = displayed_records[row]
-            details.setText(
-                f"{os.path.basename(source)}: {status}. {note}"
-            )
-
-    table.itemSelectionChanged.connect(update_details)
-    table.selectRow(0)
-    update_details()
+    from PySide6.QtWidgets import (
+        QPlainTextEdit, QSizePolicy,
+    )
 
     ready = sum(
-        record[2] == "Ready" for record in displayed_records
+        record[2] == "Ready"
+        for record in displayed_records
     )
-    blocked = len(displayed_records) - ready
 
-    if policy == "overwrite":
-        summary_text = (
-            f"{ready} ready, {blocked} blocked. "
-            "The selected originals will be replaced. "
-            "This operation cannot be undone."
-        )
-    else:
-        summary_text = (
-            f"{ready} ready, {blocked} blocked. "
-            "Original images are never modified. "
-            "Images requiring no size change may be skipped."
-        )
+    skipped = sum(
+        record[2] == "Skipped"
+        for record in displayed_records
+    )
 
-    summary = QLabel(summary_text)
+    blocked = len(displayed_records) - ready - skipped
+
+    summary = QLabel(
+        f"{ready} Ready; {skipped} Skipped; "
+        f"{blocked} Blocked."
+    )
     summary.setWordWrap(True)
     layout.addWidget(summary)
 
+    details_button = QPushButton("Show details")
+    details_button.setAutoDefault(False)
+    layout.addWidget(details_button, 0, Qt.AlignLeft)
+
+    details = QPlainTextEdit()
+    details.setReadOnly(True)
+
+    metrics = details.fontMetrics()
+    details.setMinimumHeight(
+        metrics.lineSpacing() * 3 + 16
+    )
+    details.setMaximumHeight(
+        metrics.lineSpacing() * 7 + 24
+    )
+
+    messages = []
+
+    for source, target, status, note in displayed_records:
+        message = f"{os.path.basename(source)}: {status}."
+
+        if note:
+            message += " " + note
+
+        if target:
+            message += "\\nOutput: " + target
+
+        messages.append(message)
+
+    details.setPlainText("\\n\\n".join(messages))
+
+    show_errors = ready == 0 and blocked > 0
+
+    details.setVisible(show_errors)
+    details_button.setText(
+        "Hide details" if show_errors
+        else "Show details"
+    )
+    details_button.setVisible(bool(messages))
+
+    layout.addWidget(details)
+
+    def toggle_details():
+        visible = not details.isVisible()
+        details.setVisible(visible)
+        details_button.setText(
+            "Hide details" if visible
+            else "Show details"
+        )
+        QTimer.singleShot(
+            0, lambda: compact_review_dialog(dialog)
+        )
+
+    details_button.clicked.connect(toggle_details)
+
     # Destination is always immediately above the action buttons.
-    layout.addWidget(destination_label)
     if policy == "create":
-        layout.addLayout(destination_row)
+        layout.addWidget(destination_controls)
+    else:
+        destination_controls.hide()
+        layout.addWidget(destination_label)
 
     buttons = QHBoxLayout()
 
-    back_button = QPushButton("Back")
-    style_button(back_button)
-    back_button.clicked.connect(lambda: dialog.done(131))
-    buttons.addWidget(back_button)
-
-    buttons.addStretch(1)
-
-    button_box = QDialogButtonBox(
-        QDialogButtonBox.Ok | QDialogButtonBox.Cancel
-    )
-    style_button_box(button_box)
-    apply_button = button_box.button(QDialogButtonBox.Ok)
-    apply_button.setText("Apply changes")
-    apply_button.setEnabled(
-        ready > 0 and blocked == 0
-    )
-
     def approve_changes():
+        if ready == 0 or blocked or not apply_button.isEnabled():
+            return
+
         # An approved dimension preview must still refer to the
         # exact source identities inspected for this review.
         for source, source_stamp in reviewed_identities.items():
@@ -3875,10 +3949,13 @@ def resize_output_review(
                     )
             except Exception as exc:
                 apply_button.setEnabled(False)
-                details.setText(
+                details.setPlainText(
                     f"{os.path.basename(source)}: {exc}. "
                     "Reopen Review Changes."
                 )
+                details.show()
+                details_button.setText("Hide details")
+                compact_review_dialog(dialog)
                 return
 
         if policy == "overwrite":
@@ -3896,10 +3973,14 @@ def resize_output_review(
 
         dialog.accept()
 
-    button_box.accepted.connect(approve_changes)
-    button_box.rejected.connect(dialog.reject)
-    buttons.addWidget(button_box)
+    apply_button, button_box, back_button = review_buttons(
+        buttons,
+        approve_changes,
+        dialog.reject,
+        back=lambda: dialog.done(131),
+    )
 
+    apply_button.setEnabled(ready > 0 and blocked == 0)
     layout.addLayout(buttons)
 
     def request_policy(next_policy):
@@ -3940,79 +4021,46 @@ def resize_output_review(
             return
         dialog.reject()
 
-    def submit_destination():
-        proposed = destination_entry.text().strip()
-
-        if proposed:
-            if (
-                not os.path.isabs(proposed)
-                or not os.path.isdir(proposed)
-                or os.path.islink(proposed)
-                or not os.access(proposed, os.W_OK | os.X_OK)
-            ):
-                destination_label.setText(
-                    "Destination: Invalid shared directory"
-                )
-                apply_button.setEnabled(False)
-                return
-
-            proposed = os.path.realpath(proposed)
-
+    def submit_destination(proposed):
         if proposed == destination:
-            destination_label.setText(
-                "Destination: " + (
-                    proposed or "Beside each source"
-                )
-            )
-            apply_button.setEnabled(
-                ready > 0 and blocked == 0
-            )
+            destination_controls.set_current(proposed)
+            apply_button.setEnabled(ready > 0 and blocked == 0)
             return
 
-        # The dispatcher rebuilds the complete output plan
-        # before any new destination can be approved.
         request_destination(proposed)
 
-    def choose_directory():
-        typed = destination_entry.text().strip()
-        initial = (
-            typed if os.path.isdir(typed)
-            else destination
-            or os.path.dirname(records[0][0])
-        )
-        selected = QFileDialog.getExistingDirectory(
-            dialog, "Choose resize destination", initial
-        )
-        if not selected:
-            return
-
-        if (
-            not os.path.isabs(selected)
-            or not os.path.isdir(selected)
-            or os.path.islink(selected)
-            or not os.access(selected, os.W_OK | os.X_OK)
-        ):
-            QMessageBox.warning(
-                dialog,
-                "Invalid output directory",
-                "Choose an existing, writable directory.",
-            )
-            return
-
-        request_destination(os.path.realpath(selected))
-
     if policy == "create":
-        destination_entry.textChanged.connect(
-            lambda _: apply_button.setEnabled(False)
+        destination_controls.edited.connect(
+            lambda: apply_button.setEnabled(False)
         )
-        destination_entry.editingFinished.connect(
+
+        destination_controls.submitted.connect(
             submit_destination
         )
-        browse_button.clicked.connect(choose_directory)
 
-    dialog.resize(
-        930,
-        min(780, 285 + 32 * visible_rows)
+        destination_controls.entry.editingFinished.connect(
+            destination_controls.submit
+        )
+
+    settings = QSettings("KIMng", "ResizeReviewV2")
+    restore_review_geometry(dialog, settings, (950, 360))
+
+    layout.setAlignment(Qt.AlignTop)
+
+    table._adaptive_columns.fit()
+    fit_review_rows(table)
+
+    QTimer.singleShot(
+        0, lambda: compact_review_dialog(dialog)
+    )
+
+    dialog.finished.connect(
+        lambda _: save_review_size(dialog, settings)
+    )
+    dialog.finished.connect(
+        lambda _: save_review_columns(
+            table, "ResizeReviewColumnsV3"
+        )
     )
 
     # Qt-owned children must be destroyed before QApplication

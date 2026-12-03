@@ -1,6 +1,6 @@
 # KIMng architecture
 
-Version 1.0 | December 1, 2026
+Version 1.1 | December 2, 2026
 
 This is the sole authoritative KIMng architecture, dependency,
 processing, safety, performance and engineering standard.
@@ -49,6 +49,10 @@ Do not create competing design specifications.
 | D10 | Consolidate dependency definitions where justified |
 | D11 | Focused active-development checks; defer unrelated test reconciliation |
 | D12 | Require caller and installation evidence before removing code |
+| D13 | Separate logical paths from physical filesystem identity |
+| D14 | Native, environment-adaptive UI presentation |
+| D15 | Stable presentation during asynchronous inspection |
+| D16 | Cross-environment compatibility qualification |
 
 ## A02: Modularity and maintainability
 
@@ -64,6 +68,18 @@ Do not create competing design specifications.
   boundaries. Account for all callers before removing code.
 - A02-006 MUST avoid circular dependencies, deeply nested
   inheritance and generic modules dominated by action flags.
+
+- A02-007 MUST consolidate compatible filesystem path
+  resolution, identity binding, collision detection and
+  publication authorization into shared safety primitives.
+  Preserve specialized publishers where their contracts differ.
+- A02-008 MUST consolidate compatible native UI behavior,
+  including destination controls, table sizing, property
+  presentation, selection styling and asynchronous updates.
+  Avoid repeated action-specific fixes.
+- A02-009 MUST preserve separate logical and physical
+  filesystem representations wherever a workflow requires both.
+  Presentation paths must not substitute for verified identities.
 
 ## A03: Workflow and processing contracts
 
@@ -206,6 +222,90 @@ unverified feature is designated complete by this document.
 
 Presentation clarification, December 2, 2026: the user-facing preservation classes are Ready, Partial and Blocked. Existing numbered filename allocation occurs before approval. Approved output paths remain immutable during execution.
 
+## A04B: Logical paths, directory aliases and physical identity
+
+This section applies to source inspection, destination
+selection, planning, approval, execution and publication
+across all compatible KIMng workflows.
+
+- A04B-001 MUST support legitimate existing symbolic links
+  to directories selected or traversed by the user, including
+  direct, nested and relative directory aliases.
+- A04B-002 MUST support ordinary local, mounted, removable
+  and network filesystems wherever the operation's required
+  access, identity and publication capabilities are available.
+  A mount point or directory alias is not itself a reason
+  to reject an otherwise valid operation.
+- A04B-003 MUST preserve the logical source and destination
+  paths supplied or selected by the user. Canonical filesystem
+  paths are internal implementation details and must not
+  unnecessarily replace logical paths in presentation.
+- A04B-004 MUST separate logical paths, physical resolution
+  and approved filesystem identities. Approval records must
+  contain sufficient information to verify the destination
+  independently of its displayed spelling.
+- A04B-005 MUST identify physical directory equivalence using
+  appropriate filesystem identities, not path-string equality.
+  Different aliases to the same directory must participate
+  in the same collision and reservation contract.
+- A04B-006 MUST bind approved destinations to verified
+  physical directory identities. Revalidate source and
+  destination authorization at execution and publication.
+- A04B-007 MUST detect material changes to an approved
+  directory mapping, including alias redirection, directory
+  replacement and newly introduced unsafe path components.
+  Changed mappings require renewed review.
+- A04B-008 MUST use identity-verified directory descriptors
+  and applicable atomic publication primitives. Never weaken
+  source or publication safety merely to permit aliases.
+- A04B-009 MUST distinguish existing user-selected directory
+  aliases from generated directories, private staging areas,
+  internal caches, archive entries and application-owned files.
+  Unexpected links in application-controlled locations remain
+  subject to strict no-follow, ownership and identity checks.
+- A04B-010 MUST reject broken or circular aliases, non-directory
+  destinations, inaccessible directories and unavailable
+  required filesystem capabilities with descriptive errors.
+- A04B-011 MUST retain existing final-component source-file
+  symlink restrictions unless separately reviewed and approved.
+  Supporting directory aliases does not authorize symbolic
+  links to individual source files.
+- A04B-012 MUST retain final output collision protections,
+  including occupied symbolic links, dangling links, hard
+  links, directories and other non-regular entries.
+- A04B-013 MUST preserve exact reviewed logical output paths
+  in completion reports. The physical destination must
+  remain consistent with the approved binding.
+- A04B-014 MUST distinguish path equivalence from source
+  identity. Different aliases to the same source must not
+  bypass duplicate-selection or original-protection rules.
+- A04B-015 MUST avoid filesystem modifications during
+  inspection and validation. Directory resolution must not
+  create missing directories or alter original-image integrity.
+
+### Directory trust boundaries
+
+| Location | Required treatment |
+|---|---|
+| Existing user-selected source directory | Permit valid directory aliases |
+| Existing user-selected destination directory | Permit valid directory aliases |
+| Existing mounted filesystem | Qualify required capabilities |
+| Generated output subdirectory | Bind parent and validate each generated component |
+| Private staging directory | Strict ownership, identity and no-follow checks |
+| Application-owned cache or temporary file | Strict ownership and identity checks |
+| Existing final output entry | Enforce approved collision and replacement policy |
+| Generated archive member | Enforce safe relative paths and archive inventory |
+
+A logical path and its canonical resolution may be different
+without representing different user intentions. The purpose of
+physical resolution is safe identity verification, not path
+presentation normalization.
+
+Do not remove O_NOFOLLOW indiscriminately. Any traversal
+permitting existing directory aliases must verify the opened
+directory identities against the approved binding before
+using those descriptors for publication.
+
 ## A05: Metadata and GPS boundaries
 
 - A05-001 MUST preserve duplicate tags, group provenance,
@@ -280,6 +380,19 @@ deferred unless explicitly authorized.
   repeatedly optimizing already fast or accepted components
   without evidence of meaningful benefit.
 
+- A06-015 MUST distinguish asynchronous inspection state
+  from the user's active input and presentation state.
+  A completed inspection must not unnecessarily rewrite
+  destination fields, reset selections, move focus or
+  reconstruct otherwise valid widgets.
+- A06-016 MUST minimize avoidable layout recalculation,
+  table reconstruction, column resizing and scroll-position
+  changes during incremental inspection.
+- A06-017 MUST reuse qualified inspection results after
+  presentation-only changes. Material source, destination
+  or operation changes must still invalidate affected
+  publication authorization.
+
 Performance measurements should distinguish:
 
 1. Invocation to first visible window.
@@ -321,6 +434,30 @@ Performance measurements should distinguish:
 - A07-009 MUST maintain these two canonical design documents
   rather than creating new design documents per feature.
 
+- A07-010 MUST qualify changed GUI components against the
+  active Qt style, palette, font metrics, display scaling
+  and available geometry rather than assuming a single
+  development desktop configuration.
+- A07-011 MUST distinguish headless Qt tests, forwarded
+  graphical sessions and native KDE desktop testing.
+  These environments provide different evidence.
+- A07-012 MUST verify changed filesystem workflows using
+  both ordinary directories and legitimate directory aliases.
+  Include nested aliases, mixed source directories, physical
+  destination collisions and redirection after approval.
+- A07-013 MUST preserve existing source-integrity and
+  publication safety assertions throughout compatibility
+  migration. Presentation improvements never authorize
+  weaker processing or filesystem safety guarantees.
+- A07-014 MUST record relevant environment details when
+  diagnosing compatibility defects, including Qt/PySide6
+  versions, platform backend, active style, palette, font,
+  scaling and applicable filesystem characteristics.
+- A07-015 MUST qualify shared-component migrations
+  incrementally. Record actual callers, affected workflows,
+  regression evidence and installed acceptance before
+  declaring a shared behavior universally implemented.
+
 ## A08: Audits and prioritization
 
 ### Current implementation backlog (December 2, 2026)
@@ -329,14 +466,62 @@ This queue records approved development targets, not
 authorization to implement multiple features together.
 Changes remain separately scoped, verified and accepted.
 
+### Cross-cutting compatibility campaign
+
+Approved December 2, 2026. These requirements apply to
+subsequent implementation and architecture consolidation.
+They do not constitute evidence that every existing workflow
+already complies.
+
+**FS-01: Filesystem alias compatibility**
+
+- FS-01A: Recipe and Web Export directory alias support.
+  Native natacha Web Export verification and logical
+  destination presentation accepted. Automated regression
+  reconciliation and homebase qualification remain open.
+- FS-01B: Shared destination validation and presentation.
+  Web Export's logical path and concise destination label
+  accepted on natacha. Qualify remaining consumers before
+  declaring shared migration complete.
+- FS-01C: Audit and migrate dispatcher destination handling,
+  particularly Convert and Compress.
+- FS-01D: Qualify Icon Generator, Photo Story, Gallery
+  and applicable archive publication.
+- FS-01E: Qualify Metadata Browser, Metadata Editor,
+  GPS and remaining source-inspection workflows.
+- FS-01F: Run cross-workflow filesystem regression and
+  installed acceptance tests.
+
+**UI-C: Environment-adaptive native presentation**
+
+- UI-C01: Recipe property tree and table sizing, readable
+  values, native colors and complete output fields.
+  Implementation requires regression and installed
+  acceptance reconciliation.
+- UI-C02: Shared Review Changes adaptive columns and
+  visible blocking diagnostics. Web Export's revised
+  presentation exercised on natacha; broader qualification
+  remains open.
+- UI-C03: Image action settings and review dialogs.
+- UI-C04: Metadata Browser, Compare, Editor and GPS.
+- UI-C05: Icon Generator, Gallery, Photo Story and other
+  composed-publication interfaces.
+- UI-C06: Cross-environment graphical qualification.
+
+Integrate these migrations into the existing R7
+architecture consolidation. Avoid simultaneous overlapping
+edits or a universal replacement of specialized dialogs.
+
 **Priority 1: Shared unavailable/blocked UI presentation**
 
 Status: Approved; pending migration outside Recipe Review Changes.
 
 - Inventory the actual widgets and presentation models in
   Metadata Browser, Metadata Editor and GPS viewers/editors.
-- Extract the accepted grey/italic policy into reusable
+- Extract the accepted subdued/italic policy into reusable
   Qt/Breeze helpers without altering stored values or state.
+  Native palette contrast and readable selected rows take
+  precedence over a particular grey foreground color.
 - Migrate source inventories with Blocked/Skipped entries
   while retaining selection, inspection and accessibility.
 - Migrate unset, absent and unavailable field values.

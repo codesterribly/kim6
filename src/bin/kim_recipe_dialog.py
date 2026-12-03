@@ -192,7 +192,9 @@ class PublicationValueDelegate(QStyledItemDelegate):
         view = self.parent()
         width = max(40, view.columnWidth(1) - 12)
 
-        layout = QTextLayout(text, option.font)
+        effective_option = QStyleOptionViewItem(option)
+        self.initStyleOption(effective_option, index)
+        layout = QTextLayout(text, effective_option.font)
         settings = QTextOption()
         settings.setWrapMode(
             QTextOption.WrapAtWordBoundaryOrAnywhere
@@ -269,9 +271,10 @@ class RecipePreviewTree(QTreeWidget):
         )
 
         header = self.header()
-        header.setSectionResizeMode(0, QHeaderView.Interactive)
+        header.setSectionResizeMode(
+            0, QHeaderView.ResizeToContents
+        )
         header.setSectionResizeMode(1, QHeaderView.Stretch)
-        self.setColumnWidth(0, 195)
 
         self.settings = QSettings("KIMng", "RecipeEditor")
         self._populating = False
@@ -426,34 +429,9 @@ class RecipePreviewTree(QTreeWidget):
                         "not available",
                         "absent",
                     )):
-                        from PySide6.QtGui import (
-                            QBrush, QColor, QPalette,
-                        )
-
                         font = item.font(1)
                         font.setItalic(True)
                         item.setFont(1, font)
-
-                        palette = self.palette()
-                        foreground = palette.color(
-                            QPalette.ColorRole.Text
-                        )
-                        background = palette.color(
-                            QPalette.ColorRole.Base
-                        )
-
-                        muted = QColor(
-                            round(foreground.red() * 0.45
-                                  + background.red() * 0.55),
-                            round(foreground.green() * 0.45
-                                  + background.green() * 0.55),
-                            round(foreground.blue() * 0.45
-                                  + background.blue() * 0.55),
-                        )
-
-                        item.setForeground(
-                            1, QBrush(muted)
-                        )
 
                     group.addChild(item)
 
@@ -468,28 +446,8 @@ class RecipePreviewTree(QTreeWidget):
             self.setUpdatesEnabled(True)
             self._populating = False
 
-        # Leave sufficient room for filenames and metadata values.
-        names = [
-            group.child(index).text(0)
-            for group in self.groups.values()
-            for index in range(group.childCount())
-        ]
-
-        preferred = max(
-            (
-                self.fontMetrics().horizontalAdvance(name)
-                + self.indentation() * 2 + 14
-                for name in names
-            ),
-            default=195,
-        )
-
-        available = self.viewport().width()
-
-        if available > 100:
-            self.setColumnWidth(
-                0, min(max(130, preferred), int(available * 0.38))
-            )
+        self.doItemsLayout()
+        QTimer.singleShot(0, self.doItemsLayout)
 
     def remember_expansion(self, item):
         if self._populating:

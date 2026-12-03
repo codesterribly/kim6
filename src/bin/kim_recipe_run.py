@@ -363,78 +363,6 @@ def file_count(n):
     return f"{n} {'file' if n == 1 else 'files'}"
 
 
-class _MutedPropertyDelegate:
-    """Create a delegate that paints informational absences explicitly."""
-
-    @staticmethod
-    def install(table):
-        from PySide6.QtGui import QColor, QPainter
-        from PySide6.QtWidgets import (
-            QStyledItemDelegate, QStyle, QStyleOptionViewItem,
-        )
-
-        class Delegate(QStyledItemDelegate):
-            def paint(self, painter, option, index):
-                if not index.data(Qt.ItemDataRole.UserRole):
-                    super().paint(painter, option, index)
-                    return
-
-                opt = QStyleOptionViewItem(option)
-                self.initStyleOption(opt, index)
-
-                # Draw the normal Breeze cell background without
-                # asking the style to paint its text.
-                value = opt.text
-                opt.text = ""
-
-                widget = self.parent()
-                widget.style().drawControl(
-                    QStyle.ControlElement.CE_ItemViewItem,
-                    opt,
-                    painter,
-                    widget,
-                )
-
-                painter.save()
-                try:
-                    font = opt.font
-                    font.setItalic(True)
-                    painter.setFont(font)
-
-                    foreground = opt.palette.color(
-                        QPalette.ColorRole.Text
-                    )
-                    background = opt.palette.color(
-                        QPalette.ColorRole.Base
-                    )
-
-                    # Explicitly paint muted text rather than
-                    # relying on Breeze honoring ForegroundRole.
-                    muted = QColor(
-                        round(foreground.red() * 0.55
-                              + background.red() * 0.45),
-                        round(foreground.green() * 0.55
-                              + background.green() * 0.45),
-                        round(foreground.blue() * 0.55
-                              + background.blue() * 0.45),
-                    )
-                    painter.setPen(muted)
-
-                    painter.drawText(
-                        opt.rect.adjusted(4, 1, -4, -1),
-                        Qt.AlignmentFlag.AlignLeft
-                        | Qt.AlignmentFlag.AlignVCenter
-                        | Qt.TextFlag.TextWordWrap,
-                        value,
-                    )
-                finally:
-                    painter.restore()
-
-        instance = Delegate(table)
-        table.setItemDelegateForColumn(1, instance)
-        table._muted_property_delegate = instance
-
-
 class PropertyView(QTableWidget):
     def __init__(self, parent=None):
         super().__init__(0, 2, parent)
@@ -443,11 +371,11 @@ class PropertyView(QTableWidget):
         self.setWordWrap(True); self.setMinimumWidth(0)
         self.setTextElideMode(Qt.ElideNone)
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        self.horizontalHeader().setSectionResizeMode(0, QHeaderView.Fixed)
-        self.setColumnWidth(0, 130)
+        self.horizontalHeader().setSectionResizeMode(
+            0, QHeaderView.ResizeToContents
+        )
         self.horizontalHeader().setSectionResizeMode(1, QHeaderView.Stretch)
         self.verticalHeader().setVisible(False)
-        _MutedPropertyDelegate.install(self)
         self.horizontalHeader().sectionResized.connect(lambda *_: self.resizeRowsToContents())
 
     def set_fields(self, fields):
@@ -455,7 +383,9 @@ class PropertyView(QTableWidget):
         for row, (key, value) in enumerate(fields):
             for column, text in enumerate((key, str(value))):
                 item = QTableWidgetItem(text); item.setToolTip(text)
-                item.setTextAlignment(Qt.AlignLeft | Qt.AlignTop)
+                item.setTextAlignment(
+                    Qt.AlignLeft | Qt.AlignVCenter
+                )
                 unavailable = text.casefold().startswith((
                     'not included',
                     'no recognized fields detected',
@@ -469,27 +399,9 @@ class PropertyView(QTableWidget):
                     font = item.font()
                     font.setItalic(True)
                     item.setFont(font)
-                    # An informational absence is not a disabled
-                    # control. Blend active text with the table base
-                    # to obtain readable, theme-aware muted text.
-                    from PySide6.QtGui import QColor, QBrush
-                    palette = self.palette()
-                    foreground = palette.color(
-                        QPalette.ColorRole.Text
-                    )
-                    background = palette.color(
-                        QPalette.ColorRole.Base
-                    )
-                    muted = QColor.fromRgb(*(
-                        round(
-                            0.55 * getattr(foreground, channel)()
-                            + 0.45 * getattr(background, channel)()
-                        )
-                        for channel in ("red", "green", "blue")
-                    ))
-                    item.setForeground(QBrush(muted))
                 self.setItem(row, column, item)
         self.resizeRowsToContents()
+        QTimer.singleShot(0, self.resizeRowsToContents)
 
 
 def property_fields(recipe, row):
@@ -1342,8 +1254,10 @@ class RunRecipeDialog(QDialog):
                 value.setTextInteractionFlags(
                     Qt.TextSelectableByMouse | Qt.TextSelectableByKeyboard
                 )
+                value.setWordWrap(True)
+                value.setMinimumWidth(0)
                 value.setSizePolicy(
-                    QSizePolicy.Ignored, QSizePolicy.Preferred
+                    QSizePolicy.Expanding, QSizePolicy.Preferred
                 )
                 value.setAccessibleName(caption)
                 setattr(self, attribute, value)
@@ -1626,6 +1540,7 @@ class RunRecipeDialog(QDialog):
             'Choose output directory',
             editable=False,
             parent=self,
+            preserve_alias=True,
         )
         self.destination_controls.submitted.connect(
             self.submit_recipe_destination

@@ -33,9 +33,6 @@ with patch.object(CropReview, 'recheck'):
     assert d.table.columnCount() == 5
     assert [d.table.horizontalHeaderItem(i).text() for i in range(5)] == ['Image', 'Original', 'Planned', 'Output', 'Status']
     assert not hasattr(d, 'output_path') and not hasattr(d, 'output_directory')
-    assert d.output_label.text() == 'Output: '
-    assert d.output_label.textInteractionFlags() & __import__('PySide6.QtCore', fromlist=['Qt']).Qt.TextSelectableByMouse
-    assert d.output_label.metaObject().className() == 'QLabel'
     d.reject()
 ''')
 
@@ -54,10 +51,15 @@ with patch('kim_crop_standalone.preview', return_value=[row]):
     while (d.worker is not None or not d.review_rows) and time.monotonic()<end:
         app.processEvents(); time.sleep(.005)
     app.processEvents()
-    assert '1 image has other validation problems.' in d.status.text(), d.status.text()
-    assert 'already exists' not in d.status.text() and 'share a planned output' not in d.status.text()
+    assert d.status.text() == '0 ready; 1 blocked.', d.status.text()
+    assert d.table.item(0, 4).text() == 'Blocked'
+    assert not d.apply_button.isEnabled()
+    assert d.details_button.isVisible()
     d.details_button.click()
-    assert 'Source format is unsupported' in d.details.toPlainText()
+    details = d.details.toPlainText()
+    assert 'Source format is unsupported' in details
+    assert 'already exists' not in details
+    assert 'share a planned output' not in details
     d.reject()
 ''')
 
@@ -126,19 +128,77 @@ d.reject()
     def test_crop_column_widths_persist(self):
         self.run_gui('''
 from unittest.mock import patch
-from PySide6.QtWidgets import QApplication
+from PySide6.QtCore import QSettings, QRect
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QApplication, QHeaderView
 from kim_recipe_core import builtins
 from kim_crop_standalone import CropReview
+
 app = QApplication([])
+screen = type(
+    'Screen', (),
+    {'availableGeometry': lambda self: QRect(0, 0, 1920, 1080)}
+)()
+
+def settle():
+    for _ in range(10):
+        app.processEvents()
+        QTest.qWait(10)
+
+def share(table):
+    return table.columnWidth(3) / (
+        table.columnWidth(0) + table.columnWidth(3)
+    )
+
 with patch.object(CropReview, 'recheck'):
-    d = CropReview(builtins()[0], []); d.show(); app.processEvents()
-    d.table.setColumnWidth(3, 180); d.table.setColumnWidth(0, 170); d.reject()
-    e = CropReview(builtins()[0], []); e.show(); app.processEvents()
-    assert e.table.columnWidth(3) == 180 and e.table.columnWidth(0) == 170
-    assert sum(e.table.columnWidth(i) for i in range(5)) <= e.table.viewport().width()
-    from PySide6.QtWidgets import QHeaderView
-    assert all(e.table.horizontalHeader().sectionResizeMode(i) == QHeaderView.Interactive for i in range(5))
-    e.reject()
+    d = CropReview(builtins()[0], [])
+
+    with patch.object(d, 'screen', return_value=screen):
+        d.resize(1050, 600)
+        d.show()
+        settle()
+
+        before = share(d.table)
+
+        d.table.setColumnWidth(3, 180)
+        settle()
+
+        after = share(d.table)
+        assert after < before, (before, after)
+
+        weights = list(d.table._adaptive_columns.weights)
+        d.reject()
+
+    settings = QSettings('KIMng', 'CropReviewColumnsV4')
+    persisted = [
+        int(value)
+        for value in settings.value('columnWeightsV1')
+    ]
+    assert persisted == weights, (persisted, weights)
+
+    e = CropReview(builtins()[0], [])
+
+    with patch.object(e, 'screen', return_value=screen):
+        e.resize(1050, 600)
+        e.show()
+        settle()
+
+        assert e.table._adaptive_columns.weights == weights
+        assert abs(share(e.table) - after) < .02
+
+        assert sum(
+            e.table.columnWidth(i) for i in range(5)
+        ) <= e.table.viewport().width()
+
+        assert not e.table.horizontalScrollBar().isVisible()
+
+        assert all(
+            e.table.horizontalHeader().sectionResizeMode(i)
+            == QHeaderView.Interactive
+            for i in range(5)
+        )
+
+        e.reject()
 ''')
 
 
@@ -324,11 +384,15 @@ while (d.worker is not None or not d.review_rows) and time.monotonic()<end:
     app.processEvents(); time.sleep(.005)
 assert d.worker is None and d.apply_button.isEnabled(), d.status.text()
 output = d.review_rows[0].output
-assert d.output_label.text() == 'Output: ' + Path(output).name and d.output_label.isVisible()
-assert d.output_label.textInteractionFlags() & __import__('PySide6.QtCore', fromlist=['Qt']).Qt.TextSelectableByMouse
-assert d.table.item(0, 3).toolTip() == Path(output).name
+assert d.table.item(0, 3).text() == Path(output).name
+assert d.table.item(0, 3).toolTip() == output
+assert output in d.details.toPlainText()
+assert not d.details.isVisible()
+assert d.details_button.isVisible()
+assert d.destination_entry.placeholderText() == ''
 assert d.table.columnCount() == 5
-assert d.windowTitle() == 'KIMng - Crop - Review Changes'
+from kim_review_ui import review_title
+assert d.windowTitle() == review_title("Crop")
 d.approve(); assert d.approved_plan
 worker = CropExecution(d.approved, d.files, approved_plan=d.approved_plan)
 worker.run()
@@ -362,7 +426,7 @@ end = time.monotonic()+15
 while d.worker is not None and time.monotonic()<end:
     app.processEvents(); time.sleep(.005)
 assert d.apply_button.isEnabled(), d.status.text()
-assert '5 ready, 0 blocked' in d.status.text()
+assert '5 ready; 0 blocked' in d.status.text()
 assert Path(d.review_rows[0].output).name == occupied.stem + '_1' + occupied.suffix
 assert occupied.read_bytes() == b'occupied'
 web2 = first_dir/'Web2'
@@ -381,13 +445,130 @@ for width, height in [(1366, 768), (1920, 1080)]:
         assert sum(d.table.columnWidth(i) for i in range(5)) <= d.table.viewport().width()
         assert not d.table.horizontalScrollBar().isVisible()
 d.table.setCurrentCell(3, 3)
-assert d.output_label.text() == 'Output: ' + Path(outputs[3]).name
+assert d.table.item(3, 3).text() == Path(outputs[3]).name
+assert d.table.item(3, 3).toolTip() == outputs[3]
 d.approve(); assert d.approved_plan
 worker = CropExecution(d.approved, d.files, approved_plan=d.approved_plan)
 worker.run()
 assert not worker.error and len(worker.results) == 5, (worker.error, worker.results)
 assert [result['output'] for result in worker.results] == outputs
 assert all(result['ok'] and Path(result['output']).is_file() for result in worker.results)
+''')
+
+
+
+    def test_crop_cancel_returns_to_settings_without_execution(self):
+        self.run_gui(REAL + '''
+from PySide6.QtWidgets import QDialog
+from kim_crop_standalone import run_standalone_crop
+
+recipe = {
+    'schema': 3,
+    'id': 'crop-cancel-check',
+    'name': 'Crop',
+    'description': '',
+    'media': 'image',
+    'steps': [
+        {'op': 'file.rename_output', 'pattern': '{stem}_crop'}
+    ],
+    'destination': {'mode': 'beside'},
+}
+
+for result in (QDialog.Rejected, 131):
+    with patch('kim_crop_standalone.CropReview') as review:
+        with patch('kim_crop_standalone.CropExecution') as execution:
+            review.return_value.exec.return_value = result
+            status = run_standalone_crop(recipe, [files[0]])
+            assert status == 131, status
+            execution.assert_not_called()
+
+with patch('kim_crop_standalone.CropReview') as review:
+    with patch('kim_crop_standalone.CropExecution') as execution:
+        review.return_value.exec.return_value = QDialog.Accepted
+        review.return_value.approved = None
+        review.return_value.approved_plan = None
+
+        status = run_standalone_crop(recipe, [files[0]])
+        assert status == 1, status
+        execution.assert_not_called()
+
+unchanged()
+''')
+
+    def test_crop_preserves_directory_alias_destination(self):
+        self.run_gui(REAL + '''
+from kim_crop_standalone import CropReview, CropExecution
+
+alias = shared.with_name("crop-destination-alias")
+alias.symlink_to(shared, target_is_directory=True)
+
+recipe = {
+    'schema': 3,
+    'id': 'crop-alias-check',
+    'name': 'Crop',
+    'description': '',
+    'media': 'image',
+    'steps': [
+        {'op': 'file.rename_output', 'pattern': '{stem}_crop'}
+    ],
+    'destination': {'mode': 'beside'},
+}
+
+d = CropReview(recipe, [files[0]])
+d.show()
+
+def wait_for_review():
+    end = time.monotonic() + 15
+    while time.monotonic() < end:
+        app.processEvents()
+        if d.worker is None and d.review_rows:
+            return
+        time.sleep(.005)
+    raise AssertionError("Crop review did not complete")
+
+wait_for_review()
+assert d.apply_button.isEnabled(), d.status.text()
+
+# Manually entered symbolic destination.
+d.destination_entry.setText(str(alias))
+d.submit_destination()
+wait_for_review()
+
+assert d.apply_button.isEnabled(), d.status.text()
+assert d.destination_entry.text() == str(alias)
+assert d.recipe['destination']['path'] == str(alias)
+assert Path(d.review_rows[0].output).parent == alias
+
+# Directory chooser must preserve the same logical path.
+with patch(
+    'kim_review_ui.QFileDialog.getExistingDirectory',
+    return_value=str(alias)
+):
+    d.change_destination()
+
+wait_for_review()
+assert d.apply_button.isEnabled(), d.status.text()
+assert d.destination_entry.text() == str(alias)
+
+expected = d.review_rows[0].output
+assert Path(expected).parent == alias
+
+# Approval and actual publication.
+d.approve()
+assert d.approved_plan
+assert d.approved_plan[0].output == expected
+
+worker = CropExecution(
+    d.approved, d.files, approved_plan=d.approved_plan
+)
+worker.run()
+
+assert not worker.error, worker.error
+assert worker.results[0]['ok'], worker.results
+assert worker.results[0]['output'] == expected
+assert (shared / Path(expected).name).is_file()
+
+unchanged()
 ''')
 
     def test_crop_duplicate_batch_summary_and_destination_recheck(self):
@@ -401,7 +582,7 @@ end = time.monotonic()+15
 while (d.worker is not None or not d.review_rows) and time.monotonic()<end:
     app.processEvents(); time.sleep(.005)
 assert d.apply_button.isEnabled(), d.status.text()
-assert '2 images selected, 2 ready, 0 blocked.' in d.status.text()
+assert '2 ready; 0 blocked.' in d.status.text()
 shared_outputs = [row.output for row in d.review_rows]
 assert len(set(shared_outputs)) == 2
 assert all(Path(path).parent == shared for path in shared_outputs)
@@ -411,7 +592,7 @@ end = time.monotonic()+15
 while d.worker is not None and time.monotonic()<end:
     app.processEvents(); time.sleep(.005)
 assert d.apply_button.isEnabled(), d.status.text()
-assert '2 images selected, 2 ready, 0 blocked.' in d.status.text()
+assert '2 ready; 0 blocked.' in d.status.text()
 d.reject(); unchanged()
 ''')
 
@@ -442,9 +623,10 @@ while (d.worker is not None or not d.review_rows) and time.monotonic()<end:
     app.processEvents(); time.sleep(.005)
 assert d.worker is None and d.apply_button.isEnabled(), d.status.text()
 numbered = output.with_name(output.stem + '_1' + output.suffix)
-assert d.output_label.text() == 'Output: ' + numbered.name
+assert d.table.item(0, 3).text() == numbered.name
+assert d.table.item(0, 3).toolTip() == str(numbered)
 assert d.table.item(0, 4).text() == 'Ready'
-assert '1 image selected, 1 ready, 0 blocked.' in d.status.text()
+assert '1 ready; 0 blocked.' in d.status.text()
 assert d.review_rows[0].output == str(numbered)
 assert not numbered.exists()
 d.approve()
@@ -476,6 +658,7 @@ d.reject(); unchanged()
         self.run_gui('''
 from unittest.mock import patch
 from PySide6.QtCore import QRect
+from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 from kim_recipe_core import builtins
 from kim_crop_standalone import CropReview
@@ -491,16 +674,55 @@ with patch.object(CropReview, 'recheck'):
         assert d.table.columnWidth(1) < 160 and d.table.columnWidth(4) < 120, [d.table.columnWidth(i) for i in range(5)]
         d.resize(1400, 650); app.processEvents()
         assert sum(d.table.columnWidth(i) for i in range(5)) <= d.table.viewport().width()
+        def output_share(table):
+            return table.columnWidth(3) / (
+                table.columnWidth(0) + table.columnWidth(3)
+            )
+
+        original_share = output_share(d.table)
+
         d.table.setColumnWidth(3, 280)
-        d.resize(1100, 650); app.processEvents()
-        assert d.table.columnWidth(3) <= 280
+        for _ in range(3):
+            app.processEvents()
+
+        adjusted_share = output_share(d.table)
+        assert adjusted_share < original_share, (
+            original_share, adjusted_share
+        )
+
+        d.resize(1100, 650)
+        for _ in range(3):
+            app.processEvents()
+
+        assert abs(output_share(d.table) - adjusted_share) < .10
         assert sum(d.table.columnWidth(i) for i in range(5)) <= d.table.viewport().width()
-        saved_widths = [d.table.columnWidth(i) for i in range(5)]
+        assert not d.table.horizontalScrollBar().isVisible()
+        saved_share = output_share(d.table)
     d.close()
     e = CropReview(builtins()[0], ['/tmp/photo.jpg'])
-    e.show(); app.processEvents()
-    assert sum(e.table.columnWidth(i) for i in range(5)) <= e.table.viewport().width()
-    assert e.table.columnWidth(3) <= saved_widths[3]
-    assert e.table.columnWidth(3) > 0
-    e.reject()
+
+    with patch.object(e, 'screen', return_value=screen):
+        e.resize(1100, 650)
+        e.show()
+
+        for _ in range(10):
+            app.processEvents()
+            QTest.qWait(10)
+
+        widths = [
+            e.table.columnWidth(i) for i in range(5)
+        ]
+
+        assert sum(widths) <= e.table.viewport().width(), (
+            widths, e.table.viewport().width()
+        )
+
+        assert abs(output_share(e.table) - saved_share) < .03
+        assert e.table.columnWidth(3) > 0
+        assert not e.table.horizontalScrollBar().isVisible(), (
+            widths,
+            e.table.viewport().width(),
+            e.table.horizontalScrollBar().maximum(),
+        )
+        e.reject()
 ''')

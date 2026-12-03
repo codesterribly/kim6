@@ -1,4 +1,5 @@
 """K20 resizing at the isolated dispatcher boundary, with real geometry/codec tests."""
+import ast
 import base64
 import json
 import os
@@ -44,12 +45,44 @@ class ResizeTests(unittest.TestCase):
 
         review_source = review_tail[:review_end]
 
-        if (
-            "apply_button = button_box.button(" not in review_source
-            or "dialog.accept()" not in review_source
+        # Verify the shared approval controls structurally,
+        # rather than requiring the retired button constructor.
+        review_tree = ast.parse(review_source)
+
+        # Recognize both the original native button construction
+        # and the shared review_buttons implementation.
+        button_bound = any(
+            isinstance(node, ast.Name)
+            and node.id == "apply_button"
+            and isinstance(node.ctx, ast.Store)
+            for node in ast.walk(review_tree)
+        )
+
+        approval_callback = any(
+            isinstance(node, ast.FunctionDef)
+            and node.name == "approve_changes"
+            for node in ast.walk(review_tree)
+        )
+
+        dialog_accept = any(
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and isinstance(node.func.value, ast.Name)
+            and node.func.value.id == "dialog"
+            and node.func.attr == "accept"
+            for node in ast.walk(review_tree)
+        )
+
+        if not (
+            button_bound
+            and approval_callback
+            and dialog_accept
         ):
             raise RuntimeError(
-                "Resize review approval controls changed"
+                "Resize review approval controls changed: "
+                f"button={button_bound}, "
+                f"callback={approval_callback}, "
+                f"accept={dialog_accept}"
             )
 
         event_loops = list(re.finditer(
@@ -501,7 +534,10 @@ fi
         self.source.chmod(0o640)
         os.utime(self.source, (1_600_000_000, 1_600_000_000))
         before = self.workspace.observe(self.source)
-        self.dispatch()
+        result = self.dispatch()
+        self.assertEqual(
+            result.returncode, 0, result.stderr
+        )
         output = self.source.with_name('photo 雪_resized.png')
         self.assertNotEqual(output.stat().st_mtime_ns, before.mtime_ns)
         self.assertEqual(output.stat().st_mode & 0o777, 0o640)

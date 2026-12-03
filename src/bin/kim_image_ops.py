@@ -86,6 +86,27 @@ def fit_ratio(width, height, ratio):
     return cw, ch
 
 
+def linked_dimensions(width, height, value, axis="width",
+                      maximum=100000):
+    """Return bounded proportional integer dimensions."""
+    if min(width, height, value, maximum) < 1:
+        raise ValueError("Image dimensions must be positive")
+
+    if axis not in ("width", "height"):
+        raise ValueError("Unknown dimension axis")
+
+    scale = min(
+        value / (width if axis == "width" else height),
+        maximum / width,
+        maximum / height,
+    )
+
+    return (
+        max(1, math.floor(width * scale + .5)),
+        max(1, math.floor(height * scale + .5)),
+    )
+
+
 def crop_plan(width, height, step):
     """Return bounded integer crop coordinates and a separate proportional resize.
 

@@ -908,6 +908,15 @@ commit_tmp_to_target() {
     progress_label "$job_ref" "$(cat "$KIMDIR/job.label" 2>/dev/null)
 $(gettext 'Writing / publishing output')" || return 1
   fi
+  if [ "${cmd:-}" = convert ] &&
+     [ "$mode" = create ] && preview_active; then
+    [ -n "${PREVIEW_ITEM_SOURCE:-}" ] || return 1
+    preview_plan publish-convert "$target" "$tmp" "$PREVIEW_ITEM_SOURCE" || return 1
+    publication_record_output "$target"
+    rm -f -- "$tmp" || true
+    return 0
+  fi
+
   parent="$(cd -P -- "$(dirname -- "$target")" && pwd -P)" || return 1
   target="$parent/${target##*/}"
   source_device="$(stat -c '%d' -- "$tmp")" || return 1
@@ -3039,8 +3048,12 @@ $strip_detail"; return 1 ;;
   if [ -n "$outdir" ]; then
     [[ "$outdir" != *$'\n'* && "$outdir" != *$'\r'* ]] || die 'convert: ambiguous output directory'
     [ "$mode" = create ] || die 'convert: --output-dir requires create mode'
-    [ -d "$outdir" ] && [ ! -L "$outdir" ] && [ -w "$outdir" ] && [ -x "$outdir" ] || die 'convert: output directory is unavailable'
-    outdir="$(cd -P -- "$outdir" && pwd)" || return 1
+    [ -d "$outdir" ] && [ -w "$outdir" ] && [ -x "$outdir" ] || die 'convert: output directory is unavailable'
+    if [ "$preview" = true ]; then
+      [[ "$outdir" = /* ]] || outdir="$PWD/$outdir"
+    else
+      outdir="$(cd -P -- "$outdir" && pwd)" || return 1
+    fi
   fi
 
   # Resolve parent aliases before comparing destination mappings. Never publish

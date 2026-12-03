@@ -1,6 +1,6 @@
 # KIMng UI design
 
-Version 1.0 | December 1, 2026
+Version 1.1 | December 2, 2026
 
 This is the sole authoritative KIMng user-interface and interaction
 design standard.
@@ -33,6 +33,18 @@ It is not a requirement that every dialog use identical controls.
 - UI01-006 SHOULD use native file and directory dialogs, except
   where specialized image selection provides necessary functionality.
 
+- UI01-007 MUST use native style and palette roles for
+  normal, selected, focused, inactive and disabled states.
+  Do not force an application-wide light or dark palette.
+- UI01-008 MUST avoid custom item painting where native
+  Qt delegates provide the required behavior.
+- UI01-009 MUST derive text-dependent dimensions from
+  effective font metrics, style metrics, content and
+  available geometry rather than fixed pixel assumptions.
+- UI01-010 MUST retain readable contrast across supported
+  light and dark palettes, including alternate row colors
+  and active or inactive selection.
+
 ## UI02: Titles, language and menus
 
 - UI02-001 MUST use US English, sentence case, descriptive action
@@ -58,6 +70,13 @@ It is not a requirement that every dialog use identical controls.
 - UI02-007 MUST preserve correct service-menu MIME registration,
   mixed-selection handling and installed action mappings.
 
+- UI02-008 MUST avoid redundant labels, duplicated
+  explanations and unnecessary implementation terminology.
+  Display information once in the most useful location.
+- UI02-009 MUST NOT describe an ordinary custom destination
+  as a shared folder merely because several outputs use it.
+  The visible directory path identifies the destination.
+
 ## UI03: Layout and geometry
 
 - UI03-001 MUST use native layouts, size policies and sensible
@@ -79,6 +98,26 @@ It is not a requirement that every dialog use identical controls.
   widths when this materially improves the workflow.
 - UI03-008 SHOULD prefer standard presets plus a Custom choice
   for numerical settings with established presets.
+
+- UI03-009 MUST adapt table and tree column widths to
+  available viewport space, content and active font metrics.
+- UI03-010 MUST validate persisted column widths against
+  the current viewport and display environment. Restoring
+  widths must not conceal essential review information.
+- UI03-011 MUST calculate row heights using actual effective
+  fonts, available text width, wrapping and decoration size.
+  Text must not overlap or be clipped by adjacent rows.
+- UI03-012 MUST recalculate applicable layout measurements
+  after font, style, scaling or viewport changes.
+- UI03-013 MUST preserve user resizing where applicable.
+  Prefer adaptive proportions and meaningful minimums over
+  unconditional fixed-width restoration.
+- UI03-014 MUST keep essential status and approval
+  information visible at ordinary supported window sizes.
+  Horizontal scrolling is not an acceptable default
+  substitute for responsive layout.
+- UI03-015 MUST keep primary controls and selected-entry
+  diagnostics readable at larger system font sizes.
 
 The accepted PDF resolution choices are 72, 96, 150, 200, 300
 and 600 DPI, plus Custom.
@@ -180,6 +219,17 @@ Ordinary settings layout:
 - UI07-011 MUST keep navigation and cancellation responsive
   during inspection, preview generation and large table loading.
 
+- UI07-012 MUST preserve stable window geometry, splitter
+  allocations, input text, cursor position and scroll
+  position during asynchronous updates where applicable.
+- UI07-013 MUST update existing rows and controls rather
+  than reconstructing otherwise valid presentation state.
+- UI07-014 MUST avoid avoidable table width oscillation,
+  focus changes, selection jumps and layout movement when
+  background inspection completes.
+- UI07-015 MUST not replace user-entered logical paths
+  with canonical paths as an inspection side effect.
+
 A representative preview is not proof of successful final encoding.
 The architecture standard governs rendering and validation fidelity.
 
@@ -198,11 +248,42 @@ The architecture standard governs rendering and validation fidelity.
 - UI08-006 MUST preserve specialized bundle semantics,
   including exact folder or archive name and relative inventory.
 
-Ordinary presentation:
+- UI08-007 MUST accept valid user-selected directory aliases,
+  subject to the filesystem safety contract in A04B.
+- UI08-008 MUST preserve the logical directory path typed,
+  pasted or selected by the user. Do not replace it with
+  its canonical filesystem resolution.
+- UI08-009 MUST retain the approved logical destination in
+  review tables, selected-entry details and completion reports.
+  Canonical paths may appear in optional technical diagnostics
+  when materially useful.
+- UI08-010 MUST use the concise label
+  Destination: Beside each source for the default mode,
+  and Destination: for an explicitly selected directory.
+  The editable field supplies the actual directory.
+- UI08-011 MUST avoid resetting destination input text,
+  cursor position, selection or focus when validation
+  confirms the current value without a material change.
+- UI08-012 MUST reserve sufficient layout space for
+  applicable reset and destination selection controls
+  without unnecessary movement during inspection.
+- UI08-013 MUST provide Beside each source as the reset
+  action when an explicit destination is selected.
+  The reset action restores the blank destination field
+  and invalidates the previous approved plan.
 
-    Destination                 [Change Destination…]
-    Beside each source
-    [blank editable path field]
+Ordinary default presentation:
+
+    Destination: Beside each source
+    [blank editable path field]    [Change Destination…]
+
+Ordinary explicit destination presentation:
+
+    Destination:                   [Beside each source]
+    [/home/user/images]             [Change Destination…]
+
+The displayed path may be a valid symbolic directory alias.
+Its physical identity is verified internally.
 
 Do not replace an established editable field with an
 unnecessarily restrictive label.
@@ -288,6 +369,25 @@ to be displayed for a selected image.
   Use Only ready images will be processed where appropriate.
   Retain individual reasons and status filtering.
 
+- UI10-020 MUST keep the status of every reviewed entry
+  immediately discoverable without horizontal scrolling
+  at ordinary supported window sizes.
+- UI10-021 MUST show an actionable reason for a selected
+  blocked entry in visible, readable diagnostic details.
+  A tooltip alone is insufficient.
+- UI10-022 MUST distinguish an output that will not be
+  produced from an unknown or still-inspecting output.
+  Do not silently imply a planned destination for a
+  blocked entry.
+- UI10-023 MUST keep long filenames, paths and diagnostics
+  available in full through selectable details or appropriate
+  expansion. Do not force permanent oversized columns.
+- UI10-024 MUST preserve approved logical paths throughout
+  the review while verifying physical identities internally.
+- UI10-025 MUST preserve selected-entry identity, focus,
+  scroll position and meaningful column proportions during
+  progressive inspection where practicable.
+
 ## UI10A: Preservation classifications
 
 These classifications apply to each planned derivative independently.
@@ -354,9 +454,11 @@ workflows retain their publication contracts.
 - UI10A-020 MUST omit indeterminate future file-modification
   timestamps from planned metadata properties when the only
   available value is the eventual export time.
-- UI10A-021 MUST visually subdue absent or unset metadata
-  values, including italic treatment. Explicit removals and
-  preservation losses must remain clearly readable.
+- UI10A-021 MUST visually distinguish absent or unset
+  metadata values, including italic treatment. Subdued
+  coloring is permitted only where contrast remains readable.
+  Explicit removals and preservation losses retain normal
+  readable emphasis.
 - UI10A-022 MUST provide the established Cancel control in
   the Recipe Editor when launched from Review Changes.
   Back remains at the left; Cancel uses the standard
@@ -367,12 +469,15 @@ workflows retain their publication contracts.
 
 - UI10A-024 MUST render absent and unset metadata
   values in the actual grouped RecipePreviewTree using
-  subdued italic text. Styling an unrelated flat table
-  does not satisfy this requirement.
-- UI10A-025 MUST display Blocked images in the
-  source inventory with subdued italic text in both
-  columns while keeping them selectable and inspectable.
-  Ready, Partial, and normal execution statuses retain
+  italic text and readable theme-aware contrast.
+  Styling an unrelated flat table does not satisfy
+  this requirement.
+- UI10A-025 MUST distinguish Blocked images in the
+  source inventory using explicit status and appropriate
+  italic or subdued styling while keeping them selectable,
+  readable and inspectable. Native selection contrast takes
+  precedence over subdued foreground coloring.
+  Ready, Partial and normal execution statuses retain
   their standard appearance.
 
 ### Accepted unavailable and blocked presentation (December 2, 2026)
@@ -381,16 +486,19 @@ The Recipe Review Changes implementation was visually accepted
 on homebase using KDE Plasma 6 and Breeze on December 2, 2026.
 The following behavior is the common standard for KIMng.
 
-- UI-PRES-001 MUST render absent, unset, unavailable and
-  inapplicable property values in subdued, italic text.
+- UI-PRES-001 MUST distinguish absent, unset, unavailable
+  and inapplicable property values using italic text.
+  Subdued foreground colors MAY be used when readable in
+  the applicable palette and selection state.
   Property labels remain normally styled.
 - UI-PRES-002 MUST distinguish these values from explicit
   removals, changes, conflicts, warnings and errors. Those
   meaningful conditions retain normal readable emphasis.
-- UI-PRES-003 MUST render Blocked source-list entries in
-  subdued, italic text across filename and status columns.
+- UI-PRES-003 MUST distinguish Blocked source-list entries
+  with explicit status and readable italic or subdued styling.
   Where Skipped means an excluded, non-actionable source,
-  the same appearance SHOULD be used.
+  the same appearance SHOULD be used. Selected rows must
+  retain native readable selection contrast.
 - UI-PRES-004 MUST keep Blocked and Skipped entries enabled,
   selectable, inspectable, sortable and filterable.
   Text status and accessible explanations remain mandatory.
@@ -400,6 +508,8 @@ The following behavior is the common standard for KIMng.
 - UI-PRES-006 MUST update presentation when inspection,
   validation or planning changes an entry's status.
 - UI-PRES-007 MUST use theme-aware, readable contrast.
+  Native selected-text and selection-background roles take
+  precedence over custom subdued foreground colors.
   Disabled-widget styling is not a substitute for clearly
   representing an informational absence.
 - UI-PRES-008 MUST apply these rules to the actual displayed
@@ -412,6 +522,16 @@ The following behavior is the common standard for KIMng.
   styling helpers where feasible, retaining the current
   accepted Recipe presentation and avoiding duplicated
   per-dialog color and font calculations.
+
+- UI-PRES-011 MUST NOT apply a fixed grey color or arbitrary
+  foreground/background blend that becomes unreadable in
+  dark, light, active-selection or inactive-selection states.
+- UI-PRES-012 MUST qualify the effective painting and
+  sizing behavior of the displayed widget using the
+  active style, item font and actual viewport.
+- UI-PRES-013 SHOULD prefer native delegate painting
+  with semantic font and palette treatment over custom
+  text rendering.
 
 Initial accepted scope: Recipe Review Changes, including
 grouped property values and Blocked source entries.
@@ -488,6 +608,13 @@ or source-integrity protection.
   expandable, selectable, copyable details with word wrapping.
 - UI13-010 MUST preserve action-specific completion titles
   and avoid error icons for successful deliberate cancellation.
+
+- UI13-011 MUST preserve the approved logical output path
+  in success, failure and diagnostic reporting.
+  Do not unnecessarily expose canonical mount paths.
+- UI13-012 MUST show concise, actionable failure reasons
+  without duplicating information already available in
+  the selected-entry or completion details.
 
 ## UI14: Persistence
 
@@ -614,6 +741,53 @@ For scalable workflows, verify selections of 1, 10, 100,
 
 Headless Qt tests do not establish graphical acceptance.
 Only explicit user acceptance closes an implementation milestone.
+
+### Cross-environment qualification
+
+The development and acceptance environments must not be
+treated as visually equivalent merely because both run Qt 6.
+
+The December 2, 2026 investigation observed materially
+different native row heights and palette behavior between
+natacha's native Wayland/Breeze Dark desktop and homebase's
+forwarded X11/Fusion environment.
+
+- UI20-001 MUST verify affected widgets in native KDE
+  on natacha and installed Dolphin on homebase.
+  Forwarded X11 testing remains useful but does not
+  establish native Breeze rendering equivalence.
+- UI20-002 MUST exercise applicable light and dark palettes
+  and available Breeze, Oxygen and Fusion styles without
+  forcing those styles in the installed application.
+- UI20-003 MUST qualify text-dependent layout at normal
+  and enlarged font sizes, including 9, 10, 12 and 16 pt
+  reference cases where available.
+- UI20-004 MUST qualify applicable display scaling,
+  including 100%, 125%, 150% and 200% reference cases
+  where supported by the test environment.
+- UI20-005 MUST verify constrained, default, restored,
+  resized and maximized dialog geometry.
+- UI20-006 MUST inspect selected and unselected rows,
+  alternate backgrounds, wrapped text, missing values,
+  blocked diagnostics and native focus presentation.
+- UI20-007 MUST verify destination input stability,
+  logical path preservation and correct physical
+  publication through directory aliases.
+- UI20-008 MUST record actual tested configurations.
+  An untested matrix entry must not be represented
+  as verified.
+- UI20-009 MUST distinguish functional acceptance,
+  visual acceptance and publication safety qualification.
+  Passing one does not imply the others.
+
+Automated tests should assert semantic layout behavior,
+readability constraints, stable state and valid geometry
+rather than requiring identical pixel dimensions across
+different Qt versions, fonts or styles.
+
+Use real displayed widgets for qualification. A native
+reference widget can help isolate a defect, but it cannot
+establish correctness of the application widget itself.
 
 ## External references
 

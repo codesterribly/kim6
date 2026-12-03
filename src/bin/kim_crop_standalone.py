@@ -26,7 +26,18 @@ from PySide6.QtWidgets import (
 )
 
 from kim_recipe_core import preview, execute, approve_rows, RecipeError
-from kim_review_ui import restore_review_geometry, clamp_review_geometry, save_review_size
+from kim_review_ui import (
+    DestinationControls,
+    configure_image_review_table,
+    fit_review_rows,
+    compact_review_dialog,
+    save_review_columns,
+    restore_review_geometry,
+    clamp_review_geometry,
+    save_review_size,
+    review_buttons,
+    review_title,
+)
 
 
 class CropPreflight(QThread):
@@ -139,7 +150,7 @@ class CropReview(QDialog):
         self.approved_plan = None
         self.review_rows = []
 
-        self.setWindowTitle("KIMng - Crop - Review Changes")
+        self.setWindowTitle(review_title("Crop"))
         self.resize(
             970,
             min(590, 305 + 34 * max(1, len(files)))
@@ -147,89 +158,57 @@ class CropReview(QDialog):
 
         layout = QVBoxLayout(self)
 
+        count = len(files)
         heading = QLabel(
-            f"Crop {len(files)} selected images"
+            f"Crop {count} selected image"
+            + ("s" if count != 1 else "")
         )
         layout.addWidget(heading)
 
         output_policy = QLabel(
-            "Save cropped images: Create new files "
-            "(originals untouched)"
+            "Create new files (originals untouched)"
         )
         layout.addWidget(output_policy)
 
-        self.destination = QLabel()
-        self.destination.setTextFormat(Qt.PlainText)
-        self.destination.setWordWrap(True)
-
-        destination_row = QHBoxLayout()
-        self.destination_entry = QLineEdit(self)
-        self.destination_entry.setPlaceholderText(
-            "Beside each source (leave empty)"
-        )
-        self.destination_entry.setAccessibleName(
-            "Shared destination directory"
-        )
-        self.destination_entry.setText(
+        initial_directory = (
             self.recipe["destination"].get("path", "")
             if self.recipe["destination"]["mode"] == "directory"
             else ""
         )
-        destination_row.addWidget(self.destination_entry, 1)
 
-        self.destination_button = QPushButton(
-            "Change destination…"
+        initial_folder = (
+            str(Path(self.files[0]).parent)
+            if self.files else str(Path.home())
         )
-        self.destination_button.clicked.connect(
-            self.change_destination
+
+        self.destination_controls = DestinationControls(
+            initial_directory,
+            initial_folder,
+            "Choose Crop destination",
+            preserve_alias=True,
+            validator=self.validate_destination,
+            parent=self,
         )
-        destination_row.addWidget(self.destination_button)
+
+        self.destination_entry = self.destination_controls.entry
+        self.destination_button = self.destination_controls.choose
+        self.destination = self.destination_controls.feedback
 
         self.table = QTableWidget(len(files), 5)
         self.table.setHorizontalHeaderLabels([
             "Image", "Original", "Planned", "Output", "Status",
         ])
-        self.table.setEditTriggers(
-            QAbstractItemView.NoEditTriggers
+        self.settings = QSettings("KIMng", "CropReviewV2")
+
+        configure_image_review_table(
+            self.table,
+            "CropReviewColumnsV4",
+            [360, 100, 100, 360, 80],
+            compact_columns=(1, 2, 4),
         )
-        self.table.setSelectionBehavior(
-            QAbstractItemView.SelectRows
-        )
-        self.table.verticalHeader().hide()
-        self.table.setAlternatingRowColors(True)
-        self.table.setWordWrap(False)
-        self.table.setHorizontalScrollMode(QAbstractItemView.ScrollPerPixel)
 
-        self.settings = QSettings('KIMng', 'CropReview')
-        header = self.table.horizontalHeader()
-        header.setStretchLastSection(False)
-        header.setMinimumSectionSize(56)
-        for column in range(5):
-            header.setSectionResizeMode(
-                column, QHeaderView.Interactive
-            )
+        layout.addWidget(self.table)
 
-        self._setting_columns = False
-        self._custom_columns = False
-        widths = self.settings.value('column_widths')
-        if isinstance(widths, list) and len(widths) == 5:
-            try:
-                widths = [max(56, min(1200, int(width))) for width in widths]
-                self._custom_columns = True
-                for column, width in enumerate(widths):
-                    self.table.setColumnWidth(column, width)
-            except (TypeError, ValueError):
-                pass
-
-        header.sectionResized.connect(self.column_resized)
-        layout.addWidget(self.table, 1)
-        self.output_label = QLabel("Output: ")
-        self.output_label.setTextFormat(Qt.PlainText)
-        self.output_label.setTextInteractionFlags(Qt.TextSelectableByMouse)
-        self.output_label.setWordWrap(True)
-        self.output_label.setAccessibleName("Selected output filename")
-        layout.addWidget(self.output_label)
-        self.table.currentCellChanged.connect(self.show_selected_output)
 
         self.status = QLabel(
             "Checking selected images…"
@@ -241,67 +220,56 @@ class CropReview(QDialog):
         self.details_button = QPushButton("Show details")
         self.details_button.setVisible(False)
         self.details_button.clicked.connect(self.toggle_details)
-        layout.addWidget(self.details_button)
+        layout.addWidget(
+            self.details_button, 0, Qt.AlignLeft
+        )
         self.details = QPlainTextEdit()
         self.details.setReadOnly(True)
-        self.details.setMaximumHeight(125)
+        metrics = self.details.fontMetrics()
+        self.details.setMinimumHeight(
+            metrics.lineSpacing() * 3 + 16
+        )
+        self.details.setMaximumHeight(
+            metrics.lineSpacing() * 7 + 24
+        )
         self.details.setVisible(False)
         layout.addWidget(self.details)
 
-        layout.addWidget(self.destination)
-        layout.addLayout(destination_row)
+        layout.addWidget(self.destination_controls)
 
         button_row = QHBoxLayout()
-        self.back_button = QPushButton("Back")
-        style_button(self.back_button)
-        self.back_button.setIcon(
-            self.back_button.style().standardIcon(
-                QStyle.SP_ArrowLeft
-            )
-        )
-        self.back_button.clicked.connect(
-            lambda: self.done(131)
-        )
-        button_row.addWidget(self.back_button)
-        button_row.addStretch(1)
 
-        self.buttons = QDialogButtonBox(
-            QDialogButtonBox.Cancel
+        (
+            self.apply_button,
+            self.buttons,
+            self.back_button,
+        ) = review_buttons(
+            button_row,
+            self.approve,
+            self.reject,
+            back=lambda: self.done(131),
         )
-        style_button_box(self.buttons)
-        self.apply_button = self.buttons.addButton(
-            "Apply changes",
-            QDialogButtonBox.AcceptRole,
-        )
-        style_button(self.apply_button)
-        self.apply_button.setIcon(
-            self.apply_button.style().standardIcon(
-                QStyle.SP_DialogApplyButton
-            )
-        )
+
         self.apply_button.setEnabled(False)
-        self.apply_button.clicked.connect(self.approve)
-        crop_cancel = self.buttons.button(
-            QDialogButtonBox.Cancel
-        )
-        crop_cancel.setIcon(
-            crop_cancel.style().standardIcon(
-                QStyle.SP_DialogCancelButton
-            )
-        )
-        self.buttons.rejected.connect(self.reject)
-        button_row.addWidget(self.buttons)
         layout.addLayout(button_row)
 
-        self.destination_entry.textChanged.connect(
-            lambda _: self.apply_button.setEnabled(False)
+        self.destination_controls.edited.connect(
+            self.invalidate_destination
         )
+
+        self.destination_controls.submitted.connect(
+            self.apply_destination
+        )
+
         self.destination_entry.editingFinished.connect(
             self.submit_destination
         )
 
         self.refresh_destination()
-        restore_review_geometry(self, self.settings, (1050, min(650, 480 + 24 * max(1, len(files)))))
+        restore_review_geometry(
+            self, self.settings, (950, 360)
+        )
+        self._initial_compact_layout = True
         self.finished.connect(self.save_display_preferences)
 
         QTimer.singleShot(0, self.recheck)
@@ -309,133 +277,97 @@ class CropReview(QDialog):
     def showEvent(self, event):
         super().showEvent(event)
         clamp_review_geometry(self)
-        self.fit_default_columns()
-
-    def resizeEvent(self, event):
-        super().resizeEvent(event)
-        if hasattr(self, '_custom_columns'):
-            QTimer.singleShot(0, self.fit_default_columns)
-
-    def column_resized(self, *_):
-        if not self._setting_columns:
-            self._custom_columns = True
-
-    def fit_default_columns(self):
-        available = self.table.viewport().width()
-        if available <= 0:
-            return
-        if not self._custom_columns:
-            # Give the source and output names equal room, with compact
-            # dimensions and status columns. The proportions use the actual
-            # viewport so the default never needs horizontal scrolling.
-            widths = [int(available * ratio) for ratio in (.30, .15, .15, .30, .10)]
-            widths[0] += available - sum(widths)
-        else:
-            widths = [self.table.columnWidth(i) for i in range(5)]
-            total = sum(widths)
-            if total > available:
-                scale = available / total
-                widths = [max(56, int(width * scale)) for width in widths]
-                widths[0] += max(0, available - sum(widths))
-        self._setting_columns = True
-        try:
-            for column, width in enumerate(widths):
-                self.table.setColumnWidth(column, width)
-        finally:
-            self._setting_columns = False
 
     def save_display_preferences(self, *_):
         save_review_size(self, self.settings)
-        self.settings.setValue('column_widths', [self.table.columnWidth(i) for i in range(5)])
+        save_review_columns(self.table, "CropReviewColumnsV4")
 
-    def show_selected_output(self, *_):
-        index = self.table.currentRow()
-        row = self.review_rows[index] if 0 <= index < len(self.review_rows) else None
-        output = Path(row.output) if row and row.output else None
-        filename = output.name if output else ""
-        self.output_label.setText("Output: " + filename)
-        self.output_label.setToolTip(filename)
-        self.refresh_destination()
+    def fit_review_rows(self):
+        fit_review_rows(self.table)
+        self.table._adaptive_columns.fit()
+
+    def compact_review(self):
+        if not self.closing and self.isVisible():
+            compact_review_dialog(self)
+
+    def invalidate_destination(self):
+        self.approved_plan = None
+        self.apply_button.setEnabled(False)
 
     def toggle_details(self):
         visible = not self.details.isVisible()
         self.details.setVisible(visible)
-        self.details_button.setText("Hide details" if visible else "Show details")
+        self.details_button.setText(
+            "Hide details" if visible else "Show details"
+        )
+        QTimer.singleShot(0, self.compact_review)
 
     def refresh_destination(self):
         dest = self.recipe["destination"]
 
-        if dest["mode"] == "beside":
-            label = "Beside each source"
+        directory = (
+            dest.get("path", "")
+            if dest["mode"] == "directory"
+            else ""
+        )
 
-        elif dest["mode"] == "subfolder":
-            label = (
-                "Subfolder beside each source: "
+        self.destination_controls.set_current(directory)
+
+        if dest["mode"] == "subfolder":
+            self.destination.setText(
+                "Destination: Subfolder beside each source: "
                 + dest["folder"]
             )
 
-        else:
-            label = dest.get(
-                "path", "No directory selected"
+    def validate_destination(self, directory):
+        import os
+        from kim_destination import validate_shared_directory
+
+        if not directory:
+            return ""
+
+        folder = Path(directory)
+
+        if (
+            not folder.is_absolute()
+            or any(c in directory for c in ("\\n", "\\r"))
+        ):
+            raise ValueError(
+                "Choose an absolute destination directory."
             )
 
-        text = "Destination: " + label
-        index = self.table.currentRow() if hasattr(self, "table") else -1
-        row = self.review_rows[index] if 0 <= index < len(self.review_rows) else None
-        if row and row.output and dest["mode"] != "directory":
-            text += "\nSelected image destination: " + str(Path(row.output).parent)
-        self.destination.setText(text)
+        if os.path.lexists(folder):
+            return validate_shared_directory(
+                directory, preserve_alias=True
+            )
+
+        validate_shared_directory(
+            str(folder.parent), preserve_alias=True
+        )
+
+        return directory
 
     def change_destination(self):
-        if self.worker is not None:
-            return
-
-        root = (
-            self.files[0]
-            if self.files
-            else str(Path.home())
-        )
-
-        folder = QFileDialog.getExistingDirectory(
-            self,
-            "Choose output directory",
-            str(Path(root).parent),
-        )
-
-        if not folder:
-            return
-
-        self.recipe["destination"] = {
-            "mode": "directory",
-            "path": folder,
-            "ask": False,
-        }
-
-        self.destination_entry.setText(folder)
-        self.refresh_destination()
-        self.recheck()
+        if self.worker is None:
+            self.destination_controls.choose_directory()
 
     def submit_destination(self):
-        if self.worker is not None:
+        if self.worker is not None or self.closing:
             return
 
-        directory = self.destination_entry.text().strip()
+        if self.apply_button.isEnabled() and self.review_rows:
+            return
+
+        self.destination_controls.submit()
+
+    def apply_destination(self, directory):
+        if self.worker is not None or self.closing:
+            return
+
         if directory:
-            folder = Path(directory)
-            if (
-                not folder.is_absolute()
-                or folder.is_symlink()
-                or (folder.exists() and not folder.is_dir())
-                or (not folder.exists() and not folder.parent.is_dir())
-            ):
-                self.status.setText(
-                    "Choose an absolute destination directory whose parent exists."
-                )
-                self.apply_button.setEnabled(False)
-                return
             self.recipe["destination"] = {
                 "mode": "directory",
-                "path": str(folder.resolve(strict=False)),
+                "path": directory,
                 "ask": False,
             }
         else:
@@ -453,9 +385,10 @@ class CropReview(QDialog):
         self.apply_button.setEnabled(False)
         self.approved_plan = None
         self.review_rows = []
-        self.show_selected_output()
-        self.destination_button.setEnabled(False)
-        self.destination_entry.setEnabled(False)
+        self.table.clearContents()
+        self.destination_controls.setEnabled(False)
+        self.details.hide()
+        self.details_button.hide()
         self.back_button.setEnabled(False)
 
         self.status.setText(
@@ -484,8 +417,7 @@ class CropReview(QDialog):
             super().reject()
             return
 
-        self.destination_button.setEnabled(True)
-        self.destination_entry.setEnabled(True)
+        self.destination_controls.setEnabled(True)
         self.back_button.setEnabled(True)
 
         if worker.error:
@@ -542,6 +474,12 @@ class CropReview(QDialog):
                 if " → " in dimensions
                 else (dimensions, "Unavailable")
             )
+            if '?' in original_size:
+                original_size = 'Unavailable'
+
+            if '?' in planned_size:
+                planned_size = 'Unavailable'
+
             output_path = (
                 Path(planned)
                 if planned != "Blocked" else None
@@ -556,65 +494,79 @@ class CropReview(QDialog):
 
             for column, value in enumerate(values):
                 item = QTableWidgetItem(value)
-                item.setToolTip(
-                    source if column == 0 else value
-                )
+                if column == 0:
+                    item.setToolTip(str(source))
+                elif column == 3 and output_path:
+                    item.setToolTip(str(output_path))
+                elif column == 4 and errors:
+                    item.setToolTip("; ".join(errors))
+                else:
+                    item.setToolTip(value)
                 self.table.setItem(
                     index, column, item
                 )
 
         if self.files and self.table.currentRow() < 0:
             self.table.setCurrentCell(0, 3)
-        self.show_selected_output()
+        self.fit_review_rows()
 
         if len(worker.rows) != len(self.files):
             diagnostic_lines.append("Review: Not all selected images were inspected.")
 
         blocked_count = len(self.files) - ready_count
-        selected_count = len(self.files)
-        summary = (
-            f"{selected_count} image{'s' if selected_count != 1 else ''} selected, "
-            f"{ready_count} ready, {blocked_count} blocked."
-        )
-        explanations = []
-        if existing_count:
-            explanations.append(
-                f"{existing_count} planned output{'s' if existing_count != 1 else ''} "
-                f"already {'exist' if existing_count != 1 else 'exists'}."
-            )
-        if duplicate_count:
-            explanations.append(
-                f"{duplicate_count} image{'s' if duplicate_count != 1 else ''} "
-                f"{'share' if duplicate_count != 1 else 'shares'} a planned output path."
-            )
-        if validation_count:
-            explanations.append(
-                f"{validation_count} image{'s' if validation_count != 1 else ''} "
-                f"{'have' if validation_count != 1 else 'has'} other validation problems."
-            )
-        if explanations:
-            summary += "\n" + "\n".join(explanations)
-            summary += "\nChoose a different destination or change the selected images, then review again."
+        summary = f"{ready_count} Ready; {blocked_count} Blocked."
+
+        # Only blocking diagnostics affect Apply. Informational
+        # warnings and full paths remain available in details.
+        blocking = bool(diagnostic_lines)
+
+        details = list(diagnostic_lines)
+
+        for row in self.review_rows:
+            if row.output:
+                details.append("Output: " + str(row.output))
+
+            for warning in getattr(row, "warnings", []):
+                details.append(str(warning))
+
         if any(
             Path(source).suffix.lower() in (".jpg", ".jpeg")
             for source in self.files
         ):
-            summary += (
-                "\nMetadata notice: JPEG metadata will be preserved "
+            details.append(
+                "Metadata notice: JPEG metadata will be preserved "
                 "where possible. If source metadata is malformed, "
                 "KIMng may omit it from a cropped copy. "
                 "Original images remain unchanged."
             )
 
         self.status.setText(summary)
-        self.details.setPlainText("\n".join(diagnostic_lines))
-        self.details_button.setVisible(bool(diagnostic_lines))
-        self.details_button.setText(f"Show details ({len(diagnostic_lines)})")
-        self.details.setVisible(False)
+        self.details.setPlainText("\\n".join(details))
+        self.details_button.setVisible(bool(details))
+
+        show_errors = (
+            ready_count == 0
+            and blocked_count > 0
+            and bool(details)
+        )
+
+        self.details_button.setText(
+            "Hide details" if show_errors else "Show details"
+        )
+        self.details.setVisible(show_errors)
+
+        if show_errors:
+            QTimer.singleShot(0, self.compact_review)
 
         self.apply_button.setEnabled(
-            not diagnostic_lines and bool(self.files)
+            not blocking
+            and bool(self.files)
+            and ready_count == len(self.files)
         )
+
+        if self._initial_compact_layout:
+            self._initial_compact_layout = False
+            QTimer.singleShot(0, self.compact_review)
 
         worker.deleteLater()
 
@@ -651,8 +603,7 @@ class CropReview(QDialog):
             self.reject()
             event.ignore()
         else:
-            self.save_display_preferences()
-            event.accept()
+            super().closeEvent(event)
 
 
 class CropExecution(QThread):
@@ -809,12 +760,12 @@ def run_standalone_crop(recipe, files):
     review = CropReview(recipe, files)
 
     review_result = review.exec()
-    if review_result == 131:
+    # Dismissing review returns to the existing Crop settings.
+    # No execution is permitted without an accepted review.
+    if review_result != QDialog.Accepted:
         return 131
-    if (
-        review_result != QDialog.Accepted
-        or review.approved is None
-    ):
+
+    if review.approved is None or review.approved_plan is None:
         return 1
 
     # Review has closed before progress begins.
