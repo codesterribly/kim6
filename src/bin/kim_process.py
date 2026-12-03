@@ -609,3 +609,13 @@ def _open_directory_chain(path: Path) -> int:
 
 if __name__ == '__main__':
     raise SystemExit(_cli(sys.argv[1:]))
+
+
+def source_token(info):
+    if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+        raise ValueError('Source must be an independent regular file')
+    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
+
+def check_source(source, expected):
+    if source_token(source.lstat()) != expected:
+        raise ValueError('Source changed since inspection')

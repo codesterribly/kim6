@@ -3925,7 +3925,8 @@ def prepare_resize_destinations(
 
 def build_compression_plan(
     policy, destination, affix, position, settings, sources, *,
-    expected_identities=None, previous_plan=None, check_eligibility=True,
+    expected_identities=None, previous_plan=None,
+    inspected_formats=None, check_eligibility=True,
 ):
     """Construct one authoritative compression review plan in-process.
 
@@ -3959,6 +3960,27 @@ def build_compression_plan(
         raise ValueError(
             'Compression settings and selected sources disagree.'
         )
+
+    inspected = {
+        logical_absolute(source): tuple(value)
+        for source, value in (inspected_formats or {}).items()
+    }
+
+    if inspected and (
+        set(inspected) != set(selected)
+        or set(expected) != set(selected)
+    ):
+        raise ValueError('Compression inspection inventory disagrees with selection.')
+
+    for coder, width, height in inspected.values():
+        if (
+            coder not in ('JPEG', 'PNG', 'WEBP', 'AVIF')
+            or not isinstance(width, int)
+            or not isinstance(height, int)
+            or width <= 0
+            or height <= 0
+        ):
+            raise ValueError('Invalid compression inspection result.')
 
     previous = {}
     if previous_plan is not None:
@@ -4014,15 +4036,27 @@ def build_compression_plan(
             entry['identity'] = observed
 
             if check_eligibility:
-                # Re-use already verified format from previous_plan if identity unchanged
+                # Identity was checked against settings and any previous
+                # review above. Reuse only the associated inspection.
                 prev_entry = previous.get(source)
-                if prev_entry and prev_entry.get('status') == 'change' and prev_entry.get('format'):
-                    entry['format'] = prev_entry['format']
+
+                if source in inspected:
+                    coder, width, height = inspected[source]
+                elif (
+                    prev_entry
+                    and prev_entry.get('status') == 'change'
+                    and prev_entry.get('format')
+                    and prev_entry.get('dimensions')
+                ):
+                    coder = prev_entry['format']
+                    width, height = prev_entry['dimensions']
                 else:
-                    coder, _, _ = check_compression_eligibility(
+                    coder, width, height = check_compression_eligibility(
                         Path(source), tuple(observed[:5])
                     )
-                    entry['format'] = coder
+
+                entry['format'] = coder
+                entry['dimensions'] = [width, height]
 
             seed = derivative_filename_seed(
                 source, affix, position

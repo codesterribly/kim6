@@ -21,6 +21,7 @@ if str(SRC_BIN) not in sys.path:
 import kim_compress_artifact as kca
 import kim_compress_core as kcc
 import kim_preview
+import kim_process as _shared_identity
 kp = kim_preview
 
 HDR_FIXTURES = Path(__file__).resolve().parent / "fixtures" / "hdr"
@@ -849,6 +850,72 @@ class Py01CorrectiveReviewTests(unittest.TestCase):
             self.assertTrue(mixed["review_enabled"])
             self.assertEqual(mixed["eligible"], [str(plain_mp_name)])
             self.assertEqual([row[2] for row in mixed["rows"]], ["Ready", "Blocked", "Blocked"])
+
+
+class CompressionInspectionReuseTests(unittest.TestCase):
+
+    def test_settings_inspection_reused_without_reinspection(self):
+        from unittest.mock import patch
+
+        with tempfile.TemporaryDirectory() as td:
+            source = _make_image(Path(td) / "source.jpg", "JPEG")
+            source_path = str(source)
+            token = _shared_identity.source_token(source.lstat())
+            inspected = kcc.check_compression_eligibility(
+                source, token
+            )
+            before = _observe(source)
+
+            with patch.object(
+                kcc,
+                "check_compression_eligibility",
+                side_effect=AssertionError(
+                    "Verified settings inspection was repeated"
+                ),
+            ) as inspect:
+                plan = kp.build_compression_plan(
+                    "create", "", "compressed", "suffix",
+                    _default_options(), [source_path],
+                    expected_identities={source_path: token},
+                    inspected_formats={source_path: inspected},
+                )
+
+                self.assertEqual(inspect.call_count, 0)
+
+            entry = plan["entries"][0]
+            self.assertEqual(entry["status"], "change")
+            self.assertEqual(entry["format"], inspected[0])
+            self.assertEqual(
+                entry["dimensions"], list(inspected[1:])
+            )
+            self.assertEqual(_observe(source), before)
+
+    def test_changed_source_cannot_reuse_settings_inspection(self):
+        with tempfile.TemporaryDirectory() as td:
+            source = _make_image(Path(td) / "source.jpg", "JPEG")
+            source_path = str(source)
+            token = _shared_identity.source_token(source.lstat())
+            inspected = kcc.check_compression_eligibility(
+                source, token
+            )
+
+            info = source.stat()
+            os.utime(
+                source,
+                ns=(info.st_atime_ns, info.st_mtime_ns + 1000000),
+            )
+
+            plan = kp.build_compression_plan(
+                "create", "", "compressed", "suffix",
+                _default_options(), [source_path],
+                expected_identities={source_path: token},
+                inspected_formats={source_path: inspected},
+            )
+
+            self.assertNotEqual(
+                plan["entries"][0]["status"], "change"
+            )
+            self.assertFalse(plan["entries"][0].get("target"))
 
 
 if __name__ == "__main__":

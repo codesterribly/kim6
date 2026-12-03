@@ -69,7 +69,16 @@ def drive_compression_dialogs():
                     step == 'back' and len(scenario['steps']) == 4
                 )
                 if not settings and needs_preview:
-                    if not button('apply changes').isEnabled():
+                    canvases = dialog.findChildren(ImageCanvas)
+
+                    if (
+                        not button('apply changes').isEnabled()
+                        or not canvases
+                        or not all(
+                            not canvas.image.isNull()
+                            for canvas in canvases
+                        )
+                    ):
                         QTimer.singleShot(15, operate)
                         return
                 calls = config.with_name('calls.jsonl').read_text().splitlines()
@@ -145,6 +154,9 @@ def drive_compression_dialogs():
                                 QMessageBox.warning = warning
                         next(widget for widget in dialog.findChildren(QRadioButton)
                              if widget.text().casefold().startswith(step)).click()
+                    elif step == 'apply without previews':
+                        assert apply.isEnabled()
+                        apply.click()
                     else:
                         button(step).click()
             except Exception:
@@ -249,7 +261,7 @@ class CompressionNavigationTests(unittest.TestCase):
         ])
         self.assertEqual(heading['review'], 'Review Changes')
         self.assertTrue(heading['icons'])
-        self.assertIn('5 selected images', screens[1]['labels'])
+        self.assertIn('5 eligible images', screens[1]['labels'])
         self.assertEqual(screens[1]['columns'], ['Original', 'Planned', 'Status'])
         self.assertEqual(screens[1]['change'], 'Change Destination…')
         self.assertEqual(screens[1]['apply'], 'Apply Changes')
@@ -263,7 +275,7 @@ class CompressionNavigationTests(unittest.TestCase):
     def test_only_apply_in_a_fresh_review_authorizes_compression(self):
         self.workspace.use_real_compression()
         result, screens = self.run_cycle(['settings', 'back', 'settings', 'apply changes'])
-        self.assertIn('1 selected image', screens[1]['labels'])
+        self.assertIn('1 eligible image', screens[1]['labels'])
         self.assertLess(screens[1]['height'] - screens[1]['preview_height'], 410)
         self.assertTrue(screens[1]['preview_ready'])
         self.assertTrue(screens[-1]['preview_ready'])
@@ -277,3 +289,53 @@ class CompressionNavigationTests(unittest.TestCase):
         self.assertEqual(set(result.outputs), {'input/photo 雪_compressed.jpg'})
         # Artifact reuse avoids a duplicate encode when the verified preview artifact matches.
         self.assertFalse([call for call in result.calls if is_publication_encode(call)])
+
+
+    def test_unviewed_images_can_be_approved_and_encoded(self):
+        self.workspace.use_real_compression()
+
+        self.sources.extend([
+            self.workspace.jpeg('input/second.jpg'),
+            self.workspace.jpeg('input/third.jpg'),
+        ])
+
+        result, screens = self.run_cycle([
+            'settings', 'apply without previews',
+        ])
+
+        self.assertEqual(
+            result.returncode, 0, result.stderr
+        )
+
+        self.assertEqual(
+            set(result.outputs),
+            {
+                'input/photo 雪_compressed.jpg',
+                'input/second_compressed.jpg',
+                'input/third_compressed.jpg',
+            },
+        )
+
+        encodes = [
+            call for call in result.calls
+            if call['tool'] == 'magick'
+        ]
+
+        # At most one selected preview may be generated
+        # before approval. Unviewed images are encoded
+        # only during authorized execution.
+        preview_encodes = [
+            call for call in encodes
+            if not is_publication_encode(call)
+        ]
+
+        self.assertLessEqual(len(preview_encodes), 1)
+
+        publication_encodes = [
+            call for call in encodes
+            if is_publication_encode(call)
+        ]
+
+        self.assertGreaterEqual(
+            len(publication_encodes), 2
+        )

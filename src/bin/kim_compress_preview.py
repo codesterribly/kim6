@@ -11,8 +11,8 @@ from PySide6.QtGui import QColorSpace, QImage
 from kim_compress_artifact import (
     ArtifactCache,
     artifact_key,
-    check_source,
 )
+from kim_process import check_source
 from kim_compress_core import (
     check_compression_eligibility,
     encode_compression_image,
@@ -116,10 +116,14 @@ def _render(source, expected, options, scratch, original_ready=None,
 class PreviewCache:
     """Bounded thumbnails and optional encoded artifacts."""
 
-    def __init__(self, directory, artifact_directory=None):
+    def __init__(
+        self, directory, artifact_directory=None,
+        original_cache=None,
+    ):
         self.directory = Path(directory)
         self.directory.mkdir(mode=0o700, exist_ok=True)
         self.artifacts = None
+        self.original_cache = original_cache
 
         if artifact_directory is not None:
             try:
@@ -171,6 +175,14 @@ class PreviewCache:
 
             if encoded_bytes > 0:
                 return tuple(map(str, paths)), encoded_bytes
+        if (
+            cached_original is None
+            and self.original_cache is not None
+        ):
+            cached_original = self.original_cache.get(
+                source, expected
+            )
+
         with tempfile.TemporaryDirectory(prefix='render-', dir=self.directory) as folder:
             scratch = Path(folder)
             thumbnails, encoded_bytes = _render(
@@ -180,7 +192,7 @@ class PreviewCache:
             pending = [
                 (image, path)
                 for index, (image, path) in enumerate(zip(thumbnails, paths))
-                if index != 0 or cached_original is None
+                if index != 0 or not paths[0].is_file()
             ]
             saved = [scratch / path.name for _, path in pending]
             destinations = [path for _, path in pending]

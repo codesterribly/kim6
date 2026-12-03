@@ -1428,3 +1428,152 @@ Do not introduce speculative abstractions or retain superseded
 internal interfaces for backwards compatibility.
 
 Safe overwrite publication remains a separate deferred feature.
+
+
+### PY-01D shared infrastructure ownership
+
+Approved December 3, 2026.
+
+Operation-specific controllers retain operation-specific names.
+Reusable source inspection, identity, artifact caching, preview
+orchestration, progress, cancellation, staging and publication
+services use operation-neutral names and ownership.
+
+Extract shared responsibilities into existing suitable infrastructure
+where possible. Do not merely rename operation-specific modules or
+introduce speculative framework abstractions.
+
+Compression dispatches directly into its Python controller without
+the obsolete Bash selection-filtering pass. Python remains the
+authoritative selection-validation and PDF-exclusion boundary.
+
+Initial JPEG inspection eliminates the redundant ExifTool subprocess
+for content-identified JPEG sources. Protected identity verification,
+full auxiliary-content classification and fail-closed behavior remain
+mandatory.
+
+On natacha, the synthetic 100-image JPEG benchmark measured median
+inspection time of 9.132 seconds before optimization and 0.478 seconds
+after optimization, a 94.77 percent reduction across three rounds.
+Inspection subprocesses decreased from 200 to 100.
+
+The benchmark does not establish native dialog startup latency or
+full-workflow performance. Native large-batch startup qualification
+remains outstanding.
+
+Shared source identity, artifact and preview infrastructure,
+and batch execution ownership are the next consolidation targets.
+
+
+### Compression invocation lifecycle
+
+Interactive Compression presents Settings before expensive
+filesystem validation and content inspection.
+
+The selection worker owns protected source collection,
+duplicate physical-file validation, PDF exclusion and
+eligibility inspection. A fatal selection-validation error
+must not authorize any output.
+
+The Settings dialog and its inspection results remain owned by
+the invocation across Review Changes and Back navigation.
+Changing encoder settings does not require repeating source
+content inspection.
+
+Source identity validation remains mandatory before approval,
+encoding and publication. Changed sources fail closed.
+
+Native startup latency and Back navigation acceptance remain
+pending.
+
+
+### Demand-driven Compression preview lifecycle
+
+Mandatory plan validation and optional visual preview rendering
+are distinct responsibilities.
+
+Every eligible source retains an authoritative identity and
+planned output. Apply requires a valid complete plan with no
+blocked entries or unresolved destination changes.
+
+Visual previews are generated for the selected row rather than
+requiring every image to be encoded before approval.
+
+Stale preview requests are cancelled. Invocation-private cached
+previews and retained encoded artifacts may be reused only
+under matching source identities and encoder settings.
+
+Final execution retains independent eligibility validation,
+verified artifact staging, full output verification, collision
+protection and atomic publication.
+
+Artifact cache accounting uses a running byte total under
+single-writer invocation ownership. The cache remains bounded.
+
+Shared source identity helpers belong to kim_process rather
+than an operation-specific artifact module.
+
+JPEG auxiliary diagnostics distinguish recognized metadata and
+trailer signatures from unidentified trailing data. Unknown
+trailers remain blocked pending preservation qualification.
+
+Native acceptance remains pending.
+
+
+### Shared original-image cache
+
+Original-image caching belongs to kim_image_cache, an
+operation-neutral module independent of Compression settings,
+destination selection and publication authorization.
+
+The cache stores bounded QImage representations keyed by
+source path and verified source identity. Protected reads,
+identity checks and memory limits remain mandatory.
+
+Settings and Review Changes share the invocation's original
+cache. Smaller inventory thumbnails derive from the same
+cached original representation used for visual comparison.
+
+Planned Compression previews retain their operation-specific
+encoder settings and verified artifact lifecycle.
+
+The shared original-image cache is a candidate for adoption
+by subsequent Resize, Convert and transformation migrations.
+No compatibility implementation is retained.
+
+Native acceptance remains pending.
+
+
+### Compression startup qualification and KDE-001
+
+Compression startup qualification on December 3, 2026:
+
+| Environment | Selected images | Time to first Qt paint |
+| --- | ---: | ---: |
+| Homebase, synthetic, offscreen | 500 | 0.3268 seconds |
+| Homebase, synthetic, offscreen | 1000 | 0.3671 seconds |
+| Natacha, native Dolphin invocation | Approximately 884 | 0.3601 seconds from dispatcher entry |
+| Natacha, direct native invocation | 1533 | 0.4391 seconds including process creation |
+
+A minimal Dolphin service-menu diagnostic received 1533
+selected files but exhibited substantial launch delay and
+temporary Dolphin unresponsiveness without importing KIMng
+or inspecting images.
+
+Direct invocation of the installed Compression dispatcher
+with the identical selection reached first paint in less
+than half a second.
+
+KDE-001: Large-selection Dolphin service-menu invocation latency.
+
+Status: outstanding external integration investigation.
+The exact upstream cause has not been established.
+
+The user accepted separating this apparent KDE bottleneck
+from Compression application initialization.
+
+Do not impose arbitrary batch limits or introduce speculative
+Compression optimizations to address this external delay.
+
+Temporary opt-in startup diagnostics remain available pending
+Campaign A cleanup.

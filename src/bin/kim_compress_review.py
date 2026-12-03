@@ -5,7 +5,9 @@ import sys
 from pathlib import Path
 
 from PySide6.QtCore import QSize, Qt, QThread, QTimer, Signal
-from PySide6.QtGui import QImage
+from PySide6.QtGui import QImage, QPainter, QPixmap, QIcon
+
+from kim_image_cache import OriginalImageCache
 from PySide6.QtWidgets import (
     QApplication, QAbstractItemView, QButtonGroup,
     QDialog,
@@ -15,12 +17,13 @@ from PySide6.QtWidgets import (
 )
 
 from kim_compress_artifact import (
-    CompressionOptions, check_source,
+    CompressionOptions,
 )
+from kim_process import check_source
 from kim_compress_preview import PreviewCache, PreviewUnavailable
 from kim_photo_selection import ImageCanvas
 from kim_preview import compression_review_records, verify_plan
-from kim_process import inspection_context
+from kim_process import inspection_context, ProcessCancelled
 from kim_review_ui import (
     DestinationControls,
     configure_image_review_table,
@@ -32,16 +35,43 @@ from kim_review_ui import (
 )
 
 
+def _inventory_icon(image):
+    """Fixed-size source thumbnail canvas for aligned filenames."""
+    canvas = QPixmap(72, 48)
+    canvas.fill(Qt.transparent)
+
+    scaled = image.scaled(
+        QSize(72, 48),
+        Qt.KeepAspectRatio,
+        Qt.SmoothTransformation,
+    )
+
+    painter = QPainter(canvas)
+    try:
+        painter.drawImage(
+            (72 - scaled.width()) // 2,
+            (48 - scaled.height()) // 2,
+            scaled,
+        )
+    finally:
+        painter.end()
+
+    return QIcon(canvas)
+
+
 class PreviewWorker(QThread):
     original_ready = Signal(int, object)
     preview_unavailable = Signal(int, str)
     pair_ready = Signal(int, object, str)
 
-    def __init__(self, records, options, cache_path, parent):
+    def __init__(
+        self, records, options, cache_path, parent, index
+    ):
         super().__init__(parent)
         self.records = records
         self.options = options
         self.cache_path = cache_path
+        self.index = index
 
     def run(self):
         with inspection_context(cancelled=self.isInterruptionRequested):
@@ -52,13 +82,15 @@ class PreviewWorker(QThread):
                         self, 'artifact_dir',
                         self.cache_path.parent / 'compress-artifacts',
                     ),
+                    original_cache=self.original_cache,
                 )
             except OSError as error:
-                for index, record in enumerate(self.records):
-                    if record[2] == "Ready":
-                        self.pair_ready.emit(index, None, str(error))
+                self.pair_ready.emit(
+                    self.index, None, str(error)
+                )
                 return
-            for index, (source, _, status, _, source_identity) in enumerate(self.records):
+            for index in (self.index,):
+                source, _, status, _, source_identity = self.records[index]
                 if self.isInterruptionRequested():
                     return
                 if status != "Ready":
@@ -76,7 +108,11 @@ class PreviewWorker(QThread):
                         self.pair_ready.emit(index, None, str(error))
                     else:
                         self.preview_unavailable.emit(index, str(reason))
+                except ProcessCancelled:
+                    return
                 except Exception as error:
+                    if self.isInterruptionRequested():
+                        return
                     self.pair_ready.emit(index, None, str(error))
                 else:
                     self.pair_ready.emit(index, result, "")
@@ -130,6 +166,7 @@ def run_compression_review(
     options: CompressionOptions,
     cache_dir: Path,
     artifact_dir: Path | None = None,
+    original_cache=None,
 ) -> ReviewOutcome:
     """Run native Compression Review Changes in-process and return a structured outcome."""
     if policy not in ("create", "overwrite"):
@@ -151,6 +188,9 @@ def run_compression_review(
         raise ValueError('Compression review settings do not match plan.')
 
     records = compression_review_records(plan)
+
+    if original_cache is None:
+        original_cache = OriginalImageCache()
     _app = QApplication.instance() or QApplication(sys.argv[:1])
 
     dialog = CompressionReview()
@@ -159,7 +199,7 @@ def run_compression_review(
 
     count = len(records)
     noun = "image" if count == 1 else "images"
-    layout.addWidget(QLabel(f"{count} selected {noun}"))
+    layout.addWidget(QLabel(f"{count} eligible {noun}"))
     layout.addWidget(QLabel("Save compressed images:"))
 
     create = QRadioButton(
@@ -201,7 +241,7 @@ def run_compression_review(
         values = (
             Path(source).name,
             Path(target).name if target else "No output",
-            "Pending" if status == "Ready" else status,
+            status,
         )
 
         for column, value in enumerate(values):
@@ -213,8 +253,104 @@ def run_compression_review(
             )
             table.setItem(index, column, item)
 
+    table.setIconSize(QSize(72, 48))
+
+    vertical = table.verticalHeader()
+    vertical.setSectionResizeMode(QHeaderView.Fixed)
+    vertical.setDefaultSectionSize(60)
+
     fit_review_rows(table)
+
+    # Shared row fitting may choose text-only row heights.
+    # Compression has original thumbnails in its inventory.
+    vertical.setMinimumSectionSize(56)
+    vertical.setDefaultSectionSize(56)
+
+    for index in range(table.rowCount()):
+        table.setRowHeight(index, 56)
+
+    table.setMinimumHeight(
+        table.horizontalHeader().height()
+        + min(4, table.rowCount()) * 56
+        + 4
+    )
+
     layout.addWidget(table)
+
+    thumbnail_rows = set()
+    thumbnail_pending = []
+
+    thumbnail_timer = QTimer(dialog)
+    thumbnail_timer.setSingleShot(True)
+    thumbnail_timer.setInterval(20)
+
+    def load_visible_thumbnail():
+        if dialog.pending_result is not None:
+            return
+
+        if not thumbnail_pending:
+            return
+
+        index = thumbnail_pending.pop(0)
+
+        if index in thumbnail_rows:
+            if thumbnail_pending:
+                thumbnail_timer.start()
+            return
+
+        source, _, status, _, expected = records[index]
+
+        try:
+            if status == "Ready" and expected:
+                image = original_cache.thumbnail(
+                    source, expected, QSize(72, 54)
+                )
+
+                if not image.isNull():
+                    table.item(index, 0).setIcon(
+                        _inventory_icon(image)
+                    )
+        except (OSError, ValueError):
+            pass
+
+        thumbnail_rows.add(index)
+
+        if thumbnail_pending:
+            thumbnail_timer.start()
+
+    def schedule_visible_thumbnails(*_):
+        if dialog.pending_result is not None:
+            return
+
+        first = max(0, table.rowAt(0))
+
+        last = table.rowAt(
+            max(0, table.viewport().height() - 1)
+        )
+
+        if last < 0:
+            last = min(len(records) - 1, first + 5)
+
+        thumbnail_pending[:] = [
+            index
+            for index in range(
+                max(0, first - 1),
+                min(len(records), last + 2),
+            )
+            if index not in thumbnail_rows
+        ]
+
+        if thumbnail_pending:
+            thumbnail_timer.start()
+
+    thumbnail_timer.timeout.connect(load_visible_thumbnail)
+    table.verticalScrollBar().valueChanged.connect(
+        schedule_visible_thumbnails
+    )
+
+    dialog.finished.connect(
+        lambda _: thumbnail_timer.stop()
+    )
 
     dialog.finished.connect(
         lambda _: save_review_columns(
@@ -262,7 +398,8 @@ def run_compression_review(
     layout.addWidget(statistics)
 
     preview_note = QLabel(
-        "Previews are scaled to fit. Final size may vary with metadata."
+        "Previews are generated for the selected image. "
+        "Final size may vary with metadata."
     )
     preview_note.setWordWrap(True)
     layout.addWidget(preview_note)
@@ -273,6 +410,14 @@ def run_compression_review(
     originals = {}
     errors = {}
     destination_dirty = False
+
+    plan_error = None
+    try:
+        verify_plan(plan)
+    except (OSError, ValueError) as error:
+        plan_error = str(error)
+
+    preview_request = [None]
     summary = QLabel()
     summary.setWordWrap(True)
     layout.addWidget(summary)
@@ -295,8 +440,7 @@ def run_compression_review(
 
         state = (
             "Blocked" if error else
-            "Pending" if status == "Ready" and result is None and not limitation
-            else status
+            status
         )
 
         details.setText(
@@ -377,34 +521,44 @@ def run_compression_review(
         )
 
     def update_summary():
-        ready = len(results) + len(unavailable)
         blocked_total = blocked + len(errors)
-        pending = len(records) - ready - blocked_total
+        ready = len(records) - blocked_total
 
-        if pending > 0:
-            message = (
-                f"Checking previews: {ready + len(errors)} "
-                f"of {len(records) - blocked}."
-            )
-        else:
-            message = f"{ready} Ready; {blocked_total} Blocked."
+        message = f"{ready} Ready"
 
-        if pending > 0 and blocked_total:
-            message += f" {blocked_total} blocked."
+        if blocked_total:
+            message += f"; {blocked_total} Blocked"
 
-        if unavailable:
-            message += f" {len(unavailable)} without preview."
+        message += "."
+
+        if plan_error:
+            message += " " + plan_error
 
         summary.setText(message)
 
         apply.setEnabled(
-            bool(records) and ready == len(records)
-            and not blocked and not errors and not destination_dirty
+            bool(records)
+            and not blocked
+            and not errors
+            and not destination_dirty
+            and plan_error is None
         )
 
     def receive_original(index, image):
         if dialog.pending_result is not None:
             return
+
+        if not image.isNull():
+            thumbnail = image.scaled(
+                QSize(72, 54),
+                Qt.KeepAspectRatio,
+                Qt.SmoothTransformation,
+            )
+
+            table.item(index, 0).setIcon(
+                _inventory_icon(thumbnail)
+            )
+            thumbnail_rows.add(index)
 
         if table.currentRow() == index:
             originals.clear()
@@ -443,10 +597,6 @@ def run_compression_review(
         if table.currentRow() == index:
             update_details()
         update_summary()
-
-    table.itemSelectionChanged.connect(update_details)
-    if records:
-        table.selectRow(0)
 
     destination_controls = DestinationControls(
         destination,
@@ -527,19 +677,95 @@ def run_compression_review(
         artifact_dir if artifact_dir is not None
         else cache_dir.parent / "compress-artifacts"
     )
-    worker = PreviewWorker(records, options, cache_dir, dialog)
-    worker.artifact_dir = resolved_artifacts
-    dialog.preview_worker = worker
-    worker.original_ready.connect(receive_original)
-    worker.preview_unavailable.connect(receive_unavailable)
-    worker.pair_ready.connect(receive_preview)
-    worker.finished.connect(dialog.preview_finished)
-    worker.start()
+    def start_selected_preview():
+        if dialog.pending_result is not None:
+            return
+
+        index = preview_request[0]
+
+        if index is None or index < 0:
+            return
+
+        if (
+            index in results
+            or index in unavailable
+            or index in errors
+            or records[index][2] != "Ready"
+        ):
+            return
+
+        current = dialog.preview_worker
+
+        if current is not None and current.isRunning():
+            if current.index != index:
+                current.requestInterruption()
+            return
+
+        worker = PreviewWorker(
+            records, options, cache_dir, dialog, index
+        )
+        worker.artifact_dir = resolved_artifacts
+        worker.original_cache = original_cache
+        dialog.preview_worker = worker
+
+        worker.original_ready.connect(receive_original)
+        worker.preview_unavailable.connect(receive_unavailable)
+        worker.pair_ready.connect(receive_preview)
+
+        def finished():
+            worker.wait()
+
+            if dialog.preview_worker is worker:
+                dialog.preview_worker = None
+
+            worker.deleteLater()
+
+            if dialog.pending_result is not None:
+                dialog.done(dialog.pending_result)
+                return
+
+            start_selected_preview()
+
+        worker.finished.connect(finished)
+        worker.start()
+
+    def selection_changed():
+        preview_request[0] = table.currentRow()
+        index = preview_request[0]
+
+        if index is not None and index >= 0:
+            source, _, status, _, expected = records[index]
+
+            if status == "Ready" and expected:
+                try:
+                    cached = original_cache.peek(
+                        source, expected
+                    )
+
+                    if cached is not None:
+                        originals.clear()
+                        originals[index] = cached
+                except (OSError, ValueError):
+                    pass
+
+        update_details()
+        start_selected_preview()
+
+    table.itemSelectionChanged.connect(selection_changed)
+
+    if records:
+        table.selectRow(0)
+
+    QTimer.singleShot(0, schedule_visible_thumbnails)
+
     try:
         result = dialog.exec()
     finally:
-        worker.requestInterruption()
-        worker.wait()
+        thumbnail_timer.stop()
+        worker = dialog.preview_worker
+        if worker is not None:
+            worker.requestInterruption()
+            worker.wait()
 
     if result == QDialog.Accepted:
         return outcome_holder[0]

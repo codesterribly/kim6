@@ -1047,3 +1047,81 @@ approved safe overwrite publication infrastructure.
 
 No additional completion dialog appears after ordinary
 successful Compression.
+
+
+### Large-selection inspection and review progress
+
+Approved December 3, 2026.
+
+Large selections should present the initial native dialog promptly
+and perform expensive inspection visibly.
+
+Use a determinate progress bar when the total work count is known.
+The activity caption describes the operation; the progress bar
+displays the completed and total counts. Do not duplicate the counts.
+
+Update individual inspection rows as results become available.
+Use compact rows while thumbnails are unavailable.
+
+Load thumbnails for visible rows and a small surrounding buffer.
+Additional thumbnails are loaded when the user scrolls. Do not
+eagerly decode the entire selection solely for table presentation.
+
+Avoid repeated content-based column sizing during progressive
+large-table updates.
+
+Preserve Review Changes and Apply authorization gates.
+Cancellation remains available during inspection and review.
+Native large-batch acceptance remains pending.
+
+
+### Compression large-batch navigation
+
+Back returns to the existing settings state, including format
+tab selection, encoder controls, inventory, scroll position
+and completed inspection results.
+
+Shorter format settings pages do not reserve space for
+unrelated controls. The image inventory absorbs available
+vertical space.
+
+Blocked selections expose aggregate inspection reasons and
+individual source diagnostics through Show details.
+
+Native acceptance remains pending.
+
+
+### Demand-driven visual previews
+
+Visual comparison previews are generated for the currently
+selected inventory row. Plan readiness is independent of
+whether an optional visual preview has been generated.
+
+Show details expands a bounded, scrollable inline panel.
+It never opens an additional informational dialog.
+Details remain collapsed by default and selectable.
+
+Keep the primary eligibility summary concise. Omit zero
+exception counts and place technical preservation information
+inside the details panel.
+
+Native acceptance remains pending.
+
+
+### Original thumbnails in Review Changes
+
+Review Changes includes a source thumbnail beside the original
+filename in the existing Original column. No additional image
+column is required.
+
+Original thumbnails are reused from the invocation cache.
+Additional visible rows load on demand.
+
+Selecting a row displays its cached original and generates
+the planned comparison on demand. Revisiting a row reuses
+valid cached results.
+
+Mandatory plan validation remains independent of optional
+visual preview completion.
+
+Native acceptance remains pending.

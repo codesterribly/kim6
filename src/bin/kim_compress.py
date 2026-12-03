@@ -8,6 +8,21 @@ execution, and completion reporting under one QApplication.
 
 from __future__ import annotations
 
+import os as _startup_os
+import sys as _startup_sys
+import time as _startup_time
+
+def _startup_trace(stage):
+    if _startup_os.environ.get("KIMNG_STARTUP_METRICS") == "1":
+        print(
+            f"KIMNG_STARTUP {stage} {_startup_time.time():.6f}",
+            file=_startup_sys.stderr,
+            flush=True,
+        )
+
+_startup_trace("python-entry")
+
+
 from dataclasses import dataclass
 import gettext
 import os
@@ -43,6 +58,8 @@ class CompressionSettingsOutcome:
     approved_files: tuple[str, ...]
     expected_identities: dict[str, tuple[int, int, int, int, int]]
     preset_adjusted: bool
+    inspected_formats: dict[str, tuple[str, int, int]] | None = None
+    settings_dialog: object | None = None
 
 
 def _translator():
@@ -87,18 +104,58 @@ def run_compression_settings(
     all_files: list[str],
     *,
     resume_options: CompressionOptions | None = None,
+    settings_dialog=None,
 ) -> CompressionSettingsOutcome | None:
     """Launch the existing native Compress settings dialog in-process (R08, R12)."""
     from PySide6.QtWidgets import QApplication, QDialog
     from kim_action_dialog import ActionDialog
 
+    from time import perf_counter
+
+    dialog_started = perf_counter()
     _app = QApplication.instance() or QApplication(sys.argv[:1])
-    dialog = ActionDialog(
-        "compress",
-        files=all_files,
-        preset=preset,
-        resume_options=resume_options,
+
+    _startup_metric("QApplication initialization", dialog_started)
+
+    construction_started = perf_counter()
+
+    if settings_dialog is None:
+        dialog = ActionDialog(
+            "compress",
+            files=all_files,
+            preset=preset,
+            resume_options=resume_options,
+        )
+    else:
+        dialog = settings_dialog
+
+    _startup_metric(
+        "settings construction or reuse",
+        construction_started,
     )
+
+    if _startup_os.environ.get("KIMNG_STARTUP_METRICS") == "1":
+        from PySide6.QtCore import QObject, QEvent
+
+        class FirstPaintObserver(QObject):
+            def __init__(self, parent):
+                super().__init__(parent)
+                self.seen = False
+
+            def eventFilter(self, watched, event):
+                if (
+                    not self.seen
+                    and event.type() == QEvent.Paint
+                ):
+                    self.seen = True
+                    _startup_trace("settings-first-paint")
+                return False
+
+        observer = FirstPaintObserver(dialog)
+        dialog.installEventFilter(observer)
+
+    _startup_trace("settings-exec")
+
     if dialog.exec() != QDialog.Accepted:
         return None
 
@@ -115,6 +172,7 @@ def run_compression_settings(
     seen: set[str] = set()
     approved_files: list[str] = []
     expected_identities: dict[str, tuple[int, int, int, int, int]] = {}
+    inspected_formats: dict[str, tuple[str, int, int]] = {}
 
     for path in list(dialog.compress_eligible):
         if path not in allowed or path in seen:
@@ -123,10 +181,7 @@ def run_compression_settings(
         stamp = dialog.header_stamps.get(path)
         if not stamp:
             raise ValueError("Compression settings did not capture source identity: " + path)
-        if isinstance(stamp, str):
-            token = tuple(map(int, stamp.split(":")))
-        else:
-            token = tuple(int(part) for part in stamp)
+        token = tuple(int(part) for part in stamp)
         if len(token) != 5:
             raise ValueError("Invalid compression source identity: " + path)
         info = os.lstat(path)
@@ -135,8 +190,23 @@ def run_compression_settings(
         current = (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
         if current != token:
             raise ValueError("Image changed since compression settings: " + path)
+        header = dialog.headers.get(path)
+        if not header:
+            raise ValueError("Missing compression inspection: " + path)
+
+        width, height, coder, _ = header
+        if (
+            coder not in ("JPEG", "PNG", "WEBP", "AVIF")
+            or not isinstance(width, int)
+            or not isinstance(height, int)
+            or width <= 0
+            or height <= 0
+        ):
+            raise ValueError("Invalid compression inspection: " + path)
+
         approved_files.append(path)
         expected_identities[path] = token
+        inspected_formats[path] = (coder, width, height)
 
     if not approved_files:
         raise ValueError("No eligible images were selected for compression.")
@@ -146,6 +216,8 @@ def run_compression_settings(
         approved_files=tuple(approved_files),
         expected_identities=expected_identities,
         preset_adjusted=preset_adjusted,
+        inspected_formats=inspected_formats,
+        settings_dialog=dialog,
     )
 
 
@@ -282,8 +354,29 @@ def _run_with_progress(
     return worker.result_batch
 
 
+_startup_trace("module-imports-complete")
+
+
+def _startup_metric(stage, started):
+    """Report opt-in startup timing without changing normal output."""
+    if os.environ.get("KIMNG_STARTUP_METRICS") != "1":
+        return
+
+    from time import perf_counter
+
+    print(
+        f"KIMng Compression startup: {stage}: "
+        f"{perf_counter() - started:.6f}s",
+        file=sys.stderr,
+        flush=True,
+    )
+
+
 def run_compression_workflow(argv: list[str] | tuple[str, ...]) -> int:
     """Execute the full interactive/reviewed Compression workflow in-process."""
+    from time import perf_counter
+
+    started = perf_counter()
     tr = _translator()
 
     try:
@@ -297,11 +390,33 @@ def run_compression_workflow(argv: list[str] | tuple[str, ...]) -> int:
         _show_error(tr("KIMng – Compress"), tool_error)
         return 1
 
+    _startup_metric("arguments and dependencies", started)
+
+    collection_started = perf_counter()
+
     try:
-        all_files = collect_valid_sources(request.raw_files)
-    except ValueError as exc:
+        if request.interactive:
+            all_files = []
+
+            for raw in request.raw_files:
+                if not raw or chr(10) in raw or chr(13) in raw:
+                    raise ValueError(
+                        f"Unsupported source path: {raw!r}"
+                    )
+
+                all_files.append(logical_absolute(raw))
+
+            if len(all_files) != len(set(all_files)):
+                raise ValueError(
+                    "The same file was selected more than once."
+                )
+        else:
+            all_files = collect_valid_sources(request.raw_files)
+    except (OSError, ValueError) as exc:
         _show_error(tr("KIMng – Compress"), str(exc))
         return 1
+
+    _startup_metric("source collection", collection_started)
 
     if not all_files:
         return 0
@@ -317,9 +432,10 @@ def run_compression_workflow(argv: list[str] | tuple[str, ...]) -> int:
     files = list(all_files)
     expected_identities: dict[str, tuple[int, int, int, int, int]] | None = None
     previous_plan: dict | None = None
+    inspected_formats: dict[str, tuple[str, int, int]] | None = None
     preset_adjusted = False
     edit_settings = request.interactive
-    resume_options: CompressionOptions | None = None
+    settings_dialog = None
 
     if not request.interactive:
         assert request.quality is not None
@@ -350,7 +466,7 @@ def run_compression_workflow(argv: list[str] | tuple[str, ...]) -> int:
                     settings_outcome = run_compression_settings(
                         request.preset,
                         all_files,
-                        resume_options=resume_options,
+                        settings_dialog=settings_dialog,
                     )
                 except (OSError, ValueError) as exc:
                     _show_error(
@@ -360,9 +476,11 @@ def run_compression_workflow(argv: list[str] | tuple[str, ...]) -> int:
                     return 1
                 if settings_outcome is None:
                     return 1
+                settings_dialog = settings_outcome.settings_dialog
                 options = settings_outcome.options
                 files = list(settings_outcome.approved_files)
                 expected_identities = settings_outcome.expected_identities
+                inspected_formats = settings_outcome.inspected_formats
                 preset_adjusted = settings_outcome.preset_adjusted
                 edit_settings = False
 
@@ -386,6 +504,7 @@ def run_compression_workflow(argv: list[str] | tuple[str, ...]) -> int:
                     files,
                     expected_identities=expected_identities,
                     previous_plan=previous_plan,
+                    inspected_formats=inspected_formats,
                     check_eligibility=True,
                 )
                 previous_plan = plan
@@ -404,6 +523,11 @@ def run_compression_workflow(argv: list[str] | tuple[str, ...]) -> int:
                 options=options,
                 cache_dir=cache_dir,
                 artifact_dir=artifact_dir,
+                original_cache=(
+                    settings_dialog.compression_original_cache
+                    if settings_dialog is not None
+                    else None
+                ),
             )
 
             if outcome.action == "apply" and outcome.approved_plan is not None:
@@ -413,7 +537,6 @@ def run_compression_workflow(argv: list[str] | tuple[str, ...]) -> int:
             if outcome.action == "back":
                 if not request.interactive:
                     return 1
-                resume_options = options
                 edit_settings = True
                 continue
 

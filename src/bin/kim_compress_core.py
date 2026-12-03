@@ -21,9 +21,8 @@ from typing import Callable
 from kim_compress_artifact import (
     ArtifactCache,
     CompressionOptions,
-    check_source,
-    source_token,
 )
+from kim_process import check_source, source_token
 from kim_preview import (
     PostPublicationDurabilityError,
     logical_absolute,
@@ -282,6 +281,8 @@ def collect_valid_sources(raw_paths: list[str] | tuple[str, ...]) -> list[str]:
     seen_identities: set[tuple[int, int]] = set()
 
     for raw in raw_paths:
+        checkpoint()
+
         if not raw or "\n" in raw or "\r" in raw:
             raise ValueError(f"Unsupported source path: {raw!r}")
         logical = logical_absolute(raw)
@@ -346,11 +347,13 @@ def _verify_jpeg_has_no_auxiliary_payload(fd: int, size: int) -> None:
             + str(exc)
         ) from exc
 
-    if end < len(data):
-        if data.endswith(b"SEFT"):
-            raise ValueError("Compression cannot safely preserve Samsung SEF auxiliary content")
+    trailer = data[end:]
+
+    # Classify known metadata before reporting an unknown
+    # trailer. A trailer alone is not proof of HDR.
+    if trailer and data.endswith(b"SEFT"):
         raise ValueError(
-            "Compression cannot safely preserve HDR gain-map, Motion Photo, or appended auxiliary JPEG content"
+            "Compression cannot safely preserve Samsung SEF auxiliary content"
         )
 
     for seg in segments:
@@ -377,6 +380,24 @@ def _verify_jpeg_has_no_auxiliary_payload(fd: int, size: int) -> None:
                     raise ValueError(
                         "Compression cannot safely preserve HDR gain-map or Motion Photo metadata"
                     )
+
+    if trailer:
+        if not any(trailer):
+            description = "zero-byte padding"
+        elif trailer.startswith(bytes((255, 216))):
+            description = "appended JPEG image"
+        elif (
+            len(trailer) >= 8
+            and trailer[4:8] == b"ftyp"
+        ):
+            description = "appended ISO media container"
+        else:
+            description = "unclassified trailing data"
+
+        raise ValueError(
+            "Compression cannot safely preserve "
+            f"{description} after JPEG end-of-image"
+        )
 
 
 def check_compression_eligibility(

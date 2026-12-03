@@ -13,6 +13,7 @@ os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 from PySide6.QtGui import QImage
 from PySide6.QtWidgets import QApplication
 from kim_process import inspection_context, open_inspection_fd
+import kim_process as _shared_identity
 
 
 def source_signature(path):
@@ -46,7 +47,8 @@ class CompressionPreviewTests(unittest.TestCase):
         from kim_photo_selection import read_thumbnail
         from kim_compress_preview import PREVIEW_SIZE
         from kim_compress_preview import PreviewCache
-        from kim_compress_artifact import CompressionOptions, source_token
+        from kim_compress_artifact import CompressionOptions
+        from kim_process import source_token
 
         options = CompressionOptions(23, 31, 43, 2, 'None', True)
         commands = {
@@ -82,7 +84,7 @@ class CompressionPreviewTests(unittest.TestCase):
 
         source = self.fixture('JPEG')
         before = source_signature(source)
-        expected = artifact.source_token(source.stat())
+        expected = _shared_identity.source_token(source.stat())
 
         options = artifact.CompressionOptions(
             23, 31, 43, 2, 'None', True
@@ -139,7 +141,7 @@ class CompressionPreviewTests(unittest.TestCase):
 
         source = self.fixture('JPEG')
         before = source_signature(source)
-        expected = artifact.source_token(source.stat())
+        expected = _shared_identity.source_token(source.stat())
         options = artifact.CompressionOptions(
             85, 75, 60, 6, 'Plane', True
         )
@@ -206,7 +208,7 @@ class CompressionPreviewTests(unittest.TestCase):
 
         source = self.fixture('JPEG')
         before = source_signature(source)
-        expected = artifact.source_token(source.stat())
+        expected = _shared_identity.source_token(source.stat())
         options = artifact.CompressionOptions(
             85, 75, 60, 6, 'Plane', True
         )
@@ -237,7 +239,7 @@ class CompressionPreviewTests(unittest.TestCase):
 
         source = self.fixture('JPEG')
         before = source_signature(source)
-        expected = artifact.source_token(source.stat())
+        expected = _shared_identity.source_token(source.stat())
         options = artifact.CompressionOptions(
             85, 75, 60, 6, 'Plane', True
         )
@@ -267,7 +269,7 @@ class CompressionPreviewTests(unittest.TestCase):
 
         image = self.fixture('JPEG')
         before = source_signature(image)
-        expected = artifact.source_token(image.stat())
+        expected = _shared_identity.source_token(image.stat())
         options = artifact.CompressionOptions(
             85, 75, 60, 6, 'Plane', True
         )
@@ -319,7 +321,7 @@ class CompressionPreviewTests(unittest.TestCase):
 
         image = self.fixture('JPEG')
         before = source_signature(image)
-        expected = artifact.source_token(image.stat())
+        expected = _shared_identity.source_token(image.stat())
         options = artifact.CompressionOptions(
             85, 75, 60, 6, 'Plane', True
         )
@@ -358,7 +360,7 @@ class CompressionPreviewTests(unittest.TestCase):
         import kim_compress_artifact as artifact
 
         image = self.fixture('JPEG')
-        expected = artifact.source_token(image.stat())
+        expected = _shared_identity.source_token(image.stat())
         options = artifact.CompressionOptions(
             85, 75, 60, 6, 'Plane', True
         )
@@ -394,7 +396,7 @@ class CompressionPreviewTests(unittest.TestCase):
 
         image = self.fixture('JPEG')
         before = source_signature(image)
-        expected = artifact.source_token(image.stat())
+        expected = _shared_identity.source_token(image.stat())
         options = artifact.CompressionOptions(
             85, 75, 60, 6, 'Plane', True
         )
@@ -428,7 +430,7 @@ class CompressionPreviewTests(unittest.TestCase):
 
         image = self.fixture('JPEG')
         before = source_signature(image)
-        expected = artifact.source_token(image.stat())
+        expected = _shared_identity.source_token(image.stat())
         options = artifact.CompressionOptions(
             85, 75, 60, 6, 'Plane', True
         )
@@ -507,7 +509,8 @@ print('Headless dependency boundary: PASS')
 
     def test_stale_source_and_cancel_cannot_use_or_publish_a_preview(self):
         from kim_compress_preview import PreviewCache
-        from kim_compress_artifact import CompressionOptions, source_token
+        from kim_compress_artifact import CompressionOptions
+        from kim_process import source_token
 
         options = CompressionOptions(23, 31, 43, 2, 'None', True)
         cache = PreviewCache(self.cache)
@@ -524,7 +527,8 @@ print('Headless dependency boundary: PASS')
 
     def test_active_encoder_is_reaped_and_private_scratch_is_removed(self):
         from kim_compress_preview import PreviewCache
-        from kim_compress_artifact import CompressionOptions, source_token
+        from kim_compress_artifact import CompressionOptions
+        from kim_process import source_token
 
         options = CompressionOptions(23, 31, 43, 2, 'None', False)
         cache = PreviewCache(self.cache)
@@ -551,7 +555,8 @@ print('Headless dependency boundary: PASS')
     def test_original_and_planned_keep_orientation_profile_and_alpha_for_display(self):
         from PySide6.QtGui import QColorSpace
         from kim_compress_preview import PreviewCache
-        from kim_compress_artifact import CompressionOptions, source_token
+        from kim_compress_artifact import CompressionOptions
+        from kim_process import source_token
 
         options = CompressionOptions(31, 49, 51, 2, 'Plane', False)
         cache = PreviewCache(self.cache)

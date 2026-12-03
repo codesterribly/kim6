@@ -57,6 +57,7 @@ src/bin/kim_compress_core.py|bin/kim_compress_core.py|0644
 src/bin/kim_compress_review.py|bin/kim_compress_review.py|0644
 src/bin/kim_compress_preview.py|bin/kim_compress_preview.py|0644
 src/bin/kim_compress_artifact.py|bin/kim_compress_artifact.py|0644
+src/bin/kim_image_cache.py|bin/kim_image_cache.py|0644
 src/bin/kim_metadata_browser.py|bin/kim_metadata_browser.py|0644
 src/bin/kim_metadata_gps_actions.py|bin/kim_metadata_gps_actions.py|0644
 src/bin/kim_metadata_compare.py|bin/kim_metadata_compare.py|0644

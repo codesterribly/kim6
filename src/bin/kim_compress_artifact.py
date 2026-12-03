@@ -15,7 +15,7 @@ import stat
 import tempfile
 
 from kim_image_encoding import encoder_definition, jpeg_options
-from kim_process import checkpoint, open_inspection_fd
+from kim_process import checkpoint, open_inspection_fd, source_token, check_source
 
 MAX_ARTIFACT_CACHE = 256 * 1024**2
 
@@ -46,15 +46,8 @@ class CompressionOptions:
             return encoder_definition('png-compression', self.png_level)
         return ['-quality', str(self.webp_quality if coder == 'WEBP' else self.avif_quality)]
 
-def source_token(info):
-    if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
-        raise ValueError('Compression preview needs an independent regular source file')
-    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
 
 
-def check_source(source, expected):
-    if source_token(source.lstat()) != expected:
-        raise ValueError('Source changed since compression was planned')
 
 def artifact_key(source, expected, options):
     return hashlib.sha256(os.fsencode(repr((
@@ -109,6 +102,7 @@ class ArtifactCache:
         self.directory = Path(directory)
         self.directory.mkdir(mode=0o700, exist_ok=True)
         _private_directory(self.directory)
+        self._used_bytes = self.usage()
 
     def usage(self):
         total = 0
@@ -156,7 +150,7 @@ class ArtifactCache:
 
         required = length + len(manifest)
 
-        if self.usage() + required > MAX_ARTIFACT_CACHE:
+        if self._used_bytes + required > MAX_ARTIFACT_CACHE:
             return False
 
         if shutil.disk_usage(self.directory).free < required:
@@ -179,6 +173,7 @@ class ArtifactCache:
             check_source(source, expected)
 
             os.rename(temporary, target)
+            self._used_bytes += required
 
             return True
 
