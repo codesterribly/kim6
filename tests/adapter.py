@@ -90,7 +90,7 @@ def main():
     with (CONTROL / "calls.jsonl").open("a") as stream:
         stream.write(json.dumps({"tool": tool, "argv": args}, ensure_ascii=True) + "\n")
     scratch = Path(os.environ.get("MAGICK_TEMPORARY_PATH", ""))
-    if (tool in ("magick", "identify") and scratch.name.startswith("render-")
+    if (tool in ("magick", "identify") and scratch.name.startswith(('render-', 'inspect-'))
             and scratch.parent.name == "compress-previews"):
         return run_compress_preview_tool(tool, args, scratch)
     plan = json.loads((CONTROL / "plan.json").read_text())

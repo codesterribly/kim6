@@ -51,23 +51,7 @@
 
 set -euo pipefail
 
-# Opt-in diagnostic capture independent of Dolphin's environment.
-if [ "${1:-}" = compress ] &&
-   [ -f "$HOME/.cache/kimng/startup-trace.enabled" ]; then
-  export KIMNG_STARTUP_METRICS=1
-  export KIMNG_STARTUP_LOG="$HOME/.cache/kimng/startup-trace.log"
 
-  printf 'KIMNG_NATIVE entry %s pid=%s argc=%s\n' \
-    "$EPOCHREALTIME" "$$" "$#" >> "$KIMNG_STARTUP_LOG"
-
-  exec 2>>"$KIMNG_STARTUP_LOG"
-fi
-
-if [ "${KIMNG_STARTUP_METRICS:-0}" = 1 ] &&
-   [ "${1:-}" = compress ]; then
-  export KIMNG_DISPATCH_STARTED="$EPOCHREALTIME"
-  printf 'KIMNG_STARTUP dispatcher-entry %s\n'     "$EPOCHREALTIME" >&2
-fi
 
 PROG="kim_all"
 DISPATCHER_DIR="$(cd -P -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
@@ -11739,9 +11723,6 @@ main() {
   # Python-first actions own their selection validation.
   # Compression must not traverse the selection twice.
   if [ "$cmd" = compress ]; then
-    if [ "${KIMNG_STARTUP_METRICS:-0}" = 1 ]; then
-      printf 'KIMNG_STARTUP python-handoff %s\n'         "$EPOCHREALTIME" >&2
-    fi
     exec python3 "$DISPATCHER_DIR/kim_compress.py" "$@"
   fi
 

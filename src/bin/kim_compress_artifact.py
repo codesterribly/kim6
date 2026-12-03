@@ -38,6 +38,31 @@ class CompressionOptions:
             raise ValueError('Invalid compression preview settings')
         return cls(*values, scan, optimize == 'true')
 
+    def encoding_key(self, coder):
+        """Return only settings affecting this format's output."""
+        coder = coder.upper()
+
+        if coder == 'JPEG':
+            return (
+                coder,
+                self.jpeg_quality,
+                self.jpeg_scan,
+                self.jpeg_optimize,
+            )
+
+        if coder == 'PNG':
+            return (coder, self.png_level)
+
+        if coder == 'WEBP':
+            return (coder, self.webp_quality)
+
+        if coder == 'AVIF':
+            return (coder, self.avif_quality)
+
+        raise ValueError(
+            f'Unsupported compression format: {coder}'
+        )
+
     def flags(self, coder):
         if coder == 'JPEG':
             return jpeg_options(self.jpeg_scan, optimize=self.jpeg_optimize,
@@ -49,9 +74,13 @@ class CompressionOptions:
 
 
 
-def artifact_key(source, expected, options):
+def artifact_key(source, expected, options, coder):
+    """Identify encoded bytes independently of unrelated settings."""
     return hashlib.sha256(os.fsencode(repr((
-        str(source), expected, options,
+        'compression-artifact-v2',
+        str(Path(source).absolute()),
+        tuple(expected),
+        options.encoding_key(coder),
     )))).hexdigest()
 
 def _private_directory(path):
@@ -125,12 +154,12 @@ class ArtifactCache:
 
         return total
 
-    def retain(self, source, expected, options, encoded):
+    def retain(self, source, expected, options, encoded, *, coder):
         checkpoint()
         check_source(source, expected)
 
         encoded = Path(encoded)
-        key = artifact_key(source, expected, options)
+        key = artifact_key(source, expected, options, coder)
         target = self.directory / key
 
         if target.exists() or target.is_symlink():
@@ -142,7 +171,7 @@ class ArtifactCache:
             return False
 
         manifest = json.dumps({
-            'version': 1,
+            'version': 2,
             'key': key,
             'length': length,
             'sha256': checksum,
@@ -182,7 +211,7 @@ class ArtifactCache:
                 shutil.rmtree(temporary)
 
 
-    def stage(self, source, expected, options, destination):
+    def stage(self, source, expected, options, destination, *, coder):
         """Copy a qualified artifact into an owned staging file.
 
         False means no artifact exists. Invalid artifacts raise.
@@ -196,7 +225,7 @@ class ArtifactCache:
         check_source(source, expected)
         _private_directory(self.directory)
 
-        key = artifact_key(source, expected, options)
+        key = artifact_key(source, expected, options, coder)
         entry = self.directory / key
 
         try:
@@ -234,7 +263,7 @@ class ArtifactCache:
         checksum = manifest.get('sha256')
 
         if (
-            manifest.get('version') != 1
+            manifest.get('version') != 2
             or manifest.get('key') != key
             or type(length) is not int
             or not 0 < length <= MAX_ARTIFACT_CACHE

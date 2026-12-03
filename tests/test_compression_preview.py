@@ -157,9 +157,9 @@ class CompressionPreviewTests(unittest.TestCase):
             source, expected, options
         )
 
-        key = preview.artifact_key(
+        key = artifact.artifact_key(
             source, expected, options
-        )
+        , 'JPEG')
 
         entry = artifacts / key
         encoded = entry / 'encoded'
@@ -168,7 +168,7 @@ class CompressionPreviewTests(unittest.TestCase):
             (entry / 'manifest.json').read_text()
         )
 
-        self.assertEqual(manifest['version'], 1)
+        self.assertEqual(manifest['version'], 2)
         self.assertEqual(manifest['key'], key)
         self.assertEqual(manifest['length'], measured)
         self.assertEqual(encoded.stat().st_size, measured)
@@ -286,13 +286,13 @@ class CompressionPreviewTests(unittest.TestCase):
             image, expected, options
         )
 
-        key = preview.artifact_key(image, expected, options)
+        key = artifact.artifact_key(image, expected, options, 'JPEG')
         encoded = artifacts / key / 'encoded'
         output = staging / 'output.jpg'
 
         self.assertTrue(cache.artifacts.stage(
             image, expected, options, output
-        ))
+        , coder='JPEG'))
 
         self.assertEqual(output.stat().st_size, measured)
         self.assertEqual(output.read_bytes(), encoded.read_bytes())
@@ -303,14 +303,14 @@ class CompressionPreviewTests(unittest.TestCase):
             image, expected,
             replace(options, jpeg_quality=45),
             other,
-        ))
+         coder='JPEG'))
 
         self.assertFalse(other.exists())
 
         with self.assertRaises(FileExistsError):
             cache.artifacts.stage(
                 image, expected, options, output
-            )
+            , coder='JPEG')
 
         self.assertEqual(output.read_bytes(), encoded.read_bytes())
         self.assertEqual(source_signature(image), before)
@@ -336,7 +336,7 @@ class CompressionPreviewTests(unittest.TestCase):
 
         cache.pair_info(image, expected, options)
 
-        key = preview.artifact_key(image, expected, options)
+        key = artifact.artifact_key(image, expected, options, 'JPEG')
         encoded = artifacts / key / 'encoded'
 
         data = bytearray(encoded.read_bytes())
@@ -350,7 +350,7 @@ class CompressionPreviewTests(unittest.TestCase):
         ):
             cache.artifacts.stage(
                 image, expected, options, output
-            )
+            , coder='JPEG')
 
         self.assertFalse(output.exists())
         self.assertEqual(source_signature(image), before)
@@ -385,7 +385,7 @@ class CompressionPreviewTests(unittest.TestCase):
         ):
             cache.artifacts.stage(
                 image, expected, options, output
-            )
+            , coder='JPEG')
 
         self.assertFalse(output.exists())
 
@@ -419,7 +419,7 @@ class CompressionPreviewTests(unittest.TestCase):
             with self.assertRaises(ProcessError):
                 cache.artifacts.stage(
                     image, expected, options, output
-                )
+                , coder='JPEG')
 
         self.assertFalse(output.exists())
         self.assertEqual(source_signature(image), before)
@@ -447,11 +447,11 @@ class CompressionPreviewTests(unittest.TestCase):
 
         self.assertFalse(cache.artifacts.stage(
             image, expected, options, output
-        ))
+        , coder='JPEG'))
 
         cache.pair_info(image, expected, options)
 
-        key = preview.artifact_key(image, expected, options)
+        key = artifact.artifact_key(image, expected, options, 'JPEG')
         manifest = artifacts / key / 'manifest.json'
 
         manifest.write_text('invalid json')
@@ -459,7 +459,7 @@ class CompressionPreviewTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             cache.artifacts.stage(
                 image, expected, options, output
-            )
+            , coder='JPEG')
 
         self.assertFalse(output.exists())
 
@@ -468,7 +468,7 @@ class CompressionPreviewTests(unittest.TestCase):
         with self.assertRaises(OSError):
             cache.artifacts.stage(
                 image, expected, options, output
-            )
+            , coder='JPEG')
 
         self.assertFalse(output.exists())
         self.assertEqual(source_signature(image), before)
@@ -586,3 +586,187 @@ print('Headless dependency boundary: PASS')
         self.assertEqual(planned.pixelColor(0, 0).alpha(), 0)
         self.assertEqual(planned.pixelColor(15, 15).alpha(), 136)
         self.assertEqual(source_signature(alpha), before)
+
+
+    def test_unrelated_format_settings_preserve_preview_and_artifact(self):
+        from dataclasses import replace
+        from unittest.mock import patch
+
+        import kim_compress_preview as preview
+        import kim_compress_artifact as artifact
+
+        source = self.fixture('JPEG')
+        before = source_signature(source)
+
+        expected = _shared_identity.source_token(
+            source.stat()
+        )
+
+        options = artifact.CompressionOptions(
+            85, 75, 60, 6, 'Plane', True
+        )
+
+        changed_png = replace(
+            options, png_level=9
+        )
+
+        changed_jpeg = replace(
+            options, jpeg_quality=50
+        )
+
+        cache = preview.PreviewCache(
+            self.cache,
+            artifact_directory=self.cache.parent / 'artifacts',
+        )
+
+        with patch.object(
+            preview,
+            'check_compression_eligibility',
+            wraps=preview.check_compression_eligibility,
+        ) as inspect:
+            with patch.object(
+                preview,
+                'encode_compression_image',
+                wraps=preview.encode_compression_image,
+            ) as encode:
+                first = cache.pair_info(
+                    source, expected, options
+                )
+
+                second = cache.pair_info(
+                    source, expected, changed_png
+                )
+
+                self.assertEqual(first, second)
+                self.assertEqual(encode.call_count, 1)
+
+                third = cache.pair_info(
+                    source, expected, changed_jpeg
+                )
+
+                self.assertNotEqual(first[0][1], third[0][1])
+                self.assertEqual(encode.call_count, 2)
+
+            self.assertEqual(inspect.call_count, 1)
+
+        staging = self.cache.parent / 'staging'
+        staging.mkdir(mode=0o700)
+
+        first_output = staging / 'first.jpg'
+        second_output = staging / 'second.jpg'
+
+        self.assertTrue(
+            cache.artifacts.stage(
+                source,
+                expected,
+                options,
+                first_output,
+                coder='JPEG',
+            )
+        )
+
+        self.assertTrue(
+            cache.artifacts.stage(
+                source,
+                expected,
+                changed_png,
+                second_output,
+                coder='JPEG',
+            )
+        )
+
+        self.assertEqual(
+            first_output.read_bytes(),
+            second_output.read_bytes(),
+        )
+
+        self.assertEqual(
+            artifact.artifact_key(
+                source, expected, options, 'JPEG'
+            ),
+            artifact.artifact_key(
+                source, expected, changed_png, 'JPEG'
+            ),
+        )
+
+        self.assertNotEqual(
+            artifact.artifact_key(
+                source, expected, options, 'JPEG'
+            ),
+            artifact.artifact_key(
+                source, expected, changed_jpeg, 'JPEG'
+            ),
+        )
+
+        self.assertEqual(
+            source_signature(source), before
+        )
+
+
+    def test_verified_settings_inspection_reused_by_preview(self):
+        from unittest.mock import patch
+
+        import kim_compress_preview as preview
+        import kim_compress_artifact as artifact
+        from kim_compress_core import (
+            VerifiedCompressionSource,
+            check_compression_eligibility,
+        )
+
+        source = self.fixture('JPEG')
+        before = source_signature(source)
+
+        expected = _shared_identity.source_token(
+            source.stat()
+        )
+
+        coder, width, height = (
+            check_compression_eligibility(
+                source, expected
+            )
+        )
+
+        record = VerifiedCompressionSource(
+            str(source.absolute()),
+            expected,
+            coder,
+            width,
+            height,
+        )
+
+        cache = preview.PreviewCache(self.cache)
+
+        cache.accept_verified_sources({
+            record.source: record,
+        })
+
+        options = artifact.CompressionOptions(
+            85, 75, 60, 6, 'Plane', True
+        )
+
+        with patch.object(
+            preview,
+            'check_compression_eligibility',
+            side_effect=AssertionError(
+                'Redundant eligibility inspection'
+            ),
+        ):
+            paths, size = cache.pair_info(
+                source, expected, options
+            )
+
+        self.assertGreater(size, 0)
+        self.assertTrue(all(Path(p).is_file() for p in paths))
+
+        self.assertEqual(
+            source_signature(source), before
+        )
+
+        # A changed source must never qualify through
+        # a previously accepted inspection record.
+        source.write_bytes(
+            source.read_bytes() + b'changed'
+        )
+
+        with self.assertRaises(ValueError):
+            record.validate(source, expected)

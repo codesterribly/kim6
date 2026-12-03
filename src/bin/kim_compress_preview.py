@@ -14,6 +14,7 @@ from kim_compress_artifact import (
 )
 from kim_process import check_source
 from kim_compress_core import (
+    VerifiedCompressionSource,
     check_compression_eligibility,
     encode_compression_image,
 )
@@ -31,7 +32,6 @@ _LIMITS = (
     '-limit', 'list-length', '2', '-limit', 'memory', '192MiB',
     '-limit', 'map', '256MiB', '-limit', 'disk', '384MiB', '-limit', 'thread', '2',
 )
-_FORMATS = ('JPEG', 'PNG', 'WEBP', 'AVIF')
 
 
 class PreviewUnavailable(ValueError):
@@ -50,30 +50,13 @@ def _display_thumbnail(path):
 
 
 def _render(source, expected, options, scratch, original_ready=None,
-            cached_original=None):
+            cached_original=None, *, inspected):
     encoded = scratch / 'encoded'
     env = {**os.environ, 'MAGICK_TEMPORARY_PATH': str(scratch)}
     source_path = Path(source)
 
-    # Shared headless eligibility & auxiliary-content check (R02, R03).
-    coder, width, height = check_compression_eligibility(
-        source_path,
-        expected,
-        limits=_LIMITS,
-        env=env,
-        timeout=30,
-    )
-
-    if (
-        expected[2] > MAX_INPUT
-        or width > MAX_EDGE
-        or height > MAX_EDGE
-        or width * height > MAX_PIXELS
-    ):
-        raise PreviewUnavailable(
-            'Image is too large for a compression preview. '
-            'Compression can still proceed.'
-        )
+    check_source(source_path, expected)
+    coder, width, height = inspected
 
     original = (
         cached_original if cached_original is not None
@@ -125,6 +108,9 @@ class PreviewCache:
         self.artifacts = None
         self.original_cache = original_cache
 
+        # Successful protected inspections only.
+        self._inspections = {}
+
         if artifact_directory is not None:
             try:
                 self.artifacts = ArtifactCache(
@@ -138,6 +124,76 @@ class PreviewCache:
             if path.is_file() and path.suffix in ('.png', '.size')
         )
 
+    def accept_verified_sources(self, inventory):
+        """Seed this invocation with qualified Settings inspections."""
+        for source, verified in inventory.items():
+            if not isinstance(
+                verified, VerifiedCompressionSource
+            ):
+                raise ValueError(
+                    "Invalid compression inspection record"
+                )
+
+            verified.validate(source, verified.identity)
+
+            key = (
+                verified.source,
+                verified.identity,
+            )
+
+            inspected = (
+                verified.coder,
+                verified.width,
+                verified.height,
+            )
+
+            previous = self._inspections.get(key)
+
+            if (
+                previous is not None
+                and previous != inspected
+            ):
+                raise ValueError(
+                    "Conflicting compression inspections"
+                )
+
+            self._inspections[key] = inspected
+
+    def inspect_source(self, source, expected):
+        """Reuse a successful preview inspection by verified identity."""
+        source = Path(source)
+        expected = tuple(expected)
+        checkpoint()
+        check_source(source, expected)
+
+        key = (str(source.absolute()), expected)
+
+        inspected = self._inspections.get(key)
+
+        if inspected is None:
+            with tempfile.TemporaryDirectory(
+                prefix='inspect-', dir=self.directory
+            ) as folder:
+                env = {
+                    **os.environ,
+                    'MAGICK_TEMPORARY_PATH': folder,
+                }
+
+                inspected = check_compression_eligibility(
+                    source,
+                    expected,
+                    limits=_LIMITS,
+                    env=env,
+                    timeout=30,
+                )
+
+            checkpoint()
+            check_source(source, expected)
+            self._inspections[key] = inspected
+
+        check_source(source, expected)
+        return inspected
+
     def pair(self, source, expected, options):
         """Preserve the existing two-thumbnail interface."""
         paths, _ = self.pair_info(source, expected, options)
@@ -148,7 +204,23 @@ class PreviewCache:
         checkpoint()
         source = Path(source)
         check_source(source, expected)
-        key = hashlib.sha256(os.fsencode(repr((str(source), expected, options)))).hexdigest()
+        inspected = self.inspect_source(source, expected)
+        coder, width, height = inspected
+
+        if (
+            expected[2] > MAX_INPUT
+            or width > MAX_EDGE
+            or height > MAX_EDGE
+            or width * height > MAX_PIXELS
+        ):
+            raise PreviewUnavailable(
+                'Image is too large for a compression preview. '
+                'Compression can still proceed.'
+            )
+
+        key = artifact_key(
+            source, expected, options, coder
+        )
         original_key = hashlib.sha256(os.fsencode(repr((
             str(source), expected, PREVIEW_SIZE.width(),
             PREVIEW_SIZE.height(), 'original-srgb-v1',
@@ -160,10 +232,13 @@ class PreviewCache:
         size_path = self.directory / f'{key}.size'
 
         cached_original = None
+        valid_disk_original = False
+
         if paths[0].is_file():
             candidate = QImage(str(paths[0]))
             if not candidate.isNull():
                 cached_original = candidate
+                valid_disk_original = True
 
         if (cached_original is not None
                 and paths[1].is_file()
@@ -173,7 +248,12 @@ class PreviewCache:
             except (OSError, ValueError):
                 encoded_bytes = 0
 
-            if encoded_bytes > 0:
+            if (
+                encoded_bytes > 0
+                and not QImage(str(paths[1])).isNull()
+            ):
+                checkpoint()
+                check_source(source, expected)
                 return tuple(map(str, paths)), encoded_bytes
         if (
             cached_original is None
@@ -188,11 +268,12 @@ class PreviewCache:
             thumbnails, encoded_bytes = _render(
                 source, expected, options, scratch, original_ready,
                 cached_original=cached_original,
+                inspected=inspected,
             )
             pending = [
                 (image, path)
                 for index, (image, path) in enumerate(zip(thumbnails, paths))
-                if index != 0 or not paths[0].is_file()
+                if index != 0 or not valid_disk_original
             ]
             saved = [scratch / path.name for _, path in pending]
             destinations = [path for _, path in pending]
@@ -232,6 +313,7 @@ class PreviewCache:
                     self.artifacts.retain(
                         source, expected, options,
                         scratch / 'encoded',
+                        coder=coder,
                     )
                 except OSError:
                     # Retention is optional. A storage failure must

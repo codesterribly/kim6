@@ -162,7 +162,7 @@ class Py01ExecutionAndSafetyTests(unittest.TestCase):
             encoded = td_path / "pre.jpg"
             encoded.write_bytes(src.read_bytes())
             tok = tuple(plan["entries"][0]["identity"][:5])
-            self.assertTrue(cache.retain(src, tok, opts, encoded))
+            self.assertTrue(cache.retain(src, tok, opts, encoded, coder='JPEG'))
 
             # 1. Cache hit must NOT call encode_compression_image
             with patch.object(kcc, "encode_compression_image", side_effect=AssertionError("should use artifact")):
@@ -176,8 +176,8 @@ class Py01ExecutionAndSafetyTests(unittest.TestCase):
             encoded2 = td_path / "pre2.jpg"
             encoded2.write_bytes(src2.read_bytes())
             tok2 = tuple(plan2["entries"][0]["identity"][:5])
-            self.assertTrue(cache.retain(src2, tok2, opts, encoded2))
-            key2 = kca.artifact_key(src2, tok2, opts)
+            self.assertTrue(cache.retain(src2, tok2, opts, encoded2, coder='JPEG'))
+            key2 = kca.artifact_key(src2, tok2, opts, 'JPEG')
             (cache_dir / key2 / "encoded").write_bytes(b"corrupted-bytes")
 
             with patch.object(kcc, "encode_compression_image", side_effect=AssertionError("must not fall back on corrupt artifact")):

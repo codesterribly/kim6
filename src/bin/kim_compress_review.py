@@ -65,30 +65,17 @@ class PreviewWorker(QThread):
     pair_ready = Signal(int, object, str)
 
     def __init__(
-        self, records, options, cache_path, parent, index
+        self, records, options, preview_cache, parent, index
     ):
         super().__init__(parent)
         self.records = records
         self.options = options
-        self.cache_path = cache_path
+        self.preview_cache = preview_cache
         self.index = index
 
     def run(self):
         with inspection_context(cancelled=self.isInterruptionRequested):
-            try:
-                cache = PreviewCache(
-                    self.cache_path,
-                    artifact_directory=getattr(
-                        self, 'artifact_dir',
-                        self.cache_path.parent / 'compress-artifacts',
-                    ),
-                    original_cache=self.original_cache,
-                )
-            except OSError as error:
-                self.pair_ready.emit(
-                    self.index, None, str(error)
-                )
-                return
+            cache = self.preview_cache
             for index in (self.index,):
                 source, _, status, _, source_identity = self.records[index]
                 if self.isInterruptionRequested():
@@ -142,11 +129,6 @@ class CompressionReview(QDialog):
         else:
             super().closeEvent(event)
 
-    def preview_finished(self):
-        if self.preview_worker is not None:
-            self.preview_worker.wait()
-        if self.pending_result is not None:
-            self.done(self.pending_result)
 
 
 @dataclass(frozen=True)
@@ -167,6 +149,7 @@ def run_compression_review(
     cache_dir: Path,
     artifact_dir: Path | None = None,
     original_cache=None,
+    preview_cache=None,
 ) -> ReviewOutcome:
     """Run native Compression Review Changes in-process and return a structured outcome."""
     if policy not in ("create", "overwrite"):
@@ -299,6 +282,14 @@ def run_compression_review(
             return
 
         source, _, status, _, expected = records[index]
+
+        if (
+            expected
+            and original_cache.decoding(source, expected)
+        ):
+            thumbnail_pending.append(index)
+            thumbnail_timer.start()
+            return
 
         try:
             if status == "Ready" and expected:
@@ -677,6 +668,15 @@ def run_compression_review(
         artifact_dir if artifact_dir is not None
         else cache_dir.parent / "compress-artifacts"
     )
+    if preview_cache is None:
+        preview_cache = PreviewCache(
+            cache_dir,
+            artifact_directory=resolved_artifacts,
+            original_cache=original_cache,
+        )
+    elif preview_cache.original_cache is None:
+        preview_cache.original_cache = original_cache
+
     def start_selected_preview():
         if dialog.pending_result is not None:
             return
@@ -696,16 +696,17 @@ def run_compression_review(
 
         current = dialog.preview_worker
 
-        if current is not None and current.isRunning():
-            if current.index != index:
+        if current is not None:
+            if (
+                current.isRunning()
+                and current.index != index
+            ):
                 current.requestInterruption()
             return
 
         worker = PreviewWorker(
-            records, options, cache_dir, dialog, index
+            records, options, preview_cache, dialog, index
         )
-        worker.artifact_dir = resolved_artifacts
-        worker.original_cache = original_cache
         dialog.preview_worker = worker
 
         worker.original_ready.connect(receive_original)

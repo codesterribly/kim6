@@ -459,6 +459,49 @@ def check_compression_eligibility(
     return coder, width, height
 
 
+@dataclass(frozen=True)
+class VerifiedCompressionSource:
+    """Successful eligibility inspection bound to source identity."""
+
+    source: str
+    identity: tuple[int, ...]
+    coder: str
+    width: int
+    height: int
+
+    def __post_init__(self):
+        if (
+            len(self.identity) != 5
+            or self.coder not in (
+                "JPEG", "PNG", "WEBP", "AVIF"
+            )
+            or type(self.width) is not int
+            or type(self.height) is not int
+            or self.width <= 0
+            or self.height <= 0
+        ):
+            raise ValueError(
+                "Invalid verified compression inspection"
+            )
+
+    def validate(self, source, expected):
+        checkpoint()
+
+        source = Path(source)
+
+        if (
+            str(source.absolute()) != self.source
+            or tuple(expected) != self.identity
+        ):
+            raise ValueError(
+                "Compression inspection identity mismatch"
+            )
+
+        check_source(source, self.identity)
+
+        return self.coder, self.width, self.height
+
+
 def encode_compression_image(
     source: Path,
     expected_token: tuple[int, ...],
@@ -570,6 +613,9 @@ def execute_compression(
     cancelled: Callable[[], bool] | None = None,
     preset_label: str = "",
     preset_adjusted: bool = False,
+    verified_sources: dict[
+        str, VerifiedCompressionSource
+    ] | None = None,
 ) -> CompressionBatchResult:
     """Execute one exact, verified Compression plan headlessly.
 
@@ -669,7 +715,24 @@ def execute_compression(
                 verify_entry(entry)
                 checkpoint()
 
-                coder, width, height = check_compression_eligibility(source_path, expected_token)
+                verified = (
+                    verified_sources.get(
+                        str(source_path.absolute())
+                    )
+                    if verified_sources is not None
+                    else None
+                )
+
+                if verified is not None:
+                    coder, width, height = verified.validate(
+                        source_path, expected_token
+                    )
+                else:
+                    coder, width, height = (
+                        check_compression_eligibility(
+                            source_path, expected_token
+                        )
+                    )
                 if coder not in batch.formats_used:
                     batch.formats_used.append(coder)
 
@@ -689,7 +752,8 @@ def execute_compression(
                     # Invalid/corrupt artifacts raise ValueError and fail closed.
                     # Only False (missing artifact) falls through to normal encoding.
                     used_artifact = artifact_cache.stage(
-                        source_path, expected_token, options, stage_path
+                        source_path, expected_token, options, stage_path,
+                        coder=coder,
                     )
 
                 if not used_artifact:

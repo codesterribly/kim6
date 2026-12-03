@@ -143,3 +143,89 @@ class OriginalImageCacheTests(unittest.TestCase):
             self.assertEqual(
                 after.st_atime_ns, before.st_atime_ns
             )
+
+
+    def test_concurrent_consumers_share_one_decode(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Event
+        import time
+
+        import kim_image_cache
+
+        with tempfile.TemporaryDirectory() as folder:
+            source = Path(folder) / "source.jpg"
+
+            image = QImage(320, 200, QImage.Format_RGB32)
+            image.fill(0xff336699)
+
+            self.assertTrue(
+                image.save(str(source), "JPEG")
+            )
+
+            expected = source_token(source.lstat())
+            cache = OriginalImageCache()
+
+            entered = Event()
+            release = Event()
+            second_started = Event()
+
+            original_decode = kim_image_cache.read_thumbnail
+
+            def delayed_decode(*args, **kwargs):
+                entered.set()
+
+                if not release.wait(5):
+                    raise RuntimeError("Decode release timed out")
+
+                return original_decode(*args, **kwargs)
+
+            def second_consumer():
+                second_started.set()
+                return cache.get(source, expected)
+
+            with patch.object(
+                kim_image_cache,
+                "read_thumbnail",
+                side_effect=delayed_decode,
+            ) as decode:
+                with ThreadPoolExecutor(
+                    max_workers=2
+                ) as executor:
+                    first = executor.submit(
+                        cache.get, source, expected
+                    )
+
+                    try:
+                        self.assertTrue(entered.wait(5))
+
+                        second = executor.submit(
+                            second_consumer
+                        )
+
+                        self.assertTrue(
+                            second_started.wait(5)
+                        )
+
+                        time.sleep(0.05)
+
+                        self.assertTrue(
+                            cache.decoding(source, expected)
+                        )
+                        self.assertEqual(decode.call_count, 1)
+
+                    finally:
+                        release.set()
+
+                    self.assertFalse(
+                        first.result(timeout=5).isNull()
+                    )
+
+                    self.assertFalse(
+                        second.result(timeout=5).isNull()
+                    )
+
+                self.assertEqual(decode.call_count, 1)
+
+            self.assertFalse(
+                cache.decoding(source, expected)
+            )

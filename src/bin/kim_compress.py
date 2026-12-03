@@ -8,19 +8,8 @@ execution, and completion reporting under one QApplication.
 
 from __future__ import annotations
 
-import os as _startup_os
-import sys as _startup_sys
-import time as _startup_time
 
-def _startup_trace(stage):
-    if _startup_os.environ.get("KIMNG_STARTUP_METRICS") == "1":
-        print(
-            f"KIMNG_STARTUP {stage} {_startup_time.time():.6f}",
-            file=_startup_sys.stderr,
-            flush=True,
-        )
 
-_startup_trace("python-entry")
 
 
 from dataclasses import dataclass
@@ -42,6 +31,7 @@ from kim_compress_core import (
     load_compression_affix,
     parse_compress_args,
 )
+from kim_compress_core import VerifiedCompressionSource
 from kim_job import JobStatus, show_compression_result
 from kim_preview import (
     build_compression_plan,
@@ -110,14 +100,10 @@ def run_compression_settings(
     from PySide6.QtWidgets import QApplication, QDialog
     from kim_action_dialog import ActionDialog
 
-    from time import perf_counter
 
-    dialog_started = perf_counter()
     _app = QApplication.instance() or QApplication(sys.argv[:1])
 
-    _startup_metric("QApplication initialization", dialog_started)
 
-    construction_started = perf_counter()
 
     if settings_dialog is None:
         dialog = ActionDialog(
@@ -129,32 +115,8 @@ def run_compression_settings(
     else:
         dialog = settings_dialog
 
-    _startup_metric(
-        "settings construction or reuse",
-        construction_started,
-    )
 
-    if _startup_os.environ.get("KIMNG_STARTUP_METRICS") == "1":
-        from PySide6.QtCore import QObject, QEvent
 
-        class FirstPaintObserver(QObject):
-            def __init__(self, parent):
-                super().__init__(parent)
-                self.seen = False
-
-            def eventFilter(self, watched, event):
-                if (
-                    not self.seen
-                    and event.type() == QEvent.Paint
-                ):
-                    self.seen = True
-                    _startup_trace("settings-first-paint")
-                return False
-
-        observer = FirstPaintObserver(dialog)
-        dialog.installEventFilter(observer)
-
-    _startup_trace("settings-exec")
 
     if dialog.exec() != QDialog.Accepted:
         return None
@@ -227,6 +189,7 @@ def _run_with_progress(
     *,
     preset_label: str,
     preset_adjusted: bool,
+    verified_sources=None,
 ) -> CompressionBatchResult:
     """Execute the approved plan with responsive native Qt progress and JobStatus accounting (R04, R09)."""
     if not _has_display():
@@ -235,7 +198,7 @@ def _run_with_progress(
             artifact_cache,
             preset_label=preset_label,
             preset_adjusted=preset_adjusted,
-        )
+         verified_sources=verified_sources)
 
     from PySide6.QtCore import Qt, QThread, Signal
     from PySide6.QtWidgets import QApplication, QProgressDialog
@@ -266,7 +229,7 @@ def _run_with_progress(
                     cancelled=self.isInterruptionRequested,
                     preset_label=preset_label,
                     preset_adjusted=preset_adjusted,
-                )
+                 verified_sources=verified_sources)
                 self.result_batch = batch
                 self.completed.emit(batch)
             except Exception as exc:
@@ -354,29 +317,13 @@ def _run_with_progress(
     return worker.result_batch
 
 
-_startup_trace("module-imports-complete")
 
 
-def _startup_metric(stage, started):
-    """Report opt-in startup timing without changing normal output."""
-    if os.environ.get("KIMNG_STARTUP_METRICS") != "1":
-        return
-
-    from time import perf_counter
-
-    print(
-        f"KIMng Compression startup: {stage}: "
-        f"{perf_counter() - started:.6f}s",
-        file=sys.stderr,
-        flush=True,
-    )
 
 
 def run_compression_workflow(argv: list[str] | tuple[str, ...]) -> int:
     """Execute the full interactive/reviewed Compression workflow in-process."""
-    from time import perf_counter
 
-    started = perf_counter()
     tr = _translator()
 
     try:
@@ -390,9 +337,7 @@ def run_compression_workflow(argv: list[str] | tuple[str, ...]) -> int:
         _show_error(tr("KIMng – Compress"), tool_error)
         return 1
 
-    _startup_metric("arguments and dependencies", started)
 
-    collection_started = perf_counter()
 
     try:
         if request.interactive:
@@ -416,7 +361,6 @@ def run_compression_workflow(argv: list[str] | tuple[str, ...]) -> int:
         _show_error(tr("KIMng – Compress"), str(exc))
         return 1
 
-    _startup_metric("source collection", collection_started)
 
     if not all_files:
         return 0
@@ -451,12 +395,14 @@ def run_compression_workflow(argv: list[str] | tuple[str, ...]) -> int:
         options = None
 
     from kim_compress_review import run_compression_review
+    from kim_compress_preview import PreviewCache
 
     with tempfile.TemporaryDirectory(prefix="kim-compress.") as workspace_str:
         workspace = Path(workspace_str)
         os.chmod(workspace, 0o700)
         cache_dir = workspace / "compress-previews"
         artifact_dir = workspace / "compress-artifacts"
+        preview_cache = None
 
         approved_plan: dict | None = None
 
@@ -515,6 +461,41 @@ def run_compression_workflow(argv: list[str] | tuple[str, ...]) -> int:
                 )
                 return 1
 
+            verified_sources = {}
+
+            for source, inspected in (
+                inspected_formats or {}
+            ).items():
+                token = expected_identities[source]
+                coder, width, height = inspected
+
+                verified = VerifiedCompressionSource(
+                    str(Path(source).absolute()),
+                    tuple(token),
+                    coder,
+                    width,
+                    height,
+                )
+
+                verified.validate(source, token)
+
+                verified_sources[verified.source] = verified
+
+            if preview_cache is None:
+                preview_cache = PreviewCache(
+                    cache_dir,
+                    artifact_directory=artifact_dir,
+                    original_cache=(
+                        settings_dialog.compression_original_cache
+                        if settings_dialog is not None
+                        else None
+                    ),
+                )
+
+            preview_cache.accept_verified_sources(
+                verified_sources
+            )
+
             outcome = run_compression_review(
                 plan,
                 policy=policy,
@@ -523,6 +504,7 @@ def run_compression_workflow(argv: list[str] | tuple[str, ...]) -> int:
                 options=options,
                 cache_dir=cache_dir,
                 artifact_dir=artifact_dir,
+                preview_cache=preview_cache,
                 original_cache=(
                     settings_dialog.compression_original_cache
                     if settings_dialog is not None
@@ -572,7 +554,11 @@ def run_compression_workflow(argv: list[str] | tuple[str, ...]) -> int:
                 )
                 return 1
 
-        artifact_cache = ArtifactCache(artifact_dir) if artifact_dir.exists() else None
+        artifact_cache = (
+            preview_cache.artifacts
+            if preview_cache is not None
+            else None
+        )
 
         try:
             batch = _run_with_progress(
@@ -580,6 +566,7 @@ def run_compression_workflow(argv: list[str] | tuple[str, ...]) -> int:
                 artifact_cache,
                 preset_label=request.preset_label,
                 preset_adjusted=preset_adjusted,
+                verified_sources=verified_sources,
             )
         except Exception as exc:
             _show_error(tr("KIMng – Compress"), f"Compression failed: {exc}")

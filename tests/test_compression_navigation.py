@@ -70,15 +70,45 @@ def drive_compression_dialogs():
                 )
                 if not settings and needs_preview:
                     canvases = dialog.findChildren(ImageCanvas)
+                    table = dialog.findChild(QTableWidget)
+
+                    if table is not None:
+                        for row in range(table.rowCount()):
+                            item = table.item(row, 2)
+
+                            if (
+                                item is not None
+                                and item.text() == 'Blocked'
+                            ):
+                                raise AssertionError(
+                                    'Review preview blocked: '
+                                    + item.toolTip()
+                                )
+
+                    worker = getattr(
+                        dialog, 'preview_worker', None
+                    )
+
+                    preview_ready = bool(canvases) and all(
+                        not canvas.image.isNull()
+                        for canvas in canvases
+                    )
 
                     if (
                         not button('apply changes').isEnabled()
-                        or not canvases
-                        or not all(
-                            not canvas.image.isNull()
-                            for canvas in canvases
-                        )
+                        or not preview_ready
                     ):
+                        if worker is None:
+                            messages = [
+                                getattr(canvas, 'message', '')
+                                for canvas in canvases
+                            ]
+
+                            raise AssertionError(
+                                'Preview incomplete without active worker: '
+                                + repr(messages)
+                            )
+
                         QTimer.singleShot(15, operate)
                         return
                 calls = config.with_name('calls.jsonl').read_text().splitlines()

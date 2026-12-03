@@ -1575,5 +1575,149 @@ from Compression application initialization.
 Do not impose arbitrary batch limits or introduce speculative
 Compression optimizations to address this external delay.
 
-Temporary opt-in startup diagnostics remain available pending
-Campaign A cleanup.
+Temporary startup diagnostics were removed during Campaign A.
+The measured qualification evidence remains recorded above.
+
+
+### Compression invocation cache ownership
+
+The Compression controller owns one PreviewCache instance
+within its private invocation workspace.
+
+Review Changes sessions and selected-row workers borrow
+that cache across Back navigation, destination changes
+and subsequent review construction.
+
+Artifact cache accounting remains attached to the same
+invocation-owned instance. Final execution borrows that
+artifact cache without reconstructing its inventory.
+
+Final staging independently validates source identity,
+artifact manifests, length, digest and output integrity.
+
+Original-image caching coordinates concurrent requests for
+identical source identities. Inventory thumbnail loading
+defers active worker-owned decodes.
+
+CompressionOptions provides format-specific encoding
+identity. Complete preview and artifact key migration
+remains outstanding until every consumer is migrated
+and qualified together.
+
+KDE-001 remains an outstanding external integration
+investigation. Compression first-paint performance has
+already been qualified independently.
+
+Native acceptance of the consolidated implementation
+remains pending.
+
+
+### Format-specific Compression cache identity
+
+Planned preview and retained artifact keys share a versioned
+encoding identity based on the absolute source path, verified
+source identity, actual inspected format and relevant encoder
+settings.
+
+Changes to another format's controls do not invalidate
+matching planned previews or retained encoded artifacts.
+
+Original-image representations remain independent of all
+encoding settings.
+
+Successful preview eligibility inspections are reused within
+the private invocation when the complete source identity
+matches. Failed or interrupted inspections are not accepted
+as successful inspections.
+
+Final execution retains independent eligibility inspection,
+verified artifact staging, full staged-output verification
+and collision-safe publication.
+
+Artifact retention and staging require the verified coder
+explicitly. Filename extension inference and obsolete
+signature adapters are prohibited.
+
+Invalid cached display thumbnails may be regenerated.
+Artifact integrity failures remain fail-closed.
+
+KDE-001 remains a separate outstanding integration issue.
+
+Native acceptance remains pending.
+
+
+### Verified Compression inspection lifecycle
+
+Successful native Settings inspections are represented by
+immutable VerifiedCompressionSource records bound to the
+absolute source path and complete source identity.
+
+The invocation-owned preview cache consumes those records
+rather than repeating successful eligibility inspection.
+
+Final execution may consume the same invocation-qualified
+inspection records. When no qualified record is available,
+it performs independent eligibility inspection.
+
+A record is not publication authorization. Source identity,
+approved plan, destination collision, staging, artifact
+manifest, artifact digest and final encoded-output checks
+remain mandatory.
+
+Visual preview resource limits remain independent of
+Compression eligibility.
+
+Format-specific preview and artifact identities share the
+same encoder-settings contract. Original-image cache
+identity remains independent of encoder settings.
+
+Existing shared publication primitives remain the
+authoritative publication implementation. Further generic
+artifact or job abstractions require a demonstrated second
+operation consumer rather than speculative extraction.
+
+Compression infrastructure consolidation is ready for
+combined native acceptance after focused qualification.
+
+KDE-001 remains a separate outstanding integration issue.
+
+JPEG auxiliary-content qualification and transactional
+overwrite support remain separate approved campaigns.
+
+
+### Compression acceptance and PY-02 Convert migration
+
+December 3, 2026: native Compression behavior accepted.
+
+The Python-first Compression workflow establishes the
+reference implementation for the ordinary image action
+migration, including responsive source inspection,
+invocation-owned caches, format-specific encoding identity,
+demand-driven previews, retained settings, mandatory review,
+cancellation and verified derivative publication.
+
+The next ordinary image action migration is PY-02 Convert.
+
+Convert supplies the second production consumer needed
+to justify extracting operation-neutral infrastructure.
+
+The migration must preserve accepted Compression behavior
+while sharing appropriate inspection, inventory, preview,
+artifact, review, navigation, progress and publication
+components with Convert.
+
+Conversion-specific format compatibility, metadata,
+animation, transparency and color-management policies
+remain operation-specific.
+
+Obsolete internal orchestration and interfaces must be
+removed after their consumers are migrated.
+
+Additional JPEG auxiliary-content compatibility,
+transactional overwrite support and broader performance
+qualification remain deferred, not cancelled.
+
+KDE-001 remains a separate upstream integration issue.
+
+Do not initiate another standalone Compression
+consolidation campaign before PY-02.

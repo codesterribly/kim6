@@ -2,7 +2,7 @@
 
 from collections import OrderedDict
 from pathlib import Path
-from threading import RLock
+from threading import Event, RLock
 
 from PySide6.QtCore import QSize, Qt
 from PySide6.QtGui import QColorSpace, QImage
@@ -35,6 +35,7 @@ class OriginalImageCache:
         self._entries = OrderedDict()
         self._used_bytes = 0
         self._lock = RLock()
+        self._inflight = {}
 
         self.hits = 0
         self.misses = 0
@@ -73,6 +74,47 @@ class OriginalImageCache:
         return result
 
     def get(self, source, expected):
+        """Coordinate identical protected source decodes."""
+        source = Path(source)
+        expected = tuple(expected)
+        key = self._key(source, expected)
+
+        while True:
+            checkpoint()
+
+            cached = self.peek(source, expected)
+
+            if cached is not None:
+                return cached
+
+            with self._lock:
+                event = self._inflight.get(key)
+
+                if event is None:
+                    event = Event()
+                    self._inflight[key] = event
+                    owner = True
+                else:
+                    owner = False
+
+            if owner:
+                try:
+                    return self._decode(source, expected)
+                finally:
+                    with self._lock:
+                        self._inflight.pop(key, None)
+                        event.set()
+
+            while not event.wait(0.025):
+                checkpoint()
+
+    def decoding(self, source, expected):
+        key = self._key(source, expected)
+
+        with self._lock:
+            return key in self._inflight
+
+    def _decode(self, source, expected):
         """Return a cached original or perform one protected decode."""
         source = Path(source)
         expected = tuple(expected)
