@@ -34,6 +34,14 @@ Saved recipes assigned to Root may also appear dynamically in the Recipes submen
 | Compress maximum | `kim_all compress --maximum --interactive -- %F` |
 | Compress custom… | `kim_all compress --custom -- %F` |
 
+
+Compression settings include image thumbnails and format-specific
+encoding controls. Review Changes displays the planned filenames,
+selected-image comparisons and estimated output sizes. The default
+destination is beside each source; a shared destination may be
+selected before applying the reviewed plan. Estimated sizes may
+increase or decrease depending on the source and selected settings.
+
 ### KIMng - Create/Publish
 
 [View submenu screenshot](images/screenshots/03-create-publish.png)
@@ -121,6 +129,17 @@ View metadata opens the existing read-only Metadata Browser with all selected im
 | Rotate custom… | `kim_all rotate --custom -- %F` |
 | Flip horizontally | `kim_all flipflop flop -- %F` |
 | Flip vertically | `kim_all flipflop flip -- %F` |
+
+
+Resize settings display source thumbnails and original and planned
+dimensions. Review Changes displays exact output filenames, Ready,
+Skipped and Blocked classifications, and a side-by-side visual
+comparison of the selected image. Unchanged dimensions can be
+skipped without generating another copy.
+
+Visual previews are scaled approximations; the dimensions shown
+in the review are authoritative. Final processing uses the selected
+resampling algorithm.
 
 ### KIMng - Settings/About
 

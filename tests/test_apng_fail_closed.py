@@ -79,8 +79,12 @@ if helper == "kim_action_dialog.py":
                 or b"Animated PNG cannot be resized safely." not in fields):
             sys.exit(97)
         (control / "apng-resize-blocked").write_text("blocked")
-        # Bypass the UI to verify the processing engine also refuses APNG.
-        sys.exit(0)
+        # Simulate a blocked review. A separate case verifies
+        # that returning success without approval also fails.
+        sys.exit(
+            0 if os.environ.get("KIM_TEST_FORGE_RESIZE_APPROVAL")
+            else 130
+        )
 
     if kind == "email-options":
         if sys.argv[4] not in ("8x8", "full"):
@@ -118,21 +122,22 @@ os.execv(sys.executable, [sys.executable, *sys.argv[1:]])
             (self.w.control / "apng-resize-blocked").is_file(),
             result.events,
         )
-        # The shared batch reporter writes diagnostics to stderr
-        # when no desktop display is available.
-        self.assertIn(
-            "Succeeded: 0", result.stderr.splitlines(), result.stderr
-        )
-        self.assertIn(
-            "Failed: 1", result.stderr.splitlines(), result.stderr
-        )
-        self.assertIn(
-            f"{self.source}: Animated PNG resizing is unavailable: "
-            "the original animation is unchanged.",
-            result.stderr,
-        )
+        # Refusal now occurs before the processing batch.
+        # Do not require a completion report for a batch that
+        # was never authorized to start.
+        self.assertFalse(any(
+            call["tool"] in ("ln", "mv")
+            for call in result.calls
+        ), result.calls)
 
     def test_resize_refuses_real_animated_png(self):
+        self.assert_refused(
+            "resize", "--size", "8x8", "--", self.source
+        )
+
+    def test_resize_rejects_success_without_approval(self):
+        self.w.env["KIM_TEST_FORGE_RESIZE_APPROVAL"] = "1"
+
         self.assert_refused(
             "resize", "--size", "8x8", "--", self.source
         )

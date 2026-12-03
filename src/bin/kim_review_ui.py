@@ -856,3 +856,184 @@ def configure_image_review_table(table, settings_name, widths,
         adaptive=True,
         compact_columns=compact_columns,
     )
+
+
+def style_skipped_values(table, row, first_column=2):
+    """Mute unchanged results without using disabled-control contrast."""
+    from PySide6.QtGui import QBrush, QPalette, QColor
+
+    palette = table.palette()
+
+    normal = palette.color(QPalette.Active, QPalette.Text)
+    base = palette.color(QPalette.Active, QPalette.Base)
+    alternate = palette.color(
+        QPalette.Active, QPalette.AlternateBase
+    )
+
+    background = (
+        alternate
+        if table.alternatingRowColors() and row % 2
+        else base
+    )
+
+    # Keep the foreground substantially closer to the
+    # normal text color than to the background.
+    muted = QColor(
+        round(normal.red() * 0.78 + background.red() * 0.22),
+        round(normal.green() * 0.78 + background.green() * 0.22),
+        round(normal.blue() * 0.78 + background.blue() * 0.22),
+    )
+
+    for column in range(table.columnCount()):
+        item = table.item(row, column)
+
+        if item is None:
+            continue
+
+        font = item.font()
+        font.setItalic(column >= first_column)
+        item.setFont(font)
+
+        item.setForeground(
+            QBrush(muted) if column >= first_column else QBrush()
+        )
+
+
+def update_review_table_values(table, rows, skipped_rows=(),
+                               first_muted_column=2):
+    """Update an existing table while preserving user interaction."""
+    from PySide6.QtGui import QBrush
+    from PySide6.QtWidgets import QTableWidgetItem
+
+    vertical = table.verticalScrollBar().value()
+    horizontal = table.horizontalScrollBar().value()
+
+    selected = {
+        (item.row(), item.column())
+        for item in table.selectedItems()
+    }
+
+    current = (table.currentRow(), table.currentColumn())
+    skipped = set(skipped_rows)
+
+    table.setUpdatesEnabled(False)
+
+    try:
+        if table.rowCount() != len(rows):
+            table.setRowCount(len(rows))
+
+        for row, values in enumerate(rows):
+            for column, value in enumerate(values):
+                item = table.item(row, column)
+
+                if item is None:
+                    item = QTableWidgetItem()
+                    table.setItem(row, column, item)
+
+                item.setText(str(value))
+                item.setForeground(QBrush())
+
+                font = item.font()
+                font.setItalic(False)
+                item.setFont(font)
+
+            if row in skipped:
+                style_skipped_values(
+                    table, row, first_muted_column
+                )
+
+        if current[0] >= 0 and current[1] >= 0:
+            table.setCurrentCell(*current)
+
+        for row, column in selected:
+            item = table.item(row, column)
+            if item is not None:
+                item.setSelected(True)
+
+        adaptive = getattr(table, "_adaptive_columns", None)
+
+        if adaptive is not None:
+            adaptive.fit()
+
+    finally:
+        table.setUpdatesEnabled(True)
+
+    table.verticalScrollBar().setValue(vertical)
+    table.horizontalScrollBar().setValue(horizontal)
+    table.viewport().update()
+
+
+
+
+
+def prepare_review_in_background(parent, operation, prepare):
+    """Run read-only review preparation in a cancellable worker."""
+    from PySide6.QtCore import QThread, QTimer
+    from PySide6.QtWidgets import QProgressDialog
+    from kim_process import inspection_context, cancelled
+
+    class PreparationWorker(QThread):
+        result = None
+        error = None
+
+        def run(self):
+            try:
+                with inspection_context(
+                    cancelled=self.isInterruptionRequested
+                ):
+                    self.result = prepare()
+            except Exception as exc:
+                self.error = exc
+
+    worker = PreparationWorker(parent)
+
+    progress = QProgressDialog(
+        "Preparing review…",
+        "Cancel",
+        0,
+        0,
+        parent,
+    )
+
+    progress.setWindowTitle(
+        "KIMng - " + operation
+    )
+
+    progress.setWindowModality(Qt.WindowModal)
+    progress.setMinimumDuration(250)
+    progress.setAutoClose(False)
+    progress.setAutoReset(False)
+
+    progress.canceled.connect(
+        worker.requestInterruption
+    )
+
+    worker.finished.connect(progress.accept)
+
+    worker.start()
+
+    # Let the worker finish quickly without showing a transient
+    # progress window on ordinary cache-hit paths.
+    while worker.isRunning():
+        QApplication.processEvents()
+        worker.wait(15)
+
+        if progress.wasCanceled():
+            worker.requestInterruption()
+
+    progress.close()
+
+    if worker.isInterruptionRequested():
+        worker.deleteLater()
+        progress.deleteLater()
+        raise InterruptedError("Review preparation cancelled.")
+
+    result, error = worker.result, worker.error
+
+    worker.deleteLater()
+    progress.deleteLater()
+
+    if error is not None:
+        raise error
+
+    return result

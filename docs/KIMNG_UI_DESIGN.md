@@ -1,6 +1,6 @@
 # KIMng UI design
 
-Version 1.1 | December 2, 2026
+Version 1.2 | December 3, 2026
 
 This is the sole authoritative KIMng user-interface and interaction
 design standard.
@@ -387,6 +387,29 @@ to be displayed for a selected image.
 - UI10-025 MUST preserve selected-entry identity, focus,
   scroll position and meaningful column proportions during
   progressive inspection where practicable.
+
+
+### Resize and Compress visual consistency
+
+- Resize and Compress settings present protected image
+  thumbnails alongside their operation-specific properties.
+- Resize Review Changes presents Original and Planned
+  dimensions, exact output names, status, and side-by-side
+  image previews for the selected row.
+- Resize previews are bounded visual approximations.
+  The reviewed dimensions remain authoritative, and final
+  processing uses the selected ImageMagick resampling method.
+- Compatible visual comparisons reuse the established image
+  canvas and protected thumbnail infrastructure.
+- Superseded preview requests must not replace the current
+  selected-image preview. Owned workers must finish before
+  their containing dialogs are destroyed.
+- Preview decoding limitations must produce readable
+  unavailable messages rather than indefinite loading states.
+- Ordinary cancellation must not generate a preview-failure
+  dialog.
+- Existing Ready, Skipped and Blocked accounting, destination
+  controls and mandatory approval behavior remain intact.
 
 ## UI10A: Preservation classifications
 

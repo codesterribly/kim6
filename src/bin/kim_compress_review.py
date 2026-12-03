@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """KIMng compression review with private preview encoding."""
+import json
 import os
 import sys
 from pathlib import Path
@@ -19,6 +20,7 @@ from kim_compress_preview import (
     check_source, planned_token,
 )
 from kim_photo_selection import ImageCanvas
+from kim_preview import compression_review_records, save_plan, verify_plan
 from kim_process import inspection_context
 from kim_review_ui import (
     DestinationControls,
@@ -31,17 +33,19 @@ from kim_review_ui import (
 )
 
 
+
 def load_plan(filename):
-    data = Path(filename).read_bytes()
-    if not data.endswith(b"\0"):
-        raise ValueError("Incomplete compression plan")
-    values = data[:-1].split(b"\0")
-    if not values or len(values) % 5:
-        raise ValueError("Invalid compression plan")
-    return [
-        tuple(os.fsdecode(v) for v in values[i:i + 5])
-        for i in range(0, len(values), 5)
-    ]
+    plan = json.loads(Path(filename).read_text())
+
+    if (
+        plan.get('operation') != 'compress'
+        or plan.get('policy') not in ('create', 'overwrite')
+        or not plan.get('entries')
+    ):
+        raise ValueError('Invalid compression review plan.')
+
+    return plan
+
 
 
 class PreviewWorker(QThread):
@@ -128,7 +132,17 @@ def review(plan_path, request_path, policy, destination, interactive, options):
     if policy not in ("create", "overwrite"):
         raise ValueError("Invalid compression policy")
 
-    records = load_plan(plan_path)
+    plan = load_plan(plan_path)
+
+    if plan['policy'] != policy:
+        raise ValueError('Compression review policy does not match plan.')
+
+    if CompressionOptions.from_args(
+        *plan['config']['options']
+    ) != options:
+        raise ValueError('Compression review settings do not match plan.')
+
+    records = compression_review_records(plan)
     _app = QApplication.instance() or QApplication(sys.argv[:1])
 
     dialog = CompressionReview()
@@ -509,6 +523,26 @@ def review(plan_path, request_path, policy, destination, interactive, options):
             )
             if answer != QMessageBox.Yes:
                 return
+
+        # Authorize exactly the inspected and displayed plan.
+        # Do not regenerate identities or destination snapshots.
+        try:
+            verify_plan(plan)
+
+            save_plan(
+                Path(plan_path).with_name('preview.approved'),
+                plan,
+            )
+
+        except (OSError, ValueError) as error:
+            apply.setEnabled(False)
+            QMessageBox.critical(
+                dialog,
+                'Compression approval is no longer valid',
+                str(error) + '\\n\\nReopen Review Changes.',
+            )
+            return
+
         dialog.accept()
 
     row = QHBoxLayout()

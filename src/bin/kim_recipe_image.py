@@ -1106,6 +1106,22 @@ def planned_geometry(width, height, geometry):
         ratio=int(geometry[:-1])/100
         return max(1,math.floor(width*ratio+.5)),max(1,math.floor(height*ratio+.5))
     import re
+
+    # A bare width is ImageMagick's width-only resize form.
+    if re.fullmatch(r'[0-9]+', geometry):
+        geometry += 'x'
+
+    # Resize offsets do not affect output dimensions.
+    # Normalize only an otherwise valid absolute geometry
+    # followed by two explicit integer offsets.
+    offset_geometry = re.fullmatch(
+        r'([0-9]*x[0-9]*)([+-][0-9]+)([+-][0-9]+)',
+        geometry,
+    )
+
+    if offset_geometry:
+        geometry = offset_geometry.group(1)
+
     if '@' in geometry:
         bound = int(geometry.split('@')[0])
     else:
@@ -1131,7 +1147,7 @@ def planned_geometry(width, height, geometry):
         absolute
         and 0 < width <= 32768
         and 0 < height <= 32768
-        and width * height <= 16000000
+        and width * height <= 100000000
     ):
         raw_w, raw_h, method, condition = absolute.groups()
         tw = int(raw_w) if raw_w else None

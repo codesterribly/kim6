@@ -1,6 +1,6 @@
 # KIMng architecture
 
-Version 1.1 | December 2, 2026
+Version 1.2 | December 3, 2026
 
 This is the sole authoritative KIMng architecture, dependency,
 processing, safety, performance and engineering standard.
@@ -110,6 +110,32 @@ Do not create competing design specifications.
   constraints remain mandatory.
 - A03-009 MUST ensure presentation sorting cannot alter
   execution order or approved mappings.
+
+
+### Shared Resize, Convert and Compress implementation
+
+- Compatible independent-image derivatives use the shared
+  filename allocator in kim_preview.py. Logical destination
+  paths remain distinct from physical collision identities.
+- Resize uses the shared allocation contract for initial
+  destination planning and subsequent destination changes.
+- Resize review and execution consume the same classified
+  approved inventory. Unchanged images are skipped without
+  generating unnecessary derivatives.
+- Compression uses one authoritative JSON plan containing
+  inspected source identities, exact destinations, encoding
+  settings and publication authorization. Presentation records
+  are derived from this plan, not maintained independently.
+- Applying a compression review authorizes the existing plan
+  rather than reconstructing source identities or output names.
+- Create-only Resize, Convert and Compress publication uses
+  the shared directory-bound derivative publisher.
+- Explicit overwrite retains its separately authorized
+  replacement contract.
+- Reusable compression preview artifacts remain private
+  processing optimizations, not publication authorization.
+- Preview availability does not replace authoritative geometry,
+  source identity, destination or publication validation.
 
 ## A04: Source safety and publication
 

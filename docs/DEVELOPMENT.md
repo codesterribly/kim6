@@ -43,6 +43,21 @@ Use the actual source and runtime inventory when investigating
 a particular action. This table is a navigation aid, not
 an exhaustive module inventory.
 
+
+### Shared derivative workflow
+
+Resize, Convert and Compress share compatible destination allocation
+and create-only publication infrastructure in kim_preview.py.
+
+Resize uses classified approval inventories. Compression derives its
+review presentation and execution inventory from one authoritative
+JSON plan. The headless compression artifact implementation remains
+in kim_compress_artifact.py; its cache is not publication authorization.
+
+Resize visual comparisons reuse the protected thumbnail infrastructure
+in kim_photo_selection.py. Visual preview approximations remain
+separate from authoritative output geometry and processing.
+
 ## Development checkpoint
 
 The development repository is on natacha:

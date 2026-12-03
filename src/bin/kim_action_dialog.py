@@ -19,6 +19,77 @@ from PySide6.QtWidgets import (
 )
 
 
+
+
+
+
+
+
+
+
+
+
+from kim_preview import (
+    cached_frame_inspection as resize_frame_inspection,
+    cached_image_geometry as resize_cached_geometry,
+    planning_timing as resize_timing,
+)
+
+
+from kim_review_ui import (
+    style_skipped_values as style_resize_skipped,
+    update_review_table_values,
+    prepare_review_in_background,
+)
+
+
+
+def configure_resize_dimension_table(table, settings=False):
+    """Keep Resize dimension presentation consistent across stages."""
+    header = table.horizontalHeader()
+
+    font = header.font()
+    font.setBold(False)
+    header.setFont(font)
+    header.setHighlightSections(False)
+
+    for column in range(table.columnCount()):
+        item = table.horizontalHeaderItem(column)
+
+        if item is not None:
+            item_font = item.font()
+            item_font.setBold(False)
+            item.setFont(item_font)
+            item.setTextAlignment(Qt.AlignCenter)
+
+    for row in range(table.rowCount()):
+        for column in (1, 2):
+            item = table.item(row, column)
+
+            if item is not None:
+                item.setTextAlignment(Qt.AlignCenter)
+
+    if settings:
+        table.setSelectionMode(
+            QAbstractItemView.NoSelection
+        )
+        table.clearSelection()
+        table.setCurrentItem(None)
+
+
+def resize_status_summary(ready, skipped=0, blocked=0):
+    """Display actionable and nonzero exceptional counts."""
+    parts = [f"{ready} Ready"]
+
+    if skipped:
+        parts.append(f"{skipped} Skipped")
+
+    if blocked:
+        parts.append(f"{blocked} Blocked")
+
+    return "; ".join(parts) + "."
+
+
 class SourceHeaders(QThread):
     """Inspect individual sources without losing a mixed selection."""
 
@@ -158,6 +229,22 @@ class SourceHeaders(QThread):
                             raise ValueError(
                                 'Source changed during inspection'
                             )
+
+                        if (
+                            getattr(self.parent(), 'kind', None) == 'resize'
+                            and len(sys.argv) >= 3
+                            and sys.argv[1] in ('resize', 'percent')
+                            and Path(sys.argv[2]).name == 'options'
+                        ):
+                            try:
+                                resize_frame_inspection(
+                                    path,
+                                    Path(sys.argv[2]).parent,
+                                )
+                            except Exception:
+                                # Final review retains its existing
+                                # fail-closed inspection handling.
+                                pass
 
                         self.stamps[path] = stamp(after)
 
@@ -309,22 +396,105 @@ class GeometryPlan(QThread):
         super().__init__(parent); self.files,self.headers,self.geometry=files,headers,geometry; self.lines=[]; self.rows=[]; self.error=None
 
     def run(self):
+        import time
         from kim_process import inspection_context
+
+        started = time.monotonic()
+
         try:
-            with inspection_context(cancelled=self.isInterruptionRequested):
-                cache={}
+            workspace = None
+
+            if (
+                len(sys.argv) >= 3
+                and sys.argv[1] in ("resize", "percent")
+                and Path(sys.argv[2]).name == "options"
+            ):
+                workspace = Path(sys.argv[2]).parent
+
+            with inspection_context(
+                cancelled=self.isInterruptionRequested
+            ):
+                cache = {}
+
+                def calculate(w, h):
+                    key = (int(w), int(h))
+
+                    if key not in cache:
+                        cache[key] = resize_cached_geometry(
+                            key[0], key[1],
+                            self.geometry, workspace,
+                        )
+
+                    return cache[key]
+
                 for path in self.files:
-                    w,h,*_=self.headers[str(path)]
-                    if not w or not h: raise ValueError('Cannot inspect image dimensions: '+Path(path).name)
-                    if w*h>100000000: raise ValueError('Source dimensions exceed the 100 megapixel safety limit.')
-                    if (w,h) not in cache:
-                        from kim_recipe_image import planned_geometry
-                        width,height=planned_geometry(w,h,self.geometry)
-                        cache[w,h]=(width,height)
-                    width,height=cache[w,h]
-                    self.rows.append((str(path), int(w), int(h), int(width), int(height)))
-                    self.lines.append(f'{Path(path).name}: {w} × {h} → {width} × {height}')
-        except Exception as exc: self.error=str(exc)
+                    if self.isInterruptionRequested():
+                        return
+
+                    w, h, *_ = self.headers[str(path)]
+
+                    if not w or not h:
+                        raise ValueError(
+                            "Cannot inspect image dimensions: "
+                            + Path(path).name
+                        )
+
+                    if w * h > 100000000:
+                        raise ValueError(
+                            "Source dimensions exceed the "
+                            "100 megapixel safety limit."
+                        )
+
+                    width, height = calculate(w, h)
+
+                    self.rows.append((
+                        str(path),
+                        int(w), int(h),
+                        int(width), int(height),
+                    ))
+
+                    self.lines.append(
+                        f"{Path(path).name}: "
+                        f"{w} × {h} → {width} × {height}"
+                    )
+
+                    if workspace is not None:
+                        # Warm every decoded frame, not merely
+                        # the ExifTool representative dimensions.
+                        try:
+                            _, frames = resize_frame_inspection(
+                                path, workspace
+                            )
+                        except Exception:
+                            # Review retains its fail-closed
+                            # handling of invalid sources.
+                            continue
+
+                        for frame in frames:
+                            if self.isInterruptionRequested():
+                                return
+
+                            fw, fh, orientation = frame.split()
+                            fw, fh = int(fw), int(fh)
+
+                            calculate(fw, fh)
+
+                            # Explicit percentage workflows may
+                            # orient the image before resizing.
+                            if (
+                                self.geometry.endswith("%")
+                                and orientation in (
+                                    "LeftTop", "RightTop",
+                                    "RightBottom", "LeftBottom",
+                                )
+                            ):
+                                calculate(fh, fw)
+
+        except Exception as exc:
+            self.error = str(exc)
+
+        finally:
+            resize_timing("settings geometry worker", started)
 
 
 class ActionDialog(QDialog):
@@ -402,9 +572,67 @@ class ActionDialog(QDialog):
                 compact_columns=(1, 2),
             )
 
-            self.resize_table.setFixedHeight(
-                self.resize_table.horizontalHeader().height()
-                + 4
+            adaptive = self.resize_table._adaptive_columns
+            original_minimums = adaptive.minimum_widths
+
+            def resize_dimension_minimums():
+                widths = original_minimums()
+
+                from PySide6.QtGui import QFontMetrics
+
+                normal = self.resize_table.font()
+                italic = self.resize_table.font()
+                italic.setItalic(True)
+
+                metrics = QFontMetrics(normal)
+                italic_metrics = QFontMetrics(italic)
+
+                padding = max(
+                    16,
+                    self.resize_table.style().pixelMetric(
+                        QStyle.PM_HeaderMargin,
+                        None,
+                        self.resize_table.horizontalHeader(),
+                    ) * 2 + 8,
+                )
+
+                # Reserve space for ordinary five-digit image
+                # dimensions, including italic skipped values.
+                sample = "99999 × 99999"
+
+                dimension_width = max(
+                    metrics.horizontalAdvance(sample),
+                    italic_metrics.horizontalAdvance(sample),
+                ) + padding
+
+                widths[1] = max(widths[1], dimension_width)
+                widths[2] = max(widths[2], dimension_width)
+
+                return widths
+
+            adaptive.minimum_widths = resize_dimension_minimums
+
+            self.resize_table.setRowCount(len(self.files))
+
+            for index, filename in enumerate(self.files):
+                item = QTableWidgetItem(Path(filename).name)
+                item.setToolTip(str(filename))
+
+                self.resize_table.setItem(index, 0, item)
+                self.resize_table.setItem(
+                    index, 1, QTableWidgetItem("Pending")
+                )
+                self.resize_table.setItem(
+                    index, 2, QTableWidgetItem("Pending")
+                )
+
+            from kim_review_ui import fit_review_rows
+
+            fit_review_rows(self.resize_table)
+
+            configure_resize_dimension_table(
+                self.resize_table,
+                settings=True,
             )
 
             self.layout.addWidget(self.resize_table)
@@ -412,14 +640,26 @@ class ActionDialog(QDialog):
             self.resize_summary = QLabel()
             self.resize_summary.setWordWrap(True)
             self.layout.addWidget(self.resize_summary)
-            self.preview.setMaximumHeight(100)
-            self.resize_table.hide()
+            self.preview.hide()
+            self.resize_table.show()
+
+            self.resize_heading.setText(
+                f"Preview changes: {len(self.files)} selected images"
+            )
+
+            self.resize_summary.setText(
+                "Inspecting selected images…"
+            )
+
+            self.resize_summary.setMinimumHeight(
+                self.resize_summary.fontMetrics().lineSpacing() + 4
+            )
 
             remember_dialog_size(
                 self, 'ResizeSettingsV2', QSize(710, 420)
             )
 
-            self._resize_initial_compact = True
+            self._resize_initial_compact = False
         self.buttons=QDialogButtonBox(QDialogButtonBox.Ok|QDialogButtonBox.Cancel)
         style_button_box(self.buttons)
         self.apply=self.buttons.button(QDialogButtonBox.Ok); self.apply.setText('Apply')
@@ -1450,25 +1690,29 @@ class ActionDialog(QDialog):
 
     def show_resize_table(self):
         rows = self.resize_rows
-        self.resize_table.setRowCount(len(rows))
-        unchanged = 0
+        values = []
+        skipped = []
 
         for index, (filename, w, h, new_w, new_h) in enumerate(rows):
-            same = (w, h) == (new_w, new_h)
-            unchanged += int(same)
-
-            values = (
+            values.append((
                 Path(filename).name,
-                f'{w} × {h}',
-                f'{new_w} × {new_h}'
-                + (' (unchanged)' if same else '')
-            )
+                f"{w} × {h}",
+                f"{new_w} × {new_h}",
+            ))
 
-            for column, value in enumerate(values):
-                item = QTableWidgetItem(value)
-                if column == 0:
-                    item.setToolTip(filename)
-                self.resize_table.setItem(index, column, item)
+            if (w, h) == (new_w, new_h):
+                skipped.append(index)
+
+        update_review_table_values(
+            self.resize_table,
+            values,
+            skipped,
+        )
+
+        for index, row in enumerate(rows):
+            self.resize_table.item(index, 0).setToolTip(
+                str(row[0])
+            )
 
         count = len(rows)
 
@@ -1478,32 +1722,139 @@ class ActionDialog(QDialog):
         )
 
         self.resize_summary.setText(
-            f'{unchanged} Unchanged; '
-            f'{count - unchanged} Resized.'
+            resize_status_summary(
+                count - len(skipped),
+                len(skipped),
+            )
         )
 
-        from kim_review_ui import (
-            fit_review_rows,
-            compact_review_dialog,
+        configure_resize_dimension_table(
+            self.resize_table,
+            settings=True,
         )
 
         self.preview.hide()
         self.resize_table.show()
-        self.resize_table._adaptive_columns.fit()
-        fit_review_rows(self.resize_table)
 
-        if self._resize_initial_compact:
-            self._resize_initial_compact = False
-            QTimer.singleShot(
-                0, lambda: compact_review_dialog(self)
-            )
+        self.schedule_resize_thumbnails()
+
+    def schedule_resize_thumbnails(self):
+        """Use existing protected thumbnail loading for Resize."""
+        from PySide6.QtCore import QSize
+        from kim_photo_selection import read_thumbnail
+        from kim_preview import review_icon
+        from kim_preview import fit_review_table
+
+        table = self.resize_table
+        table.setIconSize(QSize(84, 64))
+
+        if not hasattr(self, "_resize_thumbnail_cache"):
+            self._resize_thumbnail_cache = {}
+
+        cache = self._resize_thumbnail_cache
+        queue = []
+
+        for index, row in enumerate(self.resize_rows):
+            filename = str(row[0])
+            item = table.item(index, 0)
+
+            if item is None:
+                continue
+
+            table.setRowHeight(index, 74)
+
+            if filename in cache:
+                item.setIcon(cache[filename])
+            else:
+                queue.append((index, filename))
+
+        fit_review_table(table, maximum_rows=3)
+
+        self._resize_thumbnail_queue = queue
+
+        if getattr(
+            self, "_resize_thumbnail_scheduled", False
+        ):
+            return
+
+        self._resize_thumbnail_scheduled = True
+
+        def next_thumbnail():
+            if self.closing:
+                self._resize_thumbnail_scheduled = False
+                return
+
+            pending = self._resize_thumbnail_queue
+
+            if not pending:
+                self._resize_thumbnail_scheduled = False
+                return
+
+            index, filename = pending.pop(0)
+
+            item = table.item(index, 0)
+
+            if item is not None:
+                try:
+                    image, _ = read_thumbnail(
+                        filename,
+                        QSize(84, 64),
+                    )
+
+                    if not image.isNull():
+                        icon = review_icon(image, False)
+                        cache[filename] = icon
+                        item.setIcon(icon)
+
+                except Exception as exc:
+                    item.setToolTip(
+                        filename
+                        + "\nThumbnail unavailable: "
+                        + str(exc)
+                    )
+
+            QTimer.singleShot(0, next_thumbnail)
+
+        QTimer.singleShot(0, next_thumbnail)
+
 
     def set_preview_text(self, text):
         if self.kind == 'resize':
-            self.resize_table.hide()
-            self.resize_table.setRowCount(0)
-            self.resize_summary.clear()
-            self.preview.show()
+            self.preview.hide()
+            self.resize_table.show()
+
+            loading = (
+                "Inspecting" in text
+                or "Planning" in text
+            )
+
+            self.resize_summary.setText(
+                "Updating planned dimensions…"
+                if loading and self.headers
+                and any(
+                    self.resize_table.item(row, 1) is not None
+                    and self.resize_table.item(row, 1).text() != "Pending"
+                    for row in range(self.resize_table.rowCount())
+                )
+                else "Inspecting selected images…"
+                if loading
+                else text
+            )
+
+            for row in range(self.resize_table.rowCount()):
+                item = self.resize_table.item(row, 2)
+
+                if item is not None:
+                    item.setText("Pending" if loading else "Unavailable")
+
+                    from PySide6.QtGui import QBrush
+
+                    item.setForeground(QBrush())
+                    font = item.font()
+                    font.setItalic(False)
+                    item.setFont(font)
+
+            return
         if self.kind == 'compress':
             self.preview.setText(text)
             self.preview.setVisible(bool(text))
@@ -3557,7 +3908,13 @@ def resize_output_review(
     """Review exact Resize output paths before publication."""
     import os
     import subprocess
-    from kim_preview import identity, inspection_path
+    import time
+
+    review_started = time.monotonic()
+    from kim_preview import (
+        identity, inspection_path, logical_absolute,
+        target_snapshot, classified_approval_plan, save_plan,
+    )
     from kim_recipe_image import planned_geometry
     from kim_review_ui import (
         DestinationControls,
@@ -3650,6 +4007,7 @@ def resize_output_review(
         os.path.dirname(records[0][0]),
         "Choose Resize destination",
         parent=dialog,
+        preserve_alias=True,
     )
 
     destination_label = QLabel(
@@ -3672,56 +4030,16 @@ def resize_output_review(
     )
 
     reviewed_identities = {}
+    reviewed_destinations = {}
     displayed_records = []
     geometry_cache = {}
 
     def inspect_dimensions(source):
         # No source access-time changes. Use the established protected
         # stdin inspection method, rather than opening images normally.
-        source_stamp = tuple(identity(source))
-
-        command = [
-            "identify",
-            "-regard-warnings",
-            "+ping",
-            "-format",
-            "%w %h %[orientation]\\n",
-        ]
-
-        if Path(source).suffix.lower() in (
-            ".tga", ".icb", ".vda", ".vst"
-        ):
-            command.append("TGA:-")
-        else:
-            command.append("-")
-
-        with inspection_path(source) as (_opened, fd):
-            with os.fdopen(os.dup(fd), "rb") as stream:
-                result = subprocess.run(
-                    command,
-                    stdin=stream,
-                    capture_output=True,
-                    text=True,
-                    timeout=60,
-                    check=False,
-                )
-
-        if result.returncode != 0:
-            raise ValueError(
-                "ImageMagick could not inspect the source dimensions"
-            )
-
-        if tuple(identity(source)) != source_stamp:
-            raise ValueError(
-                "Source changed during dimension inspection"
-            )
-
-        lines = result.stdout.splitlines()
-
-        if not lines or len(lines) > 10000:
-            raise ValueError(
-                "Invalid or excessive source frame count"
-            )
+        source_stamp, lines = resize_frame_inspection(
+            source, plan_path.parent
+        )
 
         frames = []
         unchanged = True
@@ -3767,10 +4085,11 @@ def resize_output_review(
             )
 
             if key not in geometry_cache:
-                geometry_cache[key] = planned_geometry(
+                geometry_cache[key] = resize_cached_geometry(
                     planned_width,
                     planned_height,
                     geometry,
+                    plan_path.parent,
                 )
 
             result_width, result_height = geometry_cache[key]
@@ -3825,38 +4144,81 @@ def resize_output_review(
             unchanged,
         )
 
-    for row, (source, target, status, note) in enumerate(records):
-        original_size = "Unavailable"
-        planned_size = "Unavailable"
-        dimension_detail = ""
-        display_status = status
-        display_note = note
+    def prepare_records():
+        prepared = []
+        for source, target, status, note in records:
+            from kim_process import checkpoint
+            checkpoint()
 
-        if status == "Ready":
-            try:
-                (
-                    original_size,
-                    planned_size,
-                    dimension_detail,
-                    source_stamp,
-                    unchanged,
-                ) = inspect_dimensions(source)
+            original_size = "Unavailable"
+            planned_size = "Unavailable"
+            dimension_detail = ""
+            display_status = status
+            display_note = note
 
-                reviewed_identities[source] = source_stamp
+            if status == "Ready":
+                try:
+                    (
+                        original_size,
+                        planned_size,
+                        dimension_detail,
+                        source_stamp,
+                        unchanged,
+                    ) = inspect_dimensions(source)
 
-                if unchanged:
-                    display_status = "Skipped"
+                    reviewed_source = logical_absolute(source)
+                    reviewed_identities[reviewed_source] = source_stamp
+
+                    if unchanged:
+                        display_status = "Skipped"
+                        display_note = (
+                            "No change in image dimensions."
+                        )
+                        target = ""
+                    else:
+                        reviewed_destinations[reviewed_source] = (
+                            target_snapshot(logical_absolute(target))
+                        )
+
+
+                except Exception as exc:
+                    display_status = "Blocked"
                     display_note = (
-                        "No change in image dimensions."
+                        "Dimension inspection failed: " + str(exc)
                     )
-                    target = ""
 
 
-            except Exception as exc:
-                display_status = "Blocked"
-                display_note = (
-                    "Dimension inspection failed: " + str(exc)
-                )
+            prepared.append((
+                source,
+                target,
+                display_status,
+                display_note,
+                original_size,
+                planned_size,
+                dimension_detail,
+            ))
+
+        return prepared
+
+    try:
+        prepared = prepare_review_in_background(
+            dialog,
+            "Resize",
+            prepare_records,
+        )
+    except InterruptedError:
+        return 130
+
+    for row, record in enumerate(prepared):
+        (
+            source,
+            target,
+            display_status,
+            display_note,
+            original_size,
+            planned_size,
+            dimension_detail,
+        ) = record
 
         values = (
             os.path.basename(source),
@@ -3887,6 +4249,11 @@ def resize_output_review(
             item.setToolTip(tooltip)
             table.setItem(row, column, item)
 
+        if display_status == "Skipped":
+            style_resize_skipped(table, row)
+
+    configure_resize_dimension_table(table)
+
     fit_review_rows(table)
     layout.addWidget(table)
 
@@ -3908,8 +4275,7 @@ def resize_output_review(
     blocked = len(displayed_records) - ready - skipped
 
     summary = QLabel(
-        f"{ready} Ready; {skipped} Skipped; "
-        f"{blocked} Blocked."
+        resize_status_summary(ready, skipped, blocked)
     )
     summary.setWordWrap(True)
     layout.addWidget(summary)
@@ -3968,6 +4334,323 @@ def resize_output_review(
 
     details_button.clicked.connect(toggle_details)
 
+
+
+    from PySide6.QtCore import QSize
+    from PySide6.QtGui import QImage
+    from kim_photo_selection import (
+        ImageCanvas,
+        ThumbnailWorker,
+        read_thumbnail,
+        start_thumbnail_worker,
+    )
+
+    comparison = QWidget(dialog)
+    comparison_layout = QHBoxLayout(comparison)
+    comparison_layout.setContentsMargins(0, 0, 0, 0)
+
+    canvases = []
+    labels = []
+
+    for name in ("Original", "Planned"):
+        pane = QVBoxLayout()
+        label = QLabel(name)
+        canvas = ImageCanvas(comparison)
+
+        canvas.setMinimumHeight(145)
+        canvas.setAccessibleName(name + " resize preview")
+
+        pane.addWidget(label)
+        pane.addWidget(canvas, 1)
+
+        comparison_layout.addLayout(pane, 1)
+
+        labels.append(label)
+        canvases.append(canvas)
+
+    layout.addWidget(comparison, 1)
+
+    preview_note = QLabel(
+        "Scaled previews of the first frame. "
+        "Final dimensions are shown above."
+    )
+    preview_note.setWordWrap(True)
+    layout.addWidget(preview_note)
+
+    preview_state = {
+        "worker": None,
+        "generation": 0,
+        "requested": None,
+        "closing": False,
+        "cache": None,
+    }
+
+    preview_timer = QTimer(dialog)
+    preview_timer.setSingleShot(True)
+    preview_timer.setInterval(120)
+
+    def set_preview_images(original, planned, message=""):
+        for canvas, image in zip(
+            canvases, (original, planned)
+        ):
+            canvas.image = image
+            canvas.message = message
+            canvas.update()
+
+    def preview_reader(filename, size):
+        return read_thumbnail(
+            filename,
+            size,
+            auto_orient=False,
+            allow_upscale=False,
+        )
+
+    def begin_preview():
+        if preview_state["closing"]:
+            return
+
+        if preview_state["worker"] is not None:
+            return
+
+        request = preview_state["requested"]
+
+        if request is None:
+            return
+
+        generation, filename, expected, width, height = request
+
+        worker = ThumbnailWorker(
+            [filename],
+            QSize(1200, 900),
+            dialog,
+            thumbnail_reader=preview_reader,
+        )
+
+        preview_state["worker"] = worker
+        worker.preview_received = False
+
+        def receive(filename, original, stamp):
+            worker.preview_received = True
+
+            if (
+                preview_state["closing"]
+                or generation != preview_state["generation"]
+            ):
+                return
+
+            try:
+                if original.isNull() or stamp is None:
+                    raise ValueError(
+                        worker.errors.get(
+                            filename,
+                            "No supported thumbnail decoder."
+                        )
+                    )
+
+                if tuple(identity(filename)) != expected:
+                    raise ValueError(
+                        "Source changed since review opened."
+                    )
+
+                planned_size = QSize(width, height)
+                bounded = planned_size.scaled(
+                    QSize(1200, 900),
+                    Qt.KeepAspectRatio,
+                )
+
+                bounded = QSize(
+                    min(width, bounded.width()),
+                    min(height, bounded.height()),
+                )
+
+                transformation = (
+                    Qt.FastTransformation
+                    if resize_filter == "Point"
+                    else Qt.SmoothTransformation
+                )
+
+                planned = original.scaled(
+                    bounded,
+                    Qt.IgnoreAspectRatio,
+                    transformation,
+                )
+
+                # Percentage operations auto-orient the source.
+                if auto_orient:
+                    planned_source, _ = read_thumbnail(
+                        filename,
+                        QSize(1200, 900),
+                        auto_orient=True,
+                        allow_upscale=False,
+                    )
+
+                    planned = planned_source.scaled(
+                        bounded,
+                        Qt.IgnoreAspectRatio,
+                        transformation,
+                    )
+
+                preview_state["cache"] = (
+                    filename, expected, original, planned
+                )
+
+                set_preview_images(original, planned)
+
+            except Exception as exc:
+                set_preview_images(
+                    QImage(), QImage(),
+                    "Preview unavailable: " + str(exc),
+                )
+
+        def finished():
+            worker.wait()
+
+            if preview_state["worker"] is worker:
+                preview_state["worker"] = None
+
+            if preview_state["closing"]:
+                return
+
+            if generation != preview_state["generation"]:
+                preview_timer.start(0)
+
+            elif not worker.preview_received:
+                set_preview_images(
+                    QImage(), QImage(),
+                    "Preview unavailable.",
+                )
+
+            worker.deleteLater()
+
+        start_thumbnail_worker(
+            worker, receive, finished
+        )
+
+    def select_preview():
+        if preview_state["closing"]:
+            return
+
+        preview_state["generation"] += 1
+        preview_state["requested"] = None
+        preview_timer.stop()
+
+        worker = preview_state["worker"]
+
+        if worker is not None:
+            worker.requestInterruption()
+
+        try:
+            row = table.currentRow()
+
+            if not 0 <= row < len(displayed_records):
+                set_preview_images(
+                    QImage(), QImage(), "Select an image"
+                )
+                return
+
+            filename, _, status, note = displayed_records[row]
+
+            labels[0].setText(
+                "Original: " + table.item(row, 1).text()
+            )
+
+            labels[1].setText(
+                "Planned: " + table.item(row, 2).text()
+            )
+
+            if status not in ("Ready", "Skipped"):
+                set_preview_images(
+                    QImage(), QImage(), note
+                )
+                return
+
+            expected = reviewed_identities.get(
+                logical_absolute(filename)
+            )
+
+            if expected is None:
+                raise ValueError(
+                    "Reviewed source identity unavailable."
+                )
+
+            expected = tuple(expected)
+
+            import re
+
+            dimensions = re.match(
+                r"^(\d+)\s*×\s*(\d+)",
+                table.item(row, 2).text(),
+            )
+
+            if dimensions is None:
+                raise ValueError(
+                    "Planned dimensions unavailable."
+                )
+
+            width, height = map(int, dimensions.groups())
+
+            cached = preview_state["cache"]
+
+            if (
+                cached is not None
+                and cached[:2] == (filename, expected)
+                and tuple(identity(filename)) == expected
+            ):
+                set_preview_images(
+                    cached[2], cached[3]
+                )
+                return
+
+            preview_state["requested"] = (
+                preview_state["generation"],
+                filename,
+                expected,
+                width,
+                height,
+            )
+
+            set_preview_images(
+                QImage(), QImage(), "Loading preview…"
+            )
+
+            preview_timer.start()
+
+        except Exception as exc:
+            set_preview_images(
+                QImage(), QImage(),
+                "Preview unavailable: " + str(exc),
+            )
+
+    def stop_resize_preview():
+        preview_state["closing"] = True
+        preview_timer.stop()
+
+        worker = preview_state["worker"]
+
+        if worker is not None:
+            worker.requestInterruption()
+            worker.wait()
+
+    preview_timer.timeout.connect(begin_preview)
+    table.itemSelectionChanged.connect(select_preview)
+
+    dialog.finished.connect(
+        lambda _: stop_resize_preview()
+    )
+
+    first_ready = next(
+        (
+            row for row, record in enumerate(displayed_records)
+            if record[2] == "Ready"
+        ),
+        -1,
+    )
+
+    if first_ready >= 0:
+        table.selectRow(first_ready)
+
+    QTimer.singleShot(0, select_preview)
+
     # Destination is always immediately above the action buttons.
     if policy == "create":
         layout.addWidget(destination_controls)
@@ -4013,6 +4696,33 @@ def resize_output_review(
             if confirmation != QMessageBox.Yes:
                 return
 
+        try:
+            approved = classified_approval_plan(
+                'resize',
+                policy,
+                dict(
+                    geometry=geometry,
+                    resize_filter=resize_filter,
+                    auto_orient=bool(auto_orient),
+                ),
+                displayed_records,
+                reviewed_identities,
+                reviewed_destinations,
+            )
+            save_plan(
+                plan_path.with_name('preview.approved'),
+                approved,
+            )
+        except Exception as exc:
+            apply_button.setEnabled(False)
+            details.setPlainText(
+                str(exc) + '. Reopen Review Changes.'
+            )
+            details.show()
+            details_button.setText("Hide details")
+            compact_review_dialog(dialog)
+            return
+
         dialog.accept()
 
     apply_button, button_box, back_button = review_buttons(
@@ -4022,6 +4732,7 @@ def resize_output_review(
         back=lambda: dialog.done(131),
     )
 
+    apply_button.setText("Apply")
     apply_button.setEnabled(ready > 0 and blocked == 0)
     layout.addLayout(buttons)
 
@@ -4064,12 +4775,127 @@ def resize_output_review(
         dialog.reject()
 
     def submit_destination(proposed):
+        nonlocal destination
+
         if proposed == destination:
             destination_controls.set_current(proposed)
             apply_button.setEnabled(ready > 0 and blocked == 0)
             return
 
-        request_destination(proposed)
+        # An initially blocked review may need its existing
+        # full replanning path to recover.
+        if blocked:
+            request_destination(proposed)
+            return
+
+        apply_button.setEnabled(False)
+
+        try:
+            from kim_preview import physical_target_key
+
+            raw = plan_path.with_name(
+                "resize-output.seeds"
+            ).read_bytes()
+
+            if not raw.endswith(b"\0"):
+                raise ValueError("Incomplete Resize filename seeds")
+
+            fields = [
+                os.fsdecode(value)
+                for value in raw[:-1].split(b"\0")
+            ]
+
+            if len(fields) % 3:
+                raise ValueError("Invalid Resize filename seeds")
+
+            seeds = {}
+
+            for index in range(0, len(fields), 3):
+                source, seed, ext = fields[index:index + 3]
+                key = logical_absolute(source)
+
+                if (
+                    key in seeds
+                    or not seed
+                    or os.path.basename(seed) != seed
+                ):
+                    raise ValueError("Invalid Resize filename seed")
+
+                seeds[key] = (seed, ext)
+
+            from kim_preview import replan_review_destinations
+
+            updated, snapshots = replan_review_destinations(
+                displayed_records,
+                reviewed_identities,
+                seeds,
+                proposed,
+            )
+
+            # Preserve the destination across Back and
+            # output-policy changes without using this file
+            # as execution authorization.
+            plan_path.with_name(
+                "resize-output.current-destination"
+            ).write_bytes(os.fsencode(proposed) + b"\0")
+
+        except Exception as exc:
+            destination_controls.feedback.setText(str(exc))
+            return
+
+        displayed_records[:] = updated
+
+        reviewed_destinations.clear()
+        reviewed_destinations.update(snapshots)
+
+        destination = proposed
+        destination_controls.set_current(proposed)
+
+        messages = []
+
+        for row, (source, target, status, note) in enumerate(updated):
+            item = table.item(row, 3)
+            item.setText(
+                os.path.basename(target)
+                if target else "No output"
+            )
+
+            # Retain dimension details while replacing the
+            # obsolete destination in existing tooltips.
+            for column in range(table.columnCount()):
+                cell = table.item(row, column)
+                tooltip = cell.toolTip()
+                old_lines = tooltip.splitlines()
+
+                old_lines = [
+                    line for line in old_lines
+                    if not (
+                        os.path.isabs(line)
+                        and line != source
+                    )
+                ]
+
+                if target:
+                    old_lines.insert(1, target)
+
+                cell.setToolTip("\n".join(old_lines))
+
+            message = (
+                f"{os.path.basename(source)}: {status}."
+            )
+
+            if note:
+                message += " " + note
+
+            if target:
+                message += "\nOutput: " + target
+
+            messages.append(message)
+
+        details.setPlainText("\n\n".join(messages))
+
+        table._adaptive_columns.fit()
+        apply_button.setEnabled(ready > 0 and blocked == 0)
 
     if policy == "create":
         destination_controls.edited.connect(
@@ -4085,7 +4911,7 @@ def resize_output_review(
         )
 
     settings = QSettings("KIMng", "ResizeReviewV2")
-    restore_review_geometry(dialog, settings, (950, 360))
+    restore_review_geometry(dialog, settings, (950, 560))
 
     layout.setAlignment(Qt.AlignTop)
 
@@ -4110,6 +4936,11 @@ def resize_output_review(
     import shiboken6
 
     try:
+        resize_timing(
+            "Review Changes construction",
+            review_started,
+        )
+
         review_result = dialog.exec()
         if review_result == QDialog.Accepted:
             return 0
@@ -4119,6 +4950,8 @@ def resize_output_review(
             return 132
         return 130
     finally:
+        stop_resize_preview()
+
         shiboken6.delete(dialog)
         dialog = None
         if QApplication.instance() is app:
@@ -4903,7 +5736,7 @@ def main():
     if initial is not None: dialog.fields['mode'].setCurrentIndex(dialog.fields['mode'].findData(initial)); dialog.refresh()
     if kind == 'convert':
         dialog.fields['strip'].setChecked(False)
-    if dialog.exec()!=QDialog.Accepted: return 130 if kind in ('convert','copyright','strip','rename','rotate') else 1
+    if dialog.exec()!=QDialog.Accepted: return 130 if kind in ('compress','resize','convert','copyright','strip','rename','rotate') else 1
     if kind=='compress':
         import os
         approved=[]

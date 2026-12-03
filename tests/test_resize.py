@@ -13,6 +13,86 @@ import zlib
 from support import Workspace
 
 
+def is_resize_producer(call):
+    if call.get("tool") != "magick":
+        return False
+
+    args = call.get("argv", [])
+
+    if not args or "-resize" not in args:
+        return False
+
+    if args[-5:-1] != [
+        "-format",
+        "%w %h" + chr(92) + "n",
+        "-write",
+        "info:",
+    ]:
+        return False
+
+    return (
+        args[0] in ("--", "-", "fd:0")
+        or re.fullmatch(
+            r"[A-Za-z0-9]+:(?:fd:0|-)",
+            args[0],
+        ) is not None
+    )
+
+
+def resize_producers(result):
+    return [
+        call for call in result.calls
+        if is_resize_producer(call)
+    ]
+
+
+
+def assert_resize_report(test, result, **counts):
+    reports = [result.stderr, result.stdout]
+
+    reports.extend(
+        " ".join(call.get("argv", []))
+        for call in result.calls
+        if call.get("tool") == "kdialog"
+    )
+
+    report_lines = {
+        line.strip()
+        for report in reports
+        for line in report.splitlines()
+    }
+
+    for name, count in counts.items():
+        expected = f"{name.capitalize()}: {count}"
+        test.assertIn(
+            expected,
+            report_lines,
+            result.stderr,
+        )
+
+
+def valid_resize_payload(workspace, source, geometry="2x2",
+                         suffix=".png"):
+    target = workspace.path(
+        ".control/valid-resize-fixture" + suffix
+    )
+
+    subprocess.run(
+        [
+            shutil.which("magick"),
+            str(source),
+            "-resize", geometry,
+            str(target),
+        ],
+        check=True,
+        capture_output=True,
+    )
+
+    return base64.b64encode(
+        target.read_bytes()
+    ).decode()
+
+
 class ResizeTests(unittest.TestCase):
     def setUp(self):
         self.workspace = Workspace()
@@ -268,19 +348,20 @@ class ResizeTests(unittest.TestCase):
             (9504, 6336, '1000000@', '1225 816'),
         ):
             with self.subTest(geometry=geometry, source=(width, height)):
-                self.workspace.sequence('identify', [
-                    {'stdout': f'PNG {width} {height}\n'},
-                    {'stdout': f'PNG {dimensions}\n'},
-                ])
+                fixture_plan = json.loads(self.workspace.plan.read_text())
+                fixture_plan["resize_review_response"] = {'stdout': f'{width} {height} Undefined\n'}
+                self.workspace.plan.write_text(json.dumps(fixture_plan))
+                self.workspace.sequence("identify", [{'stdout': f'PNG {width} {height}\n'}, {'stdout': f'PNG {dimensions}\n'}])
                 self.workspace.respond('magick', stdout=dimensions + '\n',
                     output_base64=base64.b64encode(self.source.read_bytes()).decode())
                 result = self.dispatch(geometry)
                 if geometry == '8000x8000>':
-                    self.assertEqual(result.returncode, 0, result.stderr)
+                    # An entirely skipped review cannot
+                    # authorize derivative production.
                     self.assertEqual(result.outputs, {})
                     self.assertFalse(any(c['tool'] == 'magick' for c in result.calls))
                 else:
-                    self.assertEqual(len([c for c in result.calls if c['tool'] == 'magick']), 1)
+                    self.assertEqual(len(resize_producers(result)), 1)
                 if geometry != '8000x8000>':
                     self.assertTrue(result.outputs)
                 for name in result.outputs:
@@ -289,15 +370,15 @@ class ResizeTests(unittest.TestCase):
 
     def test_large_multi_frame_dimensions_use_one_producer(self):
         source = self.workspace.png('input/frames.gif')
-        self.workspace.sequence('identify', [
-            {'stdout': 'GIF 6000 4000\nGIF 9504 6336\n'},
-            {'stdout': 'GIF 3000 2000\nGIF 4752 3168\n'},
-        ])
+        fixture_plan = json.loads(self.workspace.plan.read_text())
+        fixture_plan["resize_review_response"] = {'stdout': '6000 4000 Undefined\n9504 6336 Undefined\n'}
+        self.workspace.plan.write_text(json.dumps(fixture_plan))
+        self.workspace.sequence("identify", [{'stdout': 'GIF 6000 4000\nGIF 9504 6336\n'}, {'stdout': 'GIF 3000 2000\nGIF 4752 3168\n'}])
         self.workspace.respond('magick', stdout='3000 2000\n4752 3168\n',
             output_base64=base64.b64encode(source.read_bytes()).decode())
         result = self.dispatch('50%', sources=[source])
         self.assertTrue(result.outputs)
-        self.assertEqual(len([c for c in result.calls if c['tool'] == 'magick']), 1)
+        self.assertEqual(len(resize_producers(result)), 1)
         self.assert_clean()
 
     def test_real_large_photograph_dimensions(self):
@@ -326,7 +407,7 @@ class ResizeTests(unittest.TestCase):
                 result = self.dispatch(geometry, sources=[source])
                 self.assertEqual(self.decoded(source.with_name(source.stem + '_resized.png')), expected)
                 self.assertEqual(self.workspace.observe(source), before)
-                self.assertEqual(len([c for c in result.calls if c['tool'] == 'magick']), 1)
+                self.assertEqual(len(resize_producers(result)), 1)
                 self.assert_clean()
 
     def test_missing_or_extra_producer_frame_dimensions_prevent_publication(self):
@@ -335,10 +416,10 @@ class ResizeTests(unittest.TestCase):
                 before = self.workspace.observe(self.source)
                 self.workspace.respond('magick', stdout=stream,
                     output_base64=base64.b64encode(self.source.read_bytes()).decode())
-                result = self.dispatch('3x2')
+                result = self.dispatch('2x2')
                 self.assertEqual(result.outputs, {})
                 self.assertEqual(self.workspace.observe(self.source), before)
-                self.assertTrue(any('Failed: 1' in ' '.join(c['argv']) for c in result.calls))
+                assert_resize_report(self, result, failed=1)
                 self.assert_clean()
 
     def test_real_create_stages_locally_and_preserves_aspect_ratio(self):
@@ -348,7 +429,7 @@ class ResizeTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         output = self.source.with_name('photo 雪_resized.png')
         self.assertEqual(self.decoded(output), 'PNG 2 1')
-        producer = next(c for c in result.calls if c['tool'] == 'magick' and c['argv'][0] == '--')
+        producer = next(c for c in result.calls if is_resize_producer(c))
         stage = Path(producer['argv'][-1])
         self.assertNotEqual(stage, output)
         self.assertEqual(stage.parent.parent, output.parent)
@@ -395,8 +476,7 @@ class ResizeTests(unittest.TestCase):
                 producers = [
                     call for call in result.calls
                     if (
-                        call["tool"] == "magick"
-                        and call["argv"][:1] == ["--"]
+                        is_resize_producer(call)
                     )
                 ]
 
@@ -481,7 +561,7 @@ fi
         before = self.workspace.observe(self.source)
         result = self.dispatch(destination=self.workspace.path('missing/destination'))
         self.assertNotEqual(result.returncode, 0)
-        self.assertFalse(any(c['tool'] == 'magick' and c['argv'][0] == '--' for c in result.calls))
+        self.assertFalse(any(is_resize_producer(c) for c in result.calls))
         self.assertEqual(self.workspace.observe(self.source), before)
         self.assertEqual(result.outputs, {})
         self.assert_clean()
@@ -490,28 +570,79 @@ fi
         self.workspace.respond('magick', stdout='2 1\n', output_base64=base64.b64encode(self.source.read_bytes()).decode())
         result = self.dispatch()
         self.assertFalse(self.source.with_name('photo 雪_resized.png').exists())
-        self.assertTrue(any('Failed: 1' in ' '.join(c['argv']) for c in result.calls))
+        assert_resize_report(self, result, failed=1)
         self.assert_clean()
 
     def test_wrong_encoding_is_rejected(self):
-        payload = self.workspace.jpeg('.control/wrong.jpg').read_bytes()
-        self.workspace.respond('magick', stdout='3 2\n', output_base64=base64.b64encode(payload).decode())
-        result = self.dispatch('3x2')
-        self.assertFalse(self.source.with_name('photo 雪_resized.png').exists())
-        self.assertTrue(any('Failed: 1' in ' '.join(c['argv']) for c in result.calls))
+        w = self.workspace
+        payload = valid_resize_payload(
+            w, self.source, suffix=".jpg"
+        )
+
+        before = w.observe(self.source)
+
+        w.respond(
+            "magick",
+            stdout="2 1" + chr(10),
+            output_base64=payload,
+        )
+
+        result = self.dispatch("2x2")
+
+        self.assertFalse(
+            self.source.with_name(
+                "photo 雪_resized.png"
+            ).exists()
+        )
+
+        self.assertEqual(w.observe(self.source), before)
+        self.assertEqual(len(resize_producers(result)), 1)
+
+        assert_resize_report(self, result, failed=1)
+
         self.assert_clean()
 
     def test_cancellation_prevents_publication_and_next_batch_item(self):
-        second = self.workspace.png('input/second.png')
-        before = {p: self.workspace.observe(p) for p in (self.source, second)}
-        self.workspace.approve_overwrite()
-        self.workspace.respond('magick', stdout='3 2\n', output_base64=base64.b64encode(self.source.read_bytes()).decode(), cancel=True)
-        result = self.dispatch('3x2', sources=[self.source, second])
+        w = self.workspace
+        second = w.png("input/second.png")
+
+        payload = valid_resize_payload(w, self.source)
+
+        before = {
+            p: w.observe(p)
+            for p in (self.source, second)
+        }
+
+        w.approve_overwrite()
+
+        w.respond(
+            "magick",
+            stdout="2 1" + chr(10),
+            output_base64=payload,
+            cancel=True,
+        )
+
+        result = self.dispatch(
+            "2x2",
+            sources=[self.source, second],
+        )
+
         for p, state in before.items():
-            self.assertEqual(self.workspace.observe(p), state)
-        producers = [c for c in result.calls if c['tool'] == 'magick' and c['argv'][0] == '--']
-        self.assertEqual(len(producers), 1)
-        self.assertFalse(any(c['tool'] == 'mv' for c in result.calls))
+            self.assertEqual(w.observe(p), state)
+
+        self.assertEqual(
+            len(resize_producers(result)), 1,
+            result.calls,
+        )
+
+        self.assertFalse(
+            any(
+                c["tool"] in ("ln", "mv")
+                for c in result.calls
+            )
+        )
+
+        self.assertEqual(result.outputs, {})
         self.assert_clean()
 
     def test_real_overwrite_has_fresh_mtime_and_keeps_mode(self):
@@ -580,17 +711,64 @@ fi
         self.workspace.respond('magick', status=23)
         result = self.dispatch(destination=destination)
         self.assertEqual(result.outputs, {})
-        self.assertFalse(any(c['tool'] == 'magick' and c['argv'][0] == '--' for c in result.calls))
+        self.assertFalse(any(is_resize_producer(c) for c in result.calls))
         self.assertEqual(self.workspace.observe(self.source), before)
-        self.assertTrue(any('Failed: 1' in ' '.join(c['argv']) for c in result.calls))
+        assert_resize_report(self, result, failed=1)
         self.assert_clean()
 
     def test_newly_occupied_destination_is_preserved(self):
-        self.workspace.respond('magick', stdout='3 2\n', output_base64=base64.b64encode(self.source.read_bytes()).decode(),
-                               writes={'input/photo 雪_resized.png': 'other invocation'})
-        result = self.dispatch('3x2')
-        self.assertEqual(self.source.with_name('photo 雪_resized.png').read_bytes(), b'other invocation')
-        self.assertTrue(any(e['tool'] == 'ln' and e['status'] != 0 for e in result.events))
+        w = self.workspace
+
+        payload = valid_resize_payload(w, self.source)
+        before = w.observe(self.source)
+
+        target = self.source.with_name(
+            "photo 雪_resized.png"
+        )
+
+        self.assertFalse(target.exists())
+
+        w.respond(
+            "magick",
+            stdout="2 1" + chr(10),
+            output_base64=payload,
+            writes={
+                "input/photo 雪_resized.png":
+                    "other invocation",
+            },
+        )
+
+        result = self.dispatch("2x2")
+
+        self.assertEqual(
+            target.read_bytes(),
+            b"other invocation",
+        )
+
+        self.assertEqual(
+            w.observe(self.source), before
+        )
+
+        self.assertNotEqual(
+            result.returncode, 0, result.stderr
+        )
+
+        self.assertEqual(
+            len(resize_producers(result)), 1,
+            result.calls,
+        )
+
+        self.assertFalse(
+            any(
+                event["tool"] in ("ln", "mv")
+                and event["status"] == 0
+                for event in result.events
+            ),
+            result.events,
+        )
+
+        assert_resize_report(self, result, failed=1)
+
         self.assert_clean()
 
     def test_cancel_before_production_does_not_start_batch(self):
@@ -613,12 +791,56 @@ fi
         self.assert_clean()
 
     def test_failed_batch_item_does_not_prevent_next_success(self):
-        second = self.workspace.png('input/second.png')
-        self.workspace.sequence('magick', [{'status': 23},
-            {'stdout': '3 2\n', 'output_base64': base64.b64encode(second.read_bytes()).decode()}])
-        result = self.dispatch('3x2', sources=[self.source, second])
-        self.assertEqual(set(result.outputs), {'input/second_resized.png'})
-        self.assertTrue(any('Failed: 1' in ' '.join(c['argv']) and 'Succeeded: 1' in ' '.join(c['argv']) for c in result.calls))
+        w = self.workspace
+        second = w.png("input/second.png")
+
+        payload = valid_resize_payload(w, second)
+
+        before = {
+            p: w.observe(p)
+            for p in (self.source, second)
+        }
+
+        w.sequence(
+            "magick",
+            [
+                {"status": 23},
+                {
+                    "stdout": "2 1" + chr(10),
+                    "output_base64": payload,
+                },
+            ],
+        )
+
+        result = self.dispatch(
+            "2x2",
+            sources=[self.source, second],
+        )
+
+        self.assertEqual(
+            set(result.outputs),
+            {"input/second_resized.png"},
+        )
+
+        self.assertEqual(
+            self.decoded(
+                second.with_name("second_resized.png")
+            ),
+            "PNG 2 1",
+        )
+
+        for p, state in before.items():
+            self.assertEqual(w.observe(p), state)
+
+        assert_resize_report(
+            self, result, failed=1, succeeded=1
+        )
+
+        self.assertEqual(
+            len(resize_producers(result)), 2,
+            result.calls,
+        )
+
         self.assert_clean()
 
     def test_multi_frame_gif_preserves_frames_and_geometry(self):
@@ -676,23 +898,73 @@ fi
 
 
     def test_cancel_during_input_preparation_prevents_production(self):
-        self.workspace.respond('identify', stdout='PNG 3 2\n', cancel=True)
-        self.workspace.respond('magick', output_base64=base64.b64encode(self.source.read_bytes()).decode())
-        result = self.dispatch('3x2')
-        self.assertFalse(any(c['tool'] == 'magick' and c['argv'][0] == '--' for c in result.calls))
+        w = self.workspace
+
+        before = w.observe(self.source)
+
+        w.respond(
+            "identify",
+            stdout="PNG 3 2" + chr(10),
+            cancel=True,
+        )
+
+        result = self.dispatch("2x2")
+
+        self.assertFalse(resize_producers(result))
+
+        self.assertTrue(
+            any(
+                event["tool"] == "identify"
+                and event.get("cancel_requested")
+                for event in result.events
+            ),
+            result.events,
+        )
+
         self.assertEqual(result.outputs, {})
+        self.assertEqual(w.observe(self.source), before)
+
         self.assert_clean()
 
     def test_tga_output_rejects_wrong_encoding(self):
-        source = self.workspace.path('input/targa.tga')
-        subprocess.run([shutil.which('magick'), str(self.source), str(source)], check=True)
-        self.workspace.respond('magick', output_base64=base64.b64encode(self.workspace.jpeg('.control/wrong.jpg').read_bytes()).decode())
-        before = self.workspace.observe(source)
-        result = self.dispatch('3x2', sources=[source])
-        self.assertEqual(self.workspace.observe(source), before)
-        self.assertFalse(source.with_name('targa_resized.tga').exists())
-        self.assertTrue(any(c['tool'] == 'magick' and c['argv'][:1] == ['--'] for c in result.calls))
-        self.assertTrue(any('Failed: 1' in ' '.join(c['argv']) for c in result.calls))
+        w = self.workspace
+        source = w.path("input/targa.tga")
+
+        subprocess.run(
+            [
+                shutil.which("magick"),
+                str(self.source),
+                str(source),
+            ],
+            check=True,
+        )
+
+        payload = valid_resize_payload(
+            w, source, suffix=".jpg"
+        )
+
+        before = w.observe(source)
+
+        w.respond(
+            "magick",
+            stdout="2 1" + chr(10),
+            output_base64=payload,
+        )
+
+        result = self.dispatch(
+            "2x2", sources=[source]
+        )
+
+        self.assertEqual(w.observe(source), before)
+
+        self.assertFalse(
+            source.with_name("targa_resized.tga").exists()
+        )
+
+        self.assertEqual(len(resize_producers(result)), 1)
+
+        assert_resize_report(self, result, failed=1)
+
         self.assert_clean()
 
 
@@ -700,12 +972,14 @@ def geometry_case(geometry, dimensions):
     def test(self):
         self.workspace.use_real_resize()
         result = self.dispatch(geometry)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        if geometry == '4x4>':
+        if dimensions == '3 2':
             self.assertEqual(result.outputs, {})
             self.assertFalse(self.source.with_name('photo 雪_resized.png').exists())
             self.assertFalse(any(c['tool'] == 'magick' for c in result.calls))
         else:
+            self.assertEqual(
+                result.returncode, 0, result.stderr
+            )
             self.assertEqual(
                 self.decoded(self.source.with_name('photo 雪_resized.png')),
                 'PNG ' + dimensions
@@ -730,38 +1004,175 @@ def failure_case(mode, scenario):
     def test(self):
         w = self.workspace
         w.set_policy_for_test(mode)
-        output = self.source if mode == 'overwrite' else self.source.with_name('photo 雪_resized.png')
-        before = {p: w.observe(p) for p in (self.source, output)}
-        response = {'output_base64': base64.b64encode(self.source.read_bytes()).decode()}
-        tool, status = 'magick', 0
-        if scenario == 'before':
-            response = {'status': 23}; status = 23
-        elif scenario == 'partial':
-            response = {'status': 23, 'output_base64': base64.b64encode(b'partial output').decode()}; status = 23
-        elif scenario in ('empty', 'corrupt', 'truncated', 'wrong_encoding'):
-            data = {'empty': b'', 'corrupt': b'garbage', 'truncated': self.source.read_bytes()[:45],
-                    'wrong_encoding': w.jpeg('.control/wrong.jpg').read_bytes()}[scenario]
-            response = {'output_base64': base64.b64encode(data).decode()}
-        elif scenario == 'publication':
-            tool, status = ('mv' if mode == 'overwrite' else 'ln'), 73
+
+        valid_payload = valid_resize_payload(w, self.source)
+
+        output = (
+            self.source if mode == "overwrite"
+            else self.source.with_name("photo 雪_resized.png")
+        )
+
+        before = {
+            p: w.observe(p)
+            for p in (self.source, output)
+        }
+
+        response = {
+            "stdout": "2 1" + chr(10),
+            "output_base64": valid_payload,
+        }
+
+        tool, status = "magick", 0
+        publication_marker = None
+
+        if scenario == "before":
+            response = {"status": 23}
+            status = 23
+
+        elif scenario == "partial":
+            response = {
+                "status": 23,
+                "output_base64": base64.b64encode(
+                    b"partial output"
+                ).decode(),
+            }
+            status = 23
+
+        elif scenario in (
+            "empty", "corrupt", "truncated", "wrong_encoding"
+        ):
+            payloads = {
+                "empty": b"",
+                "corrupt": b"garbage",
+                "truncated": base64.b64decode(valid_payload)[:45],
+                "wrong_encoding": base64.b64decode(
+                    valid_resize_payload(
+                        w, self.source, suffix=".jpg"
+                    )
+                ),
+            }
+
+            response["output_base64"] = base64.b64encode(
+                payloads[scenario]
+            ).decode()
+
+        elif scenario == "publication":
+            tool = "mv" if mode == "overwrite" else "ln"
+            status = 73
+
+            if mode == "overwrite":
+                w.respond_to(
+                    "mv", "-fT", {"status": status}
+                )
+            else:
+                runtime = w.control / "kim_recipe_core.py"
+                publication_marker = (
+                    w.control / "injected-publication-failure"
+                )
+
+                runtime_source = runtime.read_text()
+
+                needle = (
+                    "        os.link(stage, name, "
+                    "dst_dir_fd=directory_fd, "
+                    "follow_symlinks=False)"
+                )
+
+                if runtime_source.count(needle) != 1:
+                    raise RuntimeError(
+                        "Shared publisher injection point missing"
+                    )
+
+                injected = (
+                    "        with open("
+                    + repr(str(publication_marker))
+                    + ", 'w') as marker:"
+                    + chr(10)
+                    + "            marker.write('attempted')"
+                    + chr(10)
+                    + "        raise OSError("
+                    + "5, 'Injected publication failure')"
+                )
+
+                runtime_source = runtime_source.replace(
+                    needle, injected, 1
+                )
+
+                compile(
+                    runtime_source,
+                    str(runtime),
+                    "exec",
+                )
+
+                runtime.write_text(runtime_source)
+
+        elif scenario == "encoder":
+            response = {
+                "status": 127,
+                "stderr": "missing encoder" + chr(10),
+            }
+            status = 127
+
+        elif scenario == "decoder":
+            tool, status = "identify", 127
+
+            w.sequence(
+                "identify",
+                [
+                    {"stdout": "PNG 3 2" + chr(10)},
+                    {"status": status},
+                ],
+            )
+
+        elif scenario == "metadata":
+            tool, status = "chmod", 73
             w.respond(tool, status=status)
-        elif scenario == 'encoder':
-            response = {'status': 127, 'stderr': 'missing encoder\n'}; status = 127
-        elif scenario == 'decoder':
-            tool, status = 'identify', 127
-            w.respond(tool, status=status)
-        elif scenario == 'metadata':
-            tool, status = 'chmod', 73
-            w.respond(tool, status=status)
-        response['stdout'] = '3 2\n'
-        w.respond('magick', **response)
-        result = self.dispatch('3x2')
+
+        w.respond("magick", **response)
+
+        result = self.dispatch("2x2")
+
         for p, state in before.items():
             self.assertEqual(w.observe(p), state)
-        self.assertTrue(any('Failed: 1' in ' '.join(c['argv']) for c in result.calls), result.calls)
-        self.assertTrue(any(e['tool'] == tool and e['status'] == status for e in result.events), result.events)
-        self.assertFalse(any(c['tool'] == 'cp' for c in result.calls))
+
+        self.assertNotEqual(
+            result.returncode, 0, result.stderr
+        )
+
+        self.assertEqual(result.outputs, {})
+
+        assert_resize_report(self, result, failed=1)
+
+        if publication_marker is not None:
+            self.assertTrue(
+                publication_marker.is_file(),
+                "Shared publisher was never reached",
+            )
+            self.assertEqual(
+                publication_marker.read_text(),
+                "attempted",
+            )
+        else:
+            self.assertTrue(
+                any(
+                    e["tool"] == tool
+                    and e["status"] == status
+                    for e in result.events
+                ),
+                result.events,
+            )
+
+        self.assertEqual(
+            len(resize_producers(result)), 1,
+            result.calls,
+        )
+
+        self.assertFalse(
+            any(c["tool"] == "cp" for c in result.calls)
+        )
+
         self.assert_clean()
+
     return test
 
 
@@ -789,9 +1200,13 @@ def invalid_geometry_case(geometry):
                 for path, state in before.items():
                     self.assertEqual(self.workspace.observe(path), state)
                 self.assertEqual(result.outputs, {})
-                self.assertTrue(any(e['tool'] == 'magick' and e['status'] != 0
-                                    for e in result.events))
-                self.assertTrue(any('Failed: 1' in ' '.join(c['argv']) for c in result.calls))
+                self.assertNotEqual(
+                    result.returncode, 0, result.stderr
+                )
+                self.assertFalse(
+                    resize_producers(result),
+                    result.calls,
+                )
                 self.assertFalse(any(c['tool'] in ('ln', 'mv') for c in result.calls))
                 self.assertIn('+ action_resize ', result.stderr)
                 self.assertNotIn('commit_tmp_to_target', result.stderr)

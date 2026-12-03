@@ -107,6 +107,20 @@ def main():
         and args[3] == "%w %h %[orientation]\n"
         and args[4] in ("-", "TGA:-")
     ):
+
+        # Explicit synthetic review fixtures are isolated
+        # from execution decoder responses.
+        review_response = plan.get("resize_review_response")
+
+        if review_response is not None:
+            fixture = owned(os.readlink("/proc/self/fd/0"))
+
+            if not fixture.is_file():
+                raise ValueError("Invalid synthetic review fixture")
+
+            sys.stdout.write(review_response["stdout"])
+            return int(review_response.get("status", 0))
+
         fixture = owned(os.readlink("/proc/self/fd/0"))
 
         if not fixture.is_file():
@@ -156,6 +170,68 @@ def main():
         sys.stdout.buffer.write(result.stdout)
         sys.stderr.buffer.write(result.stderr)
         return result.returncode
+
+
+    geometry_limits = [
+        "-limit", "memory", "256MiB",
+        "-limit", "map", "512MiB",
+        "-limit", "disk", "1GiB",
+        "-limit", "thread", "2",
+    ]
+
+    if (
+        tool == "magick"
+        and args[:len(geometry_limits)] == geometry_limits
+    ):
+        operation = args[len(geometry_limits):]
+
+        if (
+            len(operation) != 8
+            or operation[0] != "-size"
+            or operation[2:4] != ["xc:none", "-resize"]
+            or operation[5:] != ["-format", "%w %h", "info:"]
+        ):
+            raise ValueError("Invalid geometry planner operation")
+
+        match = re.fullmatch(
+            r"([1-9][0-9]*)x([1-9][0-9]*)",
+            operation[1],
+        )
+
+        if not match:
+            raise ValueError("Invalid geometry planner canvas")
+
+        width, height = map(int, match.groups())
+
+        if (
+            width > 16384
+            or height > 16384
+            or width * height > 100000000
+        ):
+            raise ValueError("Geometry planner fixture exceeds bounds")
+
+        geometry = operation[4]
+
+        if not re.fullmatch(
+            r"[0-9xX.%+!^<>@-]+", geometry
+        ):
+            raise ValueError("Invalid geometry planner geometry")
+
+        executable = shutil.which("magick", path=os.defpath)
+
+        if not executable:
+            raise ValueError("ImageMagick geometry planner unavailable")
+
+        return subprocess.run(
+            [
+                executable,
+                "-limit", "width", "16384",
+                "-limit", "height", "16384",
+                *args,
+            ],
+            timeout=60,
+            env=dict(os.environ, PATH=os.defpath),
+        ).returncode
 
     response = plan["responses"].get(tool)
     counter_name = tool
@@ -1120,34 +1196,106 @@ def real_stripmeta(executable, args):
 
 
 def real_resize(executable, args):
-    offset = 1
-    if args[:1] == ["--"]:
-        offset = 2
+    import stat
+
+    if not args:
+        raise ValueError("Missing resize arguments")
+
+    explicit = args[0] == "--"
+
+    protected = (
+        args[0] in ("-", "fd:0")
+        or re.fullmatch(
+            r"[A-Za-z0-9]+:(?:fd:0|-)",
+            args[0],
+        ) is not None
+    )
+
+    if not explicit and not protected:
+        raise ValueError("Unsupported resize source operand")
+
+    offset = 2 if explicit else 1
+
     if args[offset:offset + 1] == ["-auto-orient"]:
         offset += 1
+
     if args[offset:offset + 1] == ["-filter"]:
-        if (
-            len(args) <= offset + 1
-            or args[offset + 1]
-            not in ("Lanczos", "Cubic", "Point")
+        if args[offset + 1] not in (
+            "Lanczos", "Cubic", "Point"
         ):
             raise ValueError("Unsupported test resize filter")
+
         offset += 2
-    if (len(args) != offset + 7 or args[0] != "--" or args[offset] != "-resize"
-            or args[offset + 2:offset + 6] != ["-format", "%w %h\\n", "-write", "info:"]):
-        raise ValueError("real resize requires explicit source, geometry and output")
-    source, destination = owned(args[1]), owned(args[-1])
-    if source.stat().st_size > 65536 or destination.exists() or destination.is_symlink():
-        raise ValueError("real resize requires bounded input and unused output")
-    if any(c in str(p) for p in (source, destination) for c in "[]%@:*?\\"):
-        raise ValueError("real resize requires plain owned fixture paths")
-    # Test-only caps allow the 60 MP fixture but contain deliberate enormous
-    # geometry failures. Production imposes no additional dimension limits.
-    limits = ["-limit", "width", "16384", "-limit", "height", "16384",
-              "-limit", "memory", "768MiB", "-limit", "map", "0",
-              "-limit", "disk", "0"]
-    return subprocess.run([executable, *limits, *args], timeout=60,
-                          env=dict(os.environ, PATH=os.defpath)).returncode
+
+    if (
+        len(args) != offset + 7
+        or args[offset] != "-resize"
+        or args[offset + 2:offset + 6] != [
+            "-format",
+            "%w %h" + chr(92) + "n",
+            "-write",
+            "info:",
+        ]
+    ):
+        raise ValueError(
+            "Unsupported resize arguments: " + repr(args)
+        )
+
+    if protected:
+        source = owned(os.readlink("/proc/self/fd/0"))
+        descriptor = os.fstat(0)
+        entry = source.stat()
+
+        if (
+            not stat.S_ISREG(descriptor.st_mode)
+            or (descriptor.st_dev, descriptor.st_ino)
+            != (entry.st_dev, entry.st_ino)
+        ):
+            raise ValueError("Unsafe protected input descriptor")
+
+        source_size = descriptor.st_size
+    else:
+        source = owned(args[1])
+        source_size = source.stat().st_size
+
+    output = args[-1]
+
+    if ":" in output:
+        encoding, output = output.split(":", 1)
+
+        if not encoding.isalnum():
+            raise ValueError("Invalid output encoder")
+
+    destination = owned(output)
+
+    if (
+        source_size > 8388608
+        or destination.exists()
+        or destination.is_symlink()
+        or not destination.parent.name.startswith(".kimng-stage.")
+    ):
+        raise ValueError("Unsafe resize fixture or output stage")
+
+    if any(
+        c in str(path)
+        for path in (source, destination)
+        for c in "[]%@:*?\\"
+    ):
+        raise ValueError("Unsupported owned fixture path")
+
+    limits = [
+        "-limit", "width", "16384",
+        "-limit", "height", "16384",
+        "-limit", "memory", "768MiB",
+        "-limit", "map", "0",
+        "-limit", "disk", "0",
+    ]
+
+    return subprocess.run(
+        [executable, *limits, *args],
+        timeout=60,
+        env=dict(os.environ, PATH=os.defpath),
+    ).returncode
 
 
 def real_transform(executable, args):

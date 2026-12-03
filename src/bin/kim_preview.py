@@ -69,10 +69,15 @@ def logical_convert_plan(plan):
     )
 
 
+
 def approved_path(plan, path):
-    if logical_convert_plan(plan):
+    if logical_convert_plan(plan) or plan.get('operation') in (
+        'resize', 'compress'
+    ):
         return logical_absolute(path)
+
     return absolute(path)
+
 
 
 @contextlib.contextmanager
@@ -1042,6 +1047,373 @@ def verify_plan(plan):
     for entry in plan['entries']: verify_entry(entry)
 
 
+
+
+
+def cached_frame_inspection(source, workspace):
+    """Reuse complete protected frame inspection within one invocation."""
+    import hashlib
+    import json
+    import os
+    from kim_process import run_process
+    from kim_preview import identity, inspection_path, logical_absolute
+
+    source = logical_absolute(source)
+    source_stamp = identity(source)
+
+    key = hashlib.sha256(os.fsencode(source)).hexdigest()
+    cache = Path(workspace) / ("resize-frames-" + key + ".json")
+
+    try:
+        cached = json.loads(cache.read_text())
+
+        if (
+            cached.get("source") == source
+            and cached.get("identity") == source_stamp
+            and isinstance(cached.get("lines"), list)
+            and cached["lines"]
+            and len(cached["lines"]) <= 10000
+            and all(
+                isinstance(line, str)
+                for line in cached["lines"]
+            )
+            and identity(source) == source_stamp
+        ):
+            return tuple(source_stamp), cached["lines"]
+
+    except (OSError, ValueError, TypeError, AttributeError):
+        pass
+
+    command = [
+        "identify",
+        "-regard-warnings",
+        "+ping",
+        "-format",
+        "%w %h %[orientation]\n",
+    ]
+
+    if Path(source).suffix.lower() in (
+        ".tga", ".icb", ".vda", ".vst"
+    ):
+        command.append("TGA:-")
+    else:
+        command.append("-")
+
+    with inspection_path(source) as (_opened, fd):
+        with os.fdopen(os.dup(fd), "rb") as stream:
+            result = run_process(
+                command,
+                stdin=stream,
+                text=True,
+                timeout=60,
+            )
+
+    if result.returncode != 0:
+        raise ValueError(
+            "ImageMagick could not inspect the source dimensions"
+        )
+
+    if identity(source) != source_stamp:
+        raise ValueError("Source changed during dimension inspection")
+
+    lines = result.stdout.splitlines()
+
+    if not lines or len(lines) > 10000:
+        raise ValueError("Invalid or excessive source frame count")
+
+    for line in lines:
+        fields = line.split()
+
+        if (
+            len(fields) != 3
+            or not fields[0].isdigit()
+            or not fields[1].isdigit()
+        ):
+            raise ValueError(
+                "Invalid ImageMagick dimension information"
+            )
+
+        width, height = map(int, fields[:2])
+
+        if not (
+            0 < width <= 100000
+            and 0 < height <= 100000
+        ):
+            raise ValueError(
+                "Source dimensions are outside safe limits"
+            )
+
+    payload = dict(
+        source=source,
+        identity=source_stamp,
+        lines=lines,
+    )
+
+    try:
+        temporary = cache.with_suffix(".tmp")
+        temporary.write_text(json.dumps(payload))
+        temporary.replace(cache)
+    except OSError:
+        # A cache failure cannot authorize an unsafe read.
+        # The fully inspected result remains valid for this call.
+        pass
+
+    return tuple(source_stamp), lines
+
+def planning_timing(message, started):
+    import os
+    import time
+
+    if os.environ.get("KIMNG_RESIZE_TIMING") == "1":
+        message = (
+            f"Resize timing: {message}: "
+            f"{time.monotonic() - started:.3f}s"
+        )
+
+        print(message, file=sys.stderr, flush=True)
+
+        path = os.environ.get("KIMNG_RESIZE_TIMING_FILE")
+
+        if path:
+            try:
+                flags = (
+                    os.O_WRONLY | os.O_APPEND |
+                    os.O_CREAT | os.O_NOFOLLOW
+                )
+
+                fd = os.open(path, flags, 0o600)
+
+                with os.fdopen(fd, "a") as stream:
+                    stream.write(message + "\n")
+
+            except OSError:
+                pass
+
+def cached_image_geometry(width, height, geometry, workspace):
+    """Reuse deterministic geometry calculations within this invocation."""
+    import hashlib
+    import json
+    import time
+    from kim_recipe_image import planned_geometry
+
+    key = [int(width), int(height), geometry]
+
+    if workspace is None:
+        return planned_geometry(*key)
+
+    digest = hashlib.sha256(
+        json.dumps(key).encode("utf-8")
+    ).hexdigest()
+
+    cache = Path(workspace) / ("resize-geometry-" + digest + ".json")
+
+    try:
+        payload = json.loads(cache.read_text())
+        result = payload["dimensions"]
+
+        if (
+            payload["key"] == key
+            and isinstance(result, list)
+            and len(result) == 2
+            and all(type(v) is int and 0 < v <= 100000 for v in result)
+        ):
+            return tuple(result)
+
+    except (OSError, ValueError, TypeError, KeyError):
+        pass
+
+    started = time.monotonic()
+    result = planned_geometry(*key)
+
+    planning_timing(
+        f"geometry {width}x{height} to {geometry}",
+        started,
+    )
+
+    try:
+        temporary = cache.with_suffix(".tmp")
+
+        temporary.write_text(json.dumps({
+            "key": key,
+            "dimensions": list(result),
+        }))
+
+        temporary.replace(cache)
+
+    except OSError:
+        pass
+
+    return result
+
+def classified_approval_plan(
+    operation, policy, config, records, identities, destinations
+):
+    """Authorize the actionable subset of a completed review.
+
+    Skipped entries are report-only. Blocked entries prevent
+    approval under this contract.
+    """
+    if policy not in ('create', 'overwrite'):
+        raise ValueError('Invalid reviewed output policy.')
+
+    plan = dict(
+        operation=operation,
+        policy=policy,
+        config=dict(config),
+        total=len(records),
+        entries=[],
+        excluded_entries=[],
+    )
+
+    sources = set()
+    source_keys = set()
+    target_keys = set()
+
+    for source, target, status, note in records:
+        source = approved_path(plan, source)
+        source_key = physical_target_key(source)
+
+        if source in sources or source_key in source_keys:
+            raise ValueError('Duplicate reviewed source: ' + source)
+
+        sources.add(source)
+        source_keys.add(source_key)
+
+        if status not in ('Ready', 'Skipped'):
+            raise ValueError('Blocked or invalid reviewed entry: ' + source)
+
+        stamp = identities.get(source)
+
+        if stamp is None or identity(source) != list(stamp):
+            raise ValueError('Source changed since review: ' + source)
+
+    for source, target, status, note in records:
+        source = approved_path(plan, source)
+        stamp = list(identities[source])
+
+        if status == 'Skipped':
+            if target:
+                raise ValueError('Skipped entry has an output target.')
+
+            plan['excluded_entries'].append(dict(
+                source=source,
+                identity=stamp,
+                status='skip',
+                reason=note,
+            ))
+            continue
+
+        if not target:
+            raise ValueError('Ready entry has no output target.')
+
+        target = approved_path(plan, target)
+        key = physical_target_key(target)
+
+        if key in target_keys:
+            raise ValueError('Duplicate approved output: ' + target)
+
+        target_keys.add(key)
+
+        destination = destinations.get(source)
+
+        if destination is None:
+            raise ValueError('Missing reviewed destination: ' + source)
+
+        if target_snapshot(target) != destination:
+            raise ValueError('Destination changed since review: ' + target)
+
+        if policy == 'create':
+            if key in source_keys or destination['entry'] is not None:
+                raise ValueError('Unsafe approved output: ' + target)
+        elif target != source or destination['entry'] != stamp:
+            raise ValueError('Invalid original replacement: ' + target)
+
+        plan['entries'].append(dict(
+            source=source,
+            target=target,
+            identity=stamp,
+            destination=destination,
+            status='change',
+            publication=policy,
+        ))
+
+    if not plan['entries']:
+        raise ValueError('No actionable changes to approve.')
+
+    verify_plan(plan)
+    return plan
+
+
+def classified_plan_inventory(plan, operation, policy, config, sources):
+    """Validate the final review against the requesting invocation."""
+    if (
+        plan.get('operation') != operation
+        or plan.get('policy') != policy
+        or plan.get('config') != config
+    ):
+        raise ValueError('Approved operation parameters do not match.')
+
+    entries = plan['entries']
+    excluded = plan['excluded_entries']
+
+    selected = [approved_path(plan, source) for source in sources]
+    inventory = [entry['source'] for entry in entries + excluded]
+
+    if (
+        not entries
+        or len(selected) != len(set(selected))
+        or len(inventory) != len(set(inventory))
+        or set(selected) != set(inventory)
+        or plan.get('total') != len(selected)
+    ):
+        raise ValueError('Incomplete or inconsistent approved inventory.')
+
+    if any(
+        entry.get('status') != 'change'
+        or entry.get('publication') != policy
+        for entry in entries
+    ):
+        raise ValueError('Unexpected actionable entry.')
+
+    if any(entry.get('status') != 'skip' for entry in excluded):
+        raise ValueError('Unexpected excluded entry.')
+
+    records = [
+        (entry['source'], entry['target'], 'Ready', '')
+        for entry in entries
+    ] + [
+        (entry['source'], '', 'Skipped', entry.get('reason', ''))
+        for entry in excluded
+    ]
+
+    identities = {
+        entry['source']: entry['identity']
+        for entry in entries + excluded
+    }
+
+    destinations = {
+        entry['source']: entry['destination']
+        for entry in entries
+    }
+
+    classified_approval_plan(
+        operation, policy, config, records, identities, destinations
+    )
+
+    actionable = {entry['source']: entry for entry in entries}
+    fields = []
+
+    for source in selected:
+        if source in actionable:
+            fields.extend([
+                source, 'change', actionable[source]['target']
+            ])
+        else:
+            fields.extend([source, 'skip', ''])
+
+    return fields
+
+
 def date_approval_plan(plan):
     """Exclude blocked date rows before verified publication.
 
@@ -1220,142 +1592,10 @@ def publish_reviewed_conversion(entry, stage):
     return publish_reviewed_derivative(entry, stage)
 
 
-def bind_compression_plan(plan_path, output_path):
-    """Bind exact reviewed compression targets to directory identities."""
-    data = Path(plan_path).read_bytes()
-
-    if not data.endswith(b'\0'):
-        raise ValueError('Incomplete compression review plan.')
-
-    values = data[:-1].split(b'\0')
-
-    if not values or len(values) % 5:
-        raise ValueError('Invalid compression review plan.')
-
-    entries = []
-    targets = set()
-    sources = set()
-    source_keys = set()
-
-    for offset in range(0, len(values), 5):
-        source, target, status, note, stamp = (
-            os.fsdecode(value)
-            for value in values[offset:offset + 5]
-        )
-
-        if status != 'Ready':
-            continue
-
-        entry = base_entry(source, preserve_alias=True)
-        source_identity = tuple(entry['identity'][:2])
-
-        if source_identity in sources:
-            raise ValueError('Duplicate compression source: ' + source)
-
-        sources.add(source_identity)
-        source_keys.add(physical_target_key(entry['source']))
-
-        finish_entry(
-            entry,
-            logical_absolute(target),
-            'create',
-        )
-
-        if entry['destination']['entry'] is not None:
-            raise ValueError(
-                'Compression target already exists: ' + target
-            )
-
-        target_key = physical_target_key(entry['target'])
-
-        if target_key in targets:
-            raise ValueError(
-                'Compression output collision: ' + target
-            )
-
-        targets.add(target_key)
-        entries.append(entry)
-
-    if targets & source_keys:
-        raise ValueError('An output aliases a selected original.')
-
-    if not entries:
-        return
-
-    save_plan(
-        output_path,
-        dict(
-            operation='compress',
-            policy='create',
-            entries=entries,
-            config={},
-        ),
-    )
 
 
-def compression_bound_entry(plan_path, source, target):
-    """Retrieve and verify an exact approved compression entry."""
-    plan = json.loads(Path(plan_path).read_text())
-
-    if (
-        plan.get('operation') != 'compress'
-        or plan.get('policy') != 'create'
-    ):
-        raise ValueError('Invalid bound compression plan.')
-
-    source = logical_absolute(source)
-    target = logical_absolute(target)
-
-    matches = [
-        entry for entry in plan['entries']
-        if entry['source'] == source
-        and entry['target'] == target
-    ]
-
-    if len(matches) != 1:
-        raise ValueError(
-            'Compression output was not approved: ' + target
-        )
-
-    entry = matches[0]
-    verify_entry(entry)
-    return entry
 
 
-def compression_publication_command(arguments):
-    """Headless compression binding and publication operations."""
-    command = arguments[0]
-
-    if command == 'bind-compression':
-        if len(arguments) != 3:
-            raise ValueError('Invalid compression binding arguments.')
-
-        bind_compression_plan(*arguments[1:])
-
-    elif command == 'guard-compression':
-        if len(arguments) != 4:
-            raise ValueError('Invalid compression guard arguments.')
-
-        compression_bound_entry(*arguments[1:])
-
-    elif command == 'publish-compression':
-        if len(arguments) != 5:
-            raise ValueError(
-                'Invalid compression publication arguments.'
-            )
-
-        plan, source, target, stage = arguments[1:]
-
-        entry = compression_bound_entry(
-            plan, source, target
-        )
-
-        publish_reviewed_derivative(entry, stage)
-
-    else:
-        raise ValueError('Unknown compression publication operation.')
-
-    return 0
 
 
 def save_plan(path,plan):
@@ -3488,17 +3728,422 @@ def approved_arguments(entry, operation):
     return values
 
 
-def main():
-    if len(sys.argv) > 1 and sys.argv[1] in (
-        'bind-compression',
-        'guard-compression',
-        'publish-compression',
-    ):
+
+def derivative_filename_seed(source, affix, position):
+    """Common naming convention for affixed image derivatives."""
+    if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_-]{0,31}', affix):
+        raise ValueError('Invalid derivative filename affix.')
+
+    if position not in ('prefix', 'suffix'):
+        raise ValueError('Invalid derivative affix position.')
+
+    stem, extension = split_name(source)
+
+    name = (
+        affix + '_' + stem
+        if position == 'prefix'
+        else stem + '_' + affix
+    )
+
+    return name + extension
+
+
+def allocate_derivative(source, seed, destination, reserved):
+    """Allocate an unused name using the existing physical allocator."""
+    if not seed or Path(seed).name != seed:
+        raise ValueError('Invalid derivative filename seed.')
+
+    directory = logical_absolute(
+        Path(destination or Path(source).parent) / seed
+    )
+
+    parent = Path(directory).parent
+
+    if not parent.is_dir() or not os.access(parent, os.W_OK | os.X_OK):
+        raise ValueError(
+            'Output directory is unavailable or not writable: '
+            + str(parent)
+        )
+
+    target = allocate(
+        source,
+        directory,
+        'create',
+        reserved,
+        preserve_alias=True,
+    )
+
+    snapshot = target_snapshot(target)
+
+    if snapshot['entry'] is not None:
+        raise ValueError(
+            'Output became occupied during planning: ' + target
+        )
+
+    return target, snapshot
+
+
+def read_nul_records(path, width):
+    data = Path(path).read_bytes()
+
+    if not data or not data.endswith(b'\0'):
+        raise ValueError('Incomplete review input.')
+
+    values = [
+        os.fsdecode(value)
+        for value in data[:-1].split(b'\0')
+    ]
+
+    if len(values) % width:
+        raise ValueError('Invalid review input.')
+
+    return [
+        tuple(values[offset:offset + width])
+        for offset in range(0, len(values), width)
+    ]
+
+
+def write_nul_records(path, records):
+    Path(path).write_bytes(
+        b''.join(
+            os.fsencode(str(value)) + b'\0'
+            for record in records
+            for value in record
+        )
+    )
+
+
+def prepare_resize_destinations(
+    plan_path, seeds_path, policy, destination, affix, position
+):
+    """Build the initial Resize inventory through shared allocation."""
+    if policy not in ('create', 'overwrite'):
+        raise ValueError('Invalid Resize policy.')
+
+    records = read_nul_records(plan_path, 4)
+
+    reserved = set()
+    updated = []
+    seeds = []
+
+    for source, _, status, note in records:
+        seed = derivative_filename_seed(
+            source, affix, position
+        )
+
+        _, extension = split_name(seed)
+
+        seeds.append((
+            source,
+            seed,
+            extension.lstrip('.'),
+        ))
+
+        target = ''
+
+        if status == 'Ready':
+            try:
+                if policy == 'overwrite':
+                    target = logical_absolute(source)
+                    note = 'Overwrite explicitly selected original.'
+                else:
+                    target, _ = allocate_derivative(
+                        source,
+                        seed,
+                        destination,
+                        reserved,
+                    )
+            except (OSError, ValueError) as error:
+                status = 'Blocked'
+                note = str(error)
+                target = ''
+
+        updated.append((source, target, status, note))
+
+    write_nul_records(plan_path, updated)
+    write_nul_records(seeds_path, seeds)
+
+
+def compression_stamp(source_identity):
+    """Compatibility token derived from the inspected identity.
+
+    The canonical plan keeps the full identity. Existing preview
+    and artifact consumers receive this lossless timestamp form.
+    """
+    def timestamp(nanoseconds):
+        seconds, fraction = divmod(nanoseconds, 10**9)
+
+        value = dt.datetime.fromtimestamp(
+            seconds, dt.timezone.utc
+        ).strftime('%Y-%m-%d %H:%M:%S')
+
+        return f'{value}.{fraction:09d} +0000'
+
+    device, inode, size, modified, changed = source_identity[:5]
+
+    return ':'.join((
+        '1', str(device), str(inode), str(size),
+        timestamp(modified), timestamp(changed),
+    ))
+
+
+def compression_settings_identities(options_path):
+    """Retain the identities inspected in interactive settings."""
+    if not options_path:
+        return {}
+
+    data = Path(options_path).read_bytes()
+
+    if not data.endswith(b'\0'):
+        raise ValueError('Incomplete compression settings.')
+
+    values = [
+        os.fsdecode(value)
+        for value in data[:-1].split(b'\0')
+    ]
+
+    if len(values) < 9 or (len(values) - 7) % 2:
+        raise ValueError('Invalid compression settings inventory.')
+
+    expected = {}
+
+    for index in range(7, len(values), 2):
+        source = logical_absolute(values[index])
+
+        if source in expected:
+            raise ValueError('Duplicate compression settings source.')
+
+        token = tuple(map(int, values[index + 1].split(':')))
+
+        if len(token) != 5:
+            raise ValueError('Invalid compression source identity.')
+
+        expected[source] = token
+
+    return expected
+
+
+def prepare_compression_plan(
+    path, policy, destination, affix, position,
+    options_path, settings, sources
+):
+    """Construct one authoritative compression review plan.
+
+    Replanning filenames or changing output policy does not refresh
+    an already inspected source identity.
+    """
+    from kim_compress_artifact import CompressionOptions
+
+    if policy not in ('create', 'overwrite'):
+        raise ValueError('Invalid compression policy.')
+
+    CompressionOptions.from_args(*settings)
+
+    expected = compression_settings_identities(options_path)
+    selected = [logical_absolute(source) for source in sources]
+
+    if not selected or len(selected) != len(set(selected)):
+        raise ValueError('Invalid compression source inventory.')
+
+    if expected and set(expected) != set(selected):
+        raise ValueError(
+            'Compression settings and selected sources disagree.'
+        )
+
+    previous = {}
+
+    if Path(path).exists():
+        old_plan = json.loads(Path(path).read_text())
+
+        if old_plan.get('operation') != 'compress':
+            raise ValueError('Invalid previous compression plan.')
+
+        previous = {
+            entry['source']: entry
+            for entry in old_plan['entries']
+        }
+
+    entries = []
+    reserved = set()
+    seen = set()
+
+    for source in selected:
+        checkpoint()
+
+        entry = dict(
+            source=source,
+            target='',
+            status='error',
+            note='',
+            stamp='',
+        )
+
         try:
-            return compression_publication_command(sys.argv[1:])
-        except Exception as exc:
-            print(str(exc), file=sys.stderr)
-            return 1
+            observed = identity(source)
+
+            if (
+                source in expected
+                and tuple(observed[:5]) != expected[source]
+            ):
+                raise ValueError(
+                    'Source changed since compression settings.'
+                )
+
+            if source in previous:
+                original = previous[source].get('identity')
+
+                if original != observed:
+                    raise ValueError(
+                        'Source changed since compression review opened.'
+                    )
+
+                observed = original
+
+            source_key = tuple(observed[:2])
+
+            if source_key in seen:
+                raise ValueError('Duplicate physical compression source.')
+
+            seen.add(source_key)
+
+            entry['identity'] = observed
+            entry['stamp'] = compression_stamp(observed)
+
+            if policy == 'create':
+                seed = derivative_filename_seed(
+                    source, affix, position
+                )
+
+                target, snapshot = allocate_derivative(
+                    source,
+                    seed,
+                    destination,
+                    reserved,
+                )
+
+                note = 'Will create a compressed copy.'
+            else:
+                target = source
+                snapshot = target_snapshot(target)
+
+                if snapshot['entry'] != observed:
+                    raise ValueError(
+                        'Source changed before overwrite review.'
+                    )
+
+                note = 'Will replace the original image.'
+
+            entry.update(
+                target=target,
+                destination=snapshot,
+                publication=policy,
+                status='change',
+                note=note,
+            )
+
+        except (OSError, ValueError) as error:
+            entry['error'] = str(error)
+            entry['note'] = str(error)
+
+        entries.append(entry)
+
+    plan = dict(
+        operation='compress',
+        policy=policy,
+        config={'options': list(settings)},
+        total=len(entries),
+        entries=entries,
+        excluded_entries=[],
+    )
+
+    Path(path).write_text(
+        json.dumps(plan, ensure_ascii=True)
+    )
+
+
+def compression_review_records(plan):
+    """Derive presentation records without a second plan format."""
+    return [
+        (
+            entry['source'],
+            entry.get('target', ''),
+            'Ready' if entry['status'] == 'change' else 'Blocked',
+            entry.get('note', ''),
+            entry.get('stamp', ''),
+        )
+        for entry in plan['entries']
+    ]
+
+
+def approved_compression_inventory(
+    plan, policy, settings, sources
+):
+    """Validate the exact approved sources, targets and settings."""
+    from kim_compress_artifact import planned_token
+
+    config = {'options': list(settings)}
+
+    inventory = classified_plan_inventory(
+        plan, 'compress', policy, config, sources
+    )
+
+    indexed = {
+        entry['source']: entry
+        for entry in plan['entries']
+    }
+
+    fields = []
+
+    for offset in range(0, len(inventory), 3):
+        source, status, target = inventory[offset:offset + 3]
+
+        if status != 'change':
+            raise ValueError(
+                'Unexpected excluded compression source.'
+            )
+
+        entry = indexed[source]
+        stamp = entry['stamp']
+
+        if tuple(entry['identity'][:5]) != planned_token(stamp):
+            raise ValueError(
+                'Compression source token does not match approval.'
+            )
+
+        fields.extend((source, target, stamp))
+
+    return fields
+
+
+
+def main():
+
+    if len(sys.argv) > 1:
+        command = sys.argv[1]
+
+        if command == 'prepare-resize-destinations':
+            if len(sys.argv) != 8:
+                raise ValueError('Invalid Resize planning arguments.')
+
+            prepare_resize_destinations(*sys.argv[2:])
+            return 0
+
+        if command == 'prepare-compression':
+            arguments = sys.argv[2:]
+
+            if len(arguments) < 13:
+                raise ValueError('Incomplete compression planning arguments.')
+
+            path, policy, destination, affix, position, options_path = arguments[:6]
+            settings = arguments[6:12]
+            sources = arguments[12:]
+
+            prepare_compression_plan(
+                path, policy, destination, affix, position,
+                options_path, settings, sources,
+            )
+
+            return 0
 
     command,path,*args=sys.argv[1:]
     if command=='selection-identities':
@@ -3560,23 +4205,38 @@ def main():
         elif command=='verify': verify_plan(plan)
         elif command=='policy': print(plan['policy'])
         elif command=='config': print(plan['config'][args[0]])
-        elif command == 'publish-convert':
-            if not logical_convert_plan(plan) or len(args) != 3:
-                raise ValueError('Invalid approved conversion publication.')
+        elif command in ('publish-convert', 'publish-derivative'):
+            operation = plan.get('operation')
+
+            if (
+                len(args) != 3
+                or plan.get('policy') != 'create'
+                or operation not in ('convert', 'resize', 'compress')
+                or (
+                    command == 'publish-convert'
+                    and not logical_convert_plan(plan)
+                )
+            ):
+                raise ValueError('Invalid approved derivative publication.')
+
+            verify_dependencies(plan)
 
             target, stage, source = args
             target = approved_path(plan, target)
             source = approved_path(plan, source)
 
-            entry = next(
-                e for e in plan['entries']
-                if e['source'] == source
-            )
+            matches = [
+                entry for entry in plan['entries']
+                if entry['source'] == source
+                and entry['target'] == target
+                and entry['status'] == 'change'
+                and entry['publication'] == 'create'
+            ]
 
-            if entry['target'] != target:
+            if len(matches) != 1:
                 raise ValueError('Output is outside the approved entry.')
 
-            publish_reviewed_conversion(entry, stage)
+            publish_reviewed_derivative(matches[0], stage)
 
         elif command=='guard':
             verify_dependencies(plan)
@@ -3613,6 +4273,29 @@ def main():
                     for entry in plan['entries']
                 )
             )
+
+        elif command == 'compression-inventory':
+            if len(args) < 8:
+                raise ValueError('Incomplete compression inventory request.')
+
+            policy = args[0]
+            settings = args[1:7]
+            sources = args[7:]
+
+            nul_fields(approved_compression_inventory(
+                plan, policy, settings, sources
+            ))
+
+        elif command == 'classified-inventory':
+            if len(args) < 4:
+                raise ValueError('Incomplete approval inventory request.')
+
+            operation, policy, config_json, *sources = args
+            config = json.loads(config_json)
+
+            nul_fields(classified_plan_inventory(
+                plan, operation, policy, config, sources
+            ))
         elif command == 'entry':
             # One pre-item observation; publication guards still reload the plan.
             verify_dependencies(plan)
@@ -3635,6 +4318,41 @@ def main():
                 values=entry['args'] if command=='args' else ([str(entry['date_result']['epoch_ns'])] if 'epoch_ns' in entry['date_result'] else entry['args'])
                 sys.stdout.buffer.write(b''.join(v.encode()+b'\0' for v in values))
     return 0
+
+
+
+def replan_review_destinations(records, identities, seeds, destination):
+    """Reallocate reviewed names without reinspecting image pixels."""
+    reserved = set()
+    updated = []
+    snapshots = {}
+
+    for source, _, status, note in records:
+        source_key = logical_absolute(source)
+
+        if identity(source_key) != list(identities[source_key]):
+            raise ValueError(
+                'Source changed since review opened: ' + source
+            )
+
+        if status != 'Ready':
+            updated.append((source, '', status, note))
+            continue
+
+        seed, extension = seeds[source_key]
+
+        if extension and not seed.endswith('.' + extension):
+            raise ValueError('Invalid derivative filename extension.')
+
+        target, snapshot = allocate_derivative(
+            source_key, seed, destination, reserved
+        )
+
+        snapshots[source_key] = snapshot
+        updated.append((source, target, status, note))
+
+    return updated, snapshots
+
 
 
 if __name__=='__main__':
