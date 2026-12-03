@@ -1144,8 +1144,8 @@ def convert_approval_plan(plan):
     return approved
 
 
-def publish_reviewed_conversion(entry, stage):
-    """Publish an approved conversion through a verified directory fd."""
+def publish_reviewed_derivative(entry, stage):
+    """Publish an approved derivative through a verified directory fd."""
     from kim_process import _open_directory_chain
     from kim_recipe_core import publish
 
@@ -1154,7 +1154,7 @@ def publish_reviewed_conversion(entry, stage):
         or entry['publication'] != 'create'
         or entry['destination']['entry'] is not None
     ):
-        raise ValueError('Expected an approved create-only conversion.')
+        raise ValueError('Expected an approved create-only derivative.')
 
     verify_entry(entry)
 
@@ -1165,10 +1165,10 @@ def publish_reviewed_conversion(entry, stage):
     stage = Path(stage)
 
     if not stage.is_absolute():
-        raise ValueError('Invalid conversion staging path.')
+        raise ValueError('Invalid output staging path.')
 
     if not stage.parent.name.startswith('.kimng-stage.'):
-        raise ValueError('Conversion staging directory is not private.')
+        raise ValueError('Output staging directory is not private.')
 
     parent_fd = _open_directory_chain(physical_parent)
     stage_fd = None
@@ -1182,7 +1182,7 @@ def publish_reviewed_conversion(entry, stage):
         stage_parent = stage.parent.parent.stat()
 
         if (stage_parent.st_dev, stage_parent.st_ino) != expected:
-            raise ValueError('Conversion staging is not destination-local.')
+            raise ValueError('Output staging is not destination-local.')
 
         stage_fd = os.open(
             stage.parent.name,
@@ -1196,7 +1196,7 @@ def publish_reviewed_conversion(entry, stage):
             stage_info.st_uid != os.getuid()
             or stage_info.st_mode & 0o077
         ):
-            raise ValueError('Conversion staging directory is not private.')
+            raise ValueError('Output staging directory is not private.')
 
         pinned_stage = Path(
             f'/proc/self/fd/{stage_fd}'
@@ -1212,6 +1212,150 @@ def publish_reviewed_conversion(entry, stage):
         if stage_fd is not None:
             os.close(stage_fd)
         os.close(parent_fd)
+
+
+
+def publish_reviewed_conversion(entry, stage):
+    """Compatibility entry point for approved conversion."""
+    return publish_reviewed_derivative(entry, stage)
+
+
+def bind_compression_plan(plan_path, output_path):
+    """Bind exact reviewed compression targets to directory identities."""
+    data = Path(plan_path).read_bytes()
+
+    if not data.endswith(b'\0'):
+        raise ValueError('Incomplete compression review plan.')
+
+    values = data[:-1].split(b'\0')
+
+    if not values or len(values) % 5:
+        raise ValueError('Invalid compression review plan.')
+
+    entries = []
+    targets = set()
+    sources = set()
+    source_keys = set()
+
+    for offset in range(0, len(values), 5):
+        source, target, status, note, stamp = (
+            os.fsdecode(value)
+            for value in values[offset:offset + 5]
+        )
+
+        if status != 'Ready':
+            continue
+
+        entry = base_entry(source, preserve_alias=True)
+        source_identity = tuple(entry['identity'][:2])
+
+        if source_identity in sources:
+            raise ValueError('Duplicate compression source: ' + source)
+
+        sources.add(source_identity)
+        source_keys.add(physical_target_key(entry['source']))
+
+        finish_entry(
+            entry,
+            logical_absolute(target),
+            'create',
+        )
+
+        if entry['destination']['entry'] is not None:
+            raise ValueError(
+                'Compression target already exists: ' + target
+            )
+
+        target_key = physical_target_key(entry['target'])
+
+        if target_key in targets:
+            raise ValueError(
+                'Compression output collision: ' + target
+            )
+
+        targets.add(target_key)
+        entries.append(entry)
+
+    if targets & source_keys:
+        raise ValueError('An output aliases a selected original.')
+
+    if not entries:
+        return
+
+    save_plan(
+        output_path,
+        dict(
+            operation='compress',
+            policy='create',
+            entries=entries,
+            config={},
+        ),
+    )
+
+
+def compression_bound_entry(plan_path, source, target):
+    """Retrieve and verify an exact approved compression entry."""
+    plan = json.loads(Path(plan_path).read_text())
+
+    if (
+        plan.get('operation') != 'compress'
+        or plan.get('policy') != 'create'
+    ):
+        raise ValueError('Invalid bound compression plan.')
+
+    source = logical_absolute(source)
+    target = logical_absolute(target)
+
+    matches = [
+        entry for entry in plan['entries']
+        if entry['source'] == source
+        and entry['target'] == target
+    ]
+
+    if len(matches) != 1:
+        raise ValueError(
+            'Compression output was not approved: ' + target
+        )
+
+    entry = matches[0]
+    verify_entry(entry)
+    return entry
+
+
+def compression_publication_command(arguments):
+    """Headless compression binding and publication operations."""
+    command = arguments[0]
+
+    if command == 'bind-compression':
+        if len(arguments) != 3:
+            raise ValueError('Invalid compression binding arguments.')
+
+        bind_compression_plan(*arguments[1:])
+
+    elif command == 'guard-compression':
+        if len(arguments) != 4:
+            raise ValueError('Invalid compression guard arguments.')
+
+        compression_bound_entry(*arguments[1:])
+
+    elif command == 'publish-compression':
+        if len(arguments) != 5:
+            raise ValueError(
+                'Invalid compression publication arguments.'
+            )
+
+        plan, source, target, stage = arguments[1:]
+
+        entry = compression_bound_entry(
+            plan, source, target
+        )
+
+        publish_reviewed_derivative(entry, stage)
+
+    else:
+        raise ValueError('Unknown compression publication operation.')
+
+    return 0
 
 
 def save_plan(path,plan):
@@ -3345,6 +3489,17 @@ def approved_arguments(entry, operation):
 
 
 def main():
+    if len(sys.argv) > 1 and sys.argv[1] in (
+        'bind-compression',
+        'guard-compression',
+        'publish-compression',
+    ):
+        try:
+            return compression_publication_command(sys.argv[1:])
+        except Exception as exc:
+            print(str(exc), file=sys.stderr)
+            return 1
+
     command,path,*args=sys.argv[1:]
     if command=='selection-identities':
         status = selection_identity_status((path, *args))

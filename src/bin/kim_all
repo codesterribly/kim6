@@ -109,7 +109,7 @@ job_cleanup() {
 action_options_dialog() {
   local kind="$1"; shift
   case "$kind" in
-    convert|copyright|strip|rename|rotate)
+    compress|convert|copyright|strip|rename|rotate)
       preview_run python3 "$DISPATCHER_DIR/kim_action_dialog.py" "$kind" "$KIMDIR/options" "$@" || return $?
       [ -f "$KIMDIR/options" ] || { progress_error 'The preview editor did not return its selected values. No images were changed.'; return 1; } ;;
     *) python3 "$DISPATCHER_DIR/kim_action_dialog.py" "$kind" "$KIMDIR/options" "$@" ;;
@@ -908,6 +908,20 @@ commit_tmp_to_target() {
     progress_label "$job_ref" "$(cat "$KIMDIR/job.label" 2>/dev/null)
 $(gettext 'Writing / publishing output')" || return 1
   fi
+  if [ "$mode" = create ] &&
+     [ -n "${KIM_BOUND_COMPRESS_PLAN:-}" ]; then
+    [ -n "${KIM_BOUND_COMPRESS_SOURCE:-}" ] || return 1
+
+    python3 "$DISPATCHER_DIR/kim_preview.py" \
+      publish-compression "$KIM_BOUND_COMPRESS_PLAN" \
+      "$KIM_BOUND_COMPRESS_SOURCE" "$target" "$tmp" ||
+      return 1
+
+    publication_record_output "$target"
+    rm -f -- "$tmp" || true
+    return 0
+  fi
+
   if [ "${cmd:-}" = convert ] &&
      [ "$mode" = create ] && preview_active; then
     [ -n "${PREVIEW_ITEM_SOURCE:-}" ] || return 1
@@ -2331,6 +2345,7 @@ action_compress() {
   local mode=create compress_resume='' review_rc review_request edit_settings=true
   local compress_plan="$KIMDIR/compress-output.review"
   local compress_request="$KIMDIR/compress-output.request"
+  local compress_bound="$KIMDIR/compress-output.bound.json"
   local -a compress_all_files=("${files[@]}")
   local -A compress_targets=() compress_stamps=() compress_reserved=()
 
@@ -2437,14 +2452,14 @@ PYCHECK
 
   # Build the exact output plan before any compression starts.
   : > "$compress_plan" || return 1
-  rm -f -- "$compress_request" || return 1
+  rm -f -- "$compress_request" "$compress_bound" || return 1
   compress_targets=()
   compress_stamps=()
   compress_reserved=()
 
   local plan_source plan_dir plan_stem plan_ext
   local plan_target plan_status plan_note plan_number
-  local plan_stamp
+  local plan_stamp plan_key plan_parent_identity
 
   for plan_source in "${files[@]}"; do
     {
@@ -2473,7 +2488,6 @@ PYCHECK
     else
       plan_dir="${outdir:-$plan_dir}"
       if [ ! -d "$plan_dir" ] ||
-         [ -L "$plan_dir" ] ||
          [ ! -w "$plan_dir" ] ||
          [ ! -x "$plan_dir" ]; then
         plan_status=Blocked
@@ -2481,15 +2495,22 @@ PYCHECK
       else
         plan_target="$plan_dir/$(affixed_filename \
           "$plan_stem" compressed "$plan_ext")"
+        plan_parent_identity="$(stat -Lc '%d:%i' -- "$plan_dir")" ||
+          return 1
+
         plan_number=1
+        plan_key="$plan_parent_identity/${plan_target##*/}"
+
         while [ -e "$plan_target" ] ||
               [ -L "$plan_target" ] ||
-              [ -n "${compress_reserved[$plan_target]:-}" ]; do
+              [ -n "${compress_reserved[$plan_key]:-}" ]; do
           plan_target="$plan_dir/$(affixed_filename \
             "$plan_stem" compressed "$plan_ext" "$plan_number")"
+          plan_key="$plan_parent_identity/${plan_target##*/}"
           plan_number=$((plan_number + 1))
         done
-        compress_reserved["$plan_target"]=1
+
+        compress_reserved["$plan_key"]=1
       fi
     fi
 
@@ -2501,6 +2522,18 @@ PYCHECK
       "$plan_source" "$plan_target" \
       "$plan_status" "$plan_note" "$plan_stamp" >> "$compress_plan"
   done
+
+  if [ "$mode" = create ]; then
+    if ! python3 "$DISPATCHER_DIR/kim_preview.py" \
+      bind-compression "$compress_plan" "$compress_bound" \
+      2>"$KIMDIR/compress-binding-error"; then
+      progress_error "Cannot prepare compression destinations.
+$(<"$KIMDIR/compress-binding-error")
+
+No images were changed."
+      return 1
+    fi
+  fi
 
   if preview_run python3 \
       "$DISPATCHER_DIR/kim_compress_review.py" review \
@@ -2540,15 +2573,11 @@ PYCHECK
         local chosen_directory="${review_request#directory:}"
         if [ -n "$chosen_directory" ]; then
           [ -d "$chosen_directory" ] &&
-          [ ! -L "$chosen_directory" ] &&
           [ -w "$chosen_directory" ] &&
           [ -x "$chosen_directory" ] || {
             progress_error 'Invalid compression destination.'
             return 1
           }
-          chosen_directory="$(
-            cd -P -- "$chosen_directory" && pwd -P
-          )" || return 1
         fi
         outdir="$chosen_directory"
         ;;
@@ -2649,6 +2678,14 @@ PYCHECK
       progress_value "$dbusRef" "$counter" || break
       continue
     fi
+    if [ "$mode" = create ] &&
+       ! python3 "$DISPATCHER_DIR/kim_preview.py" \
+         guard-compression "$compress_bound" "$f" "$OUTFILE"; then
+      report_fail "$f: source or destination changed after review"
+      progress_value "$dbusRef" "$counter" || break
+      continue
+    fi
+
     if ! OUTTMP="$(tmp_for_target "$OUTFILE")"; then
       report_fail "$f"
       progress_value "$dbusRef" "$counter" || break
@@ -2750,7 +2787,10 @@ $(gettext 'JPEG Huffman optimization:') $optimize_setting" ;;
     fi
     [ "$interrupted" != true ] || rc=1
     if [ -L "$f" ] || [ "$(stat -c '%h:%d:%i:%s:%y:%z' -- "$f")" != "$source_stamp" ]; then rc=1; fi
-    if [ "$rc" -eq 0 ] && commit_tmp_to_target "$OUTTMP" "$OUTFILE" "$mode"; then
+    if [ "$rc" -eq 0 ] &&
+       KIM_BOUND_COMPRESS_PLAN="$compress_bound" \
+       KIM_BOUND_COMPRESS_SOURCE="$f" \
+       commit_tmp_to_target "$OUTTMP" "$OUTFILE" "$mode"; then
       report_ok
       # Original size survives overwrite; only committed outputs enter totals.
       if output_bytes="$(stat -c '%s' -- "$OUTFILE")"; then

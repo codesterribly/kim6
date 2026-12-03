@@ -414,7 +414,6 @@ class ActionDialog(QDialog):
             self.layout.addWidget(self.resize_summary)
             self.preview.setMaximumHeight(100)
             self.resize_table.hide()
-            from PySide6.QtCore import QSize
 
             remember_dialog_size(
                 self, 'ResizeSettingsV2', QSize(710, 420)
@@ -542,7 +541,20 @@ class ActionDialog(QDialog):
             )
             self.update_resize_controls()
         elif kind=='convert':
-            self.apply.setText('Review Changes')
+            self.form.setFieldGrowthPolicy(
+                QFormLayout.AllNonFixedFieldsGrow
+            )
+            self.form.setFormAlignment(Qt.AlignTop)
+            self.form.setVerticalSpacing(8)
+            self.form.setHorizontalSpacing(12)
+
+            settings_heading = QLabel('Conversion settings')
+            font = settings_heading.font()
+            font.setBold(True)
+            settings_heading.setFont(font)
+            self.layout.insertWidget(0, settings_heading)
+
+            self.apply.setText('Review Changes…')
             style_button_box(self.buttons, workflow_colors=True)
             self.choice('format','Output format',[(f.upper(),f) for f in ('jpeg','png','webp','avif','heic','bmp','gif','pdf','tiff','jp2','jxl')])
             self.configure_convert_formats()
@@ -577,8 +589,11 @@ class ActionDialog(QDialog):
                 'Source image preview'
             )
             self.convert_picture.setAlignment(Qt.AlignCenter)
-            self.convert_picture.setMinimumHeight(180)
-            self.convert_picture.setMaximumHeight(280)
+            self.convert_picture.setMinimumHeight(280)
+            self.convert_picture.setSizePolicy(
+                QSizePolicy.Ignored,
+                QSizePolicy.Expanding,
+            )
             self.convert_picture.setWordWrap(True)
 
             self.layout.insertWidget(
@@ -589,7 +604,13 @@ class ActionDialog(QDialog):
 
             # The source image replaces the generic text preview.
             self.preview.hide()
-            self.resize(760, 490)
+            self.message.setVisible(bool(self.message.text()))
+
+            from kim_review_ui import remember_dialog_size
+
+            remember_dialog_size(
+                self, 'ConvertSettingsV2', QSize(710, 560)
+            )
 
             self.convert_selector.currentIndexChanged.connect(
                 self.update_convert_preview
@@ -1013,6 +1034,7 @@ class ActionDialog(QDialog):
         if self.kind != 'convert':
             return
 
+        self._convert_source_pixmap = None
         filename = self.convert_selector.currentData()
 
         if not filename:
@@ -1025,7 +1047,7 @@ class ActionDialog(QDialog):
 
             image, _identity = read_thumbnail(
                 filename,
-                QSize(460, 270)
+                QSize(960, 720)
             )
 
             if image.isNull():
@@ -1033,14 +1055,8 @@ class ActionDialog(QDialog):
 
             pixmap = QPixmap.fromImage(image)
 
-            self.convert_picture.setPixmap(
-                pixmap.scaled(
-                    460,
-                    270,
-                    Qt.KeepAspectRatio,
-                    Qt.SmoothTransformation
-                )
-            )
+            self._convert_source_pixmap = pixmap
+            self.fit_convert_picture()
 
             self.convert_picture.setToolTip(
                 'Source image: ' + Path(filename).name
@@ -1052,6 +1068,32 @@ class ActionDialog(QDialog):
                 'Source preview unavailable for this format'
             )
             self.convert_picture.setToolTip(str(exc))
+
+    def fit_convert_picture(self):
+        pixmap = getattr(self, '_convert_source_pixmap', None)
+
+        if pixmap is None or pixmap.isNull():
+            return
+
+        size = self.convert_picture.contentsRect().size()
+
+        if size.width() > 0 and size.height() > 0:
+            self.convert_picture.setPixmap(
+                pixmap.scaled(
+                    size,
+                    Qt.KeepAspectRatio,
+                    Qt.SmoothTransformation,
+                )
+            )
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+
+        if (
+            getattr(self, 'kind', None) == 'convert'
+            and hasattr(self, 'convert_picture')
+        ):
+            QTimer.singleShot(0, self.fit_convert_picture)
 
     def update_rotation_preview(self, *_):
         """Inspect only bounded thumbnails. Never write source pixels."""
@@ -1682,7 +1724,7 @@ class ActionDialog(QDialog):
             if self.kind=='rename': self.rename_table.setRowCount(0)
 
         finally:
-            if self.kind == 'resize':
+            if self.kind in ('resize', 'convert'):
                 self.message.setVisible(bool(self.message.text()))
 
     def start_rename_plan(self):

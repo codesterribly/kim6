@@ -4,13 +4,13 @@ import os
 import sys
 from pathlib import Path
 
-from PySide6.QtCore import QSize, QThread, Signal
+from PySide6.QtCore import QSize, Qt, QThread, QTimer, Signal
 from PySide6.QtGui import QImage
 from PySide6.QtWidgets import (
     QApplication, QAbstractItemView, QButtonGroup,
     QDialog,
     QHBoxLayout, QHeaderView, QLabel, QMessageBox,
-    QRadioButton, QTableWidget,
+    QPushButton, QRadioButton, QTableWidget,
     QTableWidgetItem, QVBoxLayout,
 )
 
@@ -20,7 +20,15 @@ from kim_compress_preview import (
 )
 from kim_photo_selection import ImageCanvas
 from kim_process import inspection_context
-from kim_review_ui import DestinationControls, remember_dialog_size, review_buttons, review_title
+from kim_review_ui import (
+    DestinationControls,
+    configure_image_review_table,
+    fit_review_rows,
+    remember_dialog_size,
+    review_buttons,
+    review_title,
+    save_review_columns,
+)
 
 
 def load_plan(filename):
@@ -151,54 +159,64 @@ def review(plan_path, request_path, policy, destination, interactive, options):
     create.setChecked(policy == "create")
     overwrite.setChecked(policy == "overwrite")
 
-    table = QTableWidget(len(records), 4)
+    table = QTableWidget(len(records), 3)
     table.setHorizontalHeaderLabels([
-        "Original", "Planned", "Destination", "Status",
+        "Original", "Planned", "Status",
     ])
-    table.setEditTriggers(
-        QAbstractItemView.NoEditTriggers
-    )
-    table.setSelectionBehavior(
-        QAbstractItemView.SelectRows
-    )
-    table.setAlternatingRowColors(True)
-    table.verticalHeader().hide()
 
-    header = table.horizontalHeader()
-    for column in range(3):
-        header.setSectionResizeMode(
-            column, QHeaderView.Stretch
-        )
-    header.setSectionResizeMode(
-        3, QHeaderView.ResizeToContents
+    configure_image_review_table(
+        table,
+        "CompressReviewColumnsV2",
+        [360, 360, 100],
+        compact_columns=(2,),
     )
 
     for index, (source, target, status, note, _) in enumerate(records):
         values = (
             Path(source).name,
-            Path(target).name if target else "",
-            str(Path(target).parent) if target else "",
+            Path(target).name if target else "No output",
             "Pending" if status == "Ready" else status,
         )
+
         for column, value in enumerate(values):
             item = QTableWidgetItem(value)
-            full_path = (source, target, values[2], "")[column]
-            item.setToolTip(f"{full_path}\n{note}" if full_path else note)
+            full_path = (source, target, "")[column]
+
+            item.setToolTip(
+                f"{full_path}\\n{note}" if full_path else note
+            )
             table.setItem(index, column, item)
 
-    visible_rows = min(max(len(records), 1), 6)
-    row_height = table.verticalHeader().defaultSectionSize()
-    table_height = (
-        header.sizeHint().height()
-        + visible_rows * row_height
-        + 2 * table.frameWidth()
+    fit_review_rows(table)
+    layout.addWidget(table)
+
+    dialog.finished.connect(
+        lambda _: save_review_columns(
+            table, "CompressReviewColumnsV2"
+        )
     )
-    table.setMinimumHeight(table_height)
-    layout.addWidget(table, 1)
+
+    details_button = QPushButton("Show details")
+    details_button.setAutoDefault(False)
+    layout.addWidget(details_button, 0, Qt.AlignLeft)
 
     details = QLabel()
     details.setWordWrap(True)
+    details.setTextFormat(Qt.PlainText)
+    details.setTextInteractionFlags(
+        Qt.TextSelectableByMouse
+    )
+    details.hide()
     layout.addWidget(details)
+
+    def toggle_details():
+        visible = not details.isVisible()
+        details.setVisible(visible)
+        details_button.setText(
+            "Hide details" if visible else "Show details"
+        )
+
+    details_button.clicked.connect(toggle_details)
 
     comparison = QHBoxLayout()
     canvases = []
@@ -244,7 +262,7 @@ def review(plan_path, request_path, policy, destination, interactive, options):
         index = table.currentRow()
         if index < 0:
             return
-        source, _, status, note, _ = records[index]
+        source, target, status, note, _ = records[index]
         error = errors.get(index)
         limitation = unavailable.get(index)
         result = results.get(index)
@@ -256,7 +274,9 @@ def review(plan_path, request_path, policy, destination, interactive, options):
         )
 
         details.setText(
-            f"{Path(source).name}: {state}. {error or note}"
+            f"{Path(source).name}: {state}. "
+            f"{error or limitation or note}"
+            + ("\\nOutput: " + target if target else "")
         )
 
         pair, encoded_bytes = (
@@ -341,7 +361,7 @@ def review(plan_path, request_path, policy, destination, interactive, options):
                 f"of {len(records) - blocked}."
             )
         else:
-            message = f"{ready} ready, {blocked_total} blocked."
+            message = f"{ready} Ready; {blocked_total} Blocked."
 
         if pending > 0 and blocked_total:
             message += f" {blocked_total} blocked."
@@ -349,11 +369,11 @@ def review(plan_path, request_path, policy, destination, interactive, options):
         if unavailable:
             message += f" {len(unavailable)} without preview."
 
-        summary.setText(
-            message + " " +
-            ("Original images will be replaced." if policy == "overwrite"
-             else "Original images will remain unchanged.")
-        )
+        summary.setText(message)
+
+        if pending == 0 and ready == 0 and blocked_total:
+            details.show()
+            details_button.setText("Hide details")
 
         apply.setEnabled(
             bool(records) and ready == len(records)
@@ -375,7 +395,7 @@ def review(plan_path, request_path, policy, destination, interactive, options):
             return
 
         unavailable[index] = message
-        item = table.item(index, 3)
+        item = table.item(index, 2)
         item.setText("Ready")
         item.setToolTip(message)
 
@@ -393,12 +413,12 @@ def review(plan_path, request_path, policy, destination, interactive, options):
         if error:
             results.pop(index, None)
             errors[index] = error
-            item = table.item(index, 3)
+            item = table.item(index, 2)
             item.setText("Blocked")
             item.setToolTip(error)
         else:
             results[index] = pair
-            table.item(index, 3).setText("Ready")
+            table.item(index, 2).setText("Ready")
         if table.currentRow() == index:
             update_details()
         update_summary()
@@ -409,7 +429,11 @@ def review(plan_path, request_path, policy, destination, interactive, options):
 
     if policy == "create":
         destination_controls = DestinationControls(
-            destination, str(Path(records[0][0]).parent), "Choose compression destination", editable=False
+            destination,
+            str(Path(records[0][0]).parent),
+            "Choose compression destination",
+            preserve_alias=True,
+            parent=dialog,
         )
         layout.addWidget(destination_controls)
     else:
@@ -459,6 +483,9 @@ def review(plan_path, request_path, policy, destination, interactive, options):
     if policy == "create":
         destination_controls.edited.connect(edit_destination)
         destination_controls.submitted.connect(submit_destination)
+        destination_controls.entry.editingFinished.connect(
+            destination_controls.submit
+        )
 
     def approve():
         if not apply.isEnabled():
@@ -493,7 +520,9 @@ def review(plan_path, request_path, policy, destination, interactive, options):
     update_summary()
 
     height = dialog.minimumSizeHint().height()
-    remember_dialog_size(dialog, "CompressReview", QSize(780, height))
+    remember_dialog_size(
+        dialog, "CompressReviewV2", QSize(950, height)
+    )
     worker = PreviewWorker(records, options, Path(plan_path).parent / "compress-previews", dialog)
     dialog.preview_worker = worker
     worker.original_ready.connect(receive_original)
