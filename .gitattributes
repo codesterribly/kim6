@@ -1,0 +1,6 @@
+
+# Preserve intentional ANSI artwork padding.
+tools/install-art-make-it-so.ansi whitespace=-blank-at-eol
+tools/install-art-engage.ansi whitespace=-blank-at-eol
+tools/install-art-facepalm.ansi whitespace=-blank-at-eol
+tools/install-art-earl-grey.ansi whitespace=-blank-at-eol

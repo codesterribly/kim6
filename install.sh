@@ -35,6 +35,21 @@ if [ -t 1 ] &&
   COLOR_RESET=$'\033[0m'
 fi
 
+show_art() {
+  if [[ -t 1 && ${TERM:-dumb} != dumb && -z ${NO_COLOR+x} ]]; then
+    cat "$SOURCE_DIR/tools/install-art-$1.ansi" 2>/dev/null || true
+  fi
+  return 0
+}
+
+show_failure_art() {
+  local status="$1"
+  if [[ "$status" -ne 0 && "$status" -ne 130 && "$status" -ne 143 ]]; then
+    show_art facepalm
+  fi
+  return 0
+}
+
 stage() {
   printf '\n%s%s%s\n' "$COLOR_BLUE" "$1" "$COLOR_RESET"
   printf '%s\n' '------------------------------------------------------------'
@@ -602,6 +617,11 @@ KIMNG_DEPENDENCIES
 
   echo
 }
+if [ "$check_dependencies_only" = false ]; then
+  trap 'status=$?; show_failure_art "$status"; exit "$status"' EXIT
+  show_art make-it-so
+fi
+
 kimng_report_dependencies
 if [ "$check_dependencies_only" = true ]; then exit 0; fi
 
@@ -641,7 +661,7 @@ die() { echo "install.sh: $*" >&2; exit 1; }
 check_dir() { [[ ! -L "$1" && ( ! -e "$1" || -d "$1" ) ]] || die "refusing unsafe directory: $1"; }
 check_file() { [[ ! -L "$1" && ( ! -e "$1" || -f "$1" ) ]] || die "refusing unsafe file: $1"; }
 
-trap '[ -z "$temporary" ] || rm -f -- "$temporary"' EXIT
+trap 'status=$?; if [ -n "$temporary" ]; then rm -f -- "$temporary" || { cleanup_status=$?; if [ "$status" -eq 0 ]; then status=$cleanup_status; fi; }; fi; show_failure_art "$status"; exit "$status"' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
@@ -1033,3 +1053,4 @@ if [ "$verbose" = false ]; then
 fi
 echo
 echo "Please restart Dolphin to see the KIMng menus."
+show_art engage
