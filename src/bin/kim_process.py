@@ -19,6 +19,11 @@ class ProcessError(ValueError):
     pass
 
 
+class ProcessCancelled(ProcessError):
+    """Raised exclusively when the active inspection/execution context is cancelled."""
+    pass
+
+
 _PROGRESS = contextvars.ContextVar('kim_image_progress', default=None)
 _CANCELLED = contextvars.ContextVar('kim_image_cancelled', default=None)
 _WARNINGS = contextvars.ContextVar('kim_image_warnings', default=None)
@@ -60,7 +65,7 @@ def cancelled():
 
 
 def checkpoint():
-    if cancelled(): raise ProcessError('Image processing cancelled')
+    if cancelled(): raise ProcessCancelled('Image processing cancelled')
 
 
 def stage(message):
@@ -104,7 +109,7 @@ def run_process(args, timeout=150, *, on_poll=None,
     try:
         while True:
             callback = _CANCELLED.get()
-            if callback and callback(): raise ProcessError('Image processing cancelled')
+            if callback and callback(): raise ProcessCancelled('Image processing cancelled')
             if time.monotonic() - started > timeout: raise subprocess.TimeoutExpired(args, timeout)
             try:
                 stdout, stderr = process.communicate(timeout=.1)

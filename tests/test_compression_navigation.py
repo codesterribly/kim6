@@ -27,7 +27,7 @@ def drive_compression_dialogs():
     import traceback
 
     leaf = Path(sys.argv[0]).name
-    if leaf not in ('kim_action_dialog.py', 'kim_compress_review.py'):
+    if leaf not in ('kim_compress.py', 'kim_action_dialog.py', 'kim_compress_review.py'):
         return
 
     from kim_photo_selection import ImageCanvas
@@ -47,9 +47,11 @@ def drive_compression_dialogs():
             print(json.dumps(value), file=stream)
 
     def drive(dialog):
+        if type(dialog).__name__ not in ('ActionDialog', 'CompressionReview'):
+            return original_exec(dialog)
         screens = [json.loads(line) for line in events.read_text().splitlines()] if events.exists() else []
         step = scenario['steps'][len(screens)]
-        settings = leaf == 'kim_action_dialog.py'
+        settings = type(dialog).__name__ == 'ActionDialog'
 
         def button(label):
             return next(widget for widget in dialog.findChildren(QPushButton)
@@ -94,13 +96,17 @@ def drive_compression_dialogs():
                     })
                     button('review changes').click()
                 else:
-                    policy = next(widget.text() for widget in dialog.findChildren(QRadioButton)
-                                  if widget.isChecked())
+                    radios = dialog.findChildren(QRadioButton)
+                    policy = next(widget.text() for widget in radios if widget.isChecked())
+                    overwrite_radio = next(widget for widget in radios if widget.text().startswith('Overwrite'))
                     destination = dialog.findChild(QLineEdit)
                     back, apply, cancel = button('back'), button('apply changes'), button('cancel')
                     change = button('change destination') if policy.startswith('Create') else None
                     record({
                         'step': step, 'rows': rows, 'policy': policy.split()[0],
+                        'overwrite_visible': not overwrite_radio.isHidden(),
+                        'overwrite_enabled': overwrite_radio.isEnabled(),
+                        'overwrite_tooltip': overwrite_radio.toolTip(),
                         'columns': [table.horizontalHeaderItem(index).text()
                                     for index in range(table.columnCount())],
                         'labels': [label.text() for label in dialog.findChildren(QLabel)],
@@ -215,15 +221,25 @@ class CompressionNavigationTests(unittest.TestCase):
         directory = self.workspace.path('export')
         directory.mkdir()
         result, screens = self.run_cycle(
-            ['settings', 'directory', 'overwrite', 'back', 'settings', 'create', 'cancel'],
+            ['settings', 'directory', 'back', 'settings', 'cancel'],
             directory,
         )
 
         self.assertEqual([screen['policy'] for screen in screens if 'policy' in screen],
-                         ['Create', 'Create', 'Overwrite', 'Overwrite', 'Create'])
-        self.assertEqual([row[2] for row in screens[2]['rows']], [str(directory)] * 5)
-        self.assertEqual(screens[3]['rows'], screens[5]['rows'])
-        self.assertEqual([row[2] for row in screens[6]['rows']], [str(directory)] * 5)
+                         ['Create', 'Create', 'Create'])
+        for review_screen in (screens[1], screens[2], screens[4]):
+            self.assertTrue(review_screen['overwrite_visible'])
+            self.assertFalse(review_screen['overwrite_enabled'])
+            self.assertEqual(
+                review_screen['overwrite_tooltip'],
+                'Temporarily unavailable pending safe overwrite publication support.',
+            )
+        self.assertEqual(screens[2]['path'], str(directory))
+        self.assertEqual(
+            [row[:2] for row in screens[2]['rows']],
+            [row[:2] for row in screens[4]['rows']],
+        )
+        self.assertEqual(screens[4]['path'], str(directory))
         self.assertNotEqual(result.returncode, 0)
         self.assertFalse(any(map(is_publication_encode, result.calls)))
         self.assertFalse(result.outputs)
@@ -234,10 +250,10 @@ class CompressionNavigationTests(unittest.TestCase):
         self.assertEqual(heading['review'], 'Review Changes')
         self.assertTrue(heading['icons'])
         self.assertIn('5 selected images', screens[1]['labels'])
-        self.assertEqual(screens[1]['columns'], ['Original', 'Planned', 'Destination', 'Status'])
+        self.assertEqual(screens[1]['columns'], ['Original', 'Planned', 'Status'])
         self.assertEqual(screens[1]['change'], 'Change Destination…')
         self.assertEqual(screens[1]['apply'], 'Apply Changes')
-        self.assertIn('Beside each source', screens[1]['labels'])
+        self.assertIn('Destination: Beside each source', screens[1]['labels'])
         self.assertEqual(screens[1]['path'], '')
         self.assertEqual(screens[1]['placeholder'], '')
         self.assertEqual(screens[2]['path'], str(directory))
@@ -254,10 +270,10 @@ class CompressionNavigationTests(unittest.TestCase):
         [preview] = [call for call in result.calls
                      if call['tool'] == 'magick' and not is_publication_encode(call)]
         self.assertEqual(preview['argv'][preview['argv'].index('-quality') + 1], '47')
+        self.assertIn('None', preview['argv'])
+        self.assertIn('jpeg:optimize-coding=true', preview['argv'])
         self.assertFalse(list(self.workspace.root.rglob('compress-previews')))
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(set(result.outputs), {'input/photo 雪_compressed.jpg'})
-        [encoder] = [call['argv'] for call in result.calls if is_publication_encode(call)]
-        self.assertEqual(encoder[encoder.index('-quality') + 1], '47')
-        self.assertIn('None', encoder)
-        self.assertIn('jpeg:optimize-coding=true', encoder)
+        # Artifact reuse avoids a duplicate encode when the verified preview artifact matches.
+        self.assertFalse([call for call in result.calls if is_publication_encode(call)])

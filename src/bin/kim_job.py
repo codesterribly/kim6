@@ -242,16 +242,25 @@ def show_shell_warnings(directory, disclosed=None):
     dialog.resize(660,220); dialog.exec()
 
 
-def compression_result(path):
-    """Consume private job accounting; one result for success, failure or cancellation."""
+def show_compression_result(
+    *,
+    ok: int,
+    failed: int,
+    cancelled: int,
+    skipped: int,
+    original: int,
+    output: int,
+    measured: int,
+    settings: str,
+    stopped: bool,
+    detail_lines: list[str] | tuple[str, ...] = (),
+) -> None:
+    """Present one native compression result for success, failure or cancellation."""
     import gettext
     import sys
     tr = gettext.translation('kimng', localedir=os.environ.get('TEXTDOMAINDIR') or
                              Path(__file__).resolve().parent.parent/'locale', fallback=True).gettext
-    fields = Path(path).read_bytes().decode('utf-8', errors='replace').split('\0')
-    ok, failed, cancelled, skipped, original, output, measured = map(int, fields[:7])
-    settings, stopped = fields[7:9]
-    if stopped == 'true' or cancelled:
+    if stopped or cancelled:
         heading = tr('Compression cancelled. Successfully saved results were kept')
     elif failed and not ok:
         heading = tr('Compression failed')
@@ -261,7 +270,7 @@ def compression_result(path):
         heading = tr('Compression completed')
     lines = [heading, '', tr('Files successfully processed:') + f' {ok}',
              tr('Files failed:') + f' {failed}']
-    if cancelled or skipped or stopped == 'true':
+    if cancelled or skipped or stopped:
         lines += [tr('Files cancelled:') + f' {cancelled}', tr('Files skipped:') + f' {skipped}']
     if measured == ok:
         factor, unit = 1, 'B'
@@ -282,7 +291,7 @@ def compression_result(path):
         lines += ['', tr('No outputs were successfully published; size savings are not applicable.')]
     if settings: lines += ['', tr('Compression settings:'), settings]
     message = '\n'.join(lines)
-    details = '\n'.join(fields[9:-1])
+    details = '\n'.join(detail_lines)
     if not (os.environ.get('DISPLAY') or os.environ.get('WAYLAND_DISPLAY')):
         print(message + ('\n\n' + details if details else ''), file=sys.stderr)
         return
@@ -294,8 +303,27 @@ def compression_result(path):
     dialog.setTextFormat(Qt.PlainText)
     dialog.setText(message)
     if details: dialog.setDetailedText(details)
-    dialog.setIcon(QMessageBox.Warning if failed or cancelled or stopped == 'true' else QMessageBox.Information)
+    dialog.setIcon(QMessageBox.Warning if failed or cancelled or stopped else QMessageBox.Information)
     dialog.exec()
+
+
+def compression_result(path):
+    """Consume private job accounting; one result for success, failure or cancellation."""
+    fields = Path(path).read_bytes().decode('utf-8', errors='replace').split('\0')
+    ok, failed, cancelled, skipped, original, output, measured = map(int, fields[:7])
+    settings, stopped = fields[7:9]
+    show_compression_result(
+        ok=ok,
+        failed=failed,
+        cancelled=cancelled,
+        skipped=skipped,
+        original=original,
+        output=output,
+        measured=measured,
+        settings=settings,
+        stopped=(stopped == 'true'),
+        detail_lines=fields[9:-1],
+    )
 
 
 BATCH_ACTION_NAMES = {

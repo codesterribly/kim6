@@ -1,0 +1,771 @@
+"""Headless Python compression planning, protected inspection, encoding and publication.
+
+This module is intentionally independent of Qt, KDialog and graphical sessions.
+It consumes approved compression plans, reuses verified preview artifacts when
+available, encodes via protected O_NOATIME stdin descriptors, and publishes
+atomically through verified directory descriptors.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+import gettext
+import os
+from pathlib import Path
+import re
+import shutil
+import stat
+import tempfile
+from typing import Callable
+
+from kim_compress_artifact import (
+    ArtifactCache,
+    CompressionOptions,
+    check_source,
+    planned_token,
+    source_token,
+)
+from kim_preview import (
+    PostPublicationDurabilityError,
+    logical_absolute,
+    publish_reviewed_derivative,
+    verify_entry,
+    verify_plan,
+)
+from kim_process import (
+    ProcessCancelled,
+    checkpoint,
+    has_apng_control_chunk,
+    inspection_context,
+    open_inspection_fd,
+    run_process,
+    stage as report_stage,
+)
+from kim_settings_file import read_settings
+
+SUPPORTED_FORMATS = ("JPEG", "PNG", "WEBP", "AVIF")
+_AFFIX_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$")
+_IDENTIFY_RE = re.compile(r"^(JPEG|PNG|WEBP|AVIF) ([1-9][0-9]*) ([1-9][0-9]*) ([1-9][0-9]*)$")
+_PDF_MAGIC = b"%PDF-"
+
+
+def _translator() -> Callable[[str], str]:
+    localedir = os.environ.get("TEXTDOMAINDIR") or str(
+        Path(__file__).resolve().parent.parent / "locale"
+    )
+    return gettext.translation("kimng", localedir=localedir, fallback=True).gettext
+
+
+@dataclass(frozen=True)
+class CompressionRequest:
+    """Validated CLI request for Compression."""
+
+    preset: str  # '', 'recommended', 'maximum', 'custom'
+    interactive: bool
+    quality: int | None
+    png_level: int
+    jpeg_scan: str  # 'Plane' or 'None'
+    jpeg_optimize: bool
+    output_dir: str
+    raw_files: tuple[str, ...]
+    preset_label: str = ""
+
+
+@dataclass(frozen=True)
+class CompressionItemResult:
+    """Structured per-image execution outcome."""
+
+    source: str
+    target: str
+    status: str  # 'ok', 'failed', 'cancelled', 'skipped'
+    error: str = ""
+    format_name: str = ""
+    original_bytes: int = 0
+    output_bytes: int | None = None
+    used_artifact: bool = False
+    durability_warning: str = ""
+
+
+@dataclass
+class CompressionBatchResult:
+    """Structured aggregate batch execution outcome."""
+
+    policy: str
+    options: CompressionOptions
+    results: list[CompressionItemResult] = field(default_factory=list)
+    ok: int = 0
+    failed: int = 0
+    cancelled: int = 0
+    skipped: int = 0
+    original_bytes: int = 0
+    output_bytes: int = 0
+    measured: int = 0
+    formats_used: list[str] = field(default_factory=list)
+    settings_summary: str = ""
+    stopped: bool = False
+    warnings: list[str] = field(default_factory=list)
+
+    def detail_lines(self) -> list[str]:
+        tr = _translator()
+        lines: list[str] = []
+        failed_items = [
+            (f"{r.source}: {r.error}" if r.error else r.source)
+            for r in self.results if r.status == "failed"
+        ]
+        cancelled_items = [r.source for r in self.results if r.status == "cancelled"]
+        skipped_items = [r.source for r in self.results if r.status == "skipped"]
+        if failed_items:
+            lines.append(tr("Failed files (first 10):"))
+            lines.extend(failed_items[:10])
+        if cancelled_items:
+            lines.append(tr("Cancelled files:"))
+            lines.extend(cancelled_items)
+        if skipped_items:
+            lines.append(tr("Skipped files:"))
+            lines.extend(skipped_items)
+        if self.warnings:
+            lines.append(tr("Warnings:"))
+            lines.extend(self.warnings)
+        return lines
+
+    @property
+    def succeeded_all(self) -> bool:
+        return (
+            self.failed == 0
+            and self.cancelled == 0
+            and self.skipped == 0
+            and not self.stopped
+        )
+
+
+def parse_compress_args(argv: list[str] | tuple[str, ...]) -> CompressionRequest:
+    """Parse Compression CLI arguments, preserving all established flags and positional forms."""
+    tr = _translator()
+    args = list(argv)
+    quality_raw = ""
+    output_dir = ""
+    custom = False
+    preset = ""
+    jpeg_scan = ""
+    jpeg_optimize = False
+    interactive = False
+    png_level = 6
+    raw_files: list[str] = []
+
+    if args and args[0].startswith("--"):
+        index = 0
+        while index < len(args):
+            token = args[index]
+            if token == "--recommended":
+                preset = "recommended"
+                index += 1
+            elif token == "--interactive":
+                interactive = True
+                index += 1
+            elif token == "--maximum":
+                preset = "maximum"
+                index += 1
+            elif token == "--quality":
+                if index + 1 >= len(args):
+                    raise ValueError("compress: --quality needs a value")
+                quality_raw = args[index + 1]
+                index += 2
+            elif token == "--jpeg-progressive":
+                if jpeg_scan:
+                    raise ValueError("compress: select one JPEG scan mode")
+                jpeg_scan = "Plane"
+                index += 1
+            elif token == "--jpeg-baseline":
+                if jpeg_scan:
+                    raise ValueError("compress: select one JPEG scan mode")
+                jpeg_scan = "None"
+                index += 1
+            elif token == "--jpeg-optimize":
+                jpeg_optimize = True
+                index += 1
+            elif token == "--output-dir":
+                if index + 1 >= len(args):
+                    raise ValueError("compress: --output-dir needs a value")
+                output_dir = args[index + 1]
+                index += 2
+            elif token == "--custom":
+                custom = True
+                index += 1
+            elif token == "--":
+                raw_files.extend(args[index + 1:])
+                break
+            else:
+                raise ValueError(f"compress: unknown option {token}")
+    else:
+        if len(args) >= 1:
+            quality_raw = args[0]
+        if len(args) >= 2:
+            output_dir = args[1]
+        if len(args) >= 3:
+            raw_files.extend(args[2:])
+
+    if custom:
+        preset = "custom"
+        interactive = True
+
+    if interactive and not preset:
+        raise ValueError("compress: --interactive requires --recommended, --maximum or --custom")
+
+    preset_label = ""
+    if preset == "maximum":
+        quality_raw = "70"
+        png_level = 9
+        preset_label = tr("Maximum")
+    elif preset == "recommended":
+        quality_raw = "85"
+        preset_label = tr("Recommended")
+    elif preset == "custom":
+        preset_label = tr("Custom")
+
+    quality: int | None = None
+    if not interactive:
+        if not re.fullmatch(r"[0-9]{1,3}", quality_raw):
+            raise ValueError(tr("Compression quality must be 1-100."))
+        quality = int(quality_raw, 10)
+        if not 1 <= quality <= 100:
+            raise ValueError(tr("Compression quality must be 1-100."))
+    elif quality_raw:
+        if re.fullmatch(r"[0-9]{1,3}", quality_raw):
+            parsed = int(quality_raw, 10)
+            if 1 <= parsed <= 100:
+                quality = parsed
+
+    return CompressionRequest(
+        preset=preset,
+        interactive=interactive,
+        quality=quality,
+        png_level=png_level,
+        jpeg_scan=jpeg_scan or "Plane",
+        jpeg_optimize=jpeg_optimize,
+        output_dir=output_dir,
+        raw_files=tuple(raw_files),
+        preset_label=preset_label,
+    )
+
+
+def load_compression_affix(env: dict[str, str] | None = None) -> tuple[str, str]:
+    """Return validated (affix, position) from KIMng settings.conf and environment.
+
+    Missing settings.conf yields defaults; malformed settings.conf raises ValueError.
+    """
+    environ = os.environ if env is None else env
+    xdg_config = environ.get("XDG_CONFIG_HOME") or str(Path.home() / ".config")
+    settings_path = Path(xdg_config) / "kimng" / "settings.conf"
+
+    values: dict[str, str] = {}
+    for key, value in read_settings(settings_path):
+        values[key] = value
+
+    for key in ("KIM_AFFIX_COMPRESSED", "KIM_NAME_AFFIX_POSITION"):
+        if key in environ:
+            values[key] = environ[key]
+
+    affix_raw = values.get("KIM_AFFIX_COMPRESSED", "")
+    affix = affix_raw if _AFFIX_RE.fullmatch(affix_raw) else "compressed"
+    pos_raw = values.get("KIM_NAME_AFFIX_POSITION", "suffix")
+    position = "prefix" if pos_raw == "prefix" else "suffix"
+    return affix, position
+
+
+def _is_pdf_fd(fd: int) -> bool:
+    header = os.pread(fd, 5, 0)
+    return header == _PDF_MAGIC
+
+
+def collect_valid_sources(raw_paths: list[str] | tuple[str, ...]) -> list[str]:
+    """Validate selected regular image files, preserving logical directory aliases."""
+    valid: list[str] = []
+    seen_identities: set[tuple[int, int]] = set()
+
+    for raw in raw_paths:
+        if not raw or "\n" in raw or "\r" in raw:
+            raise ValueError(f"Unsupported source path: {raw!r}")
+        logical = logical_absolute(raw)
+        try:
+            fd = open_inspection_fd(logical)
+        except OSError as exc:
+            raise ValueError(f"Cannot inspect source file {logical}: {exc}") from exc
+        try:
+            info = os.fstat(fd)
+            if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+                raise ValueError(f"Source must be an independent regular file: {logical}")
+            if _is_pdf_fd(fd):
+                continue
+            key = (info.st_dev, info.st_ino)
+            if key in seen_identities:
+                raise ValueError(f"The same file was selected more than once: {logical}")
+            seen_identities.add(key)
+        finally:
+            os.close(fd)
+        valid.append(logical)
+
+    return valid
+
+
+MAX_AUX_INSPECTION_BYTES = 128 * 1024 * 1024
+
+
+def _verify_jpeg_has_no_auxiliary_payload(fd: int, size: int) -> None:
+    """Fail-closed check ensuring a JPEG has no HDR, SEF, Motion Photo or unknown trailer.
+
+    Uses bounded reads with cancellation checkpoints, reuses kim_jpeg_gainmap.scan,
+    inspects all APP segments (including multiple XMP packets), and distinguishes
+    resource-limit errors from confirmed auxiliary content or malformed structure.
+    """
+    checkpoint()
+    if size <= 4:
+        raise ValueError("Malformed or truncated JPEG structure; cannot verify absence of auxiliary content")
+    if size > MAX_AUX_INSPECTION_BYTES:
+        raise ValueError("JPEG exceeds the 128 MiB auxiliary-content inspection limit")
+
+    chunks: list[bytes] = []
+    offset = 0
+    while offset < size:
+        checkpoint()
+        block = os.pread(fd, min(1024 * 1024, size - offset), offset)
+        if not block:
+            break
+        chunks.append(block)
+        offset += len(block)
+
+    data = b"".join(chunks)
+    if len(data) != size or not data.startswith(b"\xff\xd8"):
+        raise ValueError("Malformed or unreadable JPEG structure; cannot verify absence of auxiliary content")
+
+    from kim_jpeg_gainmap import EXTENDED_XMP, ISO, MPF, XMP, GainMapError, payload, scan
+
+    try:
+        end, segments = scan(data)
+    except GainMapError as exc:
+        raise ValueError(
+            "Malformed or unreadable JPEG structure; cannot verify absence of auxiliary content: "
+            + str(exc)
+        ) from exc
+
+    if end < len(data):
+        if data.endswith(b"SEFT"):
+            raise ValueError("Compression cannot safely preserve Samsung SEF auxiliary content")
+        raise ValueError(
+            "Compression cannot safely preserve HDR gain-map, Motion Photo, or appended auxiliary JPEG content"
+        )
+
+    for seg in segments:
+        if seg.marker == 0xE2:
+            p = payload(data, seg)
+            if p.startswith(MPF) or p.startswith(ISO):
+                raise ValueError(
+                    "Compression cannot safely preserve HDR gain-map or MPF auxiliary content"
+                )
+        elif seg.marker == 0xE1:
+            p = payload(data, seg)
+            if p.startswith(EXTENDED_XMP):
+                raise ValueError(
+                    "Compression cannot safely preserve Extended XMP auxiliary content"
+                )
+            if p.startswith(XMP):
+                pkt = p[len(XMP):]
+                if (
+                    b"Container:Directory" in pkt
+                    or b"MicroVideo" in pkt
+                    or b"MotionPhoto" in pkt
+                    or b"hdrgm:" in pkt
+                ):
+                    raise ValueError(
+                        "Compression cannot safely preserve HDR gain-map or Motion Photo metadata"
+                    )
+
+
+def check_compression_eligibility(
+    source: Path,
+    expected_token: tuple[int, ...] | None = None,
+    *,
+    limits: tuple[str, ...] = (),
+    env: dict[str, str] | None = None,
+    timeout: int = 60,
+) -> tuple[str, int, int]:
+    """Shared headless eligibility & format inspection boundary (R02, R03).
+
+    Identifies actual format and dimensions via protected O_NOATIME stdin,
+    rejects APNG and multi-frame images, and fails closed on JPEG HDR/SEF/Motion
+    Photo/malformed auxiliary structures.
+    """
+    checkpoint()
+    with os.fdopen(open_inspection_fd(source), "rb") as stream:
+        info = os.fstat(stream.fileno())
+        observed = source_token(info)
+        if expected_token is not None and observed != expected_token:
+            raise ValueError("Source changed while opening for compression")
+        token = expected_token if expected_token is not None else observed
+
+        completed = run_process(
+            ["identify", *limits, "-regard-warnings", "-ping", "-format", "%m %w %h %n\n", "-"],
+            stdin=stream,
+            timeout=timeout,
+            env=env,
+        )
+        if completed.returncode != 0:
+            detail = completed.stderr.decode("utf-8", errors="replace").strip()
+            raise ValueError(detail or "Could not identify source image")
+
+        lines = completed.stdout.decode("ascii", errors="replace").strip().splitlines()
+        if len(lines) != 1:
+            raise ValueError("Compression requires a single-frame JPEG, PNG, WebP or AVIF image")
+
+        match = _IDENTIFY_RE.fullmatch(lines[0].strip())
+        if not match:
+            raise ValueError("Unsupported format for compression")
+
+        coder = match.group(1)
+        width = int(match.group(2))
+        height = int(match.group(3))
+        if int(match.group(4)) != 1:
+            raise ValueError("Compression requires a single-frame JPEG, PNG, WebP or AVIF image")
+
+        if coder == "PNG" and has_apng_control_chunk(os.dup(stream.fileno())):
+            raise ValueError("Animated PNG cannot be compressed as a still image")
+
+        if coder == "JPEG":
+            _verify_jpeg_has_no_auxiliary_payload(stream.fileno(), info.st_size)
+
+        if source_token(os.fstat(stream.fileno())) != token:
+            raise ValueError("Source changed during compression inspection")
+
+    check_source(source, token)
+    return coder, width, height
+
+
+inspect_compression_source = check_compression_eligibility
+
+
+def encode_compression_image(
+    source: Path,
+    expected_token: tuple[int, ...],
+    coder: str,
+    options: CompressionOptions,
+    output_path: Path,
+    *,
+    limits: tuple[str, ...] = (),
+    timeout: int = 180,
+    env: dict[str, str] | None = None,
+) -> None:
+    """Single authoritative headless encoder used by both preview and final execution (R07)."""
+    checkpoint()
+    with os.fdopen(open_inspection_fd(source), "rb") as stream:
+        if source_token(os.fstat(stream.fileno())) != expected_token:
+            raise ValueError("Source changed before encoding")
+
+        cmd = [
+            "magick",
+            *limits,
+            f"{coder}:-",
+            "+profile",
+            "!{icc,exif}",
+            "+set",
+            "comment",
+            *options.flags(coder),
+            f"{coder}:{output_path}",
+        ]
+        completed = run_process(cmd, stdin=stream, timeout=timeout, env=env)
+        if completed.returncode != 0:
+            detail = completed.stderr.decode("utf-8", errors="replace").strip()
+            raise ValueError(detail or "Compression encoder failed")
+
+        if source_token(os.fstat(stream.fileno())) != expected_token:
+            raise ValueError("Source changed during encoding")
+
+    check_source(source, expected_token)
+
+
+encode_compression_source = encode_compression_image
+
+
+def verify_staged_output(stage_path: Path, expected_coder: str, expected_w: int, expected_h: int) -> None:
+    """Verify the staged encoded file is non-empty and decodes to the exact format & dimensions."""
+    checkpoint()
+    if not stage_path.is_file() or stage_path.stat().st_size == 0:
+        raise ValueError("Compression encoder produced no output")
+    with open(stage_path, "rb") as stream:
+        completed = run_process(
+            ["identify", "-regard-warnings", "+ping", "-format", "%m %w %h %n\n", "-"],
+            stdin=stream,
+            timeout=60,
+        )
+    if completed.returncode != 0:
+        detail = completed.stderr.decode("utf-8", errors="replace").strip()
+        raise ValueError(detail or "Encoded output failed verification")
+    actual = completed.stdout.decode("ascii", errors="replace").strip()
+    if actual != f"{expected_coder} {expected_w} {expected_h} 1":
+        raise ValueError(
+            f"Encoded output format or dimensions mismatch (expected {expected_coder} {expected_w}x{expected_h}, got {actual!r})"
+        )
+
+
+def _format_settings_summary(
+    options: CompressionOptions,
+    formats_used: list[str],
+    preset_label: str = "",
+    preset_adjusted: bool = False,
+) -> str:
+    tr = _translator()
+    sections: list[str] = []
+    if preset_label:
+        label = preset_label
+        if preset_adjusted and label != tr("Custom"):
+            label = f"{label} {tr('(adjusted)')}"
+        sections.append(f"{tr('Starting preset:')} {label}")
+
+    for fmt in formats_used:
+        if fmt == "JPEG":
+            prog = tr("No") if options.jpeg_scan == "None" else tr("Yes")
+            opt = tr("Yes") if options.jpeg_optimize else tr("No")
+            sections.append(
+                f"{tr('JPEG quality:')} {options.jpeg_quality}\n"
+                f"{tr('Progressive JPEG:')} {prog}\n"
+                f"{tr('JPEG Huffman optimization:')} {opt}"
+            )
+        elif fmt == "PNG":
+            sections.append(f"{tr('Compression level:')} {options.png_level}")
+        elif fmt == "WEBP":
+            sections.append(f"{tr('WebP lossy quality:')} {options.webp_quality}")
+        elif fmt == "AVIF":
+            sections.append(f"{tr('AVIF lossy quality:')} {options.avif_quality}")
+
+    return "\n\n".join(sections)
+
+
+def _stage_filename(target: Path) -> str:
+    name = target.name
+    if "." in name and not (name.startswith(".") and name.count(".") == 1):
+        ext = "." + name.rsplit(".", 1)[1]
+    else:
+        ext = ""
+    return f"output{ext}"
+
+
+def execute_compression(
+    approved_plan: dict,
+    artifact_cache: ArtifactCache | None = None,
+    *,
+    progress: Callable[[int, int, str, str], None] | None = None,
+    on_item_done: Callable[[CompressionItemResult], None] | None = None,
+    cancelled: Callable[[], bool] | None = None,
+    preset_label: str = "",
+    preset_adjusted: bool = False,
+) -> CompressionBatchResult:
+    """Execute one exact, verified Compression plan headlessly.
+
+    Never launches dialogs, allocates new filenames, changes settings,
+    or refreshes source identities.
+    """
+    if approved_plan.get("operation") != "compress":
+        raise ValueError("Expected an approved compression plan")
+
+    policy = approved_plan.get("policy")
+    if policy == "overwrite":
+        raise ValueError(
+            "Overwrite publication is temporarily unavailable pending safe overwrite publication support."
+        )
+    if policy != "create":
+        raise ValueError("Invalid compression plan policy")
+
+    raw_options = approved_plan.get("config", {}).get("options")
+    if not isinstance(raw_options, list) or len(raw_options) != 6:
+        raise ValueError("Invalid compression plan options")
+
+    options = CompressionOptions.from_args(*raw_options)
+    verify_plan(approved_plan)
+
+    entries = list(approved_plan["entries"])
+    total = len(entries)
+    batch = CompressionBatchResult(policy=policy, options=options)
+
+    def _is_cancelled() -> bool:
+        return bool(cancelled is not None and cancelled())
+
+    def _record(item: CompressionItemResult) -> None:
+        batch.results.append(item)
+        if item.status == "ok":
+            batch.ok += 1
+            if item.output_bytes is not None:
+                batch.original_bytes += item.original_bytes
+                batch.output_bytes += item.output_bytes
+                batch.measured += 1
+            if item.durability_warning:
+                batch.warnings.append(f"{item.target}: {item.durability_warning}")
+        elif item.status == "failed":
+            batch.failed += 1
+        elif item.status == "cancelled":
+            batch.cancelled += 1
+        elif item.status == "skipped":
+            batch.skipped += 1
+        if on_item_done is not None:
+            on_item_done(item)
+
+    for index, entry in enumerate(entries, start=1):
+        source_str = entry["source"]
+        target_str = entry.get("target", "")
+        source_path = Path(source_str)
+        target_path = Path(target_str)
+
+        if _is_cancelled():
+            batch.stopped = True
+            for remaining in entries[index - 1:]:
+                _record(
+                    CompressionItemResult(
+                        source=remaining["source"],
+                        target=remaining.get("target", ""),
+                        status="skipped",
+                    )
+                )
+            break
+
+        if progress is not None:
+            progress(index, total, source_str, "Inspecting source")
+
+        if entry.get("status") != "change" or not target_str:
+            _record(
+                CompressionItemResult(
+                    source=source_str,
+                    target=target_str,
+                    status="failed",
+                    error="Entry is not approved for compression",
+                )
+            )
+            continue
+
+        expected_token = tuple(entry["identity"][:5])
+        stamp = entry.get("stamp", "")
+        if stamp and planned_token(stamp) != expected_token:
+            _record(
+                CompressionItemResult(
+                    source=source_str,
+                    target=target_str,
+                    status="failed",
+                    error="Compression source token does not match approval",
+                )
+            )
+            continue
+
+        original_bytes = int(expected_token[2])
+        source_mode = stat.S_IMODE(int(entry["identity"][5]))
+        stage_dir: Path | None = None
+
+        try:
+            with inspection_context(
+                progress=(
+                    (lambda msg, idx=index, src=source_str: progress(idx, total, src, msg))
+                    if progress is not None
+                    else None
+                ),
+                cancelled=_is_cancelled,
+            ):
+                verify_entry(entry)
+                checkpoint()
+
+                coder, width, height = check_compression_eligibility(source_path, expected_token)
+                if coder not in batch.formats_used:
+                    batch.formats_used.append(coder)
+
+                verify_entry(entry)
+                checkpoint()
+
+                physical_parent = target_path.parent.resolve(strict=True)
+                stage_dir = Path(
+                    tempfile.mkdtemp(prefix=".kimng-stage.", dir=str(physical_parent))
+                )
+                os.chmod(stage_dir, 0o700)
+                stage_path = stage_dir / _stage_filename(target_path)
+
+                used_artifact = False
+                if artifact_cache is not None:
+                    report_stage("Checking verified preview artifact")
+                    # Invalid/corrupt artifacts raise ValueError and fail closed.
+                    # Only False (missing artifact) falls through to normal encoding.
+                    used_artifact = artifact_cache.stage(
+                        source_path, expected_token, options, stage_path
+                    )
+
+                if not used_artifact:
+                    report_stage("Compressing image")
+                    encode_compression_image(
+                        source_path, expected_token, coder, options, stage_path
+                    )
+
+                report_stage("Verifying output")
+                verify_staged_output(stage_path, coder, width, height)
+                os.chmod(stage_path, source_mode)
+
+                # Capture verified staged output size BEFORE publication (R13).
+                staged_size = stage_path.stat().st_size
+
+                checkpoint()
+                verify_entry(entry)
+
+                report_stage("Writing / publishing output")
+                durability_warning = ""
+                try:
+                    if entry.get("publication") != "create":
+                        raise ValueError(
+                            "Overwrite publication is temporarily unavailable pending safe overwrite publication support."
+                        )
+                    publish_reviewed_derivative(entry, stage_path)
+                except PostPublicationDurabilityError as exc:
+                    # Publication already succeeded irreversibly; record as committed with warning (R11).
+                    durability_warning = str(exc)
+
+                _record(
+                    CompressionItemResult(
+                        source=source_str,
+                        target=target_str,
+                        status="ok",
+                        format_name=coder,
+                        original_bytes=original_bytes,
+                        output_bytes=staged_size,
+                        used_artifact=used_artifact,
+                        durability_warning=durability_warning,
+                    )
+                )
+
+        except ProcessCancelled:
+            batch.stopped = True
+            _record(
+                CompressionItemResult(
+                    source=source_str,
+                    target=target_str,
+                    status="cancelled",
+                )
+            )
+            for remaining in entries[index:]:
+                _record(
+                    CompressionItemResult(
+                        source=remaining["source"],
+                        target=remaining.get("target", ""),
+                        status="skipped",
+                    )
+                )
+            break
+        except Exception as exc:
+            _record(
+                CompressionItemResult(
+                    source=source_str,
+                    target=target_str,
+                    status="failed",
+                    error=str(exc),
+                )
+            )
+        finally:
+            if stage_dir is not None and stage_dir.exists():
+                shutil.rmtree(stage_dir, ignore_errors=True)
+
+    batch.settings_summary = _format_settings_summary(
+        options,
+        batch.formats_used,
+        preset_label=preset_label,
+        preset_adjusted=preset_adjusted,
+    )
+    return batch

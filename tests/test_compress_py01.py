@@ -1,0 +1,859 @@
+"""Focused PY-01 Compression qualification tests (CMP-01 through CMP-11)."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+SRC_BIN = Path(__file__).resolve().parents[1] / "src" / "bin"
+if str(SRC_BIN) not in sys.path:
+    sys.path.insert(0, str(SRC_BIN))
+
+import kim_compress_artifact as kca
+import kim_compress_core as kcc
+import kim_preview
+kp = kim_preview
+
+HDR_FIXTURES = Path(__file__).resolve().parent / "fixtures" / "hdr"
+
+
+def _default_options() -> list[str]:
+    return ["80", "80", "55", "6", "Plane", "false"]
+
+
+def _make_image(path: Path, fmt: str, size: str = "32x24") -> Path:
+    subprocess.run(
+        ["magick", "-size", size, "gradient:blue-red", f"{fmt}:{path}"],
+        check=True,
+        capture_output=True,
+    )
+    return path
+
+
+def _observe(path: Path):
+    st = os.lstat(path)
+    fd = os.open(path, os.O_RDONLY | os.O_NOATIME | os.O_NOFOLLOW)
+    try:
+        data = os.read(fd, st.st_size + 1)
+    finally:
+        os.close(fd)
+    return (
+        hashlib.sha256(data).hexdigest(),
+        st.st_size,
+        st.st_atime_ns,
+        st.st_mtime_ns,
+        st.st_ctime_ns,
+    )
+
+
+def _plan_for(
+    sources: list[Path],
+    *,
+    policy: str = "create",
+    destination: str = "",
+    options: kca.CompressionOptions | None = None,
+    plan_file: Path,
+) -> dict:
+    opts = options or kca.CompressionOptions(80, 75, 65, 6, "Plane", True)
+    opt_args = [
+        str(opts.jpeg_quality),
+        str(opts.webp_quality),
+        str(opts.avif_quality),
+        str(opts.png_level),
+        opts.jpeg_scan,
+        "true" if opts.jpeg_optimize else "false",
+    ]
+    kim_preview.prepare_compression_plan(
+        str(plan_file),
+        policy,
+        destination,
+        "compressed",
+        "suffix",
+        "",
+        opt_args,
+        [str(s) for s in sources],
+    )
+    return json.loads(plan_file.read_text())
+
+
+class Py01HeadlessAndCliTests(unittest.TestCase):
+    def test_headless_core_imports_without_qt(self):
+        code = (
+            "import sys\n"
+            f"sys.path.insert(0, {str(SRC_BIN)!r})\n"
+            "import kim_compress_core\n"
+            "assert not any(m.startswith('PySide6') for m in sys.modules), list(sys.modules)\n"
+        )
+        res = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
+        self.assertEqual(res.returncode, 0, res.stderr)
+
+    def test_cli_arg_parsing_presets_flags_and_positional(self):
+        r1 = kcc.parse_compress_args(["--recommended", "--interactive", "--", "/tmp/a.jpg"])
+        self.assertEqual((r1.preset, r1.interactive, r1.quality, r1.png_level), ("recommended", True, 85, 6))
+
+        r2 = kcc.parse_compress_args(["--maximum", "--interactive", "--", "/tmp/a.jpg"])
+        self.assertEqual((r2.preset, r2.interactive, r2.quality, r2.png_level), ("maximum", True, 70, 9))
+
+        r3 = kcc.parse_compress_args(["--custom", "--", "/tmp/a.jpg"])
+        self.assertEqual((r3.preset, r3.interactive), ("custom", True))
+
+        r4 = kcc.parse_compress_args(["08", "/tmp/out", "/tmp/a.jpg"])
+        self.assertEqual((r4.quality, r4.output_dir, r4.raw_files), (8, "/tmp/out", ("/tmp/a.jpg",)))
+
+        r5 = kcc.parse_compress_args(["--quality", "72", "--jpeg-baseline", "--jpeg-optimize", "--output-dir", "/tmp/o", "--", "/tmp/a.jpg"])
+        self.assertEqual((r5.quality, r5.jpeg_scan, r5.jpeg_optimize, r5.output_dir), (72, "None", True, "/tmp/o"))
+
+
+class Py01ExecutionAndSafetyTests(unittest.TestCase):
+    def test_all_four_formats_and_protected_source_integrity(self):
+        with tempfile.TemporaryDirectory() as td:
+            td_path = Path(td)
+            sources = [
+                _make_image(td_path / "a.jpg", "JPEG"),
+                _make_image(td_path / "b.png", "PNG"),
+                _make_image(td_path / "c.webp", "WEBP"),
+                _make_image(td_path / "d.avif", "AVIF"),
+            ]
+            # Also test PNG content named .jpg retains PNG format
+            misnamed = _make_image(td_path / "misnamed.jpg", "PNG")
+            sources.append(misnamed)
+
+            before = {s: _observe(s) for s in sources}
+            plan = _plan_for(sources, plan_file=td_path / "plan.json")
+            batch = kcc.execute_compression(plan, preset_label="Recommended")
+
+            self.assertTrue(batch.succeeded_all, batch.results)
+            self.assertEqual(batch.ok, 5)
+            self.assertEqual(batch.measured, 5)
+            self.assertGreater(batch.original_bytes, 0)
+            self.assertGreater(batch.output_bytes, 0)
+            self.assertIn("JPEG quality:", batch.settings_summary)
+            self.assertIn("Compression level:", batch.settings_summary)
+            self.assertIn("WebP lossy quality:", batch.settings_summary)
+            self.assertIn("AVIF lossy quality:", batch.settings_summary)
+
+            for s in sources:
+                self.assertEqual(_observe(s), before[s], f"Source mutated: {s}")
+
+            # Verify misnamed.jpg output is actually PNG
+            misnamed_out = td_path / "misnamed_compressed.jpg"
+            fmt = subprocess.check_output(
+                ["identify", "-format", "%m", str(misnamed_out)], text=True
+            ).strip()
+            self.assertEqual(fmt, "PNG")
+            self.assertFalse(list(td_path.rglob(".kimng-stage.*")))
+
+    def test_artifact_cache_hit_miss_and_corrupt_rejection(self):
+        with tempfile.TemporaryDirectory() as td:
+            td_path = Path(td)
+            src = _make_image(td_path / "pic.jpg", "JPEG")
+            opts = kca.CompressionOptions(80, 75, 65, 6, "Plane", True)
+            plan = _plan_for([src], options=opts, plan_file=td_path / "plan.json")
+            cache_dir = td_path / "artifacts"
+            cache = kca.ArtifactCache(cache_dir)
+
+            # Pre-populate a valid artifact
+            encoded = td_path / "pre.jpg"
+            encoded.write_bytes(src.read_bytes())
+            tok = tuple(plan["entries"][0]["identity"][:5])
+            self.assertTrue(cache.retain(src, tok, opts, encoded))
+
+            # 1. Cache hit must NOT call encode_compression_source
+            with patch.object(kcc, "encode_compression_source", side_effect=AssertionError("should use artifact")):
+                batch = kcc.execute_compression(plan, artifact_cache=cache)
+            self.assertTrue(batch.succeeded_all, batch.results)
+            self.assertTrue(batch.results[0].used_artifact)
+
+            # 2. Corrupt artifact must fail closed (NOT silently re-encode)
+            src2 = _make_image(td_path / "pic2.jpg", "JPEG")
+            plan2 = _plan_for([src2], options=opts, plan_file=td_path / "plan2.json")
+            encoded2 = td_path / "pre2.jpg"
+            encoded2.write_bytes(src2.read_bytes())
+            tok2 = tuple(plan2["entries"][0]["identity"][:5])
+            self.assertTrue(cache.retain(src2, tok2, opts, encoded2))
+            key2 = kca.artifact_key(src2, tok2, opts)
+            (cache_dir / key2 / "encoded").write_bytes(b"corrupted-bytes")
+
+            with patch.object(kcc, "encode_compression_source", side_effect=AssertionError("must not fall back on corrupt artifact")):
+                batch2 = kcc.execute_compression(plan2, artifact_cache=cache)
+            self.assertEqual(batch2.ok, 0)
+            self.assertEqual(batch2.failed, 1)
+            self.assertFalse((td_path / "pic2_compressed.jpg").exists())
+
+    def test_changed_source_and_late_collision_fail_closed(self):
+        with tempfile.TemporaryDirectory() as td:
+            td_path = Path(td)
+            src1 = _make_image(td_path / "changed.jpg", "JPEG")
+            plan1 = _plan_for([src1], plan_file=td_path / "plan1.json")
+            # Upfront changed source is rejected by verify_plan before execution begins
+            src1.write_bytes(src1.read_bytes() + b"\x00")
+            with self.assertRaises(ValueError):
+                kcc.execute_compression(plan1)
+            self.assertFalse((td_path / "changed_compressed.jpg").exists())
+
+            # Mid-batch late collision fails closed without overwriting occupied target
+            src2 = _make_image(td_path / "first.jpg", "JPEG")
+            src3 = _make_image(td_path / "collide.jpg", "JPEG")
+            plan2 = _plan_for([src2, src3], plan_file=td_path / "plan2.json")
+            late = td_path / "collide_compressed.jpg"
+
+            def inject_late_collision(idx, _tot, _src, stg):
+                if idx == 2 and stg == "Inspecting source" and not late.exists():
+                    late.write_bytes(b"do-not-overwrite")
+
+            batch = kcc.execute_compression(plan2, progress=inject_late_collision)
+            self.assertEqual(batch.ok, 1)
+            self.assertEqual(batch.failed, 1)
+            self.assertEqual(late.read_bytes(), b"do-not-overwrite")
+
+    def test_in_process_review_back_destination_policy_and_apply(self):
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from PySide6.QtCore import QTimer
+        from PySide6.QtWidgets import QApplication, QDialog, QPushButton
+        import kim_compress_review as kcr
+
+        _app = QApplication.instance() or QApplication([])
+        with tempfile.TemporaryDirectory() as td:
+            td_path = Path(td)
+            src = _make_image(td_path / "nav.jpg", "JPEG")
+            opts = kca.CompressionOptions(80, 75, 65, 6, "Plane", True)
+            plan = _plan_for([src], options=opts, plan_file=td_path / "plan.json")
+
+            # Drive Back button in-process
+            orig_exec = QDialog.exec
+
+            def click_back(dialog):
+                def _go():
+                    btn = next(
+                        b for b in dialog.findChildren(QPushButton)
+                        if b.text().replace("&", "").casefold() == "back"
+                    )
+                    btn.click()
+                QTimer.singleShot(25, _go)
+                return orig_exec(dialog)
+
+            with patch.object(QDialog, "exec", click_back):
+                outcome = kcr.run_compression_review(
+                    plan,
+                    policy="create",
+                    destination="",
+                    interactive=True,
+                    options=opts,
+                    cache_dir=td_path / "previews",
+                    artifact_dir=td_path / "artifacts",
+                )
+            self.assertEqual(outcome.action, "back")
+            self.assertIsNone(outcome.approved_plan)
+
+    def test_directory_alias_and_mixed_source_directories(self):
+        with tempfile.TemporaryDirectory() as td:
+            td_path = Path(td)
+            real_a = td_path / "real_a"
+            real_b = td_path / "real_b"
+            real_a.mkdir()
+            real_b.mkdir()
+            alias_a = td_path / "alias_a"
+            alias_a.symlink_to(real_a)
+
+            src_a = _make_image(real_a / "one.jpg", "JPEG")
+            src_b = _make_image(real_b / "two.png", "PNG")
+            before_a = _observe(src_a)
+            before_b = _observe(src_b)
+
+            plan = _plan_for([alias_a / "one.jpg", src_b], plan_file=td_path / "plan.json")
+            batch = kcc.execute_compression(plan)
+            self.assertTrue(batch.succeeded_all, batch.results)
+            self.assertTrue((alias_a / "one_compressed.jpg").is_file())
+            self.assertTrue((real_b / "two_compressed.png").is_file())
+            self.assertEqual(_observe(src_a), before_a)
+            self.assertEqual(_observe(src_b), before_b)
+
+    def test_r01_create_only_restriction_across_ui_controller_planner_and_executor(self):
+        from unittest import mock
+        from PySide6.QtCore import QTimer
+        from PySide6.QtWidgets import QDialog, QRadioButton
+        import kim_compress as kc
+        import kim_compress_review as kcr
+
+        # 1. Unsafe overwrite publisher removed (no unused implementation retained).
+        self.assertFalse(hasattr(kp, "publish_reviewed_overwrite"))
+
+        with tempfile.TemporaryDirectory() as td:
+            td_path = Path(td)
+            src = _make_image(td_path / "over.jpg", "JPEG")
+            before = _observe(src)
+
+            # 2. Planner boundary rejects overwrite policy.
+            with self.assertRaises(ValueError) as plan_ctx:
+                kp.build_compression_plan(
+                    "overwrite", "", "compressed", "suffix", _default_options(), [str(src)]
+                )
+            self.assertIn("temporarily unavailable", str(plan_ctx.exception).lower())
+
+            # 3. Headless execution boundary rejects overwrite plan AND overwrite entry.
+            valid_create_plan = kp.build_compression_plan(
+                "create", "", "compressed", "suffix", _default_options(), [str(src)]
+            )
+            crafted_overwrite_plan = {**valid_create_plan, "policy": "overwrite"}
+            with self.assertRaises(ValueError) as exec_ctx:
+                kcc.execute_compression(crafted_overwrite_plan)
+            self.assertIn("temporarily unavailable", str(exec_ctx.exception).lower())
+
+            crafted_entry_plan = {
+                **valid_create_plan,
+                "entries": [{**valid_create_plan["entries"][0], "publication": "overwrite"}],
+            }
+            batch_entry = kcc.execute_compression(crafted_entry_plan)
+            self.assertEqual(batch_entry.ok, 0)
+            self.assertEqual(batch_entry.failed, 1)
+            self.assertIn("temporarily unavailable", batch_entry.results[0].error.lower())
+            self.assertEqual(_observe(src), before)
+
+            # 4. Review UI keeps Overwrite visible but disabled with exact tooltip,
+            #    always selects Create new files, and rejects policy='overwrite'.
+            opts = kca.CompressionOptions.from_args(*_default_options())
+            with self.assertRaises(ValueError):
+                kcr.run_compression_review(
+                    valid_create_plan,
+                    policy="overwrite",
+                    destination="",
+                    interactive=False,
+                    options=opts,
+                    cache_dir=td_path / "c1",
+                    artifact_dir=td_path / "a1",
+                )
+
+            ui_state = {}
+            original_exec = QDialog.exec
+
+            def _inspect_review(dialog):
+                def _check():
+                    radios = dialog.findChildren(QRadioButton)
+                    create_btn = next(r for r in radios if r.text().startswith("Create"))
+                    overwrite_btn = next(r for r in radios if r.text().startswith("Overwrite"))
+                    ui_state["create_checked"] = create_btn.isChecked()
+                    ui_state["overwrite_visible"] = not overwrite_btn.isHidden()
+                    ui_state["overwrite_enabled"] = overwrite_btn.isEnabled()
+                    ui_state["overwrite_checked"] = overwrite_btn.isChecked()
+                    ui_state["overwrite_tooltip"] = overwrite_btn.toolTip()
+                    dialog.reject()
+                QTimer.singleShot(0, _check)
+                return original_exec(dialog)
+
+            QDialog.exec = _inspect_review
+            try:
+                outcome = kcr.run_compression_review(
+                    valid_create_plan,
+                    policy="create",
+                    destination="",
+                    interactive=False,
+                    options=opts,
+                    cache_dir=td_path / "c2",
+                    artifact_dir=td_path / "a2",
+                )
+            finally:
+                QDialog.exec = original_exec
+
+            self.assertEqual(outcome.action, "cancel")
+            self.assertTrue(ui_state["create_checked"])
+            self.assertTrue(ui_state["overwrite_visible"])
+            self.assertFalse(ui_state["overwrite_enabled"])
+            self.assertFalse(ui_state["overwrite_checked"])
+            self.assertEqual(
+                ui_state["overwrite_tooltip"],
+                "Temporarily unavailable pending safe overwrite publication support.",
+            )
+
+            # 5. Controller rejects overwrite policy requests cleanly without modifying source.
+            with mock.patch.object(
+                kcr,
+                "run_compression_review",
+                return_value=kcr.ReviewOutcome(action="policy", value="overwrite"),
+            ), mock.patch.object(kc, "_show_error") as show_err:
+                rc = kc.run_compression_workflow(["--quality", "80", "--", str(src)])
+            self.assertEqual(rc, 1)
+            show_err.assert_called_once()
+            self.assertIn("temporarily unavailable", show_err.call_args[0][1].lower())
+            self.assertEqual(_observe(src), before)
+            self.assertFalse((td_path / "over_compressed.jpg").exists())
+
+    def test_cancellation_stops_and_cleans_staging(self):
+        with tempfile.TemporaryDirectory() as td:
+            td_path = Path(td)
+            src1 = _make_image(td_path / "c1.jpg", "JPEG")
+            src2 = _make_image(td_path / "c2.jpg", "JPEG")
+            plan = _plan_for([src1, src2], plan_file=td_path / "plan.json")
+            batch = kcc.execute_compression(plan, cancelled=lambda: True)
+            self.assertTrue(batch.stopped)
+            self.assertEqual(batch.ok, 0)
+            self.assertEqual(batch.skipped, 2)
+            self.assertFalse((td_path / "c1_compressed.jpg").exists())
+            self.assertFalse((td_path / "c2_compressed.jpg").exists())
+
+    def test_hdr_jpeg_fails_closed_rather_than_silently_stripping_gainmap(self):
+        with tempfile.TemporaryDirectory() as td:
+            td_path = Path(td)
+            src = td_path / "hdr.jpg"
+            src.write_bytes((HDR_FIXTURES / "dual.jpg").read_bytes())
+            before = _observe(src)
+            # R02: Blocked BEFORE approval during planning.
+            plan = kp.build_compression_plan(
+                "create", "", "compressed", "suffix", _default_options(), [str(src)]
+            )
+            self.assertEqual(plan["entries"][0]["status"], "error")
+            self.assertIn("HDR", plan["entries"][0]["error"])
+            # Even if a crafted ready plan bypassed planning, execution still fails closed.
+            crafted = kp.build_compression_plan(
+                "create", "", "compressed", "suffix", _default_options(), [str(src)],
+                check_eligibility=False,
+            )
+            batch = kcc.execute_compression(crafted)
+            self.assertEqual(batch.ok, 0)
+            self.assertEqual(batch.failed, 1)
+            self.assertIn("HDR", batch.results[0].error)
+            self.assertEqual(_observe(src), before)
+            self.assertFalse((td_path / "hdr_compressed.jpg").exists())
+
+    def test_direct_kim_all_dispatcher_handoff_validates_args(self):
+        res = subprocess.run(
+            ["bash", str(SRC_BIN / "kim_all"), "compress", "--quality", "999", "--", "/tmp/nonexistent.jpg"],
+            env={**os.environ, "DISPLAY": "", "WAYLAND_DISPLAY": ""},
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+        self.assertNotEqual(res.returncode, 0)
+        self.assertIn("1-100", res.stderr)
+
+
+class Py01CorrectiveReviewTests(unittest.TestCase):
+    """Comprehensive corrective coverage for R01-R13."""
+
+    def test_r02_r03_pre_approval_blocks_sef_motion_photo_malformed_and_distinguishes_size_limit(self):
+        with tempfile.TemporaryDirectory() as td:
+            td_path = Path(td)
+            base_jpg = _make_image(td_path / "base.jpg", "JPEG").read_bytes()
+
+            # Samsung SEF trailer
+            sef = td_path / "samsung_sef.jpg"
+            sef.write_bytes(base_jpg + b"\x00\x00\x00\x00SEFT")
+            sef_plan = kp.build_compression_plan(
+                "create", "", "compressed", "suffix", _default_options(), [str(sef)]
+            )
+            self.assertEqual(sef_plan["entries"][0]["status"], "error")
+            self.assertIn("SEF", sef_plan["entries"][0]["error"])
+
+            # Motion Photo XMP marker
+            xmp = b"http://ns.adobe.com/xap/1.0/\x00<x:xmpmeta MotionPhoto=\"1\"/>"
+            app1 = b"\xff\xe1" + len(xmp + b"\x00\x00").to_bytes(2, "big") + xmp
+            mp = td_path / "motion.jpg"
+            mp.write_bytes(base_jpg[:2] + app1 + base_jpg[2:])
+            mp_plan = kp.build_compression_plan(
+                "create", "", "compressed", "suffix", _default_options(), [str(mp)]
+            )
+            self.assertEqual(mp_plan["entries"][0]["status"], "error")
+            self.assertIn("Motion Photo", mp_plan["entries"][0]["error"])
+
+            # Malformed JPEG segment fails closed (not silently treated as plain JPEG)
+            malformed = td_path / "malformed.jpg"
+            malformed.write_bytes(b"\xff\xd8\xff\xe1\x00\x01")
+            with open(malformed, "rb") as stream:
+                with self.assertRaises(ValueError):
+                    kcc._verify_jpeg_has_no_auxiliary_payload(stream.fileno(), malformed.stat().st_size)
+
+            # Resource limit produces a distinct message from auxiliary content
+            plain = _make_image(td_path / "plain.jpg", "JPEG")
+            with open(plain, "rb") as stream:
+                with self.assertRaises(ValueError) as ctx:
+                    kcc._verify_jpeg_has_no_auxiliary_payload(stream.fileno(), 200 * 1024 * 1024)
+            self.assertIn("128 mib", str(ctx.exception).lower())
+            self.assertNotIn("HDR", str(ctx.exception))
+
+    def test_r04_live_job_status_tracks_item_callbacks(self):
+        from kim_job import JobStatus
+
+        with tempfile.TemporaryDirectory() as td:
+            td_path = Path(td)
+            ok_src = _make_image(td_path / "ok.jpg", "JPEG")
+            bad_src = _make_image(td_path / "bad.jpg", "JPEG")
+            plan = _plan_for([ok_src, bad_src], plan_file=td_path / "plan.json")
+
+            status = JobStatus("Compress Images", 2)
+            seen = []
+
+            def on_done(item: kcc.CompressionItemResult) -> None:
+                status.finish({
+                    "ok": item.status == "ok",
+                    "cancelled": item.status == "cancelled",
+                    "skipped": item.status == "skipped",
+                })
+                succeeded, failed, _cancelled, _skipped, remaining = status.counts()
+                seen.append((item.status, succeeded, failed, remaining))
+                if item.source == str(ok_src):
+                    # Mutate second source mid-batch so item 2 fails cleanly during execution.
+                    bad_src.write_bytes(bad_src.read_bytes() + b"\x00")
+
+            batch = kcc.execute_compression(plan, on_item_done=on_done)
+            self.assertEqual(batch.ok, 1)
+            self.assertEqual(batch.failed, 1)
+            self.assertEqual(seen, [("ok", 1, 0, 1), ("failed", 1, 1, 0)])
+
+    def test_r05_r09_cancellation_at_all_five_points_and_unrelated_process_error(self):
+        from unittest import mock
+        from kim_process import ProcessCancelled, ProcessError
+
+        with tempfile.TemporaryDirectory() as td:
+            td_path = Path(td)
+            s1 = _make_image(td_path / "s1.jpg", "JPEG")
+            s2 = _make_image(td_path / "s2.jpg", "JPEG")
+
+            # 1. Before image
+            p1 = _plan_for([s1, s2], plan_file=td_path / "p1.json")
+            b1 = kcc.execute_compression(p1, cancelled=lambda: True)
+            self.assertTrue(b1.stopped)
+            self.assertEqual((b1.ok, b1.cancelled, b1.skipped), (0, 0, 2))
+
+            # 2. During active encoder
+            p2 = _plan_for([s1], plan_file=td_path / "p2.json")
+            with mock.patch.object(kcc, "encode_compression_image", side_effect=ProcessCancelled("cancelled")):
+                b2 = kcc.execute_compression(p2)
+            self.assertTrue(b2.stopped)
+            self.assertEqual((b2.ok, b2.cancelled, b2.failed), (0, 1, 0))
+            self.assertFalse((td_path / "s1_compressed.jpg").exists())
+
+            # 3. During verification
+            p3 = _plan_for([s1], plan_file=td_path / "p3.json")
+            with mock.patch.object(kcc, "verify_staged_output", side_effect=ProcessCancelled("cancelled")):
+                b3 = kcc.execute_compression(p3)
+            self.assertTrue(b3.stopped)
+            self.assertEqual((b3.ok, b3.cancelled, b3.failed), (0, 1, 0))
+            self.assertFalse((td_path / "s1_compressed.jpg").exists())
+
+            # 4. Immediately before publication
+            p4 = _plan_for([s1], plan_file=td_path / "p4.json")
+            with mock.patch.object(kcc, "publish_reviewed_derivative", side_effect=ProcessCancelled("cancelled")):
+                b4 = kcc.execute_compression(p4)
+            self.assertTrue(b4.stopped)
+            self.assertEqual((b4.ok, b4.cancelled, b4.failed), (0, 1, 0))
+            self.assertFalse((td_path / "s1_compressed.jpg").exists())
+
+            # 5. Between images after first image published
+            p5 = _plan_for([s1, s2], plan_file=td_path / "p5.json")
+            cancel_state = {"stop": False}
+
+            def stop_after_first(_item):
+                cancel_state["stop"] = True
+
+            b5 = kcc.execute_compression(
+                p5, cancelled=lambda: cancel_state["stop"], on_item_done=stop_after_first
+            )
+            self.assertTrue(b5.stopped)
+            self.assertEqual((b5.ok, b5.cancelled, b5.skipped), (1, 0, 1))
+            self.assertTrue((td_path / "s1_compressed.jpg").is_file())
+            self.assertFalse((td_path / "s2_compressed.jpg").exists())
+            (td_path / "s1_compressed.jpg").unlink()
+
+            # Unrelated ProcessError is classified as failed, NOT cancelled
+            p6 = _plan_for([s1], plan_file=td_path / "p6.json")
+            with mock.patch.object(kcc, "encode_compression_image", side_effect=ProcessError("decoder crash")):
+                b6 = kcc.execute_compression(p6)
+            self.assertFalse(b6.stopped)
+            self.assertEqual((b6.ok, b6.failed, b6.cancelled), (0, 1, 0))
+
+    def test_r07_r10_preview_cache_generates_and_reuses_real_artifact_across_formats(self):
+        from unittest import mock
+        from kim_compress_preview import PreviewCache
+
+        with tempfile.TemporaryDirectory() as td:
+            td_path = Path(td)
+            for fmt, ext in (("JPEG", ".jpg"), ("PNG", ".png"), ("WEBP", ".webp"), ("AVIF", ".avif")):
+                with self.subTest(fmt=fmt):
+                    src = _make_image(td_path / f"sample{ext}", fmt)
+                    opts = kca.CompressionOptions.from_args(*_default_options())
+                    st = os.lstat(src)
+                    token = (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
+
+                    cache_dir = td_path / f"cache-{fmt}"
+                    art_dir = td_path / f"art-{fmt}"
+                    preview_cache = PreviewCache(cache_dir, art_dir)
+                    thumbs, preview_bytes = preview_cache.pair_info(src, token, opts)
+                    self.assertTrue(Path(thumbs[0]).is_file())
+                    self.assertTrue(Path(thumbs[1]).is_file())
+                    self.assertGreater(preview_bytes, 0)
+
+                    # Execute with genuine preview artifact cache -> zero re-encodes
+                    plan = kp.build_compression_plan(
+                        "create", "", "compressed", "suffix", _default_options(), [str(src)]
+                    )
+                    artifact_cache = kca.ArtifactCache(art_dir)
+                    with mock.patch.object(
+                        kcc, "encode_compression_image", side_effect=AssertionError("should reuse preview artifact")
+                    ):
+                        batch = kcc.execute_compression(plan, artifact_cache=artifact_cache)
+                    self.assertTrue(batch.succeeded_all, batch.results)
+                    self.assertTrue(batch.results[0].used_artifact)
+                    out = td_path / f"sample_compressed{ext}"
+                    self.assertEqual(out.stat().st_size, preview_bytes)
+                    out.unlink()
+
+                    # Cache-miss execution produces matching format & dimensions
+                    plan2 = kp.build_compression_plan(
+                        "create", "", "compressed", "suffix", _default_options(), [str(src)]
+                    )
+                    batch2 = kcc.execute_compression(plan2, artifact_cache=None)
+                    self.assertTrue(batch2.succeeded_all, batch2.results)
+                    self.assertFalse(batch2.results[0].used_artifact)
+                    self.assertEqual(batch2.results[0].format_name, fmt)
+
+    def test_r08_r12_action_dialog_presets_edit_cancel_and_resume(self):
+        if shutil.which("exiftool") is None:
+            self.skipTest("exiftool required for ActionDialog inspection")
+        from PySide6.QtCore import QTimer
+        from PySide6.QtWidgets import QDialog, QPushButton
+        import kim_compress as kc
+
+        with tempfile.TemporaryDirectory() as td:
+            td_path = Path(td)
+            src = _make_image(td_path / "photo.jpg", "JPEG")
+
+            original_exec = QDialog.exec
+            for preset in ("recommended", "maximum", "custom"):
+                with self.subTest(preset=preset):
+                    def _accept(dialog):
+                        def _click():
+                            btn = next(
+                                (w for w in dialog.findChildren(QPushButton)
+                                 if w.text().replace("&", "").casefold().rstrip("….") == "review changes"
+                                 and w.isVisible()),
+                                None,
+                            )
+                            if btn is None or not btn.isEnabled():
+                                QTimer.singleShot(15, _click)
+                                return
+                            if preset == "custom":
+                                dialog.fields["jpeg_quality"].setValue(64)
+                            btn.click()
+                        QTimer.singleShot(0, _click)
+                        return original_exec(dialog)
+
+                    QDialog.exec = _accept
+                    try:
+                        outcome = kc.run_compression_settings(preset, [str(src)])
+                    finally:
+                        QDialog.exec = original_exec
+                    self.assertIsNotNone(outcome)
+                    self.assertEqual(outcome.approved_files, (str(src),))
+                    self.assertIn(str(src), outcome.expected_identities)
+                    if preset == "custom":
+                        self.assertEqual(outcome.options.jpeg_quality, 64)
+
+            # Resume options restored on Back
+            resumed = kca.CompressionOptions(55, 62, 70, 3, "None", True)
+            captured = {}
+
+            def _check_resume(dialog):
+                def _click():
+                    btn = next(
+                        (w for w in dialog.findChildren(QPushButton)
+                         if w.text().replace("&", "").casefold().rstrip("….") == "cancel"
+                         and w.isVisible()),
+                        None,
+                    )
+                    if btn is None:
+                        QTimer.singleShot(15, _click)
+                        return
+                    captured["jpeg"] = dialog.fields["jpeg_quality"].value()
+                    captured["png"] = dialog.fields["png"].value()
+                    captured["prog"] = dialog.fields["progressive"].isChecked()
+                    captured["opt"] = dialog.fields["optimize"].isChecked()
+                    btn.click()
+                QTimer.singleShot(0, _click)
+                return original_exec(dialog)
+
+            QDialog.exec = _check_resume
+            try:
+                cancelled = kc.run_compression_settings("custom", [str(src)], resume_options=resumed)
+            finally:
+                QDialog.exec = original_exec
+            self.assertIsNone(cancelled)
+            self.assertEqual(captured, {"jpeg": 55, "png": 3, "prog": False, "opt": True})
+
+    def test_r11_r13_post_publication_durability_warning_and_pre_publication_size(self):
+        from unittest import mock
+
+        with tempfile.TemporaryDirectory() as td:
+            td_path = Path(td)
+            src = _make_image(td_path / "dur.jpg", "JPEG")
+            plan = _plan_for([src], plan_file=td_path / "plan.json")
+            real_pub = kcc.publish_reviewed_derivative
+
+            def _pub_then_sync_warn(entry, stage):
+                real_pub(entry, stage)
+                raise kp.PostPublicationDurabilityError("parent directory fsync failed")
+
+            with mock.patch.object(kcc, "publish_reviewed_derivative", side_effect=_pub_then_sync_warn):
+                batch = kcc.execute_compression(plan)
+            self.assertEqual(batch.ok, 1)
+            self.assertEqual(batch.failed, 0)
+            self.assertEqual(batch.measured, 1)
+            self.assertGreater(batch.output_bytes, 0)
+            self.assertTrue(batch.results[0].durability_warning)
+            self.assertTrue(batch.warnings)
+            self.assertTrue((td_path / "dur_compressed.jpg").is_file())
+
+    def test_malformed_settings_conf_raises_value_error(self):
+        with tempfile.TemporaryDirectory() as td:
+            cfg_dir = Path(td) / "kimng"
+            cfg_dir.mkdir(parents=True)
+            (cfg_dir / "settings.conf").write_bytes(b"KIM_AFFIX_COMPRESSED=bad\x00value\n")
+            old = os.environ.get("XDG_CONFIG_HOME")
+            os.environ["XDG_CONFIG_HOME"] = td
+            try:
+                with self.assertRaises(ValueError):
+                    kcc.load_compression_affix()
+            finally:
+                if old is None:
+                    os.environ.pop("XDG_CONFIG_HOME", None)
+                else:
+                    os.environ["XDG_CONFIG_HOME"] = old
+
+    def test_native_acceptance_a_completion_dialog_gating(self):
+        from unittest import mock
+        import kim_compress as kc
+        import kim_compress_review as kcr
+
+        with tempfile.TemporaryDirectory() as td:
+            td_path = Path(td)
+            src = _make_image(td_path / "ok.jpg", "JPEG")
+
+            def _run_with_batch(batch_obj):
+                with mock.patch.object(
+                    kcr,
+                    "run_compression_review",
+                    side_effect=lambda plan, **_kw: kcr.ReviewOutcome("apply", approved_plan=plan),
+                ), mock.patch.object(
+                    kc, "_run_with_progress", return_value=batch_obj
+                ), mock.patch.object(kc, "show_compression_result") as show_result:
+                    rc = kc.run_compression_workflow(["--quality", "80", "--", str(src)])
+                    return rc, show_result
+
+            opts = kca.CompressionOptions.from_args(*_default_options())
+
+            # 1. Ordinary success: NO completion dialog, returns 0, stats retained.
+            ok_batch = kcc.CompressionBatchResult(
+                policy="create", options=opts, ok=1, original_bytes=1000, output_bytes=700, measured=1
+            )
+            rc, show_result = _run_with_batch(ok_batch)
+            self.assertEqual(rc, 0)
+            show_result.assert_not_called()
+            self.assertEqual((ok_batch.original_bytes, ok_batch.output_bytes, ok_batch.measured), (1000, 700, 1))
+
+            # 2. Ordinary cancellation: NO completion dialog, returns 1.
+            cancel_batch = kcc.CompressionBatchResult(
+                policy="create", options=opts, ok=1, cancelled=1, skipped=1, stopped=True
+            )
+            rc, show_result = _run_with_batch(cancel_batch)
+            self.assertEqual(rc, 1)
+            show_result.assert_not_called()
+
+            # 3. Actionable failure: completion dialog IS shown, returns 1.
+            fail_batch = kcc.CompressionBatchResult(
+                policy="create", options=opts, ok=0, failed=1
+            )
+            rc, show_result = _run_with_batch(fail_batch)
+            self.assertEqual(rc, 1)
+            show_result.assert_called_once()
+            self.assertEqual(show_result.call_args.kwargs["failed"], 1)
+
+            # 4. Durability warning: completion dialog IS shown, returns 0.
+            warn_batch = kcc.CompressionBatchResult(
+                policy="create", options=opts, ok=1, warnings=["durability sync failed"]
+            )
+            rc, show_result = _run_with_batch(warn_batch)
+            self.assertEqual(rc, 0)
+            show_result.assert_called_once()
+            self.assertIn("Warnings:", show_result.call_args.kwargs["detail_lines"])
+
+    def test_native_acceptance_b_settings_uses_shared_eligibility_and_mixed_batches(self):
+        if shutil.which("exiftool") is None:
+            self.skipTest("exiftool required for ActionDialog inspection")
+        from PySide6.QtCore import QTimer
+        from PySide6.QtWidgets import QApplication, QPushButton, QTableWidget
+        from kim_action_dialog import ActionDialog
+
+        _app = QApplication.instance() or QApplication(sys.argv[:1])
+
+        def _inspect_dialog(paths):
+            dialog = ActionDialog("compress", files=[str(p) for p in paths], preset="custom")
+            captured = {}
+
+            def _poll():
+                if dialog.worker is not None:
+                    QTimer.singleShot(15, _poll)
+                    return
+                table = dialog.findChild(QTableWidget)
+                rows = [
+                    [table.item(r, c).text() for c in range(table.columnCount())]
+                    for r in range(table.rowCount())
+                ]
+                review_btn = next(
+                    w for w in dialog.findChildren(QPushButton)
+                    if w.text().replace("&", "").casefold().rstrip("….") == "review changes"
+                    and w.isVisible()
+                )
+                captured["rows"] = rows
+                captured["review_enabled"] = review_btn.isEnabled()
+                captured["eligible"] = list(dialog.compress_eligible)
+                captured["errors"] = dict(getattr(dialog, "header_errors", {}))
+                dialog.reject()
+
+            QTimer.singleShot(0, _poll)
+            dialog.exec()
+            return captured
+
+        with tempfile.TemporaryDirectory() as td:
+            td_path = Path(td)
+            base_jpg = _make_image(td_path / "plain.jpg", "JPEG").read_bytes()
+
+            # Plain JPEG with .MP.jpg suffix (NO Motion Photo payload) -> MUST be Ready.
+            plain_mp_name = td_path / "plain.MP.jpg"
+            plain_mp_name.write_bytes(base_jpg)
+
+            # Motion Photo WITHOUT .MP.jpg suffix -> MUST be Blocked by content, not name.
+            xmp = b'http://ns.adobe.com/xap/1.0/\x00<x:xmpmeta MotionPhoto="1"/>'
+            app1 = b"\xff\xe1" + (len(xmp) + 2).to_bytes(2, "big") + xmp
+            motion_plain_name = td_path / "looks_plain.jpg"
+            motion_plain_name.write_bytes(base_jpg[:2] + app1 + base_jpg[2:])
+
+            # HDR gain-map JPEG -> MUST be Blocked.
+            hdr = td_path / "hdr.jpg"
+            hdr.write_bytes((HDR_FIXTURES / "dual.jpg").read_bytes())
+
+            # Samsung SEF JPEG -> MUST be Blocked.
+            sef = td_path / "sef.jpg"
+            sef.write_bytes(base_jpg + b"\x00\x00\x00\x00SEFT")
+
+            # 1. Entirely blocked selection: Review Changes MUST be disabled.
+            all_blocked = _inspect_dialog([motion_plain_name, hdr, sef])
+            self.assertFalse(all_blocked["review_enabled"])
+            self.assertEqual(all_blocked["eligible"], [])
+            self.assertEqual([row[2] for row in all_blocked["rows"]], ["Blocked", "Blocked", "Blocked"])
+
+            # 2. Mixed batch: eligible files remain Ready and usable; blocked files stay Blocked.
+            mixed = _inspect_dialog([plain_mp_name, motion_plain_name, hdr])
+            self.assertTrue(mixed["review_enabled"])
+            self.assertEqual(mixed["eligible"], [str(plain_mp_name)])
+            self.assertEqual([row[2] for row in mixed["rows"]], ["Ready", "Blocked", "Blocked"])
+
+
+if __name__ == "__main__":
+    unittest.main()

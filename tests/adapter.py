@@ -101,10 +101,10 @@ def main():
     if (
         tool == "identify"
         and len(args) == 5
-        and args[:3] == [
-            "-regard-warnings", "+ping", "-format"
-        ]
-        and args[3] == "%w %h %[orientation]\n"
+        and args[0] == "-regard-warnings"
+        and args[1] in ("+ping", "-ping")
+        and args[2] == "-format"
+        and args[3] in ("%w %h %[orientation]\n", "%m %w %h %n\n")
         and args[4] in ("-", "TGA:-")
     ):
 
@@ -1152,9 +1152,13 @@ def real_conversion(executable, args):
 
 
 def real_compression(executable, args):
-    if args[:1] != ["--"] or args[2:6] != ["+profile", "!{icc,exif}", "+set", "comment"]:
+    stdin_mode = args[:1] == ["JPEG:-"] and args[1:5] == ["+profile", "!{icc,exif}", "+set", "comment"]
+    if stdin_mode:
+        options = args[5:-1]
+    elif args[:1] == ["--"] and args[2:6] == ["+profile", "!{icc,exif}", "+set", "comment"]:
+        options = args[6:-1]
+    else:
         raise ValueError("real compression requires approved JPEG options")
-    options = args[6:-1]
     if not options or options[0] != "-interlace" or options[1] not in ("Plane", "None"):
         raise ValueError("real compression requires an explicit supported scan mode")
     options = options[2:]
@@ -1173,8 +1177,18 @@ def real_compression(executable, args):
             raise ValueError("unsupported compression options")
     if not quality_seen or not str(quality_value).isdigit() or not 1 <= int(quality_value) <= 100:
         raise ValueError("invalid real compression quality")
-    source, destination = owned(args[1]), owned(args[-1].removeprefix("JPEG:"))
-    if source.stat().st_size > 65536 or destination.exists() or destination.is_symlink():
+    destination = owned(args[-1].removeprefix("JPEG:"))
+    if destination.exists() or destination.is_symlink():
+        raise ValueError("real compression requires bounded input and unused output")
+    if stdin_mode:
+        if any(c in str(destination) for c in "[]%@:*?\\"):
+            raise ValueError("real compression requires plain fixture paths")
+        payload = sys.stdin.buffer.read(65537)
+        if not payload or len(payload) > 65536:
+            raise ValueError("real compression requires bounded input and unused output")
+        return subprocess.run([executable, *args], input=payload).returncode
+    source = owned(args[1])
+    if source.stat().st_size > 65536:
         raise ValueError("real compression requires bounded input and unused output")
     if any(c in str(p) for p in (source, destination) for c in "[]%@:*?\\"):
         raise ValueError("real compression requires plain fixture paths")

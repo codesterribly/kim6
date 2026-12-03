@@ -774,7 +774,23 @@ the complete Python-first Compression migration.
 
 ### PY-01: Compression reference migration
 
-Status: Approved implementation target; not yet complete.
+Status: Accepted on December 3, 2026. Implementation, focused
+automated qualification, corrective engineering, dual-host installation
+and native KDE/Dolphin user acceptance are complete (CMP-12).
+Compression is the first accepted Python-first reference action.
+
+Compression is temporarily restricted to create-only publication.
+Overwrite originals remains visible but disabled. The controller,
+planner and headless executor reject overwrite authorization.
+
+Native acceptance confirmed ordinary JPEG processing, Motion Photo
+blocking, mixed-format eligibility, accurate format identification,
+compact blocked-selection settings and successful completion without
+an additional results dialog.
+
+Safe overwrite publication, auxiliary-content compression preservation,
+inspection resource limits, large-batch performance and further shared
+publication qualification remain separate deferred engineering work.
 
 | ID | Deliverable |
 |---|---|

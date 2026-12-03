@@ -1,5 +1,6 @@
-"""K19 JPEG compression through the existing isolated dispatcher boundary."""
+"""K19 JPEG compression through the installed dispatcher and Python-first engine."""
 import base64
+import inspect
 import os
 from pathlib import Path
 import shutil
@@ -9,12 +10,118 @@ import unittest
 from support import Workspace
 
 
+def _install_compression_test_seam():
+    """Test-only seam for driving headless review approval and native fault injection."""
+    import os
+    from pathlib import Path
+    import sys
+
+    if Path(sys.argv[0]).name != "kim_compress.py":
+        return
+
+    import kim_compress_core
+    import kim_compress_review
+    import kim_preview
+    import kim_process
+    import tempfile
+
+    review_action = os.environ.get("KIMNG_TEST_REVIEW_ACTION", "apply")
+
+    def _headless_review(plan, **_kwargs):
+        if review_action == "cancel":
+            return kim_compress_review.ReviewOutcome(action="cancel")
+        desired_policy = os.environ.get("KIM_POLICY", "create")
+        if desired_policy in ("create", "overwrite") and plan.get("policy") != desired_policy:
+            return kim_compress_review.ReviewOutcome(action="policy", value=desired_policy)
+        return kim_compress_review.ReviewOutcome(action="apply", approved_plan=plan)
+
+    kim_compress_review.run_compression_review = _headless_review
+
+    if os.environ.get("KIMNG_TEST_DRIVE_ACTION_DIALOG") == "1":
+        from PySide6.QtCore import QTimer
+        from PySide6.QtWidgets import QDialog, QPushButton
+
+        original_exec = QDialog.exec
+
+        def _drive_action_dialog(dialog):
+            if type(dialog).__name__ != "ActionDialog":
+                return original_exec(dialog)
+
+            def _apply():
+                review = next(
+                    (
+                        widget
+                        for widget in dialog.findChildren(QPushButton)
+                        if widget.text().replace("&", "").casefold().rstrip("….")
+                        == "review changes"
+                        and widget.isVisible()
+                    ),
+                    None,
+                )
+                if review is None or not review.isEnabled():
+                    QTimer.singleShot(15, _apply)
+                    return
+                dialog.fields["jpeg_quality"].setValue(85)
+                dialog.fields["png"].setValue(6)
+                dialog.fields["progressive"].setChecked(True)
+                dialog.fields["optimize"].setChecked(True)
+                review.click()
+
+            QTimer.singleShot(0, _apply)
+            return original_exec(dialog)
+
+        QDialog.exec = _drive_action_dialog
+
+    fail_op = os.environ.get("KIMNG_TEST_FAIL_OP", "")
+    if fail_op == "link":
+        def _fail_link(*_args, **_kwargs):
+            raise OSError(13, "injected publication link failure")
+        os.link = _fail_link
+    elif fail_op == "replace":
+        def _fail_replace(*_args, **_kwargs):
+            raise OSError(13, "injected publication replace failure")
+        os.replace = _fail_replace
+    elif fail_op == "chmod":
+        real_chmod = os.chmod
+
+        def _fail_chmod(path, mode, *args, **kwargs):
+            if Path(path).parent.name.startswith(".kimng-stage."):
+                raise OSError(13, "injected metadata chmod failure")
+            return real_chmod(path, mode, *args, **kwargs)
+
+        os.chmod = _fail_chmod
+    elif fail_op == "mkdtemp":
+        real_mkdtemp = tempfile.mkdtemp
+
+        def _fail_stage_mkdtemp(*args, **kwargs):
+            prefix = kwargs.get("prefix", "")
+            if isinstance(prefix, str) and prefix.startswith(".kimng-stage."):
+                raise OSError(13, "injected staging mkdtemp failure")
+            return real_mkdtemp(*args, **kwargs)
+
+        tempfile.mkdtemp = _fail_stage_mkdtemp
+
+    if os.environ.get("KIMNG_TEST_CANCEL_AFTER_ENCODE") == "1":
+        real_encode = kim_compress_core.encode_compression_image
+
+        def _encode_then_cancel(*args, **kwargs):
+            real_encode(*args, **kwargs)
+            raise kim_process.ProcessCancelled("Image processing cancelled")
+
+        kim_compress_core.encode_compression_image = _encode_then_cancel
+
+
 class CompressionTests(unittest.TestCase):
     def setUp(self):
         self.workspace = Workspace()
         self.addCleanup(self.workspace.close)
         self.source = self.workspace.jpeg('input/photo 雪.jpg')
         self.workspace.env['KIM_POLICY'] = 'create'
+        self.workspace.env['PYTHONPATH'] = str(self.workspace.control)
+        (self.workspace.control / 'sitecustomize.py').write_text(
+            inspect.getsource(_install_compression_test_seam)
+            + "\n_install_compression_test_seam()\n"
+        )
 
     def dispatch(self, quality='75', *sources):
         return self.workspace.dispatch('compress', quality, self.source.parent, *(sources or (self.source,)))
@@ -55,10 +162,10 @@ class CompressionTests(unittest.TestCase):
         before = self.workspace.observe(self.source)
         (self.workspace.bin/'magick').unlink(); (self.workspace.bin/'magick').symlink_to(shutil.which('magick'))
         result = self.dispatch()
-        self.assertEqual(result.returncode,0,result.stderr)
-        self.assertEqual(self.workspace.observe(self.source),before)
-        output=self.source.with_name('photo 雪_compressed.jpg')
-        self.assertEqual(subprocess.check_output([shutil.which('identify'),'-format','%m',str(output)]),b'PNG')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.workspace.observe(self.source), before)
+        output = self.source.with_name('photo 雪_compressed.jpg')
+        self.assertEqual(subprocess.check_output([shutil.which('identify'), '-format', '%m', str(output)]), b'PNG')
         self.assert_clean()
 
     def test_wrong_jpeg_dimensions_are_rejected(self):
@@ -66,8 +173,9 @@ class CompressionTests(unittest.TestCase):
         subprocess.run([shutil.which('magick'), '-size', '1x1', 'xc:red', str(fixture)], check=True)
         self.workspace.respond('magick', output_base64=base64.b64encode(fixture.read_bytes()).decode())
         result = self.dispatch()
+        self.assertNotEqual(result.returncode, 0)
         self.assertFalse(self.source.with_name('photo 雪_compressed.jpg').exists())
-        self.assertTrue(any('Failed: 1' in ' '.join(c['argv']) for c in result.calls))
+        self.assertIn('Files failed: 1', result.stderr)
         self.assert_clean()
 
     def test_real_orientation_and_icc_are_preserved(self):
@@ -99,11 +207,15 @@ class CompressionTests(unittest.TestCase):
 
     def test_cancel_after_production_preserves_original(self):
         before = self.workspace.observe(self.source)
-        self.workspace.approve_overwrite()
-        self.workspace.respond('magick', output_base64=base64.b64encode(self.source.read_bytes()).decode(), cancel=True)
+        self.workspace.env['KIM_POLICY'] = 'create'
+        self.workspace.env['KIMNG_TEST_CANCEL_AFTER_ENCODE'] = '1'
+        self.workspace.respond('magick', output_base64=base64.b64encode(self.source.read_bytes()).decode())
         result = self.dispatch()
+        self.assertNotEqual(result.returncode, 0)
         self.assertEqual(self.workspace.observe(self.source), before)
-        self.assertFalse(any(c['tool'] == 'mv' for c in result.calls))
+        self.assertFalse(self.source.with_name('photo 雪_compressed.jpg').exists())
+        # Ordinary cancellation returns directly without an extra completion dialog.
+        self.assertNotIn('Compression cancelled.', result.stderr)
         self.assert_clean()
 
     def test_create_keeps_source_mode_but_has_new_mtime(self):
@@ -119,23 +231,18 @@ class CompressionTests(unittest.TestCase):
         self.assertEqual(self.workspace.observe(self.source), before)
         self.assert_clean()
 
-    def test_real_overwrite_has_new_mtime_and_keeps_mode(self):
-        self.workspace.approve_overwrite()
+    def test_overwrite_policy_is_temporarily_rejected_and_preserves_original(self):
+        self.workspace.env['KIM_POLICY'] = 'overwrite'
         self.source.chmod(0o640)
         os.utime(self.source, (1_600_000_000, 1_600_000_000))
         before = self.workspace.observe(self.source)
         self.workspace.use_real_compression()
-        self.workspace.use_real_mv()
         result = self.dispatch('100')
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertNotEqual(self.workspace.observe(self.source).inode, before.inode)
-        self.assertNotEqual(self.source.stat().st_mtime_ns, before.mtime_ns)
-        self.assertEqual(self.source.stat().st_mode & 0o777, 0o640)
-        decoded = subprocess.run([shutil.which('identify'), '-regard-warnings', '+ping',
-                                  '-format', '%m %w %h', '-'], input=self.source.read_bytes(), capture_output=True)
-        self.assertEqual(decoded.returncode, 0, decoded.stderr)
-        self.assertEqual(decoded.stdout, b'JPEG 3 2')
-        self.assertTrue(any(e['tool'] == 'mv' and e['status'] == 0 for e in result.events))
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('temporarily unavailable', result.stderr.lower())
+        self.assertEqual(self.workspace.observe(self.source), before)
+        self.assertFalse(any(c['tool'] == 'magick' for c in result.calls))
+        self.assertFalse(self.source.with_name('photo 雪_compressed.jpg').exists())
         self.assert_clean()
 
     def test_prefix_suffix_collisions_and_duplicate_basename_batch(self):
@@ -148,6 +255,7 @@ class CompressionTests(unittest.TestCase):
         self.workspace.env['KIM_NAME_AFFIX_POSITION'] = 'prefix'
         self.workspace.use_real_compression()
         result = self.workspace.dispatch('compress', '75', destination, self.source, second)
+        self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(set(result.outputs), {'exports/compressed_photo 雪_1.jpg', 'exports/compressed_photo 雪_2.jpg'})
         for p, state in before.items():
             self.assertEqual(self.workspace.observe(p), state)
@@ -186,27 +294,29 @@ class CompressionTests(unittest.TestCase):
                                             capture_output=True).returncode)
 
     def test_custom_quality_dialog_exposes_scan_and_huffman_optimization_choices(self):
-        import sys
+        exiftool = shutil.which('exiftool')
+        if exiftool is None:
+            self.skipTest('ExifTool is required for Compress settings inspection')
+        (self.workspace.bin / 'exiftool').unlink()
+        (self.workspace.bin / 'exiftool').symlink_to(exiftool)
         self.workspace.use_real_compression()
-        # The offscreen widget suite tests the actual combined Qt controls.
-        # Here collect a concrete dialog result through the real dispatcher.
-        (self.workspace.bin/'python3').symlink_to(sys.executable)
-        (self.workspace.control/'kim_action_dialog.py').write_text(
-            "import sys\nfrom pathlib import Path\nPath(sys.argv[2]).write_bytes(b'85\\0' b'6\\0Plane\\0true\\0')\n")
+        self.workspace.env['KIMNG_TEST_DRIVE_ACTION_DIALOG'] = '1'
         result = self.workspace.dispatch('compress', '--custom', '--', str(self.source))
         self.assertEqual(0, result.returncode, result.stderr)
-        output=self.source.with_name('photo 雪_compressed.jpg')
+        output = self.source.with_name('photo 雪_compressed.jpg')
         self.assertTrue(output.is_file())
-        encoders=[c['argv'] for c in result.calls if c['tool']=='magick']
-        self.assertEqual(len(encoders),1)
-        self.assertIn('Plane',encoders[0]); self.assertIn('jpeg:optimize-coding=true',encoders[0])
+        encoders = [c['argv'] for c in result.calls if c['tool'] == 'magick']
+        self.assertEqual(len(encoders), 1)
+        self.assertIn('Plane', encoders[0])
+        self.assertIn('jpeg:optimize-coding=true', encoders[0])
 
     def test_newly_occupied_destination_is_never_deleted(self):
         self.workspace.respond('magick', output_base64=base64.b64encode(self.source.read_bytes()).decode(),
                                writes={'input/photo 雪_compressed.jpg': 'other invocation'})
         result = self.dispatch()
+        self.assertNotEqual(result.returncode, 0)
         self.assertEqual(self.source.with_name('photo 雪_compressed.jpg').read_bytes(), b'other invocation')
-        self.assertTrue(any(e['tool'] == 'ln' and e['status'] != 0 for e in result.events))
+        self.assertIn('Files failed: 1', result.stderr)
         self.assert_clean()
 
     def test_jpeg_huffman_optimization_option_reaches_real_encoder(self):
@@ -224,7 +334,7 @@ class CompressionTests(unittest.TestCase):
 
     def test_cancel_before_prompt_prevents_production(self):
         self.workspace.env.pop('KIM_POLICY')
-        self.workspace.respond_to('kdialog', '--radiolist', {'status': 2})
+        self.workspace.env['KIMNG_TEST_REVIEW_ACTION'] = 'cancel'
         result = self.dispatch()
         self.assertNotEqual(result.returncode, 0)
         self.assertFalse(any(c['tool'] == 'magick' for c in result.calls))
@@ -236,8 +346,10 @@ class CompressionTests(unittest.TestCase):
         self.workspace.sequence('magick', [{'status': 23},
             {'output_base64': base64.b64encode(second.read_bytes()).decode()}])
         result = self.dispatch('75', self.source, second)
+        self.assertNotEqual(result.returncode, 0)
         self.assertEqual(set(result.outputs), {'input/second 雪_compressed.jpg'})
-        self.assertTrue(any('Failed: 1' in ' '.join(c['argv']) and 'Succeeded: 1' in ' '.join(c['argv']) for c in result.calls))
+        self.assertIn('Files failed: 1', result.stderr)
+        self.assertIn('Files successfully processed: 1', result.stderr)
         for p, state in before.items():
             self.assertEqual(self.workspace.observe(p), state)
         self.assert_clean()
@@ -265,7 +377,7 @@ for _quality, _accepted in (('1', True), ('100', True), ('0', False), ('101', Fa
 def failure_case(mode, scenario):
     def test(self):
         w = self.workspace
-        w.set_policy_for_test(mode)
+        w.env['KIM_POLICY'] = mode
         output = self.source if mode == 'overwrite' else self.source.with_name('photo 雪_compressed.jpg')
         sentinel = w.jpeg('retained.jpg')
         if scenario == 'source_symlink':
@@ -274,45 +386,47 @@ def failure_case(mode, scenario):
         before = {p: w.observe(p) for p in (self.source, sentinel, output)}
         payload = sentinel.read_bytes()
         response = {'output_base64': base64.b64encode(payload).decode()}
-        tool, status = 'magick', 0
         if scenario == 'before':
-            response = {'status': 23}; status = 23
+            response = {'status': 23}
         elif scenario == 'partial':
-            response = {'status': 23, 'output_base64': base64.b64encode(b'partial bytes').decode()}; status = 23
+            response = {'status': 23, 'output_base64': base64.b64encode(b'partial bytes').decode()}
         elif scenario in ('empty', 'invalid', 'truncated', 'wrong_encoding'):
             data = {'empty': b'', 'invalid': b'garbage', 'truncated': payload[:-25],
                     'wrong_encoding': w.png('.control/wrong.png').read_bytes()}[scenario]
             response = {'output_base64': base64.b64encode(data).decode()}
         elif scenario == 'publication':
-            tool, status = ('mv' if mode == 'overwrite' else 'ln'), 73
-            w.respond(tool, status=status)
+            w.env['KIMNG_TEST_FAIL_OP'] = 'replace' if mode == 'overwrite' else 'link'
         elif scenario == 'encoder':
-            response = {'status': 127, 'stderr': 'encoder unavailable\n'}; status = 127
+            response = {'status': 127, 'stderr': 'encoder unavailable\n'}
         elif scenario == 'metadata':
-            tool, status = 'chmod', 73
-            w.respond(tool, status=status)
+            w.env['KIMNG_TEST_FAIL_OP'] = 'chmod'
         elif scenario == 'cancel':
-            response['cancel'] = True
+            w.env['KIMNG_TEST_CANCEL_AFTER_ENCODE'] = '1'
         elif scenario == 'staging':
-            tool, status = 'mktemp', 73
-            w.sequence(tool, [{'passthrough': True}, {'status': status}])
+            w.env['KIMNG_TEST_FAIL_OP'] = 'mkdtemp'
         w.respond('magick', **response)
         result = self.dispatch()
+        self.assertNotEqual(result.returncode, 0)
         for p, state in before.items():
             self.assertEqual(w.observe(p), state)
-        self.assertTrue(any(('Cancelled: 1' if scenario=='cancel' else 'Failed: 1') in ' '.join(c['argv']) for c in result.calls), result.calls)
-        self.assertTrue(any(e['tool'] == tool and e['status'] == status for e in result.events), result.events)
+        if scenario == 'source_symlink':
+            # Rejected before execution at plan verification.
+            self.assertFalse(any(c['tool'] == 'magick' for c in result.calls))
+        elif scenario == 'cancel':
+            # Ordinary cancellation preserves originals and returns without a result dialog.
+            self.assertNotIn('Compression cancelled.', result.stderr)
+        else:
+            self.assertIn('Files failed: 1', result.stderr)
         self.assertFalse(any(c['tool'] == 'cp' for c in result.calls))
         self.assert_clean()
     return test
 
 
-for _mode in ('create', 'overwrite'):
-    for _scenario in ('before', 'partial', 'empty', 'invalid', 'truncated', 'wrong_encoding',
-                      'publication', 'encoder', 'metadata', 'cancel', 'staging'):
-        setattr(CompressionTests, 'test_' + _mode + '_preservation_on_' + _scenario,
-                failure_case(_mode, _scenario))
-setattr(CompressionTests, 'test_overwrite_source_symlink_is_preserved', failure_case('overwrite', 'source_symlink'))
+for _scenario in ('before', 'partial', 'empty', 'invalid', 'truncated', 'wrong_encoding',
+                  'publication', 'encoder', 'metadata', 'cancel', 'staging'):
+    setattr(CompressionTests, 'test_create_preservation_on_' + _scenario,
+            failure_case('create', _scenario))
+setattr(CompressionTests, 'test_create_source_symlink_is_preserved', failure_case('create', 'source_symlink'))
 
 
 if __name__ == '__main__':

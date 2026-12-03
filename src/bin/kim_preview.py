@@ -1521,6 +1521,10 @@ def convert_approval_plan(plan):
     return approved
 
 
+class PostPublicationDurabilityError(RuntimeError):
+    """Raised when publication succeeded irreversibly, but post-publication fsync failed."""
+
+
 def publish_reviewed_derivative(entry, stage):
     """Publish an approved derivative through a verified directory fd."""
     from kim_process import _open_directory_chain
@@ -1584,12 +1588,17 @@ def publish_reviewed_derivative(entry, stage):
         verify_entry(entry)
 
         publish(pinned_stage, parent_fd, target.name)
+        try:
+            os.fsync(parent_fd)
+        except OSError as exc:
+            raise PostPublicationDurabilityError(
+                'Output was published, but post-publication directory sync failed: ' + str(exc)
+            ) from exc
 
     finally:
         if stage_fd is not None:
             os.close(stage_fd)
         os.close(parent_fd)
-
 
 
 def publish_reviewed_conversion(entry, stage):
@@ -3982,23 +3991,33 @@ def compression_settings_identities(options_path):
     return expected
 
 
-def prepare_compression_plan(
-    path, policy, destination, affix, position,
-    options_path, settings, sources
+def build_compression_plan(
+    policy, destination, affix, position, settings, sources, *,
+    expected_identities=None, previous_plan=None, check_eligibility=True,
 ):
-    """Construct one authoritative compression review plan.
+    """Construct one authoritative compression review plan in-process.
 
-    Replanning filenames or changing output policy does not refresh
-    an already inspected source identity.
+    Replanning filenames or changing output policy does not refresh an already
+    inspected source identity. Unsupported auxiliary content (HDR gain maps,
+    Samsung SEF, Motion Photos, APNG) is blocked before Review Changes approval.
     """
     from kim_compress_artifact import CompressionOptions
+    from kim_compress_core import check_compression_eligibility
 
-    if policy not in ('create', 'overwrite'):
+    if policy == 'overwrite':
+        raise ValueError(
+            'Overwrite publication is temporarily unavailable pending safe overwrite publication support.'
+        )
+    if policy != 'create':
         raise ValueError('Invalid compression policy.')
 
     CompressionOptions.from_args(*settings)
 
-    expected = compression_settings_identities(options_path)
+    expected = {}
+    if expected_identities:
+        for src_path, token in expected_identities.items():
+            expected[logical_absolute(src_path)] = tuple(token)
+
     selected = [logical_absolute(source) for source in sources]
 
     if not selected or len(selected) != len(set(selected)):
@@ -4010,16 +4029,12 @@ def prepare_compression_plan(
         )
 
     previous = {}
-
-    if Path(path).exists():
-        old_plan = json.loads(Path(path).read_text())
-
-        if old_plan.get('operation') != 'compress':
+    if previous_plan is not None:
+        if previous_plan.get('operation') != 'compress':
             raise ValueError('Invalid previous compression plan.')
-
         previous = {
             entry['source']: entry
-            for entry in old_plan['entries']
+            for entry in previous_plan['entries']
         }
 
     entries = []
@@ -4068,6 +4083,17 @@ def prepare_compression_plan(
             entry['identity'] = observed
             entry['stamp'] = compression_stamp(observed)
 
+            if check_eligibility:
+                # Re-use already verified format from previous_plan if identity unchanged
+                prev_entry = previous.get(source)
+                if prev_entry and prev_entry.get('status') == 'change' and prev_entry.get('format'):
+                    entry['format'] = prev_entry['format']
+                else:
+                    coder, _, _ = check_compression_eligibility(
+                        Path(source), tuple(observed[:5])
+                    )
+                    entry['format'] = coder
+
             if policy == 'create':
                 seed = derivative_filename_seed(
                     source, affix, position
@@ -4106,7 +4132,7 @@ def prepare_compression_plan(
 
         entries.append(entry)
 
-    plan = dict(
+    return dict(
         operation='compress',
         policy=policy,
         config={'options': list(settings)},
@@ -4115,9 +4141,33 @@ def prepare_compression_plan(
         excluded_entries=[],
     )
 
+
+def prepare_compression_plan(
+    path, policy, destination, affix, position,
+    options_path, settings, sources, *, check_eligibility=True,
+):
+    """CLI/file wrapper around build_compression_plan()."""
+    expected = compression_settings_identities(options_path)
+    previous_plan = None
+    if Path(path).exists():
+        previous_plan = json.loads(Path(path).read_text())
+
+    plan = build_compression_plan(
+        policy,
+        destination,
+        affix,
+        position,
+        settings,
+        sources,
+        expected_identities=expected or None,
+        previous_plan=previous_plan,
+        check_eligibility=check_eligibility,
+    )
+
     Path(path).write_text(
         json.dumps(plan, ensure_ascii=True)
     )
+    return plan
 
 
 def compression_review_records(plan):

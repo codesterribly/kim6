@@ -269,6 +269,7 @@ class SourceHeaders(QThread):
         import json
         import stat
 
+        from kim_compress_core import check_compression_eligibility
         from kim_process import run_process, inspection_context
         from kim_image_encoding import canonical_file_type
 
@@ -295,6 +296,7 @@ class SourceHeaders(QThread):
                         break
 
                     path = str(filename)
+                    before = None
 
                     try:
                         before = Path(path).lstat()
@@ -359,22 +361,42 @@ class SourceHeaders(QThread):
                             raw_type
                         )
 
-                        if not fmt:
+                        is_apng = str(raw_type or '').strip().upper() == 'APNG'
+                        if not fmt and not is_apng:
                             raise ValueError(
                                 'Unrecognized image format'
                             )
 
+                        before_stamp = stamp(before)
+
+                        # Identified format does not authorize compression.
+                        self.headers[path] = (
+                            None,
+                            None,
+                            'APNG' if is_apng else fmt,
+                            None,
+                        )
+
+                        if is_apng or fmt in ('JPEG', 'PNG', 'WEBP', 'AVIF'):
+                            coder, width, height = check_compression_eligibility(
+                                Path(path),
+                                before_stamp,
+                                timeout=30,
+                            )
+                        else:
+                            coder, width, height = fmt, None, None
+
                         after = Path(path).lstat()
 
-                        if stamp(before) != stamp(after):
+                        if before_stamp != stamp(after):
                             raise ValueError(
                                 'Source changed during inspection'
                             )
 
                         self.headers[path] = (
-                            None,
-                            None,
-                            fmt,
+                            width,
+                            height,
+                            coder,
                             None,
                         )
 
@@ -384,6 +406,17 @@ class SourceHeaders(QThread):
                         # One failed source does not erase results
                         # already collected for other images.
                         self.problems[path] = str(exc)
+
+                        # Retain format information only if the inspected
+                        # source still has the same identity.
+                        try:
+                            if (
+                                before is None
+                                or stamp(Path(path).lstat()) != stamp(before)
+                            ):
+                                self.headers.pop(path, None)
+                        except OSError:
+                            self.headers.pop(path, None)
 
         except Exception as exc:
             self.error = str(exc)
@@ -498,9 +531,11 @@ class GeometryPlan(QThread):
 
 
 class ActionDialog(QDialog):
-    def __init__(self, kind, files=(), parent=None, policy='create', preset='custom'):
+    def __init__(self, kind, files=(), parent=None, policy='create', preset='custom',
+                 resume_options=None):
         super().__init__(parent); self.policy=policy; self.kind=kind; self.files=list(files); self.values=[]; self.fields={}
         self.compression_preset=preset
+        self._compression_resume_options=resume_options
         if kind == 'compress' and not self.files:
             raise ValueError(
                 'Compress received no selected files from Dolphin'
@@ -519,6 +554,7 @@ class ActionDialog(QDialog):
                 policy.setVerticalPolicy(QSizePolicy.Maximum)
                 notice.setSizePolicy(policy)
                 self.layout.addWidget(notice)
+                self.compression_preset_notice = notice
         self.form=QFormLayout(); self.layout.addLayout(self.form)
         if kind=='compress':
             self.form.setFormAlignment(Qt.AlignTop)
@@ -979,6 +1015,8 @@ class ActionDialog(QDialog):
                 )
 
             self.form.addRow(self.compression_stack)
+            self.form.setRowVisible(self.compression_type, False)
+            self.form.setRowVisible(self.compression_stack, False)
             # Start at the first page's measured size. Refresh will
             # adjust this whenever the selected format changes.
             self.compression_stack.setFixedHeight(
@@ -988,11 +1026,19 @@ class ActionDialog(QDialog):
             style_button(self.apply, 'review', workflow_colors=True)
             style_button(self.buttons.button(QDialogButtonBox.Cancel), 'cancel', workflow_colors=True)
 
+            resume_opts = getattr(self, '_compression_resume_options', None)
             resume_path = os.environ.get(
                 'KIM_COMPRESS_RESUME_FILE'
             )
 
-            if resume_path:
+            if resume_opts is not None:
+                self.fields['jpeg_quality'].setValue(int(resume_opts.jpeg_quality))
+                self.fields['webp_quality'].setValue(int(resume_opts.webp_quality))
+                self.fields['avif_quality'].setValue(int(resume_opts.avif_quality))
+                self.fields['png'].setValue(int(resume_opts.png_level))
+                self.fields['progressive'].setChecked(resume_opts.jpeg_scan == 'Plane')
+                self.fields['optimize'].setChecked(bool(resume_opts.jpeg_optimize))
+            elif resume_path:
                 saved = Path(resume_path).read_bytes().split(b'\0')
 
                 if saved and saved[-1] == b'':
@@ -1404,7 +1450,12 @@ class ActionDialog(QDialog):
 
     def populate_compression_types(self):
         from collections import Counter
-        counts=Counter(record[2] for record in self.headers.values())
+        problems = getattr(self, 'header_errors', {})
+        counts = Counter(
+            record[2]
+            for path, record in self.headers.items()
+            if path not in problems
+        )
         previous=self.compression_type.currentData()
         self.compression_type.blockSignals(True)
         self.compression_type.clear()
@@ -1589,6 +1640,22 @@ class ActionDialog(QDialog):
         self.populate_compression_types()
         self.refresh()
         self.populate_compression_table()
+
+        if not self.compress_eligible:
+            def compact_blocked_selection():
+                if self.closing or self.compress_eligible:
+                    return
+
+                self.form.invalidate()
+                self.layout.invalidate()
+                self.layout.activate()
+
+                self.resize(
+                    self.width(),
+                    self.sizeHint().height(),
+                )
+
+            QTimer.singleShot(0, compact_blocked_selection)
 
     def geometry_finished(self):
         worker,self.worker=self.worker,None
@@ -2004,18 +2071,28 @@ class ActionDialog(QDialog):
                         'No selected file paths were received from Dolphin.'
                     )
 
-                if getattr(self, 'header_errors', {}):
-                    raise ValueError(
-                        'Inspection blocked: ' + '; '.join(
-                            f'{Path(path).name}: {reason}'
-                            for path, reason in self.header_errors.items()
-                        )
-                    )
+                problems = getattr(self, 'header_errors', {})
                 formats={path:record[2] for path,record in self.headers.items()}
                 allowed=('JPEG','PNG','WEBP','AVIF')
-                counts={kind:sum(fmt==kind for fmt in formats.values()) for kind in allowed}
                 self.compress_eligible=[path for path in self.files
-                    if formats.get(path) in allowed]
+                    if path not in problems and formats.get(path) in allowed]
+                counts={kind:sum(formats.get(path)==kind for path in self.compress_eligible)
+                        for kind in allowed}
+                has_eligible = bool(self.compress_eligible)
+
+                self.form.setRowVisible(
+                    self.compression_type, has_eligible
+                )
+                self.form.setRowVisible(
+                    self.compression_stack, has_eligible
+                )
+
+                notice = getattr(
+                    self, 'compression_preset_notice', None
+                )
+                if notice is not None:
+                    notice.setVisible(has_eligible)
+
                 chosen=self.compression_type.currentData()
                 field={'JPEG':'jpeg_quality','WEBP':'webp_quality',
                        'AVIF':'avif_quality','PNG':'png'}.get(chosen)
@@ -2041,10 +2118,33 @@ class ActionDialog(QDialog):
                     'true' if adjusted else 'false']
                 self.message.clear()
                 if not self.compress_eligible:
-                    raise ValueError('No JPEG, PNG, WebP or AVIF images are eligible.')
-                lines=[f'{len(self.compress_eligible)} eligible, '
-                       f'{len(self.files)-len(self.compress_eligible)} skipped. '
-                       'Each file retains its original format; EXIF and ICC are preserved.']
+                    blocked_count = sum(
+                        path in problems for path in self.files
+                    )
+                    skipped_count = len(self.files) - blocked_count
+
+                    summary = f'0 eligible, {blocked_count} blocked.'
+                    if skipped_count:
+                        summary += f' {skipped_count} skipped.'
+
+                    if len(self.files) == 1 and problems:
+                        summary += '\n' + next(iter(problems.values()))
+                    elif problems:
+                        summary += '\nHover over an image for details.'
+                    else:
+                        summary += '\nNo supported images are eligible.'
+
+                    raise ValueError(summary)
+                blocked_count = sum(1 for path in self.files if path in problems)
+                skipped_count = len(self.files) - len(self.compress_eligible) - blocked_count
+                if blocked_count:
+                    lines=[f'{len(self.compress_eligible)} eligible, '
+                           f'{blocked_count} blocked, {skipped_count} skipped. '
+                           'Each eligible file retains its original format; EXIF and ICC are preserved.']
+                else:
+                    lines=[f'{len(self.compress_eligible)} eligible, '
+                           f'{skipped_count} skipped. '
+                           'Each file retains its original format; EXIF and ICC are preserved.']
             elif self.kind=='copyright':
                 self.values=[self.fields[k].text() for k in ('creator','notice','rights')]
                 if not any(self.values): raise ValueError('Enter at least one creator, copyright or usage-rights value, or reset from Settings.')

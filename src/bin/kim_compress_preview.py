@@ -16,8 +16,12 @@ from kim_compress_artifact import (
     planned_token,
     source_token,
 )
+from kim_compress_core import (
+    check_compression_eligibility,
+    encode_compression_image,
+)
 from kim_photo_selection import read_thumbnail
-from kim_process import checkpoint, has_apng_control_chunk, open_inspection_fd, run_process
+from kim_process import checkpoint
 
 
 MAX_PIXELS = 24_000_000
@@ -48,91 +52,67 @@ def _display_thumbnail(path):
     return image
 
 
-def _tool(arguments, **kwargs):
-    result = run_process(arguments, timeout=30, **kwargs)
-    if result.returncode:
-        message = result.stderr.decode(errors='replace').splitlines()
-        raise ValueError(message[0] if message else 'Compression preview encoder failed')
-    return result.stdout
-
-
 def _render(source, expected, options, scratch, original_ready=None,
             cached_original=None):
     encoded = scratch / 'encoded'
     env = {**os.environ, 'MAGICK_TEMPORARY_PATH': str(scratch)}
-    with os.fdopen(open_inspection_fd(source), 'rb') as stream:
-        if source_token(os.fstat(stream.fileno())) != expected:
-            raise ValueError('Source changed while opening the compression preview')
-        # Inspect the format and dimensions before applying the
-        # preview-specific width and height budget. The installed
-        # ImageMagick security policy still applies.
-        info = _tool(['identify', *_LIMITS[6:], '-regard-warnings', '-ping', '-format',
-                      '%m %w %h %n\n', '-'], stdin=stream, env=env)
-        fields = info.decode('ascii').strip().split()
-        if len(fields) != 4 or fields[0] not in _FORMATS or fields[3] != '1':
-            raise ValueError('Compression preview requires one JPEG, PNG, WebP or AVIF frame')
-        coder, width, height, _ = fields
-        width, height = int(width), int(height)
+    source_path = Path(source)
 
-        if width <= 0 or height <= 0:
-            raise ValueError('Invalid image dimensions')
+    # Shared headless eligibility & auxiliary-content check (R02, R03).
+    coder, width, height = check_compression_eligibility(
+        source_path,
+        expected,
+        limits=_LIMITS,
+        env=env,
+        timeout=30,
+    )
 
-        stream.seek(0)
-        if coder == 'PNG' and has_apng_control_chunk(os.dup(stream.fileno())):
-            raise ValueError('Animated PNG cannot be represented by a still compression preview')
-        stream.seek(0)
-
-        # Only a known preview-budget limitation may be waived.
-        # Unsupported content, identity failures and other
-        # inspection errors remain blocking conditions.
-        if source_token(os.fstat(stream.fileno())) != expected:
-            raise ValueError('Source changed during compression preview inspection')
-
-        check_source(source, expected)
-        checkpoint()
-
-        if (
-            expected[2] > MAX_INPUT
-            or width > MAX_EDGE
-            or height > MAX_EDGE
-            or width * height > MAX_PIXELS
-        ):
-            raise PreviewUnavailable(
-                'Image is too large for a compression preview. '
-                'Compression can still proceed.'
-            )
-
-        original = (
-            cached_original if cached_original is not None
-            else _display_thumbnail(source)
+    if (
+        expected[2] > MAX_INPUT
+        or width > MAX_EDGE
+        or height > MAX_EDGE
+        or width * height > MAX_PIXELS
+    ):
+        raise PreviewUnavailable(
+            'Image is too large for a compression preview. '
+            'Compression can still proceed.'
         )
-        check_source(source, expected)
-        checkpoint()
 
-        if original_ready is not None:
-            original_ready(original)
-        # Same coder, pixel dimensions, encoder flags and metadata selection as
-        # Apply. Only the input transport and private output name differ.
-        try:
-            _tool(['magick', *_LIMITS, f'{coder}:-', '+profile', '!{icc,exif}',
-                   '+set', 'comment', *options.flags(coder), f'{coder}:{encoded}'],
-                  stdin=stream, env=env)
-        except subprocess.TimeoutExpired:
-            checkpoint()
-            if source_token(os.fstat(stream.fileno())) != expected:
-                raise ValueError('Source changed while rendering the compression preview')
-            check_source(source, expected)
-            raise PreviewUnavailable(
-                'Compression preview timed out. Compression can still proceed.'
-            ) from None
-        if source_token(os.fstat(stream.fileno())) != expected:
-            raise ValueError('Source changed while rendering the compression preview')
+    original = (
+        cached_original if cached_original is not None
+        else _display_thumbnail(source)
+    )
+    check_source(source_path, expected)
+    checkpoint()
+
+    if original_ready is not None:
+        original_ready(original)
+
+    # Single authoritative encoder shared with final execution (R07).
+    try:
+        encode_compression_image(
+            source_path,
+            expected,
+            coder,
+            options,
+            encoded,
+            limits=_LIMITS,
+            timeout=30,
+            env=env,
+        )
+    except subprocess.TimeoutExpired:
+        checkpoint()
+        check_source(source_path, expected)
+        raise PreviewUnavailable(
+            'Compression preview timed out. Compression can still proceed.'
+        ) from None
+
     checkpoint()
     if not encoded.is_file() or not encoded.stat().st_size:
         raise ValueError('Compression preview encoder returned no image')
     encoded_bytes = encoded.stat().st_size
     planned = _display_thumbnail(encoded)
-    check_source(source, expected)
+    check_source(source_path, expected)
     return (original, planned), encoded_bytes
 
 

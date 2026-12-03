@@ -838,13 +838,26 @@ Cancel does not authorize publication.
 The workflow controller coordinates these stages
 without owning codec implementation details.
 
-This is an approved migration target, not evidence
-that Compression has already completed migration.
-
-The accepted Convert PDF pages to images workflow
-remains an existing visual reference. Compression
-becomes an additional architectural reference only
-after implementation, qualification and acceptance.
+The Python-first Compression workflow (`kim_compress.py`,
+`kim_compress_core.py`, in-process `kim_compress_review.py`,
+`kim_compress_preview.py`, and `kim_action_dialog.py`) is implemented,
+hardened through the independent review corrective pass (R01–R13), and
+automatically qualified via focused offscreen and dispatcher tests as of
+December 3, 2026. Per the PY01-R01 owner decision, Compression is
+temporarily restricted to create-only publication: `Create new files` is
+always selected, `Overwrite originals` remains visible but disabled with the
+tooltip `"Temporarily unavailable pending safe overwrite publication support."`,
+and safe overwrite publication is deferred as a separate architectural
+backlog item requiring explicit approval and qualification. Compression
+settings inspection shares `check_compression_eligibility()` so unsupported
+Motion Photo, HDR, Samsung SEF, APNG, and malformed sources appear as
+`Blocked` before Review Changes while eligible images in a mixed batch remain
+usable; ordinary successful completion and ordinary cancellation close the
+progress window and return directly to Dolphin without a completion dialog
+(displaying a result dialog only when actionable failures or publication
+durability warnings require user attention). Dual-host installation and
+native KDE/Dolphin user acceptance remain pending before designating
+Compression as an accepted architectural reference.
 
 ### UI migration acceptance
 
@@ -968,3 +981,50 @@ explicitly accepted KIMng-specific interaction conventions.
 ## Recipe-backed Web Export review
 
 Web Export uses the shared progressive Review Changes table. Optional Recipe details describe the resolved steps. Column widths and window geometry persist. Destination changes preserve completed inspections and existing rows where source identities remain valid. Apply is disabled until the current plan is ready. Cancellation uses the shared batch-result dialog.
+
+
+### Compression blocked-selection layout
+
+Compression settings distinguish image-format identification from
+processing eligibility. A positively identified JPEG remains labeled
+JPEG when unsupported auxiliary content prevents compression.
+
+Blocked images do not contribute to available compression format tabs.
+
+When no selected images are eligible, hide the format tabs, encoder
+settings and preset introduction. Compact the dialog to its visible
+summary, image inventory and buttons. Keep Review Changes disabled.
+
+Use concise eligibility counts. Retain detailed per-image blocking
+reasons in the image inventory tooltips.
+
+Mixed selections retain settings for eligible formats and visibly
+identify blocked images.
+
+Native layout acceptance completed on December 3, 2026.
+
+
+### PY-01 native acceptance checkpoint
+
+Accepted December 3, 2026.
+
+Compression is an accepted Python-first architectural and native
+workflow reference. Dual-host deployment and native acceptance
+are complete.
+
+Accepted behavior includes:
+
+- Mandatory Review Changes for eligible images.
+- Create-only publication with Overwrite originals disabled.
+- Content-based Motion Photo and HDR eligibility restrictions.
+- Mixed selections with usable eligible images.
+- Accurate format identification for blocked images.
+- Compact settings when no selected images are eligible.
+- No additional dialog after ordinary successful completion.
+- Actionable failure and publication durability diagnostics.
+
+This acceptance supersedes earlier pending PY-01 implementation,
+installation and native acceptance status statements in this
+document. It does not supersede unrelated pending UI work.
+
+Safe overwrite publication remains deferred.
