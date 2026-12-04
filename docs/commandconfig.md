@@ -30,7 +30,7 @@ For the complete list of Dolphin menu entries, see [ACTIONS.md](ACTIONS.md).
 - [Recipes](#recipes)
 - [Publishing your image gallery](#publishing-your-image-gallery)
 - [Configuration and Defaults](#configuration-and-defaults)
-- [Still-image actions](#still-image-actions): album, animate, capturedate, checkextensions, collage, compress, contactsheet, convert, copyright, datesync, flipflop, gallery-choose, gallery, photo-story, location-gpx, location-copy, location-apply, location-report, location-reduce, metadata-view, metadata-edit, pdf-pages, pdf-extract, print, rename, resize, resizeandsend, rotate, rotatewithexif, stripmeta, tiffjoin, timeshift, crop, overlay
+- [Still-image actions](#still-image-actions): album, animate, capturedate, checkextensions, collage, compress, contactsheet, convert, copyright, datesync, flipflop, gallery-choose, gallery, photo-story, location-gpx, location-copy, location-apply, location-report, location-reduce, metadata-view, metadata-edit, pdf-pages, pdf-extract, print, rename, resize, rotate, rotatewithexif, stripmeta, tiffjoin, timeshift, crop, overlay
 - [Video actions](#video-actions): slideshow, video, videoaudio, videoframes, videogif
 - [Information actions](#information-actions): about, license, manual, settings
 
@@ -194,7 +194,7 @@ See [copyright](#copyright), [webexport](#webexport), and the earlier [file-pres
 
 The **KIMng - Recipes** submenu in Dolphin provides **Run a recipe…** and **Recipe editor…**. Open **Run a recipe…** to select one of the **eight built-in Recipes** grouped under **Common** (**Web Export**, **Share Privately**), **Adventure** (**Protect Sensitive Locations**), and **Asset Management** (**Create Client Proofs**, **Prepare Client Delivery**, **Prepare Editorial Submission**, **Organize by Capture Date**, **Apply Photographer Attribution**), or browse saved user Recipes under **Root**, named folders, and **Unfiled**. User Recipes explicitly assigned to **Root** also appear as direct shortcuts in Dolphin; other folders appear in the selector rather than as nested Dolphin menus. See [ACTIONS.md](ACTIONS.md) for the two static service-menu entry points.
 
-Recipes use versioned JSON definitions: **schema 3** for fixed Recipes and **schema 4** for Recipes with run-time parameters, conditional operations (`enabled_when`), visibility conditions (`visible_when`), **Advanced settings**, and remembered answers. All 30 registered operations cover Geometry & Orientation, Format & Color, Metadata & Copyright (including **Reduce GPS Precision**, **Set Caption / Description**, and **Set Keywords**), and Filenames & Dates.
+All Recipes use **schema 4** JSON definitions. The schema supports fixed Recipes as well as Recipes with run-time parameters, conditional operations (`enabled_when`), visibility conditions (`visible_when`), **Advanced settings**, and remembered answers. All 30 registered operations cover Geometry & Orientation, Format & Color, Metadata & Copyright (including **Reduce GPS Precision**, **Set Caption / Description**, and **Set Keywords**), and Filenames & Dates.
 
 Recipes are derivative-only: originals are never replaced, and both source images and watermark assets are read through protected `O_NOATIME` descriptors. Output patterns support `{filename}` (plus legacy `{stem}`), `{date}`, `{index}`, and Recipe questions; nested relative subfolders up to 8 levels deep support optional `{param:...}` segments and per-image capture-date tokens (`{year}`, `{capture_date}`). Duplicate output targets within a batch are blocked during **Review Changes** before execution, and late collisions or post-approval source/asset changes fail closed without overwriting or silently renumbering.
 
@@ -215,7 +215,7 @@ kim_all recipe --sync-menu
 
 `--list` prints built-in and saved user Recipe definitions as JSON. `--editor` opens Recipe Editor; omitting `--recipe` also opens the editor. `--choose` opens Run a Recipe with no Recipe selected. `--run-id` opens the Runner for a saved Recipe ID without executing automatically. These graphical forms accept an optional initial file selection.
 
-`--recipe` selects a fixed (schema 3) built-in or saved user Recipe by ID, or reads one from a JSON file, and requires at least one input file. Parameterized (schema 4) Recipes that ask questions require the interactive GUI Runner (`--run-id` or `--choose`) and are rejected in noninteractive `--recipe` CLI mode. `--preview` prints planned outputs and problems as JSON without publishing files. `--destination` supplies or overrides the directory for a Recipe with a directory destination; beside-source and subfolder destinations use the Recipe definition. Preflight problems or execution failures return a nonzero status. `--sync-menu` rebuilds installed Root shortcuts from the saved library. `--help` shows the accepted arguments. Recipes always create derivatives; CLI execution binds one complete plan before publication and blocks occupied or duplicate targets without numbering.
+`--recipe` selects a fixed schema-4 built-in or saved user Recipe by ID, or reads one from a JSON file, and requires at least one input file. Parameterized Recipes that ask questions require the interactive GUI Runner (`--run-id` or `--choose`) and are rejected in noninteractive `--recipe` CLI mode. `--preview` prints planned outputs and problems as JSON without publishing files. `--destination` supplies or overrides the directory for a Recipe with a directory destination; beside-source and subfolder destinations use the Recipe definition. Preflight problems or execution failures return a nonzero status. `--sync-menu` rebuilds installed Root shortcuts from the saved library. `--help` shows the accepted arguments. Recipes always create derivatives; CLI execution binds one complete plan before publication and blocks occupied or duplicate targets without numbering.
 
 ## Still-image actions
 
@@ -256,7 +256,7 @@ See also [`datesync`](#datesync) and [`timeshift`](#timeshift).
     kim_all checkextensions -- FILE...
 
 Checks selected image filenames against their detected file formats.
-The Dolphin action is **Check and correct extensions…**.
+The Dolphin action is **Check extensions…**.
 It provides a review before creating correctly named copies; the selected originals are preserved.
 
 
@@ -754,24 +754,6 @@ kim_all resize --custom-percent -- IMAGE...
 ```
 
 Geometry uses ImageMagick’s supported resize grammar and preserves aspect ratio for the menu presets. Percentage is an integer 1–1000; 100% keeps dimensions, values above 100% explicitly enlarge. ImageMagick rounding is used, with dimensions clamped to at least one pixel. Existing presets are maximum width/height bounds, not forced exact dimensions. Allow enlargement is off by default, so preset resizing does not upscale smaller images unless you explicitly enable that option. Percentage values above 100% request enlargement. Create mode uses `_resized`; authorized overwrite replaces only after validation. Animated APNG input is refused without changing the original, rather than risking silent frame loss; ordinary PNG is supported.
-
-### `resizeandsend`
-
-```sh
-kim_all resizeandsend [--size full|WIDTHxHEIGHT] -- IMAGE...
-```
-
-**Send via email…** opens the email settings dialog even when `--size` is supplied. The argument supplies an initial size selection rather than bypassing the graphical workflow. Available choices include full size, 1600, 1200, 800 and 600 pixel square bounds, and custom dimensions.
-
-Supported mail integrations include KMail, Thunderbird, Thunderbird (Flatpak), and `xdg-email`, subject to local availability. If no supported client is available, preparation is blocked.
-
-Full-size preparation copies the original bytes. Animated APNG cannot be resized for email because animation frames may be lost.
-
-The prepared attachments must pass Review Changes before handoff. KIMng warns when attachment sizes exceed 18 MiB and blocks handoff above 25 MiB. A preparation failure for any selected image blocks handoff of the entire batch.
-
-Attachments are retained under `${XDG_DATA_HOME:-$HOME/.local/share}/kimng/email-attachments` because mail clients may read them asynchronously.
-
-KIMng does not automatically delete prepared attachments. Remove them from the attachment directory when they are no longer needed. Email preparation creates temporary attachment copies, not a published derivative meant to replace the original image. The selected mail program controls the final sending step. A failed mail-client launch does not authorize KIMng to alter the source files. If mail-client handoff fails after preparation, retained attachments may be available for manual attachment.
 
 ### `rotate`
 

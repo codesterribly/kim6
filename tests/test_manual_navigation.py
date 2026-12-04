@@ -189,14 +189,6 @@ class ManualHelpTests(unittest.TestCase):
         self.assertIn("block synchronization", help_text)
         self.assertNotIn("values use system local time", help_text)
 
-    def test_email_presets_and_review(self):
-        help_text = self.section("resizeandsend")
-
-        self.assertNotIn("300", help_text)
-        self.assertIn("600 pixel", help_text)
-        self.assertIn("Review Changes", help_text)
-        self.assertIn("18 MiB", help_text)
-        self.assertIn("25 MiB", help_text)
 
     def test_missing_dispatcher_routes_are_documented(self):
         for route in (

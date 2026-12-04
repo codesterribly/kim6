@@ -1,11 +1,11 @@
 # KIMng Human Acceptance Plan
 
-Generated from 12 current service-menu templates: **91 executable menu actions**.
+Generated from 13 current service-menu templates: **94 executable menu actions**.
 
 Regenerate with `python3 qa/acceptance.py inventory`. Do not edit the action list by hand.
 Each case has a disposable input copy under `qa/generated/cases/`. Actions must be invoked manually in Dolphin; command execution is not equivalent to GUI acceptance.
 
-## KIMng - Resize/Crop/Rotate (`kim_compressandresize.desktop.in`)
+## KIMng - Crop/Resize/Rotate (`kim_compressandresize.desktop.in`)
 
 | Case ID | Action ID | Visible label | Dispatcher command | Sources | Source policy |
 |---|---|---|---|---|---|
@@ -19,12 +19,12 @@ Each case has a disposable input copy under `qa/generated/cases/`. Actions must 
 | `kim_compressandresize.desktop:11Rotate270` | `11Rotate270` | Rotate 90° counterclockwise | `kim_all rotate --preview --angle 270 -- %F` | photo.jpg | in_place |
 | `kim_compressandresize.desktop:12Rotate180` | `12Rotate180` | Rotate 180° | `kim_all rotate --preview --angle 180 -- %F` | photo.jpg | in_place |
 | `kim_compressandresize.desktop:13RotateCustom` | `13RotateCustom` | Rotate custom… | `kim_all rotate --custom -- %F` | photo.jpg | in_place |
-| `kim_compressandresize.desktop:20FlipHorizontal` | `20FlipHorizontal` | Flip horizontally | `kim_all flipflop flop -- %F` | photo.jpg | in_place |
+| `kim_compressandresize.desktop:20FlipHorizontal` | `20FlipHorizontal` | Flop horizontally | `kim_all flipflop flop -- %F` | photo.jpg | in_place |
 | `kim_compressandresize.desktop:21FlipVertical` | `21FlipVertical` | Flip vertically | `kim_all flipflop flip -- %F` | photo.jpg | in_place |
 
 ### Resize to fit 1600 × 1600 - `kim_compressandresize.desktop:01Resize1600`
 
-- **Menu path:** KIMng - Resize/Crop/Rotate → Resize to fit 1600 × 1600
+- **Menu path:** KIMng - Crop/Resize/Rotate → Resize to fit 1600 × 1600
 - **Dispatcher contract:** `kim_all resize --size 1600x1600 -- %F`
 - **Select for the Dolphin context menu:** large.jpg
 - **Files passed to dispatcher:** yes
@@ -38,7 +38,7 @@ Each case has a disposable input copy under `qa/generated/cases/`. Actions must 
 
 ### Resize to fit 1280 × 1280 - `kim_compressandresize.desktop:02Resize1280`
 
-- **Menu path:** KIMng - Resize/Crop/Rotate → Resize to fit 1280 × 1280
+- **Menu path:** KIMng - Crop/Resize/Rotate → Resize to fit 1280 × 1280
 - **Dispatcher contract:** `kim_all resize --size 1280x1280 -- %F`
 - **Select for the Dolphin context menu:** large.jpg
 - **Files passed to dispatcher:** yes
@@ -52,7 +52,7 @@ Each case has a disposable input copy under `qa/generated/cases/`. Actions must 
 
 ### Resize to fit 1024 × 1024 - `kim_compressandresize.desktop:03Resize1024`
 
-- **Menu path:** KIMng - Resize/Crop/Rotate → Resize to fit 1024 × 1024
+- **Menu path:** KIMng - Crop/Resize/Rotate → Resize to fit 1024 × 1024
 - **Dispatcher contract:** `kim_all resize --size 1024x1024 -- %F`
 - **Select for the Dolphin context menu:** large.jpg
 - **Files passed to dispatcher:** yes
@@ -66,7 +66,7 @@ Each case has a disposable input copy under `qa/generated/cases/`. Actions must 
 
 ### Resize custom… - `kim_compressandresize.desktop:05ResizeCustom`
 
-- **Menu path:** KIMng - Resize/Crop/Rotate → Resize custom…
+- **Menu path:** KIMng - Crop/Resize/Rotate → Resize custom…
 - **Dispatcher contract:** `kim_all resize --custom -- %F`
 - **Select for the Dolphin context menu:** large.jpg
 - **Files passed to dispatcher:** yes
@@ -80,7 +80,7 @@ Each case has a disposable input copy under `qa/generated/cases/`. Actions must 
 
 ### Crop image… - `kim_compressandresize.desktop:06Crop`
 
-- **Menu path:** KIMng - Resize/Crop/Rotate → Crop image…
+- **Menu path:** KIMng - Crop/Resize/Rotate → Crop image…
 - **Dispatcher contract:** `kim_all crop -- %F`
 - **Select for the Dolphin context menu:** wide.jpg
 - **Files passed to dispatcher:** yes
@@ -94,7 +94,7 @@ Each case has a disposable input copy under `qa/generated/cases/`. Actions must 
 
 ### Auto-rotate using EXIF - `kim_compressandresize.desktop:14Rotateexif`
 
-- **Menu path:** KIMng - Resize/Crop/Rotate → Auto-rotate using EXIF
+- **Menu path:** KIMng - Crop/Resize/Rotate → Auto-rotate using EXIF
 - **Dispatcher contract:** `kim_all rotate --preview --exif -- %F`
 - **Select for the Dolphin context menu:** orientation-6.jpg
 - **Files passed to dispatcher:** yes
@@ -108,7 +108,7 @@ Each case has a disposable input copy under `qa/generated/cases/`. Actions must 
 
 ### Rotate 90° clockwise - `kim_compressandresize.desktop:10Rotate90`
 
-- **Menu path:** KIMng - Resize/Crop/Rotate → Rotate 90° clockwise
+- **Menu path:** KIMng - Crop/Resize/Rotate → Rotate 90° clockwise
 - **Dispatcher contract:** `kim_all rotate --preview --angle 90 -- %F`
 - **Select for the Dolphin context menu:** photo.jpg
 - **Files passed to dispatcher:** yes
@@ -122,7 +122,7 @@ Each case has a disposable input copy under `qa/generated/cases/`. Actions must 
 
 ### Rotate 90° counterclockwise - `kim_compressandresize.desktop:11Rotate270`
 
-- **Menu path:** KIMng - Resize/Crop/Rotate → Rotate 90° counterclockwise
+- **Menu path:** KIMng - Crop/Resize/Rotate → Rotate 90° counterclockwise
 - **Dispatcher contract:** `kim_all rotate --preview --angle 270 -- %F`
 - **Select for the Dolphin context menu:** photo.jpg
 - **Files passed to dispatcher:** yes
@@ -136,7 +136,7 @@ Each case has a disposable input copy under `qa/generated/cases/`. Actions must 
 
 ### Rotate 180° - `kim_compressandresize.desktop:12Rotate180`
 
-- **Menu path:** KIMng - Resize/Crop/Rotate → Rotate 180°
+- **Menu path:** KIMng - Crop/Resize/Rotate → Rotate 180°
 - **Dispatcher contract:** `kim_all rotate --preview --angle 180 -- %F`
 - **Select for the Dolphin context menu:** photo.jpg
 - **Files passed to dispatcher:** yes
@@ -150,7 +150,7 @@ Each case has a disposable input copy under `qa/generated/cases/`. Actions must 
 
 ### Rotate custom… - `kim_compressandresize.desktop:13RotateCustom`
 
-- **Menu path:** KIMng - Resize/Crop/Rotate → Rotate custom…
+- **Menu path:** KIMng - Crop/Resize/Rotate → Rotate custom…
 - **Dispatcher contract:** `kim_all rotate --custom -- %F`
 - **Select for the Dolphin context menu:** photo.jpg
 - **Files passed to dispatcher:** yes
@@ -162,9 +162,9 @@ Each case has a disposable input copy under `qa/generated/cases/`. Actions must 
 - **Technical validation:** Decode, dimensions, frame count and source replacement are checked; visually confirm direction.
 - **Human inspection:** Check that the menu starts the operation named ‘Rotate custom…’. Open the result beside its input; check framing, orientation and visible detail. Automated checks cannot judge subjective quality.
 
-### Flip horizontally - `kim_compressandresize.desktop:20FlipHorizontal`
+### Flop horizontally - `kim_compressandresize.desktop:20FlipHorizontal`
 
-- **Menu path:** KIMng - Resize/Crop/Rotate → Flip horizontally
+- **Menu path:** KIMng - Crop/Resize/Rotate → Flop horizontally
 - **Dispatcher contract:** `kim_all flipflop flop -- %F`
 - **Select for the Dolphin context menu:** photo.jpg
 - **Files passed to dispatcher:** yes
@@ -174,11 +174,11 @@ Each case has a disposable input copy under `qa/generated/cases/`. Actions must 
 - **Source behavior:** `in_place`. Inputs are case-local disposable copies.
 - **Dependencies:** magick, identify, exiftool, qdbus, kdialog
 - **Technical validation:** Decode and dimensions are valid; compare asymmetric shapes to confirm axis.
-- **Human inspection:** Check that the menu starts the operation named ‘Flip horizontally’. Open the result beside its input and use the asymmetric colored shapes to confirm which axis changed.
+- **Human inspection:** Check that the menu starts the operation named ‘Flop horizontally’. Open the result beside its input and use the asymmetric colored shapes to confirm which axis changed.
 
 ### Flip vertically - `kim_compressandresize.desktop:21FlipVertical`
 
-- **Menu path:** KIMng - Resize/Crop/Rotate → Flip vertically
+- **Menu path:** KIMng - Crop/Resize/Rotate → Flip vertically
 - **Dispatcher contract:** `kim_all flipflop flip -- %F`
 - **Select for the Dolphin context menu:** photo.jpg
 - **Files passed to dispatcher:** yes
@@ -301,7 +301,9 @@ Each case has a disposable input copy under `qa/generated/cases/`. Actions must 
 | `kim_convertandrotate.desktop:05ConvertJP2Lossless` | `05ConvertJP2Lossless` | Convert to JPEG 2000 (lossless) | `kim_all convert --preview --format jp2 --jp2-mode lossless -- %F` | profile-wide.jpg | authorized_overwrite |
 | `kim_convertandrotate.desktop:06ConvertJP2Lossy` | `06ConvertJP2Lossy` | Convert to JPEG 2000 (lossy) | `kim_all convert --preview --format jp2 --jp2-mode lossy -- %F` | profile-wide.jpg | authorized_overwrite |
 | `kim_convertandrotate.desktop:02ConvertBMP` | `02ConvertBMP` | Convert to BMP | `kim_all convert --preview --format bmp --bmp5 -- %F` | photo.jpg | authorized_overwrite |
-| `kim_convertandrotate.desktop:13ConvertCustom` | `13ConvertCustom` | Custom convert… | `kim_all convert --preview --custom-format -- %F` | photo.jpg | authorized_overwrite |
+| `kim_convertandrotate.desktop:13ConvertCustom` | `13ConvertCustom` | Convert custom… | `kim_all convert --preview --custom-format -- %F` | photo.jpg | authorized_overwrite |
+| `kim_convertandrotate.desktop:14PDFPages` | `14PDFPages` | Convert PDF pages to images… | `kim_all pdf-pages -- %F` | sample.pdf | derived |
+| `kim_convertandrotate.desktop:15PDFExtract` | `15PDFExtract` | Extract embedded images from PDF… | `kim_all pdf-extract -- %F` | sample.pdf | derived |
 | `kim_convertandrotate.desktop:2001CompressRecommended` | `2001CompressRecommended` | Compress recommended | `kim_all compress --recommended --interactive -- %F` | photo.jpg | authorized_overwrite |
 | `kim_convertandrotate.desktop:2102CompressMaximum` | `2102CompressMaximum` | Compress maximum | `kim_all compress --maximum --interactive -- %F` | photo.jpg | authorized_overwrite |
 | `kim_convertandrotate.desktop:2203CompressCustom` | `2203CompressCustom` | Compress custom… | `kim_all compress --custom -- %F` | -leading ü [1].jpg | authorized_overwrite |
@@ -474,9 +476,9 @@ Each case has a disposable input copy under `qa/generated/cases/`. Actions must 
 - **Technical validation:** Actual format matches selected format; decode succeeds; frame count is not silently lost.
 - **Human inspection:** Check that the menu starts the operation named ‘Convert to BMP’. Open the result beside its input; check framing, orientation and visible detail. Automated checks cannot judge subjective quality.
 
-### Custom convert… - `kim_convertandrotate.desktop:13ConvertCustom`
+### Convert custom… - `kim_convertandrotate.desktop:13ConvertCustom`
 
-- **Menu path:** KIMng - Convert/Compress → Custom convert…
+- **Menu path:** KIMng - Convert/Compress → Convert custom…
 - **Dispatcher contract:** `kim_all convert --preview --custom-format -- %F`
 - **Select for the Dolphin context menu:** photo.jpg
 - **Files passed to dispatcher:** yes
@@ -486,7 +488,35 @@ Each case has a disposable input copy under `qa/generated/cases/`. Actions must 
 - **Source behavior:** `authorized_overwrite`. Inputs are case-local disposable copies.
 - **Dependencies:** magick, identify, qdbus, kdialog
 - **Technical validation:** Actual format matches selected format; decode succeeds; frame count is not silently lost.
-- **Human inspection:** Check that the menu starts the operation named ‘Custom convert…’. Open the result beside its input; check framing, orientation and visible detail. Automated checks cannot judge subjective quality.
+- **Human inspection:** Check that the menu starts the operation named ‘Convert custom…’. Open the result beside its input; check framing, orientation and visible detail. Automated checks cannot judge subjective quality.
+
+### Convert PDF pages to images… - `kim_convertandrotate.desktop:14PDFPages`
+
+- **Menu path:** KIMng - Convert/Compress → Convert PDF pages to images…
+- **Dispatcher contract:** `kim_all pdf-pages -- %F`
+- **Select for the Dolphin context menu:** sample.pdf
+- **Files passed to dispatcher:** yes
+- **Interactive choices:** Select PDF pages, output format and destination; review before applying.
+- **Suggested choices:** Select the PDF, render the first page as PNG and review the destination.
+- **Expected:** Open the resulting PNG and confirm the source PDF is unchanged.
+- **Source behavior:** `derived`. Inputs are case-local disposable copies.
+- **Dependencies:** python3, PySide6, pdfinfo, pdftoppm
+- **Technical validation:** Verify selected page count, image dimensions and decode. Verify the source PDF remains unchanged.
+- **Human inspection:** Check that the menu starts the operation named ‘Convert PDF pages to images…’. Check that the result matches the expected behavior below.
+
+### Extract embedded images from PDF… - `kim_convertandrotate.desktop:15PDFExtract`
+
+- **Menu path:** KIMng - Convert/Compress → Extract embedded images from PDF…
+- **Dispatcher contract:** `kim_all pdf-extract -- %F`
+- **Select for the Dolphin context menu:** sample.pdf
+- **Files passed to dispatcher:** yes
+- **Interactive choices:** Select embedded images and destination; review before applying.
+- **Suggested choices:** Select the PDF, choose an embedded image and review the destination.
+- **Expected:** Open the extracted image and confirm the source PDF is unchanged.
+- **Source behavior:** `derived`. Inputs are case-local disposable copies.
+- **Dependencies:** python3, PySide6, pdfinfo, pdfimages
+- **Technical validation:** Verify extracted image count, readable formats and decode. Verify the source PDF remains unchanged.
+- **Human inspection:** Check that the menu starts the operation named ‘Extract embedded images from PDF…’. Check that the result matches the expected behavior below.
 
 ### Compress recommended - `kim_convertandrotate.desktop:2001CompressRecommended`
 
@@ -537,7 +567,7 @@ Each case has a disposable input copy under `qa/generated/cases/`. Actions must 
 | `kim_information.desktop:01Settings` | `01Settings` | Settings… | `kim_all settings -- %F` | photo.jpg | none |
 | `kim_information.desktop:02About` | `02About` | About KIMng | `kim_all about -- %F` | photo.jpg | none |
 | `kim_information.desktop:03License` | `03License` | License | `kim_all license -- %F` | photo.jpg | none |
-| `kim_information.desktop:04Manual` | `04Manual` | KIMng User Guide | `kim_all manual -- %F` | photo.jpg | none |
+| `kim_information.desktop:04Manual` | `04Manual` | User Guide | `kim_all manual -- %F` | photo.jpg | none |
 
 ### Settings… - `kim_information.desktop:01Settings`
 
@@ -581,9 +611,9 @@ Each case has a disposable input copy under `qa/generated/cases/`. Actions must 
 - **Technical validation:** Opened document is the installed GPL license.
 - **Human inspection:** Confirm the expected informational resource opens, is readable, and can be closed.
 
-### KIMng User Guide - `kim_information.desktop:04Manual`
+### User Guide - `kim_information.desktop:04Manual`
 
-- **Menu path:** KIMng - Settings/About → KIMng User Guide
+- **Menu path:** KIMng - Settings/About → User Guide
 - **Dispatcher contract:** `kim_all manual -- %F`
 - **Select for the Dolphin context menu:** photo.jpg
 - **Files passed to dispatcher:** yes
@@ -599,14 +629,14 @@ Each case has a disposable input copy under `qa/generated/cases/`. Actions must 
 
 | Case ID | Action ID | Visible label | Dispatcher command | Sources | Source policy |
 |---|---|---|---|---|---|
-| `kim_location.desktop:04Report` | `04Report` | View GPS metadata… | `kim_all location-report -- %F` | metadata.jpg | none |
-| `kim_location.desktop:03Apply` | `03Apply` | Edit GPS on images… | `kim_all location-apply -- %F` | metadata.jpg | authorized_overwrite |
-| `kim_location.desktop:05Reduce` | `05Reduce` | Reduce exact GPS location… | `kim_all location-reduce -- %F` | metadata.jpg | authorized_overwrite |
-| `kim_location.desktop:07StripGPS` | `07StripGPS` | Remove GPS metadata… | `kim_all stripmeta --mode gps --interactive -- %F` | metadata.jpg | authorized_overwrite |
+| `kim_location.desktop:01Edit` | `01Edit` | View GPS metadata | `kim_all location-report -- %F` | metadata.jpg | none |
+| `kim_location.desktop:02View` | `02View` | Edit GPS metadata… | `kim_all location-apply -- %F` | metadata.jpg | authorized_overwrite |
+| `kim_location.desktop:03Remove` | `03Remove` | Remove GPS metadata… | `kim_all stripmeta --mode gps --interactive -- %F` | metadata.jpg | authorized_overwrite |
+| `kim_location.desktop:04Reduce` | `04Reduce` | Reduce exact GPS location… | `kim_all location-reduce -- %F` | metadata.jpg | authorized_overwrite |
 
-### View GPS metadata… - `kim_location.desktop:04Report`
+### View GPS metadata - `kim_location.desktop:01Edit`
 
-- **Menu path:** KIMng - Location/GPS → View GPS metadata…
+- **Menu path:** KIMng - Location/GPS → View GPS metadata
 - **Dispatcher contract:** `kim_all location-report -- %F`
 - **Select for the Dolphin context menu:** metadata.jpg
 - **Files passed to dispatcher:** yes
@@ -616,11 +646,11 @@ Each case has a disposable input copy under `qa/generated/cases/`. Actions must 
 - **Source behavior:** `none`. Inputs are case-local disposable copies.
 - **Dependencies:** python3, PySide6, magick, exiftool
 - **Technical validation:** Human: inspect GPS coordinates; source hashes must remain unchanged.
-- **Human inspection:** Check that the menu starts the operation named ‘View GPS metadata…’. Check that the result matches the expected behavior below.
+- **Human inspection:** Check that the menu starts the operation named ‘View GPS metadata’. Check that the result matches the expected behavior below.
 
-### Edit GPS on images… - `kim_location.desktop:03Apply`
+### Edit GPS metadata… - `kim_location.desktop:02View`
 
-- **Menu path:** KIMng - Location/GPS → Edit GPS on images…
+- **Menu path:** KIMng - Location/GPS → Edit GPS metadata…
 - **Dispatcher contract:** `kim_all location-apply -- %F`
 - **Select for the Dolphin context menu:** metadata.jpg
 - **Files passed to dispatcher:** yes
@@ -630,23 +660,9 @@ Each case has a disposable input copy under `qa/generated/cases/`. Actions must 
 - **Source behavior:** `authorized_overwrite`. Inputs are case-local disposable copies.
 - **Dependencies:** python3, PySide6, magick, exiftool
 - **Technical validation:** Automated: decode and source policy are checked. Human: read back the chosen GPS coordinates and unrelated metadata.
-- **Human inspection:** Check that the menu starts the operation named ‘Edit GPS on images…’. Check that the result matches the expected behavior below.
+- **Human inspection:** Check that the menu starts the operation named ‘Edit GPS metadata…’. Check that the result matches the expected behavior below.
 
-### Reduce exact GPS location… - `kim_location.desktop:05Reduce`
-
-- **Menu path:** KIMng - Location/GPS → Reduce exact GPS location…
-- **Dispatcher contract:** `kim_all location-reduce -- %F`
-- **Select for the Dolphin context menu:** metadata.jpg
-- **Files passed to dispatcher:** yes
-- **Interactive choices:** Choose reduced coordinate precision and create mode; review the output plan in the case folder.
-- **Suggested choices:** Choose reduced GPS precision and create mode; review the planned coordinates before applying. The integer-valued fixture may remain numerically unchanged at coarser precision.
-- **Expected:** A reviewed result with reduced GPS precision and unrelated metadata preserved.
-- **Source behavior:** `authorized_overwrite`. Inputs are case-local disposable copies.
-- **Dependencies:** python3, PySide6, magick, exiftool
-- **Technical validation:** Automated: decode and source policy are checked. Human: compare GPS precision and unrelated metadata before and after.
-- **Human inspection:** Check that the menu starts the operation named ‘Reduce exact GPS location…’. Check that the result matches the expected behavior below.
-
-### Remove GPS metadata… - `kim_location.desktop:07StripGPS`
+### Remove GPS metadata… - `kim_location.desktop:03Remove`
 
 - **Menu path:** KIMng - Location/GPS → Remove GPS metadata…
 - **Dispatcher contract:** `kim_all stripmeta --mode gps --interactive -- %F`
@@ -660,106 +676,37 @@ Each case has a disposable input copy under `qa/generated/cases/`. Actions must 
 - **Technical validation:** Decode, pixel/frame integrity and requested tag scope are checked.
 - **Human inspection:** Check that the menu starts the operation named ‘Remove GPS metadata…’. Open the result and confirm it still looks the same; compare the exact metadata/date fields requested in this case.
 
-## KIMng - Organize/Metadata (`kim_metadata.desktop.in`)
+### Reduce exact GPS location… - `kim_location.desktop:04Reduce`
+
+- **Menu path:** KIMng - Location/GPS → Reduce exact GPS location…
+- **Dispatcher contract:** `kim_all location-reduce -- %F`
+- **Select for the Dolphin context menu:** metadata.jpg
+- **Files passed to dispatcher:** yes
+- **Interactive choices:** Choose reduced coordinate precision and create mode; review the output plan in the case folder.
+- **Suggested choices:** Choose reduced GPS precision and create mode; review the planned coordinates before applying. The integer-valued fixture may remain numerically unchanged at coarser precision.
+- **Expected:** A reviewed result with reduced GPS precision and unrelated metadata preserved.
+- **Source behavior:** `authorized_overwrite`. Inputs are case-local disposable copies.
+- **Dependencies:** python3, PySide6, magick, exiftool
+- **Technical validation:** Automated: decode and source policy are checked. Human: compare GPS precision and unrelated metadata before and after.
+- **Human inspection:** Check that the menu starts the operation named ‘Reduce exact GPS location…’. Check that the result matches the expected behavior below.
+
+## KIMng - Metadata/Organize (`kim_metadata.desktop.in`)
 
 | Case ID | Action ID | Visible label | Dispatcher command | Sources | Source policy |
 |---|---|---|---|---|---|
-| `kim_metadata.desktop:00CheckExtensions` | `00CheckExtensions` | Check and correct extensions… | `kim_all checkextensions -- %F` | mislabeled.jpg | derived |
-| `kim_metadata.desktop:01Rename` | `01Rename` | Rename images… | `kim_all rename interactive -- %F` | dated-photo.jpg, sequence-red.png, -leading ü [1].jpg | rename |
-| `kim_metadata.desktop:02SetDates` | `02SetDates` | Set dates… | `kim_all capturedate --mode unified --interactive -- %F` | metadata.jpg | authorized_overwrite |
-| `kim_metadata.desktop:04SetCopyright` | `04SetCopyright` | Set creator and copyright… | `kim_all copyright --interactive -- %F` | metadata.jpg | authorized_overwrite |
-| `kim_metadata.desktop:04Overlay` | `04Overlay` | Add watermark / overlay… | `kim_all overlay -- %F` | metadata.jpg | derived |
-| `kim_metadata.desktop:05StripMetadata` | `05StripMetadata` | Strip metadata | `kim_all stripmeta --interactive -- %F` | metadata.jpg | authorized_overwrite |
-| `kim_metadata.desktop:06ViewMetadata` | `06ViewMetadata` | View metadata… | `kim_all metadata-view -- %F` | photo.png | none |
-| `kim_metadata.desktop:07EditMetadata` | `07EditMetadata` | Edit metadata… | `kim_all metadata-edit -- %F` | photo.png | none |
+| `kim_metadata.desktop:00ViewMetadata` | `00ViewMetadata` | View metadata | `kim_all metadata-view -- %F` | photo.png | none |
+| `kim_metadata.desktop:03CompareMetadata` | `03CompareMetadata` | Compare metadata | `kim_all metadata-compare -- %F` | metadata.jpg, photo.jpg | none |
+| `kim_metadata.desktop:01EditMetadata` | `01EditMetadata` | Edit metadata… | `kim_all metadata-edit -- %F` | photo.png | none |
+| `kim_metadata.desktop:02StripMetadata` | `02StripMetadata` | Strip metadata… | `kim_all stripmeta --interactive -- %F` | metadata.jpg | authorized_overwrite |
+| `kim_metadata.desktop:08SetCopyright` | `08SetCopyright` | Set creator/copyright/usage… | `kim_all copyright --interactive -- %F` | metadata.jpg | authorized_overwrite |
+| `kim_metadata.desktop:04Rename` | `04Rename` | Rename images… | `kim_all rename interactive -- %F` | dated-photo.jpg, sequence-red.png, -leading ü [1].jpg | rename |
+| `kim_metadata.desktop:05SetDates` | `05SetDates` | Set dates… | `kim_all capturedate --mode unified --interactive -- %F` | metadata.jpg | authorized_overwrite |
+| `kim_metadata.desktop:06CheckExtensions` | `06CheckExtensions` | Check extensions… | `kim_all checkextensions -- %F` | mislabeled.jpg | derived |
+| `kim_metadata.desktop:07Overlay` | `07Overlay` | Add watermark… | `kim_all overlay -- %F` | metadata.jpg | derived |
 
-### Check and correct extensions… - `kim_metadata.desktop:00CheckExtensions`
+### View metadata - `kim_metadata.desktop:00ViewMetadata`
 
-- **Menu path:** KIMng - Organize/Metadata → Check and correct extensions…
-- **Dispatcher contract:** `kim_all checkextensions -- %F`
-- **Select for the Dolphin context menu:** mislabeled.jpg
-- **Files passed to dispatcher:** yes
-- **Interactive choices:** Inspect the mismatched extension, review the plan and create a correctly named copy in the case folder.
-- **Suggested choices:** Inspect mislabeled.jpg (PNG bytes), select it for a correctly named copy, review the plan and create mislabeled.png in this case folder.
-- **Expected:** A correctly named PNG copy with identical bytes; the mismatched source remains unchanged.
-- **Source behavior:** `derived`. Inputs are case-local disposable copies.
-- **Dependencies:** python3, PySide6, magick, exiftool
-- **Technical validation:** Automated: decode and source preservation are checked. Human: confirm the corrected extension and identical bytes.
-- **Human inspection:** Check that the menu starts the operation named ‘Check and correct extensions…’. Check that the result matches the expected behavior below.
-
-### Rename images… - `kim_metadata.desktop:01Rename`
-
-- **Menu path:** KIMng - Organize/Metadata → Rename images…
-- **Dispatcher contract:** `kim_all rename interactive -- %F`
-- **Select for the Dolphin context menu:** dated-photo.jpg, sequence-red.png, -leading ü [1].jpg
-- **Files passed to dispatcher:** yes
-- **Interactive choices:** Choose naming mode, sequence/base or EXIF date format, destination, and conflict behavior as prompted.
-- **Suggested choices:** Choose sequential numbering, use base `acceptance`, start at 1, and select the case folder as the destination.
-- **Expected:** The selected files have new names in the chosen case folder; verify all files remain present and ordered.
-- **Source behavior:** `rename`. Inputs are case-local disposable copies.
-- **Dependencies:** qdbus, kdialog, optional exiftool for EXIF-date mode
-- **Technical validation:** Each selected byte hash appears under the expected new name; no unrelated entry is lost.
-- **Human inspection:** Check that the menu starts the operation named ‘Rename images…’. Check the resulting names and verify every selected image remains present; compare the names with the selected mode.
-
-### Set dates… - `kim_metadata.desktop:02SetDates`
-
-- **Menu path:** KIMng - Organize/Metadata → Set dates…
-- **Dispatcher contract:** `kim_all capturedate --mode unified --interactive -- %F`
-- **Select for the Dolphin context menu:** metadata.jpg
-- **Files passed to dispatcher:** yes
-- **Interactive choices:** Set a specific capture date and timezone handling, choose create mode and review the preview.
-- **Suggested choices:** Set capture date to 2024-03-01 12:00:00, choose UTC and create mode, and review the date preview before applying.
-- **Expected:** A reviewed result with the chosen capture date and timezone handling; pixels remain unchanged.
-- **Source behavior:** `authorized_overwrite`. Inputs are case-local disposable copies.
-- **Dependencies:** python3, PySide6, magick, exiftool
-- **Technical validation:** Automated: decode and source policy are checked. Human: read back the chosen capture date, timezone and unrelated metadata.
-- **Human inspection:** Check that the menu starts the operation named ‘Set dates…’. Check that the result matches the expected behavior below.
-
-### Set creator and copyright… - `kim_metadata.desktop:04SetCopyright`
-
-- **Menu path:** KIMng - Organize/Metadata → Set creator and copyright…
-- **Dispatcher contract:** `kim_all copyright --interactive -- %F`
-- **Select for the Dolphin context menu:** metadata.jpg
-- **Files passed to dispatcher:** yes
-- **Interactive choices:** Choose creator, notice and/or usage-rights fields; blank fields are left unchanged.
-- **Suggested choices:** Enter a short creator and copyright notice, leave usage rights blank, and select only the fields you intend to update. Save in this case folder if asked.
-- **Expected:** The chosen rights tags are present; the image pixels and unrelated metadata are unchanged.
-- **Source behavior:** `authorized_overwrite`. Inputs are case-local disposable copies.
-- **Dependencies:** exiftool, magick, identify, qdbus, kdialog
-- **Technical validation:** Creator/copyright fields read back; unrelated metadata and pixels remain.
-- **Human inspection:** Check that the menu starts the operation named ‘Set creator and copyright…’. Open the result and confirm it still looks the same; compare the exact metadata/date fields requested in this case.
-
-### Add watermark / overlay… - `kim_metadata.desktop:04Overlay`
-
-- **Menu path:** KIMng - Organize/Metadata → Add watermark / overlay…
-- **Dispatcher contract:** `kim_all overlay -- %F`
-- **Select for the Dolphin context menu:** metadata.jpg
-- **Files passed to dispatcher:** yes
-- **Interactive choices:** Use a text watermark and save a separate image in the case folder.
-- **Suggested choices:** Choose text watermark `KIMng QA`, bottom-right placement and a visible opacity; save a separate result in this case folder.
-- **Expected:** A separate watermarked image in the case directory matching the preview; source remains unchanged.
-- **Source behavior:** `derived`. Inputs are case-local disposable copies.
-- **Dependencies:** python3, PySide6, magick, exiftool
-- **Technical validation:** Automated: decode and source preservation are checked. Human: compare watermark text, placement and opacity to the preview.
-- **Human inspection:** Check that the menu starts the operation named ‘Add watermark / overlay…’. Check that the result matches the expected behavior below.
-
-### Strip metadata - `kim_metadata.desktop:05StripMetadata`
-
-- **Menu path:** KIMng - Organize/Metadata → Strip metadata
-- **Dispatcher contract:** `kim_all stripmeta --interactive -- %F`
-- **Select for the Dolphin context menu:** metadata.jpg
-- **Files passed to dispatcher:** yes
-- **Interactive choices:** Metadata scope, and create/overwrite policy when supported by the selected mode.
-- **Suggested choices:** Confirm the requested all metadata removal when prompted. Choose create mode for this check if offered.
-- **Expected:** A result with all metadata removed; image pixels and unrelated metadata should follow the action's documented policy.
-- **Source behavior:** `authorized_overwrite`. Inputs are case-local disposable copies.
-- **Dependencies:** exiftool, magick, identify, qdbus, kdialog
-- **Technical validation:** Decode, pixel/frame integrity and requested tag scope are checked.
-- **Human inspection:** Check that the menu starts the operation named ‘Strip metadata’. Open the result and confirm it still looks the same; compare the exact metadata/date fields requested in this case.
-
-### View metadata… - `kim_metadata.desktop:06ViewMetadata`
-
-- **Menu path:** KIMng - Organize/Metadata → View metadata…
+- **Menu path:** KIMng - Metadata/Organize → View metadata
 - **Dispatcher contract:** `kim_all metadata-view -- %F`
 - **Select for the Dolphin context menu:** photo.png
 - **Files passed to dispatcher:** yes
@@ -769,11 +716,25 @@ Each case has a disposable input copy under `qa/generated/cases/`. Actions must 
 - **Source behavior:** `none`. Inputs are case-local disposable copies.
 - **Dependencies:** python3, PySide6, exiftool
 - **Technical validation:** Read-only inspection must preserve source bytes and timestamps; inspect metadata provenance.
-- **Human inspection:** Check that the menu starts the operation named ‘View metadata…’. Confirm the source bytes and filesystem timestamps remain unchanged.
+- **Human inspection:** Check that the menu starts the operation named ‘View metadata’. Confirm the source bytes and filesystem timestamps remain unchanged.
 
-### Edit metadata… - `kim_metadata.desktop:07EditMetadata`
+### Compare metadata - `kim_metadata.desktop:03CompareMetadata`
 
-- **Menu path:** KIMng - Organize/Metadata → Edit metadata…
+- **Menu path:** KIMng - Metadata/Organize → Compare metadata
+- **Dispatcher contract:** `kim_all metadata-compare -- %F`
+- **Select for the Dolphin context menu:** metadata.jpg, photo.jpg
+- **Files passed to dispatcher:** yes
+- **Interactive choices:** Inspect both images and close without writing.
+- **Suggested choices:** Select the two disposable images and inspect metadata differences.
+- **Expected:** Confirm neither source changes.
+- **Source behavior:** `none`. Inputs are case-local disposable copies.
+- **Dependencies:** python3, PySide6, exiftool
+- **Technical validation:** Inspect differences and provenance between two images. Verify source bytes, size and timestamps remain unchanged.
+- **Human inspection:** Check that the menu starts the operation named ‘Compare metadata’. Check that the result matches the expected behavior below.
+
+### Edit metadata… - `kim_metadata.desktop:01EditMetadata`
+
+- **Menu path:** KIMng - Metadata/Organize → Edit metadata…
 - **Dispatcher contract:** `kim_all metadata-edit -- %F`
 - **Select for the Dolphin context menu:** photo.png
 - **Files passed to dispatcher:** yes
@@ -785,11 +746,95 @@ Each case has a disposable input copy under `qa/generated/cases/`. Actions must 
 - **Technical validation:** Phase 1 is read-only. Verify proposals without writing and preserve source bytes and timestamps.
 - **Human inspection:** Check that the menu starts the operation named ‘Edit metadata…’. Confirm the source bytes and filesystem timestamps remain unchanged.
 
+### Strip metadata… - `kim_metadata.desktop:02StripMetadata`
+
+- **Menu path:** KIMng - Metadata/Organize → Strip metadata…
+- **Dispatcher contract:** `kim_all stripmeta --interactive -- %F`
+- **Select for the Dolphin context menu:** metadata.jpg
+- **Files passed to dispatcher:** yes
+- **Interactive choices:** Metadata scope, and create/overwrite policy when supported by the selected mode.
+- **Suggested choices:** Confirm the requested all metadata removal when prompted. Choose create mode for this check if offered.
+- **Expected:** A result with all metadata removed; image pixels and unrelated metadata should follow the action's documented policy.
+- **Source behavior:** `authorized_overwrite`. Inputs are case-local disposable copies.
+- **Dependencies:** exiftool, magick, identify, qdbus, kdialog
+- **Technical validation:** Decode, pixel/frame integrity and requested tag scope are checked.
+- **Human inspection:** Check that the menu starts the operation named ‘Strip metadata…’. Open the result and confirm it still looks the same; compare the exact metadata/date fields requested in this case.
+
+### Set creator/copyright/usage… - `kim_metadata.desktop:08SetCopyright`
+
+- **Menu path:** KIMng - Metadata/Organize → Set creator/copyright/usage…
+- **Dispatcher contract:** `kim_all copyright --interactive -- %F`
+- **Select for the Dolphin context menu:** metadata.jpg
+- **Files passed to dispatcher:** yes
+- **Interactive choices:** Choose creator, notice and/or usage-rights fields; blank fields are left unchanged.
+- **Suggested choices:** Enter a short creator and copyright notice, leave usage rights blank, and select only the fields you intend to update. Save in this case folder if asked.
+- **Expected:** The chosen rights tags are present; the image pixels and unrelated metadata are unchanged.
+- **Source behavior:** `authorized_overwrite`. Inputs are case-local disposable copies.
+- **Dependencies:** exiftool, magick, identify, qdbus, kdialog
+- **Technical validation:** Creator/copyright fields read back; unrelated metadata and pixels remain.
+- **Human inspection:** Check that the menu starts the operation named ‘Set creator/copyright/usage…’. Open the result and confirm it still looks the same; compare the exact metadata/date fields requested in this case.
+
+### Rename images… - `kim_metadata.desktop:04Rename`
+
+- **Menu path:** KIMng - Metadata/Organize → Rename images…
+- **Dispatcher contract:** `kim_all rename interactive -- %F`
+- **Select for the Dolphin context menu:** dated-photo.jpg, sequence-red.png, -leading ü [1].jpg
+- **Files passed to dispatcher:** yes
+- **Interactive choices:** Choose naming mode, sequence/base or EXIF date format, destination, and conflict behavior as prompted.
+- **Suggested choices:** Choose sequential numbering, use base `acceptance`, start at 1, and select the case folder as the destination.
+- **Expected:** The selected files have new names in the chosen case folder; verify all files remain present and ordered.
+- **Source behavior:** `rename`. Inputs are case-local disposable copies.
+- **Dependencies:** qdbus, kdialog, optional exiftool for EXIF-date mode
+- **Technical validation:** Each selected byte hash appears under the expected new name; no unrelated entry is lost.
+- **Human inspection:** Check that the menu starts the operation named ‘Rename images…’. Check the resulting names and verify every selected image remains present; compare the names with the selected mode.
+
+### Set dates… - `kim_metadata.desktop:05SetDates`
+
+- **Menu path:** KIMng - Metadata/Organize → Set dates…
+- **Dispatcher contract:** `kim_all capturedate --mode unified --interactive -- %F`
+- **Select for the Dolphin context menu:** metadata.jpg
+- **Files passed to dispatcher:** yes
+- **Interactive choices:** Set a specific capture date and timezone handling, choose create mode and review the preview.
+- **Suggested choices:** Set capture date to 2024-03-01 12:00:00, choose UTC and create mode, and review the date preview before applying.
+- **Expected:** A reviewed result with the chosen capture date and timezone handling; pixels remain unchanged.
+- **Source behavior:** `authorized_overwrite`. Inputs are case-local disposable copies.
+- **Dependencies:** python3, PySide6, magick, exiftool
+- **Technical validation:** Automated: decode and source policy are checked. Human: read back the chosen capture date, timezone and unrelated metadata.
+- **Human inspection:** Check that the menu starts the operation named ‘Set dates…’. Check that the result matches the expected behavior below.
+
+### Check extensions… - `kim_metadata.desktop:06CheckExtensions`
+
+- **Menu path:** KIMng - Metadata/Organize → Check extensions…
+- **Dispatcher contract:** `kim_all checkextensions -- %F`
+- **Select for the Dolphin context menu:** mislabeled.jpg
+- **Files passed to dispatcher:** yes
+- **Interactive choices:** Inspect the mismatched extension, review the plan and create a correctly named copy in the case folder.
+- **Suggested choices:** Inspect mislabeled.jpg (PNG bytes), select it for a correctly named copy, review the plan and create mislabeled.png in this case folder.
+- **Expected:** A correctly named PNG copy with identical bytes; the mismatched source remains unchanged.
+- **Source behavior:** `derived`. Inputs are case-local disposable copies.
+- **Dependencies:** python3, PySide6, magick, exiftool
+- **Technical validation:** Automated: decode and source preservation are checked. Human: confirm the corrected extension and identical bytes.
+- **Human inspection:** Check that the menu starts the operation named ‘Check extensions…’. Check that the result matches the expected behavior below.
+
+### Add watermark… - `kim_metadata.desktop:07Overlay`
+
+- **Menu path:** KIMng - Metadata/Organize → Add watermark…
+- **Dispatcher contract:** `kim_all overlay -- %F`
+- **Select for the Dolphin context menu:** metadata.jpg
+- **Files passed to dispatcher:** yes
+- **Interactive choices:** Use a text watermark and save a separate image in the case folder.
+- **Suggested choices:** Choose text watermark `KIMng QA`, bottom-right placement and a visible opacity; save a separate result in this case folder.
+- **Expected:** A separate watermarked image in the case directory matching the preview; source remains unchanged.
+- **Source behavior:** `derived`. Inputs are case-local disposable copies.
+- **Dependencies:** python3, PySide6, magick, exiftool
+- **Technical validation:** Automated: decode and source preservation are checked. Human: compare watermark text, placement and opacity to the preview.
+- **Human inspection:** Check that the menu starts the operation named ‘Add watermark…’. Check that the result matches the expected behavior below.
+
 ## KIMng - Create/Publish (`kim_publication.desktop.in`)
 
 | Case ID | Action ID | Visible label | Dispatcher command | Sources | Source policy |
 |---|---|---|---|---|---|
-| `kim_publication.desktop:Gallery` | `Gallery` | Create an HTML gallery… | `kim_all gallery -- %F` | sequence-red.png, sequence-green.png, sequence-blue.png | derived |
+| `kim_publication.desktop:GalleryChooser` | `GalleryChooser` | Create a gallery… | `kim_all gallery-choose -- %F` | sequence-red.png, sequence-green.png, sequence-blue.png | derived |
 | `kim_publication.desktop:Collage` | `Collage` | Create a collage… | `kim_all collage -- %F` | sequence-red.png, sequence-green.png, sequence-blue.png | derived |
 | `kim_publication.desktop:ContactSheet` | `ContactSheet` | Create a contact sheet… | `kim_all contactsheet -- %F` | sequence-red.png, sequence-green.png, sequence-blue.png | derived |
 | `kim_publication.desktop:Album` | `Album` | Create a PDF album… | `kim_all album -- %F` | sequence-red.png, sequence-green.png, sequence-blue.png | derived |
@@ -797,21 +842,20 @@ Each case has a disposable input copy under `qa/generated/cases/`. Actions must 
 | `kim_publication.desktop:Slideshow` | `Slideshow` | Create a video slideshow… | `kim_all slideshow --interactive -- %F` | sequence-red.png, sequence-green.png, sequence-blue.png | derived |
 | `kim_publication.desktop:Animation` | `Animation` | Create an animated image… | `kim_all animate -- %F` | sequence-red.png, sequence-green.png, sequence-blue.png | derived |
 | `kim_publication.desktop:TiffJoin` | `TiffJoin` | Create a multi-page TIFF… | `kim_all tiffjoin -- %F` | sequence-red.png, sequence-green.png, sequence-blue.png | derived |
-| `kim_publication.desktop:Emailfull` | `Emailfull` | Send via email… | `kim_all resizeandsend --size full -- %F` | photo.jpg, wide.jpg | derived |
 
-### Create an HTML gallery… - `kim_publication.desktop:Gallery`
+### Create a gallery… - `kim_publication.desktop:GalleryChooser`
 
-- **Menu path:** KIMng - Create/Publish → Create an HTML gallery…
-- **Dispatcher contract:** `kim_all gallery -- %F`
+- **Menu path:** KIMng - Create/Publish → Create a gallery…
+- **Dispatcher contract:** `kim_all gallery-choose -- %F`
 - **Select for the Dolphin context menu:** sequence-red.png, sequence-green.png, sequence-blue.png
 - **Files passed to dispatcher:** yes
-- **Interactive choices:** Enter gallery title/author and layout/output options.
-- **Suggested choices:** Enter title `KIMng acceptance`, author `QA`, and 3 columns; choose this case folder for the gallery output if asked.
-- **Expected:** A gallery directory with an index, full-size images and thumbnails.
+- **Interactive choices:** Choose Simple Gallery, review the publication and create a gallery folder.
+- **Suggested choices:** Choose Simple Gallery and publish a reviewed gallery folder.
+- **Expected:** Open index.html and inspect the selected images and navigation.
 - **Source behavior:** `derived`. Inputs are case-local disposable copies.
-- **Dependencies:** magick, identify, qdbus, kdialog, optional xdg-open
-- **Technical validation:** index.html and all relative image/thumbnail references exist.
-- **Human inspection:** Check that the menu starts the operation named ‘Create an HTML gallery…’. Open the gallery index in a browser, click a thumbnail and check the title, author and columns.
+- **Dependencies:** python3, PySide6, magick, exiftool
+- **Technical validation:** Verify gallery HTML, image assets and relative links. Inspect gallery presentation and navigation in a browser. Verify the selected sources remain unchanged.
+- **Human inspection:** Check that the menu starts the operation named ‘Create a gallery…’. Check that the result matches the expected behavior below.
 
 ### Create a collage… - `kim_publication.desktop:Collage`
 
@@ -911,30 +955,36 @@ Each case has a disposable input copy under `qa/generated/cases/`. Actions must 
 - **Technical validation:** Automated: TIFF fully decodes and page count matches selected input frame count. Human: inspect page order.
 - **Human inspection:** Check that the menu starts the operation named ‘Create a multi-page TIFF…’. Open the TIFF as pages and check that red, green, then blue appear in that order.
 
-### Send via email… - `kim_publication.desktop:Emailfull`
+## KIMng - Create/Publish (`kim_publication_icons.desktop.in`)
 
-- **Menu path:** KIMng - Create/Publish → Send via email…
-- **Dispatcher contract:** `kim_all resizeandsend --size full -- %F`
-- **Select for the Dolphin context menu:** photo.jpg, wide.jpg
+| Case ID | Action ID | Visible label | Dispatcher command | Sources | Source policy |
+|---|---|---|---|---|---|
+| `kim_publication_icons.desktop:IconSet` | `IconSet` | Create an icon set… | `kim_all icons -- %F` | photo.png | derived |
+
+### Create an icon set… - `kim_publication_icons.desktop:IconSet`
+
+- **Menu path:** KIMng - Create/Publish → Create an icon set…
+- **Dispatcher contract:** `kim_all icons -- %F`
+- **Select for the Dolphin context menu:** photo.png
 - **Files passed to dispatcher:** yes
-- **Interactive choices:** Email size is fixed by the preset; the action chooses a supported mail client or persistent fallback.
-- **Suggested choices:** Use the full mail preset. Inspect the draft's attachment list, then close the draft without sending.
-- **Expected:** A draft containing only prepared image attachments. Prepared attachments remain in the QA-owned persistent attachment area after the action exits.
+- **Interactive choices:** Use the default Website platform and folder publication; inspect the planned icon and approve the exact destination.
+- **Suggested choices:** Select one photo. Use the Website platform and approve the icon folder in Review Changes.
+- **Expected:** The approved folder contains the reviewed Website files and the source remains unchanged.
 - **Source behavior:** `derived`. Inputs are case-local disposable copies.
-- **Dependencies:** magick, identify, qdbus, kdialog, optional mail client
-- **Technical validation:** Draft contains only prepared files with valid formats; source hashes remain unchanged.
-- **Human inspection:** Check that the menu starts the operation named ‘Send via email…’. Check that the draft contains only the expected prepared images and do not send it.
+- **Dependencies:** python3, PySide6, magick, exiftool
+- **Technical validation:** Compare the published folder against Review Changes and verify the selected source remains unchanged.
+- **Human inspection:** Check that the menu starts the operation named ‘Create an icon set…’. Check that the result matches the expected behavior below.
 
 ## KIMng - Recipes (`kim_recipes.desktop.in`)
 
 | Case ID | Action ID | Visible label | Dispatcher command | Sources | Source policy |
 |---|---|---|---|---|---|
-| `kim_recipes.desktop:KIMRecipe0Run` | `KIMRecipe0Run` | Choose saved recipe… | `kim_all recipe --choose -- %F` | orientation-6.jpg | derived |
+| `kim_recipes.desktop:KIMRecipe0Run` | `KIMRecipe0Run` | Run a recipe… | `kim_all recipe --choose -- %F` | orientation-6.jpg | derived |
 | `kim_recipes.desktop:KIMRecipe1Editor` | `KIMRecipe1Editor` | Recipe editor… | `kim_all recipe --editor -- %F` | photo.jpg | none |
 
-### Choose saved recipe… - `kim_recipes.desktop:KIMRecipe0Run`
+### Run a recipe… - `kim_recipes.desktop:KIMRecipe0Run`
 
-- **Menu path:** KIMng - Recipes → Choose saved recipe…
+- **Menu path:** KIMng - Recipes → Run a recipe…
 - **Dispatcher contract:** `kim_all recipe --choose -- %F`
 - **Select for the Dolphin context menu:** orientation-6.jpg
 - **Files passed to dispatcher:** yes
@@ -944,7 +994,7 @@ Each case has a disposable input copy under `qa/generated/cases/`. Actions must 
 - **Source behavior:** `derived`. Inputs are case-local disposable copies.
 - **Dependencies:** python3, PySide6, magick, exiftool
 - **Technical validation:** Automated: decode and source preservation are checked for recipe outputs. Human: inspect the chosen recipe and its output preview, or confirm the editor opens and closes without saving.
-- **Human inspection:** Check that the menu starts the operation named ‘Choose saved recipe…’. Check that the result matches the expected behavior below.
+- **Human inspection:** Check that the menu starts the operation named ‘Run a recipe…’. Check that the result matches the expected behavior below.
 
 ### Recipe editor… - `kim_recipes.desktop:KIMRecipe1Editor`
 
@@ -1245,188 +1295,188 @@ Each case has a disposable input copy under `qa/generated/cases/`. Actions must 
 - **Technical validation:** Automated: GIF fully decodes, has at least two frames, and observed dimensions are reported. Human: inspect timing and loop behavior.
 - **Human inspection:** Check that the menu starts the operation named ‘Create animated GIF from video…’. Play or open the result; check the requested motion, orientation, audio, timing and sequence. Automated checks cannot judge subjective quality.
 
-## KIMng - Web Export (`kim_webemail.desktop.in`)
+## KIMng - Web Export (`kim_webexport.desktop.in`)
 
 | Case ID | Action ID | Visible label | Dispatcher command | Sources | Source policy |
 |---|---|---|---|---|---|
-| `kim_webemail.desktop:0101WebExport` | `0101WebExport` | JPEG · Large (2048 px) | `python3 kim_recipe_core.py --web-export jpeg --web-size 2048 -- %F` | profile-wide.jpg | derived |
-| `kim_webemail.desktop:0102WebExport` | `0102WebExport` | JPEG · Medium (1200 px) | `python3 kim_recipe_core.py --web-export jpeg --web-size 1200 -- %F` | profile-wide.jpg | derived |
-| `kim_webemail.desktop:0103WebExport` | `0103WebExport` | JPEG · Small (640 px) | `python3 kim_recipe_core.py --web-export jpeg --web-size 640 -- %F` | profile-wide.jpg | derived |
-| `kim_webemail.desktop:0201WebExport` | `0201WebExport` | PNG · Large (2048 px) | `python3 kim_recipe_core.py --web-export png --web-size 2048 -- %F` | profile-wide.jpg | derived |
-| `kim_webemail.desktop:0202WebExport` | `0202WebExport` | PNG · Medium (1200 px) | `python3 kim_recipe_core.py --web-export png --web-size 1200 -- %F` | profile-wide.jpg | derived |
-| `kim_webemail.desktop:0203WebExport` | `0203WebExport` | PNG · Small (640 px) | `python3 kim_recipe_core.py --web-export png --web-size 640 -- %F` | profile-wide.jpg | derived |
-| `kim_webemail.desktop:0301WebExport` | `0301WebExport` | WebP · Large (2048 px) | `python3 kim_recipe_core.py --web-export webp --web-size 2048 -- %F` | profile-wide.jpg | derived |
-| `kim_webemail.desktop:0302WebExport` | `0302WebExport` | WebP · Medium (1200 px) | `python3 kim_recipe_core.py --web-export webp --web-size 1200 -- %F` | profile-wide.jpg | derived |
-| `kim_webemail.desktop:0303WebExport` | `0303WebExport` | WebP · Small (640 px) | `python3 kim_recipe_core.py --web-export webp --web-size 640 -- %F` | profile-wide.jpg | derived |
-| `kim_webemail.desktop:0401WebExport` | `0401WebExport` | AVIF · Large (2048 px) | `python3 kim_recipe_core.py --web-export avif --web-size 2048 -- %F` | profile-wide.jpg | derived |
-| `kim_webemail.desktop:0402WebExport` | `0402WebExport` | AVIF · Medium (1200 px) | `python3 kim_recipe_core.py --web-export avif --web-size 1200 -- %F` | profile-wide.jpg | derived |
-| `kim_webemail.desktop:0403WebExport` | `0403WebExport` | AVIF · Small (640 px) | `python3 kim_recipe_core.py --web-export avif --web-size 640 -- %F` | profile-wide.jpg | derived |
+| `kim_webexport.desktop:0101WebExport` | `0101WebExport` | JPEG · Large (2048 px) | `python3 kim_recipe_core.py --web-export jpeg --web-size 2048 -- %F` | profile-wide.jpg | derived |
+| `kim_webexport.desktop:0102WebExport` | `0102WebExport` | JPEG · Medium (1200 px) | `python3 kim_recipe_core.py --web-export jpeg --web-size 1200 -- %F` | profile-wide.jpg | derived |
+| `kim_webexport.desktop:0103WebExport` | `0103WebExport` | JPEG · Small (640 px) | `python3 kim_recipe_core.py --web-export jpeg --web-size 640 -- %F` | profile-wide.jpg | derived |
+| `kim_webexport.desktop:0201WebExport` | `0201WebExport` | PNG · Large (2048 px) | `python3 kim_recipe_core.py --web-export png --web-size 2048 -- %F` | profile-wide.jpg | derived |
+| `kim_webexport.desktop:0202WebExport` | `0202WebExport` | PNG · Medium (1200 px) | `python3 kim_recipe_core.py --web-export png --web-size 1200 -- %F` | profile-wide.jpg | derived |
+| `kim_webexport.desktop:0203WebExport` | `0203WebExport` | PNG · Small (640 px) | `python3 kim_recipe_core.py --web-export png --web-size 640 -- %F` | profile-wide.jpg | derived |
+| `kim_webexport.desktop:0301WebExport` | `0301WebExport` | WebP · Large (2048 px) | `python3 kim_recipe_core.py --web-export webp --web-size 2048 -- %F` | profile-wide.jpg | derived |
+| `kim_webexport.desktop:0302WebExport` | `0302WebExport` | WebP · Medium (1200 px) | `python3 kim_recipe_core.py --web-export webp --web-size 1200 -- %F` | profile-wide.jpg | derived |
+| `kim_webexport.desktop:0303WebExport` | `0303WebExport` | WebP · Small (640 px) | `python3 kim_recipe_core.py --web-export webp --web-size 640 -- %F` | profile-wide.jpg | derived |
+| `kim_webexport.desktop:0401WebExport` | `0401WebExport` | AVIF · Large (2048 px) | `python3 kim_recipe_core.py --web-export avif --web-size 2048 -- %F` | profile-wide.jpg | derived |
+| `kim_webexport.desktop:0402WebExport` | `0402WebExport` | AVIF · Medium (1200 px) | `python3 kim_recipe_core.py --web-export avif --web-size 1200 -- %F` | profile-wide.jpg | derived |
+| `kim_webexport.desktop:0403WebExport` | `0403WebExport` | AVIF · Small (640 px) | `python3 kim_recipe_core.py --web-export avif --web-size 640 -- %F` | profile-wide.jpg | derived |
 
-### JPEG · Large (2048 px) - `kim_webemail.desktop:0101WebExport`
+### JPEG · Large (2048 px) - `kim_webexport.desktop:0101WebExport`
 
 - **Menu path:** KIMng - Web Export → JPEG · Large (2048 px)
 - **Dispatcher contract:** `python3 kim_recipe_core.py --web-export jpeg --web-size 2048 -- %F`
 - **Select for the Dolphin context menu:** profile-wide.jpg
 - **Files passed to dispatcher:** yes
-- **Interactive choices:** Export destination and configured output format/color policy.; Never overwrites selected sources.
-- **Suggested choices:** Use the 1600x1600 size and quality 75 preset; select this case folder as the export destination. Format: jpg. The action always makes a derivative.
-- **Expected:** A distinct web image in this case folder; the selected source remains unchanged.
+- **Interactive choices:** Review the fixed format and size preset, destination and planned filenames.; Apply only after reviewing the ready images; selected sources are never overwritten.
+- **Suggested choices:** Use the JPEG preset with a maximum dimension of 2048 pixels. Keep the destination in this case folder. Inspect the planned filename, format, dimensions and status in Review Changes before applying.
+- **Expected:** A distinct readable JPEG derivative within the 2048-pixel bounds; the selected source remains unchanged.
 - **Source behavior:** `derived`. Inputs are case-local disposable copies.
-- **Dependencies:** magick, identify, exiftool, qdbus, kdialog
+- **Dependencies:** python3, PySide6, magick, identify, exiftool
 - **Technical validation:** Actual output format, dimensions and profile are checked; source remains byte-identical.
 - **Human inspection:** Check that the menu starts the operation named ‘JPEG · Large (2048 px)’. Open the result beside its input; check framing, orientation and visible detail. Automated checks cannot judge subjective quality.
 
-### JPEG · Medium (1200 px) - `kim_webemail.desktop:0102WebExport`
+### JPEG · Medium (1200 px) - `kim_webexport.desktop:0102WebExport`
 
 - **Menu path:** KIMng - Web Export → JPEG · Medium (1200 px)
 - **Dispatcher contract:** `python3 kim_recipe_core.py --web-export jpeg --web-size 1200 -- %F`
 - **Select for the Dolphin context menu:** profile-wide.jpg
 - **Files passed to dispatcher:** yes
-- **Interactive choices:** Export destination and configured output format/color policy.; Never overwrites selected sources.
-- **Suggested choices:** Use the 800x800 size and quality 75 preset; select this case folder as the export destination. Format: jpg. The action always makes a derivative.
-- **Expected:** A distinct web image in this case folder; the selected source remains unchanged.
+- **Interactive choices:** Review the fixed format and size preset, destination and planned filenames.; Apply only after reviewing the ready images; selected sources are never overwritten.
+- **Suggested choices:** Use the JPEG preset with a maximum dimension of 1200 pixels. Keep the destination in this case folder. Inspect the planned filename, format, dimensions and status in Review Changes before applying.
+- **Expected:** A distinct readable JPEG derivative within the 1200-pixel bounds; the selected source remains unchanged.
 - **Source behavior:** `derived`. Inputs are case-local disposable copies.
-- **Dependencies:** magick, identify, exiftool, qdbus, kdialog
+- **Dependencies:** python3, PySide6, magick, identify, exiftool
 - **Technical validation:** Actual output format, dimensions and profile are checked; source remains byte-identical.
 - **Human inspection:** Check that the menu starts the operation named ‘JPEG · Medium (1200 px)’. Open the result beside its input; check framing, orientation and visible detail. Automated checks cannot judge subjective quality.
 
-### JPEG · Small (640 px) - `kim_webemail.desktop:0103WebExport`
+### JPEG · Small (640 px) - `kim_webexport.desktop:0103WebExport`
 
 - **Menu path:** KIMng - Web Export → JPEG · Small (640 px)
 - **Dispatcher contract:** `python3 kim_recipe_core.py --web-export jpeg --web-size 640 -- %F`
 - **Select for the Dolphin context menu:** profile-wide.jpg
 - **Files passed to dispatcher:** yes
-- **Interactive choices:** Export destination and configured output format/color policy.; Never overwrites selected sources.
-- **Suggested choices:** Use the 128x128 size and quality 75 preset; select this case folder as the export destination. Format: jpg. The action always makes a derivative.
-- **Expected:** A distinct web image in this case folder; the selected source remains unchanged.
+- **Interactive choices:** Review the fixed format and size preset, destination and planned filenames.; Apply only after reviewing the ready images; selected sources are never overwritten.
+- **Suggested choices:** Use the JPEG preset with a maximum dimension of 640 pixels. Keep the destination in this case folder. Inspect the planned filename, format, dimensions and status in Review Changes before applying.
+- **Expected:** A distinct readable JPEG derivative within the 640-pixel bounds; the selected source remains unchanged.
 - **Source behavior:** `derived`. Inputs are case-local disposable copies.
-- **Dependencies:** magick, identify, exiftool, qdbus, kdialog
+- **Dependencies:** python3, PySide6, magick, identify, exiftool
 - **Technical validation:** Actual output format, dimensions and profile are checked; source remains byte-identical.
 - **Human inspection:** Check that the menu starts the operation named ‘JPEG · Small (640 px)’. Open the result beside its input; check framing, orientation and visible detail. Automated checks cannot judge subjective quality.
 
-### PNG · Large (2048 px) - `kim_webemail.desktop:0201WebExport`
+### PNG · Large (2048 px) - `kim_webexport.desktop:0201WebExport`
 
 - **Menu path:** KIMng - Web Export → PNG · Large (2048 px)
 - **Dispatcher contract:** `python3 kim_recipe_core.py --web-export png --web-size 2048 -- %F`
 - **Select for the Dolphin context menu:** profile-wide.jpg
 - **Files passed to dispatcher:** yes
-- **Interactive choices:** Export destination and configured output format/color policy.; Never overwrites selected sources.
-- **Suggested choices:** Use the 1600x1600 size and quality 75 preset; select this case folder as the export destination. Format: png. The action always makes a derivative.
-- **Expected:** A distinct web image in this case folder; the selected source remains unchanged.
+- **Interactive choices:** Review the fixed format and size preset, destination and planned filenames.; Apply only after reviewing the ready images; selected sources are never overwritten.
+- **Suggested choices:** Use the PNG preset with a maximum dimension of 2048 pixels. Keep the destination in this case folder. Inspect the planned filename, format, dimensions and status in Review Changes before applying.
+- **Expected:** A distinct readable PNG derivative within the 2048-pixel bounds; the selected source remains unchanged.
 - **Source behavior:** `derived`. Inputs are case-local disposable copies.
-- **Dependencies:** magick, identify, exiftool, qdbus, kdialog
+- **Dependencies:** python3, PySide6, magick, identify, exiftool
 - **Technical validation:** Actual output format, dimensions and profile are checked; source remains byte-identical.
 - **Human inspection:** Check that the menu starts the operation named ‘PNG · Large (2048 px)’. Open the result beside its input; check framing, orientation and visible detail. Automated checks cannot judge subjective quality.
 
-### PNG · Medium (1200 px) - `kim_webemail.desktop:0202WebExport`
+### PNG · Medium (1200 px) - `kim_webexport.desktop:0202WebExport`
 
 - **Menu path:** KIMng - Web Export → PNG · Medium (1200 px)
 - **Dispatcher contract:** `python3 kim_recipe_core.py --web-export png --web-size 1200 -- %F`
 - **Select for the Dolphin context menu:** profile-wide.jpg
 - **Files passed to dispatcher:** yes
-- **Interactive choices:** Export destination and configured output format/color policy.; Never overwrites selected sources.
-- **Suggested choices:** Use the 800x800 size and quality 75 preset; select this case folder as the export destination. Format: png. The action always makes a derivative.
-- **Expected:** A distinct web image in this case folder; the selected source remains unchanged.
+- **Interactive choices:** Review the fixed format and size preset, destination and planned filenames.; Apply only after reviewing the ready images; selected sources are never overwritten.
+- **Suggested choices:** Use the PNG preset with a maximum dimension of 1200 pixels. Keep the destination in this case folder. Inspect the planned filename, format, dimensions and status in Review Changes before applying.
+- **Expected:** A distinct readable PNG derivative within the 1200-pixel bounds; the selected source remains unchanged.
 - **Source behavior:** `derived`. Inputs are case-local disposable copies.
-- **Dependencies:** magick, identify, exiftool, qdbus, kdialog
+- **Dependencies:** python3, PySide6, magick, identify, exiftool
 - **Technical validation:** Actual output format, dimensions and profile are checked; source remains byte-identical.
 - **Human inspection:** Check that the menu starts the operation named ‘PNG · Medium (1200 px)’. Open the result beside its input; check framing, orientation and visible detail. Automated checks cannot judge subjective quality.
 
-### PNG · Small (640 px) - `kim_webemail.desktop:0203WebExport`
+### PNG · Small (640 px) - `kim_webexport.desktop:0203WebExport`
 
 - **Menu path:** KIMng - Web Export → PNG · Small (640 px)
 - **Dispatcher contract:** `python3 kim_recipe_core.py --web-export png --web-size 640 -- %F`
 - **Select for the Dolphin context menu:** profile-wide.jpg
 - **Files passed to dispatcher:** yes
-- **Interactive choices:** Export destination and configured output format/color policy.; Never overwrites selected sources.
-- **Suggested choices:** Use the 128x128 size and quality 75 preset; select this case folder as the export destination. Format: png. The action always makes a derivative.
-- **Expected:** A distinct web image in this case folder; the selected source remains unchanged.
+- **Interactive choices:** Review the fixed format and size preset, destination and planned filenames.; Apply only after reviewing the ready images; selected sources are never overwritten.
+- **Suggested choices:** Use the PNG preset with a maximum dimension of 640 pixels. Keep the destination in this case folder. Inspect the planned filename, format, dimensions and status in Review Changes before applying.
+- **Expected:** A distinct readable PNG derivative within the 640-pixel bounds; the selected source remains unchanged.
 - **Source behavior:** `derived`. Inputs are case-local disposable copies.
-- **Dependencies:** magick, identify, exiftool, qdbus, kdialog
+- **Dependencies:** python3, PySide6, magick, identify, exiftool
 - **Technical validation:** Actual output format, dimensions and profile are checked; source remains byte-identical.
 - **Human inspection:** Check that the menu starts the operation named ‘PNG · Small (640 px)’. Open the result beside its input; check framing, orientation and visible detail. Automated checks cannot judge subjective quality.
 
-### WebP · Large (2048 px) - `kim_webemail.desktop:0301WebExport`
+### WebP · Large (2048 px) - `kim_webexport.desktop:0301WebExport`
 
 - **Menu path:** KIMng - Web Export → WebP · Large (2048 px)
 - **Dispatcher contract:** `python3 kim_recipe_core.py --web-export webp --web-size 2048 -- %F`
 - **Select for the Dolphin context menu:** profile-wide.jpg
 - **Files passed to dispatcher:** yes
-- **Interactive choices:** Export destination and configured output format/color policy.; Never overwrites selected sources.
-- **Suggested choices:** Use the 1600x1600 size and quality 75 preset; select this case folder as the export destination. Format: webp. The action always makes a derivative.
-- **Expected:** A distinct web image in this case folder; the selected source remains unchanged.
+- **Interactive choices:** Review the fixed format and size preset, destination and planned filenames.; Apply only after reviewing the ready images; selected sources are never overwritten.
+- **Suggested choices:** Use the WEBP preset with a maximum dimension of 2048 pixels. Keep the destination in this case folder. Inspect the planned filename, format, dimensions and status in Review Changes before applying.
+- **Expected:** A distinct readable WEBP derivative within the 2048-pixel bounds; the selected source remains unchanged.
 - **Source behavior:** `derived`. Inputs are case-local disposable copies.
-- **Dependencies:** magick, identify, exiftool, qdbus, kdialog
+- **Dependencies:** python3, PySide6, magick, identify, exiftool
 - **Technical validation:** Actual output format, dimensions and profile are checked; source remains byte-identical.
 - **Human inspection:** Check that the menu starts the operation named ‘WebP · Large (2048 px)’. Open the result beside its input; check framing, orientation and visible detail. Automated checks cannot judge subjective quality.
 
-### WebP · Medium (1200 px) - `kim_webemail.desktop:0302WebExport`
+### WebP · Medium (1200 px) - `kim_webexport.desktop:0302WebExport`
 
 - **Menu path:** KIMng - Web Export → WebP · Medium (1200 px)
 - **Dispatcher contract:** `python3 kim_recipe_core.py --web-export webp --web-size 1200 -- %F`
 - **Select for the Dolphin context menu:** profile-wide.jpg
 - **Files passed to dispatcher:** yes
-- **Interactive choices:** Export destination and configured output format/color policy.; Never overwrites selected sources.
-- **Suggested choices:** Use the 800x800 size and quality 75 preset; select this case folder as the export destination. Format: webp. The action always makes a derivative.
-- **Expected:** A distinct web image in this case folder; the selected source remains unchanged.
+- **Interactive choices:** Review the fixed format and size preset, destination and planned filenames.; Apply only after reviewing the ready images; selected sources are never overwritten.
+- **Suggested choices:** Use the WEBP preset with a maximum dimension of 1200 pixels. Keep the destination in this case folder. Inspect the planned filename, format, dimensions and status in Review Changes before applying.
+- **Expected:** A distinct readable WEBP derivative within the 1200-pixel bounds; the selected source remains unchanged.
 - **Source behavior:** `derived`. Inputs are case-local disposable copies.
-- **Dependencies:** magick, identify, exiftool, qdbus, kdialog
+- **Dependencies:** python3, PySide6, magick, identify, exiftool
 - **Technical validation:** Actual output format, dimensions and profile are checked; source remains byte-identical.
 - **Human inspection:** Check that the menu starts the operation named ‘WebP · Medium (1200 px)’. Open the result beside its input; check framing, orientation and visible detail. Automated checks cannot judge subjective quality.
 
-### WebP · Small (640 px) - `kim_webemail.desktop:0303WebExport`
+### WebP · Small (640 px) - `kim_webexport.desktop:0303WebExport`
 
 - **Menu path:** KIMng - Web Export → WebP · Small (640 px)
 - **Dispatcher contract:** `python3 kim_recipe_core.py --web-export webp --web-size 640 -- %F`
 - **Select for the Dolphin context menu:** profile-wide.jpg
 - **Files passed to dispatcher:** yes
-- **Interactive choices:** Export destination and configured output format/color policy.; Never overwrites selected sources.
-- **Suggested choices:** Use the 128x128 size and quality 75 preset; select this case folder as the export destination. Format: webp. The action always makes a derivative.
-- **Expected:** A distinct web image in this case folder; the selected source remains unchanged.
+- **Interactive choices:** Review the fixed format and size preset, destination and planned filenames.; Apply only after reviewing the ready images; selected sources are never overwritten.
+- **Suggested choices:** Use the WEBP preset with a maximum dimension of 640 pixels. Keep the destination in this case folder. Inspect the planned filename, format, dimensions and status in Review Changes before applying.
+- **Expected:** A distinct readable WEBP derivative within the 640-pixel bounds; the selected source remains unchanged.
 - **Source behavior:** `derived`. Inputs are case-local disposable copies.
-- **Dependencies:** magick, identify, exiftool, qdbus, kdialog
+- **Dependencies:** python3, PySide6, magick, identify, exiftool
 - **Technical validation:** Actual output format, dimensions and profile are checked; source remains byte-identical.
 - **Human inspection:** Check that the menu starts the operation named ‘WebP · Small (640 px)’. Open the result beside its input; check framing, orientation and visible detail. Automated checks cannot judge subjective quality.
 
-### AVIF · Large (2048 px) - `kim_webemail.desktop:0401WebExport`
+### AVIF · Large (2048 px) - `kim_webexport.desktop:0401WebExport`
 
 - **Menu path:** KIMng - Web Export → AVIF · Large (2048 px)
 - **Dispatcher contract:** `python3 kim_recipe_core.py --web-export avif --web-size 2048 -- %F`
 - **Select for the Dolphin context menu:** profile-wide.jpg
 - **Files passed to dispatcher:** yes
-- **Interactive choices:** Export destination and configured output format/color policy.; Never overwrites selected sources.
-- **Suggested choices:** Use the 1600x1600 size and quality 75 preset; select this case folder as the export destination. Format: avif. The action always makes a derivative.
-- **Expected:** A distinct web image in this case folder; the selected source remains unchanged.
+- **Interactive choices:** Review the fixed format and size preset, destination and planned filenames.; Apply only after reviewing the ready images; selected sources are never overwritten.
+- **Suggested choices:** Use the AVIF preset with a maximum dimension of 2048 pixels. Keep the destination in this case folder. Inspect the planned filename, format, dimensions and status in Review Changes before applying.
+- **Expected:** A distinct readable AVIF derivative within the 2048-pixel bounds; the selected source remains unchanged.
 - **Source behavior:** `derived`. Inputs are case-local disposable copies.
-- **Dependencies:** magick, identify, exiftool, qdbus, kdialog
+- **Dependencies:** python3, PySide6, magick, identify, exiftool
 - **Technical validation:** Actual output format, dimensions and profile are checked; source remains byte-identical.
 - **Human inspection:** Check that the menu starts the operation named ‘AVIF · Large (2048 px)’. Open the result beside its input; check framing, orientation and visible detail. Automated checks cannot judge subjective quality.
 
-### AVIF · Medium (1200 px) - `kim_webemail.desktop:0402WebExport`
+### AVIF · Medium (1200 px) - `kim_webexport.desktop:0402WebExport`
 
 - **Menu path:** KIMng - Web Export → AVIF · Medium (1200 px)
 - **Dispatcher contract:** `python3 kim_recipe_core.py --web-export avif --web-size 1200 -- %F`
 - **Select for the Dolphin context menu:** profile-wide.jpg
 - **Files passed to dispatcher:** yes
-- **Interactive choices:** Export destination and configured output format/color policy.; Never overwrites selected sources.
-- **Suggested choices:** Use the 800x800 size and quality 75 preset; select this case folder as the export destination. Format: avif. The action always makes a derivative.
-- **Expected:** A distinct web image in this case folder; the selected source remains unchanged.
+- **Interactive choices:** Review the fixed format and size preset, destination and planned filenames.; Apply only after reviewing the ready images; selected sources are never overwritten.
+- **Suggested choices:** Use the AVIF preset with a maximum dimension of 1200 pixels. Keep the destination in this case folder. Inspect the planned filename, format, dimensions and status in Review Changes before applying.
+- **Expected:** A distinct readable AVIF derivative within the 1200-pixel bounds; the selected source remains unchanged.
 - **Source behavior:** `derived`. Inputs are case-local disposable copies.
-- **Dependencies:** magick, identify, exiftool, qdbus, kdialog
+- **Dependencies:** python3, PySide6, magick, identify, exiftool
 - **Technical validation:** Actual output format, dimensions and profile are checked; source remains byte-identical.
 - **Human inspection:** Check that the menu starts the operation named ‘AVIF · Medium (1200 px)’. Open the result beside its input; check framing, orientation and visible detail. Automated checks cannot judge subjective quality.
 
-### AVIF · Small (640 px) - `kim_webemail.desktop:0403WebExport`
+### AVIF · Small (640 px) - `kim_webexport.desktop:0403WebExport`
 
 - **Menu path:** KIMng - Web Export → AVIF · Small (640 px)
 - **Dispatcher contract:** `python3 kim_recipe_core.py --web-export avif --web-size 640 -- %F`
 - **Select for the Dolphin context menu:** profile-wide.jpg
 - **Files passed to dispatcher:** yes
-- **Interactive choices:** Export destination and configured output format/color policy.; Never overwrites selected sources.
-- **Suggested choices:** Use the 128x128 size and quality 75 preset; select this case folder as the export destination. Format: avif. The action always makes a derivative.
-- **Expected:** A distinct web image in this case folder; the selected source remains unchanged.
+- **Interactive choices:** Review the fixed format and size preset, destination and planned filenames.; Apply only after reviewing the ready images; selected sources are never overwritten.
+- **Suggested choices:** Use the AVIF preset with a maximum dimension of 640 pixels. Keep the destination in this case folder. Inspect the planned filename, format, dimensions and status in Review Changes before applying.
+- **Expected:** A distinct readable AVIF derivative within the 640-pixel bounds; the selected source remains unchanged.
 - **Source behavior:** `derived`. Inputs are case-local disposable copies.
-- **Dependencies:** magick, identify, exiftool, qdbus, kdialog
+- **Dependencies:** python3, PySide6, magick, identify, exiftool
 - **Technical validation:** Actual output format, dimensions and profile are checked; source remains byte-identical.
 - **Human inspection:** Check that the menu starts the operation named ‘AVIF · Small (640 px)’. Open the result beside its input; check framing, orientation and visible detail. Automated checks cannot judge subjective quality.
 

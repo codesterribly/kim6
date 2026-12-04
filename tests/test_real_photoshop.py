@@ -47,7 +47,7 @@ class RealPhotoshopTests(unittest.TestCase):
         w = Workspace(); self.addCleanup(w.close)
         # File utilities must be real too: the general adapter deliberately
         # refuses access to paths outside its synthetic fixture workspace.
-        ui = {'kdialog','qdbus','qdbus6','kreadconfig6','gettext','kmail','thunderbird','xdg-email','xdg-open','okular'}
+        ui = {'kdialog','qdbus','qdbus6','kreadconfig6','gettext','xdg-open','okular'}
         for tool in w.tools - ui:
             real = shutil.which(tool)
             if real: (w.bin/tool).unlink(); (w.bin/tool).symlink_to(real)

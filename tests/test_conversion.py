@@ -366,7 +366,7 @@ class ConversionTests(unittest.TestCase):
             dialog.destination_entry.setText(str(shared))
             self.assertFalse(dialog.apply.isEnabled())
 
-            dialog.update_convert_destination()
+            dialog.destination_entry.returnPressed.emit()
             wait_for_plan()
 
             self.assertTrue(dialog.apply.isEnabled())

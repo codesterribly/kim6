@@ -85,7 +85,7 @@ def parse_menu(path: Path) -> list[dict[str, Any]]:
             launcher = "kim_all"
             dispatcher = words[1:]
         elif (
-            path.name == "kim_webemail.desktop.in"
+            path.name == "kim_webexport.desktop.in"
             and len(words) == 8
             and words[:3] == ["python3", "kim_recipe_core.py", "--web-export"]
             and words[3] in {"jpeg", "png", "webp", "avif"}
@@ -191,8 +191,6 @@ def _fixture_class(route: str, args: list[str], menu: str = "") -> list[str]:
         if fmt == "pdf":
             return ["photo.tif"]
         return ["photo.jpg"]
-    if route == "resizeandsend":
-        return ["photo.jpg", "wide.jpg"]
     if route == "webexport":
         return ["profile-wide.jpg"]
     if route == "resize":
@@ -219,7 +217,7 @@ def _source_behavior(route: str, args: list[str] | None = None) -> str:
         return "in_place"
     if route == "rename":
         return "rename"
-    if route in {"webexport", "resizeandsend", "videoframes", "videoaudio", "videogif", "slideshow",
+    if route in {"webexport", "videoframes", "videoaudio", "videogif", "slideshow",
                  "gallery", "collage", "album", "print", "contactsheet", "tiffjoin", "animate",
                  "crop", "overlay", "recipe", "checkextensions"}:
         return "derived"
@@ -268,7 +266,6 @@ def _expected(route: str, args: list[str]) -> str:
         "convert": "A validated output in the selected target format, in the case directory; choose it in the save dialog.",
         "resize": "A validated resized image beside the source, tagged _resized; percentage/preset geometry is visible in dimensions.",
         "webexport": "A distinct validated derivative in the selected export directory; never the original.",
-        "resizeandsend": "A mail draft with only prepared image attachments; attachment storage is isolated under this QA workspace when using its isolated Dolphin session.",
         "rotate": "The selected disposable copy is transformed in place after validation.",
         "rotatewithexif": "The selected orientation-tagged disposable copy is auto-oriented in place.",
         "flipflop": "The selected disposable copy is flipped/flopped in place after validation.",
@@ -308,7 +305,6 @@ def _dependencies(route: str) -> list[str]:
             "convert": ["magick", "identify", "qdbus", "kdialog"],
             "resize": ["magick", "identify", "exiftool", "qdbus", "kdialog"],
             "webexport": ["python3", "PySide6", "magick", "identify", "exiftool"],
-            "resizeandsend": ["magick", "identify", "qdbus", "kdialog", "optional mail client"],
             "stripmeta": ["exiftool", "magick", "identify", "qdbus", "kdialog"],
             "copyright": ["exiftool", "magick", "identify", "qdbus", "kdialog"],
             "timeshift": ["exiftool", "magick", "identify", "qdbus", "kdialog"],
@@ -378,7 +374,6 @@ def _checks(route: str) -> list[str]:
         "convert": ["Actual format matches selected format; decode succeeds; frame count is not silently lost."],
         "resize": ["Decode, actual format, frame count and dimensions are plausible for chosen geometry."],
         "webexport": ["Actual output format, dimensions and profile are checked; source remains byte-identical."],
-        "resizeandsend": ["Draft contains only prepared files with valid formats; source hashes remain unchanged."],
         "rotate": ["Decode, dimensions, frame count and source replacement are checked; visually confirm direction."],
         "rotatewithexif": ["Orientation dimensions/pixels are normalized and EXIF orientation is no longer misleading."],
         "flipflop": ["Decode and dimensions are valid; compare asymmetric shapes to confirm axis."],
@@ -431,7 +426,6 @@ def _interactive_choices(route: str, args: list[str], label: str) -> list[str]:
             "Review the fixed format and size preset, destination and planned filenames.",
             "Apply only after reviewing the ready images; selected sources are never overwritten.",
         ],
-        "resizeandsend": ["Email size is fixed by the preset; the action chooses a supported mail client or persistent fallback."],
         "convert": ["Custom format for the custom entry; destination and create/overwrite prompts as provided by the action."],
         "rotate": ["Custom angle for the custom entry; output policy follows the in-place action dialog."],
         "flipflop": ["Confirm the horizontal/vertical direction shown in the visible label."],
@@ -528,8 +522,6 @@ def _human_checks(route: str, label: str) -> list[str]:
         base += ["Open the TIFF as pages and check that red, green, then blue appear in that order."]
     elif route == "animate":
         base += ["Open the GIF in an animation-capable viewer and check red, green, blue order, delay and looping."]
-    elif route == "resizeandsend":
-        base += ["Check that the draft contains only the expected prepared images and do not send it."]
     else:
         base += ["Check that the result matches the expected behavior below."]
     return base
@@ -970,18 +962,8 @@ def _image_signature(path: Path) -> list[str]:
     return signatures
 
 
-def _email_attachment_root(generated: Path) -> Path:
-    return generated / "gui-data" / "kimng" / "email-attachments"
 
 
-def _email_snapshot(generated: Path) -> list[str]:
-    root = _email_attachment_root(generated)
-    _reject_symlink_components(root)
-    if root.is_symlink():
-        raise SafetyError(f"refusing symlink email-attachment directory: {root}")
-    if not root.exists():
-        return []
-    return sorted(path.name for path in root.iterdir() if path.is_dir() and not path.is_symlink())
 
 
 def _exiftool_json(path: Path) -> dict[str, Any]:
@@ -1089,43 +1071,6 @@ def validate_case_data(case: dict[str, Any], case_dir: Path, baseline: dict[str,
     elif case["source_behavior"] == "in_place":
         if not outputs:
             result.errors.append("No selected disposable source changed; verify the operation was completed.")
-    elif route == "resizeandsend":
-        # Use the documented isolated XDG home, not the validator process's
-        # ambient environment, which may be a different terminal session.
-        generated_root = case_dir.parent.parent
-        attachment_root = _email_attachment_root(generated_root)
-        _reject_symlink_components(attachment_root)
-        if attachment_root.is_symlink():
-            raise SafetyError(f"refusing symlink email-attachment directory: {attachment_root}")
-        snapshot = set(case_record.get("email_snapshot_dirs", []))
-        attachments = [p for group in attachment_root.glob("attachments.*") if group.is_dir() and not group.is_symlink() and group.name not in snapshot
-                       for p in group.iterdir() if p.is_file() and not p.is_symlink()] if attachment_root.exists() else []
-        if attachments:
-            for output in attachments:
-                try:
-                    _image_info(output)
-                    result.checks.append(f"Email attachment fully decodes: {output.name}")
-                    external_outputs.append({"path": str(output.relative_to(generated_root)), "sha256": sha256(output)})
-                except FileNotFoundError as error: result.warnings.append(str(error))
-                except ValueError as error: result.errors.append(f"{output.name}: {error}")
-        elif case_record.get("external_outputs"):
-            for item in case_record["external_outputs"]:
-                relative = Path(item.get("path", ""))
-                if relative.is_absolute() or ".." in relative.parts:
-                    result.errors.append("Recorded email attachment path escapes the QA workspace.")
-                    continue
-                output = generated_root / relative
-                if output.is_symlink() or not output.is_file() or sha256(output) != item.get("sha256"):
-                    result.errors.append(f"Previously validated persistent email attachment changed or disappeared: {relative}")
-                    continue
-                try:
-                    _image_info(output)
-                    external_outputs.append(item)
-                    result.checks.append(f"Persistent email attachment remains accessible: {output.name}")
-                except (FileNotFoundError, ValueError) as error:
-                    result.errors.append(f"{relative}: {error}")
-        else:
-            result.errors.append("No new prepared attachment was found; run this case using the isolated Dolphin session after `next` records its attachment baseline.")
     elif case["route"] == "datesync" and not outputs:
         if shutil.which("exiftool"):
             for name in baseline:
@@ -1609,8 +1554,6 @@ def _instructions(case: dict[str, Any], case_dir: Path) -> str:
     behavior = case["source_behavior"]
     if behavior == "none":
         output_location = "No output file; inspect the window and close it without saving."
-    elif case["route"] == "resizeandsend":
-        output_location = "Use the persistent attachment folder reported by the action; the email draft is temporary and must not be sent during this test."
     elif behavior == "derived":
         output_location = "This case folder. If the action asks for a destination, choose this folder."
     elif behavior == "rename":
@@ -1627,7 +1570,7 @@ def _instructions(case: dict[str, Any], case_dir: Path) -> str:
              f"3. Menu path: {case['submenu']} → {case['label']}.",
              f"4. {guidance}",
              f"5. Output location: {output_location}",
-             "   Inspect the result described below. Do not send email or print pages during this test; close any draft or viewer when finished.",
+             "   Inspect the result described below. Do not print pages during this test; close any viewer when finished.",
              f"6. After visual inspection, run `python3 qa/acceptance.py pass --mode gui --policy {policy}`. This validates the files and records a pass only if the checks succeed.",
              f"   If a check fails, inspect details with `python3 qa/acceptance.py validate --policy {policy}`, correct or explain the issue, then try again.", "",
              "Expected result: " + expected, "",
@@ -1774,9 +1717,6 @@ def _case_guidance(case: dict[str, Any]) -> tuple[str, str]:
             f"A distinct readable {fmt} derivative within the {size}-pixel bounds; "
             "the selected source remains unchanged.",
         )
-    if route == "resizeandsend":
-        size = _arg_value(args, "--size", "full")
-        return f"Use the {size} mail preset. Inspect the draft's attachment list, then close the draft without sending.", "A draft containing only prepared image attachments. Prepared attachments remain in the QA-owned persistent attachment area after the action exits."
     if route in {"rotate", "rotatewithexif"}:
         angle = _arg_value(args, "--angle")
         choice = f"Use the {angle} degree rotation." if angle else ("Choose a custom angle such as 17 degrees." if "--custom" in args else "Choose automatic EXIF orientation correction.")
@@ -2329,9 +2269,6 @@ def run_cli(argv: list[str] | None = None) -> int:
                 case = pending[0]
             case_dir = assert_case_directory(options.generated, case["id"])
             record = json.loads((case_dir / "case.json").read_text(encoding="utf-8"))
-            if case["route"] == "resizeandsend" and "email_snapshot_dirs" not in record:
-                record["email_snapshot_dirs"] = _email_snapshot(options.generated)
-                _write_atomic_text(case_dir / "case.json", json.dumps(record, indent=2, sort_keys=True) + "\n")
             case = {**case, "fixtures": record.get("fixtures", []), "unavailable_fixtures": record.get("unavailable_fixtures", [])}
             state["current_case"] = case["id"]
             save_state(state_path, state)

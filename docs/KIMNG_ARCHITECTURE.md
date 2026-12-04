@@ -255,6 +255,24 @@ must retain their technically correct meanings.
 - Preview availability does not replace authoritative geometry,
   source identity, destination or publication validation.
 
+
+
+### Application boundaries and retired email integration
+
+Dolphin owns selection. KIMng owns image processing.
+
+Ordinary service-menu workflows do not provide an
+independent source browser. Explicit folder input remains
+available where the action supports it.
+
+The Send via email workflow is retired. Resize, Convert
+and Compress remain available for preparing files that
+users attach through their preferred mail application.
+
+Do not retain an email-specific compatibility shim.
+Retirement does not authorize removal of previously
+prepared attachments or other user files.
+
 ## A04: Source safety and publication
 
 - A04-001 MUST protect original images by default. Explicit
@@ -726,7 +744,7 @@ that workflow and subsequently adopted by other actions.
 | PY-11 | Rename and extension correction |
 | PY-12 | Date processing and synchronization |
 | PY-13 | Image composition and creation workflows |
-| PY-14 | Resize and Send |
+| PY-14 | Retired: Resize and Send |
 | PY-15 | Shared Recipe and ordinary processing services |
 | PY-16 | Existing video orchestration; deferred |
 | PY-17 | Remove superseded Bash implementations and adapters |
@@ -2438,3 +2456,25 @@ The shared SVG service is implemented in `kim_svg.py`.
 The installer and runtime inventory use the canonical module name.
 Obsolete runtime modules are removed during installation.
 No compatibility module or alternate import path is retained.
+
+
+### Recipe schema contract
+
+All individual Recipes use schema 4, including built-in
+definitions, saved User Recipes, resolved presets, reviewed
+snapshots and execution inputs.
+
+Authored validation permits declared parameters, bindings and
+conditional operations. Resolution produces a schema-4 snapshot
+with concrete operation values. Resolved validation rejects
+unresolved authored constructs before planning or publication.
+
+Schema 3 is unsupported. No legacy schema conversion or runtime
+compatibility path is provided.
+
+The Recipe library container retains its independent schema.
+
+Standalone Recipe-backed reviews may open the exact active
+Recipe in the shared Recipe Editor as an editable User copy.
+Returning an edited Recipe requires explicit substitution and
+a new Review Changes plan. Editing never authorizes publication.

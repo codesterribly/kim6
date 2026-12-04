@@ -4,7 +4,6 @@ from kim_process import source_token
 import argparse
 import contextlib
 import copy
-import errno
 import json
 import os
 from pathlib import Path
@@ -22,8 +21,7 @@ if __name__ == '__main__':
     sys.modules['kim_recipe_core'] = sys.modules[__name__]
 
 
-CONCRETE_SCHEMA = 3
-AUTHORED_SCHEMA = 4
+RECIPE_SCHEMA = 4
 LIBRARY_SCHEMA = 5
 REMEMBERED_SCHEMA = 1
 REMEMBERED_LIMIT = 256 * 1024
@@ -152,7 +150,7 @@ def validate(recipe):
     keys(recipe, ('schema', 'id', 'name', 'description', 'media', 'steps', 'destination'), ('folder', 'dolphin_shortcut'))
     if 'dolphin_shortcut' in recipe and type(recipe['dolphin_shortcut']) is not bool:
         raise RecipeError('Dolphin shortcut must be boolean')
-    if type(recipe['schema']) is not int or recipe['schema'] != 3:
+    if type(recipe['schema']) is not int or recipe['schema'] != RECIPE_SCHEMA:
         raise RecipeError('Unsupported recipe schema')
     if not isinstance(recipe['id'], str) or not re.fullmatch(r'[a-z0-9][a-z0-9-]{0,79}', recipe['id']):
         raise RecipeError('Invalid recipe id')
@@ -1116,6 +1114,11 @@ class ApprovedOutput:
 
 
 
+def directory_identity(fd):
+    info = os.fstat(fd)
+    return info.st_dev, info.st_ino
+
+
 def directory_binding(directory, *, allow_aliases=False):
     """Bind every path component without following symlinks, including ancestors.
 
@@ -1132,7 +1135,7 @@ def directory_binding(directory, *, allow_aliases=False):
         directory.anchor,
         os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
     )
-    identities = [source_token(os.fstat(fd))[:2]]
+    identities = [directory_identity(fd)]
     try:
         for index, part in enumerate(directory.parts[1:], 1):
             try:
@@ -1153,7 +1156,7 @@ def directory_binding(directory, *, allow_aliases=False):
                 break
             os.close(fd)
             fd = child
-            identities.append(source_token(os.fstat(fd))[:2])
+            identities.append(directory_identity(fd))
     finally:
         os.close(fd)
     return tuple(identities)
@@ -1818,7 +1821,7 @@ def open_approved_directory(item, cache, stack):
                 part = parts[i]
                 cur_path = cur_path / part
                 exp_id = effective_expected[i]
-                parent_identity = source_token(os.fstat(cur_fd))[:2]
+                parent_identity = directory_identity(cur_fd)
 
                 if exp_id is None:
                     # Must not exist yet (any independent creation fails closed).
@@ -1832,7 +1835,7 @@ def open_approved_directory(item, cache, stack):
                 child = os.open(part, flags, dir_fd=cur_fd)
                 os.close(cur_fd)
                 cur_fd = child
-                actual_id = source_token(os.fstat(cur_fd))[:2]
+                actual_id = directory_identity(cur_fd)
                 if exp_id is not None and actual_id != exp_id:
                     raise RecipeError('Destination directory changed since review')
                 if exp_id is None:
@@ -1845,7 +1848,7 @@ def open_approved_directory(item, cache, stack):
 
         stack.callback(os.close, fd)
         binding = recipe_directory_binding(directory)
-        if binding[:deepest + 1] != expected[:deepest + 1] or source_token(os.fstat(fd))[:2] != binding[-1]:
+        if binding[:deepest + 1] != expected[:deepest + 1] or directory_identity(fd) != binding[-1]:
             raise RecipeError('Destination directory changed since review')
         cache[key] = fd, binding, item.destination
     verify_directory_binding(directory, binding)

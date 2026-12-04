@@ -1035,6 +1035,32 @@ KIMNG_EXEC_VALIDATE
   temporary=''
 done
 
+# Remove explicitly retired KIMng-owned service menus.
+# Never remove unrelated files or follow symbolic links.
+for name in "${obsolete_menu_names[@]}"; do
+  path="$PREFIX/$name"
+
+  for active in "${menu_names[@]}"; do
+    [ "$name" != "$active" ] ||
+      die "active menu incorrectly listed as obsolete: $name"
+  done
+
+  if [ -L "$path" ]; then
+    die "refusing unsafe obsolete menu: $path"
+  fi
+
+  if [ -e "$path" ]; then
+    if menu_is_kimng "$path"; then
+      rm -- "$path" ||
+        die "could not remove obsolete menu: $path"
+      success "Removed obsolete service menu: $name"
+    elif [ -f "$path" ] &&
+         grep -Fxq 'X-KIMng-Managed=true' "$path"; then
+      die "refusing unverified obsolete managed menu: $path"
+    fi
+  fi
+done
+
 success "${#menu_names[@]} service menus installed"
 
 if python3 "$RUNTIME/bin/kim_recipe_core.py" --sync-menu; then

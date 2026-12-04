@@ -50,7 +50,126 @@ def photo_extensions():
     return {ext for _, exts in groups for ext in exts}
 
 
-def read_thumbnail(path, size, auto_orient=True, allow_upscale=True, *, image_format=None):
+
+def _bounded_avif_thumbnail(
+    path, size, expected, auto_orient, allow_upscale
+):
+    """Decode one display-only AVIF frame using protected input."""
+    import os
+    import tempfile
+    from pathlib import Path
+
+    from PySide6.QtGui import QImage
+    from kim_process import (
+        checkpoint, open_inspection_fd,
+        run_process, source_token, check_source,
+    )
+
+    source = Path(path)
+
+    token = source_token(source.lstat())
+
+    if identity(path) != expected:
+        raise ValueError("Image changed before fallback preview")
+
+    checkpoint()
+
+    # The selection's content, not its filename, establishes
+    # whether this fallback is applicable.
+    with os.fdopen(open_inspection_fd(source), "rb") as stream:
+        if source_token(os.fstat(stream.fileno())) != token:
+            raise ValueError("Image changed while opening preview")
+
+        signature = os.pread(stream.fileno(), 256, 0)
+
+        if (
+            signature[4:8] != b"ftyp"
+            or not (
+                b"avif" in signature
+                or b"avis" in signature
+            )
+        ):
+            raise ValueError("No supported bounded AVIF decoder")
+
+        check_source(source, token)
+
+        width = max(1, min(2048, size.width()))
+        height = max(1, min(2048, size.height()))
+
+        with tempfile.TemporaryDirectory(
+            prefix="kimng-thumbnail-"
+        ) as scratch:
+            output = Path(scratch) / "preview.png"
+
+            command = [
+                "magick",
+                "-limit", "width", "12000",
+                "-limit", "height", "12000",
+                "-limit", "area", "64MP",
+                "-limit", "memory", "256MiB",
+                "-limit", "map", "512MiB",
+                "-limit", "disk", "1GiB",
+                "-limit", "thread", "2",
+                "-limit", "list-length", "2",
+                "AVIF:-[0]",
+            ]
+
+            if auto_orient:
+                command.append("-auto-orient")
+
+            geometry = f"{width}x{height}"
+
+            if not allow_upscale:
+                geometry += ">"
+
+            command.extend([
+                "-thumbnail", geometry,
+                str(output),
+            ])
+
+            os.lseek(stream.fileno(), 0, os.SEEK_SET)
+
+            result = run_process(
+                command,
+                stdin=stream,
+                timeout=30,
+                env={
+                    **os.environ,
+                    "MAGICK_TEMPORARY_PATH": scratch,
+                },
+            )
+
+            if result.returncode or not output.is_file():
+                raise ValueError("Bounded AVIF thumbnail unavailable")
+
+            if output.stat().st_size > 32 * 1024**2:
+                raise ValueError("Thumbnail exceeds display budget")
+
+            image = QImage(str(output))
+
+            if image.isNull():
+                raise ValueError("AVIF thumbnail decoding failed")
+
+            if (
+                image.width() > width
+                or image.height() > height
+            ):
+                raise ValueError("Invalid fallback thumbnail dimensions")
+
+        if source_token(os.fstat(stream.fileno())) != token:
+            raise ValueError("Image changed during fallback preview")
+
+    check_source(source, token)
+
+    if identity(path) != expected:
+        raise ValueError("Image changed while previewing")
+
+    checkpoint()
+
+    return image, expected
+
+
+def _read_native_thumbnail(path, size, auto_orient=True, allow_upscale=True, *, image_format=None):
     """Use descriptor-backed no-atime reads; never modify an image.
 
     Prefer native decoder scaling. Other decoders may decode up to 24 MP
@@ -96,6 +215,50 @@ def read_thumbnail(path, size, auto_orient=True, allow_upscale=True, *, image_fo
             device.close()
     if identity(path) != before: raise ValueError('Image changed while previewing')
     return image, before
+
+
+def read_thumbnail(
+    path, size, auto_orient=True, allow_upscale=True,
+    *, image_format=None
+):
+    """Shared native preview with bounded AVIF fallback."""
+    expected = identity(path)
+
+    try:
+        return _read_native_thumbnail(
+            path,
+            size,
+            auto_orient=auto_orient,
+            allow_upscale=allow_upscale,
+            image_format=image_format,
+        )
+
+    except ValueError as original_error:
+        if identity(path) != expected:
+            raise ValueError("Image changed while previewing")
+
+        if image_format is not None and bytes(image_format).lower() != b"avif":
+            raise
+
+        from kim_process import ProcessCancelled
+
+        try:
+            return _bounded_avif_thumbnail(
+                path,
+                size,
+                expected,
+                auto_orient,
+                allow_upscale,
+            )
+
+        except ProcessCancelled:
+            raise
+
+        except (OSError, ValueError):
+            if identity(path) != expected:
+                raise ValueError("Image changed while previewing")
+            raise original_error
+
 
 
 class ThumbnailWorker(QThread):

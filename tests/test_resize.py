@@ -227,7 +227,7 @@ class ResizeTests(unittest.TestCase):
         # geometry planning have completed successfully.
         percent_anchor = (
             "    if dialog.exec()!=QDialog.Accepted: return 130 if kind in "
-            "('convert','copyright','strip','rename','rotate') else 1"
+            "('compress','resize','convert','copyright','strip','rename','rotate') else 1"
         )
 
         if helper_source.count(percent_anchor) != 1:

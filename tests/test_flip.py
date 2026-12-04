@@ -78,14 +78,41 @@ if sys.argv[1] == 'flip-output-review':
         return orig_review_exec(dialog)
     ui.FlipBatchDialog.exec = batch_exec
     ui.RotateReviewDialog.exec = review_exec
-result = ui.main()
-if (sys.argv[1] == 'flip-source-read' and sys.argv[4] == 'magick'
-        and options.get('late_collision') and result == 0):
-    plan = json.loads(Path(sys.argv[2]).read_text())
-    entry = next(entry for entry in plan['entries'] if entry['source'] == sys.argv[3])
-    Path(entry['target']).write_bytes(b'late collision; preserve me')
-sys.exit(result)
+sys.exit(ui.main())
 ''')
+    if options.get('late_collision') or options.get('processing_cancel'):
+        encoder = workspace.control / 'kim_image_encoding.py'
+        real_encoder = workspace.control / 'kim_image_encoding_real.py'
+        shutil.copyfile(encoder, real_encoder)
+        encoder.write_text('''import json
+from pathlib import Path
+import sys
+from kim_image_encoding_real import *
+import kim_image_encoding_real as actual
+
+root = Path(__file__).parent
+options = json.loads((root / 'flip-test-options.json').read_text())
+execute = actual.execute_reviewed_image_batch
+
+def run(plan, *, progress=None, item_finished=None, cancelled=None):
+    def report(index, total, source, stage):
+        if options.get('late_collision') and stage == 'Publishing approved output':
+            Path(plan['entries'][index - 1]['target']).write_bytes(b'late collision; preserve me')
+        if progress is not None:
+            progress(index, total, source, stage)
+
+    def stopped():
+        return ((cancelled is not None and cancelled())
+                or (options.get('processing_cancel')
+                    and (root / 'progress-state').exists()))
+
+    return execute(plan, progress=report, item_finished=item_finished, cancelled=stopped)
+
+actual.execute_reviewed_image_batch = run
+if __name__ == '__main__':
+    sys.exit(actual.main(sys.argv[1:]))
+''')
+
 
 
 def signature(path):
@@ -187,7 +214,7 @@ class FlipPublicationTests(unittest.TestCase):
     def test_processing_cancel_stops_the_producer_before_cleanup(self):
         source = self.workspace.png('input/photo.png')
         before = signature(source)
-        automate_flip_review(self.workspace)
+        automate_flip_review(self.workspace, processing_cancel=True)
         producer = self.workspace.bin / 'magick'
         producer.unlink()
         producer.write_text('#!' + sys.executable + '\n'

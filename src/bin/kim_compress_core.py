@@ -8,12 +8,12 @@ atomically through verified directory descriptors.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from contextlib import ExitStack
+from dataclasses import dataclass, field, replace
 import gettext
 import os
 from pathlib import Path
 import re
-import shutil
 import stat
 from typing import Callable
 
@@ -21,7 +21,6 @@ from kim_compress_artifact import (
     ArtifactCache,
     CompressionOptions,
 )
-from kim_process import check_source, source_token
 from kim_preview import (
     PostPublicationDurabilityError,
     logical_absolute,
@@ -31,11 +30,14 @@ from kim_preview import (
 )
 from kim_process import (
     ProcessCancelled,
+    check_source,
     checkpoint,
     has_apng_control_chunk,
     inspection_context,
     open_inspection_fd,
+    private_stage_workspace,
     run_process,
+    source_token,
     stage as report_stage,
 )
 from kim_settings_file import read_settings
@@ -688,7 +690,7 @@ def execute_compression(
         expected_token = tuple(entry["identity"][:5])
         original_bytes = int(expected_token[2])
         source_mode = stat.S_IMODE(int(entry["identity"][5]))
-        stage_dir: Path | None = None
+        published = None
 
         try:
             with inspection_context(
@@ -698,7 +700,7 @@ def execute_compression(
                     else None
                 ),
                 cancelled=_is_cancelled,
-            ):
+            ), ExitStack() as staging:
                 verify_entry(entry)
                 checkpoint()
 
@@ -727,10 +729,8 @@ def execute_compression(
                 checkpoint()
 
                 physical_parent = target_path.parent.resolve(strict=True)
-                from kim_process import private_stage_directory
-
-                stage_dir = private_stage_directory(
-                    physical_parent
+                stage_dir = staging.enter_context(
+                    private_stage_workspace(physical_parent)
                 )
                 stage_path = stage_dir / _stage_filename(target_path)
 
@@ -771,17 +771,15 @@ def execute_compression(
                     # Publication already succeeded irreversibly; record as committed with warning (R11).
                     durability_warning = str(exc)
 
-                _record(
-                    CompressionItemResult(
-                        source=source_str,
-                        target=target_str,
-                        status="ok",
-                        format_name=coder,
-                        original_bytes=original_bytes,
-                        output_bytes=staged_size,
-                        used_artifact=used_artifact,
-                        durability_warning=durability_warning,
-                    )
+                published = CompressionItemResult(
+                    source=source_str,
+                    target=target_str,
+                    status="ok",
+                    format_name=coder,
+                    original_bytes=original_bytes,
+                    output_bytes=staged_size,
+                    used_artifact=used_artifact,
+                    durability_warning=durability_warning,
                 )
 
         except ProcessCancelled:
@@ -803,17 +801,25 @@ def execute_compression(
                 )
             break
         except Exception as exc:
-            _record(
-                CompressionItemResult(
+            if published is None:
+                outcome = CompressionItemResult(
                     source=source_str,
                     target=target_str,
                     status="failed",
                     error=str(exc),
                 )
-            )
-        finally:
-            if stage_dir is not None and stage_dir.exists():
-                shutil.rmtree(stage_dir, ignore_errors=True)
+            else:
+                warning = f"Output published, but stage cleanup failed: {exc}"
+                outcome = replace(
+                    published,
+                    durability_warning="\n".join(
+                        filter(None, (published.durability_warning, warning))
+                    ),
+                )
+        else:
+            outcome = published
+
+        _record(outcome)
 
     batch.settings_summary = _format_settings_summary(
         options,

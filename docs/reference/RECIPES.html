@@ -239,7 +239,7 @@
 <ul>
 <li><strong>Root:</strong> User Recipes assigned to <strong>Root</strong> receive direct shortcuts in Dolphin's <strong>KIMng - Recipes</strong> submenu.</li>
 <li><strong>Named folders and Unfiled:</strong> Organize Recipes in the Editor and Runner without cluttering Dolphin with nested submenus. Drag a saved user Recipe onto a folder or use <strong>Move to Folder…</strong> to reorganize it.</li>
-<li><strong>Import/Export:</strong> Export individual Recipes (portable JSON without local folder IDs or remembered answers) or full user-library bundles (<code>kind: "kimng-recipe-bundle"</code>). Both <strong>schema 3</strong> (fixed Recipes) and <strong>schema 4</strong> (Recipes with parameters and conditional operations) are validated on import; importing never silently replaces an existing Recipe.</li>
+<li><strong>Import/Export:</strong> Export individual Recipes (portable JSON without local folder IDs or remembered answers) or full user-library bundles (<code>kind: "kimng-recipe-bundle"</code>). All Recipes use <strong>schema 4</strong>, including fixed Recipes and Recipes with parameters and conditional operations. Imported Recipes are strictly validated; importing never silently replaces an existing Recipe.</li>
 </ul>
 <h2 id="complete-operation-reference-30-operations">Complete operation reference (30 operations)</h2>
 <p>The Recipe Editor registers <strong>30 operations</strong> across four categories. Each label matches <strong>Add Operation…</strong>. Pixel and format operations must precede metadata-editing operations (and <strong>Convert Format</strong> must precede metadata operations because the target format determines which metadata tags can be represented).</p>

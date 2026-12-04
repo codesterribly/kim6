@@ -1,6 +1,4 @@
 """Date menu, source integrity, real lifecycle and grouped-warning regressions."""
-import copy
-import datetime as dt
 import hashlib
 import json
 import os
@@ -215,7 +213,12 @@ class JobTests(unittest.TestCase):
             def stage(message):
                 stages.append(message)
                 if message=='Writing / publishing output': cancel.set()
-            with inspection_context(stage,cancel.is_set): results=core.execute(base.recipe([step('image.rotate')]),[source,source])
+            recipe = base.recipe([step('image.rotate')])
+            sources = [source, source]
+            rows = core.preview(recipe, sources, number_collisions=True)
+            approved = core.approve_rows(recipe, sources, rows)
+            with inspection_context(stage, cancel.is_set):
+                results = core.execute(recipe, sources, approved_plan=approved)
             self.assertEqual(len(results),1);self.assertTrue(results[0]['cancelled']);self.assertTrue(Path(successful['output']).exists())
             self.assertEqual(len(list(Path(tmp).glob('*recipe*.png'))),1);self.assertFalse(list(Path(tmp).glob('.kimng-stage.*')))
 

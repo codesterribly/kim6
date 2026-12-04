@@ -107,7 +107,7 @@ class Workspace:
         self.tools = {
             "kdialog", "qdbus", "qdbus6", "kreadconfig6", "gettext", "magick",
             "convert", "mogrify", "montage", "identify", "exiftool", "pdfinfo", "pdftoppm", "ffmpeg",
-            "ffprobe", "kmail", "thunderbird", "xdg-email", "xdg-open", "okular",
+            "ffprobe", "xdg-open", "okular",
             "mktemp", "rm", "cp", "mv", "mkdir", "mkfifo", "touch", "chmod", "dirname", "awk",
             "basename", "cat", "date", "tr", "stat", "ln", "cmp", "sleep", "head", "grep", "cut", "od", "sort", "setsid",
         }

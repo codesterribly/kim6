@@ -363,8 +363,18 @@ def main():
                               env=dict(os.environ, PATH=os.defpath)).returncode
     if tool == "magick" and "real_conversion" in plan and response is None:
         return real_conversion(plan["real_conversion"], args)
+    if (tool == "exiftool" and args == ["-b", "-ICC_Profile", "-"]
+            and response is None):
+        payload = sys.stdin.buffer.read(8388609)
+        if len(payload) > 8388608:
+            raise ValueError("Resize ICC fixture exceeds test bound")
+        return subprocess.run(
+            [shutil.which("exiftool", path=os.defpath), *args], input=payload, timeout=20,
+            env=dict(os.environ, PATH=os.defpath),
+        ).returncode
     if tool == "exiftool" and "real_web_email_tools" in plan and response is None:
         return real_web_email_tool(plan["real_web_email_tools"], tool, args)
+
     if tool == "exiftool" and "real_conversion" in plan and response is None:
         executable = shutil.which("exiftool", path=os.defpath)
         for value in args:
@@ -616,23 +626,6 @@ def main():
             print(path / "publication.pdf")
         elif not any(flag in args for flag in ("--yesnocancel", "--yesno", "--error", "--msgbox", "--textbox")):
             raise ValueError("unsupported kdialog invocation")
-    elif tool == 'kmail':
-        if not args or len(args) % 2 or any(args[index] != '--attach' for index in range(0, len(args), 2)):
-            raise ValueError('kmail attachments must use repeated --attach PATH arguments')
-        for value in args[1::2]:
-            path = owned(value)
-            if not path.is_file():
-                raise ValueError('kmail attachment is missing')
-    elif tool == 'xdg-email':
-        if not args or len(args) % 2 or any(args[index] != '--attach' for index in range(0, len(args), 2)):
-            raise ValueError('xdg-email attachments must use repeated --attach PATH arguments')
-        for value in args[1::2]:
-            path = owned(value)
-            if not path.is_file():
-                raise ValueError('xdg-email attachment is missing')
-    elif tool == 'thunderbird':
-        if len(args) != 2 or args[0] != '-compose' or not args[1].startswith("attachment='file://"):
-            raise ValueError('thunderbird requires one encoded compose attachment argument')
     elif tool == "mktemp":
         directory = "-d" in args
         template = args[-1] if args else str(CONTROL / "tmp" / "settings.XXXXXX")
@@ -1042,6 +1035,8 @@ def real_web_email_tool(tools, tool, args):
         if (len(args) == 4 and args[0] == '-ping' and args[1] == '-format'
                 and args[3] == '-'):
             payload = sys.stdin.buffer.read(1048577)
+        elif args == ["-regard-warnings", "+ping", "-format", r"%m %w %h\n", "-"]:
+            payload = sys.stdin.buffer.read(1048577)
         elif (len(args) == 4 and args[0] == '-regard-warnings'
               and args[1] == '-format' and args[3] == '-'):
             payload = sys.stdin.buffer.read(1048577)
@@ -1079,7 +1074,8 @@ def real_web_email_tool(tools, tool, args):
             raise ValueError('web/email source exceeds test bound')
         return subprocess.run([shutil.which('exiftool', path=os.defpath), *args], timeout=15,
                               env=dict(os.environ, PATH=os.defpath)).returncode
-    if not args or args[0] != '-' or len(args) < 4:
+    if (not args or len(args) < 4
+            or not re.fullmatch(r"(?:(?:JPEG|PNG|WEBP|TIFF|GIF|BMP|PPM|JP2):fd:0|-)", args[0])):
         raise ValueError('web/email production must read one image from stdin')
     allowed = {'-auto-orient', '-strip'}
     index = 1
@@ -1088,6 +1084,8 @@ def real_web_email_tool(tools, tool, args):
             index += 1
         elif args[index] == '-resize' and index + 1 < len(args) - 1:
             index += 2
+        elif args[index:index + 4] == ["-format", r"%w %h\n", "-write", "info:"]:
+            index += 4
         elif args[index] == '-quality' and index + 1 < len(args) - 1:
             index += 2
         elif args[index] == '-interlace' and index + 1 < len(args) - 1 and args[index + 1] in ('Plane', 'None'):
@@ -1313,8 +1311,8 @@ def real_resize(executable, args):
 
 
 def real_transform(executable, args):
-    stdin_flip = args[:1] in (["-"], ["TGA:-"]) and args[1] in ("-flip", "-flop")
-    if ((not stdin_flip and (args[:1] != ["--"] or args[2] not in ("-rotate", "-auto-orient", "-flip", "-flop")))
+    protected = args[:1] in (["-"], ["TGA:-"]) and args[1] in ("-rotate", "-auto-orient", "-flip", "-flop")
+    if ((not protected and (args[:1] != ["--"] or args[2] not in ("-rotate", "-auto-orient", "-flip", "-flop")))
             or args[-5:-1] != ["-format", "%w %h\\n", "-write", "info:"]):
         raise ValueError("unsupported real transformation")
     output = args[-1]
@@ -1322,7 +1320,7 @@ def real_transform(executable, args):
         encoding, output = output.split(":", 1)
         if not encoding.isalnum():
             raise ValueError("invalid transformation encoder")
-    source = owned(os.readlink('/proc/self/fd/0')) if stdin_flip else owned(args[1])
+    source = owned(os.readlink('/proc/self/fd/0')) if protected else owned(args[1])
     destination = owned(output)
     if (source.stat().st_size > 65536 or destination.exists() or destination.is_symlink()
             or not destination.parent.name.startswith('.kimng-stage.')):

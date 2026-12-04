@@ -15,7 +15,7 @@ from PySide6.QtWidgets import (QApplication, QDialog, QWidget, QVBoxLayout, QHBo
 from kim_dialog_buttons import style_button
 from kim_review_classification import classify_row, classification_counts
 from kim_job import JobStatus, WarningGroups
-from kim_recipe_core import (CONCRETE_SCHEMA, AUTHORED_SCHEMA, RecipeError, PreviewRow, load_library, lookup_recipe,
+from kim_recipe_core import (RECIPE_SCHEMA, RecipeError, PreviewRow, load_library, lookup_recipe,
                              recipe_title, RecipeLibrary, library_groups, handler, preview, execute, approve_rows, block_output_collisions, number_review_outputs, ReviewOutputAllocator, load_remembered_values, save_remembered_values, clear_remembered_values)
 
 from kim_review_ui import (DestinationControls, exact_field, set_exact, restore_review_geometry,
@@ -824,9 +824,13 @@ def confirmation_snapshot(recipe, values=None):
             return None, str(exc)
 
     snapshot = copy.deepcopy(recipe)
-    if snapshot.get('schema') == AUTHORED_SCHEMA:
-        snapshot['schema'] = CONCRETE_SCHEMA
-        snapshot.pop('parameters', None)
+    if (
+        type(snapshot.get('schema')) is not int
+        or snapshot['schema'] != RECIPE_SCHEMA
+    ):
+        return None, 'Unsupported recipe schema'
+
+    snapshot.pop('parameters', None)
     media = handler(recipe['media'])
     error = None
     try:

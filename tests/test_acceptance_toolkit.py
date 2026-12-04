@@ -118,7 +118,7 @@ class AcceptanceInventoryTests(unittest.TestCase):
 
     def test_webexport_rejects_unapproved_launcher_contracts(self):
         with tempfile.TemporaryDirectory() as tmp:
-            menu = Path(tmp) / "kim_webemail.desktop.in"
+            menu = Path(tmp) / "kim_webexport.desktop.in"
             template = (ROOT / "src" / menu.name).read_text()
             original = (
                 "python3 kim_recipe_core.py --web-export jpeg "
@@ -628,7 +628,7 @@ class AcceptanceStateAndSafetyTests(unittest.TestCase):
                 target.write_text(installed_text, encoding="utf-8")
                 target.chmod(0o755)
             self.assertEqual(0, acceptance._check_isolated_install(generated))
-            web_menu = prefix / "kim_webemail.desktop"
+            web_menu = prefix / "kim_webexport.desktop"
             web_original = web_menu.read_text()
 
             from contextlib import redirect_stderr

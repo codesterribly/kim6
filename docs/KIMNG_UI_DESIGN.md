@@ -59,7 +59,6 @@ It is not a requirement that every dialog use identical controls.
   - Compress using recommended settings
   - Compress using maximum compression
   - Compress with custom settings…
-  - Send via email
   - View GPS metadata
   - Edit GPS metadata
 - UI02-005 SHOULD use ellipses for commands that request further
@@ -1308,3 +1307,16 @@ popups. Actual failures and publication warnings retain
 actionable diagnostic reporting.
 
 Initial geometry follows native font and layout requirements.
+
+### Selection and destination ownership
+
+Ordinary Dolphin service-menu actions MUST consume the
+selection supplied by Dolphin. They MUST NOT provide an
+independent source-file or source-folder browser.
+
+Output destination changes MUST retain the selected
+source inventory and invalidate the previous approval.
+
+Reuse shared destination, review, table, preview,
+progress and completion components. Keep filenames
+readable and bind presentation rows to source identities.

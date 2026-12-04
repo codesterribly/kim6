@@ -49,8 +49,6 @@ def drive_compression_dialogs():
     def drive(dialog):
         if type(dialog).__name__ not in ('ActionDialog', 'CompressionReview'):
             return original_exec(dialog)
-        screens = [json.loads(line) for line in events.read_text().splitlines()] if events.exists() else []
-        step = scenario['steps'][len(screens)]
         settings = type(dialog).__name__ == 'ActionDialog'
 
         def button(label):
@@ -60,6 +58,9 @@ def drive_compression_dialogs():
 
         def operate():
             try:
+                screens = ([json.loads(line) for line in events.read_text().splitlines()]
+                           if events.exists() else [])
+                step = scenario['steps'][len(screens)]
                 assert settings == (step == 'settings'), (leaf, step)
                 if settings and not button('review changes').isEnabled():
                     QTimer.singleShot(15, operate)
@@ -164,6 +165,7 @@ def drive_compression_dialogs():
                         try:
                             QFileDialog.getExistingDirectory = lambda *args: scenario['directory']
                             button('change destination').click()
+                            QTimer.singleShot(0, operate)
                         finally:
                             QFileDialog.getExistingDirectory = chooser
                     elif step in ('overwrite', 'create'):
@@ -207,11 +209,13 @@ class CompressionNavigationTests(unittest.TestCase):
     def setUp(self):
         self.workspace = Workspace()
         self.addCleanup(self.workspace.close)
-        exiftool = shutil.which('exiftool')
-        if exiftool is None:
-            self.skipTest('ExifTool is required for Compress settings inspection')
-        (self.workspace.bin / 'exiftool').unlink()
-        (self.workspace.bin / 'exiftool').symlink_to(exiftool)
+        for tool in ('exiftool', 'identify'):
+            executable = shutil.which(tool)
+            if executable is None:
+                self.skipTest(f'{tool} is required for protected Compression inspection')
+            path = self.workspace.bin / tool
+            path.unlink()
+            path.symlink_to(executable)
         self.workspace.env.update({
             'KIM_POLICY': 'create',
             'PYTHONPATH': str(self.workspace.control),

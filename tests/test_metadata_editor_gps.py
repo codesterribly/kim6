@@ -542,5 +542,153 @@ class GPSProposalTests(unittest.TestCase):
             dialog.return_value.exec.assert_called_once()
         self.assertIs(p, editor.gps_drafts[str(self.image)])
 
+    def test_meta01a_edit_gps_from_report_preserves_position_and_existing_drafts(self):
+        from unittest.mock import MagicMock
+
+        editor = self.editor()
+        path = str(self.image)
+        before = signature(self.image)
+        editor.drafts.setdefault(path, {})['title'] = Draft(operation='Replace', value='Keep me')
+        editor._gps_snapshots[path]['initial'] = {
+            'method': 'manual', 'latitude': '1.0', 'longitude': '2.0',
+            'altitude': '125', 'direction': '90',
+        }
+        captured = {}
+
+        def fake_dialog(kind, files, policy, seeds, initial=None):
+            captured['args'] = (kind, files, policy, seeds)
+            captured['initial'] = initial
+            mock_dlg = MagicMock()
+            mock_dlg.exec.return_value = QDialog.Rejected
+            mock_dlg.proposal = None
+            return mock_dlg
+
+        with patch('kim_location_dialog.LocationDialog', side_effect=fake_dialog):
+            editor.edit_gps_from_report(path, (45.5017, -73.5673))
+
+        self.assertEqual(captured['args'], ('apply', [path], 'proposal', None))
+        self.assertEqual(captured['initial']['latitude'], '45.5017')
+        self.assertEqual(captured['initial']['longitude'], '-73.5673')
+        self.assertEqual(captured['initial']['altitude'], '125')
+        self.assertEqual(captured['initial']['direction'], '90')
+        self.assertEqual(editor.drafts[path]['title'].value, 'Keep me')
+        self.assertEqual(signature(self.image), before)
+
+    def test_meta01b_browser_gps_dispatch_reuses_matching_editor_safely(self):
+        from PySide6.QtCore import Qt
+        from kim_metadata_browser import MetadataBrowser
+        from kim_metadata_gps_actions import GPSField, dispatch
+
+        second_img = self.folder / 'second.jpg'
+        shutil.copyfile(self.image, second_img)
+        first, second = str(self.image), str(second_img)
+        before = [signature(self.image), signature(second_img)]
+        browser = MetadataBrowser([first, second])
+        self.addCleanup(browser.close)
+        self.wait_for(lambda: browser.worker is None)
+
+        editor = browser.open_in_editor()
+        def _clean_editor():
+            editor.drafts.clear()
+            editor.gps_drafts.clear()
+            editor.close()
+            self.wait_for(lambda: editor.worker is None and editor._gps_inspection is None and not editor.preview_workers and not editor.thumbnail_workers)
+        self.addCleanup(_clean_editor)
+        self.wait_for(lambda: editor.worker is None and editor._gps_inspection is None)
+        editor.drafts.setdefault(first, {})['title'] = Draft(operation='Replace', value='Draft A')
+        second_proposal = gps.build_manual_proposal(second, dict(self.config, latitude='48.8566', longitude='2.3522'))
+        editor.gps_drafts[second] = second_proposal
+        first_proposal = gps.build_manual_proposal(first, dict(self.config, latitude='45.5017', longitude='-73.5673'))
+
+        class _FakeLocDialog:
+            def __init__(self, *args, **kwargs):
+                self.proposal = first_proposal
+            def windowFlags(self): return Qt.Dialog
+            def setParent(self, *_): pass
+            def exec(self): return QDialog.Accepted
+            def reject(self): pass
+            def deleteLater(self): pass
+
+        field = GPSField(first, (45.5017, -73.5673), True, 'Embedded image · EXIF · camera')
+        with patch('kim_location_dialog.LocationDialog', _FakeLocDialog):
+            dispatch(browser, field, ('Edit GPS', 'document-edit', True, '', (45.5017, -73.5673)))
+
+        self.assertEqual(len(getattr(browser, '_editors', [])), 1)
+        self.assertFalse(getattr(browser, '_gps_editors', []))
+        self.assertEqual(editor.paths, [first, second])
+        self.assertEqual(editor._active_path(), first)
+        self.assertEqual(editor.drafts[first]['title'].value, 'Draft A')
+        self.assertIs(editor.gps_drafts[first], first_proposal)
+        self.assertIs(editor.gps_drafts[second], second_proposal)
+
+        # Cancelling replacement keeps the existing proposal intact.
+        replacement = gps.build_manual_proposal(first, dict(self.config, latitude='40.7128', longitude='-74.0060'))
+        class _FakeLocDialog2(_FakeLocDialog):
+            def __init__(self, *args, **kwargs):
+                self.proposal = replacement
+        with patch('kim_location_dialog.LocationDialog', _FakeLocDialog2), \
+             patch('kim_metadata_editor.QMessageBox.question', return_value=QMessageBox.Cancel):
+            dispatch(browser, field, ('Edit GPS', 'document-edit', True, '', (45.5017, -73.5673)))
+        self.assertIs(editor.gps_drafts[first], first_proposal)
+
+        # Combined ReviewDialog stays strictly read-only and ExecutionContract unauthorized.
+        plan = editor._combined_plan()
+        self.assertTrue(any(row.get('gps') and row.get('path') == first for row in plan))
+        self.assertTrue(any(row.get('gps') and row.get('path') == second for row in plan))
+        review = ReviewDialog(plan, editor, len(editor.paths))
+        self.assertFalse(review.apply_button.isEnabled())
+        contract = editor.snapshot_execution_contract()
+        self.assertFalse(contract.publication_authorized)
+        self.assertEqual(before, [signature(self.image), signature(second_img)])
+
+        # Unrelated image selection does not hijack or replace the open Editor's paths.
+        third_img = self.folder / 'third.jpg'
+        shutil.copyfile(self.image, third_img)
+        third = str(third_img)
+        third_proposal = gps.build_manual_proposal(third, dict(self.config, latitude='51.5074', longitude='-0.1278'))
+        class _FakeLocDialog3(_FakeLocDialog):
+            def __init__(self, *args, **kwargs):
+                self.proposal = third_proposal
+        third_field = GPSField(third, (51.5074, -0.1278), True, 'Embedded image · EXIF · camera')
+        with patch('kim_location_dialog.LocationDialog', _FakeLocDialog3):
+            dispatch(browser, third_field, ('Edit GPS', 'document-edit', True, '', (51.5074, -0.1278)))
+        self.assertEqual(editor.paths, [first, second])
+        self.assertEqual(len(getattr(browser, '_gps_editors', [])), 1)
+        other_editor = browser._gps_editors[0]
+        def _clean_other():
+            other_editor.drafts.clear()
+            other_editor.gps_drafts.clear()
+            other_editor.close()
+            self.wait_for(lambda: other_editor.worker is None and other_editor._gps_inspection is None and not other_editor.preview_workers and not other_editor.thumbnail_workers)
+        self.addCleanup(_clean_other)
+        self.assertEqual(other_editor.paths, [third])
+        self.assertIs(other_editor.gps_drafts[third], third_proposal)
+
+    def test_meta01c_navigation_preserves_independent_per_image_gps_drafts(self):
+        second_img = self.folder / 'second.jpg'
+        shutil.copyfile(self.image, second_img)
+        first, second = str(self.image), str(second_img)
+        editor = self.editor(paths=[first, second])
+        p1 = gps.build_manual_proposal(first, dict(self.config, latitude='45.5017', longitude='-73.5673'))
+        p2 = gps.build_manual_proposal(second, dict(self.config, latitude='48.8566', longitude='2.3522'))
+        editor.gps_drafts[first] = p1
+        editor.gps_drafts[second] = p2
+        editor._refresh_pending()
+
+        editor.navigate(1)
+        self.assertEqual(editor._active_path(), second)
+        self.assertIs(editor.gps_drafts[first], p1)
+        self.assertIs(editor.gps_drafts[second], p2)
+
+        editor.navigate(-1)
+        self.assertEqual(editor._active_path(), first)
+        self.assertIs(editor.gps_drafts[first], p1)
+        self.assertIs(editor.gps_drafts[second], p2)
+
+        with patch('kim_metadata_editor.QMessageBox.question', return_value=QMessageBox.Discard):
+            editor.discard_gps_proposal()
+        self.assertNotIn(first, editor.gps_drafts)
+        self.assertIs(editor.gps_drafts[second], p2)
+
 
 if __name__ == '__main__': unittest.main()

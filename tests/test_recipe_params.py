@@ -22,7 +22,7 @@ from metadata_integrity import sha256_noatime
 
 def base_recipe(steps, *, parameters=None, destination=None, recipe_id='param-test'):
     recipe = {
-        'schema': core.AUTHORED_SCHEMA,
+        'schema': core.RECIPE_SCHEMA,
         'id': recipe_id,
         'name': 'Param Test',
         'description': 'Test parameterized recipe',
@@ -57,11 +57,11 @@ class RecipeParameterResolutionTests(unittest.TestCase):
             os.environ.pop(key, None)
             self.addCleanup(p.stop)
 
-    # 1. Ordinary authored fixed-value Recipe compiles cleanly to concrete schema 3.
+    # 1. Ordinary fixed-value Recipe resolves without changing schema 4.
     def test_01_ordinary_concrete_recipe_unchanged(self):
         recipe = core.builtins()[0]
         before = copy.deepcopy(recipe)
-        expected_concrete = {**before, 'schema': core.CONCRETE_SCHEMA}
+        expected_concrete = copy.deepcopy(before)
         self.assertFalse(params.is_parameterized(recipe))
         self.assertEqual(params.validate_authored(recipe), before)
         self.assertEqual(params.active_parameters(recipe), [])
@@ -986,8 +986,8 @@ class RecipeParameterResolutionTests(unittest.TestCase):
             base_recipe([{'op': 'image.auto_orient', 'enabled_when': None}]),
             base_recipe([{'op': 'image.auto_orient'}], parameters=[{'id': 'a', 'label': 'A', 'type': 'text', 'visible_when': None}]),
             base_recipe([{'op': 'image.auto_orient'}], parameters=None) | {'parameters': None},
-            {'schema': 3, 'id': 't', 'name': 'T', 'description': '', 'media': 'image', 'steps': None, 'destination': {'mode': 'beside'}, 'parameters': []},
-            {'schema': 3, 'id': 't', 'name': 'T', 'description': '', 'media': 'image', 'steps': 'bad', 'destination': {'mode': 'beside'}, 'parameters': []},
+            {'schema': 4, 'id': 't', 'name': 'T', 'description': '', 'media': 'image', 'steps': None, 'destination': {'mode': 'beside'}, 'parameters': []},
+            {'schema': 4, 'id': 't', 'name': 'T', 'description': '', 'media': 'image', 'steps': 'bad', 'destination': {'mode': 'beside'}, 'parameters': []},
             'not-a-dict',
         ):
             with self.assertRaises(RecipeError, msg=f'Should raise RecipeError for {bad!r}'):

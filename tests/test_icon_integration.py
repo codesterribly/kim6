@@ -137,7 +137,7 @@ assert image.pixelColor(8, 8).name() == '#ff0000'
         self.assertEqual(entry['_X-KDE-Submenu'], original['_X-KDE-Submenu'])
         self.assertNotIn('X-KDE-RequiredNumberOfUrls', entry)
         self.assertNotIn('X-KDE-RequiredNumberOfUrls', original)
-        self.assertEqual(original['Actions'], 'GalleryChooser;Collage;ContactSheet;Album;Print;Slideshow;Animation;TiffJoin;Emailfull;')
+        self.assertEqual(original['Actions'], 'GalleryChooser;Collage;ContactSheet;Album;Print;Slideshow;Animation;TiffJoin;')
         self.assertEqual(entry['Actions'], 'IconSet;')
         self.assertEqual(entry['X-KIMng-Managed'], 'true')
         types = set(entry['MimeType'].rstrip(';').split(';'))

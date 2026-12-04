@@ -351,7 +351,23 @@ def create_job_progress_dialog(
             btn_row.addWidget(self.cancel_button)
             layout.addLayout(btn_row)
 
-        def setMinimumDuration(self,_): self.show()
+        def setMinimumDuration(self, _):
+            self.ensurePolished()
+            self.layout().activate()
+            self.adjustSize()
+            self.show()
+
+        def _fit_visible_progress(self):
+            layout = self.layout()
+            layout.invalidate()
+            layout.activate()
+
+            minimum = layout.minimumSize()
+
+            self.setMinimumHeight(minimum.height())
+
+            if self.height() < minimum.height():
+                self.resize(self.width(), minimum.height())
         def setLabelText(self,text): self.label.setText(text)
         def setStatusText(self, text):
             self.status_label.setText(text)
@@ -400,6 +416,7 @@ def create_job_progress_dialog(
                 )
 
             self.accounting.show()
+            self._fit_visible_progress()
 
         def cancel(self):
             if self.finished_job or self.cancelling:

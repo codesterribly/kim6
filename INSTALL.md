@@ -52,7 +52,6 @@ KIMng uses several common tools to process images and videos:
 - **ExifTool:** Metadata management, photo dates, and copyright information.
 - **FFmpeg and ffprobe:** Video conversion, audio extraction, animations, and slideshows.
 - **KDialog and qdbus:** Dialogs, progress reporting, and interaction with KDE.
-- **Email application (optional):** Required for the Send via email workflow. If no supported mail client is available, KIMng blocks attachment preparation.
 
 Some image formats and video codecs require additional system support. See [Formats and codecs](docs/FORMATS.md). A declared extension is not proof that the installed encoder or delegate can process a file. APNG has operation-specific processing paths and restrictions. Resize and Web Export refuse animated APNG to prevent silent frame loss. Backend availability does not imply that every APNG workflow is enabled in the graphical interface.
 

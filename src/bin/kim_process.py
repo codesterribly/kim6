@@ -687,31 +687,51 @@ def publish_completed_file(stage, directory_fd, name, *, error_type=ProcessError
     return name
 
 
-def private_stage_directory(parent):
-    """Create an owner-private staging directory beside the output."""
-    import tempfile
-
-    checkpoint()
-
-    return Path(
-        tempfile.mkdtemp(
-            prefix=".kimng-stage.",
-            dir=parent,
-        )
-    )
-
-
 @contextlib.contextmanager
 def private_stage_workspace(parent):
     """Own and clean a destination-local private staging directory."""
     import shutil
+    import tempfile
 
-    directory = private_stage_directory(parent)
+    checkpoint()
+    parent = Path(parent)
+    parent_fd = os.open(parent, os.O_RDONLY | os.O_DIRECTORY)
+    pinned_parent = Path(f"/proc/{os.getpid()}/fd/{parent_fd}")
 
     try:
-        yield directory
+        name = Path(tempfile.mkdtemp(
+            prefix=".kimng-stage.", dir=pinned_parent,
+        )).name
+        fd = os.open(
+            name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW,
+            dir_fd=parent_fd,
+        )
+        try:
+            opened = os.fstat(fd)
+            if opened.st_uid != os.geteuid() or stat.S_IMODE(opened.st_mode) != 0o700:
+                raise ProcessError("Staging directory is not private")
+            try:
+                yield parent / name
+            finally:
+                for child in os.listdir(fd):
+                    try:
+                        info = os.stat(child, dir_fd=fd, follow_symlinks=False)
+                        if stat.S_ISDIR(info.st_mode):
+                            shutil.rmtree(child, dir_fd=fd)
+                        else:
+                            os.unlink(child, dir_fd=fd)
+                    except FileNotFoundError:
+                        continue
+                try:
+                    named = os.stat(name, dir_fd=parent_fd, follow_symlinks=False)
+                    if (named.st_dev, named.st_ino) == (opened.st_dev, opened.st_ino):
+                        os.rmdir(name, dir_fd=parent_fd)
+                except FileNotFoundError:
+                    pass
+        finally:
+            os.close(fd)
     finally:
-        shutil.rmtree(directory)
+        os.close(parent_fd)
 
 
 if __name__ == '__main__':

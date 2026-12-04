@@ -58,7 +58,6 @@ increase or decrease depending on the source and selected settings.
 | Create a video slideshow… | `kim_all slideshow --interactive -- %F` |
 | Create an animated image… | `kim_all animate -- %F` |
 | Create a multi-page TIFF… | `kim_all tiffjoin -- %F` |
-| Send via email… | `kim_all resizeandsend --size full -- %F` |
 
 ### KIMng - Location/GPS
 
@@ -97,7 +96,7 @@ See the [GPS editing walkthrough](index.html#gps-workflow).
 | Set creator/copyright/usage… | `kim_all copyright --interactive -- %F` |
 | Rename images… | `kim_all rename interactive -- %F` |
 | Set dates… | `kim_all capturedate --mode unified --interactive -- %F` |
-| Check and correct extensions… | `kim_all checkextensions -- %F` |
+| Check extensions… | `kim_all checkextensions -- %F` |
 | Add watermark… | `kim_all overlay -- %F` |
 
 View metadata opens the existing read-only Metadata Browser with all selected images in one window. Select exactly two images inside Browser to use its Compare view. Edit metadata opens the existing Metadata Editor with the complete selection; it retains drafts while navigating and only plans changes. Neither action writes image metadata or XMP sidecars.
@@ -326,7 +325,7 @@ labels and dispatcher commands.
 | `08SetCopyright` | Set creator/copyright/usage… | `kim_all copyright --interactive -- %F` |
 | `04Rename` | Rename images… | `kim_all rename interactive -- %F` |
 | `05SetDates` | Set dates… | `kim_all capturedate --mode unified --interactive -- %F` |
-| `06CheckExtensions` | Check and correct extensions… | `kim_all checkextensions -- %F` |
+| `06CheckExtensions` | Check extensions… | `kim_all checkextensions -- %F` |
 | `07Overlay` | Add watermark… | `kim_all overlay -- %F` |
 
 ### `kim_publication.desktop.in`
@@ -341,7 +340,6 @@ labels and dispatcher commands.
 | `Slideshow` | Create a video slideshow… | `kim_all slideshow --interactive -- %F` |
 | `Animation` | Create an animated image… | `kim_all animate -- %F` |
 | `TiffJoin` | Create a multi-page TIFF… | `kim_all tiffjoin -- %F` |
-| `Emailfull` | Send via email… | `kim_all resizeandsend --size full -- %F` |
 
 ### `kim_publication_icons.desktop.in`
 
@@ -391,7 +389,7 @@ The icon generator appears in KIMng - Create/Publish for one supported still ima
 | `z01VideoContactSheet` | Create video contact sheet… | `kim_all videoframes --mode contact --format jpg --interactive -- %F` |
 | `z02VideoToGif` | Create animated GIF from video… | `kim_all videogif --interactive -- %F` |
 
-### `kim_webemail.desktop.in`
+### `kim_webexport.desktop.in`
 
 | Action ID | Label | Command |
 |---|---|---|

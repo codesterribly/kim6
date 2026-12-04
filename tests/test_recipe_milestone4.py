@@ -96,7 +96,7 @@ def make_param_recipe(
     req_advanced=False,
 ):
     recipe = {
-        'schema': core.AUTHORED_SCHEMA,
+        'schema': core.RECIPE_SCHEMA,
         'id': recipe_id,
         'name': name,
         'description': 'Deliver resized client images with optional advanced quality.',
@@ -179,7 +179,7 @@ def make_param_recipe(
 
 def make_fixed_recipe(recipe_id='user-m4-fixed', name='Quick JPEG', *, dolphin_shortcut=False):
     return {
-        'schema': core.AUTHORED_SCHEMA,
+        'schema': core.RECIPE_SCHEMA,
         'id': recipe_id,
         'name': name,
         'description': 'Fixed JPEG export.',
@@ -213,8 +213,7 @@ class Milestone4SchemaAndExchangeTests(unittest.TestCase):
         self.addCleanup(env.stop)
 
     def test_01_schema_contracts_and_historical_rejection_non_destructive(self):
-        self.assertEqual(core.CONCRETE_SCHEMA, 3)
-        self.assertEqual(core.AUTHORED_SCHEMA, 4)
+        self.assertEqual(core.RECIPE_SCHEMA, 4)
         self.assertEqual(core.LIBRARY_SCHEMA, 5)
         self.assertEqual(core.REMEMBERED_SCHEMA, 1)
 
@@ -236,7 +235,7 @@ class Milestone4SchemaAndExchangeTests(unittest.TestCase):
         with self.assertRaises(core.RecipeError):
             core.read_portable_recipe(legacy_portable)
 
-        # Concrete schema 3 rejected by validate_authored.
+        # Unsupported schema 3 rejected by validate_authored.
         with self.assertRaises(core.RecipeError):
             params.validate_authored({**make_fixed_recipe(), 'schema': 3})
 
@@ -247,12 +246,12 @@ class Milestone4SchemaAndExchangeTests(unittest.TestCase):
             with self.assertRaisesRegex(core.RecipeError, 'advanced'):
                 params.validate_authored(bad_r)
 
-        # Resolved concrete snapshot has schema 3 and no authored metadata.
+        # Resolved snapshot retains schema 4 and has no unresolved authored metadata.
         concrete = params.resolve_recipe(
             make_param_recipe(),
             {'client_name': 'Acme', 'resize_on': True, 'max_edge': 800, 'jpeg_quality': 88},
         )
-        self.assertEqual(concrete['schema'], core.CONCRETE_SCHEMA)
+        self.assertEqual(concrete['schema'], core.RECIPE_SCHEMA)
         self.assertNotIn('parameters', concrete)
         core.validate(concrete)
 
@@ -278,13 +277,13 @@ class Milestone4SchemaAndExchangeTests(unittest.TestCase):
         portable_path = self.base / 'client_delivery.kimrecipe.json'
         core.write_portable_recipe(param_r, portable_path)
         raw_portable = json.loads(portable_path.read_text(encoding='utf-8'))
-        self.assertEqual(raw_portable['schema'], core.AUTHORED_SCHEMA)
+        self.assertEqual(raw_portable['schema'], core.RECIPE_SCHEMA)
         self.assertNotIn('dolphin_shortcut', raw_portable)
         self.assertNotIn('folder', raw_portable)
         self.assertNotIn('SecretClient', portable_path.read_text(encoding='utf-8'))
 
         imported = core.read_portable_recipe(portable_path)
-        self.assertEqual(imported['schema'], core.AUTHORED_SCHEMA)
+        self.assertEqual(imported['schema'], core.RECIPE_SCHEMA)
         self.assertEqual([p['id'] for p in imported['parameters']], [p['id'] for p in param_r['parameters']])
         self.assertTrue(imported['parameters'][3]['advanced'])
         self.assertTrue(imported['parameters'][3]['remember'])

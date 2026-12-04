@@ -276,7 +276,23 @@ def dispatch(owner, field, action):
         # any Editor or its background workers. The clicked field owns the path.
         from kim_location_dialog import LocationDialog
         from kim_metadata_editor import MetadataEditor
-        dialog = LocationDialog('apply', [field.path], 'proposal', None)
+
+        reusable = (
+            owner.reusable_editor_for_path(field.path)
+            if hasattr(owner, 'reusable_editor_for_path') else None
+        )
+        existing_draft = (
+            reusable.gps_drafts.get(field.path)
+            if reusable is not None else None
+        )
+        dialog = (
+            LocationDialog(
+                'apply', [field.path], 'proposal', None,
+                initial=dict(existing_draft['input']),
+            )
+            if existing_draft is not None else
+            LocationDialog('apply', [field.path], 'proposal', None)
+        )
         dialog.setParent(owner, dialog.windowFlags())
         owner._gps_dialog = dialog
         try:
@@ -295,6 +311,13 @@ def dispatch(owner, field, action):
             dialog.deleteLater()
             if getattr(owner, '_closing', False):
                 owner._finish_close()
+        reusable = (
+            owner.reusable_editor_for_path(field.path)
+            if hasattr(owner, 'reusable_editor_for_path') else None
+        )
+        if reusable is not None and hasattr(reusable, 'apply_external_gps_proposal'):
+            reusable.apply_external_gps_proposal(field.path, proposal)
+            return
         editors = getattr(owner, '_gps_editors', None)
         if editors is None:
             editors = owner._gps_editors = []

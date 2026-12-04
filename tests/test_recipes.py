@@ -19,7 +19,7 @@ from kim_recipe_image import ImageHandler
 
 
 def recipe(steps=None):
-    return {'schema': 3, 'id': 'test', 'name': 'Test', 'description': '', 'media': 'image',
+    return {'schema': 4, 'id': 'test', 'name': 'Test', 'description': '', 'media': 'image',
             'steps': steps or [{'op': 'file.rename_output', 'pattern': '{stem}_copy'}],
             'destination': {'mode': 'beside'}}
 
@@ -136,7 +136,7 @@ class RecipeContracts(unittest.TestCase):
     def test_storage_atomic_and_defensive(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp)/'recipes.json'
-            authored = {**recipe(), 'schema': core.AUTHORED_SCHEMA, 'dolphin_shortcut': False}
+            authored = {**recipe(), 'schema': core.RECIPE_SCHEMA, 'dolphin_shortcut': False}
             core.save_users([authored], path)
             self.assertEqual(core.read_recipes(path), [authored])
             self.assertEqual(path.stat().st_mode & 0o777, 0o600)

@@ -67,6 +67,7 @@ class OriginalImageCache:
         self._used_bytes = 0
         self._lock = RLock()
         self._inflight = {}
+        self._generation = 0
 
         self.hits = 0
         self.misses = 0
@@ -134,6 +135,7 @@ class OriginalImageCache:
                         result = None
                         event = Event()
                         self._inflight[key] = event
+                        generation = self._generation
                         owner = True
                 else:
                     result = None
@@ -145,7 +147,7 @@ class OriginalImageCache:
 
             if owner:
                 try:
-                    return self._decode(source, expected)
+                    return self._decode(source, expected, generation)
                 finally:
                     with self._lock:
                         self._inflight.pop(key, None)
@@ -160,7 +162,7 @@ class OriginalImageCache:
         with self._lock:
             return key in self._inflight
 
-    def _decode(self, source, expected):
+    def _decode(self, source, expected, generation):
         """Return a cached original or perform one protected decode."""
         source = Path(source)
         expected = tuple(expected)
@@ -200,6 +202,9 @@ class OriginalImageCache:
         size = image.sizeInBytes()
 
         with self._lock:
+            if generation != self._generation:
+                return image
+
             self.misses += 1
 
             existing = self._entries.get(key)
@@ -232,5 +237,6 @@ class OriginalImageCache:
 
     def clear(self):
         with self._lock:
+            self._generation += 1
             self._entries.clear()
             self._used_bytes = 0

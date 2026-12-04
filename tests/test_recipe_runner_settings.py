@@ -387,7 +387,7 @@ class RunnerContextualSettingsTests(unittest.TestCase):
 
         # Standalone Watermark RunRecipeDialog has NO review_stack, NO settings_page, keeps Back (131).
         overlay_recipe = {
-            'schema': 3,
+            'schema': 4,
             'id': 'standalone-overlay',
             'name': 'Add Watermark / Overlay',
             'description': '',
@@ -409,11 +409,11 @@ class RunnerContextualSettingsTests(unittest.TestCase):
         self.assertEqual(runner.runner_phase, 'review')
         self.assertTrue(runner.run_button.isEnabled())
 
-        # Standalone Crop dialog builds schema-3 concrete recipe cleanly.
+        # Standalone Crop dialog builds a resolved schema-4 Recipe.
         crop_dlg = ImageOperationDialog(dict(op='image.crop', **CROP_DEFAULTS), [str(img)])
         self.addCleanup(crop_dlg.close)
         built = crop_dlg.build_recipe()
-        self.assertEqual(built['schema'], 3)
+        self.assertEqual(built['schema'], core.RECIPE_SCHEMA)
         self.assertFalse(params.is_parameterized(built))
         core.validate(built)
 
@@ -835,7 +835,7 @@ class RunnerContextualSettingsTests(unittest.TestCase):
         make_test_jpeg(img2, width=320, height=200)
 
         dup_recipe = {
-            'schema': 3,
+            'schema': 4,
             'id': 'user-dup-compact-test',
             'name': 'Duplicate Compact Test',
             'description': 'Forces duplicate output filename.',

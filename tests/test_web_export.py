@@ -11,7 +11,7 @@ from pathlib import Path
 from support import Workspace
 
 
-class WebEmailTests(unittest.TestCase):
+class WebExportTests(unittest.TestCase):
     def setUp(self):
         self.w = Workspace()
         self.addCleanup(self.w.close)
@@ -337,207 +337,17 @@ class WebEmailTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(list(destination.iterdir()), [])
 
-    def test_email_size_option_attaches_only_valid_completed_images(self):
-        self.w.use_real_web_email()
-        first = self.w.ppm('input/fail [one].ppm')
-        second = self.w.ppm('input/good 雪.ppm')
-        first_before = self.w.observe(first)
-        second_before = self.w.observe(second)
-        self.w.sequence('magick', [
-            {'status': 1, 'output_base64': base64.b64encode(b'partial').decode()},
-            {'passthrough': True},
-        ])
-        result = self.w.dispatch('resizeandsend', '--size', '2x2', '--', first, second)
-        self.assertNotEqual(result.returncode, 0, 'an image failure must be reflected in action status')
-        mail = next(call for call in result.calls if call['tool'] == 'kmail')
-        self.assertIn('--attach', mail['argv'])
-        attached = [Path(mail['argv'][index + 1]) for index, value in enumerate(mail['argv'][:-1])
-                    if value == '--attach']
-        self.assertEqual(len(attached), 1)
-        self.assertTrue(attached[0].name.startswith('good 雪__send_2.'))
-        self.assertEqual(self.w.image_info(attached[0])[:3], ('PPM', 2, 1))
-        self.assertTrue(attached[0].is_file(), 'successful handoff attachments must outlive the action')
-        self.assertNotIn('stages', [path.name for path in attached])
-        self.assertEqual(self.w.observe(first), first_before)
-        self.assertEqual(self.w.observe(second), second_before)
 
-    def test_email_rejects_valid_but_unexpectedly_small_resize_output(self):
-        self.w.use_real_web_email()
-        source = self.w.ppm('input/photo.ppm')
-        tiny = self.w.path('.control/tiny.ppm')
-        tiny.write_bytes(b'P6\n1 1\n255\n\xff\x00\x00')
-        self.w.respond('magick', status=0,
-                       output_base64=base64.b64encode(tiny.read_bytes()).decode())
-        result = self.w.dispatch('resizeandsend', '--size', '3x2', '--', source)
-        self.assertNotEqual(result.returncode, 0)
-        self.assertFalse(any(call['tool'] in ('kmail', 'thunderbird', 'xdg-email')
-                             for call in result.calls))
 
-    def test_email_client_failure_removes_only_its_persistent_attachment_directory(self):
-        self.w.use_real_web_email()
-        source = self.w.ppm('input/photo.ppm')
-        self.w.respond('kmail', status=42)
-        result = self.w.dispatch('resizeandsend', '--size', 'full', '--', source)
-        self.assertNotEqual(result.returncode, 0)
-        self.assertFalse(list((Path(self.w.env['XDG_DATA_HOME']) / 'kimng/email-attachments').glob('attachments.*')))
-        self.assertEqual(self.w.image_info(source)[0], 'PPM')
 
-    def test_email_all_size_presets_and_custom_geometry_are_action_local(self):
-        self.w.use_real_web_email()
-        source = self.w.jpeg('input/photo.jpg')
-        expected_dimensions = {
-            '1600x1600': (1600, 1067), '1200x1200': (1200, 800),
-            '800x800': (800, 533), '600x600': (600, 400),
-            '300x300': (300, 200), '2x2': (2, 1),
-        }
-        for size, expected in expected_dimensions.items():
-            with self.subTest(size=size):
-                result = self.w.dispatch('resizeandsend', '--size', size, '--', source)
-                self.assertEqual(result.returncode, 0, result.stderr)
-                producer = next(call for call in result.calls if call['tool'] == 'magick')
-                self.assertIn(size, producer['argv'])
-                attachment_args = next(call for call in result.calls if call['tool'] == 'kmail')['argv']
-                path = Path(attachment_args[1])
-                self.assertTrue(path.is_file())
-                self.assertEqual(self.w.image_info(path)[1:], expected)
 
-    def test_email_multiple_unicode_bracket_and_leading_dash_attachments_are_explicit(self):
-        self.w.use_real_web_email()
-        left = self.w.path('left/-same [one].ppm')
-        right = self.w.path('right/same [one].ppm')
-        left.parent.mkdir(); right.parent.mkdir()
-        left.write_bytes(self.w.ppm('input/base.ppm').read_bytes())
-        right.write_bytes(left.read_bytes())
-        first, second = self.w.observe(left), self.w.observe(right)
-        result = self.w.dispatch('resizeandsend', '--size', 'full', '--', left, right)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        mail = next(call for call in result.calls if call['tool'] == 'kmail')
-        paths = [Path(mail['argv'][index + 1]) for index, value in enumerate(mail['argv'][:-1])
-                 if value == '--attach']
-        self.assertEqual(len(paths), 2)
-        self.assertNotEqual(paths[0], paths[1])
-        self.assertIn('[one]', paths[0].name)
-        self.assertEqual([path.read_bytes() for path in paths], [left.read_bytes(), right.read_bytes()])
-        self.assertEqual(self.w.observe(left), first)
-        self.assertEqual(self.w.observe(right), second)
-        self.assertEqual(len(mail['argv']), 4)
 
-    def test_email_corrects_a_misleading_source_extension_and_refuses_source_links(self):
-        self.w.use_real_web_email()
-        source = self.w.path('input/misleading.jpg')
-        source.parent.mkdir(parents=True, exist_ok=True)
-        source.write_bytes(self.w.ppm('input/pixels.ppm').read_bytes())
-        before = self.w.observe(source)
-        result = self.w.dispatch('resizeandsend', '--size', 'full', '--', source)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        mail = next(call for call in result.calls if call['tool'] == 'kmail')
-        attachment = Path(mail['argv'][1])
-        self.assertTrue(attachment.name.endswith('.ppm'))
-        self.assertEqual(self.w.image_info(attachment)[0], 'PPM')
-        self.assertEqual(self.w.observe(source), before)
 
-        link = self.w.path('input/link.ppm')
-        link.symlink_to(source)
-        rejected = self.w.dispatch('resizeandsend', '--size', 'full', '--', link)
-        self.assertNotEqual(rejected.returncode, 0)
-        self.assertFalse(any(call['tool'] in ('kmail', 'thunderbird', 'xdg-email')
-                             for call in rejected.calls))
 
-    def test_email_service_loss_before_first_item_stops_without_mail_handoff(self):
-        self.w.use_real_web_email()
-        source = self.w.ppm('input/photo.ppm')
-        (self.w.control / 'progress-state').write_text('gone')
-        result = self.w.dispatch('resizeandsend', '--size', '2x2', '--', source)
-        self.assertNotEqual(result.returncode, 0)
-        self.assertFalse(any(call['tool'] in ('magick', 'cp', 'kmail', 'thunderbird', 'xdg-email')
-                             for call in result.calls))
-        self.assertFalse(list((Path(self.w.env['XDG_DATA_HOME']) / 'kimng/email-attachments').glob('attachments.*')))
 
-    def test_email_thunderbird_and_xdg_email_receive_safe_multiple_file_arguments(self):
-        self.w.use_real_web_email()
-        source = self.w.ppm('input/space 雪 [a].ppm')
-        self.w.bin.joinpath('kmail').unlink()
-        result = self.w.dispatch('resizeandsend', '--size', 'full', '--', source)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        thunderbird = next(call for call in result.calls if call['tool'] == 'thunderbird')
-        self.assertEqual(thunderbird['argv'][0], '-compose')
-        self.assertIn('%20', thunderbird['argv'][1])
-        self.assertIn('%E9%9B%AA', thunderbird['argv'][1])
 
-        self.w.bin.joinpath('thunderbird').unlink()
-        result = self.w.dispatch('resizeandsend', '--size', 'full', '--', source)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        xdg = next(call for call in result.calls if call['tool'] == 'xdg-email')
-        self.assertEqual(xdg['argv'][0::2], ['--attach'])
-        self.assertEqual(len(xdg['argv']), 2)
 
-    def test_email_rejects_zero_exit_invalid_output_and_does_not_open_a_client(self):
-        self.w.use_real_web_email()
-        source = self.w.ppm('input/photo.ppm')
-        before = self.w.observe(source)
-        self.w.respond('magick', status=0,
-                       output_base64=base64.b64encode(b'invalid pixels').decode())
-        result = self.w.dispatch('resizeandsend', '--size', '2x2', '--', source)
-        self.assertNotEqual(result.returncode, 0)
-        self.assertFalse(any(call['tool'] in ('kmail', 'thunderbird', 'xdg-email') for call in result.calls))
-        self.assertEqual(self.w.observe(source), before)
 
-    def test_email_cancellation_keeps_prior_completed_files_but_stops_handoff_and_batch(self):
-        self.w.use_real_web_email()
-        sources = [self.w.ppm(f'input/photo-{number}.ppm') for number in range(3)]
-        self.w.sequence('magick', [{'passthrough': True},
-                                   {'passthrough': True, 'interrupt': 'gone'}])
-        result = self.w.dispatch('resizeandsend', '--size', '2x2', '--', *sources)
-        self.assertNotEqual(result.returncode, 0)
-        self.assertEqual(len([call for call in result.calls if call['tool'] == 'magick']), 2)
-        self.assertFalse(any(call['tool'] in ('kmail', 'thunderbird', 'xdg-email') for call in result.calls))
-        folders = list((Path(self.w.env['XDG_DATA_HOME']) / 'kimng/email-attachments').glob('attachments.*'))
-        self.assertEqual(len(folders), 1)
-        self.assertEqual(len(list(folders[0].iterdir())), 1)
-
-    def test_email_no_client_fallback_keeps_images_in_reported_persistent_location(self):
-        self.w.use_real_web_email()
-        source = self.w.ppm('input/photo.ppm')
-        for client in ('kmail', 'thunderbird', 'xdg-email'):
-            (self.w.bin / client).unlink()
-        result = self.w.dispatch('resizeandsend', '--size', 'full', '--', source)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        message = next(call for call in result.calls if call['tool'] == 'kdialog' and '--msgbox' in call['argv'])
-        self.assertIn('delete the folder when finished', message['argv'][-1])
-        reported = next((Path(self.w.env['XDG_DATA_HOME']) / 'kimng/email-attachments').glob('attachments.*'))
-        self.assertIn(str(reported), message['argv'][-1])
-        self.assertTrue(reported.is_dir())
-        attachments = list(reported.iterdir())
-        self.assertEqual(len(attachments), 1)
-        self.assertEqual(attachments[0].read_bytes(), source.read_bytes())
-        self.assertEqual(self.w.image_info(attachments[0])[:3], ('PPM', 3, 2))
-
-    def test_email_async_client_can_read_attachments_after_action_process_exits(self):
-        self.w.use_real_web_email()
-        source = self.w.ppm('input/photo.ppm')
-        client = self.w.bin / 'kmail'
-        client.unlink()
-        client.write_text('''#!/usr/bin/python3
-import json, os, subprocess, sys
-root = os.environ['KIM_TEST_ROOT']
-record = os.path.join(root, '.control', 'async-args.json')
-open(record, 'w').write(json.dumps(sys.argv[1:]))
-worker = os.path.join(root, '.control', 'async-read.py')
-open(worker, 'w').write("import json, os, sys, time\\n"+
-  "time.sleep(0.4)\\nargs=json.load(open(sys.argv[1]))\\n"+
-  "paths=[args[i+1] for i,v in enumerate(args[:-1]) if v=='--attach']\\n"+
-  "json.dump([os.path.exists(p) and os.path.getsize(p)>0 for p in paths], open(sys.argv[2],'w'))\\n")
-subprocess.Popen(['/usr/bin/python3', worker, record, os.path.join(root,'.control','async-read.json')], start_new_session=True)
-''')
-        client.chmod(0o700)
-        result = self.w.dispatch('resizeandsend', '--size', 'full', '--', source)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        ready = self.w.control / 'async-read.json'
-        deadline = time.monotonic() + 3
-        while not ready.exists() and time.monotonic() < deadline:
-            time.sleep(0.05)
-        self.assertTrue(ready.exists(), 'asynchronous fake client did not inspect the attachment')
-        self.assertEqual(json.loads(ready.read_text()), [True])
 
 
 if __name__ == '__main__':

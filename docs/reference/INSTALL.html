@@ -52,7 +52,6 @@
 <li><strong>ExifTool:</strong> Metadata management, photo dates, and copyright information.</li>
 <li><strong>FFmpeg and ffprobe:</strong> Video conversion, audio extraction, animations, and slideshows.</li>
 <li><strong>KDialog and qdbus:</strong> Dialogs, progress reporting, and interaction with KDE.</li>
-<li><strong>Email application (optional):</strong> Required for the Send via email workflow. If no supported mail client is available, KIMng blocks attachment preparation.</li>
 </ul>
 <p>Some image formats and video codecs require additional system support. See <a href="FORMATS.html">Formats and codecs</a>. A declared extension is not proof that the installed encoder or delegate can process a file. APNG has operation-specific processing paths and restrictions. Resize and Web Export refuse animated APNG to prevent silent frame loss. Backend availability does not imply that every APNG workflow is enabled in the graphical interface.</p>
 <p><strong>Output policy:</strong> In Dolphin, open <strong>Actions → KIMng - Settings/About → Settings</strong> to choose whether supported actions automatically create separate files or prompt you to choose. Overwriting originals still requires explicit approval and a second warning. Rotation and EXIF auto-orientation can support authorized replacement, while horizontal and vertical Flip always publish separate reviewed copies. Other derived-only actions keep sources intact. Advanced environment overrides are described in <a href="commandconfig.html#configuration-and-defaults">Configuration and Defaults</a>.</p>

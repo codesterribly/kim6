@@ -676,7 +676,6 @@ def build_recipe_review(
     review_cache=None,
 ):
     """Present shared Recipe plans using the progressive review table."""
-    import dataclasses
     import kim_recipe_core as core
 
     recipe = core.validate(config['recipe'])
@@ -914,6 +913,169 @@ def approve_recipe_review(plan):
     return plan
 
 
+
+class ConversionInspectionPool:
+    """Bounded lookahead for independent conversion inspections.
+
+    Target allocation and approval remain in build_plan.
+    """
+
+    def __init__(
+        self, files, config, registry, conversion_context,
+        cache, cancelled,
+    ):
+        from concurrent.futures import ThreadPoolExecutor
+
+        self.config = config
+        self.registry = registry
+        self.context = conversion_context
+        self.cache = cache
+        self.cancelled = cancelled
+        self.pending = {}
+        self.jobs = iter(())
+        self.executor = None
+
+        try:
+            requested = int(
+                os.environ.get("KIMNG_REVIEW_WORKERS", "3")
+            )
+        except ValueError:
+            requested = 3
+
+        self.workers = max(
+            1, min(requested, 4, os.cpu_count() or 1)
+        )
+
+        if self.workers == 1 or len(files) < 4:
+            return
+
+        jobs = []
+        seen = set()
+
+        for path in files:
+            if cancelled():
+                raise ValueError("Planning cancelled")
+
+            try:
+                entry = base_entry(
+                    path,
+                    preserve_alias=(
+                        config.get("policy") == "create"
+                    ),
+                )
+
+                physical = tuple(entry["identity"][:2])
+
+                if physical in seen:
+                    continue
+
+                seen.add(physical)
+
+                key = (
+                    entry["source"],
+                    tuple(entry["identity"]),
+                    self.context,
+                )
+
+                if key not in cache:
+                    jobs.append((key, entry))
+
+            except Exception:
+                # The serial planner handles invalid sources.
+                continue
+
+        if not jobs:
+            return
+
+        self.jobs = iter(jobs)
+
+        self.executor = ThreadPoolExecutor(
+            max_workers=self.workers,
+            thread_name_prefix="kimng-convert-inspect",
+        )
+
+        self.fill()
+
+    def inspect(self, entry):
+        with inspection_context(
+            cancelled=self.cancelled
+        ):
+            checkpoint()
+
+            try:
+                conversion_plan(
+                    entry, self.config, self.registry
+                )
+
+            except InapplicableConversion as exc:
+                entry["status"] = "skip"
+                entry["skip_reason"] = str(exc)
+                entry["input_format"] = entry.get(
+                    "input_format", "Image"
+                )
+
+            checkpoint()
+
+            if identity(entry["source"]) != entry["identity"]:
+                raise ValueError(
+                    "Source changed during inspection; "
+                    "review a fresh plan."
+                )
+
+            return entry
+
+    def fill(self):
+        if self.executor is None:
+            return
+
+        while len(self.pending) < self.workers * 2:
+            if self.cancelled():
+                return
+
+            try:
+                key, entry = next(self.jobs)
+            except StopIteration:
+                return
+
+            self.pending[key] = self.executor.submit(
+                self.inspect, entry
+            )
+
+    def observation(self, key):
+        if key in self.cache:
+            return copy.deepcopy(self.cache[key])
+
+        future = self.pending.pop(key, None)
+
+        if future is None:
+            return None
+
+        try:
+            entry = future.result()
+
+            if self.cancelled():
+                raise ValueError("Planning cancelled")
+
+            self.cache[key] = copy.deepcopy(entry)
+
+            return entry
+
+        finally:
+            self.fill()
+
+    def close(self):
+        if self.executor is not None:
+            for future in self.pending.values():
+                future.cancel()
+
+            self.executor.shutdown(
+                wait=True, cancel_futures=True
+            )
+
+            self.executor = None
+            self.pending.clear()
+
+
 def build_plan(operation,policy,files,config=None,seeds=None,progress=lambda *_:None,cancelled=lambda:False,conversion_cache=None,entry_ready=None):
     config=dict(config or {},policy=policy); reserved=set(); identities=set(); entries=[]
     if operation == 'webexport':
@@ -972,161 +1134,177 @@ def build_plan(operation,policy,files,config=None,seeds=None,progress=lambda *_:
                 config_key,
                 registry_output,
             )
-    number=[config.get('start',1),config.get('value',''),config.get('padding',3)]
-    with inspection_context(cancelled=cancelled):
-        for index,path in enumerate(files):
-            if cancelled(): raise ValueError('Planning cancelled')
-            progress(index,len(files),str(path)); entry=dict(source=str(path),status='error',warnings=[],rows=[],args=[])
-            try:
-                preserve_alias = (
-                    operation == 'convert' and policy == 'create'
-                )
-                entry = base_entry(
-                    path, preserve_alias=preserve_alias
-                )
-                key=tuple(entry['identity'][:2])
-                if key in identities: raise ValueError('The same source identity was selected more than once.')
-                identities.add(key); source=entry['source']
-                if operation=='rename':
-                    from kim_filename import standalone,DATE_FORMATS
-                    method=config['method']; stem,ext=split_name(source)
-                    if method=='exifdate':
-                        # Retain the standalone executor's documented fallback order.
-                        value=''; used=''
-                        with inspection_path(source) as (opened,fd):
-                            for tag in ('DateTimeOriginal','CreateDate','ModifyDate'):
-                                with os.fdopen(os.dup(fd),'rb') as stream:
-                                    stream.seek(0)
-                                    result=run_process(['exiftool','-s3','-'+tag,'-d',DATE_FORMATS[config['value']],'--','-'],text=True,stdin=stream)
-                                if result.returncode==0 and result.stdout.strip(): value=result.stdout.strip(); used=tag; break
-                        if not value or not re.fullmatch(r'(?:IMG-)?\d{8}_\d{6}|\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}',value):
-                            raise ValueError('No valid embedded date for the filename.')
-                        name=value
-                        if used!='DateTimeOriginal': entry['warnings'].append('No image capture date; existing rename behavior uses '+used+'.')
-                    else: name=standalone(stem,method,config.get('value',''),config.get('replacement',''),number[0],number[2])
-                    if not name or name in ('.','..') or any(c in name for c in '/\n\r'):
-                        raise ValueError('Enter a filename without slashes or line breaks.')
-                    directory=config.get('directory') or str(Path(source).parent)
-                    if not Path(directory).is_absolute(): raise ValueError('Choose an absolute destination directory.')
-                    candidate=str(Path(directory)/(name+ext))
-                    unchanged=(
-                        method in (
-                            'lowercase','uppercase','spacestodash',
-                            'spacestounderscore','underscorestospace',
-                            'dashestospace','overwrite'
-                        )
-                        and absolute(candidate)==source
+
+    inspection_pool = None
+
+    if operation == "convert":
+        if conversion_cache is None:
+            conversion_cache = {}
+
+        inspection_pool = ConversionInspectionPool(
+            files, config, registry, conversion_context,
+            conversion_cache, cancelled,
+        )
+
+    try:
+        number=[config.get('start',1),config.get('value',''),config.get('padding',3)]
+        with inspection_context(cancelled=cancelled):
+            for index,path in enumerate(files):
+                if cancelled(): raise ValueError('Planning cancelled')
+                progress(index,len(files),str(path)); entry=dict(source=str(path),status='error',warnings=[],rows=[],args=[])
+                try:
+                    preserve_alias = (
+                        operation == 'convert' and policy == 'create'
                     )
-                    if unchanged:
-                        entry['status']='skip'
-                        entry['skip_reason']='Filename already satisfies this rename.'
-                        target=source
-                        reserved.add(source)
-                    else:
-                        target=allocate(source,candidate,policy,reserved,'_' if method=='exifdate' or policy=='create' else None,number if method=='sequential' else None,rename=True)
-                    if target!=absolute(candidate): entry['warnings'].append('Filename collision: the displayed filename includes planned collision numbering.')
-                    if method=='sequential': number[0]+=1
-                    if target==source: entry['status']='skip'
-                    finish_entry(entry,target,'create' if target!=source else policy)
-                    entry['rows']=[[Path(source).name,Path(target).name,str(Path(target).parent),{'sequential':'Sequential numbering','exifdate':'Embedded date filename','lowercase':'Lowercase','uppercase':'Uppercase','spacestodash':'Spaces to dashes','spacestounderscore':'Spaces to underscores','underscorestospace':'Underscores to spaces','dashestospace':'Dashes to spaces','addprefix':'Add prefix','addsuffix':'Add suffix','overwrite':'Replace text'}[method],'Unchanged' if target==source else ('Rename selected original' if policy=='overwrite' else 'Create renamed copy')]]
-                else:
-                    if operation=='copyright': rights_plan(entry,config)
-                    elif operation=='strip': removal_plan(entry,config)
-                    elif operation=='date': date_plan(entry,config)
-                    elif operation=='convert':
-                        # Source inspection is independent of the
-                        # proposed output directory. Cache only
-                        # successfully qualified source observations,
-                        # before allocating any destination.
-                        cache_key = (
-                            source,
-                            tuple(entry['identity']),
-                            conversion_context,
+                    entry = base_entry(
+                        path, preserve_alias=preserve_alias
+                    )
+                    key=tuple(entry['identity'][:2])
+                    if key in identities: raise ValueError('The same source identity was selected more than once.')
+                    identities.add(key); source=entry['source']
+                    if operation=='rename':
+                        from kim_filename import standalone,DATE_FORMATS
+                        method=config['method']; stem,ext=split_name(source)
+                        if method=='exifdate':
+                            # Retain the standalone executor's documented fallback order.
+                            value=''; used=''
+                            with inspection_path(source) as (opened,fd):
+                                for tag in ('DateTimeOriginal','CreateDate','ModifyDate'):
+                                    with os.fdopen(os.dup(fd),'rb') as stream:
+                                        stream.seek(0)
+                                        result=run_process(['exiftool','-s3','-'+tag,'-d',DATE_FORMATS[config['value']],'--','-'],text=True,stdin=stream)
+                                    if result.returncode==0 and result.stdout.strip(): value=result.stdout.strip(); used=tag; break
+                            if not value or not re.fullmatch(r'(?:IMG-)?\d{8}_\d{6}|\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}',value):
+                                raise ValueError('No valid embedded date for the filename.')
+                            name=value
+                            if used!='DateTimeOriginal': entry['warnings'].append('No image capture date; existing rename behavior uses '+used+'.')
+                        else: name=standalone(stem,method,config.get('value',''),config.get('replacement',''),number[0],number[2])
+                        if not name or name in ('.','..') or any(c in name for c in '/\n\r'):
+                            raise ValueError('Enter a filename without slashes or line breaks.')
+                        directory=config.get('directory') or str(Path(source).parent)
+                        if not Path(directory).is_absolute(): raise ValueError('Choose an absolute destination directory.')
+                        candidate=str(Path(directory)/(name+ext))
+                        unchanged=(
+                            method in (
+                                'lowercase','uppercase','spacestodash',
+                                'spacestounderscore','underscorestospace',
+                                'dashestospace','overwrite'
+                            )
+                            and absolute(candidate)==source
                         )
-                        cached = (
-                            conversion_cache.get(cache_key)
-                            if conversion_cache is not None
-                            else None
-                        )
-
-                        if cached is not None:
-                            entry = copy.deepcopy(cached)
+                        if unchanged:
+                            entry['status']='skip'
+                            entry['skip_reason']='Filename already satisfies this rename.'
+                            target=source
+                            reserved.add(source)
                         else:
-                            try:
-                                conversion_plan(entry,config,registry)
-                            except InapplicableConversion as exc:
-                                entry['status']='skip'
-                                entry['skip_reason']=str(exc)
-                                entry['input_format']=entry.get('input_format','Image')
-
-                            if identity(source) != entry['identity']:
-                                raise ValueError(
-                                    'Source changed during inspection; '
-                                    'review a fresh plan.'
-                                )
-
-                            if conversion_cache is not None:
-                                conversion_cache[cache_key] = copy.deepcopy(entry)
-
-                        # Destination allocation and collision checks
-                        # below run afresh for every plan.
-                    else: raise ValueError('Unsupported preview operation')
-                    candidate=seeds[index] if seeds else source
-                    effective='create' if entry.get('psd') else policy
-                    if entry['status']=='skip':
-                        target=source
-                        reserved.add(
-                            physical_target_key(source)
-                            if preserve_alias else source
-                        )
-                        planned_parent = None
+                            target=allocate(source,candidate,policy,reserved,'_' if method=='exifdate' or policy=='create' else None,number if method=='sequential' else None,rename=True)
+                        if target!=absolute(candidate): entry['warnings'].append('Filename collision: the displayed filename includes planned collision numbering.')
+                        if method=='sequential': number[0]+=1
+                        if target==source: entry['status']='skip'
+                        finish_entry(entry,target,'create' if target!=source else policy)
+                        entry['rows']=[[Path(source).name,Path(target).name,str(Path(target).parent),{'sequential':'Sequential numbering','exifdate':'Embedded date filename','lowercase':'Lowercase','uppercase':'Uppercase','spacestodash':'Spaces to dashes','spacestounderscore':'Spaces to underscores','underscorestospace':'Underscores to spaces','dashestospace':'Dashes to spaces','addprefix':'Add prefix','addsuffix':'Add suffix','overwrite':'Replace text'}[method],'Unchanged' if target==source else ('Rename selected original' if policy=='overwrite' else 'Create renamed copy')]]
                     else:
-                        planned_parent = (
-                            physical_target_key(candidate)[:2]
-                            if preserve_alias else None
-                        )
-                        target=allocate(
-                            source, candidate, effective, reserved,
-                            '_' if operation=='convert' else '-',
-                            preserve_alias=preserve_alias,
-                        )
-                    finish_entry(entry,target,effective)
-                    if (
-                        planned_parent is not None
-                        and tuple(entry['destination']['parent']) != planned_parent
-                    ):
-                        raise ValueError(
-                            'Destination directory changed during review.'
-                        )
-                    normalize = logical_absolute if preserve_alias else absolute
-                    if entry['status']!='skip' and target!=normalize(candidate):
-                        entry['warnings'].append('Filename collision: the displayed filename includes planned collision numbering.')
-                    if operation=='convert':
-                        skipped=entry['status']=='skip'
-                        entry['rows']=[[
-                            Path(source).name,
-                            '(no output)' if skipped else Path(target).name,
-                            '' if skipped else str(Path(target).parent),
-                            entry.get('skip_reason',entry['input_format']+' → '+config['format'].upper()) if skipped else entry['input_format']+' → '+config['format'].upper(),
-                            'Skipped' if skipped else ('Replace file' if entry['publication']=='overwrite' else 'Create file')
-                        ]]
-                if identity(source)!=entry['identity']: raise ValueError('Source changed during inspection; review a fresh plan.')
-            except Exception as exc:
-                entry['status']='error'; entry['error']=str(exc)
-                entry['rows']=[[Path(path).name,'','','','Blocking error: '+str(exc)]]
-            entries.append(entry)
+                        if operation=='copyright': rights_plan(entry,config)
+                        elif operation=='strip': removal_plan(entry,config)
+                        elif operation=='date': date_plan(entry,config)
+                        elif operation=='convert':
+                            # Source inspection is independent of the
+                            # proposed output directory. Cache only
+                            # successfully qualified source observations,
+                            # before allocating any destination.
+                            cache_key = (
+                                source,
+                                tuple(entry['identity']),
+                                conversion_context,
+                            )
+                            cached = (
+                                inspection_pool.observation(cache_key)
+                                if inspection_pool is not None
+                                else None
+                            )
 
-            if entry_ready is not None:
-                entry_ready(index, copy.deepcopy(entry))
+                            if cached is not None:
+                                entry = cached
+                            else:
+                                try:
+                                    conversion_plan(entry,config,registry)
+                                except InapplicableConversion as exc:
+                                    entry['status']='skip'
+                                    entry['skip_reason']=str(exc)
+                                    entry['input_format']=entry.get('input_format','Image')
 
-    # A derived target must never alias a different selected original.
-    selected={tuple(e['identity'][:2]) for e in entries if 'identity' in e}
-    for entry in entries:
-        destination=entry.get('destination',{}).get('entry')
-        if destination and tuple(destination[:2]) in selected and entry['target']!=entry['source']:
-            entry['status']='error'; entry['error']='Destination aliases a selected source.'
-            for row in entry['rows']: row[4]='Blocking error: '+entry['error']
-    return dict(operation=operation,policy=policy,total=len(files),config=config,entries=entries)
+                                if identity(source) != entry['identity']:
+                                    raise ValueError(
+                                        'Source changed during inspection; '
+                                        'review a fresh plan.'
+                                    )
+
+                                if conversion_cache is not None:
+                                    conversion_cache[cache_key] = copy.deepcopy(entry)
+
+                            # Destination allocation and collision checks
+                            # below run afresh for every plan.
+                        else: raise ValueError('Unsupported preview operation')
+                        candidate=seeds[index] if seeds else source
+                        effective='create' if entry.get('psd') else policy
+                        if entry['status']=='skip':
+                            target=source
+                            reserved.add(
+                                physical_target_key(source)
+                                if preserve_alias else source
+                            )
+                            planned_parent = None
+                        else:
+                            planned_parent = (
+                                physical_target_key(candidate)[:2]
+                                if preserve_alias else None
+                            )
+                            target=allocate(
+                                source, candidate, effective, reserved,
+                                '_' if operation=='convert' else '-',
+                                preserve_alias=preserve_alias,
+                            )
+                        finish_entry(entry,target,effective)
+                        if (
+                            planned_parent is not None
+                            and tuple(entry['destination']['parent']) != planned_parent
+                        ):
+                            raise ValueError(
+                                'Destination directory changed during review.'
+                            )
+                        normalize = logical_absolute if preserve_alias else absolute
+                        if entry['status']!='skip' and target!=normalize(candidate):
+                            entry['warnings'].append('Filename collision: the displayed filename includes planned collision numbering.')
+                        if operation=='convert':
+                            skipped=entry['status']=='skip'
+                            entry['rows']=[[
+                                Path(source).name,
+                                '(no output)' if skipped else Path(target).name,
+                                '' if skipped else str(Path(target).parent),
+                                entry.get('skip_reason',entry['input_format']+' → '+config['format'].upper()) if skipped else entry['input_format']+' → '+config['format'].upper(),
+                                'Skipped' if skipped else ('Replace file' if entry['publication']=='overwrite' else 'Create file')
+                            ]]
+                    if identity(source)!=entry['identity']: raise ValueError('Source changed during inspection; review a fresh plan.')
+                except Exception as exc:
+                    entry['status']='error'; entry['error']=str(exc)
+                    entry['rows']=[[Path(path).name,'','','','Blocking error: '+str(exc)]]
+                entries.append(entry)
+
+                if entry_ready is not None:
+                    entry_ready(index, copy.deepcopy(entry))
+
+        # A derived target must never alias a different selected original.
+        selected={tuple(e['identity'][:2]) for e in entries if 'identity' in e}
+        for entry in entries:
+            destination=entry.get('destination',{}).get('entry')
+            if destination and tuple(destination[:2]) in selected and entry['target']!=entry['source']:
+                entry['status']='error'; entry['error']='Destination aliases a selected source.'
+                for row in entry['rows']: row[4]='Blocking error: '+entry['error']
+        return dict(operation=operation,policy=policy,total=len(files),config=config,entries=entries)
+    finally:
+        if inspection_pool is not None:
+            inspection_pool.close()
 
 
 def verify_entry(entry):
@@ -1382,8 +1560,9 @@ def classified_approval_plan(
 ):
     """Authorize the actionable subset of a completed review.
 
-    Skipped entries are report-only. Blocked entries prevent
-    approval under this contract.
+    Excluded entries are report-only. Resize can authorize
+    independent eligible images when other images are blocked.
+    Other consumers retain their existing approval policy.
     """
     if policy not in ('create', 'overwrite'):
         raise ValueError('Invalid reviewed output policy.')
@@ -1411,6 +1590,11 @@ def classified_approval_plan(
         sources.add(source)
         source_keys.add(source_key)
 
+        if status == 'Blocked' and operation == 'resize':
+            if target:
+                raise ValueError('Blocked entry has an output target.')
+            continue
+
         if status not in ('Ready', 'Skipped'):
             raise ValueError('Blocked or invalid reviewed entry: ' + source)
 
@@ -1421,6 +1605,17 @@ def classified_approval_plan(
 
     for source, target, status, note in records:
         source = approved_path(plan, source)
+        if status == 'Blocked' and operation == 'resize':
+            if target:
+                raise ValueError('Blocked entry has an output target.')
+
+            plan['excluded_entries'].append(dict(
+                source=source,
+                status='error',
+                reason=note,
+            ))
+            continue
+
         stamp = list(identities[source])
 
         if status == 'Skipped':
@@ -1507,20 +1702,33 @@ def classified_plan_inventory(plan, operation, policy, config, sources):
     ):
         raise ValueError('Unexpected actionable entry.')
 
-    if any(entry.get('status') != 'skip' for entry in excluded):
+    allowed_excluded = (
+        ('skip', 'error') if operation == 'resize' else ('skip',)
+    )
+
+    if any(
+        entry.get('status') not in allowed_excluded
+        for entry in excluded
+    ):
         raise ValueError('Unexpected excluded entry.')
 
     records = [
         (entry['source'], entry['target'], 'Ready', '')
         for entry in entries
     ] + [
-        (entry['source'], '', 'Skipped', entry.get('reason', ''))
+        (
+            entry['source'],
+            '',
+            'Blocked' if entry['status'] == 'error' else 'Skipped',
+            entry.get('reason', ''),
+        )
         for entry in excluded
     ]
 
     identities = {
         entry['source']: entry['identity']
         for entry in entries + excluded
+        if entry['status'] != 'error'
     }
 
     destinations = {
@@ -1767,6 +1975,20 @@ def review_row_style(table, row, skipped):
         if item is not None:
             item.setForeground(foreground)
             item.setBackground(background)
+
+
+def svg_review_thumbnail(path, size):
+    from PySide6.QtCore import Qt
+    from PySide6.QtGui import QImage
+    from kim_svg import conversion_raster
+
+    expected = identity(path)
+    with inspection_path(path) as (_, fd):
+        _, _, payload = conversion_raster(path, fd)
+    image = QImage.fromData(payload, 'PNG')
+    if image.isNull() or identity(path) != expected:
+        raise ValueError('SVG preview is invalid or the source changed')
+    return image.scaled(size, Qt.KeepAspectRatio, Qt.SmoothTransformation), expected
 
 
 def review_icon(image, skipped):
@@ -2215,6 +2437,11 @@ def qt_classes():
                 [path],
                 QSize(84, 64),
                 self,
+                thumbnail_reader=(
+                    svg_review_thumbnail
+                    if Path(path).suffix.lower() == '.svg'
+                    else None
+                ),
             )
 
             self._thumbnail_worker = worker
@@ -3461,6 +3688,12 @@ def qt_classes():
                 layout.addWidget(note)
 
             self.view = PreviewView()
+            self.recipe_editor = None
+
+            if spec.get('config', {}).get('recipe'):
+                self.view.recipe_summary.enable_recipe_editing(
+                    self.edit_review_recipe
+                )
 
             if spec['operation'] in ('convert', 'webexport'):
                 table = self.view.table
@@ -4039,6 +4272,209 @@ def qt_classes():
 
             super().accept()
 
+
+        def edit_review_recipe(self):
+            import copy
+            import uuid
+
+            from PySide6.QtWidgets import QMessageBox
+            from kim_recipe_params import validate_authored
+            from kim_recipe_dialog import make_editor_dialog
+
+            if self.closing:
+                return
+
+            if self.recipe_editor is not None:
+                self.recipe_editor.raise_()
+                self.recipe_editor.activateWindow()
+                return
+
+            if (
+                self.worker is not None
+                or self.plan is None
+                or self.destination_dirty
+            ):
+                QMessageBox.information(
+                    self,
+                    'Edit Recipe',
+                    'Complete the current inspection before '
+                    'editing the Recipe.',
+                )
+                return
+
+            current = self.spec['config'].get('recipe')
+
+            if not current:
+                return
+
+            draft = copy.deepcopy(current)
+
+            # Preserve the exact resolved schema-4 operations.
+            # Assign an independent User ID so the editor does
+            # not select or modify the generic built-in Recipe.
+            draft['id'] = 'user-' + uuid.uuid4().hex
+
+            draft['name'] = (
+                current['name'][:95] + ' copy'
+            )
+
+            draft.pop('folder', None)
+            draft['dolphin_shortcut'] = False
+
+            try:
+                draft = validate_authored(draft)
+
+                editor = make_editor_dialog(
+                    self,
+                    from_run=True,
+                    files=list(self.spec['files']),
+                    recipe=draft,
+                )
+
+            except (OSError, ValueError) as exc:
+                QMessageBox.warning(
+                    self, 'Edit Recipe', str(exc)
+                )
+                return
+
+            self.recipe_editor = editor
+
+            self.view.recipe_summary.edit_button.setEnabled(
+                False
+            )
+
+            self.apply.setEnabled(False)
+
+            if self.destination_controls is not None:
+                self.destination_controls.setEnabled(False)
+
+            # This editor is an editing handoff, not another
+            # independent image-publication route.
+            for attribute in (
+                'choose_other_button',
+                'run_selected_button',
+                'choose_images_button',
+            ):
+                control = getattr(editor, attribute, None)
+
+                if control is not None:
+                    control.hide()
+                    control.setEnabled(False)
+
+            editor.finished.connect(
+                self.review_recipe_editor_finished
+            )
+
+            editor.open()
+
+        def review_recipe_editor_finished(self, result):
+            from PySide6.QtWidgets import QMessageBox
+            from kim_recipe_core import lookup_recipe
+            from kim_recipe_params import (
+                is_parameterized,
+                resolve_recipe,
+            )
+
+            editor = self.recipe_editor
+            self.recipe_editor = None
+
+            if editor is None:
+                return
+
+            saved_id = getattr(
+                editor.widget,
+                'saved_recipe_id',
+                None,
+            )
+
+            editor.deleteLater()
+
+            self.view.recipe_summary.edit_button.setEnabled(
+                True
+            )
+
+            if self.destination_controls is not None:
+                self.destination_controls.setEnabled(True)
+
+            changed = False
+
+            if (
+                result == QDialog.Accepted
+                and saved_id
+                and not self.closing
+            ):
+                try:
+                    authored = lookup_recipe(saved_id)
+
+                    if is_parameterized(authored):
+                        raise ValueError(
+                            'This Recipe requires parameter settings. '
+                            'Run it through Recipes instead.'
+                        )
+
+                    concrete = resolve_recipe(authored)
+
+                    conversion = next(
+                        (
+                            step for step in concrete['steps']
+                            if step['op'] == 'image.convert'
+                            and step.get('enabled', True)
+                        ),
+                        None,
+                    )
+
+                    if (
+                        concrete['media'] != 'image'
+                        or conversion is None
+                    ):
+                        raise ValueError(
+                            'The edited Recipe requires an '
+                            'enabled image conversion operation.'
+                        )
+
+                    answer = QMessageBox.question(
+                        self,
+                        'Use edited Recipe?',
+                        'Use the saved Recipe for these images?\\n\\n'
+                        'Review Changes will inspect the new outputs.',
+                        QMessageBox.Yes | QMessageBox.No,
+                        QMessageBox.Yes,
+                    )
+
+                    if answer == QMessageBox.Yes:
+                        self.spec['config']['recipe'] = concrete
+
+                        self.spec['config']['format'] = (
+                            conversion['format']
+                        )
+
+                        # Keep the current review destination.
+                        # Do not reuse observations from the
+                        # previously reviewed Recipe.
+                        self.conversion_cache.clear()
+                        self.plan = None
+
+                        self.apply.setEnabled(False)
+
+                        self.view.recipe_summary.set_recipe(
+                            concrete
+                        )
+
+                        changed = True
+                        self.start_plan()
+
+                except (OSError, ValueError) as exc:
+                    QMessageBox.warning(
+                        self, 'Use edited Recipe', str(exc)
+                    )
+
+            if not changed and not self.closing:
+                if self.plan is not None:
+                    self.apply.setEnabled(
+                        self.view.show_plan(self.plan)
+                        and not self.destination_dirty
+                    )
+
         def done(self, result):
 
             self.view.shutdown_thumbnails()
@@ -4602,6 +5038,10 @@ def replan_review_destinations(records, identities, seeds, destination):
 
     for source, _, status, note in records:
         source_key = logical_absolute(source)
+
+        if status == 'Blocked':
+            updated.append((source, '', status, note))
+            continue
 
         if identity(source_key) != list(identities[source_key]):
             raise ValueError(

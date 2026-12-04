@@ -11,8 +11,7 @@ import re
 import string
 
 from kim_recipe_core import (
-    AUTHORED_SCHEMA,
-    CONCRETE_SCHEMA,
+    RECIPE_SCHEMA,
     SUBFOLDER_DATE_TOKENS,
     RecipeError,
     component,
@@ -903,11 +902,10 @@ def validate_authored(recipe):
     if not isinstance(recipe, dict):
         raise RecipeError('Recipe must be a JSON object.')
     authored = copy.deepcopy(recipe)
-    if type(authored.get('schema')) is not int or authored['schema'] != AUTHORED_SCHEMA:
+    if type(authored.get('schema')) is not int or authored['schema'] != RECIPE_SCHEMA:
         raise RecipeError('Unsupported recipe schema')
     if not is_parameterized(authored) and 'parameters' not in authored:
         probe = copy.deepcopy(authored)
-        probe['schema'] = CONCRETE_SCHEMA
         validate_concrete(probe)
         return authored
 
@@ -1133,7 +1131,6 @@ def validate_authored(recipe):
         key: value for key, value in authored.items()
         if key not in ('parameters', 'steps', 'destination')
     }
-    header_probe['schema'] = CONCRETE_SCHEMA
     header_probe['destination'] = probe_destination
     header_probe['steps'] = [{'op': 'file.preserve_date'}]
     validate_concrete(header_probe)
@@ -1481,7 +1478,6 @@ def resolve_recipe(recipe, values=None, *, validated=False):
     )
 
     concrete = copy.deepcopy(authored)
-    concrete['schema'] = CONCRETE_SCHEMA
     concrete.pop('parameters', None)
 
     # Stage 2: Resolve conditional operation activation BEFORE field bindings

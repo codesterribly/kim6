@@ -21,6 +21,8 @@ from PySide6.QtWidgets import (
     QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
+    QSplitter,
+    QWidget,
 )
 
 from kim_compress_artifact import (
@@ -191,7 +193,6 @@ def run_compression_review(
     count = len(records)
     noun = "image" if count == 1 else "images"
     layout.addWidget(QLabel(f"{count} eligible {noun}"))
-    layout.addWidget(QLabel("Save compressed images:"))
 
     create = QRadioButton(
         "Create new files (originals untouched)"
@@ -260,13 +261,31 @@ def run_compression_review(
     for index in range(table.rowCount()):
         table.setRowHeight(index, 56)
 
+    # The inventory must remain scrollable when the comparison
+    # panes and other controls consume the available height.
     table.setMinimumHeight(
         table.horizontalHeader().height()
-        + min(4, table.rowCount()) * 56
+        + min(2, table.rowCount()) * 56
         + 4
     )
 
-    layout.addWidget(table)
+    from PySide6.QtCore import QSettings
+
+    split_settings = QSettings(
+        "KIMng", "CompressReviewLayout"
+    )
+
+    inventory_host = QWidget(dialog)
+    inventory_layout = QVBoxLayout(inventory_host)
+    inventory_layout.setContentsMargins(0, 0, 0, 0)
+    inventory_layout.setSpacing(6)
+    inventory_layout.addWidget(table, 1)
+
+    review_splitter = QSplitter(Qt.Vertical, dialog)
+    review_splitter.setChildrenCollapsible(False)
+    review_splitter.addWidget(inventory_host)
+
+    layout.addWidget(review_splitter, 1)
 
 
     thumbnail_rows = set()
@@ -371,7 +390,10 @@ def run_compression_review(
                     continue
 
                 thumbnail_pending.append(index)
-                thumbnail_timer.start()
+                # Do not repeatedly wake the GUI at the
+                # normal thumbnail dispatch frequency
+                # while a selected-image decode is active.
+                thumbnail_timer.start(100)
                 return
 
             def render(
@@ -468,7 +490,10 @@ def run_compression_review(
 
     details_button = QPushButton("Show details")
     details_button.setAutoDefault(False)
-    layout.addWidget(details_button, 0, Qt.AlignLeft)
+    details_button.setMinimumHeight(
+        details_button.sizeHint().height()
+    )
+    inventory_layout.addWidget(details_button, 0, Qt.AlignLeft)
 
     details = QLabel()
     details.setWordWrap(True)
@@ -477,7 +502,7 @@ def run_compression_review(
         Qt.TextSelectableByMouse
     )
     details.hide()
-    layout.addWidget(details)
+    inventory_layout.addWidget(details)
 
     def toggle_details():
         visible = not details.isVisible()
@@ -485,6 +510,8 @@ def run_compression_review(
         details_button.setText(
             "Hide details" if visible else "Show details"
         )
+        layout.invalidate()
+        layout.activate()
 
     details_button.clicked.connect(toggle_details)
 
@@ -499,15 +526,41 @@ def run_compression_review(
         pane.addWidget(canvas, 1)
         comparison.addLayout(pane, 1)
         canvases.append(canvas)
-    layout.addLayout(comparison, 3)
+    comparison_host = QWidget(dialog)
+    comparison_layout = QVBoxLayout(comparison_host)
+    comparison_layout.setContentsMargins(0, 0, 0, 0)
+    comparison_layout.addLayout(comparison, 1)
+
+    review_splitter.addWidget(comparison_host)
+    review_splitter.setStretchFactor(0, 3)
+    review_splitter.setStretchFactor(1, 2)
+
+    saved_sizes = split_settings.value(
+        "sizes", [340, 220]
+    )
+
+    try:
+        sizes = [int(value) for value in saved_sizes]
+    except (TypeError, ValueError):
+        sizes = [340, 220]
+
+    if len(sizes) != 2 or min(sizes) <= 0:
+        sizes = [340, 220]
+
+    review_splitter.setSizes(sizes)
+
+    dialog.finished.connect(
+        lambda _: split_settings.setValue(
+            "sizes", review_splitter.sizes()
+        )
+    )
 
     statistics = QLabel("Estimated size change: calculating…")
     statistics.setWordWrap(True)
     layout.addWidget(statistics)
 
     preview_note = QLabel(
-        "Previews are generated for the selected image. "
-        "Final size may vary with metadata."
+        "Selected-image preview. Final size may vary."
     )
     preview_note.setWordWrap(True)
     layout.addWidget(preview_note)
@@ -623,9 +676,9 @@ def run_compression_review(
             )
 
         statistics.setText(
-            f"Original size: {original_text}  |  "
-            f"Estimated output: {planned_text}  |  "
-            f"Estimated change: {change}"
+            f"Original: {original_text}  |  "
+            f"Estimated: {planned_text}  |  "
+            f"Change: {change}"
         )
 
     def update_summary():

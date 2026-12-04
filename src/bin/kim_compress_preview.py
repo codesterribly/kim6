@@ -23,6 +23,7 @@ from kim_process import checkpoint
 
 
 MAX_PIXELS = 24_000_000
+MAX_COMPRESSION_PIXELS = 64_000_000
 MAX_EDGE = 12000
 MAX_INPUT = 128 * 1024**2
 MAX_CACHE = 128 * 1024**2
@@ -211,8 +212,16 @@ class PreviewCache:
             expected[2] > MAX_INPUT
             or width > MAX_EDGE
             or height > MAX_EDGE
-            or width * height > MAX_PIXELS
+            or width * height > MAX_COMPRESSION_PIXELS
         ):
+            if original_ready is not None:
+                original = _display_thumbnail(source)
+                check_source(source, expected)
+                checkpoint()
+
+                if not original.isNull():
+                    original_ready(original)
+
             raise PreviewUnavailable(
                 'Image is too large for a compression preview. '
                 'Compression can still proceed.'

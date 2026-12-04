@@ -15,12 +15,12 @@ menu_names=(
   kim_publication_icons.desktop
   kim_recipes.desktop
   kim_videoutilities.desktop
-  kim_webemail.desktop
+  kim_webexport.desktop
 )
 legacy_names=(kim_album kim_compress kim_convert kim_flipflop kim_galery kim_multiburst
   kim_other kim_collage kim_print kim_rename kim_resize kim_resizeandsend kim_rotate
-  kim_rotatewithexif kim_sortbydate kim_stripmeta kim_treatment kim_video kim_webexport)
-obsolete_menu_names=(kim_compress.desktop kim_organize.desktop)
+  kim_rotatewithexif kim_sortbydate kim_stripmeta kim_treatment kim_video)
+obsolete_menu_names=(kim_compress.desktop kim_organize.desktop kim_webemail.desktop)
 runtime_sources=()
 runtime_files=()
 runtime_modes=()
@@ -37,6 +37,8 @@ src/bin/kim_image_ops_dialog.py|bin/kim_image_ops_dialog.py|0644
 src/bin/kim_crop_standalone.py|bin/kim_crop_standalone.py|0644
 src/bin/kim_annotations.py|bin/kim_annotations.py|0644
 src/bin/kim_extensions_dialog.py|bin/kim_extensions_dialog.py|0644
+src/bin/kim_file_copy.py|bin/kim_file_copy.py|0644
+src/bin/kim_filename_execution.py|bin/kim_filename_execution.py|0644
 src/bin/kim_preview.py|bin/kim_preview.py|0644
 src/bin/kim_filename.py|bin/kim_filename.py|0644
 src/bin/kim_ui.py|bin/kim_ui.py|0644
@@ -90,10 +92,12 @@ src/bin/kim_png_metadata.py|bin/kim_png_metadata.py|0644
 src/bin/kim_jpeg_webp_metadata.py|bin/kim_jpeg_webp_metadata.py|0644
 src/bin/kim_jpeg_lossless.py|bin/kim_jpeg_lossless.py|0644
 src/bin/kim_jpeg_gainmap.py|bin/kim_jpeg_gainmap.py|0644
+src/bin/kim_live_photo.py|bin/kim_live_photo.py|0644
 src/bin/kim_samsung_sef.py|bin/kim_samsung_sef.py|0644
 src/bin/kim_gif_metadata.py|bin/kim_gif_metadata.py|0644
 src/bin/kim_tiff_verify.py|bin/kim_tiff_verify.py|0644
 src/bin/kim_isobmff_verify.py|bin/kim_isobmff_verify.py|0644
+src/bin/kim_heic_native.py|bin/kim_heic_native.py|0644
 src/gallery/index.part1|gallery/index.part1|0644
 src/gallery/index.part2|gallery/index.part2|0644
 ABOUT|ABOUT|0644

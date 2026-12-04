@@ -5,7 +5,7 @@ Name=KIMng
 X-KDE-ServiceTypes=KonqPopupMenu/Plugin
 MimeType=image/*;image/vnd.adobe.photoshop;application/x-photoshop;application/pdf;
 X-KDE-Protocol=file
-Actions=GalleryChooser;Collage;ContactSheet;Album;Print;Slideshow;Animation;TiffJoin;Emailfull;
+Actions=GalleryChooser;Collage;ContactSheet;Album;Print;Slideshow;Animation;TiffJoin;
 _X-KDE-Submenu=KIMng - Create/Publish
 X-KIMng-Managed=true
 
@@ -48,8 +48,3 @@ Exec=kim_all slideshow --interactive -- %F
 Icon=image-x-generic
 _Name=Create a multi-page TIFF…
 Exec=kim_all tiffjoin -- %F
-
-[Desktop Action Emailfull]
-Icon=mail-send
-_Name=Send via email…
-Exec=kim_all resizeandsend --size full -- %F

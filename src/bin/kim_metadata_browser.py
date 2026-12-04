@@ -323,13 +323,58 @@ class PinDelegate(QStyledItemDelegate):
     def paint(self, painter, option, index):
         if not isinstance(index.data(Qt.UserRole), MetadataEntry):
             return super().paint(painter, option, index)
+
         cell = QStyleOptionViewItem(option)
-        cell.rect.setLeft(self.pin_rect(option.rect).right() + 6)
+        cell.rect.setLeft(
+            self.pin_rect(option.rect).right() + 6
+        )
+
         super().paint(painter, cell, index)
-        pinned = self.pinned(index)
-        icon = QIcon.fromTheme('pin' if pinned else 'list-add', self.view.style().standardIcon(
-            QStyle.SP_DialogApplyButton if pinned else QStyle.SP_FileDialogNewFolder))
-        icon.paint(painter, self.pin_rect(option.rect))
+
+        rect = self.pin_rect(option.rect)
+
+        if self.pinned(index):
+            icon = QIcon.fromTheme(
+                'pin',
+                self.view.style().standardIcon(
+                    QStyle.SP_DialogApplyButton
+                ),
+            )
+            icon.paint(painter, rect)
+            return
+
+        # A small green plus provides an immediately
+        # recognizable affordance for adding a field.
+        painter.save()
+
+        try:
+            painter.setRenderHint(
+                QPainter.Antialiasing, True
+            )
+
+            pen = QPen(QColor("#32a852"))
+            pen.setWidthF(1.8)
+            pen.setCapStyle(Qt.RoundCap)
+            painter.setPen(pen)
+
+            center = rect.center()
+            half = max(3, min(rect.width(), rect.height()) // 4)
+
+            painter.drawLine(
+                center.x() - half,
+                center.y(),
+                center.x() + half,
+                center.y(),
+            )
+
+            painter.drawLine(
+                center.x(),
+                center.y() - half,
+                center.x(),
+                center.y() + half,
+            )
+        finally:
+            painter.restore()
 
     def helpEvent(self, event, view, option, index):
         if isinstance(index.data(Qt.UserRole), MetadataEntry) and self.pin_rect(option.rect).contains(event.pos()):
@@ -377,7 +422,12 @@ class PreviewLabel(QLabel):
         super().__init__(parent)
         self.image = QImage()
         self.setAlignment(Qt.AlignCenter)
-        self.setMinimumSize(220, 150)
+        self.setMinimumSize(40, 90)
+        self.setMaximumHeight(200)
+        self.setSizePolicy(
+            QSizePolicy.Ignored,
+            QSizePolicy.Preferred,
+        )
         self.setWordWrap(True)
 
     def set_image(self, image):
@@ -392,14 +442,38 @@ class PreviewLabel(QLabel):
     def _fit_image(self):
         if self.image.isNull():
             return
-        self.setPixmap(QPixmap.fromImage(self.image).scaled(
-            self.contentsRect().size(), Qt.KeepAspectRatio, Qt.SmoothTransformation))
+
+        available = self.contentsRect().size()
+
+        width = min(
+            available.width(),
+            self.image.width(),
+        )
+
+        height = min(
+            available.height(),
+            self.image.height(),
+            200,
+        )
+
+        if width <= 0 or height <= 0:
+            return
+
+        pixmap = QPixmap.fromImage(self.image)
+
+        if pixmap.isNull():
+            return
+
+        self.setPixmap(
+            pixmap.scaled(
+                QSize(width, height),
+                Qt.KeepAspectRatio,
+                Qt.SmoothTransformation,
+            )
+        )
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
-        # Keep the preview area close to its content's natural aspect ratio so
-        # a wide landscape preview does not leave a tall empty frame around it.
-        self.setMaximumHeight(max(180, int(self.width() * 0.8)))
         self._fit_image()
 
     def paintEvent(self, event):
@@ -1865,12 +1939,16 @@ class MetadataBrowser(QMainWindow, OverviewPresentation, ListThumbnails):
         self.splitter.addWidget(self.left_panel)
         self.splitter.addWidget(self.right_panel)
         self.splitter.setStretchFactor(0, 1)
-        self.splitter.setStretchFactor(1, 2)
-        sizes = self.settings.value("splitter", [400, 760])
+        self.splitter.setStretchFactor(1, 4)
+        sizes = self.settings.value(
+            "splitterV3", [230, 920]
+        )
         self.splitter.setSizes([int(size) for size in sizes])
         geometry = self.settings.value("geometry")
         if geometry:
             self.restoreGeometry(geometry)
+
+        self._initialize_metadata_sidebar()
 
         if not initial_paths:
             self.choose_files()
@@ -1904,6 +1982,9 @@ class MetadataBrowser(QMainWindow, OverviewPresentation, ListThumbnails):
         self.image_list.setMinimumHeight(120)
         self.image_list.setSelectionMode(QAbstractItemView.ExtendedSelection)
         self.image_list.setIconSize(QSize(48, 36))
+        self.image_list.setHorizontalScrollBarPolicy(
+            Qt.ScrollBarAsNeeded
+        )
         self.image_list.setUniformItemSizes(True)
         self.image_list.verticalScrollBar().valueChanged.connect(lambda _value: self._pump_thumbnails())
         self.preview = PreviewLabel()
@@ -1915,7 +1996,7 @@ class MetadataBrowser(QMainWindow, OverviewPresentation, ListThumbnails):
         palette = self.preview.palette()
         palette.setColor(self.preview.backgroundRole(), self.palette().color(self.backgroundRole()))
         self.preview.setPalette(palette)
-        layout.addWidget(self.preview, 3)
+        layout.addWidget(self.preview, 1)
         self.filename = _ElidedMetadataPathLabel("")
         self.filename.setStyleSheet("font-weight: 600")
         self.filename.setTextFormat(Qt.PlainText)
@@ -1972,17 +2053,23 @@ class MetadataBrowser(QMainWindow, OverviewPresentation, ListThumbnails):
         self.compare_images_button.setToolTip("Select exactly two images to compare their metadata")
         self.compare_images_button.setEnabled(False)
         self.compare_images_button.clicked.connect(self.compare_images)
-        selection_row.addWidget(self.compare_images_button)
+        sidebar_actions = QVBoxLayout()
+        sidebar_actions.setSpacing(3)
+
+        sidebar_actions.addWidget(
+            self.compare_images_button
+        )
         self.edit_metadata_button = QPushButton("Edit metadata…")
         self.edit_metadata_button.setIcon(QIcon.fromTheme("document-edit"))
         self.edit_metadata_button.setToolTip("Open the loaded images in the read-only Metadata Editor")
         self.edit_metadata_button.setEnabled(False)
         self.edit_metadata_button.clicked.connect(self.open_in_editor)
-        selection_row.addWidget(self.edit_metadata_button)
+        sidebar_actions.addWidget(self.edit_metadata_button)
         self.add_button = QPushButton("Add images…")
         self.add_button.clicked.connect(self.choose_files)
-        selection_row.addWidget(self.add_button)
+        sidebar_actions.addWidget(self.add_button)
         layout.addLayout(selection_row)
+        layout.addLayout(sidebar_actions)
         self.metadata_activity = QLabel("")
         self.metadata_activity.setObjectName("metadataActivity")
         self.metadata_activity.setTextFormat(Qt.PlainText)
@@ -1996,7 +2083,7 @@ class MetadataBrowser(QMainWindow, OverviewPresentation, ListThumbnails):
         self.metadata_progress.hide()
         layout.addWidget(self.metadata_progress)
 
-        layout.addWidget(self.image_list, 2)
+        layout.addWidget(self.image_list, 3)
 
     def _build_right(self):
         self.right_panel = QWidget()
@@ -2157,6 +2244,18 @@ class MetadataBrowser(QMainWindow, OverviewPresentation, ListThumbnails):
         self.tags_splitter.setCollapsible(0, False)
         self.tags_splitter.setCollapsible(1, False)
         self.tags_splitter.setSizes([420, 90])
+        pin_hint = QLabel(
+            '<span style="color: #32a852; font-weight: bold;">+</span>'
+            ' Click a plus to show that field in Overview. '
+            'Click its pin to remove it.'
+        )
+        pin_hint.setTextFormat(Qt.RichText)
+        pin_hint.setWordWrap(True)
+        pin_hint.setStyleSheet(
+            "color: palette(placeholder-text)"
+        )
+        tags_layout.addWidget(pin_hint)
+
         tags_layout.addWidget(self.tags_splitter, 1)
         copy_row = QHBoxLayout()
         self.copy_button = QPushButton("Copy raw value")
@@ -2470,6 +2569,19 @@ class MetadataBrowser(QMainWindow, OverviewPresentation, ListThumbnails):
                     "Load at least one image to open the Metadata Editor"
                 )
 
+    def reusable_editor_for_path(self, path):
+        """Return an open, idle MetadataEditor that already contains path, or None."""
+        target = _source_path(Path(path).expanduser())
+        candidates = list(getattr(self, "_editors", ())) + list(getattr(self, "_gps_editors", ()))
+        for editor in reversed(candidates):
+            if getattr(editor, "_closing", False):
+                continue
+            if getattr(editor, "_gps_dialog", None) is not None:
+                continue
+            if target in getattr(editor, "_path_rows", {}):
+                return editor
+        return None
+
     def open_in_editor(self):
         """Launch the existing read-only Metadata Editor with eligible loaded images."""
         eligible = self._eligible_editor_paths()
@@ -2548,10 +2660,13 @@ class MetadataBrowser(QMainWindow, OverviewPresentation, ListThumbnails):
             self.left_panel.setMaximumWidth(max(minimum, self.fontMetrics().horizontalAdvance('Thumbnail and image filename') + 40))
             self.splitter.setSizes([minimum, sum(self._single_splitter_sizes) - minimum])
         elif index != 2 and self._single_splitter_sizes is not None:
-            self.left_panel.setMaximumWidth(16777215)
+            self._limit_metadata_sidebar()
             self.selection_heading.show()
             self.selection_count.show()
-            self.splitter.setSizes(self._single_splitter_sizes)
+            self.splitter.setSizes(
+                self._single_splitter_sizes
+            )
+            self._limit_metadata_sidebar()
             self._single_splitter_sizes = None
         self._cancel_tag_filter()
         if index != 1:
@@ -4205,10 +4320,75 @@ class MetadataBrowser(QMainWindow, OverviewPresentation, ListThumbnails):
             event.ignore()
             return
         self.settings.setValue('geometry', self.saveGeometry())
-        self.settings.setValue('splitter', self.splitter.sizes())
+        self.settings.setValue('splitterV3', self.splitter.sizes())
         for section, expanded in self.section_expanded.items():
             self.settings.setValue(f'overview/expanded/{section}', expanded)
         super().closeEvent(event)
+
+
+    def _limit_metadata_sidebar(self, *_):
+        if not hasattr(self, "splitter"):
+            return
+
+        if not hasattr(self, "left_panel"):
+            return
+
+        splitter = self.splitter
+
+        if splitter.count() != 2:
+            return
+
+        available = (
+            splitter.contentsRect().width()
+            - splitter.handleWidth()
+        )
+
+        if available <= 0:
+            return
+
+        target = max(1, available // 5)
+
+        self.left_panel.setMinimumWidth(0)
+        self.left_panel.setMaximumWidth(target)
+        self.left_panel.setMinimumWidth(target)
+
+        sizes = splitter.sizes()
+
+        if len(sizes) == 2 and sizes[0] != target:
+            splitter.setSizes([
+                target,
+                available - target,
+            ])
+
+    def _initialize_metadata_sidebar(self):
+        from PySide6.QtCore import QTimer
+        from PySide6.QtWidgets import QSizePolicy
+
+        self.left_panel.setMinimumWidth(0)
+
+        self.left_panel.setSizePolicy(
+            QSizePolicy.Ignored,
+            QSizePolicy.Expanding,
+        )
+
+        self.splitter.setStretchFactor(0, 0)
+        self.splitter.setStretchFactor(1, 1)
+
+        self.splitter.splitterMoved.connect(
+            self._limit_metadata_sidebar
+        )
+
+        QTimer.singleShot(
+            0, self._limit_metadata_sidebar
+        )
+
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        from PySide6.QtCore import QTimer
+        QTimer.singleShot(
+            0, self._limit_metadata_sidebar
+        )
 
 
 def main(argv=None):

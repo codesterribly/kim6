@@ -349,7 +349,7 @@ is_psd_source() {
 
 enable_psd_sources() {
   case "${cmd:-}" in
-    convert|album|animate|contactsheet|gallery|collage|print|tiffjoin|resizeandsend|slideshow) ;;
+    convert|album|animate|contactsheet|gallery|collage|print|tiffjoin|slideshow) ;;
     *) return 0 ;;
   esac
   [ "$#" -gt 0 ] || return 0
@@ -900,22 +900,10 @@ commit_tmp_to_target() {
     progress_label "$job_ref" "$(cat "$KIMDIR/job.label" 2>/dev/null)
 $(gettext 'Writing / publishing output')" || return 1
   fi
-  if { [ "${cmd:-}" = convert ] ||
-       [ "${cmd:-}" = resize ] ||
-       [ "${KIM_FLIP_OUTPUT_REVIEW:-0}" = 1 ]; } &&
-     [ "$mode" = create ] && preview_active; then
+  if [ "${cmd:-}" = convert ] && [ "$mode" = create ] && preview_active; then
     [ -n "${PREVIEW_ITEM_SOURCE:-}" ] || return 1
 
     preview_plan publish-derivative       "$target" "$tmp" "$PREVIEW_ITEM_SOURCE" || return 1
-
-    publication_record_output "$target"
-    rm -f -- "$tmp" || true
-    return 0
-  fi
-
-  if [ -n "${rotate_plan_file:-}" ] && [ "$mode" = create ] && [ -n "${PREVIEW_ITEM_SOURCE:-}" ]; then
-    python3 "$DISPATCHER_DIR/kim_preview.py" publish-derivative \
-      "$rotate_plan_file" "$target" "$tmp" "$PREVIEW_ITEM_SOURCE" || return 1
 
     publication_record_output "$target"
     rm -f -- "$tmp" || true
@@ -1328,7 +1316,6 @@ progress_open() {
     timeshift|datesync|capturedate) action_name="$(gettext 'Image Capture Dates')" ;;
     stripmeta) action_name="$(gettext 'Remove Metadata')" ;;
     rename) action_name="$(gettext 'Rename Images')" ;;
-    resizeandsend) action_name="$(gettext 'Export Images')" ;;
   esac
   printf '%s\n' "$action_name" > "$KIMDIR/job.action"
   printf '0\n' > "$KIMDIR/job.index"
@@ -3530,126 +3517,39 @@ KIMNG_GALLERY_FALLBACK
 # Read-only content inspection followed only by an explicitly reviewed,
 # create-only copy plan. KIM_POLICY never authorizes renaming or replacement.
 action_checkextensions() {
-  require_action_tools checkextensions python3 exiftool setsid || return 1
-  local -a inputs=() inspected=() files=() targets=() stamps=()
-  local helper="$DISPATCHER_DIR/kim_extensions_dialog.py" result="$KIMDIR/extension-selection"
-  local plan="$KIMDIR/extension-plan" source ext stamp target base stem ref='' stage index n rc
-  local interrupted=false processed=0 not_scheduled_count=0 summary result_option
-  local -a saved=() interrupted_files=()
-  local -A reserved=()
+  require_action_tools checkextensions python3 exiftool || return 1
+
+  local -a inputs=()
+
   while [ "$#" -gt 0 ]; do
     case "$1" in
       --directory)
-        [ "$#" -ge 2 ] || die 'checkextensions: --directory needs a value'
-        [ -d "$2" ] && [ ! -L "$2" ] || die 'checkextensions: select a real directory, not a symlink'
-        inputs+=("$2"); shift 2 ;;
-      --) shift; inputs+=("$@"); break ;;
-      -*) die "checkextensions: unknown option $1" ;;
-      *) inputs+=("$1"); shift ;;
+        [ "$#" -ge 2 ] ||
+          die 'checkextensions: --directory needs a value'
+        [ -d "$2" ] && [ ! -L "$2" ] ||
+          die 'checkextensions: select a real directory, not a symlink'
+        inputs+=("$2")
+        shift 2
+        ;;
+      --)
+        shift
+        inputs+=("$@")
+        break
+        ;;
+      -*)
+        die "checkextensions: unknown option $1"
+        ;;
+      *)
+        inputs+=("$1")
+        shift
+        ;;
     esac
   done
-  python3 "$helper" "$result" "${inputs[@]}" || return 1
-  mapfile -d '' -t inspected < "$result"
-  [ "${#inspected[@]}" -gt 0 ] && [ "$(( ${#inspected[@]} % 3 ))" -eq 0 ] || return 1
-  for ((index=0; index<${#inspected[@]}; index+=3)); do files+=("${inspected[index]}"); done
-  local -a checked=()
-  collect_publication_inputs checked "${files[@]}" || {
-    progress_error "$(gettext 'Correctly named copies require distinct regular files without symlinks or hardlink aliases.')"; return 1
-  }
-  files=("${checked[@]}")
-  : > "$plan"
-  for ((index=0; index<${#files[@]}; index++)); do
-    source="${files[index]}"; ext="${inspected[index*3+1]}"; stamp="${inspected[index*3+2]}"
-    case "$ext" in jpg|png|webp|avif|heic|heif|gif|tif|bmp|psd|jp2|j2k|jxl) ;; *) return 1 ;; esac
-    [ "$(python3 "$helper" --stamp "$source")" = "$stamp" ] || {
-      progress_error "$(gettext 'An inspected source changed. Inspect it again before creating copies.')"; return 1
-    }
-    base="${source##*/}"; stem="$base"
-    if [[ "$base" == *.* && ! ( "$base" == .* && "$base" != *.*.* ) ]]; then stem="${base%.*}"; fi
-    # Create-only planning first numbers ALL occupied entries, including selected
-    # sources. Validate the final free candidate against the complete selection.
-    prepare_derived_target "${source%/*}/$stem.$ext" "$ext" create || {
-      progress_error "$(gettext 'Unsafe destination for a correctly named copy.')"; return 1
-    }
-    target="$DERIVED_TARGET"; n=1
-    while [ -n "${reserved[$target]:-}" ] || [ -e "$target" ] || [ -L "$target" ]; do
-      target="${source%/*}/${stem}_$n.$ext"; n=$((n+1))
-    done
-    if ! prepare_derived_target "$target" "$ext" create "${files[@]}" || [ "$DERIVED_TARGET" != "$target" ]; then
-      progress_error "$(gettext 'Unsafe or changed destination for a correctly named copy.')"; return 1
-    fi
-    reserved[$target]=1; targets+=("$target"); stamps+=("$stamp")
-    printf '%s\0' "$source" "$target" "$stamp" >> "$plan"
-  done
-  python3 "$helper" --confirm "$plan" || return 1
-  report_init
-  # Dynamically scoped opt-in: shared progress helpers retain their normal UI
-  # for other actions. A file also captures errors from command substitutions.
-  local PROGRESS_ERROR_FILE="$KIMDIR/extension-progress-errors"
-  : > "$PROGRESS_ERROR_FILE"
-  trap 'publication_stop_owned_child; exit 130' INT TERM HUP
-  ref="$(progress_open "${#files[@]}" "$(gettext 'Creating correctly named copies…')")" || interrupted=true
-  for ((index=0; index<${#files[@]}; index++)); do
-    [ "$interrupted" = false ] || break
-    source="${files[index]}"; target="${targets[index]}"; stamp="${stamps[index]}"
-    if ! progress_begin_item "$ref" "$(gettext 'Copying image without re-encoding:') ${source##*/}"; then
-      interrupted=true; break
-    fi
-    stage=''; rc=0
-    if [ "$(python3 "$helper" --stamp "$source")" = "$stamp" ] &&
-       stage="$(tmp_for_target "$target")" &&
-       publication_run_monitored "$ref" "$KIMDIR/extension-output" "$KIMDIR/extension-errors" \
-         cp --preserve=timestamps -- "$source" "$stage" &&
-       publication_run_monitored "$ref" "$KIMDIR/extension-output" "$KIMDIR/extension-errors" \
-         python3 "$helper" --verify "$source" "$stage" "$stamp" &&
-       [ "$(python3 "$helper" --stamp "$source")" = "$stamp" ]; then
-      if progress_cancelled "$ref"; then rc=130
-      else commit_tmp_to_target "$stage" "$target" create || rc=$?; fi
-    else
-      rc=$?
-    fi
-    if [ "$rc" -eq 0 ]; then
-      # Publication succeeded. Later progress failures cannot undo this result.
-      report_ok; saved+=("$target")
-    elif [ "$rc" -eq 130 ] || [ -f "$KIMDIR/job.cancelled" ] || [ -s "$PROGRESS_ERROR_FILE" ]; then
-      interrupted=true
-      if [ -f "$KIMDIR/job.cancelled" ]; then report_fail "$source"
-      else interrupted_files+=("$source"); fi
-    else
-      report_fail "$source"
-    fi
-    processed=$((index+1))
-    [ -z "$stage" ] || rm -f -- "$stage" || true
-    [ "$interrupted" = false ] || break
-    if progress_cancelled "$ref" || ! progress_value "$ref" "$processed"; then interrupted=true; break; fi
-  done
-  not_scheduled_count=$((${#files[@]}-processed))
-  for source in "${files[@]:processed}"; do report_skip "$source"; done
-  if ! progress_close "$ref"; then
-    interrupted=true
-    progress_error "$(gettext 'Cannot close the progress dialog cleanly.')"
-  fi
-  result_option=--error
-  if [ "$interrupted" = false ] && [ "$REPORT_OK" -eq "${#files[@]}" ] && [ ! -f "$KIMDIR/job.cancelled" ]; then
-    summary="$(gettext 'All correctly named copies were saved.')"
-    result_option=--msgbox
-  elif [ -f "$KIMDIR/job.cancelled" ]; then
-    summary="$(gettext 'Copying cancelled. Already saved copies were kept.')"
-  else
-    summary="$(gettext 'Copying did not complete successfully. Already saved copies were kept.')"
-  fi
-  summary+="$(printf '\n\n%s %d\n%s %d\n%s %d\n%s %d\n%s %d' \
-    "$(gettext 'Succeeded:')" "$REPORT_OK" "$(gettext 'Failed:')" "$REPORT_FAIL" \
-    "$(gettext 'Cancelled:')" "$REPORT_CANCELLED" "$(gettext 'Interrupted:')" "${#interrupted_files[@]}" \
-    "$(gettext 'Not scheduled:')" "$not_scheduled_count")"
-  if [ "${#saved[@]}" -gt 0 ]; then summary+=$'\n\n'"$(gettext 'Saved copies:')"$'\n'"$(printf '%s\n' "${saved[@]}")"; fi
-  if [ "${#REPORT_FAIL_LIST[@]}" -gt 0 ]; then summary+=$'\n\n'"$(gettext 'Failed files (first 10):')"$'\n'"$(printf '%s\n' "${REPORT_FAIL_LIST[@]}")"; fi
-  if [ "${#REPORT_CANCEL_LIST[@]}" -gt 0 ]; then summary+=$'\n\n'"$(gettext 'Cancelled files:')"$'\n'"$(printf '%s\n' "${REPORT_CANCEL_LIST[@]}")"; fi
-  if [ "${#interrupted_files[@]}" -gt 0 ]; then summary+=$'\n\n'"$(gettext 'Interrupted files:')"$'\n'"$(printf '%s\n' "${interrupted_files[@]}")"; fi
-  if [ "$not_scheduled_count" -gt 0 ]; then summary+=$'\n\n'"$(gettext 'Files not scheduled:')"$'\n'"$(printf '%s\n' "${REPORT_SKIP_LIST[@]}")"; fi
-  if [ -s "$PROGRESS_ERROR_FILE" ]; then summary+=$'\n\n'"$(cat -- "$PROGRESS_ERROR_FILE")"; fi
-  kdialog --title "$(gettext 'KIMng - Correctly named copies')" "$result_option" "$summary" || true
-  [ "$interrupted" = false ] && [ "$REPORT_OK" -eq "${#files[@]}" ] && [ ! -f "$KIMDIR/job.cancelled" ]
+
+  [ "${#inputs[@]}" -gt 0 ] ||
+    die 'checkextensions: select images or a folder in Dolphin'
+
+  python3 "$DISPATCHER_DIR/kim_extensions_dialog.py"     --selection "${inputs[@]}"
 }
 
 # Produce a contact-sheet PDF, validating every page before publication.
@@ -4612,9 +4512,21 @@ action_rename() {
     preview_verify || return 1
     reviewed_policy="$(preview_plan policy)" || return 1
     case "$reviewed_policy" in create|overwrite) ;; *) return 1 ;; esac
-    printf '%s\n' "$reviewed_policy" > "$KIMDIR/rename-policy"
-    local -a choices=(); mapfile -d '' -t choices < "$KIMDIR/options"
-    action_rename "${choices[@]}" -- "$@"; return $?
+
+    case "$reviewed_policy" in
+      create)
+        python3 "$DISPATCHER_DIR/kim_filename_execution.py" \
+          --execute-reviewed-copies "$KIMDIR/preview.approved"
+        return $?
+        ;;
+      overwrite)
+        python3 "$DISPATCHER_DIR/kim_filename_execution.py" \
+          --execute-confirmed-original-renames \
+          "$KIMDIR/preview.approved"
+        return $?
+        ;;
+    esac
+    return 1
   fi
   local supplied=false supplied_value='' supplied_replacement='' supplied_start=1 supplied_padding=3
   while [ "$#" -gt 0 ]; do
@@ -4668,8 +4580,7 @@ action_rename() {
     for checked_file in "$@"; do
       checked_date=''
       for checked_tag in DateTimeOriginal CreateDate ModifyDate; do
-        checked_date="$(exiftool -s3 "-$checked_tag" \
-          -- "$checked_file" 2>/dev/null)" || checked_date=''
+        checked_date="$(python3 "$DISPATCHER_DIR/kim_process.py" run-stdin "$checked_file" -- exiftool -s3 "-$checked_tag" -- - 2>/dev/null)" || checked_date=''
         [ -z "$checked_date" ] || break
       done
 
@@ -4752,15 +4663,7 @@ Would you like to choose another rename method?"; then
   esac
 
   fi
-  if [ -f "$KIMDIR/rename-policy" ]; then
-    # Only the interactive entry above creates this invocation-private marker,
-    # after the existing explicit original-renaming confirmation. No CLI flag
-    # or environment value can authorize replacement through this shortcut.
-    read -r action_mode < "$KIMDIR/rename-policy"; rm -f -- "$KIMDIR/rename-policy"
-    case "$action_mode" in create|overwrite) : ;; *) return 1 ;; esac
-  else
-    action_mode="$(choose_output_mode "$(gettext 'KIMng')" "$(gettext 'Do you want to create new files?')" "$#" rename)"
-  fi
+  action_mode="$(choose_output_mode "$(gettext 'KIMng')" "$(gettext 'Do you want to create new files?')" "$#" rename)"
   [ "$action_mode" != cancel ] || return 1
   # Interactive renames go directly to the directory picker.
   # Explicit --output-dir takes precedence. Noninteractive calls without
@@ -4786,6 +4689,9 @@ Would you like to choose another rename method?"; then
     [[ "$output_dir" != *$'\n'* && "$output_dir" != *$'\r'* ]] || rename_abort "rename: embedded newlines are unsupported"
   fi
   local -a sources=() targets=() stamps=() time_refs=()
+  local -a protected_stamps=()
+  local copy_helper="$DISPATCHER_DIR/kim_extensions_dialog.py"
+  local protected_stamp
   local -A selected=() identities=() reserved=()
   local source parent base stem ext newstem target destination stamp identity tag date_value n
   # Normalize every selected path independently; never borrow another image's
@@ -4807,6 +4713,9 @@ Would you like to choose another rename method?"; then
     sources+=("$source")
     stamp="$(rename_source_stamp "$source")" || rename_abort "rename: cannot inspect source: $source"
     stamps+=("$stamp")
+    protected_stamp="$(python3 "$copy_helper" --stamp "$source")" ||
+      rename_abort "rename: cannot capture protected source identity: $source"
+    protected_stamps+=("$protected_stamp")
     # Metadata-only reference, never a relocated original. Capture before EXIF
     # queries/copy validation can update source access time.
     local time_ref
@@ -4846,7 +4755,7 @@ Would you like to choose another rename method?"; then
       exifdate)
         date_value=''
         for tag in DateTimeOriginal CreateDate ModifyDate; do
-          if ! date_value="$(exiftool -s3 "-$tag" -d "$date_format" -- "$source" 2>/dev/null)"; then
+          if ! date_value="$(python3 "$DISPATCHER_DIR/kim_process.py" run-stdin "$source" -- exiftool -s3 "-$tag" -d "$date_format" -- - 2>/dev/null)"; then
             date_value=''
           fi
           [ -z "$date_value" ] || break
@@ -4940,10 +4849,7 @@ Would you like to choose another rename method?"; then
       if tmp="$(tmp_for_target "$target")"; then
         # A metadata-preserving byte copy, never an image re-encoding. Failure
         # leaves the selected source in place, including across filesystems.
-        cp --preserve=mode,ownership,timestamps,xattr -- "$source" "$tmp" || rc=$?
-        if [ "$rc" -eq 0 ]; then
-          cmp -s -- "$source" "$tmp" || rc=$?
-        fi
+        publication_run_monitored "$ref"           "$KIMDIR/rename-copy-output"           "$KIMDIR/rename-copy-errors"           python3 "$copy_helper" --stage-copy           "$source" "$tmp" "${protected_stamps[$index]}" || rc=$?
         if [ "$rc" -eq 0 ]; then
           [ -f "$tmp" ] && [ ! -L "$tmp" ] || rc=1
         fi
@@ -5164,9 +5070,8 @@ action_resize() {
   # Approved output names are used unchanged by the resize engine.
   local resize_plan="$KIMDIR/resize-output.review"
   local resize_request="$KIMDIR/resize-output.destination"
-  local resize_review_result resize_source resize_dir
-  local resize_stem resize_ext resize_target
-  local resize_status resize_note resize_number resize_newdir
+  local resize_review_result resize_source
+  local resize_status resize_note resize_newdir
   local resize_policy_request resize_index resize_apng_rc
   local -a resize_observations=()
   local resize_affix
@@ -5318,6 +5223,12 @@ action_resize() {
   fi
 
   # Only the final approved review authorizes processing.
+  if [ "$mode" = create ]; then
+    python3 "$DISPATCHER_DIR/kim_image_encoding.py" reviewed-resize-batch "$KIMDIR/preview.approved" "$SCALE" "$resize_filter" "$percent" "${files[@]}"
+    return $?
+  fi
+
+  # Confirmed original replacement retains its specialized publisher.
   local resize_config
   local -a resize_inventory=() resize_ready=() resize_skipped=()
   local -A resize_targets=()
@@ -5387,10 +5298,7 @@ print(json.dumps(dict(
   dbusRef="$(progress_open "$nbfiles" "$(gettext 'KIMng - Initialising ...')")"
 
   local counter=0
-  local i dir base stem ext OUTFILE OUTTMP n rc
-  local source_info source_frame source_format source_frames produced_frames dimensions expected_dimensions
-  local actual actual_dimensions frame format expected_format read_hint decoder_rc
-  local interrupted
+  local i OUTFILE OUTTMP rc interrupted
 
   for i in "${files[@]}"; do
     counter=$((counter + 1))
@@ -5404,169 +5312,26 @@ print(json.dumps(dict(
       continue
     fi
 
-    {
-      IFS= read -r dir
-      IFS= read -r base
-      IFS= read -r stem
-      IFS= read -r ext
-    } < <(split_path "$i")
-
-    if ! progress_begin_item "$dbusRef" "$(gettext 'KIMng - Resizing file: ')$base"; then
+    if ! progress_begin_item "$dbusRef" "$(gettext 'KIMng - Resizing file: ')${i##*/}"; then
       report_fail "$i"
       progress_close "$dbusRef"
       report_finish_dialog "$(gettext 'KIMng')"
       return 1
     fi
 
-    # Restore the approved source binding after progress initialization.
     PREVIEW_ITEM_SOURCE="$i"
-
     if progress_cancelled "$dbusRef"; then
       report_fail "$i"
       break
-    fi
-
-    # ImageMagick can decode a valid APNG as a single still PNG frame.
-    # Refuse resize rather than silently discard animation timing or frames.
-    if image_has_apng_control_chunk "$i"; then
-      report_fail "$i: $(gettext 'Animated PNG resizing is unavailable: the original animation is unchanged.')"
-      progress_value "$dbusRef" "$counter"
-      continue
-    elif [ "$?" -ne 1 ]; then
-      report_fail "$i: Cannot safely inspect the source."
-      progress_value "$dbusRef" "$counter"
-      continue
-    fi
-
-    rc=0
-    source_info=""
-    read_hint="-"
-    if [[ "$i" != *$'\n'* ]]; then
-      source_info="$(job_read_tool "$i" identify -regard-warnings +ping -format '%m %w %h\n' - 2>/dev/null)" || rc=$?
-      if [ "$rc" -ne 0 ] && [[ "${ext^^}" =~ ^(TGA|ICB|VDA|VST)$ ]]; then
-        read_hint="TGA:-"
-        # Targa has no signature. A selected decoder still fully validates its
-        # header and pixels; never use a filename alone as evidence of integrity.
-        rc=0
-        source_info="$(job_read_tool "$i" identify -regard-warnings +ping -format '%m %w %h\n' "$read_hint" 2>/dev/null)" || rc=$?
-      fi
-    else
-      rc=1
-    fi
-    if [ "$rc" -ne 0 ] || [ -z "$source_info" ]; then
-      report_fail "$i"
-      progress_value "$dbusRef" "$counter"
-      continue
-    fi
-    # OUTFILE comes exclusively from the approved inventory.
-
-    if [ -z "$OUTFILE" ]; then
-      report_fail "$i: no approved output path"
-      progress_value "$dbusRef" "$counter"
-      continue
-    fi
-
-    # Never silently renumber or replace a newly occupied path.
-    # The existing atomic create helper also protects against races.
-    if [ "$mode" = create ] &&
-       { [ -e "$OUTFILE" ] || [ -L "$OUTFILE" ]; }; then
-      report_fail "$i: approved output path is now occupied"
-      progress_value "$dbusRef" "$counter"
-      continue
     fi
     if ! OUTTMP="$(tmp_for_target "$OUTFILE")"; then
       report_fail "$i"
       progress_value "$dbusRef" "$counter"
       continue
     fi
-    source_frames=0
-    source_format=""
-    while IFS= read -r source_frame; do
-      if [[ "$source_frame" =~ ^([A-Z0-9]+)\ ([1-9][0-9]*)\ ([1-9][0-9]*)$ ]]; then
-        [ -n "$source_format" ] || source_format="${BASH_REMATCH[1]}"
-        source_frames=$((source_frames + 1))
-      else
-        rc=1
-        break
-      fi
-    done <<< "$source_info"
-    if [ "$rc" -ne 0 ]; then
-      report_fail "$i"
-      progress_value "$dbusRef" "$counter"
-      continue
-    fi
-    expected_format="${ext^^}"
-    [ -n "$expected_format" ] || expected_format="$source_format"
-    case "$expected_format" in
-      JPG|JPE|JFIF|JPS|PJPEG) expected_format=JPEG ;;
-      TIF|PTIF) expected_format=TIFF ;;
-      HEIF) expected_format=HEIC ;;
-      ICB|VDA|VST) expected_format=TGA ;;
-      J2C|JPC|JPM) expected_format=JP2 ;;
-      AI|EPDF|PDFA) expected_format=PDF ;;
-      APNG) expected_format=PNG ;;
-      PNG00|PNG8|PNG24|PNG32|PNG48|PNG64) expected_format=PNG ;;
-      GIF87) expected_format=GIF ;;
-    esac
 
-    if progress_cancelled "$dbusRef"; then
-      report_fail "$i"
-      break
-    fi
     rc=0
-    # Record dimensions from the sole resize, before encoding. ImageMagick
-    # remains responsible for geometry parsing/rounding; no pixel-sized probe
-    # or second resize is needed. Validate the encoded file against this stream.
-    local -a resize_options=()
-    [ -z "$percent" ] || resize_options+=(-auto-orient)
-
-    if [ "$resize_filter" != auto ]; then
-      resize_options+=(-filter "$resize_filter")
-    fi
-
-    if [ "$read_hint" = - ]; then read_hint="$(image_stdin_operand "$source_format")"; fi
-    expected_dimensions="$(job_read_tool "$i" magick "$read_hint" "${resize_options[@]}" -resize "$SCALE" -format '%w %h\n' -write info: "$OUTTMP" 2>/dev/null)" || rc=$?
-    produced_frames=0
-    while IFS= read -r dimensions; do
-      if [[ "$dimensions" =~ ^[1-9][0-9]*\ [1-9][0-9]*$ ]]; then
-        produced_frames=$((produced_frames + 1))
-      else
-        rc=1
-      fi
-    done <<< "$expected_dimensions"
-    [ "$produced_frames" -eq "$source_frames" ] || rc=1
-    actual=""
-    if [ "$rc" -eq 0 ] && [ -s "$OUTTMP" ]; then
-      decoder_rc=0
-      actual="$(identify -regard-warnings +ping -format '%m %w %h\n' - < "$OUTTMP" 2>/dev/null)" || decoder_rc=$?
-      if [ "$decoder_rc" -ne 0 ] && [ "$expected_format" = TGA ]; then
-        decoder_rc=0
-        actual="$(identify -regard-warnings +ping -format '%m %w %h\n' TGA:- < "$OUTTMP" 2>/dev/null)" || decoder_rc=$?
-      fi
-      [ "$decoder_rc" -eq 0 ] || rc="$decoder_rc"
-    fi
-    [ -n "$actual" ] || rc=1
-    actual_dimensions=""
-    while IFS= read -r frame; do
-      if [[ "$frame" =~ ^([A-Z0-9]+)\ ([1-9][0-9]*)\ ([1-9][0-9]*)$ ]]; then
-        format="${BASH_REMATCH[1]}"
-        actual_dimensions+="${BASH_REMATCH[2]} ${BASH_REMATCH[3]}"$'\n'
-        if [ "$expected_format" = PNM ]; then
-          case "$format" in
-            PBM|PGM|PPM|PAM)
-              ;;
-            *)
-              rc=1
-              ;;
-          esac
-        elif [ "$format" != "$expected_format" ]; then
-          rc=1
-        fi
-      else
-        rc=1
-      fi
-    done <<< "$actual"
-    [ "${actual_dimensions%$'\n'}" = "$expected_dimensions" ] || rc=1
+    KIM_JOB_STAGE="$KIMDIR/job.stage" job_run_command python3 "$DISPATCHER_DIR/kim_image_encoding.py" staged-resize "$i" "$OUTTMP" "$KIMDIR/preview.approved" '' '' || rc=$?
     if [ "$rc" -eq 0 ]; then
       chmod --reference="$i" "$OUTTMP" || rc=$?
     fi
@@ -5591,415 +5356,7 @@ print(json.dumps(dict(
   [ "${REPORT_FAIL:-0}" -eq 0 ] && [ "${REPORT_CANCELLED:-0}" -eq 0 ]
 }
 
-# ---------------------------------------------------------------------------
-# action_resizeandsend
-#
-# Prepare images for email delivery and open a mail client with attachments.
-#
-# Behavior:
-# - Prompts for a target size (full size or common email-friendly dimensions).
-# - Resized copies are written to the temporary kim_all workspace.
-# - Original files are never modified.
-# - Attempts to open an email client with the resized files attached.
-#
-# Arguments:
-#   $@  FILES   Input files
-# ---------------------------------------------------------------------------
 
-action_resizeandsend() {
-  local size='' email_client='' i base stem output_ext coder input_info input_format input_frames
-  local output_info record actual_format actual_width actual_height output_frames rc counter=0
-  local source_width source_height orientation expected_dimensions source_dimensions
-  local interrupted=false persistent_dir client='' handoff=0 attachment_csv uri escaped byte
-  local -a files=() prepared=() attach_paths=() mail_args=() input_dimensions=()
-  while [ "$#" -gt 0 ]; do
-    case "$1" in
-      --size)
-        [ "$#" -ge 2 ] || {
-          kdialog --title "$(gettext 'KIMng')" --error "$(gettext 'Email resize: --size needs a value.')"
-          return 2
-        }
-        size="$2"
-        shift 2
-        ;;
-      --)
-        shift
-        files+=("$@")
-        break
-        ;;
-      --*)
-        kdialog --title "$(gettext 'KIMng')" --error "$(gettext 'Email resize: unknown option.')"
-        return 2
-        ;;
-      *)
-        files+=("$1")
-        shift
-        ;;
-    esac
-  done
-  if ! collect_publication_inputs files "${files[@]}"; then
-    kdialog --title "$(gettext 'KIMng')" --error "$(gettext 'Email resize: select regular, unambiguous image files.')"
-    return 1
-  fi
-  local nbfiles="${#files[@]}"
-  [ "$nbfiles" -gt 0 ] || return 0
-
-  # KIMNG_EMAIL_MANDATORY_REVIEW
-  # Review the selected images and resize bounds before processing.
-  local email_settings_file="$KIMDIR/email-options"
-  local -a email_settings=() prepared_sources=()
-
-  rm -f -- "$email_settings_file" || return 1
-
-  preview_run python3     "$DISPATCHER_DIR/kim_action_dialog.py"     email-options "$email_settings_file"     "${size:-1600x1600}" "${files[@]}" || return $?
-
-  mapfile -d '' -t email_settings < "$email_settings_file"
-
-  # KIMNG_EMAIL_CLIENT_SELECTION
-  [ "${#email_settings[@]}" -eq 2 ] || {
-    progress_error "Invalid email preparation options."
-    return 1
-  }
-
-  size="${email_settings[0]}"
-  email_client="${email_settings[1]}"
-
-  case "$email_client" in
-    thunderbird|kmail|xdg-email)
-      command -v "$email_client" >/dev/null 2>&1 || {
-        progress_error "Selected mail client is not installed: $email_client"
-        return 1
-      }
-      ;;
-    thunderbird-flatpak)
-      command -v flatpak >/dev/null 2>&1 &&
-      flatpak info org.mozilla.Thunderbird >/dev/null 2>&1 || {
-        progress_error "Thunderbird Flatpak is unavailable."
-        return 1
-      }
-      ;;
-    *)
-      progress_error "No supported mail client was selected."
-      return 1
-      ;;
-  esac
-  if [ "$size" != full ] && ! [[ "$size" =~ ^([1-9][0-9]{0,8})x([1-9][0-9]{0,8})$ ]]; then
-    kdialog --title "$(gettext 'KIMng')" --error "$(gettext 'Email resize: size must be full or positive WIDTHxHEIGHT.')"
-    return 1
-  fi
-  local max_width=0 max_height=0
-  if [ "$size" != full ]; then
-    max_width="${BASH_REMATCH[1]}"
-    max_height="${BASH_REMATCH[2]}"
-  fi
-
-  report_init
-  local dbusRef
-  dbusRef="$(progress_open "$nbfiles" "$(gettext 'KIMng - Initialising ...')")"
-  local stage_index=0 out
-  for i in "${files[@]}"; do
-    counter=$((counter + 1))
-    if ! progress_begin_item "$dbusRef" "$(gettext 'KIMng - Preparing email image: ')${i##*/}"; then
-      interrupted=true
-      break
-    fi
-    base="${i##*/}"
-    if [[ "$base" == .* && "$base" != *.*.* ]]; then
-      stem="$base"
-    else
-      stem="${base%.*}"
-    fi
-    # ImageMagick may decode animated PNG as one still frame. Full-size
-    # attachments copy the original bytes, but resizing must fail closed.
-    local input_is_psd=false
-    if [ "$size" = full ]; then
-      if is_psd_source "$i"; then
-        input_is_psd=true
-      elif [ "$?" -ne 1 ]; then
-        report_fail "$i: $(gettext 'Cannot safely inspect the source.')"
-        progress_value "$dbusRef" "$counter" || { interrupted=true; break; }
-        continue
-      fi
-    else
-      local apng_status=0
-      image_has_apng_control_chunk "$i" || apng_status=$?
-      if [ "$apng_status" -ne 1 ]; then
-        if [ "$apng_status" -eq 0 ]; then
-          report_fail "$i: $(gettext 'Animated PNG email resizing is unavailable; use full size to keep the animation.')"
-        else
-          report_fail "$i: Cannot safely inspect the source."
-        fi
-        progress_value "$dbusRef" "$counter" || { interrupted=true; break; }
-        continue
-      fi
-    fi
-    rc=0
-    input_dimensions=()
-    input_info="$(job_read_tool "$i" identify -ping -format '%m|%w|%h|%[orientation]|%n\n' - 2>/dev/null)" || rc=1
-    input_format=''; input_frames=0
-    while IFS= read -r record; do
-      IFS='|' read -r actual_format source_width source_height orientation _ <<< "$record"
-      [[ "$actual_format" =~ ^[A-Za-z0-9]+$ && "$source_width" =~ ^[1-9][0-9]*$ &&
-         "$source_height" =~ ^[1-9][0-9]*$ ]] || {
-        rc=1
-        break
-      }
-      [ -n "$input_format" ] || input_format="$actual_format"
-      [ "$input_format" = "$actual_format" ] || {
-        rc=1
-        break
-      }
-      source_dimensions="${source_width}x${source_height}"
-      [ "$size" = full ] || source_dimensions="$(oriented_image_dimensions "$source_width" "$source_height" "$orientation")"
-      input_dimensions+=("$source_dimensions")
-      input_frames=$((input_frames + 1))
-    done <<< "$input_info"
-    [ "$input_frames" -gt 0 ] || rc=1
-    coder="$input_format"
-    local email_input
-    email_input="$(image_stdin_operand "$input_format")"
-    output_ext="$(image_format_extension "$input_format")"
-    [ -n "$output_ext" ] || rc=1
-    stage_index=$((stage_index + 1))
-    out="$KIMDIR/${stem}__send_${stage_index}.${output_ext}"
-    if [ "$rc" -eq 0 ] && [ "$size" = full ]; then
-      if [ "$input_is_psd" = true ]; then
-        job_read_tool "$i" magick "$email_input" "${coder}:$out" >/dev/null 2>&1 || rc=$?
-      else
-        job_run_command python3 "$DISPATCHER_DIR/kim_process.py" run-stdin "$i" -- cat > "$out" 2>&1 || rc=$?
-      fi
-    elif [ "$rc" -eq 0 ]; then
-      job_read_tool "$i" magick "$email_input" -auto-orient -resize "$size" "$coder:$out" >/dev/null 2>&1 || rc=$?
-    fi
-    if progress_cancelled "$dbusRef"; then
-      interrupted=true
-      rc=1
-    fi
-    output_info=''
-    if [ "$rc" -eq 0 ] && [ -s "$out" ]; then
-      output_info="$(identify -regard-warnings -format '%m|%w|%h|%T|%n|%#\n' - < "$out" 2>/dev/null)" || rc=1
-    else
-      rc=1
-    fi
-    output_frames=0
-    while IFS= read -r record; do
-      [ "$output_frames" -lt "$input_frames" ] || {
-        rc=1
-        break
-      }
-      IFS='|' read -r actual_format actual_width actual_height _ _ _ <<< "$record"
-      [ "$(image_format_class "$actual_format")" = "$(image_format_class "$input_format")" ] &&
-        [[ "$actual_width" =~ ^[1-9][0-9]*$ && "$actual_height" =~ ^[1-9][0-9]*$ ]] || {
-        rc=1
-        break
-      }
-      if [ "$size" = full ]; then
-        # Full-size mode is an exact byte copy, so each frame keeps dimensions.
-        expected_dimensions="${input_dimensions[output_frames]}"
-      else
-        expected_dimensions="$(resize_fit_dimensions "${input_dimensions[output_frames]}" "$max_width" "$max_height")"
-      fi
-      [ "${actual_width}x${actual_height}" = "$expected_dimensions" ] || {
-        rc=1
-        break
-      }
-      output_frames=$((output_frames + 1))
-    done <<< "$output_info"
-    [ "$output_frames" -eq "$input_frames" ] || rc=1
-    if [ "$rc" -eq 0 ] && [ "$interrupted" != true ]; then
-      prepared+=("$out")
-      prepared_sources+=("$i")
-      report_ok
-    else
-      rm -f -- "$out" >/dev/null 2>&1 || true
-      report_fail "$i"
-    fi
-    [ "$interrupted" != true ] || break
-    progress_value "$dbusRef" "$counter" || {
-      interrupted=true
-      break
-    }
-  done
-  # Exact attachment sizes are known only after encoding.
-  # Present the measured results before the mail client is opened.
-  if [ "$interrupted" = true ]; then
-    progress_close "$dbusRef"
-    report_finish_dialog "$(gettext 'KIMng')"
-    return 130
-  fi
-
-  if [ "${REPORT_FAIL:-0}" -ne 0 ]; then
-    progress_close "$dbusRef"
-    report_finish_dialog "$(gettext 'KIMng')"
-    return 1
-  fi
-
-  [ "${#prepared[@]}" -gt 0 ] || {
-    progress_close "$dbusRef"
-    report_finish_dialog "$(gettext 'KIMng')"
-    return 1
-  }
-
-  local email_review_plan="$KIMDIR/email-prepared.review"
-  : > "$email_review_plan" || return 1
-
-  local email_review_index
-  for ((email_review_index=0;
-        email_review_index<${#prepared[@]};
-        email_review_index++)); do
-    printf '%s\0%s\0'       "${prepared_sources[$email_review_index]}"       "${prepared[$email_review_index]}"       >> "$email_review_plan"
-  done
-
-  # KIMNG_EMAIL_BACK_TO_OPTIONS
-  local email_back_request="${email_review_plan}.back"
-  local email_review_rc=0
-
-  rm -f -- "$email_back_request" || return 1
-
-  preview_run python3 \
-    "$DISPATCHER_DIR/kim_action_dialog.py" \
-    email-ready-review "$email_review_plan" "$email_client" \
-    || email_review_rc=$?
-
-  if [ "$email_review_rc" -ne 0 ]; then
-    progress_close "$dbusRef"
-
-    if [ -f "$email_back_request" ]; then
-      rm -f -- "$email_back_request"
-
-      # Remove this attempt's temporary derivatives only.
-      # Original images and persistent attachment folders
-      # are never touched.
-      if [ "${#prepared[@]}" -gt 0 ]; then
-        rm -f -- "${prepared[@]}"
-      fi
-
-      action_resizeandsend --size "$size" -- "${files[@]}"
-      return $?
-    fi
-
-    return "$email_review_rc"
-  fi
-
-  local persistent_base="${XDG_DATA_HOME:-$HOME/.local/share}/kimng/email-attachments"
-  if [ "${#prepared[@]}" -eq 0 ]; then
-    progress_close "$dbusRef"
-    report_finish_dialog "$(gettext 'KIMng')"
-    return 1
-  fi
-  if progress_cancelled "$dbusRef"; then interrupted=true; fi
-  mkdir -p -- "$persistent_base" || {
-    progress_close "$dbusRef"
-    report_fail "$(gettext 'email attachment storage')"
-    report_finish_dialog "$(gettext 'KIMng')"
-    return 1
-  }
-  persistent_dir="$(mktemp -d "$persistent_base/attachments.XXXXXX")" || {
-    progress_close "$dbusRef"
-    report_fail "$(gettext 'email attachment storage')"
-    report_finish_dialog "$(gettext 'KIMng')"
-    return 1
-  }
-  for out in "${prepared[@]}"; do
-    if ! cp -- "$out" "$persistent_dir/${out##*/}" >/dev/null 2>&1; then
-      rm -rf -- "$persistent_dir"
-      progress_close "$dbusRef"
-      report_fail "$(gettext 'email attachment copy')"
-      report_finish_dialog "$(gettext 'KIMng')"
-      return 1
-    fi
-    attach_paths+=("$persistent_dir/${out##*/}")
-  done
-  if progress_cancelled "$dbusRef"; then interrupted=true; fi
-  progress_close "$dbusRef"
-  if [ "$interrupted" = true ]; then
-    kdialog --title "$(gettext 'KIMng')" --msgbox "$(gettext 'Processing stopped. Completed attachments were kept here (not attached):') $persistent_dir"
-    report_finish_dialog "$(gettext 'KIMng')"
-    return 1
-  fi
-
-  # Respect the explicit mail-client selection from the options dialog.
-  : > "$KIMDIR/email-client.log"
-
-  case "$email_client" in
-    xdg-email)
-      client=xdg-email
-      for out in "${attach_paths[@]}"; do
-        mail_args+=(--attach "$out")
-      done
-      xdg-email "${mail_args[@]}"         >"$KIMDIR/email-client.log" 2>&1 || handoff=$?
-      ;;
-
-    kmail)
-      client=kmail
-      for out in "${attach_paths[@]}"; do
-        mail_args+=(--attach "$out")
-      done
-      kmail "${mail_args[@]}"         >"$KIMDIR/email-client.log" 2>&1 || handoff=$?
-      ;;
-
-    thunderbird|thunderbird-flatpak)
-      client="$email_client"
-    attachment_csv=''
-    local LC_ALL=C char_index char
-    for out in "${attach_paths[@]}"; do
-      escaped=''
-      for ((char_index=0; char_index<${#out}; char_index++)); do
-        char="${out:char_index:1}"
-        case "$char" in
-          [a-zA-Z0-9/._~-])
-            escaped+="$char"
-            ;;
-          *)
-            printf -v byte '%02X' "'${char}"
-            escaped+="%${byte}"
-            ;;
-        esac
-      done
-      uri="file://$escaped"
-      [ -z "$attachment_csv" ] || attachment_csv+=,
-      attachment_csv+="$uri"
-    done
-
-      if [ "$email_client" = thunderbird-flatpak ]; then
-        flatpak run org.mozilla.Thunderbird           -compose "attachment='$attachment_csv'"           >"$KIMDIR/email-client.log" 2>&1 || handoff=$?
-      else
-        # KIMNG_THUNDERBIRD_X11_ENV
-        env XAUTHORITY="${XAUTHORITY:-$HOME/.Xauthority}" \
-          MOZ_ENABLE_WAYLAND=0 thunderbird -compose "attachment='$attachment_csv'"           >"$KIMDIR/email-client.log" 2>&1 || handoff=$?
-      fi
-      ;;
-
-    *)
-      client="$email_client"
-      handoff=127
-      printf '%s\n' "Unsupported mail client selection."         > "$KIMDIR/email-client.log"
-      ;;
-  esac
-
-  if [ -z "$client" ]; then
-    kdialog --title "$(gettext 'KIMng')" --msgbox "$(gettext "No supported mail client was found. Prepared images are kept here; attach them manually and delete the folder when finished:") $persistent_dir"
-  elif [ "$handoff" -ne 0 ]; then
-    # A mail-client launch failure is not an image-processing failure.
-    # Retain the prepared attachments for manual use.
-    local email_client_detail=''
-    if [ -s "$KIMDIR/email-client.log" ]; then
-      email_client_detail="$(head -c 1600 -- "$KIMDIR/email-client.log")"
-    fi
-
-    kdialog --title "KIMng - Email handoff failed" --error       "Mail client: $client
-Exit status: $handoff
-${email_client_detail:-No diagnostic output from the mail client.}
-
-Prepared attachments were preserved:
-$persistent_dir
-
-You can attach these files manually."
-    return 1
-  fi
-  report_finish_dialog "$(gettext 'KIMng')"
-  [ "$interrupted" != true ] && [ "$REPORT_FAIL" -eq 0 ] && [ "${REPORT_CANCELLED:-0}" -eq 0 ]
-}
 
 
 ####################
@@ -6134,6 +5491,10 @@ action_transform_in_place() {
      [ -f "${plan_file}.plan" ] && [ ! -L "${plan_file}.plan" ]; then
     rotate_plan_file="${plan_file}.plan"
     mode="$(python3 "$DISPATCHER_DIR/kim_jpeg_lossless.py" rotate-plan-policy "$rotate_plan_file")" || return 1
+    if [ "$mode" = create ]; then
+      python3 "$DISPATCHER_DIR/kim_image_encoding.py" reviewed-transform-batch rotate-batch "$rotate_plan_file"
+      return $?
+    fi
   elif [ "${KIM_FLIP_OUTPUT_REVIEW:-0}" = 1 ]; then
     mode=create
   else
@@ -6191,6 +5552,10 @@ action_transform_in_place() {
 
     preview_verify || return 1
     mode="$(python3 "$DISPATCHER_DIR/kim_jpeg_lossless.py" flip-plan-policy "$KIMDIR/preview.approved" 2>/dev/null)" || return 1
+    if [ "$mode" = create ]; then
+      python3 "$DISPATCHER_DIR/kim_image_encoding.py" reviewed-transform-batch transform "$KIMDIR/preview.approved"
+      return $?
+    fi
   fi
 
   report_init
@@ -11472,7 +10837,7 @@ Staged output: $stage"
 filter_selected_pdfs() {
   case "$cmd" in
     album|animate|contactsheet|gallery|collage|print|resize|tiffjoin|\
-    convert|flipflop|rotate|rotatewithexif|stripmeta|resizeandsend|\
+    convert|flipflop|rotate|rotatewithexif|stripmeta|\
     crop|overlay|copyright|timeshift|capturedate|datesync|\
     location-gpx|location-copy|location-apply|location-reduce|location-report|\
     checkextensions|metadata-view|metadata-compare|metadata-edit|recipe|rename|slideshow|photo-story|gallery-choose)
@@ -11685,18 +11050,6 @@ Commands:
       600 seconds, 18,000 frames and 1920x1080. RAW, layered, vector, HDR and
       animated sources reject.
 
-  resizeandsend [--size full|WIDTHxHEIGHT] [--] <files...>
-      Prepare images for email using the graphical settings dialog.
-      Presets: full size, 1600, 1200, 800 and 600 pixel square bounds,
-      or custom dimensions. --size supplies the initial selection.
-      Full-size preparation copies original bytes. Animated APNG cannot
-      be resized for email. Review Changes is required before handoff.
-      Attachment sizes above 18 MiB warn; above 25 MiB block handoff.
-      A failed preparation blocks the entire batch. A supported local
-      mail client is required: KMail, Thunderbird or xdg-email.
-      Successful attachments remain in XDG_DATA_HOME/kimng/email-attachments
-      (or ~/.local/share/kimng/email-attachments when XDG_DATA_HOME is unset)
-      until you remove them, because mail clients may read them asynchronously.
 
   rotate --angle DEGREES -- <files...>
   rotate --exif -- <files...>
@@ -11862,13 +11215,13 @@ main() {
   fi
 
   case "$cmd" in
-    convert|resizeandsend) load_image_encoding_data || return 1 ;;
+    convert) load_image_encoding_data || return 1 ;;
   esac
 
   case "$cmd" in
     album|animate|contactsheet|gallery|collage|print|resize|tiffjoin)
       require_action_tools "$cmd" magick identify || exit 1 ;;
-    convert|flipflop|rotate|rotatewithexif|stripmeta|resizeandsend)
+    convert|flipflop|rotate|rotatewithexif|stripmeta)
       require_action_tools "$cmd" magick identify exiftool || exit 1 ;;
     crop|overlay|copyright|timeshift|capturedate)
       require_action_tools "$cmd" magick identify exiftool || exit 1 ;;
@@ -11935,7 +11288,6 @@ main() {
     print)           mk_workdir; action_print "$@" ;;
     rename)          mk_workdir; action_rename "$@" ;;
     resize)          mk_workdir; action_resize "$@" ;;
-    resizeandsend)   mk_workdir; action_resizeandsend "$@" ;;
     rotate)          mk_workdir; action_rotate "$@" ;;
     rotatewithexif)  mk_workdir; action_rotatewithexif "$@" ;;
     slideshow)       mk_workdir; action_slideshow "$@" ;;

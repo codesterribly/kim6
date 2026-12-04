@@ -440,11 +440,19 @@ class DestinationControls(QWidget):
         if self.preserve_alias:
             selected = QFileDialog.getExistingDirectory(
                 self, self.chooser_title, initial,
-                QFileDialog.ShowDirsOnly | QFileDialog.DontResolveSymlinks,
+                QFileDialog.ShowDirsOnly
+                | QFileDialog.DontResolveSymlinks
+                | QFileDialog.DontUseNativeDialog
+                | QFileDialog.DontUseCustomDirectoryIcons,
             )
         else:
             selected = QFileDialog.getExistingDirectory(
-                self, self.chooser_title, initial
+                self,
+                self.chooser_title,
+                initial,
+                QFileDialog.ShowDirsOnly
+                | QFileDialog.DontUseNativeDialog
+                | QFileDialog.DontUseCustomDirectoryIcons,
             )
         if selected:
             self.entry.setText(selected)
@@ -560,7 +568,7 @@ class RecipeReviewSummary(QWidget):
         super().__init__(parent)
 
         from PySide6.QtWidgets import (
-            QToolButton, QPlainTextEdit,
+            QToolButton, QPlainTextEdit, QPushButton,
         )
 
         layout = QVBoxLayout(self)
@@ -595,6 +603,22 @@ class RecipeReviewSummary(QWidget):
             Qt.ToolButtonTextBesideIcon
         )
         layout.addWidget(self.toggle, 0, Qt.AlignLeft)
+
+        from PySide6.QtGui import QIcon
+
+        self.edit_button = QPushButton(
+            QIcon.fromTheme('document-edit'),
+            'Edit Recipe…',
+        )
+        self.edit_button.setAutoDefault(False)
+        self.edit_button.setToolTip(
+            'Edit the exact Recipe used for this review'
+        )
+        self.edit_button.hide()
+
+        layout.addWidget(
+            self.edit_button, 0, Qt.AlignLeft
+        )
 
         self.details = QPlainTextEdit()
         self.details.setReadOnly(True)
@@ -749,6 +773,14 @@ class RecipeReviewSummary(QWidget):
         )
 
         self.show()
+
+
+    def enable_recipe_editing(self, callback):
+        self.toggle.setChecked(False)
+        self.toggle.hide()
+        self.details.hide()
+        self.edit_button.clicked.connect(callback)
+        self.edit_button.show()
 
 
 
@@ -1806,34 +1838,90 @@ def visible_inventory_rows(
     table, *, buffer=0, fallback_rows=0,
     require_visible=False, count=None,
 ):
-    """Return visible inventory rows and an optional adjacent buffer."""
+    """Return visible rows plus a bounded adjacent buffer."""
     total = table.rowCount() if count is None else count
     total = min(total, table.rowCount())
 
     if total <= 0:
         return ()
 
+    height = table.viewport().height()
+
     first = table.rowAt(0)
 
     if first < 0:
         if require_visible:
             return ()
-        first = 0
 
-    last = table.rowAt(
-        max(0, table.viewport().height() - 1)
-    )
-
-    if last < 0:
-        last = (
-            min(total - 1, first + fallback_rows - 1)
-            if fallback_rows else total - 1
+        first = next(
+            (
+                row for row in range(total)
+                if not table.isRowHidden(row)
+            ),
+            -1,
         )
 
-    return tuple(
-        row for row in range(
-            max(0, first - buffer),
-            min(total, last + buffer + 1),
+    if first < 0:
+        return ()
+
+    last = table.rowAt(max(0, height - 1))
+
+    if last < first:
+        # When the viewport has unused space or its
+        # layout has not settled, avoid queuing an
+        # unbounded remainder of the inventory.
+        row_height = max(
+            1,
+            table.verticalHeader().defaultSectionSize(),
         )
+
+        capacity = max(
+            1,
+            height // row_height + 2,
+            fallback_rows,
+        )
+
+        visible = []
+
+        for row in range(first, total):
+            if table.isRowHidden(row):
+                continue
+
+            visible.append(row)
+
+            if len(visible) >= capacity:
+                break
+
+        last = visible[-1] if visible else first
+
+    result = [
+        row for row in range(first, min(total, last + 1))
         if not table.isRowHidden(row)
-    )
+    ]
+
+    if not result:
+        return ()
+
+    if buffer:
+        adjacent = []
+
+        for row in range(result[0] - 1, -1, -1):
+            if not table.isRowHidden(row):
+                adjacent.append(row)
+
+                if len(adjacent) >= buffer:
+                    break
+
+        result = list(reversed(adjacent)) + result
+
+        added = 0
+
+        for row in range(last + 1, total):
+            if not table.isRowHidden(row):
+                result.append(row)
+                added += 1
+
+                if added >= buffer:
+                    break
+
+    return tuple(result)

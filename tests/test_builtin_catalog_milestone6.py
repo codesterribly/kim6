@@ -345,7 +345,7 @@ class BuiltinCatalogExecutionTests(unittest.TestCase):
 
         # 2. Operation order validation: pixel op after metadata.reduce_gps rejected.
         bad_order = {
-            'schema': 3, 'id': 'bad-gps-order', 'name': 'Bad Order', 'description': '',
+            'schema': 4, 'id': 'bad-gps-order', 'name': 'Bad Order', 'description': '',
             'media': 'image', 'destination': {'mode': 'beside'},
             'steps': [
                 {'op': 'metadata.reduce_gps', 'grid': '1000'},
@@ -731,7 +731,7 @@ class BuiltinCatalogExecutionTests(unittest.TestCase):
 
         # 7. Standalone descriptive metadata recipe does NOT re-encode pixels (encode == False).
         no_reencode_recipe = {
-            'schema': 3,
+            'schema': 4,
             'id': 'desc-copy-only',
             'name': 'Descriptive Metadata Only',
             'description': 'Apply caption and keywords without re-encoding.',

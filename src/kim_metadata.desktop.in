@@ -41,7 +41,7 @@ Exec=kim_all capturedate --mode unified --interactive -- %F
 
 [Desktop Action 06CheckExtensions]
 Icon=document-preview
-_Name=Check and correct extensions…
+_Name=Check extensions…
 Exec=kim_all checkextensions -- %F
 
 [Desktop Action 07Overlay]

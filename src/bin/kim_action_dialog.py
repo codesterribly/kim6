@@ -81,6 +81,101 @@ def resize_status_summary(ready, skipped=0, blocked=0):
     return "; ".join(parts) + "."
 
 
+def preliminary_png_header(path, expected):
+    """Read preliminary PNG dimensions without starting an external tool.
+
+    This is Settings inventory information, not a reviewed
+    conversion or preservation approval.
+    """
+    import os
+    import struct
+    import zlib
+
+    from kim_process import (
+        checkpoint,
+        open_inspection_fd,
+        source_token,
+        check_source,
+    )
+
+    expected = tuple(expected)
+
+    checkpoint()
+    check_source(Path(path), expected)
+
+    with os.fdopen(
+        open_inspection_fd(path), "rb"
+    ) as stream:
+
+        fd = stream.fileno()
+
+        if source_token(os.fstat(fd)) != expected:
+            raise ValueError(
+                "Source changed before header inspection"
+            )
+
+        header = os.pread(fd, 33, 0)
+
+        if header[:8] != bytes.fromhex(
+            "89504e470d0a1a0a"
+        ):
+            return None
+
+        if (
+            len(header) != 33
+            or header[8:12] != bytes.fromhex("0000000d")
+            or header[12:16] != b"IHDR"
+        ):
+            return None
+
+        expected_crc = int.from_bytes(
+            header[29:33], "big"
+        )
+
+        if zlib.crc32(header[12:29]) != expected_crc:
+            return None
+
+        width, height = struct.unpack(
+            ">II", header[16:24]
+        )
+
+        if not (
+            0 < width <= 2147483647
+            and 0 < height <= 2147483647
+        ):
+            return None
+
+        valid_depths = {
+            0: (1, 2, 4, 8, 16),
+            2: (8, 16),
+            3: (1, 2, 4, 8),
+            4: (8, 16),
+            6: (8, 16),
+        }
+
+        depth, color, compression, filtering, interlace = (
+            header[24:29]
+        )
+
+        if (
+            depth not in valid_depths.get(color, ())
+            or compression != 0
+            or filtering != 0
+            or interlace not in (0, 1)
+        ):
+            return None
+
+        if source_token(os.fstat(fd)) != expected:
+            raise ValueError(
+                "Source changed during header inspection"
+            )
+
+    checkpoint()
+    check_source(Path(path), expected)
+
+    return width, height, "PNG", None
+
+
 class SourceHeaders(QThread):
     """Inspect individual sources without losing a mixed selection."""
 
@@ -139,6 +234,15 @@ class SourceHeaders(QThread):
                                 'Source must be an independent regular image'
                             )
 
+                        if getattr(self.parent(), 'kind', None) == 'convert':
+                            preliminary = preliminary_png_header(
+                                path, stamp(info)
+                            )
+
+                            if preliminary is not None:
+                                self.headers[path] = preliminary
+                                self.stamps[path] = stamp(info)
+                                continue
                         result = run_process([
                             'exiftool',
                             '-json',
@@ -1721,24 +1825,30 @@ class ActionDialog(QDialog):
 
 
     def populate_convert_inventory(self):
-        table = self.compress_table
+        inventory_table = self.compress_table
+        updates_enabled = inventory_table.updatesEnabled()
+        inventory_table.setUpdatesEnabled(False)
+        try:
+            table = self.compress_table
 
-        table.setRowCount(len(self.files))
+            table.setRowCount(len(self.files))
 
-        for row, filename in enumerate(self.files):
-            path = str(filename)
+            for row, filename in enumerate(self.files):
+                path = str(filename)
 
-            for column, value in enumerate((
-                Path(path).name,
-                '',
-                'Inspecting…',
-            )):
-                item = QTableWidgetItem(value)
-                item.setToolTip(path)
-                table.setItem(row, column, item)
+                for column, value in enumerate((
+                    Path(path).name,
+                    '',
+                    'Inspecting…',
+                )):
+                    item = QTableWidgetItem(value)
+                    item.setToolTip(path)
+                    table.setItem(row, column, item)
 
-        table.setMinimumHeight(210)
-        table.setMaximumHeight(16777215)
+            table.setMinimumHeight(210)
+            table.setMaximumHeight(16777215)
+        finally:
+            inventory_table.setUpdatesEnabled(updates_enabled)
 
     def update_convert_inspection(
         self, completed, total, path, record, problem
@@ -1830,6 +1940,11 @@ class ActionDialog(QDialog):
         previous=self.compression_type.currentData()
         self.compression_type.blockSignals(True)
         self.compression_type.clear()
+
+        self.compression_type.addItem(
+            f'All ({len(self.files)})',
+            'ALL',
+        )
         for kind, label in (('JPEG', 'JPEG'), ('PNG', 'PNG'), ('WEBP', 'WebP'), ('AVIF', 'AVIF')):
             count = counts[kind]
             if count:
@@ -1848,12 +1963,18 @@ class ActionDialog(QDialog):
         )
 
         self.compress_table.setUpdatesEnabled(False)
+        self.compress_table.setSortingEnabled(False)
 
         self.compress_table.setRowCount(
             len(self.files)
         )
 
         self.compress_pending = []
+        self.compression_thumbnails_loaded.clear()
+
+        # Each item is rebound below to its actual source.
+        # Never retain an icon belonging to a previous row.
+        self.compress_table.clearContents()
 
         problems = getattr(
             self,
@@ -1927,6 +2048,8 @@ class ActionDialog(QDialog):
                 else:
                     item.setText(str(value))
 
+                item.setData(Qt.UserRole, path)
+
                 item.setToolTip(
                     path + '\\n' + explanation
                 )
@@ -1937,7 +2060,14 @@ class ActionDialog(QDialog):
                 status == 'Skipped',
             )
 
+        self.compress_table.setSortingEnabled(
+            inspected and self.kind == 'compress'
+        )
+
         self.compress_table.setUpdatesEnabled(True)
+
+        if inspected and self.kind == 'compress':
+            self.filter_compression_inventory()
 
         table_height = fit_review_table(
             self.compress_table,
@@ -2003,61 +2133,219 @@ class ActionDialog(QDialog):
         )
 
 
-    def schedule_compression_thumbnails(self, *_):
-        """Load visible thumbnails and a small adjacent buffer."""
-        if self.closing or self.worker is not None:
+    def filter_compression_inventory(self, *_):
+        """Filter presentation without changing execution inventory."""
+        if (
+            self.kind != 'compress'
+            or self.closing
+            or self.worker is not None
+        ):
             return
 
-        from kim_review_ui import visible_inventory_rows
+        selected = self.compression_type.currentData()
 
-        self.compress_pending = [
-            (row, str(self.files[row]))
-            for row in visible_inventory_rows(
-                self.compress_table,
-                buffer=2,
-                fallback_rows=6,
+        for row in range(self.compress_table.rowCount()):
+            item = self.compress_table.item(row, 0)
+
+            if item is None:
+                continue
+
+            path = item.data(Qt.UserRole)
+            record = self.headers.get(path)
+
+            visible = (
+                selected in (None, 'ALL')
+                or (
+                    record is not None
+                    and record[2] == selected
+                )
             )
-            if row not in self.compression_thumbnails_loaded
-        ]
 
-        if self.compress_pending:
+            self.compress_table.setRowHidden(
+                row,
+                not visible,
+            )
+
+        self.form.setRowVisible(
+            self.compression_stack,
+            selected not in (None, 'ALL'),
+        )
+
+
+    def schedule_compression_thumbnails(self, *_):
+        from kim_review_ui import visible_inventory_rows
+        from PySide6.QtCore import Qt
+
+        if (
+            self.closing
+            or self.worker is not None
+            or getattr(self, "_thumbnail_shutdown", False)
+        ):
+            return
+
+        table = self.compress_table
+        pending = []
+        seen = set()
+
+        for row in visible_inventory_rows(
+            table,
+            buffer=2,
+            fallback_rows=6,
+        ):
+            if table.isRowHidden(row):
+                continue
+
+            item = table.item(row, 0)
+
+            if item is None:
+                continue
+
+            filename = item.data(Qt.UserRole)
+
+            if not filename:
+                filename = item.toolTip().splitlines()[0] if item.toolTip() else ""
+
+            filename = str(filename)
+
+            if not filename or filename in seen:
+                continue
+
+            seen.add(filename)
+
+            if filename in self.compression_thumbnails_loaded:
+                continue
+
+            pending.append(filename)
+
+        self.compress_pending = pending
+
+        if (
+            pending
+            and getattr(self, "_settings_thumbnail_active", None) is None
+        ):
             self.compression_thumbnail_timer.start()
 
 
     def load_compression_thumbnail(self):
-        if not self.compress_pending or self.closing:
+        from pathlib import Path
+        from PySide6.QtCore import QSize, Qt
+        from kim_review_ui import ReviewPreviewTask
+        from kim_photo_selection import read_thumbnail
+        from kim_process import check_source
+        from kim_preview import review_icon
+
+        if (
+            self.closing
+            or self.worker is not None
+            or getattr(self, "_thumbnail_shutdown", False)
+            or not self.compress_pending
+            or getattr(self, "_settings_thumbnail_active", None) is not None
+        ):
             return
 
-        index, path = self.compress_pending.pop(0)
-        self.compression_thumbnails_loaded.add(index)
-        item=self.compress_table.item(index,0)
+        filename = str(self.compress_pending.pop(0))
 
-        if item is not None:
-            try:
-                from kim_photo_selection import read_thumbnail
+        if filename in self.compression_thumbnails_loaded:
+            if self.compress_pending:
+                self.compression_thumbnail_timer.start()
+            return
 
-                expected = self.header_stamps.get(path)
+        expected = self.header_stamps.get(filename)
 
-                if expected is not None:
-                    image = self.compression_original_cache.thumbnail(
-                        path, expected, QSize(84, 64)
-                    )
-                else:
-                    # Blocked images may lack an approved identity.
-                    # Their thumbnail is display-only.
-                    image, _stamp = read_thumbnail(
-                        path, QSize(84, 64)
-                    )
-                if not image.isNull():
-                    from kim_preview import review_icon
-                    item.setIcon(review_icon(image,path not in self.compress_eligible))
-            except Exception as exc:
-                item.setToolTip(
-                    item.toolTip()+'\\nThumbnail unavailable: '+str(exc)
+        if expected is not None:
+            expected = tuple(expected)
+
+        cache = self.compression_original_cache
+
+        def render():
+            if expected is not None:
+                check_source(Path(filename), expected)
+
+                image = cache.thumbnail(
+                    filename, expected, QSize(84, 64)
                 )
 
-        if self.compress_pending:
-            self.compression_thumbnail_timer.start()
+                check_source(Path(filename), expected)
+                return image
+
+            image, _ = read_thumbnail(
+                filename, QSize(84, 64)
+            )
+
+            return image
+
+        def completed(task, image, error, cancelled):
+            if getattr(
+                self, "_settings_thumbnail_active", None
+            ) is not task:
+                return
+
+            self._settings_thumbnail_active = None
+
+            if (
+                self.closing
+                or getattr(self, "_thumbnail_shutdown", False)
+            ):
+                return
+
+            if not cancelled:
+                self.compression_thumbnails_loaded.add(filename)
+
+                table = self.compress_table
+
+                for row in range(table.rowCount()):
+                    item = table.item(row, 0)
+
+                    if item is None:
+                        continue
+
+                    current = item.data(Qt.UserRole)
+
+                    if not current:
+                        current = (
+                            item.toolTip().splitlines()[0]
+                            if item.toolTip() else ""
+                        )
+
+                    if str(current) != filename:
+                        continue
+
+                    try:
+                        if expected is not None:
+                            check_source(Path(filename), expected)
+
+                        if image is not None and not image.isNull():
+                            item.setIcon(
+                                review_icon(
+                                    image,
+                                    self.kind == "compress"
+                                    and filename not in self.compress_eligible,
+                                )
+                            )
+                        elif error:
+                            item.setToolTip(
+                                item.toolTip()
+                                + "\nThumbnail unavailable: "
+                                + error
+                            )
+
+                    except Exception as exc:
+                        item.setToolTip(
+                            item.toolTip()
+                            + "\nThumbnail unavailable: "
+                            + str(exc)
+                        )
+
+                    break
+
+            self.schedule_compression_thumbnails()
+
+        task = ReviewPreviewTask(
+            render, completed, self
+        )
+
+        self._settings_thumbnail_active = task
+        task.start()
 
     def headers_finished(self):
         worker, self.worker = self.worker, None
@@ -2253,11 +2541,14 @@ class ActionDialog(QDialog):
             + ("s" if count != 1 else "")
         )
 
+        changing = count - len(skipped)
+        summary = f"{changing} proposed"
+
+        if skipped:
+            summary += f"; {len(skipped)} unchanged"
+
         self.resize_summary.setText(
-            resize_status_summary(
-                count - len(skipped),
-                len(skipped),
-            )
+            summary + ". Eligibility checked in Review Changes."
         )
 
         configure_resize_dimension_table(
@@ -2271,11 +2562,21 @@ class ActionDialog(QDialog):
         self.schedule_resize_thumbnails()
 
     def schedule_resize_thumbnails(self):
-        """Use existing protected thumbnail loading for Resize."""
-        from PySide6.QtCore import QSize
+        from pathlib import Path
+        from PySide6.QtCore import QSize, QTimer
         from kim_photo_selection import read_thumbnail
-        from kim_preview import review_icon
-        from kim_preview import fit_review_table
+        from kim_preview import review_icon, fit_review_table
+        from kim_review_ui import (
+            ReviewPreviewTask,
+            visible_inventory_rows,
+        )
+        from kim_process import check_source
+
+        if (
+            self.closing
+            or getattr(self, "_thumbnail_shutdown", False)
+        ):
+            return
 
         table = self.resize_table
         table.setIconSize(QSize(84, 64))
@@ -2284,70 +2585,144 @@ class ActionDialog(QDialog):
             self._resize_thumbnail_cache = {}
 
         cache = self._resize_thumbnail_cache
-        queue = []
 
-        for index, row in enumerate(self.resize_rows):
-            filename = str(row[0])
+        if not hasattr(self, "_resize_thumbnail_timer"):
+            timer = QTimer(self)
+            timer.setSingleShot(True)
+            timer.setInterval(20)
+
+            timer.timeout.connect(
+                self.schedule_resize_thumbnails
+            )
+
+            self._resize_thumbnail_timer = timer
+
+            def scroll_changed(*_):
+                if not getattr(
+                    self, "_thumbnail_shutdown", False
+                ):
+                    timer.start()
+
+            table.verticalScrollBar().valueChanged.connect(
+                scroll_changed
+            )
+
+        if getattr(
+            self, "_resize_thumbnail_row_count", None
+        ) != table.rowCount():
+            self._resize_thumbnail_row_count = table.rowCount()
+
+            table.verticalHeader().setDefaultSectionSize(74)
+
+            updates_enabled = table.updatesEnabled()
+            table.setUpdatesEnabled(False)
+
+            try:
+                for index in range(table.rowCount()):
+                    if table.rowHeight(index) != 74:
+                        table.setRowHeight(index, 74)
+            finally:
+                table.setUpdatesEnabled(updates_enabled)
+
+            fit_review_table(table, maximum_rows=3)
+
+        if getattr(self, "_resize_thumbnail_worker", None) is not None:
+            return
+
+        for index in visible_inventory_rows(
+            table,
+            buffer=2,
+            fallback_rows=6,
+            count=len(self.resize_rows),
+        ):
             item = table.item(index, 0)
 
             if item is None:
                 continue
 
-            table.setRowHeight(index, 74)
+            filename = str(self.resize_rows[index][0])
+            expected = self.header_stamps.get(filename)
 
-            if filename in cache:
-                item.setIcon(cache[filename])
-            else:
-                queue.append((index, filename))
+            if expected is None:
+                continue
 
-        fit_review_table(table, maximum_rows=3)
+            expected = tuple(expected)
+            key = filename, expected
 
-        self._resize_thumbnail_queue = queue
+            if key in cache:
+                icon = cache[key]
 
-        if getattr(
-            self, "_resize_thumbnail_scheduled", False
-        ):
+                if icon is not None:
+                    item.setIcon(icon)
+
+                continue
+
+            def render():
+                check_source(Path(filename), expected)
+
+                image, _ = read_thumbnail(
+                    filename, QSize(84, 64)
+                )
+
+                check_source(Path(filename), expected)
+
+                return image
+
+            def completed(task, image, error, cancelled):
+                if getattr(
+                    self, "_resize_thumbnail_worker", None
+                ) is not task:
+                    return
+
+                self._resize_thumbnail_worker = None
+
+                if (
+                    self.closing
+                    or getattr(self, "_thumbnail_shutdown", False)
+                ):
+                    return
+
+                if not cancelled:
+                    icon = None
+
+                    try:
+                        check_source(Path(filename), expected)
+
+                        if image is not None and not image.isNull():
+                            icon = review_icon(image, False)
+
+                    except Exception as exc:
+                        error = str(exc)
+
+                    cache[key] = icon
+
+                    for row, record in enumerate(self.resize_rows):
+                        if str(record[0]) != filename:
+                            continue
+
+                        target = table.item(row, 0)
+
+                        if target is not None:
+                            if icon is not None:
+                                target.setIcon(icon)
+                            elif error:
+                                target.setToolTip(
+                                    filename
+                                    + "\nThumbnail unavailable: "
+                                    + error
+                                )
+
+                        break
+
+                self._resize_thumbnail_timer.start()
+
+            task = ReviewPreviewTask(
+                render, completed, self
+            )
+
+            self._resize_thumbnail_worker = task
+            task.start()
             return
-
-        self._resize_thumbnail_scheduled = True
-
-        def next_thumbnail():
-            if self.closing:
-                self._resize_thumbnail_scheduled = False
-                return
-
-            pending = self._resize_thumbnail_queue
-
-            if not pending:
-                self._resize_thumbnail_scheduled = False
-                return
-
-            index, filename = pending.pop(0)
-
-            item = table.item(index, 0)
-
-            if item is not None:
-                try:
-                    image, _ = read_thumbnail(
-                        filename,
-                        QSize(84, 64),
-                    )
-
-                    if not image.isNull():
-                        icon = review_icon(image, False)
-                        cache[filename] = icon
-                        item.setIcon(icon)
-
-                except Exception as exc:
-                    item.setToolTip(
-                        filename
-                        + "\nThumbnail unavailable: "
-                        + str(exc)
-                    )
-
-            QTimer.singleShot(0, next_thumbnail)
-
-        QTimer.singleShot(0, next_thumbnail)
 
 
     def set_preview_text(self, text):
@@ -2560,7 +2935,9 @@ class ActionDialog(QDialog):
                     self.compression_type, has_eligible
                 )
                 self.form.setRowVisible(
-                    self.compression_stack, has_eligible
+                    self.compression_stack,
+                    has_eligible and
+                    self.compression_type.currentData() != 'ALL'
                 )
 
                 notice = getattr(
@@ -2568,6 +2945,9 @@ class ActionDialog(QDialog):
                 )
                 if notice is not None:
                     notice.setVisible(has_eligible)
+
+                self.filter_compression_inventory()
+                self.schedule_compression_thumbnails()
 
                 chosen=self.compression_type.currentData()
                 field={'JPEG':'jpeg_quality','WEBP':'webp_quality',
@@ -2717,6 +3097,31 @@ class ActionDialog(QDialog):
                     return
         else: self.refresh()
         if self.apply.isEnabled(): super().accept()
+
+    def done(self, result):
+        self._thumbnail_shutdown = True
+
+        for name in (
+            "compression_thumbnail_timer",
+            "_resize_thumbnail_timer",
+        ):
+            timer = getattr(self, name, None)
+
+            if timer is not None:
+                timer.stop()
+
+        for name in (
+            "_settings_thumbnail_active",
+            "_resize_thumbnail_worker",
+        ):
+            task = getattr(self, name, None)
+
+            if task is not None:
+                setattr(self, name, None)
+                task.discard(wait=True)
+
+        super().done(result)
+
 
 
 def _shared_transform_validate_destination(self):
@@ -4938,6 +5343,15 @@ def resize_output_review(
                         )
                         target = ""
                     else:
+                        from kim_image_encoding import (
+                            inspect_resize_preservation,
+                        )
+
+                        inspect_resize_preservation(
+                            source,
+                            source_stamp,
+                        )
+
                         reviewed_destinations[reviewed_source] = (
                             target_snapshot(logical_absolute(target))
                         )
@@ -4945,9 +5359,8 @@ def resize_output_review(
 
                 except Exception as exc:
                     display_status = "Blocked"
-                    display_note = (
-                        "Dimension inspection failed: " + str(exc)
-                    )
+                    display_note = str(exc)
+                    target = ""
 
 
             prepared.append((
@@ -5417,13 +5830,24 @@ def resize_output_review(
 
     buttons = QHBoxLayout()
 
+    def can_apply():
+        return ready > 0 and (policy == "create" or blocked == 0)
+
     def approve_changes():
-        if ready == 0 or blocked or not apply_button.isEnabled():
+        if not can_apply() or not apply_button.isEnabled():
             return
 
         # An approved dimension preview must still refer to the
         # exact source identities inspected for this review.
+        excluded_sources = {
+            logical_absolute(source)
+            for source, _, status, _ in displayed_records
+            if status == "Blocked"
+        }
+
         for source, source_stamp in reviewed_identities.items():
+            if source in excluded_sources:
+                continue
             try:
                 if tuple(identity(source)) != source_stamp:
                     raise ValueError(
@@ -5494,7 +5918,7 @@ def resize_output_review(
     )
 
     apply_button.setText("Apply")
-    apply_button.setEnabled(ready > 0 and blocked == 0)
+    apply_button.setEnabled(can_apply())
     layout.addLayout(buttons)
 
     def request_policy(next_policy):
@@ -5540,13 +5964,7 @@ def resize_output_review(
 
         if proposed == destination:
             destination_controls.set_current(proposed)
-            apply_button.setEnabled(ready > 0 and blocked == 0)
-            return
-
-        # An initially blocked review may need its existing
-        # full replanning path to recover.
-        if blocked:
-            request_destination(proposed)
+            apply_button.setEnabled(can_apply())
             return
 
         apply_button.setEnabled(False)
@@ -5656,7 +6074,7 @@ def resize_output_review(
         details.setPlainText("\n\n".join(messages))
 
         table._adaptive_columns.fit()
-        apply_button.setEnabled(ready > 0 and blocked == 0)
+        apply_button.setEnabled(can_apply())
 
     if policy == "create":
         destination_controls.edited.connect(
@@ -5719,393 +6137,8 @@ def resize_output_review(
             shiboken6.delete(app)
 
 
-def email_options_review(output_path, initial_size, sources):
-    """Choose email resizing bounds with a source-size preview."""
-    import os
-    import re
-    import shutil
-    import subprocess
 
-    from PySide6.QtWidgets import (
-        QAbstractItemView, QHBoxLayout, QMessageBox,
-    )
 
-    if not sources:
-        raise ValueError("Email needs selected files")
-
-    app = QApplication.instance() or QApplication(sys.argv)
-    dialog = QDialog()
-    dialog.setWindowTitle("KIMng - Send via email")
-
-    layout = QVBoxLayout(dialog)
-    layout.setContentsMargins(12, 10, 12, 10)
-    layout.setSpacing(7)
-
-    layout.addWidget(QLabel(
-        f"{len(sources)} selected image(s) | Prepare attachments"
-    ))
-
-    options = QComboBox()
-    presets = [
-        ("Standard (1600 × 1600)", "1600x1600"),
-        ("Compact (1200 × 1200)", "1200x1200"),
-        ("Small (800 × 800)", "800x800"),
-        ("Very Small (600 × 600)", "600x600"),
-        ("Full size (no resizing)", "full"),
-        ("Custom dimensions", "custom"),
-    ]
-
-    for label, value in presets:
-        options.addItem(label, value)
-
-    preset_values = [value for _, value in presets]
-    initial_index = (
-        preset_values.index(initial_size)
-        if initial_size in preset_values
-        else 5
-    )
-    options.setCurrentIndex(initial_index)
-
-    layout.addWidget(QLabel("Resize for:"))
-    layout.addWidget(options)
-
-    # Discover supported clients on the machine running the dialog.
-    # Prefer Thunderbird when installed, not the xdg-email wrapper.
-    mail_clients = QComboBox()
-
-    if shutil.which("thunderbird"):
-        mail_clients.addItem("Thunderbird", "thunderbird")
-
-    if shutil.which("flatpak"):
-        probe = subprocess.run(
-            ["flatpak", "info", "org.mozilla.Thunderbird"],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            timeout=5,
-            check=False,
-        )
-        if probe.returncode == 0:
-            mail_clients.addItem(
-                "Thunderbird (Flatpak)", "thunderbird-flatpak"
-            )
-
-    if shutil.which("kmail"):
-        mail_clients.addItem("KMail", "kmail")
-
-    if shutil.which("xdg-email"):
-        mail_clients.addItem(
-            "System Default (xdg-email)", "xdg-email"
-        )
-
-    if mail_clients.count() == 0:
-        mail_clients.addItem(
-            "No supported mail client detected", ""
-        )
-
-    layout.addWidget(QLabel("Mail client:"))
-    layout.addWidget(mail_clients)
-
-    custom = QHBoxLayout()
-    custom.addWidget(QLabel("Maximum width:"))
-    width = QSpinBox()
-    width.setRange(1, 100000)
-    width.setValue(1600)
-    custom.addWidget(width)
-    custom.addWidget(QLabel("Maximum height:"))
-    height = QSpinBox()
-    height.setRange(1, 100000)
-    height.setValue(1600)
-    custom.addWidget(height)
-
-    match = re.fullmatch(r"([0-9]+)x([0-9]+)", initial_size)
-    if initial_index == 5 and match:
-        width.setValue(min(100000, int(match.group(1))))
-        height.setValue(min(100000, int(match.group(2))))
-
-    layout.addLayout(custom)
-
-    table = QTableWidget(len(sources), 2)
-    table.setHorizontalHeaderLabels([
-        "Source image", "Original size"
-    ])
-    table.setEditTriggers(QAbstractItemView.NoEditTriggers)
-    table.setSelectionBehavior(QAbstractItemView.SelectRows)
-    table.verticalHeader().setVisible(False)
-    table.setColumnWidth(0, 370)
-    table.setColumnWidth(1, 160)
-    table.setFixedHeight(48 + 31 * min(len(sources), 8))
-
-    total = 0
-    for row, source in enumerate(sources):
-        size = os.stat(source).st_size
-        total += size
-
-        name = QTableWidgetItem(os.path.basename(source))
-        name.setToolTip(source)
-        table.setItem(row, 0, name)
-        table.setItem(
-            row, 1,
-            QTableWidgetItem(f"{size / (1024 * 1024):.2f} MiB")
-        )
-
-    layout.addWidget(table)
-
-    summary = QLabel()
-    summary.setWordWrap(True)
-    layout.addWidget(summary)
-
-    note = QLabel(
-        "Images are resized to fit, preserving proportions. "
-        "Actual attachment sizes are checked after encoding, "
-        "before opening the mail client."
-    )
-    note.setWordWrap(True)
-    layout.addWidget(note)
-
-    buttons = QDialogButtonBox(
-        QDialogButtonBox.Ok | QDialogButtonBox.Cancel
-    )
-    style_button_box(buttons)
-    proceed = buttons.button(QDialogButtonBox.Ok)
-    proceed.setText("Review changes…")
-
-    def refresh():
-        choice = options.currentData()
-        is_custom = choice == "custom"
-
-        for index in range(custom.count()):
-            widget = custom.itemAt(index).widget()
-            if widget:
-                widget.setVisible(is_custom)
-
-        full = choice == "full"
-        blocked = full and total > 25 * 1024 * 1024
-
-        if full:
-            summary.setText(
-                f"Original total: {total / 1048576:.2f} MiB. "
-                + (
-                    "Over the 25 MiB attachment ceiling. "
-                    "Choose a resizing preset."
-                    if blocked else
-                    "These images will be copied without resizing."
-                )
-            )
-        else:
-            summary.setText(
-                f"Original total: {total / 1048576:.2f} MiB. "
-                "Final encoded attachment sizes are not yet known."
-            )
-
-        proceed.setEnabled(not blocked and bool(mail_clients.currentData()))
-
-    options.currentIndexChanged.connect(refresh)
-    refresh()
-
-    def accept_options():
-        choice = options.currentData()
-
-        if choice == "custom":
-            choice = f"{width.value()}x{height.value()}"
-
-        if (
-            choice != "full"
-            and not re.fullmatch(
-                r"[1-9][0-9]*x[1-9][0-9]*", choice
-            )
-        ):
-            QMessageBox.warning(
-                dialog, "Invalid resize setting",
-                "Select valid maximum dimensions."
-            )
-            return
-
-        selected_client = mail_clients.currentData()
-        if not selected_client:
-            QMessageBox.warning(
-                dialog,
-                "No mail client",
-                "Install or configure a supported mail client."
-            )
-            return
-
-        try:
-            output_path.write_bytes(
-                choice.encode("ascii") + b"\0"
-                + selected_client.encode("ascii") + b"\0"
-            )
-        except OSError as error:
-            QMessageBox.critical(
-                dialog, "Cannot save options", str(error)
-            )
-            return
-
-        dialog.accept()
-
-    buttons.accepted.connect(accept_options)
-    buttons.rejected.connect(dialog.reject)
-    layout.addWidget(buttons)
-
-    dialog.resize(600, min(700, 300 + 31 * min(len(sources), 8)))
-    return 0 if dialog.exec() == QDialog.Accepted else 130
-
-
-def email_ready_review(plan_path, mail_client):
-    """Review actual prepared attachment sizes before mail handoff."""
-    import os
-
-    payload = plan_path.read_bytes()
-    if not payload.endswith(b"\0"):
-        raise ValueError("Incomplete email attachment plan")
-
-    parts = payload[:-1].split(b"\0")
-    if not parts or len(parts) % 2:
-        raise ValueError("Invalid email attachment plan")
-
-    records = [
-        (os.fsdecode(parts[i]), os.fsdecode(parts[i + 1]))
-        for i in range(0, len(parts), 2)
-    ]
-
-    app = QApplication.instance() or QApplication(sys.argv)
-    dialog = QDialog()
-    dialog.setWindowTitle("KIMng - Send via email - Review Changes")
-
-    layout = QVBoxLayout(dialog)
-    layout.setContentsMargins(12, 10, 12, 10)
-    layout.setSpacing(7)
-
-    layout.addWidget(QLabel(
-        f"{len(records)} prepared attachment(s) | Final size review"
-    ))
-
-    client_names = {
-        "thunderbird": "Thunderbird",
-        "thunderbird-flatpak": "Thunderbird (Flatpak)",
-        "kmail": "KMail",
-        "xdg-email": "System Default",
-    }
-    if mail_client not in client_names:
-        raise ValueError("Invalid selected mail client")
-
-    layout.addWidget(QLabel(
-        "Mail client: " + client_names[mail_client]
-    ))
-
-    table = QTableWidget(len(records), 3)
-    table.setHorizontalHeaderLabels([
-        "Source image", "Attachment filename", "Actual size"
-    ])
-    table.setEditTriggers(QAbstractItemView.NoEditTriggers)
-    table.setSelectionBehavior(QAbstractItemView.SelectRows)
-    table.verticalHeader().setVisible(False)
-
-    for column, width in enumerate((265, 265, 130)):
-        table.setColumnWidth(column, width)
-
-    table.setFixedHeight(48 + 31 * min(len(records), 8))
-
-    total = 0
-
-    for row, (source, output) in enumerate(records):
-        size = os.stat(output).st_size
-        total += size
-
-        for column, value in enumerate((
-            os.path.basename(source),
-            os.path.basename(output),
-            f"{size / 1048576:.2f} MiB",
-        )):
-            item = QTableWidgetItem(value)
-            item.setToolTip(output if column else source)
-            table.setItem(row, column, item)
-
-    layout.addWidget(table)
-
-    recommended = 18 * 1024 * 1024
-    maximum = 25 * 1024 * 1024
-    blocked = total > maximum
-
-    if blocked:
-        status = (
-            "BLOCKED: The attachments exceed 25 MiB. "
-            "Cancel and choose smaller resize dimensions."
-        )
-    elif total > recommended:
-        status = (
-            "WARNING: Above the recommended 18 MiB target. "
-            "Email encoding and recipient limits may prevent delivery."
-        )
-    else:
-        status = (
-            "Within the recommended 18 MiB attachment target."
-        )
-
-    summary = QLabel(
-        f"Combined attachment size: "
-        f"{total / 1048576:.2f} MiB.\n{status}"
-    )
-    summary.setWordWrap(True)
-    layout.addWidget(summary)
-
-    storage_base = (
-        Path(os.environ.get(
-            "XDG_DATA_HOME",
-            str(Path.home() / ".local/share")
-        ))
-        / "kimng/email-attachments"
-    )
-
-    note = QLabel(
-        "Prepared attachments are retained under:\n"
-        + str(storage_base)
-        + "\nDelete them when no longer needed. "
-        "Opening the mail client does not send the message."
-    )
-    note.setWordWrap(True)
-    layout.addWidget(note)
-
-    buttons = QDialogButtonBox(
-        QDialogButtonBox.Ok | QDialogButtonBox.Cancel
-    )
-    style_button_box(buttons)
-    handoff = buttons.button(QDialogButtonBox.Ok)
-    handoff.setText(
-        "Open in " + client_names[mail_client]
-    )
-    handoff.setEnabled(not blocked)
-
-    back_button = QPushButton("Back")
-    style_button(back_button)
-    button_row = QHBoxLayout()
-    button_row.addWidget(back_button)
-    button_row.addStretch(1)
-    button_row.addWidget(buttons)
-
-    def back_to_options():
-        try:
-            Path(str(plan_path) + ".back").write_text(
-                "back", encoding="utf-8"
-            )
-        except OSError as error:
-            from PySide6.QtWidgets import QMessageBox
-            QMessageBox.critical(
-                dialog,
-                "Cannot return to options",
-                str(error)
-            )
-            return
-
-        dialog.reject()
-
-    back_button.clicked.connect(back_to_options)
-
-    buttons.accepted.connect(dialog.accept)
-    buttons.rejected.connect(dialog.reject)
-    layout.addLayout(button_row)
-
-    dialog.resize(710, min(700, 255 + 31 * min(len(records), 8)))
-    return 0 if dialog.exec() == QDialog.Accepted else 130
 
 
 
@@ -6472,23 +6505,7 @@ def main():
             sys.argv[5],
         )
 
-    if (
-        len(sys.argv) >= 5
-        and sys.argv[1] == "email-options"
-    ):
-        return email_options_review(
-            Path(sys.argv[2]),
-            sys.argv[3],
-            sys.argv[4:],
-        )
 
-    if (
-        len(sys.argv) == 4
-        and sys.argv[1] == "email-ready-review"
-    ):
-        return email_ready_review(
-            Path(sys.argv[2]), sys.argv[3]
-        )
     if (
         len(sys.argv) in (8, 9)
         and sys.argv[1] == "resize-output-review"

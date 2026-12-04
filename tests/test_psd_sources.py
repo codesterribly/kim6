@@ -4,9 +4,7 @@ The missing-merged fixture is a structurally edited ImageMagick PSD with a
 VersionInfo resource declaring no merged image and no merged pixel payload.
 It exercises the actual coder fallback, but is not a Photoshop fidelity sample.
 """
-import copy
 import hashlib
-import json
 import os
 from pathlib import Path
 import shutil
@@ -20,7 +18,7 @@ from support import Workspace
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'src/bin'))
-from kim_psd_source import normalize, header, PSDError, WARNING
+from kim_psd_source import normalize, PSDError, WARNING
 import kim_recipe_core as core
 import test_recipes as recipes_test
 recipe = recipes_test.recipe
@@ -148,19 +146,21 @@ class PSDSourceTests(unittest.TestCase):
         for path in (jpg, png): run('magick', '-size', '30x20', 'xc:green', path)
         inputs = [self.source, jpg, png]
         hashes = [hashlib.sha256(p.read_bytes()).digest() for p in inputs]
-        r = core.builtins()[0]
-        rows = core.preview(r, inputs)
+        r = core.resolve_web_export_preset('jpeg', 2048, destination=self.root / 'Web')
+        rows = core.preview(r, inputs, number_collisions=True)
         self.assertFalse(any(row.problems for row in rows), rows)
         self.assertTrue(rows[0].warnings)
         self.assertFalse((self.root / 'Web').exists(), 'preflight created a directory')
         seen_outputs = set()
         for iteration in range(2):
-            results = core.execute(r, inputs)
+            rows = core.preview(r, inputs, number_collisions=True)
+            approved = core.approve_rows(r, inputs, rows)
+            results = core.execute(r, inputs, approved_plan=approved)
             self.assertTrue(all(result['ok'] for result in results), results)
             for result in results:
                 output = Path(result['output'])
                 self.assertEqual(run('magick', 'identify', '-format', '%m|%n', output), b'JPEG|1')
-                self.assertFalse(run('exiftool', '-b', '-ICC_Profile', output))
+                self.assertTrue(run('exiftool', '-b', '-ICC_Profile', output))
                 self.assertNotIn(str(output), seen_outputs)
                 seen_outputs.add(str(output))
         inherited = recipe([{'op':'image.convert','format':'png','quality':90}, {'op':'metadata.creator'}])
@@ -301,16 +301,11 @@ class PSDDispatcherTests(unittest.TestCase):
         self.assertFalse(self.inputs[0].with_suffix('.tiff').exists())
         self.assertEqual([self.w.observe(p) for p in self.inputs],self.before)
 
-    def test_mixed_slideshow_and_email_full_and_resized(self):
+    def test_mixed_slideshow(self):
         output = self.w.path('out/slides.mp4')
         self.dispatch('slideshow','--seconds-per-photo','1','--size','160x120','--fps','1','--output',output,'--',*self.inputs)
         duration=float(run('ffprobe','-v','error','-show_entries','format=duration','-of','csv=p=0',output))
         self.assertAlmostEqual(duration,3,places=1)
-        for size in ('full','20x20'):
-            self.dispatch('resizeandsend','--size',size,'--',*self.inputs)
-        attachments=list(self.w.path('.control/data').rglob('*.tiff'))
-        self.assertTrue(attachments)
-        for path in attachments: self.assertEqual(run('magick','identify','-format','%n',path), b'1')
 
 
 class FileManagementGuiTests(unittest.TestCase):

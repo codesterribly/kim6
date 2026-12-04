@@ -15,7 +15,7 @@ from PySide6.QtWidgets import (QApplication, QWidget, QDialog, QVBoxLayout, QHBo
     QCheckBox, QTableWidget, QTableWidgetItem, QMessageBox, QFileDialog, QInputDialog,
     QProgressDialog, QHeaderView, QGroupBox, QSplitter, QSizePolicy, QTabWidget, QToolButton, QTreeWidget, QTreeWidgetItem, QDialogButtonBox, QMenu, QScrollArea, QStyle,
     QDateEdit, QTimeEdit, QDoubleSpinBox, QTextEdit, QFrame)
-from kim_recipe_core import (AUTHORED_SCHEMA, folder_label, folder_path, builtin_category, RecipeError, builtins,
+from kim_recipe_core import (RECIPE_SCHEMA, folder_label, folder_path, builtin_category, RecipeError, builtins,
                              save_users, load_users, load_library, save_library, read_portable_recipe, write_portable_recipe, read_recipe_bundle, write_recipe_bundle, merge_recipe_bundle, RecipeLibrary, library_groups, recipe_title, validate, preview, execute, handler, format_output_pattern, display_output_pattern, load_remembered_values, clear_remembered_values)
 
 
@@ -3729,7 +3729,7 @@ class RecipeWidget(QWidget):
 
     def new(self):
         if not self.protect_unsaved(): return
-        self.append_recipe({'schema': AUTHORED_SCHEMA, 'id': 'user-' + uuid.uuid4().hex, 'name': 'New Recipe', 'description': '', 'dolphin_shortcut': False,
+        self.append_recipe({'schema': RECIPE_SCHEMA, 'id': 'user-' + uuid.uuid4().hex, 'name': 'New Recipe', 'description': '', 'dolphin_shortcut': False,
             'media': 'image', 'steps': [{'op': 'file.rename_output', 'pattern': '{filename}_recipe'}],
             'destination': {'mode': 'beside'}})
 
@@ -4686,7 +4686,7 @@ class RecipeWidget(QWidget):
         if not self.protect_unsaved():
             return
         draft = {
-            'schema': AUTHORED_SCHEMA,
+            'schema': RECIPE_SCHEMA,
             'id': 'dev-draft-' + uuid.uuid4().hex[:12],
             'name': 'New Parameterized Draft',
             'description': 'Temporary parameterized Recipe draft created in development mode.',

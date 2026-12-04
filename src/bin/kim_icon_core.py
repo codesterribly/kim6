@@ -28,8 +28,7 @@ import kim_svg as svg
 import kim_recipe_image as image
 from kim_process import checkpoint, run_process, stage
 from kim_psd_source import LIMITS, source_session
-from kim_recipe_core import component, directory_binding
-from kim_process import source_token
+from kim_recipe_core import component, directory_binding, directory_identity
 from kim_process import _open_directory_chain, rename_no_replace
 
 WEBSITE_SIZES = (16, 32, 96)
@@ -1199,7 +1198,7 @@ def _zip(folder, destination, expected):
 def _verify_parent(reviewed, fd):
     parent = reviewed.destination.parent
     if (directory_binding(parent) != reviewed.parent_binding or
-            source_token(os.fstat(fd))[:2] != reviewed.parent_binding[-1]):
+            directory_identity(fd) != reviewed.parent_binding[-1]):
         raise ValueError('Destination parent changed after review')
 
 

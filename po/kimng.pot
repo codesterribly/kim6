@@ -98,15 +98,15 @@ msgstr ""
 msgid "AVIF lossy quality:"
 msgstr ""
 
-#: src/kim_webemail.desktop.in:59
+#: src/kim_webexport.desktop.in:59
 msgid "AVIF · Large (2048 px)"
 msgstr ""
 
-#: src/kim_webemail.desktop.in:64
+#: src/kim_webexport.desktop.in:64
 msgid "AVIF · Medium (1200 px)"
 msgstr ""
 
-#: src/kim_webemail.desktop.in:69
+#: src/kim_webexport.desktop.in:69
 msgid "AVIF · Small (640 px)"
 msgstr ""
 
@@ -1377,15 +1377,15 @@ msgstr ""
 msgid "JPEG scan and optimization options require JPEG output."
 msgstr ""
 
-#: src/kim_webemail.desktop.in:14
+#: src/kim_webexport.desktop.in:14
 msgid "JPEG · Large (2048 px)"
 msgstr ""
 
-#: src/kim_webemail.desktop.in:19
+#: src/kim_webexport.desktop.in:19
 msgid "JPEG · Medium (1200 px)"
 msgstr ""
 
-#: src/kim_webemail.desktop.in:24
+#: src/kim_webexport.desktop.in:24
 msgid "JPEG · Small (640 px)"
 msgstr ""
 
@@ -1641,7 +1641,7 @@ msgstr ""
 msgid "KIMng - Video frame:"
 msgstr ""
 
-#: src/kim_webemail.desktop.in:9
+#: src/kim_webexport.desktop.in:9
 msgid "KIMng - Web Export"
 msgstr ""
 
@@ -1773,15 +1773,15 @@ msgstr ""
 msgid "Overwrite with:"
 msgstr ""
 
-#: src/kim_webemail.desktop.in:29
+#: src/kim_webexport.desktop.in:29
 msgid "PNG · Large (2048 px)"
 msgstr ""
 
-#: src/kim_webemail.desktop.in:34
+#: src/kim_webexport.desktop.in:34
 msgid "PNG · Medium (1200 px)"
 msgstr ""
 
-#: src/kim_webemail.desktop.in:39
+#: src/kim_webexport.desktop.in:39
 msgid "PNG · Small (640 px)"
 msgstr ""
 
@@ -2133,10 +2133,6 @@ msgstr ""
 #: src/bin/kim_extensions_dialog.py:80 src/bin/kim_extensions_dialog.py:86
 #: src/bin/kim_extensions_dialog.py:97
 msgid "Selected source changed"
-msgstr ""
-
-#: src/kim_publication.desktop.in:54
-msgid "Send via email…"
 msgstr ""
 
 #: src/bin/kim_all:5105
@@ -2583,15 +2579,15 @@ msgstr ""
 msgid "WebP lossy quality:"
 msgstr ""
 
-#: src/kim_webemail.desktop.in:44
+#: src/kim_webexport.desktop.in:44
 msgid "WebP · Large (2048 px)"
 msgstr ""
 
-#: src/kim_webemail.desktop.in:49
+#: src/kim_webexport.desktop.in:49
 msgid "WebP · Medium (1200 px)"
 msgstr ""
 
-#: src/kim_webemail.desktop.in:54
+#: src/kim_webexport.desktop.in:54
 msgid "WebP · Small (640 px)"
 msgstr ""
 

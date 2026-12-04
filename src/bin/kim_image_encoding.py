@@ -488,6 +488,19 @@ def decode_reference_jxl(source, expected_identity, destination, timeout):
         if header[25] not in allowed_types[channels]:
             raise ValueError("JPEG XL decoder changed channel semantics")
 
+    descriptive = jxl_descriptive_metadata(
+        source, expected_identity, timeout
+    )
+
+    if descriptive:
+        verify_jxl_descriptive_metadata(
+            source,
+            expected_identity,
+            destination,
+            source_token(destination.lstat()),
+            timeout,
+        )
+
     check_source(source, expected_identity)
     return width, height
 
@@ -530,7 +543,146 @@ def qualified_tiff_structural_value(tag, value):
     )
 
 
-def reject_unqualified_jxl_metadata(
+
+def jxl_descriptive_metadata(source, expected_identity, timeout):
+    """Read group-qualified EXIF/XMP for strict comparison.
+
+    The caller must separately establish raster structure,
+    metadata-family eligibility and color compatibility.
+    """
+    import json
+
+    result = run_protected_image_encoder(
+        source,
+        expected_identity,
+        [
+            "exiftool",
+            "-j", "-G1:4", "-a", "-n", "-struct",
+            "-EXIF:all", "-XMP:all",
+            "-IPTC:all", "-JUMBF:all", "-"
+        ],
+        timeout=timeout,
+    )
+
+    if result.returncode or result.stderr.strip():
+        raise ValueError(
+            "Cannot establish JPEG XL metadata requirements"
+        )
+
+    records = json.loads(result.stdout)
+
+    if len(records) != 1:
+        raise ValueError(
+            "Unexpected JPEG XL metadata inventory"
+        )
+
+    structural = {
+        "ImageWidth", "ImageHeight",
+        "ExifImageWidth", "ExifImageHeight",
+        "BitsPerSample", "Compression",
+        "PhotometricInterpretation", "StripOffsets",
+        "SamplesPerPixel", "RowsPerStrip",
+        "StripByteCounts", "PlanarConfiguration",
+        "Predictor", "TileWidth", "TileLength",
+        "TileOffsets", "TileByteCounts",
+        "ExtraSamples", "SampleFormat",
+        "FillOrder", "ColorMap",
+        "YCbCrPositioning", "ComponentsConfiguration",
+        "XResolution", "YResolution", "ResolutionUnit",
+    }
+
+    supported_exif = {
+        "Make", "Model", "Artist", "Copyright",
+        "DateTimeOriginal", "CreateDate", "ModifyDate",
+        "OffsetTimeOriginal", "OffsetTimeDigitized",
+        "OffsetTime", "SubSecTime",
+        "SubSecTimeOriginal", "SubSecTimeDigitized",
+        "ExifVersion", "ColorSpace",
+        "Orientation",
+    }
+
+    observations = {}
+
+    for key, value in records[0].items():
+        if key == "SourceFile":
+            continue
+
+        parts = key.split(":")
+        group = parts[0]
+        tag = parts[-1]
+
+        if tag in ("Warning", "Error"):
+            raise ValueError(
+                "Metadata inspection reported a diagnostic"
+            )
+
+        if group in ("IFD0", "ExifIFD"):
+            if tag in structural:
+                continue
+
+            if tag not in supported_exif:
+                raise ValueError(
+                    "Unqualified JPEG XL EXIF field: " + key
+                )
+
+            if tag == "Orientation" and value != 1:
+                raise ValueError(
+                    "JPEG XL orientation requires qualification"
+                )
+
+        elif group.startswith("XMP-"):
+            # Preserve structured values and language
+            # alternatives in the comparison inventory.
+            if group == "XMP-x" and tag == "XMPToolkit":
+                continue
+
+        else:
+            raise ValueError(
+                "Unqualified JPEG XL metadata group: " + key
+            )
+
+        observations[key] = value
+
+    return observations
+
+
+def verify_jxl_descriptive_metadata(
+    original, original_identity,
+    result, result_identity, timeout,
+):
+    expected = jxl_descriptive_metadata(
+        original, original_identity, timeout
+    )
+
+    actual = jxl_descriptive_metadata(
+        result, result_identity, timeout
+    )
+
+    if expected != actual:
+        missing = sorted(
+            set(expected) - set(actual)
+        )
+
+        added = sorted(
+            set(actual) - set(expected)
+        )
+
+        changed = sorted(
+            key for key in set(expected) & set(actual)
+            if expected[key] != actual[key]
+        )
+
+        raise ValueError(
+            "JPEG XL metadata verification failed: "
+            + "missing=" + repr(missing)
+            + "; added=" + repr(added)
+            + "; changed=" + repr(changed)
+        )
+
+    return expected
+
+
+def _reject_legacy_jxl_metadata(
     source, expected_identity, timeout
 ):
     # TIFF stores essential raster structure in IFD0.
@@ -613,6 +765,96 @@ def reject_unqualified_jxl_metadata(
         )
 
 
+
+def reject_unqualified_jxl_metadata(
+    source, expected_identity, timeout
+):
+    """Admit only explicitly qualified photographic metadata.
+
+    Existing strict raster-only admission remains available.
+    The expanded path retains unsupported-family restrictions
+    and requires exact descriptive metadata verification.
+    """
+    try:
+        _reject_legacy_jxl_metadata(
+            source, expected_identity, timeout
+        )
+
+        return
+
+    except ValueError:
+        pass
+
+    # Explicitly reject native IPTC, JUMBF and embedded
+    # profiles. These require separate transport contracts.
+    result = run_protected_image_encoder(
+        source,
+        expected_identity,
+        [
+            "exiftool",
+            "-G1", "-s", "-a",
+            "-IPTC:all",
+            "-JUMBF:all",
+            "-ICC_Profile:all",
+            "-MakerNotes:all",
+            "-MPF:all",
+            "-Trailer:all",
+            "-"
+        ],
+        timeout=timeout,
+    )
+
+    if (
+        result.returncode
+        or result.stderr.strip()
+    ):
+        raise ValueError(
+            "Cannot establish JPEG XL metadata eligibility"
+        )
+
+    if result.stdout.strip():
+        raise ValueError(
+            "JPEG XL source contains unqualified "
+            "IPTC, ICC, auxiliary or private metadata"
+        )
+
+    # Descriptive metadata must satisfy the explicit
+    # supported-field and orientation contract.
+    metadata = jxl_descriptive_metadata(
+        source, expected_identity, timeout
+    )
+
+    if not metadata:
+        raise ValueError(
+            "JPEG XL source metadata is outside "
+            "the qualified preservation contract"
+        )
+
+    # Existing JPEG auxiliary-content checks apply
+    # independently of descriptive metadata eligibility.
+    from kim_process import open_inspection_fd
+    import os
+
+    with os.fdopen(
+        open_inspection_fd(source), "rb"
+    ) as stream:
+        signature = os.pread(
+            stream.fileno(), 12, 0
+        )
+
+    if signature.startswith(bytes((255, 216, 255))):
+        inspect_resize_preservation(
+            source, expected_identity
+        )
+    elif not protected_jxl_signature(
+        source, expected_identity
+    ):
+        raise ValueError(
+            "Expanded JPEG XL metadata preservation "
+            "is qualified only for JPEG and JPEG XL inputs"
+        )
+
+
 def encode_reference_jxl(
     source, expected_identity, destination,
     *, background_flags=(), timeout=180,
@@ -622,6 +864,10 @@ def encode_reference_jxl(
 
     require_reference_jxl()
     reject_unqualified_jxl_metadata(
+        source, expected_identity, timeout
+    )
+
+    descriptive = jxl_descriptive_metadata(
         source, expected_identity, timeout
     )
 
@@ -654,12 +900,30 @@ def encode_reference_jxl(
             timeout,
         )
 
+        if descriptive:
+            verify_jxl_descriptive_metadata(
+                source,
+                expected_identity,
+                destination,
+                source_token(destination.lstat()),
+                timeout,
+            )
+
         decode_reference_jxl(
             destination,
             source_token(destination.lstat()),
             decoded,
             timeout,
         )
+
+        if descriptive:
+            verify_jxl_descriptive_metadata(
+                source,
+                expected_identity,
+                decoded,
+                source_token(decoded.lstat()),
+                timeout,
+            )
 
         result = reference_jxl_run(
             [
@@ -1778,18 +2042,409 @@ def ordinary_conversion_admitted(plan):
     return True
 
 
-def execute_ordinary_conversion(
+_RESIZE_ALIASES = {
+    "ICB": "TGA", "VDA": "TGA", "VST": "TGA",
+    "AI": "PDF", "EPDF": "PDF", "PDFA": "PDF",
+}
+_STREAM_RESIZE_CODERS = {"JPEG", "PNG", "WEBP", "TIFF", "GIF", "BMP", "PPM", "JP2"}
+
+
+def _decode_raster_frame_records(result):
+    if result.returncode:
+        raise ValueError("ImageMagick could not decode the image")
+    records = []
+    for line in result.stdout.decode("ascii").splitlines():
+        coder, width, height = line.split()
+        if not coder.isalnum() or not all(n.isdecimal() and int(n) > 0 for n in (width, height)):
+            raise ValueError("Invalid decoded frame record")
+        records.append((coder, int(width), int(height)))
+    if not records:
+        raise ValueError("Image decoder returned no frames")
+    return records
+
+
+def verify_raster_transform_input(source, source_format):
+    """Block auxiliary layouts that the ordinary raster encoder cannot preserve."""
+    if source_format == "JPEG":
+        from kim_jpeg_lossless import _has_jpeg_auxiliary_content
+
+        if _has_jpeg_auxiliary_content(str(source)):
+            raise ValueError("Raster processing cannot safely preserve JPEG auxiliary content")
+    elif source_format in ("HEIC", "AVIF"):
+        from kim_heic_native import inspect as inspect_heic
+
+        inventory = inspect_heic(source)
+        linked_images = any(kind in (b"auxl", b"thmb") for kind, _, _ in inventory.references)
+        hdr_properties = any(
+            kind in (b"clli", b"mdcv")
+            or (kind == b"colr" and value.startswith(b"nclx")
+                and value[6:8] in (b"\0\x10", b"\0\x12"))
+            for kind, value in inventory.properties
+        )
+        if linked_images or hdr_properties or any(item.kind == b"tmap" for item in inventory.items):
+            raise ValueError("Raster processing cannot safely preserve linked images or HDR")
+
+
+def inspect_resize_preservation(source, expected_identity):
+    """Apply the ordinary raster preservation contract during planning.
+
+    Use content identification, not the filename suffix.
+    Execution independently revalidates the same restrictions.
+    """
+    import os
+
+    from kim_process import (
+        checkpoint,
+        open_inspection_fd,
+        source_token,
+        check_source,
+        run_process,
+    )
+
+    source = Path(source)
+    expected = tuple(expected_identity[:5])
+
+    checkpoint()
+    check_source(source, expected)
+
+    with os.fdopen(
+        open_inspection_fd(source), "rb"
+    ) as stream:
+        if source_token(
+            os.fstat(stream.fileno())
+        ) != expected:
+            raise ValueError(
+                "Source changed before preservation inspection"
+            )
+
+        signature = os.pread(stream.fileno(), 12, 0)
+        os.lseek(stream.fileno(), 0, os.SEEK_SET)
+
+        if signature.startswith(bytes((255, 216, 255))):
+            coder = "JPEG"
+
+        elif signature[4:8] == b"ftyp":
+            # ISO BMFF major brand is a bounded header observation.
+            # The full preservation validator still checks the
+            # container and refuses unsupported auxiliary content.
+            major_brand = signature[8:12]
+
+            if major_brand == b"avif":
+                coder = "AVIF"
+            else:
+                result = run_process(
+                    ["exiftool", "-s3", "-FileType", "-"],
+                    stdin=stream,
+                    text=True,
+                    timeout=30,
+                )
+
+                if result.returncode or not result.stdout.strip():
+                    raise ValueError(
+                        "Cannot establish container preservation eligibility"
+                    )
+
+                coder = canonical_file_type(
+                    result.stdout.strip()
+                )
+
+                if not coder:
+                    raise ValueError(
+                        "Unrecognized image container"
+                    )
+
+        else:
+            coder = None
+
+        if source_token(
+            os.fstat(stream.fileno())
+        ) != expected:
+            raise ValueError(
+                "Source changed during preservation inspection"
+            )
+
+    if coder in ("JPEG", "HEIC", "AVIF"):
+        verify_raster_transform_input(
+            source,
+            coder,
+        )
+
+    checkpoint()
+    check_source(source, expected)
+
+
+def encode_resized_image(source, identity, destination, config):
+    """Write and verify resized pixels in caller-owned scratch space."""
+    import re
+
+    from kim_process import has_apng_control_chunk, open_inspection_fd, run_process, stage
+    geometry = config["geometry"]
+    resize_filter = config["resize_filter"]
+    if resize_filter not in ("auto", "Lanczos", "Cubic", "Point"):
+        raise ValueError("Unsupported Resize resampling algorithm")
+    if type(config["auto_orient"]) is not bool or not re.fullmatch(r"[0-9x%!^<>@+-]+", geometry):
+        raise ValueError("Invalid reviewed Resize geometry")
+
+    source = Path(source)
+    suffix = source.suffix[1:].upper()
+    expected_format = _RESIZE_ALIASES.get(suffix, format_class(suffix))
+    fmt = r"%m %w %h\n"
+    identify = ["identify", "-regard-warnings", "+ping", "-format", fmt]
+    operand = "-"
+    if has_apng_control_chunk(open_inspection_fd(source)):
+        raise ValueError("Animated PNG cannot be resized safely")
+
+    stage("Inspecting source frames")
+    inspected = run_protected_image_encoder(source, identity, [*identify, operand])
+    if inspected.returncode and suffix in {"TGA", "ICB", "VDA", "VST"}:
+        operand = "TGA:-"
+        inspected = run_protected_image_encoder(source, identity, [*identify, operand])
+    originals = _decode_raster_frame_records(inspected)
+    source_format = originals[0][0]
+    expected_format = expected_format or source_format
+    verify_raster_transform_input(source, source_format)
+
+    options = ["-auto-orient"] if config["auto_orient"] else []
+    if resize_filter != "auto":
+        options.extend(("-filter", resize_filter))
+    if source_format in _STREAM_RESIZE_CODERS and operand == "-":
+        operand = f"{source_format}:fd:0"
+    icc = inspect_protected_icc(source, identity)
+    output = str(destination)
+    stage("Resizing image")
+    result = run_protected_image_encoder(
+        source, identity,
+        ["magick", operand, *options, "-resize", geometry,
+         "-format", r"%w %h\n", "-write", "info:", output],
+    )
+    if result.returncode:
+        raise ValueError("ImageMagick could not resize the image")
+    dimensions = result.stdout.decode("ascii").splitlines()
+
+    stage("Verifying resized image")
+    read_output = "TGA:-" if expected_format == "TGA" else "-"
+    with destination.open("rb") as stream:
+        actual = _decode_raster_frame_records(run_process([*identify, read_output], stdin=stream, timeout=180))
+        stream.seek(0)
+        if icc:
+            output_profile = run_process(["exiftool", "-b", "-ICC_Profile", "-"], stdin=stream, timeout=180)
+            if output_profile.returncode or output_profile.stdout != icc:
+                raise ValueError("Resize output did not retain the original color profile")
+    destination_formats = {"PBM", "PGM", "PPM", "PAM"} if expected_format == "PNM" else {expected_format}
+    if (
+        len(actual) != len(originals)
+        or any(coder not in destination_formats for coder, _, _ in actual)
+        or [f"{width} {height}" for _, width, height in actual] != dimensions
+    ):
+        raise ValueError("The Resize output format, frame count or dimensions differ from the requested result")
+
+
+def staged_resize_main(argv):
+    """Encode a reviewed Resize replacement stage."""
+    import json
+    import os
+    import subprocess
+
+    from kim_preview import verify_entry
+    from kim_process import _SHELL_GROUP, source_token
+
+    try:
+        source, destination, plan_path, _geometry, reserved_argument = argv
+
+        if reserved_argument:
+            raise ValueError("Invalid replacement stage arguments")
+        source = Path(source)
+        destination = Path(destination)
+        token = _SHELL_GROUP.set(bool(os.environ.get("KIM_JOB_STAGE")))
+        try:
+            if plan_path:
+                plan = json.loads(Path(plan_path).read_text())
+                if plan["operation"] != "resize" or plan["policy"] != "overwrite":
+                    raise ValueError("Expected a reviewed Resize replacement")
+                entry = next(entry for entry in plan["entries"] if entry["source"] == str(source))
+                verify_entry(entry)
+                config = plan["config"]
+                identity = tuple(entry["identity"][:5])
+            else:
+                raise ValueError(
+                    "Resize replacement requires an approved plan"
+                )
+
+            encode_resized_image(
+                source, identity, destination, config,
+            )
+        finally:
+            _SHELL_GROUP.reset(token)
+    except (OSError, ValueError, KeyError, StopIteration, subprocess.TimeoutExpired) as error:
+        print(str(error), file=sys.stderr)
+        return 1
+    return 0
+
+
+def _transform_arguments(operation, entry):
+    import re
+
+    if operation == "transform":
+        direction = entry["flip"]
+        if direction not in ("flip", "flop"):
+            raise ValueError("Invalid reviewed Flip or Flop direction")
+        return ["-" + direction]
+    angle = entry["angle"]
+    if angle == "EXIF":
+        return ["-auto-orient"]
+    if not re.fullmatch(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)", angle):
+        raise ValueError("Invalid reviewed Rotate angle")
+    return ["-rotate", angle]
+
+
+def verify_reviewed_transform(plan, entries=None):
+    """Validate the native plan and its selected sources before staging."""
+    import os
+    from kim_preview import physical_target_key, verify_entry, verify_plan
+
+    operation = plan["operation"]
+    policy = plan["policy"]
+    if operation not in ("transform", "rotate-batch") or policy not in ("create", "overwrite"):
+        raise ValueError("Invalid reviewed transformation plan")
+    if entries is None:
+        verify_plan(plan)
+        entries = plan["entries"]
+        if plan["total"] != len(entries):
+            raise ValueError("Incomplete reviewed transformation")
+    sources = set()
+    destinations = set()
+    for entry in entries:
+        verify_entry(entry)
+        source = entry["source"]
+        source_key = tuple(entry["identity"][:2])
+        destination = physical_target_key(entry["target"])
+        if (
+            entry["status"] != "change" or entry["publication"] != policy
+            or source_key in sources or destination in destinations
+            or (policy == "overwrite" and entry["target"] != source)
+            or (policy == "create" and entry["destination"]["entry"] is not None)
+        ):
+            raise ValueError("Invalid or repeated reviewed transformation entry")
+        sources.add(source_key)
+        destinations.add(destination)
+        if os.lstat(source).st_atime_ns != entry["atime_ns"]:
+            raise ValueError("Source access time changed after review")
+        if entry.get("preservation_class") == "Blocked":
+            raise ValueError("Blocked transformation")
+        if entry["method"] not in ("lossless", "preserved", "reencode"):
+            raise ValueError("Invalid reviewed transformation method")
+        if entry["method"] == "preserved" and not isinstance(entry.get("preservation"), dict):
+            raise ValueError("Missing reviewed preservation plan")
+        _transform_arguments(operation, entry)
+
+
+def _transform_profiles(result):
+    import json
+    import re
+
+    if result.returncode:
+        raise ValueError("Cannot inspect the transformation ICC profile")
+    records, = json.loads(result.stdout)
+    values = {value for name, value in records.items() if name.split(":")[-1] == "ICC_Profile"}
+    if len(values) > 1 or any(
+        not isinstance(value, str) or not re.fullmatch(r"-|base64:[A-Za-z0-9+/=]+", value)
+        for value in values
+    ):
+        raise ValueError("Ambiguous transformation ICC profile")
+    return values - {"-"}
+
+
+def encode_reviewed_transform(plan, entry, destination):
+    """Run only the saved method in the selected image's approved plan."""
+    import os
+    from kim_jpeg_lossless import execute_lossless_transform, execute_preserved_transform
+    from kim_process import has_apng_control_chunk, open_inspection_fd, run_process, stage
+
+    verify_reviewed_transform(plan, [entry])
+    source = Path(entry["source"])
+    identity = tuple(entry["identity"][:5])
+    arguments = _transform_arguments(plan["operation"], entry)
+    method = entry["method"]
+    if has_apng_control_chunk(open_inspection_fd(source)):
+        raise ValueError("Animated PNG cannot be transformed safely")
+    identify = ["identify", "-regard-warnings", "+ping", "-format", r"%m %w %h\n"]
+    with_targa_hint = source.suffix.lower() in (".tga", ".icb", ".vda", ".vst")
+    operand = "-"
+    result = run_protected_image_encoder(source, identity, [*identify, operand])
+    if result.returncode and with_targa_hint:
+        operand = "TGA:-"
+        result = run_protected_image_encoder(source, identity, [*identify, operand])
+    originals = _decode_raster_frame_records(result)
+    coder = originals[0][0]
+    if any(frame[0] != coder for frame in originals):
+        raise ValueError("Mixed-format transformation frames")
+
+    profile_args = ["exiftool", "-j", "-b", "-f", "-a", "-G1:4", "-ICC_Profile", "--"]
+    profiles = _transform_profiles(run_protected_image_encoder(source, identity, [*profile_args, "-"]))
+    stage("Transforming image")
+    if method == "preserved":
+        width, height = execute_preserved_transform(
+            source, destination, entry["preservation"], entry.get("exif_orientation", 1),
+            expected_identity=tuple(entry["identity"]),
+        )
+        expected = [f"{width} {height}"]
+    elif method == "lossless":
+        width, height = execute_lossless_transform(
+            source, destination, arguments[0], arguments[1] if len(arguments) == 2 else "",
+            expected_identity=tuple(entry["identity"]),
+        )
+        expected = [f"{width} {height}"]
+    else:
+        verify_raster_transform_input(source, coder)
+        result = run_protected_image_encoder(
+            source, identity,
+            ["magick", operand, *arguments, "-format", r"%w %h\n", "-write", "info:",
+             f"{coder}:{destination}"],
+        )
+        if result.returncode:
+            raise ValueError("ImageMagick could not transform the reviewed image")
+        expected = result.stdout.decode("ascii").splitlines()
+        if arguments[0] in ("-flip", "-flop", "-rotate"):
+            angle = float(arguments[1]) % 360 if arguments[0] == "-rotate" else 0
+            if angle in (0, 90, 180, 270):
+                dimensions = [f"{h} {w}" if angle in (90, 270) else f"{w} {h}" for _, w, h in originals]
+                if dimensions != expected:
+                    raise ValueError("Unexpected geometry for the reviewed orthogonal transform")
+
+    stage("Verifying transformed image")
+    with destination.open("rb") as stream:
+        actual = _decode_raster_frame_records(run_process([*identify, operand], stdin=stream, timeout=180))
+    if (
+        len(actual) != len(originals) or any(frame[0] != coder for frame in actual)
+        or [f"{width} {height}" for _, width, height in actual] != expected
+    ):
+        raise ValueError("Unexpected transformed format, dimensions or frame count")
+    if _transform_profiles(run_process([*profile_args, str(destination)], timeout=180)) != profiles:
+        raise ValueError("Transformed image did not preserve its ICC profile")
+    verify_reviewed_transform(plan, [entry])
+    os.chmod(destination, entry["identity"][5] & 0o7777)
+    if plan["operation"] == "rotate-batch":
+        os.utime(destination, ns=(entry["atime_ns"], entry["identity"][3]))
+
+
+def _reviewed_resize_admitted(plan):
+    return plan.get("policy") == "create" and bool(plan.get("entries"))
+
+
+def execute_reviewed_image_batch(
     plan,
     *,
     progress=None,
     item_finished=None,
     cancelled=None,
 ):
-    """Execute a complete qualified, approved conversion batch.
+    """Execute a qualified image batch using its reviewed publication paths.
 
     All output filenames are binding. No source replacement,
     late renumbering or unreviewed publication is permitted.
     """
+
+    import os
 
     from kim_preview import (
         verify_plan,
@@ -1803,12 +2458,27 @@ def execute_ordinary_conversion(
         inspection_context,
     )
 
-    if not ordinary_conversion_admitted(plan):
-        raise ValueError(
-            "Batch is outside qualified ordinary conversion scope"
-        )
+    operation = plan.get("operation")
+    resize = operation == "resize"
+    transform = operation in ("transform", "rotate-batch")
+    if transform:
+        admitted = plan.get("policy") == "create"
+    elif resize:
+        admitted = _reviewed_resize_admitted(plan)
+    else:
+        admitted = ordinary_conversion_admitted(plan)
+    if not admitted:
+        raise ValueError("Batch is outside qualified reviewed image execution")
 
-    verify_plan(plan)
+    if resize:
+        from kim_preview import classified_plan_inventory
+
+        sources = [entry["source"] for entry in plan["entries"] + plan["excluded_entries"]]
+        classified_plan_inventory(plan, "resize", "create", plan["config"], sources)
+    elif transform:
+        verify_reviewed_transform(plan)
+    else:
+        verify_plan(plan)
 
     config = plan["config"]
     entries = plan["entries"]
@@ -1877,7 +2547,7 @@ def execute_ordinary_conversion(
 
                     stage_path = (
                         Path(workspace) / (
-                            "output." + config["format"]
+                            "output" + target.suffix if resize or transform else "output." + config["format"]
                         )
                     )
 
@@ -1889,11 +2559,13 @@ def execute_ordinary_conversion(
                             "Encoding and verifying output",
                         )
 
-                    encode_reviewed_still_entry(
-                        entry,
-                        stage_path,
-                        config,
-                    )
+                    if resize:
+                        encode_resized_image(source, tuple(entry["identity"][:5]), stage_path, config)
+                        os.chmod(stage_path, entry["identity"][5] & 0o7777)
+                    elif transform:
+                        encode_reviewed_transform(plan, entry, stage_path)
+                    else:
+                        encode_reviewed_still_entry(entry, stage_path, config)
 
                     checkpoint()
 
@@ -1905,6 +2577,8 @@ def execute_ordinary_conversion(
                             "Publishing approved output",
                         )
 
+                    if transform:
+                        verify_reviewed_transform(plan, [entry])
                     try:
                         publish_reviewed_derivative(
                             entry,
@@ -1939,8 +2613,8 @@ def execute_ordinary_conversion(
     return results
 
 
-def ordinary_conversion_batch_main(argv):
-    """Consume the exact approved Convert plan."""
+def reviewed_image_batch_main(argv, operation):
+    """Consume an approved image operation plan."""
 
     import json
     import os
@@ -1948,20 +2622,29 @@ def ordinary_conversion_batch_main(argv):
     from kim_preview import verify_plan
     from kim_job import requires_actionable_result
 
-    if len(argv) != 1:
+    if len(argv) < 1 or (operation == "convert" and len(argv) != 1):
         return 2
 
-    plan = json.loads(
-        Path(argv[0]).read_text()
-    )
-
-    if not ordinary_conversion_admitted(plan):
-        # Return before execution or publication. The
-        # existing specialized executor owns this batch.
-        return 78
-
     try:
+        plan = json.loads(Path(argv[0]).read_text())
+        if plan.get("operation") != operation:
+            raise ValueError("Approved image operation does not match")
+        if operation == "resize":
+            from kim_preview import classified_plan_inventory
+
+            _, geometry, resize_filter, auto_orient, *sources = argv
+            config = dict(geometry=geometry, resize_filter=resize_filter, auto_orient=bool(auto_orient))
+            classified_plan_inventory(plan, operation, "create", config, sources)
+        elif operation in ("rotate-batch", "transform"):
+            verify_reviewed_transform(plan)
+        elif not ordinary_conversion_admitted(plan):
+            # Already-qualified specialized Convert paths own these batches.
+            return 78
         verify_plan(plan)
+        action = {"resize": "Resize", "convert": "Convert", "rotate-batch": "Rotate",
+                  "transform": "Flip and Flop"}[operation]
+        initial = {"resize": "Resizing", "convert": "Converting", "rotate-batch": "Rotating",
+                   "transform": "Transforming"}[operation]
 
         graphical = bool(
             os.environ.get("DISPLAY")
@@ -1971,7 +2654,7 @@ def ordinary_conversion_batch_main(argv):
         if not graphical:
             app = None
 
-            if any(
+            if operation == "convert" and any(
                 format_class(
                     entry["preview_source"]["format"]
                 ) == "SVG"
@@ -1987,7 +2670,7 @@ def ordinary_conversion_batch_main(argv):
                     or QApplication([])
                 )
 
-            results = execute_ordinary_conversion(plan)
+            results = execute_reviewed_image_batch(plan)
 
         else:
             from PySide6.QtCore import QThread, Signal
@@ -2016,7 +2699,7 @@ def ordinary_conversion_batch_main(argv):
                 def run(self):
                     try:
                         self.results = (
-                            execute_ordinary_conversion(
+                            execute_reviewed_image_batch(
                                 plan,
                                 progress=self.progressed.emit,
                                 item_finished=self.item_done.emit,
@@ -2027,19 +2710,19 @@ def ordinary_conversion_batch_main(argv):
                         self.error = str(error)
 
             dialog = create_job_progress_dialog(
-                "Converting selected images…",
+                f"{initial} selected images…",
                 "Cancel",
                 0,
                 total,
             )
 
-            dialog.setWindowTitle("KIMng - Convert")
+            dialog.setWindowTitle(f"KIMng - {action}")
 
             worker = Worker(dialog)
 
             controller = BatchProgressController(
                 dialog,
-                "Convert images",
+                f"{action} images",
                 total,
             )
 
@@ -2058,7 +2741,7 @@ def ordinary_conversion_batch_main(argv):
 
             if worker.results is None:
                 raise RuntimeError(
-                    "Conversion ended without execution results."
+                    f"{action} ended without execution results."
                 )
 
             results = worker.results
@@ -2083,7 +2766,7 @@ def ordinary_conversion_batch_main(argv):
         )
 
         report = build_batch_result(
-            "Convert",
+            action,
             entries,
             [
                 entry["source"]
@@ -2100,10 +2783,11 @@ def ordinary_conversion_batch_main(argv):
             if graphical:
                 batch_result_dialog(report).exec()
             else:
-                print(
-                    batch_result_details(report),
-                    file=sys.stderr,
-                )
+                from kim_job import batch_result_rows
+
+                for label, count in batch_result_rows(report):
+                    print(f"{label}: {count}", file=sys.stderr)
+                print(batch_result_details(report), file=sys.stderr)
 
         if report["failed"]:
             return 1
@@ -2126,7 +2810,16 @@ def ordinary_conversion_batch_main(argv):
 
 def main(argv):
     if argv[:1] == ["ordinary-convert-batch"]:
-        return ordinary_conversion_batch_main(argv[1:])
+        return reviewed_image_batch_main(argv[1:], "convert")
+
+    if argv[:1] == ["reviewed-resize-batch"]:
+        return reviewed_image_batch_main(argv[1:], "resize")
+
+    if argv[:1] == ["reviewed-transform-batch"] and len(argv) == 3:
+        return reviewed_image_batch_main(argv[2:], argv[1])
+
+    if argv[:1] == ["staged-resize"]:
+        return staged_resize_main(argv[1:])
 
     if argv[:1] == ["staged-convert"]:
         return staged_conversion_main(argv[1:])

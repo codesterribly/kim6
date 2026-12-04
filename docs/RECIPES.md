@@ -219,7 +219,7 @@ Built-in Recipes are protected. Use **Duplicate** to create an editable user cop
 
 - **Root:** User Recipes assigned to **Root** receive direct shortcuts in Dolphin's **KIMng - Recipes** submenu.
 - **Named folders and Unfiled:** Organize Recipes in the Editor and Runner without cluttering Dolphin with nested submenus. Drag a saved user Recipe onto a folder or use **Move to Folder…** to reorganize it.
-- **Import/Export:** Export individual Recipes (portable JSON without local folder IDs or remembered answers) or full user-library bundles (`kind: "kimng-recipe-bundle"`). Both **schema 3** (fixed Recipes) and **schema 4** (Recipes with parameters and conditional operations) are validated on import; importing never silently replaces an existing Recipe.
+- **Import/Export:** Export individual Recipes (portable JSON without local folder IDs or remembered answers) or full user-library bundles (`kind: "kimng-recipe-bundle"`). All Recipes use **schema 4**, including fixed Recipes and Recipes with parameters and conditional operations. Imported Recipes are strictly validated; importing never silently replaces an existing Recipe.
 
 ## Complete operation reference (30 operations)
 

@@ -710,9 +710,82 @@ def planned_srgb_profile():
         checkpoint()
         return copy.deepcopy(previous[1])
 
-    profile = json.loads(run([
-        'exiftool', '-json', '-ICC_Profile:all', path
-    ]))[0]
+    # The installed color profile is a processing resource,
+    # not a user-selected photographic source. Read it through
+    # a dedicated descriptor rather than source preparation.
+    import stat
+    from pathlib import Path
+
+    profile_path = Path(path).resolve(strict=True)
+    trusted_root = Path('/usr/share/color')
+
+    trusted = (
+        profile_path.is_relative_to(trusted_root)
+        and all(
+            parent.stat().st_uid == 0
+            and not parent.stat().st_mode & 0o022
+            for parent in profile_path.parents
+        )
+    )
+
+    if trusted:
+        resource_fd = os.open(
+            profile_path,
+            os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK,
+        )
+    else:
+        resource_fd = open_inspection_fd(profile_path)
+
+    try:
+        opened = os.fstat(resource_fd)
+
+        if (
+            not stat.S_ISREG(opened.st_mode)
+            or opened.st_size <= 0
+            or opened.st_size > 16 * 1024 * 1024
+            or inspection_identity(opened) != before
+        ):
+            raise RecipeError(
+                'Invalid or changed sRGB profile'
+            )
+
+        if trusted and (
+            opened.st_uid != 0
+            or opened.st_mode & 0o022
+        ):
+            raise RecipeError(
+                'Unsafe installed sRGB profile permissions'
+            )
+
+        arguments = [
+            'exiftool', '-json', '-ICC_Profile:all', '-'
+        ]
+
+        result = run_process(
+            arguments,
+            stdin=resource_fd,
+            timeout=TOOL_TIMEOUT,
+            text=True,
+        )
+
+        if result.returncode or result.stderr.strip():
+            raise RecipeError(
+                'Could not inspect installed sRGB profile: '
+                + result.stderr.strip()
+            )
+
+        profile = json.loads(result.stdout)[0]
+
+        if (
+            inspection_identity(os.fstat(resource_fd)) != before
+            or inspection_identity(os.stat(path)) != before
+        ):
+            raise RecipeError(
+                'sRGB profile changed during inspection'
+            )
+
+    finally:
+        os.close(resource_fd)
 
     profile.pop('SourceFile', None)
 

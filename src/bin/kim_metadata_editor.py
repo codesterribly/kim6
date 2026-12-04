@@ -1504,7 +1504,7 @@ class MetadataEditor(QMainWindow, ListThumbnails):
 
         self.splitter = QSplitter(Qt.Horizontal)
         self.left_panel = QWidget()
-        self.left_panel.setMinimumWidth(220)
+        self.left_panel.setMinimumWidth(0)
         left = QVBoxLayout(self.left_panel)
         left.setContentsMargins(0, 0, 5, 0)
         self.image_splitter = QSplitter(Qt.Vertical)
@@ -1540,8 +1540,12 @@ class MetadataEditor(QMainWindow, ListThumbnails):
         preview_layout.setContentsMargins(0, 0, 0, 0)
         self.preview = QLabel("Image preview")
         self.preview.setAlignment(Qt.AlignCenter)
-        self.preview.setMinimumSize(40, 40)
-        self.preview.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+        self.preview.setMinimumSize(40, 90)
+        self.preview.setMaximumHeight(200)
+        self.preview.setSizePolicy(
+            QSizePolicy.Ignored,
+            QSizePolicy.Preferred,
+        )
         self.preview.setWordWrap(True)
         self.preview.setStyleSheet("border: 1px solid palette(mid); border-radius: 4px;")
         preview_layout.addWidget(self.preview, 1)
@@ -1556,12 +1560,13 @@ class MetadataEditor(QMainWindow, ListThumbnails):
         self.image_info = QLabel("Reading image information…")
         self.image_info.setWordWrap(True)
         preview_layout.addWidget(self.image_info)
-        self.preview_panel.setMinimumHeight(155)
+        self.preview_panel.setMinimumHeight(120)
+        self.preview_panel.setMaximumHeight(300)
         self.image_splitter.addWidget(self.preview_panel)
         self.image_splitter.addWidget(self.image_list_panel)
-        self.image_splitter.setStretchFactor(0, 3)
-        self.image_splitter.setStretchFactor(1, 2)
-        self.image_splitter.setSizes([360, 220])
+        self.image_splitter.setStretchFactor(0, 1)
+        self.image_splitter.setStretchFactor(1, 4)
+        self.image_splitter.setSizes([220, 600])
         left.addWidget(self.image_splitter, 1)
         self.splitter.addWidget(self.left_panel)
 
@@ -1746,11 +1751,13 @@ class MetadataEditor(QMainWindow, ListThumbnails):
         self.tabs.currentChanged.connect(self._editor_tab_changed)
         self.splitter.addWidget(self.tabs)
         self.splitter.setStretchFactor(0, 1)
-        self.splitter.setStretchFactor(1, 3)
+        self.splitter.setStretchFactor(1, 4)
         self.splitter.setHandleWidth(7)
         self.splitter.setChildrenCollapsible(False)
-        self.splitter.setSizes([340, 760])
+        self.splitter.setSizes([220, 880])
         layout.addWidget(self.splitter, 1)
+
+        self._initialize_metadata_sidebar()
 
         self.current_preview_path = None
         self.splitter.splitterMoved.connect(self._splitter_moved)
@@ -2439,7 +2446,47 @@ class MetadataEditor(QMainWindow, ListThumbnails):
             del self.gps_drafts[path]
             self._refresh_pending()
 
-    def add_gps_location(self):
+    def focus_image_path(self, path):
+        """Focus an already-loaded image without changing selection or drafts."""
+        target = _source_path(Path(path).expanduser())
+        row = self._path_rows.get(target)
+        if row is None:
+            return False
+        self.file_list.setCurrentRow(row, QItemSelectionModel.NoUpdate)
+        self.file_list.set_editing_row(row)
+        self.file_list.scrollToItem(self.file_list.item(row))
+        return True
+
+    def apply_external_gps_proposal(self, path, proposal):
+        """Attach a validated GPS proposal to an already-loaded image without losing drafts."""
+        if self._closing or self._gps_dialog is not None:
+            return False
+        target = _source_path(Path(path).expanduser())
+        if target not in self._path_rows or proposal is None or proposal.get('source') != target:
+            return False
+        if target in self.gps_drafts:
+            answer = QMessageBox.question(
+                self, 'Replace GPS proposal',
+                'Replace the existing GPS proposal with a newly inspected proposal?',
+                QMessageBox.Yes | QMessageBox.Cancel, QMessageBox.Cancel)
+            if answer != QMessageBox.Yes:
+                self.focus_image_path(target)
+                self.show()
+                self.raise_()
+                self.activateWindow()
+                self.form_scroll.ensureWidgetVisible(self.gps_section)
+                return False
+        self.gps_drafts[target] = proposal
+        self.focus_image_path(target)
+        self._refresh_pending()
+        self._refresh_gps_section()
+        self.show()
+        self.raise_()
+        self.activateWindow()
+        self.form_scroll.ensureWidgetVisible(self.gps_section)
+        return True
+
+    def add_gps_location(self, initial_position=None):
         if self._closing or self._gps_dialog is not None: return
         path = self._active_path()
         if not path: return
@@ -2454,21 +2501,38 @@ class MetadataEditor(QMainWindow, ListThumbnails):
                 'Replace the existing GPS proposal with a newly inspected proposal?',
                 QMessageBox.Yes | QMessageBox.Cancel, QMessageBox.Cancel)
             if answer != QMessageBox.Yes: return
+        initial = None
+        if existing is not None:
+            initial = dict(existing['input'])
+        elif (
+            isinstance(initial_position, (tuple, list))
+            and len(initial_position) == 2
+            and all(isinstance(v, (int, float)) for v in initial_position)
+        ):
+            initial = dict(snapshot.get('initial') or {})
+            initial['method'] = 'manual'
+            initial['latitude'] = str(initial_position[0])
+            initial['longitude'] = str(initial_position[1])
+            initial.setdefault('altitude', '')
+            initial.setdefault('direction', '')
         from kim_location_dialog import LocationDialog
-        dialog = LocationDialog('apply', [path], 'proposal', None,
-                                initial=existing['input'] if existing else None)
+        dialog = LocationDialog('apply', [path], 'proposal', None, initial=initial)
         dialog.setParent(self, dialog.windowFlags())
         dialog.finished.connect(dialog.deleteLater)
         self._gps_dialog = dialog
         try:
             accepted = dialog.exec() == QDialog.Accepted
             if accepted and not self._closing and dialog.proposal is not None:
-                problem = proposal_problem(dialog.proposal)
-                if problem:
-                    QMessageBox.warning(self, 'GPS proposal changed', problem)
+                if dialog.proposal.get('source') != path:
+                    QMessageBox.warning(self, 'GPS proposal mismatch',
+                                        'GPS proposal belongs to a different image.')
                 else:
-                    self.gps_drafts[path] = dialog.proposal
-                    self._refresh_pending()
+                    problem = proposal_problem(dialog.proposal)
+                    if problem:
+                        QMessageBox.warning(self, 'GPS proposal changed', problem)
+                    else:
+                        self.gps_drafts[path] = dialog.proposal
+                        self._refresh_pending()
         finally:
             self._gps_dialog = None
             dialog.reject()
@@ -2500,7 +2564,7 @@ class MetadataEditor(QMainWindow, ListThumbnails):
         if self._closing or path != self._active_path():
             return
 
-        self.add_gps_location()
+        self.add_gps_location(initial_position=position)
 
     def view_gps_on_map(self):
         """Inspect GPS without changing the Editor's pending drafts."""
@@ -2942,6 +3006,10 @@ class MetadataEditor(QMainWindow, ListThumbnails):
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
+        from PySide6.QtCore import QTimer
+        QTimer.singleShot(
+            0, self._limit_metadata_sidebar
+        )
         self._refresh_preview()
         QTimer.singleShot(0, self._refresh_preview)
 
@@ -3747,6 +3815,63 @@ class MetadataEditor(QMainWindow, ListThumbnails):
             return
         self._persist_splitter_sizes()
         super().closeEvent(event)
+
+
+    def _limit_metadata_sidebar(self, *_):
+        if not hasattr(self, "splitter"):
+            return
+
+        if not hasattr(self, "left_panel"):
+            return
+
+        splitter = self.splitter
+
+        if splitter.count() != 2:
+            return
+
+        available = (
+            splitter.contentsRect().width()
+            - splitter.handleWidth()
+        )
+
+        if available <= 0:
+            return
+
+        target = max(1, available // 5)
+
+        self.left_panel.setMinimumWidth(0)
+        self.left_panel.setMaximumWidth(target)
+        self.left_panel.setMinimumWidth(target)
+
+        sizes = splitter.sizes()
+
+        if len(sizes) == 2 and sizes[0] != target:
+            splitter.setSizes([
+                target,
+                available - target,
+            ])
+
+    def _initialize_metadata_sidebar(self):
+        from PySide6.QtCore import QTimer
+        from PySide6.QtWidgets import QSizePolicy
+
+        self.left_panel.setMinimumWidth(0)
+
+        self.left_panel.setSizePolicy(
+            QSizePolicy.Ignored,
+            QSizePolicy.Expanding,
+        )
+
+        self.splitter.setStretchFactor(0, 0)
+        self.splitter.setStretchFactor(1, 1)
+
+        self.splitter.splitterMoved.connect(
+            self._limit_metadata_sidebar
+        )
+
+        QTimer.singleShot(
+            0, self._limit_metadata_sidebar
+        )
 
 
 def main(argv=None):
