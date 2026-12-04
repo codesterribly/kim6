@@ -1,5 +1,5 @@
 """Small native review display helpers. These never change processing plans."""
-from PySide6.QtCore import QByteArray, QDataStream, QRect, QSettings, QSize, Signal, Qt
+from PySide6.QtCore import QByteArray, QDataStream, QRect, QSettings, QSize, Signal, Qt, QThread, Slot
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import (
     QApplication, QComboBox, QDialogButtonBox, QFileDialog, QHBoxLayout, QLabel,
@@ -56,6 +56,154 @@ def remember_dialog_size(dialog, name, default_size):
         size = default_size
     _resize_to_screen(dialog, size)
     dialog.finished.connect(lambda _: settings.setValue('size', dialog.size()))
+
+
+
+def remember_image_review_size(dialog, name, table):
+    """Remember adaptive image-review geometry.
+
+    Default dimensions derive from the native font,
+    thumbnail size, inventory columns and layout.
+
+    Previously saved user-adjusted dimensions take
+    precedence, subject to screen and minimum-size
+    constraints. Window placement belongs to KDE.
+    """
+    from PySide6.QtWidgets import QHeaderView, QStyle
+
+    dialog.ensurePolished()
+
+    if dialog.layout() is not None:
+        dialog.layout().activate()
+
+    settings = QSettings('KIMng', name)
+
+    saved = settings.value('size')
+
+    if isinstance(saved, QSize) and not saved.isEmpty():
+        _resize_to_screen(dialog, saved)
+
+    else:
+        metrics = table.fontMetrics()
+        em = max(1, metrics.horizontalAdvance('M'))
+
+        style = table.style()
+
+        spacing = max(
+            0,
+            style.pixelMetric(QStyle.PM_LayoutHorizontalSpacing),
+        )
+
+        scroll_width = style.pixelMetric(
+            QStyle.PM_ScrollBarExtent
+        )
+
+        header = table.horizontalHeader()
+        width = scroll_width + 2 * table.frameWidth()
+
+        for column in range(table.columnCount()):
+            if table.isColumnHidden(column):
+                continue
+
+            item = table.horizontalHeaderItem(column)
+            heading = item.text() if item is not None else ''
+
+            heading_width = (
+                metrics.horizontalAdvance(heading)
+                + 3 * spacing
+            )
+
+            if heading in ('Original', 'Planned'):
+                # Reserve useful filename space without
+                # expanding to arbitrary filename lengths.
+                filename_width = 16 * em
+
+                if heading == 'Original':
+                    filename_width += (
+                        table.iconSize().width()
+                        + spacing
+                    )
+
+                width += max(
+                    heading_width,
+                    filename_width + 2 * spacing,
+                )
+
+            elif (
+                header.sectionResizeMode(column)
+                == QHeaderView.ResizeToContents
+            ):
+                width += max(
+                    heading_width,
+                    min(
+                        table.sizeHintForColumn(column),
+                        18 * em,
+                    ),
+                )
+
+            else:
+                width += max(
+                    heading_width,
+                    9 * em,
+                )
+
+        # Account for the native layout surrounding the
+        # table, including nested review containers.
+        widget = table
+
+        while widget is not None and widget is not dialog:
+            parent = widget.parentWidget()
+
+            if parent is None:
+                break
+
+            layout = parent.layout()
+
+            if layout is not None:
+                margins = layout.contentsMargins()
+                width += margins.left() + margins.right()
+
+            widget = parent
+
+        minimum = dialog.minimumSizeHint()
+
+        width = max(width, minimum.width())
+
+        row_height = max(
+            table.verticalHeader().defaultSectionSize(),
+            table.iconSize().height() + 2 * spacing,
+            metrics.height() + 2 * spacing,
+        )
+
+        visible_rows = min(
+            5,
+            max(3, table.rowCount()),
+        )
+
+        desired_table_height = (
+            header.sizeHint().height()
+            + visible_rows * row_height
+            + 2 * table.frameWidth()
+        )
+
+        extra_height = max(
+            0,
+            desired_table_height
+            - table.minimumSizeHint().height(),
+            desired_table_height
+            - table.minimumHeight(),
+        )
+
+        height = minimum.height() + extra_height
+
+        _resize_to_screen(
+            dialog,
+            QSize(width, height),
+        )
+
+    dialog.finished.connect(
+        lambda _: settings.setValue('size', dialog.size())
+    )
 
 
 def restore_review_geometry(dialog, settings, default_size):
@@ -319,6 +467,90 @@ class DestinationControls(QWidget):
             self.feedback.setText(str(error))
         else:
             self.submitted.emit(directory)
+
+
+
+class DestinationReviewLifecycle:
+    """Shared destination editing and approval invalidation.
+
+    Directory validation remains with DestinationControls.
+    Planning and approval remain with the consuming action.
+    """
+
+    def __init__(
+        self,
+        controls,
+        parent,
+        *,
+        invalidate,
+        replan,
+        unchanged,
+        debounce_ms=300,
+    ):
+        from PySide6.QtCore import QTimer
+
+        self.controls = controls
+        self.invalidate = invalidate
+        self.replan = replan
+        self.unchanged = unchanged
+
+        self.directory = controls.entry.text()
+        self.dirty = False
+        self.closed = False
+
+        self.timer = QTimer(parent)
+        self.timer.setSingleShot(True)
+        self.timer.setInterval(debounce_ms)
+        self.timer.timeout.connect(self.submit)
+
+        controls.edited.connect(self.edited)
+        controls.submitted.connect(self.submitted)
+
+        parent.finished.connect(self.close)
+
+    def edited(self, *_):
+        if self.closed:
+            return
+
+        self.dirty = True
+        self.invalidate()
+        self.timer.start()
+
+    def submit(self, *_):
+        self.timer.stop()
+
+        if self.closed or not self.dirty:
+            return
+
+        self.controls.submit()
+
+    def submitted(self, directory):
+        self.timer.stop()
+
+        if self.closed:
+            return
+
+        if directory == self.directory:
+            self.controls.set_current(directory)
+
+            if self.dirty:
+                self.dirty = False
+                self.unchanged()
+
+            return
+
+        self.directory = directory
+        self.dirty = False
+
+        self.controls.set_current(directory)
+        self.replan(directory)
+
+    def close(self, *_):
+        if self.closed:
+            return
+
+        self.closed = True
+        self.timer.stop()
 
 
 class RecipeReviewSummary(QWidget):
@@ -1184,6 +1416,83 @@ def fit_transform_review_rows(table, maximum_rows=6):
     table.setFixedHeight(height)
 
 
+
+class ReviewPreviewTask(QThread):
+    """One interruptible preview task with GUI-thread delivery.
+
+    The operation produces data only. Its completion callback
+    runs in the owning GUI thread and never authorizes publication.
+    """
+
+    def __init__(self, operation, completed, parent):
+        super().__init__(parent)
+
+        self.operation = operation
+        self.completed = completed
+        self.value = None
+        self.error = ""
+        self.was_cancelled = False
+
+        self.finished.connect(
+            self._deliver,
+            Qt.ConnectionType.QueuedConnection,
+        )
+
+    def run(self):
+        from kim_process import (
+            checkpoint,
+            inspection_context,
+            ProcessCancelled,
+        )
+
+        try:
+            with inspection_context(
+                cancelled=self.isInterruptionRequested
+            ):
+                checkpoint()
+                self.value = self.operation()
+                checkpoint()
+
+        except ProcessCancelled:
+            self.was_cancelled = True
+            self.value = None
+
+        except Exception as error:
+            self.error = str(error)
+            self.value = None
+
+        finally:
+            self.operation = None
+
+    @Slot()
+    def _deliver(self):
+        callback = self.completed
+        self.completed = None
+
+        try:
+            if callback is not None:
+                callback(
+                    self,
+                    self.value,
+                    self.error,
+                    self.was_cancelled
+                    or self.isInterruptionRequested(),
+                )
+        finally:
+            self.value = None
+            self.deleteLater()
+
+    def discard(self, *, wait=False):
+        """Invalidate queued delivery before owner destruction."""
+        self.completed = None
+        self.requestInterruption()
+
+        if wait:
+            self.wait()
+            self.value = None
+            self.deleteLater()
+
+
 class TransformReviewPreview(QWidget):
     """Selected-image preview loading with bounded retained images.
 
@@ -1222,6 +1531,10 @@ class TransformReviewPreview(QWidget):
         self.generation += 1
         self.requested = None
         self.timer.stop()
+
+        if self.worker is not None:
+            self.worker.requestInterruption()
+
         self.comparison.clear()
 
     def close_preview(self, *_):
@@ -1231,11 +1544,17 @@ class TransformReviewPreview(QWidget):
         self.timer.stop()
         self.cache.clear()
 
+        if self.worker is not None:
+            self.worker.requestInterruption()
+
     def request(self, item):
         self.generation += 1
         self.timer.stop()
 
         self.requested = dict(item)
+
+        if self.worker is not None:
+            self.worker.requestInterruption()
 
         self.comparison.show_images(
             item.get("original"),
@@ -1258,7 +1577,6 @@ class TransformReviewPreview(QWidget):
         if self.worker is not None:
             return
 
-        from PySide6.QtCore import QObject, QThread, Signal
         from PySide6.QtGui import QTransform
 
         item = self.requested
@@ -1340,79 +1658,90 @@ class TransformReviewPreview(QWidget):
             )
             return
 
-        class PreviewThread(QThread):
-            result = Signal(int, object, object, object, str)
+        def render():
+            from kim_photo_selection import read_thumbnail
+            from kim_preview import identity
+            from kim_process import checkpoint
 
-            def run(thread):
-                from kim_photo_selection import read_thumbnail
-                from kim_preview import identity
+            original, stamp = read_thumbnail(
+                source,
+                QSize(edge, edge),
+                auto_orient=False,
+                allow_upscale=False,
+            )
 
-                try:
-                    original, stamp = read_thumbnail(
-                        source,
-                        QSize(edge, edge),
-                        auto_orient=False,
-                        allow_upscale=False,
+            if tuple(stamp) != expected:
+                raise ValueError("Image changed since review")
+
+            checkpoint()
+
+            if operation in ("flip", "flop"):
+                planned = original.mirrored(
+                    operation == "flop",
+                    operation == "flip",
+                )
+
+            elif angle == "EXIF":
+                planned, oriented_stamp = read_thumbnail(
+                    source,
+                    QSize(edge, edge),
+                    auto_orient=True,
+                    allow_upscale=False,
+                )
+
+                if tuple(oriented_stamp) != expected:
+                    raise ValueError("Image changed since review")
+
+            elif angle == "SKIP":
+                planned = original
+
+            elif angle:
+                planned = original.transformed(
+                    QTransform().rotate(float(angle)),
+                    Qt.SmoothTransformation,
+                )
+
+            else:
+                raise ValueError(
+                    "Unsupported review preview transformation"
+                )
+
+            checkpoint()
+
+            if tuple(identity(source)) != expected:
+                raise ValueError("Image changed during preview")
+
+            if original.isNull() or planned.isNull():
+                raise ValueError("Preview unavailable")
+
+            return original, planned
+
+        def completed(task, value, error, cancelled):
+            if self.worker is not task:
+                return
+
+            try:
+                if not cancelled and not self.closed:
+                    original, planned = (
+                        value if value is not None
+                        else (None, None)
                     )
 
-                    if tuple(stamp) != expected:
-                        raise ValueError("Image changed since review")
-
-                    if operation in ("flip", "flop"):
-                        planned = original.mirrored(
-                            operation == "flop",
-                            operation == "flip",
-                        )
-
-                    elif angle == "EXIF":
-                        planned, oriented_stamp = read_thumbnail(
-                            source,
-                            QSize(edge, edge),
-                            auto_orient=True,
-                            allow_upscale=False,
-                        )
-
-                        if tuple(oriented_stamp) != expected:
-                            raise ValueError("Image changed since review")
-
-                    elif angle == "SKIP":
-                        planned = original
-
-                    elif angle:
-                        planned = original.transformed(
-                            QTransform().rotate(float(angle)),
-                            Qt.SmoothTransformation,
-                        )
-
-                    else:
-                        raise ValueError(
-                            "Unsupported review preview transformation"
-                        )
-
-                    if tuple(identity(source)) != expected:
-                        raise ValueError("Image changed during preview")
-
-                    if original.isNull() or planned.isNull():
-                        raise ValueError("Preview unavailable")
-
-                    thread.result.emit(
-                        generation, key, original, planned, ""
+                    self.receive(
+                        generation, key,
+                        original, planned, error,
                     )
+            finally:
+                self.worker_finished()
 
-                except Exception as exc:
-                    thread.result.emit(
-                        generation, key, None, None, str(exc)
-                    )
-
-        # Keep a running thread owned independently of dialog lifetime.
-        thread = PreviewThread(QApplication.instance())
+        thread = ReviewPreviewTask(
+            render,
+            completed,
+            QApplication.instance(),
+        )
 
         self.worker = thread
         self.running_generation = generation
-
-        thread.result.connect(self.receive)
-        thread.finished.connect(self.worker_finished)
-        thread.finished.connect(thread.deleteLater)
 
         thread.start()
 
@@ -1432,6 +1761,21 @@ class TransformReviewPreview(QWidget):
                 item.get("orig_dims"),
                 item.get("result_dims"),
                 message=error,
+            )
+            return
+
+        from kim_preview import identity
+
+        try:
+            if tuple(identity(key[0])) != key[1]:
+                raise ValueError("Image changed during preview")
+        except (OSError, ValueError) as exc:
+            self.comparison.show_images(
+                None,
+                None,
+                item.get("orig_dims"),
+                item.get("result_dims"),
+                message=str(exc),
             )
             return
 
@@ -1456,3 +1800,40 @@ class TransformReviewPreview(QWidget):
 
         if self.running_generation != self.generation:
             self.timer.start()
+
+
+def visible_inventory_rows(
+    table, *, buffer=0, fallback_rows=0,
+    require_visible=False, count=None,
+):
+    """Return visible inventory rows and an optional adjacent buffer."""
+    total = table.rowCount() if count is None else count
+    total = min(total, table.rowCount())
+
+    if total <= 0:
+        return ()
+
+    first = table.rowAt(0)
+
+    if first < 0:
+        if require_visible:
+            return ()
+        first = 0
+
+    last = table.rowAt(
+        max(0, table.viewport().height() - 1)
+    )
+
+    if last < 0:
+        last = (
+            min(total - 1, first + fallback_rows - 1)
+            if fallback_rows else total - 1
+        )
+
+    return tuple(
+        row for row in range(
+            max(0, first - buffer),
+            min(total, last + buffer + 1),
+        )
+        if not table.isRowHidden(row)
+    )

@@ -58,6 +58,25 @@ class PSDSourceTests(unittest.TestCase):
     def assert_original(self):
         self.assertEqual((self.source.read_bytes(), self.source.stat().st_mtime_ns), self.before)
 
+    def test_jpeg_with_photoshop_file_type_stays_jpeg(self):
+        from kim_recipe_image import checked_input_headers, inspect, inspect_for_planning
+
+        jpeg = self.root / 'export.jpg'
+        run('magick', str(self.source) + '[0]', jpeg)
+        xmp = self.root / 'history.xmp'
+        xmp.write_text(
+            '<x:xmpmeta xmlns:x="adobe:ns:meta/">'
+            '<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">'
+            '<rdf:Description rdf:about="" xmlns:photoshop="http://ns.adobe.com/photoshop/1.0/" '
+            'photoshop:FileType="PSD"/></rdf:RDF></x:xmpmeta>'
+        )
+        run('exiftool', '-overwrite_original', '-XMP<=' + str(xmp), jpeg)
+        disguised = jpeg.rename(self.root / 'export.psd')
+        for reader in (inspect, inspect_for_planning):
+            with self.subTest(reader=reader.__name__), checked_input_headers({}):
+                info, fmt, width, height = reader(disguised)
+                self.assertEqual((info['FileType'], fmt, width, height), ('JPEG', 'jpeg', 40, 30))
+
     def test_embedded_and_missing_composite_are_single_canvas_images(self):
         for missing, expected in ((False, '255,0,0'), (True, '0,0,255')):
             path = self.source

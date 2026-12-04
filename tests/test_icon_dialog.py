@@ -259,7 +259,7 @@ class IconDialogTests(unittest.TestCase):
     def test_svg_cache_renders_only_missing_pixels_across_target_and_plan_changes(self):
         from unittest.mock import patch
         import kim_icon_core as core
-        import kim_icon_svg as svg
+        import kim_svg as svg
 
         d = self.dialog
         self.ready()

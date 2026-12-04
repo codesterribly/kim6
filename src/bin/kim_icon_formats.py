@@ -1,79 +1,24 @@
 """Icon container encoding and independent Qt decoding of prepared PNG assets."""
 from io import BytesIO
 import struct
-import zlib
 
-from PySide6.QtCore import QBuffer, QByteArray, QIODevice
-from PySide6.QtGui import QImage, QImageReader
 
 from kim_process import checkpoint, run_process
+import kim_svg as svg
 
 ICNS_TYPES = (
     (b'icp4', 16), (b'ic11', 32), (b'icp5', 32), (b'ic12', 64),
     (b'ic07', 128), (b'ic13', 256), (b'ic08', 256),
     (b'ic14', 512), (b'ic09', 512), (b'ic10', 1024),
 )
-PNG_MAGIC = b'\x89PNG\r\n\x1a\n'
-PNG_CHUNKS = {b'IHDR', b'IDAT', b'IEND', b'sRGB', b'gAMA', b'cHRM', b'pHYs'}
 
 
-def decoded_image(data, coder, index=0):
-    source = QBuffer()
-    source.setData(QByteArray(data))
-    source.open(QIODevice.OpenModeFlag.ReadOnly)
-    reader = QImageReader(source, QByteArray(coder))
-    if index and not reader.jumpToImage(index):
-        raise ValueError(f'Qt could not select {coder!r} representation {index}')
-    image = reader.read()
-    if image.isNull():
-        raise ValueError(f'Qt could not decode {coder!r}: {reader.errorString()}')
-    return image.convertToFormat(QImage.Format.Format_RGBA8888)
 
 
-def png_image(data, width, height, *, opaque=False):
-    if not data.startswith(PNG_MAGIC):
-        raise ValueError('Invalid icon PNG signature')
-    offset = len(PNG_MAGIC)
-    chunks = []
-    while offset + 12 <= len(data):
-        count, tag = struct.unpack_from('>I4s', data, offset)
-        end = offset + 12 + count
-        if tag not in PNG_CHUNKS or end > len(data):
-            raise ValueError('Unexpected icon PNG chunk or bounds')
-        if zlib.crc32(data[offset + 4:end - 4]) != struct.unpack_from('>I', data, end - 4)[0]:
-            raise ValueError('Invalid icon PNG checksum')
-        chunks.append(tag)
-        if len(chunks) == 1:
-            if (tag != b'IHDR' or count != 13 or
-                    struct.unpack_from('>IIBBBBB', data, offset + 8) !=
-                    (width, height, 8, 6, 0, 0, 0)):
-                raise ValueError('Expected a noninterlaced 8-bit RGBA PNG at the reviewed size')
-        elif tag == b'IHDR':
-            raise ValueError('Duplicate icon PNG header')
-        offset = end
-        if tag == b'IEND':
-            if count:
-                raise ValueError('Invalid PNG end chunk')
-            break
-    if (not chunks or chunks[-1] != b'IEND' or b'IDAT' not in chunks or
-            offset != len(data)):
-        raise ValueError('Incomplete icon PNG')
-    image = decoded_image(data, b'png')
-    pixels = bytes(image.constBits())
-    if (image.width(), image.height()) != (width, height):
-        raise ValueError('Decoded PNG size differs from the reviewed dimensions')
-    if opaque and any(alpha != 255 for alpha in pixels[3::4]):
-        raise ValueError('Platform icon must be opaque')
-    return pixels
 
 
-def encode_png(image):
-    output = QBuffer()
-    output.open(QIODevice.OpenModeFlag.WriteOnly)
-    image = image.convertToFormat(QImage.Format.Format_RGBA8888)
-    if not image.save(output, 'PNG'):
-        raise ValueError('Qt could not encode icon PNG')
-    return bytes(output.data())
+
+
 
 
 def _ico_bitmap(width, height, rgba):
@@ -124,7 +69,7 @@ def encode_ico(images, mode):
     for width, height, path in images:
         checkpoint()
         png = path.read_bytes()
-        rgba = png_image(png, width, height)
+        rgba = svg.png_image(png, width, height)
 
         want_png = (
             mode == 'compact'
@@ -168,11 +113,11 @@ def check_ico(data, images, mode, pixels):
         payload = data[offset:offset + length]
         width, height = size
         want_png = mode == 'compact' or (mode == 'standard' and size == (256, 256))
-        if payload.startswith(PNG_MAGIC) != want_png:
+        if payload.startswith(svg.PNG_MAGIC) != want_png:
             raise ValueError('ICO encoder did not produce the requested DIB/PNG inventory')
         reference = pixels[expected[size]]
         if want_png:
-            if png_image(payload, width, height) != reference:
+            if svg.png_image(payload, width, height) != reference:
                 raise ValueError('ICO embedded PNG differs from the prepared icon')
         else:
             if len(payload) < 40:
@@ -220,7 +165,7 @@ def check_ico(data, images, mode, pixels):
                 if actual_mask != bytes(expected_mask):
                     raise ValueError('ICO transparency mask differs from prepared alpha')
 
-        image = decoded_image(data, b'ico', index)
+        image = svg.decoded_image(data, b'ico', index)
         if (image.width(), image.height()) != size:
             raise ValueError(
                 f'ICO verification failed at {width} × {height}: '
@@ -327,12 +272,12 @@ def check_icns(data, images, pixels):
             raise ValueError('Invalid ICNS representation inventory or bounds')
         payload = data[offset + 8:end]
         reference = pixels[path]
-        if png_image(payload, size, size) != reference:
+        if svg.png_image(payload, size, size) != reference:
             raise ValueError('ICNS embedded image differs from the prepared icon')
         # Present each logical representation to the independent container reader,
         # including types whose physical pixel sizes are identical.
         packet = struct.pack('>4sI', b'icns', length + 8) + data[offset:end]
-        image = decoded_image(packet, b'icns')
+        image = svg.decoded_image(packet, b'icns')
         if (image.width(), image.height()) != (size, size) or bytes(image.constBits()) != reference:
             raise ValueError('Independent ICNS decode differs from the prepared RGBA icon')
         offset = end

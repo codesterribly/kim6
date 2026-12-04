@@ -1,4 +1,5 @@
 """Focused Recipes contracts and real, disposable image integration."""
+from kim_process import source_token
 import copy
 import hashlib
 import json
@@ -287,7 +288,7 @@ class RecipeContracts(unittest.TestCase):
             destination = directory / "output"
             destination.mkdir()
 
-            identity = core.source_identity(source.lstat())
+            identity = source_token(source.lstat())
 
             initial = core.validate(recipe())
             redirected = copy.deepcopy(initial)
@@ -391,7 +392,7 @@ class RecipeContracts(unittest.TestCase):
                 str(source),
                 problems=["Malformed source"],
             )
-            failed.identity = core.source_identity(
+            failed.identity = source_token(
                 source.lstat()
             )
 

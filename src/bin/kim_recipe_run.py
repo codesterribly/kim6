@@ -32,54 +32,9 @@ def set_recipe_output_text(field, value):
 
 
 
-class JobProgressDialog(QDialog):
-    canceled = Signal()
 
-    def __init__(self, text, cancel_text, minimum, maximum, parent=None):
-        super().__init__(parent); self.finished_job=False; self.resize(520, 165)
-        self.setWindowTitle('KIMng - Job progress')
-        layout=QVBoxLayout(self)
-        layout.setSpacing(8)
-        self.label=QLabel(text); self.label.setWordWrap(True); self.label.setTextFormat(Qt.PlainText)
-        self.label.setTextInteractionFlags(Qt.TextSelectableByMouse | Qt.TextSelectableByKeyboard); layout.addWidget(self.label)
-        self.bar=QProgressBar(); self.bar.setRange(minimum,maximum); layout.addWidget(self.bar)
-        self.status_label = QLabel('')
-        self.status_label.setWordWrap(True)
-        self.status_label.setTextFormat(Qt.PlainText)
-        self.status_label.hide()
-        layout.addWidget(self.status_label)
-        btn_row = QHBoxLayout()
-        btn_row.setContentsMargins(0, 4, 0, 0)
-        btn_row.addStretch(1)
-        self.cancel_button = QPushButton(cancel_text)
-        style_button(self.cancel_button, 'cancel', workflow_colors=True)
-        self.cancel_button.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
-        self.cancel_button.clicked.connect(self.cancel)
-        btn_row.addWidget(self.cancel_button)
-        layout.addLayout(btn_row)
+from kim_job import create_job_progress_dialog
 
-    def setMinimumDuration(self,_): self.show()
-    def setAutoClose(self,_): pass
-    def setAutoReset(self,_): pass
-    def setLabelText(self,text): self.label.setText(text)
-    def setStatusText(self, text):
-        self.status_label.setText(text)
-        self.status_label.setVisible(bool(text))
-    def setValue(self,value): self.bar.setValue(value)
-
-    def cancel(self):
-        self.cancel_button.setEnabled(False); self.canceled.emit()
-
-    def complete(self):
-        self.finished_job=True; self.accept()
-
-    def closeEvent(self,event):
-        if self.finished_job: event.accept()
-        else: self.cancel(); event.ignore()
-
-    def reject(self):
-        if self.finished_job: super().reject()
-        else: self.cancel()
 
 
 class WarningView(QWidget):
@@ -3592,7 +3547,7 @@ class RunRecipeDialog(QDialog):
         self.job_status = JobStatus(
             self.operation_title or 'Run recipe', len(files)
         )
-        self.progress = JobProgressDialog(
+        self.progress = create_job_progress_dialog(
             ('Applying ' + self.operation_title + '…')
             if self.operation_title else 'Running recipe…',
             'Cancel', 0, len(files), self
@@ -3602,8 +3557,6 @@ class RunRecipeDialog(QDialog):
                 'KIMng - ' + recipe['name'] + ' - Progress'
             )
         self.progress.setWindowModality(Qt.WindowModal); self.progress.setMinimumDuration(0)
-        self.progress.setAutoClose(False); self.progress.setAutoReset(False)
-        self.execution_succeeded = False
         self._execution_completed = False
         self.results = []
         self._execution_started_at = time.monotonic()
@@ -3628,26 +3581,8 @@ class RunRecipeDialog(QDialog):
         self.worker.start()
 
     def _update_progress_dialog(self):
-        if self.progress is None or self.job_status is None:
-            return
-        ok, failed, cancelled, skipped, _remaining = self.job_status.counts()
-        stage = 'Cancelling current operation…' if self.job_status.cancelling else self.job_status.stage
-        source = self.job_status.source
-        name = Path(source).name if source else ''
-        if self.job_status.index > 0 and name:
-            headline = f'Image {self.job_status.index} of {self.job_status.total}: {name}'
-        else:
-            headline = f'{self.job_status.action}…'
-        self.progress.setLabelText(f'{headline}\n{stage}')
-        self.progress.label.setToolTip(source)
-        parts = [f'Completed: {ok} of {self.job_status.total}']
-        if failed:
-            parts.append(f'{failed} failed')
-        if cancelled:
-            parts.append(f'{cancelled} cancelled')
-        if skipped:
-            parts.append(f'{skipped} skipped')
-        self.progress.setStatusText(', '.join(parts))
+        if self.progress is not None and self.job_status is not None:
+            self.progress.setBatchStatus(self.job_status)
 
     @Slot(str, int)
     def execution_started(self, source, index):

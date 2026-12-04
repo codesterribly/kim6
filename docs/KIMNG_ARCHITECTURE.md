@@ -1776,3 +1776,665 @@ Preserve the accepted Compress implementation.
 The remaining migration should use existing shared
 publication primitives and establish operation-neutral
 infrastructure only where both operations consume it.
+
+
+### PY-02 protected encoding and comparison storage
+
+The ordinary staged conversion encoder supports explicitly
+identity-bound descriptor reads, caller-provided resource
+limits, timeout and private temporary-directory settings.
+
+Protected encoding never falls back to reopening the
+source filename.
+
+The comparison cache separates operation-specific inspection,
+encoding and optional artifact retention from common original
+thumbnail lookup, comparison rendering, cache accounting and
+private scratch storage.
+
+Compression remains the qualified consumer of that storage
+boundary until Convert's comparison controller is integrated.
+
+Display previews are not authorization to publish.
+Conversion-specific ICC, metadata, frame, destination and
+publication validation remain mandatory.
+
+Specialized conversion paths are not replaced by an ordinary
+still-image preview encoder.
+
+
+### PY-02 Convert comparison integration
+
+The Convert comparison implementation shares the existing
+comparison cache rendering and storage boundary. The accepted
+Convert review is inventory-only and does not construct or
+execute the comparison component.
+
+The Convert review planner supplies inspected source
+format, dimensions and animation characteristics.
+
+Ordinary single-frame planned previews use the existing
+protected staged conversion encoder with explicit resource
+limits and source identity checks.
+
+The selected reviewed entry is resolved through its
+existing table entry role. Selection changes invalidate
+obsolete worker results. Comparison storage and workers
+are invocation-private and cleaned up on review closure.
+
+Preview availability is independent of conversion approval.
+Specialized and unqualified preview paths report explicit
+unavailability rather than fabricate a result.
+
+Conversion artifacts are not yet retained for final
+publication. The existing conversion validation and
+publication paths remain authoritative.
+
+
+### PY-02 retained custom Convert workflow
+
+Custom Convert Settings and mandatory Review Changes
+share a single Python-controlled invocation.
+
+Back retains the actual Settings instance, image inventory,
+completed inspection results and user-selected controls.
+
+Successful source observations from Review Changes remain
+bound to the existing conversion inspection cache keys.
+Destination allocation and approval validation still run
+for each newly constructed review.
+
+Changed source identities trigger renewed inspection.
+Approved conversion execution retains the existing
+publication guard and specialized format-validation paths.
+
+Preset Convert retains mandatory Review Changes.
+
+The legacy recursive Settings reconstruction is removed
+from custom Convert orchestration. The remaining shell
+execution implementation is not replaced by this milestone.
+
+Convert remains inventory-only. The shared comparison,
+protected encoding and cache architecture is preserved.
+
+
+### PY-02 verified ordinary conversion execution
+
+The ordinary conversion encoder has a headless verified
+execution boundary for single-frame JPEG, PNG and BMP.
+
+The boundary uses protected source descriptors, source
+identity checks, explicit encoding parameters, full
+encoded-image decoding, format and dimension verification,
+frame-count checks and applicable ICC retention checks.
+
+Animated PNG is excluded from ordinary still-image handling.
+
+The caller retains ownership of staging, approval guards
+and publication.
+
+The existing independent shell validation remains during
+migration qualification. Specialized conversion paths
+remain unchanged.
+
+This milestone does not introduce pre-approval encoding,
+restore the hidden comparison panel or modify Compression.
+
+The final Python-first controller migration must consume
+the same verified operation in-process and remove duplicate
+shell validation only after establishing equivalent
+production behavior.
+
+
+### Convert destination-only replanning
+
+Convert retains existing review inventory rows, thumbnail
+references and successfully qualified source inspection
+observations when the destination changes.
+
+Convert and Web Export consume the same progressive
+review inventory reuse mechanism.
+
+Successful encoder registry observations are retained
+within the unchanged conversion inspection context.
+
+Destination allocation and collision checks are repeated
+without rereading unchanged, successfully inspected sources.
+
+Changed source identities require renewed inspection.
+Destination edits invalidate approval immediately.
+
+
+
+### Shared destination review lifecycle
+
+Convert, Compress and Web Export consume the common
+DestinationReviewLifecycle in kim_review_ui.py.
+
+The lifecycle owns destination edit invalidation,
+debounced submission, validated-directory dispatch,
+duplicate-submission suppression and timer shutdown.
+
+DestinationControls retains native directory selection
+and shared-directory validation.
+
+Convert and Web Export retain their existing progressive
+inventory reuse and operation-specific inspection caches.
+
+Compression retains its existing reviewed-plan,
+inspection, preview and encoded-artifact caches.
+
+Compression replans destination changes in the existing
+review instance, retaining valid source observations,
+comparison results and encoded artifacts.
+
+Source validation, collision checks, eligibility and
+final approval remain mandatory.
+
+
+### Shared destination lifecycle: retained Compression review
+
+Compression no longer closes Review Changes and returns
+an intermediate directory-change outcome when its output
+destination changes.
+
+The retained Compression review invokes its existing
+authoritative planner through an in-process callback.
+Existing source eligibility, identity verification,
+destination allocation and publication policies remain
+authoritative.
+
+Destination-only replanning retains the current review,
+table items, selected row, thumbnails, comparison canvases,
+measured encoded sizes and artifact cache.
+
+Preview results are retained only for unchanged source
+identities and eligibility.
+
+Convert, Compress and Web Export consume the shared
+destination editing and approval invalidation lifecycle.
+
+All three retain their review dialog across destination
+changes. Operation-specific planning and encoding remain
+separate.
+
+No pre-approval encoding is introduced in Convert.
+The accepted inventory-only Convert presentation and
+underlying comparison architecture remain unchanged.
+
+
+### Shared ordinary-action inventory presentation
+
+Convert and Web Export consume the same progressive
+inventory presentation in PreviewView.
+
+Their column configuration, resizing policies and initial
+dialog dimensions are shared.
+
+Operation-specific recipe information and conversion
+impact details remain extensions of the common review.
+
+The existing shared destination lifecycle and retained
+inspection caches remain unchanged.
+
+
+### Shared ordinary-action reporting policy
+
+The actionable-result policy in kim_job.py separates
+complete batch accounting from the decision to display
+a result dialog.
+
+Web Export and Compression consume this common policy.
+
+Ordinary success, ordinary cancellation, previously
+reviewed exclusions and unprocessed items do not
+independently trigger a completion dialog.
+
+Actual failures, execution errors and publication
+warnings retain actionable result reporting.
+
+Existing successful derivatives remain published when
+a subsequent operation is cancelled.
+
+Convert retains equivalent error-only completion behavior
+in its current shell execution controller. Migration to
+the shared Python reporting policy remains outstanding.
+
+The obsolete publish_reviewed_conversion compatibility
+wrapper has been removed. Tests and production callers
+use publish_reviewed_derivative directly.
+
+
+### Shared adaptive image review geometry
+
+The remember_image_review_size helper in kim_review_ui.py
+provides initial content-aware geometry and persisted
+window dimensions for Convert, Compress and Web Export.
+
+These consumers no longer supply independent fixed
+default pixel dimensions.
+
+Other review workflows retain their existing geometry
+contracts until independently migrated.
+
+
+### Consolidation campaign: execution primitives
+
+The native cancellable job progress widget is owned by
+kim_job.py. Compression, Web Export and Recipe execution
+consume this existing widget through its common factory.
+
+Cancellation requests are idempotent. Dialog completion
+waits for worker termination.
+
+The common protected image encoder in kim_image_encoding.py
+owns protected descriptor opening, source identity checks,
+encoder invocation and post-encoding source verification.
+
+Convert and Compression supply their own encoding parameters
+and preservation policies to this common primitive.
+
+Common still-image verification performs full staged-image
+decoding and checks format, dimensions and frame count.
+Compression retains exact coder requirements. Convert
+permits its established format-class aliases.
+
+Convert no longer constructs an unused hidden comparison
+widget or private comparison workspace. The existing
+comparison implementation, workers and cache infrastructure
+remain available.
+
+The existing Convert shell execution path, specialized
+format policies, and Recipe-specific execution orchestration
+remain pending subsequent consolidation.
+
+
+### Consolidation campaign: destination reservation
+
+The common reserve_numbered_destination primitive in
+kim_destination.py owns occupied-candidate detection,
+physical-key reservation and cancellation checkpoints.
+
+Convert and Compression consume this primitive through
+their existing create-only derivative allocator.
+
+Web Export and Recipe execution consume the same primitive
+through their reviewed-output allocator.
+
+Operation-specific naming, directory binding, supported
+missing-directory semantics and output approval records
+remain with their respective planners.
+
+Existing overwrite, rename and sequential naming semantics
+remain separate from ordinary create-only allocation.
+
+All publication continues to use the exact approved target.
+Late collisions never authorize silent renumbering.
+
+Recipe source identity observations use the common
+kim_process.source_token representation.
+
+Destination restoration reuses the authoritative replan
+callback instead of maintaining a separate planning path.
+
+
+The private Convert resume transport has been removed.
+Back navigation retains the existing Python Settings
+instance rather than restarting the shell dispatcher.
+
+
+### Consolidation campaign: consumer and interface cleanup
+
+Icon Generator, Recipe execution, Compression and Web Export
+consume the common native job progress factory.
+
+All remaining consumers of the removed Recipe-specific
+progress widget have migrated to the shared implementation.
+
+Recipe and Icon Generator source identity checks consume
+kim_process.source_token directly. The redundant Recipe
+identity wrapper has been removed.
+
+The obsolete private Convert resume argument and its
+generic dialog restoration implementation have been removed.
+
+Verified ordinary conversion inspection reuses the common
+protected process invocation primitive for header inspection
+and ICC extraction.
+
+Operation-specific encoding policies, publication guards
+and specialized conversion validation remain authoritative.
+
+Convert remains inventory-only. Its existing comparison
+implementation is preserved without runtime allocation.
+
+
+### Consolidation campaign: qualified Python Convert execution
+
+Reviewed single-frame JPEG, PNG and BMP conversion batches
+can execute directly through the approved Python plan.
+
+The Python executor uses the approved source identities,
+qualified review observations, common protected encoding,
+full staged-output verification and existing reviewed
+derivative publisher.
+
+Destination-local staging is private and cleaned after
+each operation.
+
+Ordinary execution no longer requires the shell's
+per-image inspection and encoder interpreter startup
+for admitted batches.
+
+The common job progress worker lifecycle owns startup,
+cancellation, completion and orderly worker termination.
+Compression and qualified ordinary Convert consume it.
+
+Specialized and mixed unqualified batches retain their
+existing execution path. Admission refusal occurs before
+publication. A Python execution failure or cancellation
+never restarts the same batch through the shell executor.
+
+The shell implementation remains necessary for those
+unmigrated specialized and non-reviewed execution paths.
+
+No conversion comparison rendering is introduced.
+
+
+### Qualified Python Convert execution: acceptance correction
+
+Native acceptance exposed ICC-retention failures in the
+new ordinary conversion executor.
+
+The corrected Python batch executor is enabled for
+qualified ordinary reviewed conversions.
+
+The shared encoder retains the exact source ICC profile
+in private staging when the encoder does not retain it
+automatically. Profile equality and full decoding of the
+final staged output remain mandatory.
+
+The shared progress widget uses font-relative minimum
+geometry. The candidate Python executor uses the compact
+image-count and processing-stage presentation and the
+existing structured batch-result dialog.
+
+Native acceptance of the corrected executor remains pending.
+
+
+### Shared execution progress and accounting
+
+Compression, Web Export and qualified Python-first Convert
+consume the common native progress widget, JobStatus
+representation, structured rendering method and
+run_progress_worker lifecycle in kim_job.py.
+
+Operation-specific workers provide processing stages and
+execution results. Shared presentation does not determine
+publication success.
+
+Other progress consumers retain their operation-specific
+presentation where appropriate.
+
+The accepted Python Convert execution route, protected
+encoding, ICC retention, staging and publication safeguards
+are unchanged.
+
+Specialized Convert execution retains its existing controller
+pending migration.
+
+
+### Common batch progress and result accounting
+
+Qualified ordinary Convert, Compression and Web Export
+consume BatchProgressController in kim_job.py.
+
+The controller owns JobStatus updates, common progress
+rendering, cancellation presentation and worker lifecycle.
+
+Operation-specific workers remain responsible for execution,
+staging, validation and publication. Typed operation results
+are translated only at the presentation boundary.
+
+Convert and Web Export consume the common build_batch_result
+function. Their separate structured result implementations
+have been removed.
+
+Compression retains its additional measured-size statistics.
+
+The ordinary success and cancellation reporting policy
+remains unchanged. Actual failures and durability warnings
+remain visible through structured diagnostic results.
+
+
+### Common protected image observations
+
+kim_image_encoding.py owns strict decoded-image records,
+identity-bound header inspection and exact protected
+ICC extraction.
+
+The verified ordinary Convert encoder consumes these
+common observations instead of maintaining a private
+header parser and protected subprocess implementation.
+
+The Python batch admission boundary and verified encoder
+consume the same explicit qualified-format contract.
+
+Encoder availability alone does not establish format
+qualification. Additional formats must preserve their
+required image, container, color and metadata semantics.
+
+JPEG 2000, animated formats, SVG, PSD and PDF retain their
+existing specialized requirements until those contracts
+are migrated and verified.
+
+The accepted ordinary Python executor remains enabled.
+No additional format is admitted by this extraction alone.
+
+
+### Expanded ordinary still-image execution
+
+The Python ordinary conversion contract includes JPEG,
+PNG, BMP, TIFF and WebP single-frame images.
+
+Source and final-output container checks reject animated
+PNG and WebP independently of decoded frame counts.
+
+New TIFF and WebP destinations require exact automatic
+ICC retention. No corrective source-profile assignment
+is performed for those destination formats.
+
+Compression invokes the common encoded-still-image verifier
+directly. The redundant local verification wrapper and its
+obsolete test seam have been removed.
+
+Unreachable Convert comparison-controller wiring may be
+removed where its inactivity is established. The reusable
+comparison widget, worker, conversion render implementation
+and shared render cache remain intact.
+
+Native qualification of the expanded execution coverage
+remains required. Existing specialized execution paths
+remain active for unqualified formats and batches.
+
+
+### Expanded Python Convert source adapters
+
+Reviewed create-only still-image conversion consumes the
+existing qualified SVG renderer and Photoshop normalization
+adapter directly through encode_reviewed_still_entry.
+
+Mixed selections of supported single-frame raster images,
+SVG and PSD can share one Python execution controller.
+
+The ordinary raster contract additionally includes AVIF,
+JPEG XL and JP2. JPEG 2000 lossless and lossy options use
+the existing shared encoding definitions.
+
+Exact ICC preservation remains mandatory for profile-bearing
+outputs. Photoshop uses the normalized composite profile
+rather than assigning an original CMYK profile to RGB pixels.
+
+WebP still-image execution consumes the strict container
+animation signature validator.
+
+Private output staging uses a controlled filename independent
+of the exact reviewed publication filename.
+
+The remaining shell Convert controller collects ordinary
+progress diagnostics for one structured result dialog.
+
+Animated images, multipage documents, HEIC sequences,
+specialized PDF output and other unqualified format contracts
+remain outside this expanded execution boundary.
+
+Expanded coverage requires native acceptance. This migration
+does not establish full format qualification merely through
+successful installation.
+
+
+### Common ICC and decoded-image validation
+
+The ordinary Python Convert executor uses one exact ICC
+verification and controlled retention implementation.
+
+TIFF, WebP, AVIF and JPEG XL require automatic exact profile
+retention. Corrective retention for JPEG, PNG and JP2 rejects
+invalid ICC headers, incompatible decoded color models and
+substituted profiles.
+
+Color-model compatibility is a necessary safeguard, not
+complete proof of equivalent color interpretation.
+
+The Convert planner and protected execution inspector share
+strict decoded-image record parsing. The planner retains its
+already opened protected source descriptor.
+
+No additional container formats are admitted by this cleanup.
+
+
+### Still-image execution transport retirement
+
+Reviewed ordinary Convert batches use the common Python
+controller and verified encoder without an independent
+per-image verified-convert command-line bridge.
+
+The redundant shell identity subprocess and verified-convert
+transport have been removed.
+
+The remaining shell controller retains its existing
+staged-convert encoder, specialized verification and
+publication policy for operations outside Python admission.
+
+Single-frame output capability is distinguished from
+qualified source-container handling.
+
+HEIC and GIF output are admitted for supported still-image
+sources, subject to full decoding, dimensions and exact
+ICC retention where applicable. HEIC input and animated
+GIF source handling remain separately qualified.
+
+BMP5 uses the established encoder definition and requires
+verification of the actual version 5 bitmap header.
+
+No unreviewed overwrite capability is introduced into
+the Python executor.
+
+The expanded execution contracts require native acceptance.
+Animation and multipage execution retirement remains
+outstanding.
+
+
+### Cross-action infrastructure consolidation
+
+The shared strict decoded-image parser is consumed by
+Convert planning, protected inspection and the common
+still-image output verifier used by Convert and Compression.
+
+Synchronous progress worker consumers use the shared
+worker lifecycle where their existing execution semantics
+are equivalent.
+
+Asynchronous controllers retain their operation-specific
+lifecycle until their parent coordination can be migrated.
+
+Compatibility no-op calls are removed only from confirmed
+common progress dialog consumers. Genuine Qt progress
+dialog interfaces are unaffected.
+
+Exact duplicate imports may be removed without changing
+the module's runtime interface.
+
+Preview and artifact caches retain their respective source
+identity, render settings, validation and eviction contracts.
+
+
+### Shared inventory discovery and cache eviction
+
+Settings inventories, Compression Review and the progressive
+Convert/Web Export review consume visible_inventory_rows
+from kim_review_ui.py.
+
+Each consumer retains its existing thumbnail buffer, priority,
+worker coordination, source identity policy and stale-result
+protection.
+
+Convert Settings consumes the common protected image inspector.
+Compression Settings consumes the common source identity token
+and uses descriptor-backed ExifTool format inspection.
+
+OriginalImageCache and the two Icon Generator preview cache
+levels share bounded insertion and eviction mechanics.
+Their respective keys, source qualification, representations,
+memory limits and synchronization remain independent.
+
+Recipe execution retains its asynchronous controller and uses
+the common setBatchStatus progress presentation.
+
+No comparison rendering or publication capability is removed.
+
+
+### Execution qualification checkpoint
+
+The generated still-image matrix completed 56 of 63
+attempted conversions successfully on natacha.
+
+All seven failed attempts targeted JPEG XL. Independent
+generation of a JPEG XL fixture also failed on that host.
+
+No source integrity failures were observed. BMP5, lossless
+JP2, lossy JP2 and stale-source rejection passed.
+
+These results qualify the tested unprofiled raster fixtures,
+not every possible image, ICC profile, auxiliary image,
+animation or source adapter.
+
+Graphical batch progress is owned by the GUI thread through
+a QObject controller. Headless encoding does not import Qt
+solely to obtain batch progress infrastructure.
+
+Native Dolphin acceptance and specialized adapter
+qualification remain necessary.
+
+### Shared raster and publication boundaries
+
+Convert uses the qualified SVG service directly.
+Ordinary SVG conversion no longer imports Icon Generator's
+planning, platform inventory, packaging or rendering models.
+
+The SVG service owns protected SVG source access, isolated
+render execution and validated RGBA PNG normalization.
+Icon Generator retains its platform-specific geometry,
+container generation and publication responsibilities.
+
+Convert, Compression and Web Export use shared processing
+and reviewed-publication infrastructure. The headless
+processing module owns private destination-local staging,
+filename validation and collision-safe file publication.
+Recipe-specific exception compatibility remains in Recipe
+adapters rather than ordinary derivative publication.
+
+The shared SVG service is implemented in `kim_svg.py`.
+The installer and runtime inventory use the canonical module name.
+Obsolete runtime modules are removed during installation.
+No compatibility module or alternate import path is retained.

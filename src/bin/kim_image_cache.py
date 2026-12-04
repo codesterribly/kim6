@@ -11,6 +11,37 @@ from kim_photo_selection import read_thumbnail
 from kim_process import check_source, checkpoint
 
 
+
+def remember_bounded(
+    entries, key, value, *,
+    measure, maximum_bytes,
+    maximum_entries=None,
+):
+    """Insert a recent value and evict oldest entries to meet both budgets.
+
+    The caller owns synchronization and value qualification.
+    Existing insertion order defines the eviction order.
+    """
+    entries.pop(key, None)
+    entries[key] = value
+
+    used = sum(measure(item) for item in entries.values())
+    evicted = 0
+
+    while entries and (
+        used > maximum_bytes
+        or (
+            maximum_entries is not None
+            and len(entries) > maximum_entries
+        )
+    ):
+        oldest = next(iter(entries))
+        used -= measure(entries.pop(oldest))
+        evicted += 1
+
+    return used, evicted
+
+
 class OriginalImageCache:
     """Reuse protected source decodes across native image workflows.
 
@@ -91,11 +122,26 @@ class OriginalImageCache:
                 event = self._inflight.get(key)
 
                 if event is None:
-                    event = Event()
-                    self._inflight[key] = event
-                    owner = True
+                    image = self._entries.get(key)
+
+                    if image is not None:
+                        self._entries.move_to_end(key)
+                        self.hits += 1
+                        result = QImage(image)
+                        event = None
+                        owner = False
+                    else:
+                        result = None
+                        event = Event()
+                        self._inflight[key] = event
+                        owner = True
                 else:
+                    result = None
                     owner = False
+
+            if result is not None:
+                check_source(source, expected)
+                return result
 
             if owner:
                 try:
@@ -119,11 +165,7 @@ class OriginalImageCache:
         source = Path(source)
         expected = tuple(expected)
 
-        cached = self.peek(source, expected)
-
-        if cached is not None:
-            return cached
-
+        check_source(source, expected)
         checkpoint()
 
         # Decode outside the lock. GUI consumers need not wait
@@ -167,16 +209,14 @@ class OriginalImageCache:
                 return QImage(existing)
 
             if size <= self.maximum_bytes:
-                while (
-                    self._entries
-                    and self._used_bytes + size > self.maximum_bytes
-                ):
-                    _, removed = self._entries.popitem(last=False)
-                    self._used_bytes -= removed.sizeInBytes()
-                    self.evictions += 1
-
-                self._entries[key] = QImage(image)
-                self._used_bytes += size
+                self._used_bytes, evicted = remember_bounded(
+                    self._entries,
+                    key,
+                    QImage(image),
+                    measure=lambda value: value.sizeInBytes(),
+                    maximum_bytes=self.maximum_bytes,
+                )
+                self.evictions += evicted
 
         return image
 

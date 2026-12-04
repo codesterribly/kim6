@@ -459,7 +459,16 @@ class ConversionTests(unittest.TestCase):
         self.workspace.respond("magick", output_base64=base64.b64encode(payload).decode(), cancel=True)
         result = self.workspace.dispatch("convert", "png", self.source)
         self.assertFalse(self.source.with_suffix(".png").exists())
-        self.assertTrue(any("Cancelled: 1" in " ".join(c["argv"]) for c in result.calls))
+        self.assertFalse(
+            any(
+                c["tool"] == "kdialog"
+                and any(
+                    "Cancelled: 1" in argument
+                    for argument in c["argv"]
+                )
+                for c in result.calls
+            )
+        )
         self.assert_clean()
 
     def test_real_authorized_overwrite_keeps_mode_and_fresh_timestamp(self):
@@ -583,7 +592,7 @@ class ConversionTests(unittest.TestCase):
         import tempfile
         from kim_preview import (
             build_plan, convert_approval_plan,
-            publish_reviewed_conversion,
+            publish_reviewed_derivative,
         )
 
         physical = self.workspace.path("destination")
@@ -612,7 +621,7 @@ class ConversionTests(unittest.TestCase):
             stage = Path(scratch) / "converted.png"
             shutil.copyfile(fixture, stage)
 
-            publish_reviewed_conversion(entry, stage)
+            publish_reviewed_derivative(entry, stage)
 
         self.assertEqual(entry["target"], str(target))
         self.assertTrue((physical / target.name).is_file())
@@ -623,7 +632,7 @@ class ConversionTests(unittest.TestCase):
         import tempfile
         from kim_preview import (
             build_plan, convert_approval_plan,
-            publish_reviewed_conversion,
+            publish_reviewed_derivative,
         )
 
         first = self.workspace.path("first")
@@ -659,7 +668,7 @@ class ConversionTests(unittest.TestCase):
             with self.assertRaisesRegex(
                 ValueError, "Destination changed"
             ):
-                publish_reviewed_conversion(entry, stage)
+                publish_reviewed_derivative(entry, stage)
 
         self.assertFalse((first / target.name).exists())
         self.assertFalse((second / target.name).exists())
@@ -1119,7 +1128,14 @@ def failure_case(mode, failure):
         result = w.dispatch("convert", "png", self.source)
         for p, state in before.items():
             self.assertEqual(w.observe(p), state)
-        self.assertTrue(any("Failed: 1" in " ".join(c["argv"]) for c in result.calls), result.calls)
+        self.assertTrue(
+            any(
+                c["tool"] == "kdialog"
+                and "--error" in c["argv"]
+                for c in result.calls
+            ),
+            result.calls,
+        )
         self.assertFalse(any(c["tool"] == "cp" for c in result.calls))
         self.assert_clean()
     return test

@@ -201,10 +201,11 @@ class JobTests(unittest.TestCase):
 
     def test_warning_disclosure_collapses_and_copies(self):
         app=QApplication.instance() or QApplication([])
-        from kim_recipe_run import WarningView,JobProgressDialog
+        from kim_recipe_run import WarningView
+        from kim_job import create_job_progress_dialog
         view=WarningView(); view.set_rows([core.PreviewRow('/tmp/a.psd',warnings=[WARNING])]);view.show();app.processEvents()
         self.assertTrue(view.details.isHidden()); view.expand.click(); self.assertFalse(view.details.isHidden());view.copy.click();self.assertIn('/tmp/a.psd',app.clipboard().text());view.close()
-        d=JobProgressDialog('Running','Cancel All',0,2);cancelled=[];d.canceled.connect(lambda:cancelled.append(True));d.show();d.close();app.processEvents()
+        d=create_job_progress_dialog('Running','Cancel All',0,2);cancelled=[];d.canceled.connect(lambda:cancelled.append(True));d.show();d.close();app.processEvents()
         self.assertTrue(cancelled);self.assertTrue(d.isVisible());d.complete();self.assertFalse(d.isVisible())
 
     def test_recipe_cancel_at_publication_keeps_first_success(self):

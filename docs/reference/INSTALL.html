@@ -285,6 +285,41 @@ bash uninstall.sh --verbose</code></pre>
 <p>Interactive terminals display colored dependency statuses and installation progress. Redirected output uses plain text. Set <code>NO_COLOR=1</code> to disable terminal colors and animated progress.</p>
 <pre><code>NO_COLOR=1 bash install.sh</code></pre>
 <p>Presentation options do not change installation destinations, dependency requirements, ownership checks, overwrite protections or removal behavior.</p>
+<h3 id="optional-jpeg-xl-tools">Optional JPEG XL tools</h3>
+<p>KIMng detects the JPEG XL reference encoder (<code>cjxl</code>) and decoder (<code>djxl</code>) as an optional dependency.</p>
+<p>Install the appropriate package using your distribution's normal package manager:</p>
+<table>
+<thead>
+<tr>
+<th>Distribution</th>
+<th>Installation command</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Ubuntu / Debian / Linux Mint</td>
+<td><code>sudo apt install libjxl-tools</code></td>
+</tr>
+<tr>
+<td>Fedora</td>
+<td><code>sudo dnf install libjxl-utils</code></td>
+</tr>
+<tr>
+<td>Arch / Manjaro</td>
+<td><code>sudo pacman -S libjxl</code></td>
+</tr>
+</tbody>
+</table>
+<p>The installer verifies that both utilities can encode and decode a small JPEG XL image. Missing or nonfunctional tools are reported as an optional dependency, not an installation failure.</p>
+<p>No compiler, development headers, custom repository or ImageMagick rebuild is required.</p>
+<p>JPEG XL conversion through the reference codec backend requires the corresponding KIMng runtime integration. The presence of these tools alone does not establish conversion support.</p>
+<h3 id="optional-dependency-recommendations">Optional dependency recommendations</h3>
+<p>The installer checks optional capabilities independently of the required dependency inventory.</p>
+<p>When optional components are missing, the captain presents their purpose, known distribution package names and a consolidated installation command.</p>
+<p>The recommendation uses the existing Earl Grey ANSI artwork in interactive color terminals. Redirected and monochrome output remains readable without artwork or color.</p>
+<p>Package suggestions are selected according to the detected distribution. Unmapped packages are identified without inventing package names.</p>
+<p>Missing optional dependencies do not prevent installation. When all optional capabilities are available, the recommendation is omitted.</p>
+<p>Run <code>bash install.sh --check-dependencies</code> to check dependency availability without installing packages.</p>
 
       </article>
     </main>

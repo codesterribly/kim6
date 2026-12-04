@@ -16,7 +16,7 @@ from kim_settings_file import read_settings
 from kim_image_ops import CROP_DEFAULTS, OVERLAY_DEFAULTS
 from kim_psd_source import prepared, prepared_read, PSDError, WARNING as PSD_WARNING, protected_header as psd_header
 from kim_image_encoding import FormatRegistry, canonical_file_type, encoder_definition, find_srgb_profile, jpeg_options
-from kim_process import open_inspection_fd, run_process, metadata_diagnostics, session_warnings, stage
+from kim_process import has_psd_signature, open_inspection_fd, run_process, metadata_diagnostics, session_warnings, stage
 from kim_recipe_core import RecipeError, OutputFormatRequired, keys, text, enabled_steps, config_path, format_output_pattern, display_output_pattern
 
 _OMIT_STANDALONE_OVERLAY_METADATA = contextvars.ContextVar(
@@ -803,7 +803,7 @@ def inspect_for_planning(source):
 
 def _combined_planning_header(path, fd):
     """Read compatible numeric and formatted observations together."""
-    from kim_process import checkpoint, has_psd_signature
+    from kim_process import checkpoint
     import fnmatch
 
     cache = _PLANNING_OBSERVATIONS.get()
@@ -914,13 +914,7 @@ def _combined_planning_header(path, fd):
             names.add(name)
             planning[key] = value
 
-    file_type = next(
-        (
-            value for key, value in header.items()
-            if key.endswith(':FileType')
-        ),
-        None,
-    )
+    file_type = header.get('File:FileType')
 
     # Initially enable only the benchmark-qualified formats.
     if file_type not in (
@@ -970,8 +964,11 @@ def inspect_open_path(path, fd, output=False, pdf_scale=1):
         info['DateTimeOriginal'] = info['_xmp_capture']
         info.pop('SubSecTimeOriginal',None);info.pop('OffsetTimeOriginal',None)
         info['_capture_source'] = 'XMP-exif DateTimeOriginal'
-    if 'FileType' in info:
-        info['FileType'] = canonical_file_type(info['FileType'])
+    # Embedded XMP can also contain a FileType describing an earlier document.
+    info['FileType'] = canonical_file_type(grouped.get('File:FileType'))
+    is_psd = has_psd_signature(fd)
+    if is_psd != (info['FileType'] == 'PSD'):
+        raise RecipeError('Photoshop signature and container type disagree')
     if info.get('FileType') == 'APNG':
         raise RecipeError('Animated PNG is unavailable in Recipes; use the existing animation menus.')
     allowed = ('JPEG', 'PNG', 'WEBP', 'AVIF', 'TIFF', 'BMP', 'PPM', 'HEIC', 'PSD', 'GIF', 'JP2', 'JXL') + (('PDF',) if output else ())
@@ -1026,7 +1023,7 @@ def inspect_open_path(path, fd, output=False, pdf_scale=1):
     if output and info.get('FileType') == 'PDF':
         if int(width) % pdf_scale or int(height) % pdf_scale: raise RecipeError('PDF page dimensions disagree with its pixel canvas')
         width, height = int(width)//pdf_scale, int(height)//pdf_scale
-    return info, ('psd' if info.get('FileType') == 'PSD' else fmt.lower()), int(width), int(height)
+    return info, ('psd' if is_psd else fmt.lower()), int(width), int(height)
 
 
 def cached_input_name_filters():

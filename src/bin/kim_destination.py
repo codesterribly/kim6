@@ -28,3 +28,46 @@ def validate_shared_directory(value, *, preserve_alias=False):
         except (OSError, RuntimeError):
             pass
     raise ValueError('Choose an existing writable directory.')
+
+
+def reserve_numbered_destination(
+    candidate_for,
+    key_for,
+    reserved,
+    *,
+    start=0,
+    maximum=None,
+):
+    """Reserve the first available destination candidate.
+
+    The caller supplies naming and directory identity
+    semantics. Reservation is private to the current plan.
+
+    Filesystem entries, including dangling symlinks, and
+    already reserved physical destinations are occupied.
+
+    This function never creates directories or files.
+    """
+    import os
+    from kim_process import checkpoint
+
+    number = start
+
+    while maximum is None or number <= maximum:
+        checkpoint()
+
+        candidate = candidate_for(number)
+        key = key_for(candidate)
+
+        if (
+            key not in reserved
+            and not os.path.lexists(candidate)
+        ):
+            reserved.add(key)
+            return candidate, number
+
+        number += 1
+
+    raise ValueError(
+        "Unable to find a free numbered output filename"
+    )

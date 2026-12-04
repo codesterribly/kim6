@@ -221,6 +221,52 @@ class PreviewCache:
         key = artifact_key(
             source, expected, options, coder
         )
+        def render(scratch, cached_original):
+            return _render(
+                source,
+                expected,
+                options,
+                scratch,
+                original_ready,
+                cached_original=cached_original,
+                inspected=inspected,
+            )
+
+        retain = None
+
+        if self.artifacts is not None:
+            def retain(encoded):
+                return self.artifacts.retain(
+                    source,
+                    expected,
+                    options,
+                    encoded,
+                    coder=coder,
+                )
+
+        return self.render_cached_pair(
+            source,
+            expected,
+            key,
+            render,
+            retain=retain,
+        )
+
+    def render_cached_pair(
+        self, source, expected, key, render, *, retain=None
+    ):
+        """Store an operation-qualified comparison in private cache."""
+        checkpoint()
+        source = Path(source)
+        expected = tuple(expected)
+        check_source(source, expected)
+
+        if (
+            len(key) != 64
+            or any(c not in '0123456789abcdef' for c in key)
+        ):
+            raise ValueError("Invalid preview cache key")
+
         original_key = hashlib.sha256(os.fsencode(repr((
             str(source), expected, PREVIEW_SIZE.width(),
             PREVIEW_SIZE.height(), 'original-srgb-v1',
@@ -265,10 +311,8 @@ class PreviewCache:
 
         with tempfile.TemporaryDirectory(prefix='render-', dir=self.directory) as folder:
             scratch = Path(folder)
-            thumbnails, encoded_bytes = _render(
-                source, expected, options, scratch, original_ready,
-                cached_original=cached_original,
-                inspected=inspected,
+            thumbnails, encoded_bytes = render(
+                scratch, cached_original
             )
             pending = [
                 (image, path)
@@ -308,16 +352,464 @@ class PreviewCache:
             os.replace(saved_size, size_path)
             self.total += size - previous_size
 
-            if self.artifacts is not None:
+            if retain is not None:
                 try:
-                    self.artifacts.retain(
-                        source, expected, options,
-                        scratch / 'encoded',
-                        coder=coder,
-                    )
+                    retain(scratch / 'encoded')
                 except OSError:
-                    # Retention is optional. A storage failure must
-                    # not invalidate an otherwise successful preview.
+                    # Optional retention does not invalidate an
+                    # otherwise successful display preview.
                     pass
 
         return tuple(map(str, paths)), encoded_bytes
+
+
+
+def conversion_preview_pair(
+    cache, entry, config, original_ready=None
+):
+    """Generate a bounded comparison, never a publication approval."""
+    from kim_image_encoding import (
+        encode_staged_conversion,
+        format_class,
+        jpeg_options,
+        output_coder,
+    )
+
+    source = Path(entry['source'])
+    expected = tuple(entry['identity'][:5])
+    facts = entry.get('preview_source') or {}
+
+    checkpoint()
+    check_source(source, expected)
+
+    original = (
+        cache.original_cache.get(source, expected)
+        if cache.original_cache is not None
+        else _display_thumbnail(source)
+    )
+
+    if original_ready is not None:
+        original_ready(original)
+
+    if entry.get('status') != 'change':
+        raise PreviewUnavailable(
+            'No planned conversion for this image.'
+        )
+
+    source_format = format_class(
+        str(facts.get('format', ''))
+    )
+
+    target_format = str(
+        config.get('format', '')
+    ).upper()
+
+    ordinary_sources = {
+        'JPEG', 'PNG', 'WEBP', 'AVIF',
+        'BMP', 'GIF', 'TIFF', 'HEIC', 'JXL',
+    }
+
+    ordinary_targets = {
+        'JPEG', 'JPG', 'JPE', 'JFIF',
+        'PNG', 'WEBP', 'AVIF', 'BMP',
+        'GIF', 'TIFF', 'TIF', 'HEIC',
+        'HEIF', 'JXL', 'DIB',
+    }
+
+    if (
+        entry.get('psd')
+        or source_format not in ordinary_sources
+        or target_format not in ordinary_targets
+        or facts.get('frames') != 1
+        or facts.get('animated')
+        or config.get('bmp5') == 'true'
+        or config.get('strip_metadata') == 'true'
+    ):
+        raise PreviewUnavailable(
+            'Planned preview unavailable for this '
+            'conversion path. Conversion can still proceed.'
+        )
+
+    width = facts.get('width')
+    height = facts.get('height')
+
+    if (
+        not isinstance(width, int)
+        or not isinstance(height, int)
+        or width <= 0
+        or height <= 0
+        or expected[2] > MAX_INPUT
+        or width > MAX_EDGE
+        or height > MAX_EDGE
+        or width * height > MAX_PIXELS
+    ):
+        raise PreviewUnavailable(
+            'Image exceeds the planned preview resource limits. '
+            'Conversion can still proceed.'
+        )
+
+    coder = output_coder(target_format)
+
+    jpeg_flags = ()
+
+    if format_class(target_format) == 'JPEG':
+        jpeg_flags = tuple(jpeg_options(
+            config.get('jpeg_scan', ''),
+            optimize=(
+                config.get('jpeg_optimize') == 'true'
+            ),
+        ))
+
+    key = hashlib.sha256(
+        os.fsencode(repr((
+            'convert-comparison-v1',
+            str(source.absolute()),
+            expected,
+            coder,
+            jpeg_flags,
+        )))
+    ).hexdigest()
+
+    def render(scratch, cached_original):
+        encoded = scratch / 'encoded'
+
+        env = {
+            **os.environ,
+            'MAGICK_TEMPORARY_PATH': str(scratch),
+        }
+
+        try:
+            encode_staged_conversion(
+                source,
+                encoded,
+                coder=coder,
+                jpeg_flags=jpeg_flags,
+                expected_identity=expected,
+                limits=_LIMITS,
+                timeout=30,
+                env=env,
+            )
+        except subprocess.TimeoutExpired:
+            raise PreviewUnavailable(
+                'Conversion preview timed out. '
+                'Conversion can still proceed.'
+            ) from None
+
+        checkpoint()
+
+        planned = _display_thumbnail(encoded)
+
+        if planned.isNull():
+            raise PreviewUnavailable(
+                'The encoded format cannot be displayed '
+                'by the preview decoder.'
+            )
+
+        check_source(source, expected)
+
+        return (
+            (
+                cached_original
+                if cached_original is not None
+                else original,
+                planned,
+            ),
+            encoded.stat().st_size,
+        )
+
+    return cache.render_cached_pair(
+        source,
+        expected,
+        key,
+        render,
+    )
+
+
+from PySide6.QtCore import QThread, QTimer, Signal
+from PySide6.QtWidgets import (
+    QWidget, QHBoxLayout, QVBoxLayout, QLabel,
+)
+
+from kim_image_cache import OriginalImageCache
+from kim_photo_selection import ImageCanvas
+from kim_process import inspection_context, ProcessCancelled
+
+
+class ConvertComparisonWorker(QThread):
+    original_ready = Signal(int, object)
+    completed = Signal(int, object, str)
+
+    def __init__(
+        self, cache, entry, config, generation, parent
+    ):
+        super().__init__(parent)
+        self.cache = cache
+        self.entry = entry
+        self.config = config
+        self.generation = generation
+
+    def run(self):
+        with inspection_context(
+            cancelled=self.isInterruptionRequested
+        ):
+            try:
+                result = conversion_preview_pair(
+                    self.cache,
+                    self.entry,
+                    self.config,
+                    original_ready=lambda image:
+                        self.original_ready.emit(
+                            self.generation, image
+                        ),
+                )
+            except ProcessCancelled:
+                return
+            except Exception as exc:
+                if not self.isInterruptionRequested():
+                    self.completed.emit(
+                        self.generation,
+                        None,
+                        str(exc),
+                    )
+            else:
+                if not self.isInterruptionRequested():
+                    self.completed.emit(
+                        self.generation,
+                        result,
+                        '',
+                    )
+
+
+class ConvertComparison(QWidget):
+    """Demand-driven comparison using shared preview storage."""
+
+    def __init__(self, table, parent=None):
+        super().__init__(parent)
+
+        self.table = table
+        self.worker = None
+        self.requested = None
+        self.generation = 0
+        self.stopped = False
+
+        self.workspace = tempfile.TemporaryDirectory(
+            prefix='kimng-convert-preview-'
+        )
+
+        self.cache = PreviewCache(
+            Path(self.workspace.name),
+            original_cache=OriginalImageCache(),
+        )
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+
+        comparisons = QHBoxLayout()
+
+        self.original = ImageCanvas(self)
+        self.planned = ImageCanvas(self)
+
+        for label, canvas in (
+            ('Original', self.original),
+            ('Planned', self.planned),
+        ):
+            column = QVBoxLayout()
+            heading = QLabel(label)
+            column.addWidget(heading)
+            column.addWidget(canvas, 1)
+            comparisons.addLayout(column, 1)
+
+        layout.addLayout(comparisons, 1)
+
+        self.summary = QLabel(
+            'Select an image to compare.'
+        )
+        self.summary.setWordWrap(True)
+        layout.addWidget(self.summary)
+
+        self.timer = QTimer(self)
+        self.timer.setSingleShot(True)
+        self.timer.setInterval(120)
+        self.timer.timeout.connect(self.start_preview)
+
+    def set_canvas(self, canvas, image=None, message=''):
+        canvas.image = (
+            image if image is not None else QImage()
+        )
+        canvas.message = message
+        canvas.update()
+
+    def clear_selection(self, message='Select an image'):
+        self.generation += 1
+        self.requested = None
+        self.timer.stop()
+
+        if self.worker is not None:
+            self.worker.requestInterruption()
+
+        self.set_canvas(self.original, message=message)
+        self.set_canvas(self.planned, message=message)
+        self.summary.clear()
+
+    def select(self, entry, config):
+        if self.stopped:
+            return
+
+        request = (
+            dict(entry),
+            dict(config),
+        )
+
+        if request == self.requested:
+            return
+
+        self.clear_selection()
+
+        self.requested = request
+
+        self.set_canvas(
+            self.original,
+            message='Loading original image…',
+        )
+
+        self.set_canvas(
+            self.planned,
+            message='Generating planned preview…',
+        )
+
+        self.summary.setText(
+            Path(entry['source']).name
+        )
+
+        self.timer.start()
+
+    def start_preview(self):
+        if (
+            self.stopped
+            or self.worker is not None
+            or self.requested is None
+        ):
+            return
+
+        self.timer.stop()
+
+        entry, config = self.requested
+
+        worker = ConvertComparisonWorker(
+            self.cache,
+            entry,
+            config,
+            self.generation,
+            self,
+        )
+
+        self.worker = worker
+
+        worker.original_ready.connect(
+            self.receive_original
+        )
+        worker.completed.connect(
+            self.receive_result
+        )
+        worker.finished.connect(
+            self.worker_finished
+        )
+
+        worker.start()
+
+    def receive_original(self, generation, image):
+        if (
+            self.stopped
+            or generation != self.generation
+        ):
+            return
+
+        self.set_canvas(self.original, image)
+
+    def receive_result(self, generation, result, error):
+        if (
+            self.stopped
+            or generation != self.generation
+        ):
+            return
+
+        if error or result is None:
+            self.set_canvas(
+                self.planned,
+                message=(
+                    error
+                    or 'Planned preview unavailable'
+                ),
+            )
+
+            self.summary.setText(
+                'Preview unavailable. Review eligibility '
+                'and final validation remain independent.'
+            )
+
+            return
+
+        paths, encoded_bytes = result
+
+        self.set_canvas(
+            self.original,
+            QImage(paths[0]),
+        )
+
+        self.set_canvas(
+            self.planned,
+            QImage(paths[1]),
+        )
+
+        entry, _ = self.requested
+
+        original_bytes = int(entry['identity'][2])
+
+        def display_size(value):
+            if value >= 1024**2:
+                return f'{value / 1024**2:.2f} MiB'
+
+            return f'{value / 1024:.1f} KiB'
+
+        self.summary.setText(
+            f'Original: {display_size(original_bytes)}'
+            f'    Planned preview: {display_size(encoded_bytes)}'
+            '    Final size may vary.'
+        )
+
+    def worker_finished(self):
+        worker = self.sender()
+
+        if worker is not self.worker:
+            return
+
+        worker.wait()
+        self.worker = None
+
+        generation = worker.generation
+
+        worker.deleteLater()
+
+        if (
+            not self.stopped
+            and self.requested is not None
+            and generation != self.generation
+        ):
+            self.start_preview()
+
+    def shutdown(self):
+        if self.stopped:
+            return
+
+        self.stopped = True
+        self.timer.stop()
+        self.requested = None
+
+        if self.worker is not None:
+            self.worker.requestInterruption()
+            self.worker.wait()
+            self.worker.deleteLater()
+            self.worker = None
+
+        self.cache.original_cache.clear()
+        self.workspace.cleanup()

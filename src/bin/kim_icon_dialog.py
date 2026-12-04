@@ -25,7 +25,8 @@ from kim_icon_widgets import (
 from kim_dialog_buttons import style_button
 from kim_photo_selection import ImageCanvas, RECIPE_IMAGE_EXTENSIONS, choose_images, read_thumbnail
 from kim_process import ProcessError, inspection_context
-from kim_recipe_run import JobProgressDialog
+from kim_job import create_job_progress_dialog
+from kim_image_cache import remember_bounded
 from kim_review_ui import restore_review_geometry, restore_splitter, set_exact, save_review_size
 
 TITLE = 'KIMng - Create an icon set'
@@ -122,12 +123,14 @@ class PreviewCache:
         return core.preview_pixel_key(plan.source, plan.settings, render)
 
     def remember(self, plan, render, data):
-        key = self.key(plan, render)
-        self.images.pop(key, None)
-        self.images[key] = data
-        size = sum(map(len, self.images.values()))
-        while len(self.images) > 32 or size > 32 * 1024 * 1024:
-            size -= len(self.images.pop(next(iter(self.images))))
+        remember_bounded(
+            self.images,
+            self.key(plan, render),
+            data,
+            measure=len,
+            maximum_entries=32,
+            maximum_bytes=32 * 1024 * 1024,
+        )
 
 
 @dataclass(frozen=True)
@@ -560,7 +563,7 @@ class ReviewDialog(QDialog):
         )
         self.back_button.setEnabled(False)
         self.destination.setEnabled(False)
-        self.progress = progress = JobProgressDialog('Creating icon set…', 'Cancel', 0, 0, self)
+        self.progress = progress = create_job_progress_dialog('Creating icon set…', 'Cancel', 0, 0, self)
         progress.setWindowModality(Qt.WindowModality.WindowModal)
         style_button(progress.cancel_button, 'cancel', workflow_colors=True)
         progress.canceled.connect(self.cancel_execution)
@@ -984,23 +987,17 @@ class IconDialog(QDialog):
         if cache.source is None:
             return
 
-        path = Path(path).absolute()
-        self.source_caches.pop(path, None)
-        self.source_caches[path] = cache
-
-        def cache_bytes():
-            return sum(
+        remember_bounded(
+            self.source_caches,
+            Path(path).absolute(),
+            cache,
+            measure=lambda value: (
                 len(value.original)
                 + sum(map(len, value.images.values()))
-                for value in self.source_caches.values()
-            )
-
-        while (
-            len(self.source_caches) > 3
-            or cache_bytes() > 96 * 1024 * 1024
-        ):
-            oldest = next(iter(self.source_caches))
-            self.source_caches.pop(oldest)
+            ),
+            maximum_entries=3,
+            maximum_bytes=96 * 1024 * 1024,
+        )
 
     def prefetch_settings(self, source):
         """Use current preparation settings, with candidate-local naming."""

@@ -529,7 +529,7 @@ class Py01CorrectiveReviewTests(unittest.TestCase):
 
             # 3. During verification
             p3 = _plan_for([s1])
-            with mock.patch.object(kcc, "verify_staged_output", side_effect=ProcessCancelled("cancelled")):
+            with mock.patch.object(kcc, "verify_encoded_still_image", side_effect=ProcessCancelled("cancelled")):
                 b3 = kcc.execute_compression(p3)
             self.assertTrue(b3.stopped)
             self.assertEqual((b3.ok, b3.cancelled, b3.failed), (0, 1, 0))

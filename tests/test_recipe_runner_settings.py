@@ -793,10 +793,10 @@ class RunnerContextualSettingsTests(unittest.TestCase):
         self.assertIsNone(dialog.approved_plan)
 
     def test_09_m4a_progress_completion_summary_and_open_output_dir(self):
-        from kim_recipe_run import JobProgressDialog
+        from kim_job import create_job_progress_dialog
 
         # 1. JobProgressDialog has right-aligned non-stretched Cancel button.
-        prog = JobProgressDialog('Running recipe…', 'Cancel all', 0, 2)
+        prog = create_job_progress_dialog('Running recipe…', 'Cancel all', 0, 2)
         self.addCleanup(prog.deleteLater)
         prog.show()
         self.app.processEvents()

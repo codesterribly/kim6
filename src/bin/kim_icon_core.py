@@ -24,11 +24,12 @@ from PySide6.QtGui import QColor, QImage, QImageReader, QPainter
 
 from kim_image_encoding import FormatRegistry, canonical_file_type
 import kim_icon_formats as formats
-import kim_icon_svg as svg
+import kim_svg as svg
 import kim_recipe_image as image
-from kim_process import checkpoint, open_inspection_fd, run_process, stage
+from kim_process import checkpoint, run_process, stage
 from kim_psd_source import LIMITS, source_session
-from kim_recipe_core import component, directory_binding, source_identity
+from kim_recipe_core import component, directory_binding
+from kim_process import source_token
 from kim_process import _open_directory_chain, rename_no_replace
 
 WEBSITE_SIZES = (16, 32, 96)
@@ -371,30 +372,10 @@ def _safe_path(name):
         component(leaf)
 
 
-def _stamp(info):
-    return (*source_identity(info), info.st_atime_ns, info.st_mode)
 
 
-@contextmanager
-def _source_fd(path, expected=None, *, check_on_exit=True):
-    before = path.lstat()
-    if not stat.S_ISREG(before.st_mode) or before.st_nlink != 1:
-        raise ValueError('Select one independent regular source image')
-    fd = open_inspection_fd(path)
-    try:
-        stamp = _stamp(before)
-        if _stamp(os.fstat(fd)) != stamp or (expected is not None and stamp != expected):
-            raise ValueError('Source changed after inspection or approval')
-        yield fd, stamp
-        if check_on_exit:
-            _assert_source(path, fd, stamp)
-    finally:
-        os.close(fd)
 
 
-def _assert_source(path, fd, stamp):
-    if _stamp(os.fstat(fd)) != stamp or _stamp(path.lstat()) != stamp:
-        raise ValueError('Source changed during icon generation')
 
 
 def _inspect(path, fd, stamp):
@@ -426,13 +407,13 @@ def svg_thumbnail(path, size):
 
     path = Path(path)
     before = identity(path)
-    with _source_fd(path) as (fd, stamp):
+    with svg._source_fd(path) as (fd, stamp):
         source = _vector_source(path, stamp, fd)
         original = _original_render(source, min(size.width(), size.height()))
         data = _render_vectors(source, (original,))[original]
     if identity(path) != before:
         raise ValueError('Source changed while rendering the SVG thumbnail')
-    return formats.decoded_image(data, b'png'), before
+    return svg.decoded_image(data, b'png'), before
 
 
 def _destination(source, destination, publication):
@@ -535,7 +516,7 @@ def _source_path(source):
 def inspect_source(source, *, inspected=None):
     """Qualify a single still image or SVG through the protected source reader."""
     path = _source_path(source)
-    with source_session(), _source_fd(path) as (fd, stamp):
+    with source_session(), svg._source_fd(path) as (fd, stamp):
         if isinstance(inspected, Source) and inspected.path == path and inspected.identity == stamp:
             return inspected
         return _inspect(path, fd, stamp)
@@ -543,7 +524,7 @@ def inspect_source(source, *, inspected=None):
 
 def verify_source(source):
     """Confirm a previously qualified source still owns the protected identity."""
-    with _source_fd(source.path, source.identity):
+    with svg._source_fd(source.path, source.identity):
         pass
 
 
@@ -760,13 +741,13 @@ def _render(source, asset, settings, render):
             if filt:
                 args += ['-filter', filt]
             data = _magick([*args, '-resize', f'{dw}x{dh}!', '-strip', 'PNG32:-'])
-            art = formats.decoded_image(data, b'png')
+            art = svg.decoded_image(data, b'png')
             if (art.width(), art.height()) != (dw, dh):
                 raise ValueError('Raster renderer returned unexpected dimensions')
             painter.drawImage(left + x, top + y, art)
     finally:
         painter.end()
-    return formats.encode_png(canvas)
+    return svg.encode_png(canvas)
 
 
 def _placement(source, render, allow):
@@ -808,7 +789,6 @@ def _render_vectors(source, renders, *, received=None):
     result = {}
 
     def save(r, data):
-        formats.png_image(data, r.width, r.height, opaque=r.background != 'transparent')
         result[r] = data
         if received is not None:
             received(r, data)
@@ -823,97 +803,19 @@ def _render_vectors(source, renders, *, received=None):
     def consume(index, payload):
         r = unique[index]
         stage(f'Checking {r.width}x{r.height} rendered SVG')
-        decoded = formats.decoded_image(payload, b'png')
-        if (decoded.width(), decoded.height()) != (r.width, r.height):
-            raise ValueError('SVG renderer returned unexpected dimensions')
-        save(r, formats.encode_png(decoded))
+        save(
+            r,
+            svg.normalize_rendered_png(
+                payload, r.width, r.height,
+                opaque=r.background != 'transparent',
+            ),
+        )
 
     svg.render_batch(vector, jobs, consume)
     return result
 
 
 
-def conversion_raster(path, fd):
-    """Prepare a native-size raster from a protected static SVG."""
-    path = Path(path)
-    stamp = _stamp(os.fstat(fd))
-
-    _assert_source(path, fd, stamp)
-
-    source = _vector_source(path, stamp, fd)
-
-    width = max(1, round(source.width))
-    height = max(1, round(source.height))
-
-    if max(width, height) > 2048:
-        raise ValueError(
-            'SVG conversion exceeds the current 2048-pixel '
-            'renderer limit. The image will not be downscaled.'
-        )
-
-    # Refuse metadata that cannot yet be transferred safely.
-    os.lseek(fd, 0, os.SEEK_SET)
-
-    result = run_process(
-        [
-            'exiftool', '-json', '-G1',
-            '-ICC_Profile:all',
-            '-EXIF:all', '-IPTC:all', '-XMP:all', '-',
-        ],
-        stdin=fd,
-        text=True,
-        timeout=30,
-    )
-
-    if result.returncode:
-        raise ValueError(
-            'Cannot safely inspect SVG metadata.'
-        )
-
-    try:
-        metadata = json.loads(result.stdout)[0]
-    except (ValueError, IndexError, TypeError):
-        raise ValueError(
-            'Cannot interpret SVG metadata.'
-        ) from None
-
-    if 'ExifTool:Error' in metadata:
-        raise ValueError('Cannot safely inspect SVG metadata.')
-
-    if any(
-        key.startswith((
-            'XMP', 'IPTC:', 'EXIF:', 'IFD0:',
-            'ExifIFD:', 'GPS:', 'InteropIFD:',
-            'ICC_Profile:', 'ICC-header:',
-        ))
-        and value not in (None, '', [], {})
-        for key, value in metadata.items()
-    ):
-        raise ValueError(
-            'SVG metadata preservation is not yet supported '
-            'by the raster conversion adapter.'
-        )
-
-    variant = Render(
-        width, height, 'fit', 'center', 'center',
-        0, 'transparent', False,
-    )
-
-    checkpoint()
-
-    try:
-        payload = _render_vectors(
-            source, (variant,)
-        )[variant]
-    except (ValueError, OSError) as exc:
-        raise ValueError(
-            'The qualified SVG could not be rendered safely.'
-        ) from exc
-
-    checkpoint()
-    _assert_source(path, fd, stamp)
-
-    return width, height, payload
 
 
 def _manifest(outputs):
@@ -1053,7 +955,7 @@ def preview(reviewed, renders=None):
     ) as temporary:
         workspace = Path(temporary)
 
-        with source_session(), _source_fd(
+        with source_session(), svg._source_fd(
             reviewed.source.path,
             reviewed.source.identity,
         ) as (fd, stamp):
@@ -1082,7 +984,7 @@ def preview(reviewed, renders=None):
                     render,
                 )
 
-                formats.png_image(
+                svg.png_image(
                     data,
                     render.width,
                     render.height,
@@ -1112,9 +1014,9 @@ def preview_vectors(reviewed, renders, *, include_original=False, received=None)
         key = preview_pixel_key(source, reviewed.settings, render)
         equivalents.setdefault(key, []).append(render)
     jobs = [group[0] or _original_render(source, 256) for group in equivalents.values()]
-    with _source_fd(source.path, source.identity) as (fd, stamp):
+    with svg._source_fd(source.path, source.identity) as (fd, stamp):
         def relay(render, data):
-            _assert_source(source.path, fd, stamp)
+            svg._assert_source(source.path, fd, stamp)
             if received is not None:
                 key = preview_pixel_key(source, reviewed.settings, render)
                 for requested in equivalents[key]:
@@ -1141,7 +1043,7 @@ def preview_source(reviewed, edge=512):
     raster_types = {'jpeg', 'png', 'webp', 'avif', 'tiff', 'bmp', 'ppm', 'heic', 'psd', 'gif', 'jp2', 'jxl'}
     if source.kind not in raster_types | {'svg'}:
         raise ValueError('Unsupported icon source preview format')
-    with _source_fd(source.path, source.identity) as (fd, _):
+    with svg._source_fd(source.path, source.identity) as (fd, _):
         ratio = min(1, edge / max(source.width, source.height))
         width = max(1, round(source.width * ratio))
         height = max(1, round(source.height * ratio))
@@ -1177,7 +1079,7 @@ def preview_source(reviewed, edge=512):
                 painter.end()
 
             checkpoint()
-            return formats.encode_png(canvas)
+            return svg.encode_png(canvas)
 
         variant = Render(width, height, 'fit', 'center', 'center', 0, 'transparent', False)
         if source.kind == 'svg':
@@ -1229,7 +1131,7 @@ def _generate(reviewed, fd, workspace, folder, retained=None):
                     )
                 path = workspace / f'render-{len(rendered)}.png'
                 rendered[render] = path
-                pixels[path] = formats.png_image(data, render.width, render.height,
+                pixels[path] = svg.png_image(data, render.width, render.height,
                                                  opaque=render.background != 'transparent')
                 path.write_bytes(data)
             paths.append((render.width, render.height, rendered[render]))
@@ -1297,7 +1199,7 @@ def _zip(folder, destination, expected):
 def _verify_parent(reviewed, fd):
     parent = reviewed.destination.parent
     if (directory_binding(parent) != reviewed.parent_binding or
-            source_identity(os.fstat(fd))[:2] != reviewed.parent_binding[-1]):
+            source_token(os.fstat(fd))[:2] != reviewed.parent_binding[-1]):
         raise ValueError('Destination parent changed after review')
 
 
@@ -1357,7 +1259,7 @@ def execute(reviewed, approval, *, retained=None):
             pass
         else:
             raise FileExistsError(f'Icon destination already exists: {reviewed.destination}')
-        with (_source_fd(reviewed.source.path, reviewed.source.identity,
+        with (svg._source_fd(reviewed.source.path, reviewed.source.identity,
                          check_on_exit=False) as (fd, stamp),
               _workspace(parent_fd) as (workspace, stage_fd)):
             folder = workspace / 'icons'
@@ -1376,7 +1278,7 @@ def execute(reviewed, approval, *, retained=None):
             stage('Publishing verified icons')
             checkpoint()
             _verify_parent(reviewed, parent_fd)
-            _assert_source(reviewed.source.path, fd, stamp)
+            svg._assert_source(reviewed.source.path, fd, stamp)
             rename_no_replace(stage_fd, publication.name, parent_fd, reviewed.destination, label='Icon')
             try:
                 os.fsync(parent_fd)

@@ -32,7 +32,10 @@ from kim_compress_core import (
     parse_compress_args,
 )
 from kim_compress_core import VerifiedCompressionSource
-from kim_job import JobStatus, show_compression_result
+from kim_job import (
+    requires_actionable_result,
+    show_compression_result,
+)
 from kim_preview import (
     build_compression_plan,
     logical_absolute,
@@ -200,19 +203,21 @@ def _run_with_progress(
             preset_adjusted=preset_adjusted,
          verified_sources=verified_sources)
 
-    from PySide6.QtCore import Qt, QThread, Signal
-    from PySide6.QtWidgets import QApplication, QProgressDialog
+    from PySide6.QtCore import QThread, Signal
+    from PySide6.QtWidgets import QApplication
+    from kim_job import (
+        create_job_progress_dialog,
+        BatchProgressController,
+    )
 
     tr = _translator()
     _app = QApplication.instance() or QApplication(sys.argv[:1])
     total = len(approved_plan["entries"])
-    job = JobStatus(action=tr("Compress Images"), total=total)
+
 
     class _CompressWorker(QThread):
         progressed = Signal(int, int, str, str)
         item_finished = Signal(object)
-        completed = Signal(object)
-        failed = Signal(str)
 
         def __init__(self, parent=None):
             super().__init__(parent)
@@ -231,84 +236,39 @@ def _run_with_progress(
                     preset_adjusted=preset_adjusted,
                  verified_sources=verified_sources)
                 self.result_batch = batch
-                self.completed.emit(batch)
             except Exception as exc:
                 self.fatal_error = str(exc)
-                self.failed.emit(str(exc))
 
-    class _ResponsiveProgressDialog(QProgressDialog):
-        """Keep the GUI event loop responsive until the worker cleanly exits (R09)."""
+    dialog = create_job_progress_dialog(
+        tr("Compressing selected images…"),
+        tr("Cancel"),
+        0,
+        max(1, total),
+    )
 
-        def __init__(self):
-            super().__init__(
-                tr("Compressing selected images…"),
-                tr("Cancel"),
-                0,
-                max(1, total),
-            )
-            self._worker: _CompressWorker | None = None
-            self.setWindowTitle(tr("KIMng – Compress"))
-            self.setWindowModality(Qt.ApplicationModal)
-            self.setMinimumDuration(0)
-            self.setAutoClose(False)
-            self.setAutoReset(False)
-
-        def closeEvent(self, event):
-            if self._worker is not None and self._worker.isRunning():
-                event.ignore()
-                self._request_cancel()
-                return
-            super().closeEvent(event)
-
-        def reject(self):
-            if self._worker is not None and self._worker.isRunning():
-                self._request_cancel()
-                return
-            super().reject()
-
-        def _request_cancel(self):
-            if self._worker is not None and not job.cancelling:
-                job.cancelling = True
-                self.setCancelButtonText(tr("Cancelling…"))
-                self.setLabelText(job.label())
-                self._worker.requestInterruption()
-
-    dialog = _ResponsiveProgressDialog()
+    dialog.setWindowTitle(tr("KIMng – Compress"))
     worker = _CompressWorker(dialog)
-    dialog._worker = worker
 
-    def on_progress(index: int, total_count: int, source: str, stage_text: str) -> None:
-        job.start(source, index)
-        job.stage = stage_text
-        dialog.setMaximum(max(1, total_count))
-        dialog.setLabelText(job.label())
-
-    def on_item_finished(item: CompressionItemResult) -> None:
-        job.finish({
+    controller = BatchProgressController(
+        dialog,
+        tr("Compress Images"),
+        total,
+        normalize_result=lambda item: {
             "ok": item.status == "ok",
             "cancelled": item.status == "cancelled",
             "skipped": item.status == "skipped",
-        })
-        dialog.setValue(len(job.results))
-        dialog.setLabelText(job.label())
+        },
+    )
 
-    def on_done(_payload=None) -> None:
-        dialog.setValue(dialog.maximum())
-        dialog.accept()
+    worker.progressed.connect(
+        controller.progressed
+    )
 
-    worker.progressed.connect(on_progress)
-    worker.item_finished.connect(on_item_finished)
-    worker.completed.connect(on_done)
-    worker.failed.connect(on_done)
-    dialog.canceled.connect(dialog._request_cancel)
+    worker.item_finished.connect(
+        controller.item_finished
+    )
 
-    worker.start()
-    dialog.exec()
-    if worker.isRunning():
-        worker.requestInterruption()
-        while worker.isRunning():
-            _app.processEvents()
-            worker.wait(50)
+    controller.run(worker)
 
     if worker.fatal_error is not None:
         raise RuntimeError(worker.fatal_error)
@@ -496,8 +456,23 @@ def run_compression_workflow(argv: list[str] | tuple[str, ...]) -> int:
                 verified_sources
             )
 
+            def replan_destination(directory, current_plan):
+                return build_compression_plan(
+                    policy,
+                    directory,
+                    affix,
+                    position,
+                    option_args,
+                    files,
+                    expected_identities=expected_identities,
+                    previous_plan=current_plan,
+                    inspected_formats=inspected_formats,
+                    check_eligibility=True,
+                )
+
             outcome = run_compression_review(
                 plan,
+                replan_destination=replan_destination,
                 policy=policy,
                 destination=output_dir,
                 interactive=request.interactive,
@@ -514,22 +489,19 @@ def run_compression_workflow(argv: list[str] | tuple[str, ...]) -> int:
 
             if outcome.action == "apply" and outcome.approved_plan is not None:
                 approved_plan = outcome.approved_plan
+                output_dir = outcome.value
                 break
 
             if outcome.action == "back":
                 if not request.interactive:
                     return 1
-                edit_settings = True
-                continue
 
-            if outcome.action == "directory":
-                chosen = outcome.value
-                if chosen:
-                    chosen_path = Path(logical_absolute(chosen))
-                    if not (chosen_path.is_dir() and os.access(chosen_path, os.W_OK | os.X_OK)):
-                        _show_error(tr("KIMng – Compress"), "Invalid compression destination.")
-                        return 1
-                output_dir = chosen
+                output_dir = outcome.value
+
+                if outcome.approved_plan is not None:
+                    previous_plan = outcome.approved_plan
+
+                edit_settings = True
                 continue
 
             # Cancel or closed dialog never authorizes execution.
@@ -575,7 +547,10 @@ def run_compression_workflow(argv: list[str] | tuple[str, ...]) -> int:
         # Show a completion dialog only when actionable failures or publication
         # durability warnings require user attention. Ordinary success and
         # ordinary cancellation close progress and return directly to Dolphin.
-        if batch.failed > 0 or batch.warnings:
+        if requires_actionable_result(
+            failed=batch.failed,
+            diagnostics=batch.warnings,
+        ):
             show_compression_result(
                 ok=batch.ok,
                 failed=batch.failed,

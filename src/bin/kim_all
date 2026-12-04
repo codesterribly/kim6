@@ -1070,6 +1070,13 @@ report_finish_dialog() {
     "${#not_scheduled[@]}" \
     > "$result_file"
 
+  if [ "${cmd:-}" = convert ] &&
+     [ -n "${PROGRESS_ERROR_FILE:-}" ] &&
+     [ -s "$PROGRESS_ERROR_FILE" ]; then
+    printf '%s\0%s\0' diagnostic \
+      "$(cat -- "$PROGRESS_ERROR_FILE")" >> "$result_file"
+  fi
+
   for item in "${REPORT_FAIL_LIST[@]}"; do
     printf '%s\0%s\0' failed "$item" >> "$result_file"
   done
@@ -2294,7 +2301,8 @@ action_convert() {
   # Conversion validates animated inputs separately, so unsupported
   # animation or frame timing cannot silently become a still image.
   local FORMAT='' preview=false bmp5=false custom=false jp2_mode='' jp2_quality=75 jpeg_scan='' jpeg_optimize=false outdir='' strip_metadata=false
-  local -a raw_files=() convert_resume=()
+  local -a raw_files=()
+  local retained_review=false
   if [[ "${1:-}" == --* ]]; then
     while [ "$#" -gt 0 ]; do
       case "$1" in
@@ -2341,14 +2349,6 @@ action_convert() {
           custom=true
           shift
           ;;
-        --resume-values)
-          [ "$#" -ge 8 ] ||
-            die "convert: incomplete saved settings"
-          convert_resume=(
-            "$2" "$3" "$4" "$5" "$6" "$7"
-          )
-          shift 7
-          ;;
         --)
           shift
           raw_files+=("$@")
@@ -2359,11 +2359,18 @@ action_convert() {
     done
     if [ "$custom" = true ]; then
       [ -z "$FORMAT" ] || die "convert: use --custom-format or --format, not both"
-      if [ "${#convert_resume[@]}" -eq 6 ]; then
-        action_options_dialog convert           --resume-values "${convert_resume[@]}"           -- "${raw_files[@]}" || return 1
-      else
-        action_options_dialog convert "${raw_files[@]}" || return 1
-      fi
+      local -a workflow_files=()
+
+      preview_selection "${raw_files[@]}" || return 1
+      collect_valid_files workflow_files "${raw_files[@]}" || return $?
+
+      [ "${#workflow_files[@]}" -gt 0 ] || return 1
+
+      preview_run python3 "$DISPATCHER_DIR/kim_action_dialog.py" \
+        convert-workflow "$KIMDIR/options" "$outdir" \
+        -- "${workflow_files[@]}" || return $?
+
+      retained_review=true
       local -a choices=(); mapfile -d '' -t choices < "$KIMDIR/options"
       [ "${#choices[@]}" -eq 6 ] || { progress_error 'Custom Convert returned incomplete preview settings. No images were changed.'; return 1; }
       FORMAT="${choices[0]}"; strip_metadata="${choices[5]}"
@@ -2422,37 +2429,16 @@ action_convert() {
         return 2
       }
       if ! image_coder_supports "$FORMAT" write; then
-        if [ "$custom" = true ]; then
-          kdialog --title "Convert format" --error "The JPEG 2000 encoder is unavailable." || true
-          action_convert --custom-format \
-            --resume-values "${choices[@]}" \
-            -- "${raw_files[@]}"
-          return $?
-        fi
         progress_error "$(gettext 'The installed ImageMagick JPEG 2000 encoder is unavailable for:') $FORMAT"; return 1
       fi
       ;;
     jxl)
       if ! image_coder_supports JXL write; then
-        if [ "$custom" = true ]; then
-          kdialog --title "Convert format" --error "The JPEG XL encoder is unavailable." || true
-          action_convert --custom-format \
-            --resume-values "${choices[@]}" \
-            -- "${raw_files[@]}"
-          return $?
-        fi
-        progress_error "$(gettext 'The installed ImageMagick JPEG XL encoder is unavailable.')"; return 1
+        progress_error "$(gettext 'JPEG XL requires the distribution JPEG XL tools package (cjxl, djxl and jxlinfo).')"; return 1
       fi
       ;;
     heic|heif)
       if ! image_coder_supports HEIC write; then
-        if [ "$custom" = true ]; then
-          kdialog --title "Convert format" --error "The HEIC encoder is unavailable." || true
-          action_convert --custom-format \
-            --resume-values "${choices[@]}" \
-            -- "${raw_files[@]}"
-          return $?
-        fi
         progress_error "$(gettext 'The installed ImageMagick HEIC/HEIF encoder is unavailable.')"; return 1
       fi
       ;;
@@ -2564,25 +2550,21 @@ $strip_detail"; return 1 ;;
     done
   fi
 
-  if [ "$preview" = true ]; then
-    local convert_review_status=0
+  if [ "$retained_review" = true ]; then
+    # Custom Settings and Review already ran together.
+    # Verify the authoritative approved plan and bind it
+    # to the existing execution guard before proceeding.
+    preview_verify || return 1
 
-    if preview_confirm convert "$mode" ''       format "$FORMAT" jp2_mode "$jp2_mode"       jp2_quality "$jp2_quality"       jpeg_scan "$jpeg_scan"       jpeg_optimize "$jpeg_optimize"       bmp5 "$bmp5"       strip_metadata "$strip_metadata"       return_to_settings "$custom"; then
-      :
-    else
-      convert_review_status=$?
-
-      if [ "$convert_review_status" -eq 131 ] &&
-         [ "$custom" = true ]; then
-        # Reenter the full conversion preflight with the
-        # previous settings. Never bypass format, policy,
-        # collision, or encoder-capability validation.
-        action_convert --custom-format           --resume-values "${choices[@]}"           -- "${raw_files[@]}"
-        return $?
-      fi
-
-      return "$convert_review_status"
-    fi
+  elif [ "$preview" = true ]; then
+    preview_confirm convert "$mode" '' \
+      format "$FORMAT" jp2_mode "$jp2_mode" \
+      jp2_quality "$jp2_quality" \
+      jpeg_scan "$jpeg_scan" \
+      jpeg_optimize "$jpeg_optimize" \
+      bmp5 "$bmp5" \
+      strip_metadata "$strip_metadata" \
+      return_to_settings false || return $?
   fi
   if [ "$preview" = true ]; then
     if ! preview_plan sources > "$KIMDIR/convert.approved-sources"; then
@@ -2595,13 +2577,72 @@ $strip_detail"; return 1 ;;
     enable_psd_sources "${files[@]}" || return $?
   fi
 
-  local -a jpeg_options=()
-  if [ "$(image_format_class "$FORMAT")" = JPEG ] &&
-     { [ -n "$jpeg_scan" ] || [ "$jpeg_optimize" = true ]; }; then
-    load_jpeg_options jpeg_options "$jpeg_scan" "$jpeg_optimize" || return 1
+  if [ "$preview" = true ]; then
+    local ordinary_batch_status=0
+
+    python3 "$DISPATCHER_DIR/kim_image_encoding.py" \
+      ordinary-convert-batch "$KIMDIR/preview.approved" \
+      || ordinary_batch_status=$?
+
+    case "$ordinary_batch_status" in
+      78)
+        # Admission refusal occurs before execution.
+        # JPEG XL must never enter an unqualified shell encoder.
+        if [ "$FORMAT" = jxl ]; then
+          progress_error 'The approved JPEG XL conversion is outside qualified still-image execution.'
+          return 1
+        fi
+        # Specialized formats retain their qualified path.
+        ;;
+      *)
+        return "$ordinary_batch_status"
+        ;;
+    esac
+  fi
+
+  if [ "$FORMAT" = jxl ]; then
+    progress_error 'JPEG XL conversion requires qualified Review Changes execution.'
+    return 1
+  fi
+
+  # Detect JXL sources by bytes, not filename, before the
+  # specialized executor can reopen them using ImageMagick.
+  local jxl_source_status=0
+
+  python3 -B - "$DISPATCHER_DIR" "${files[@]}" <<'KIMNG_JXL_GUARD' || jxl_source_status=$?
+import os
+from pathlib import Path
+import sys
+
+sys.path.insert(0, sys.argv[1])
+
+from kim_image_encoding import protected_jxl_signature
+from kim_process import source_token
+
+try:
+    for filename in sys.argv[2:]:
+        path = Path(filename)
+        if protected_jxl_signature(
+            path, source_token(path.lstat())
+        ):
+            raise SystemExit(78)
+except (OSError, ValueError) as error:
+    print(str(error), file=sys.stderr)
+    raise SystemExit(1)
+KIMNG_JXL_GUARD
+
+  if [ "$jxl_source_status" -eq 78 ]; then
+    progress_error 'JPEG XL sources require qualified Review Changes execution.'
+    return 1
+  elif [ "$jxl_source_status" -ne 0 ]; then
+    progress_error 'Cannot safely establish conversion source format.'
+    return 1
   fi
 
   report_init
+
+  local PROGRESS_ERROR_FILE="$KIMDIR/convert-batch-errors"
+  : > "$PROGRESS_ERROR_FILE"
 
   local dbusRef
   dbusRef="$(progress_open "$nbfiles" "$(gettext 'Preparing selected images…')" "$(gettext 'KIMng – Convert')")"
@@ -2682,7 +2723,7 @@ $strip_detail"; return 1 ;;
           ;;
       esac
 
-      if ! input_records="$(job_run_tool python3 "$DISPATCHER_DIR/kim_icon_svg.py" prepare-conversion "$i" "$svg_raster" 2> "$KIMDIR/convert-inspection-error")"; then
+      if ! input_records="$(job_run_tool python3 "$DISPATCHER_DIR/kim_svg.py" prepare-conversion "$i" "$svg_raster" 2> "$KIMDIR/convert-inspection-error")"; then
         rm -f -- "$svg_raster" "$svg_identity"
         convert_inspection_failure "$i" "Cannot safely rasterize the SVG source." "$input_is_psd"
         report_fail "$i"
@@ -3026,7 +3067,7 @@ $strip_detail"; return 1 ;;
       fi
       [ "$interrupted" != true ] || rc=1
       if [ "$rc" -eq 0 ] && [ "$input_is_svg" = true ]; then
-        if ! python3 "$DISPATCHER_DIR/kim_icon_svg.py" verify-conversion-source "$i" "$svg_identity" >/dev/null 2>&1; then
+        if ! python3 "$DISPATCHER_DIR/kim_svg.py" verify-conversion-source "$i" "$svg_identity" >/dev/null 2>&1; then
           rc=1
           printf '%s\n' 'SVG source changed during conversion.' >> "$KIMDIR/convert-output-error"
         fi

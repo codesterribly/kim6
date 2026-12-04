@@ -1,5 +1,6 @@
 """Qualify static SVG for rendering and apply a stricter browser export policy."""
 from collections import Counter
+from contextlib import contextmanager
 from dataclasses import dataclass
 import base64
 import json
@@ -8,6 +9,7 @@ import os
 from pathlib import Path
 import re
 import struct
+import stat
 import subprocess
 import sys
 import tempfile
@@ -15,7 +17,10 @@ import xml.etree.ElementTree as ET
 from xml.parsers import expat
 
 
-from kim_process import checkpoint, run_process, stage
+from kim_process import (
+    checkpoint, run_process, stage,
+    open_inspection_fd, source_token,
+)
 
 LIMIT = 32 * 1024 * 1024
 PASSTHROUGH_LIMIT = 512 * 1024
@@ -744,6 +749,236 @@ def render_batch(vector, jobs, receive):
             raise SvgError('SVG renderer returned incomplete PNG output')
 
 
+def _stamp(info):
+    return (*source_token(info), info.st_atime_ns, info.st_mode)
+
+
+@contextmanager
+def _source_fd(path, expected=None, *, check_on_exit=True):
+    before = path.lstat()
+    if not stat.S_ISREG(before.st_mode) or before.st_nlink != 1:
+        raise ValueError('Select one independent regular source image')
+    fd = open_inspection_fd(path)
+    try:
+        stamp = _stamp(before)
+        if _stamp(os.fstat(fd)) != stamp or (expected is not None and stamp != expected):
+            raise ValueError('Source changed after inspection or approval')
+        yield fd, stamp
+        if check_on_exit:
+            _assert_source(path, fd, stamp)
+    finally:
+        os.close(fd)
+
+
+def _assert_source(path, fd, stamp):
+    if _stamp(os.fstat(fd)) != stamp or _stamp(path.lstat()) != stamp:
+        raise ValueError('Source changed during image processing')
+
+
+import zlib
+
+from PySide6.QtCore import QBuffer, QByteArray, QIODevice
+from PySide6.QtGui import QImage, QImageReader
+
+
+PNG_MAGIC = b'\x89PNG\r\n\x1a\n'
+PNG_CHUNKS = {b'IHDR', b'IDAT', b'IEND', b'sRGB', b'gAMA', b'cHRM', b'pHYs'}
+
+
+def decoded_image(data, coder, index=0):
+    source = QBuffer()
+    source.setData(QByteArray(data))
+    source.open(QIODevice.OpenModeFlag.ReadOnly)
+    reader = QImageReader(source, QByteArray(coder))
+    if index and not reader.jumpToImage(index):
+        raise ValueError(f'Qt could not select {coder!r} representation {index}')
+    image = reader.read()
+    if image.isNull():
+        raise ValueError(f'Qt could not decode {coder!r}: {reader.errorString()}')
+    return image.convertToFormat(QImage.Format.Format_RGBA8888)
+
+
+def png_image(data, width, height, *, opaque=False):
+    if not data.startswith(PNG_MAGIC):
+        raise ValueError('Invalid PNG signature')
+    offset = len(PNG_MAGIC)
+    chunks = []
+    while offset + 12 <= len(data):
+        count, tag = struct.unpack_from('>I4s', data, offset)
+        end = offset + 12 + count
+        if tag not in PNG_CHUNKS or end > len(data):
+            raise ValueError('Unexpected PNG chunk or bounds')
+        if zlib.crc32(data[offset + 4:end - 4]) != struct.unpack_from('>I', data, end - 4)[0]:
+            raise ValueError('Invalid PNG checksum')
+        chunks.append(tag)
+        if len(chunks) == 1:
+            if (tag != b'IHDR' or count != 13 or
+                    struct.unpack_from('>IIBBBBB', data, offset + 8) !=
+                    (width, height, 8, 6, 0, 0, 0)):
+                raise ValueError('Expected a noninterlaced 8-bit RGBA PNG at the reviewed size')
+        elif tag == b'IHDR':
+            raise ValueError('Duplicate PNG header')
+        offset = end
+        if tag == b'IEND':
+            if count:
+                raise ValueError('Invalid PNG end chunk')
+            break
+    if (not chunks or chunks[-1] != b'IEND' or b'IDAT' not in chunks or
+            offset != len(data)):
+        raise ValueError('Incomplete PNG')
+    image = decoded_image(data, b'png')
+    pixels = bytes(image.constBits())
+    if (image.width(), image.height()) != (width, height):
+        raise ValueError('Decoded PNG size differs from the reviewed dimensions')
+    if opaque and any(alpha != 255 for alpha in pixels[3::4]):
+        raise ValueError('Rendered image must be opaque')
+    return pixels
+
+
+def encode_png(image):
+    output = QBuffer()
+    output.open(QIODevice.OpenModeFlag.WriteOnly)
+    image = image.convertToFormat(QImage.Format.Format_RGBA8888)
+    if not image.save(output, 'PNG'):
+        raise ValueError('Qt could not encode PNG')
+    return bytes(output.data())
+
+
+def normalize_rendered_png(
+    payload, width, height, *, opaque=False
+):
+    """Normalize a qualified SVG render to validated RGBA PNG."""
+    decoded = decoded_image(payload, b'png')
+
+    if (decoded.width(), decoded.height()) != (width, height):
+        raise ValueError(
+            'SVG renderer returned unexpected dimensions'
+        )
+
+    data = encode_png(decoded)
+    png_image(data, width, height, opaque=opaque)
+
+    return data
+
+
+
+
+
+def conversion_raster(path, fd):
+    """Prepare a native-size raster from a protected static SVG."""
+    path = Path(path)
+    stamp = _stamp(os.fstat(fd))
+
+    _assert_source(path, fd, stamp)
+
+    stage('Qualifying the SVG artwork')
+    source = qualify(
+        os.pread(fd, min(stamp[2], LIMIT + 1), 0)
+    )
+
+    width = max(1, round(source.width))
+    height = max(1, round(source.height))
+
+    if max(width, height) > 2048:
+        raise ValueError(
+            'SVG conversion exceeds the current 2048-pixel '
+            'renderer limit. The image will not be downscaled.'
+        )
+
+    # Refuse metadata that cannot yet be transferred safely.
+    os.lseek(fd, 0, os.SEEK_SET)
+
+    result = run_process(
+        [
+            'exiftool', '-json', '-G1',
+            '-ICC_Profile:all',
+            '-EXIF:all', '-IPTC:all', '-XMP:all', '-',
+        ],
+        stdin=fd,
+        text=True,
+        timeout=30,
+    )
+
+    if result.returncode:
+        raise ValueError(
+            'Cannot safely inspect SVG metadata.'
+        )
+
+    try:
+        metadata = json.loads(result.stdout)[0]
+    except (ValueError, IndexError, TypeError):
+        raise ValueError(
+            'Cannot interpret SVG metadata.'
+        ) from None
+
+    if 'ExifTool:Error' in metadata:
+        raise ValueError('Cannot safely inspect SVG metadata.')
+
+    if any(
+        key.startswith((
+            'XMP', 'IPTC:', 'EXIF:', 'IFD0:',
+            'ExifIFD:', 'GPS:', 'InteropIFD:',
+            'ICC_Profile:', 'ICC-header:',
+        ))
+        and value not in (None, '', [], {})
+        for key, value in metadata.items()
+    ):
+        raise ValueError(
+            'SVG metadata preservation is not yet supported '
+            'by the raster conversion adapter.'
+        )
+
+    ratio = min(
+        width / source.width,
+        height / source.height,
+    )
+
+    sw = max(1, round(source.width * ratio))
+    sh = max(1, round(source.height * ratio))
+
+    bounds = (0, 0, width, height)
+    placement = (
+        (width - sw) // 2,
+        (height - sh) // 2,
+        sw, sh, source.width, source.height,
+    )
+
+    jobs = (
+        (width, height, bounds, placement, None),
+    )
+
+    rendered = []
+
+    def consume(index, data):
+        if index != 0 or rendered:
+            raise ValueError('Unexpected SVG render result')
+
+        stage(f'Checking {width}x{height} rendered SVG')
+
+        rendered.append(
+            normalize_rendered_png(data, width, height)
+        )
+
+    checkpoint()
+
+    try:
+        render_batch(source, jobs, consume)
+
+        if len(rendered) != 1:
+            raise ValueError('Missing SVG render result')
+
+        payload = rendered[0]
+    except (ValueError, OSError) as exc:
+        raise ValueError(
+            'The qualified SVG could not be rendered safely.'
+        ) from exc
+
+    checkpoint()
+    _assert_source(path, fd, stamp)
+
+    return width, height, payload
+
+
 def conversion_main(args):
     """Bridge qualified SVG rendering to the conversion executor."""
     import stat
@@ -804,7 +1039,6 @@ def conversion_main(args):
     os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 
     from PySide6.QtWidgets import QApplication
-    from kim_icon_core import conversion_raster, _source_fd
     import kim_process
 
     app = QApplication.instance() or QApplication([])
@@ -857,6 +1091,6 @@ if __name__ == '__main__':
             raise SystemExit(1)
 
     if sys.argv[1:] != ['--check-isolation']:
-        raise SystemExit('Usage: kim_icon_svg.py --check-isolation')
+        raise SystemExit('Usage: kim_svg.py --check-isolation')
     if error := resvg_isolation_error():
         raise SystemExit(error)

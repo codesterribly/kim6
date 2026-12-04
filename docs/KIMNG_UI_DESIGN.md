@@ -1182,3 +1182,129 @@ unique warnings remain accessible for the selected image.
 
 Details remain collapsed until explicitly requested.
 Progressive inspection must not expand them automatically.
+
+
+### Convert Original and Planned comparison
+
+Convert Review Changes provides side-by-side Original and
+Planned canvases using the same image canvas implementation
+as Compression.
+
+Planned previews are generated on demand for the selected
+review entry. Unavailable previews do not prevent an
+otherwise eligible conversion.
+
+Measured planned preview size is advisory until the final
+conversion and its output validation complete.
+
+
+### Convert inventory-only presentation
+
+Convert Review Changes prioritizes the image inventory,
+planned filenames, conversion actions, eligibility,
+warnings and destination controls.
+
+The Original and Planned comparison panel is not displayed
+in Convert. No comparison toggle is provided.
+
+Hidden comparison panels do not initiate preview encoding.
+
+This is a presentation decision, not an architectural
+rollback. Shared encoding, preview caching, comparison
+components and worker infrastructure are retained.
+
+Compression comparison behavior remains unchanged.
+
+
+### Convert Back navigation
+
+Back from Convert Review Changes returns to the existing
+Settings instance with its current controls, completed
+inspection results and thumbnail inventory retained.
+
+Changed source identities require renewed inspection.
+
+Convert does not display an Original and Planned
+comparison panel or comparison toggle.
+
+
+### Shared Convert and Web Export inventory presentation
+
+Convert and Web Export share their progressive review
+inventory presentation, including initial window dimensions,
+stretching filename columns, compact Action and Status columns,
+hidden row numbers and pixel-based vertical scrolling.
+
+Destination controls remain beneath the inventory.
+The redundant Destination column is not displayed.
+
+Web Export retains its recipe summary and recipe details.
+
+Create-only headings do not repeat the publication policy
+when the same information is already established elsewhere.
+
+Window geometry remains independently persisted for each
+operation.
+
+
+### Ordinary Web Export completion
+
+Successful Web Export execution returns directly to Dolphin.
+
+Ordinary cancellation closes progress and returns directly
+to Dolphin. Previously published outputs remain intact.
+
+Reviewed exclusions and skipped images do not independently
+trigger a second result dialog.
+
+Actual failures, execution errors and publication warnings
+retain actionable diagnostic reporting.
+
+
+### Adaptive ordinary image review geometry
+
+Convert, Compress and Web Export use a common adaptive
+initial window sizing policy.
+
+The initial dimensions derive from native font metrics,
+visible inventory columns, thumbnail dimensions, widget
+minimum sizes, layout margins and available screen geometry.
+
+Long filenames do not independently determine window width.
+Exact filenames and paths remain accessible through the
+existing review details and tooltips.
+
+User-adjusted window dimensions persist independently for
+each action. Window placement remains controlled by KDE.
+
+Fixed historical default sizes are not carried into the
+initial adaptive geometry preferences.
+
+Compression retains its comparison presentation.
+Convert remains inventory-only.
+
+
+### Shared ordinary-image execution progress
+
+Convert, Compress and Web Export use a common native
+progress presentation.
+
+The primary label shows the current image count and filename.
+Separate labels show the source directory and processing stage.
+
+The percentage bar represents completed execution outcomes.
+
+Five compact accounting fields show Succeeded, Failed,
+Cancelled, Skipped and Remaining.
+
+Remaining includes the current item until its outcome is
+recorded. Reviewed exclusions are not scheduled items.
+
+Cancellation is idempotent. Progress remains visible until
+the worker terminates and cleanup completes.
+
+Ordinary success and cancellation do not generate result
+popups. Actual failures and publication warnings retain
+actionable diagnostic reporting.
+
+Initial geometry follows native font and layout requirements.

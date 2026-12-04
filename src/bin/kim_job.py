@@ -242,6 +242,317 @@ def show_shell_warnings(directory, disclosed=None):
     dialog.resize(660,220); dialog.exec()
 
 
+
+
+def create_job_progress_dialog(
+    text, cancel_text, minimum, maximum, parent=None
+):
+    """Common native cancellable execution progress widget.
+
+    Keep Qt imports local so headless job accounting and
+    execution do not acquire a mandatory GUI dependency.
+    """
+    from PySide6.QtCore import Qt, Signal
+    from PySide6.QtWidgets import (
+        QDialog, QLabel, QProgressBar, QVBoxLayout,
+        QHBoxLayout, QGridLayout, QPushButton,
+        QSizePolicy, QWidget,
+    )
+    from kim_dialog_buttons import style_button
+
+    class JobProgressDialog(QDialog):
+        canceled = Signal()
+
+        def __init__(self, text, cancel_text, minimum, maximum, parent=None):
+            super().__init__(parent)
+            self.finished_job = False
+            self.cancelling = False
+            self.setWindowModality(Qt.ApplicationModal)
+            self.setWindowTitle('KIMng - Job progress')
+
+            metrics = self.fontMetrics()
+            available = self.screen().availableGeometry().width()
+
+            self.setMinimumWidth(
+                min(
+                    metrics.horizontalAdvance('M') * 40,
+                    available * 3 // 4,
+                )
+            )
+
+            layout=QVBoxLayout(self)
+            layout.setSpacing(8)
+            self.label=QLabel(text); self.label.setWordWrap(True); self.label.setTextFormat(Qt.PlainText)
+            self.label.setTextInteractionFlags(Qt.TextSelectableByMouse | Qt.TextSelectableByKeyboard); layout.addWidget(self.label)
+            self.source_directory = QLabel('')
+            self.source_directory.setTextFormat(Qt.PlainText)
+            self.source_directory.setWordWrap(True)
+            self.source_directory.setTextInteractionFlags(
+                Qt.TextSelectableByMouse
+                | Qt.TextSelectableByKeyboard
+            )
+            self.source_directory.hide()
+            layout.addWidget(self.source_directory)
+
+            self.bar = QProgressBar()
+            self.bar.setRange(minimum, maximum)
+            layout.addWidget(self.bar)
+            self.status_label = QLabel('')
+            self.status_label.setWordWrap(True)
+            self.status_label.setTextFormat(Qt.PlainText)
+            self.status_label.hide()
+            layout.addWidget(self.status_label)
+
+            self.accounting = QWidget(self)
+            accounting_layout = QGridLayout(self.accounting)
+            accounting_layout.setContentsMargins(0, 0, 0, 0)
+
+            self.count_labels = {}
+
+            for column, (key, caption) in enumerate((
+                ('succeeded', 'Succeeded'),
+                ('failed', 'Failed'),
+                ('cancelled', 'Cancelled'),
+                ('skipped', 'Skipped'),
+                ('remaining', 'Remaining'),
+            )):
+                heading = QLabel(caption)
+                heading.setAlignment(Qt.AlignCenter)
+
+                value = QLabel('0')
+                value.setAlignment(Qt.AlignCenter)
+
+                font = value.font()
+                font.setBold(True)
+                value.setFont(font)
+
+                accounting_layout.addWidget(
+                    heading, 0, column
+                )
+                accounting_layout.addWidget(
+                    value, 1, column
+                )
+                accounting_layout.setColumnStretch(
+                    column, 1
+                )
+
+                self.count_labels[key] = value
+
+            self.accounting.hide()
+            layout.addWidget(self.accounting)
+
+            btn_row = QHBoxLayout()
+            btn_row.setContentsMargins(0, 4, 0, 0)
+            btn_row.addStretch(1)
+            self.cancel_button = QPushButton(cancel_text)
+            style_button(self.cancel_button, 'cancel', workflow_colors=True)
+            self.cancel_button.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
+            self.cancel_button.clicked.connect(self.cancel)
+            btn_row.addWidget(self.cancel_button)
+            layout.addLayout(btn_row)
+
+        def setMinimumDuration(self,_): self.show()
+        def setLabelText(self,text): self.label.setText(text)
+        def setStatusText(self, text):
+            self.status_label.setText(text)
+            self.status_label.setVisible(bool(text))
+        def setValue(self,value): self.bar.setValue(value)
+
+        def setBatchStatus(self, job):
+            succeeded, failed, cancelled, skipped, remaining = (
+                job.counts()
+            )
+
+            self.bar.setMaximum(max(1, job.total))
+            self.bar.setValue(len(job.results))
+
+            if job.source:
+                source = Path(job.source)
+
+                self.setLabelText(
+                    f'Image {job.index} of {job.total}: '
+                    + source.name
+                )
+
+                self.label.setToolTip(str(source))
+
+                directory = str(source.parent)
+
+                self.source_directory.setText(directory)
+                self.source_directory.setToolTip(directory)
+                self.source_directory.show()
+
+            self.setStatusText(
+                'Cancelling current operation…'
+                if job.cancelling
+                else job.stage
+            )
+
+            for key, value in (
+                ('succeeded', succeeded),
+                ('failed', failed),
+                ('cancelled', cancelled),
+                ('skipped', skipped),
+                ('remaining', remaining),
+            ):
+                self.count_labels[key].setText(
+                    f'{value:,}'
+                )
+
+            self.accounting.show()
+
+        def cancel(self):
+            if self.finished_job or self.cancelling:
+                return
+            self.cancelling = True
+            self.cancel_button.setText('Cancelling…')
+            self.cancel_button.setEnabled(False)
+            self.canceled.emit()
+
+        def complete(self):
+            self.finished_job=True; self.accept()
+
+        def closeEvent(self,event):
+            if self.finished_job: event.accept()
+            else: self.cancel(); event.ignore()
+
+        def reject(self):
+            if self.finished_job: super().reject()
+            else: self.cancel()
+
+    return JobProgressDialog(
+        text, cancel_text, minimum, maximum, parent
+    )
+
+
+
+def run_progress_worker(dialog, worker, *, request_cancel=None):
+    """Run an execution worker until it has fully terminated.
+
+    The caller owns operation-specific progress signals,
+    result accounting and error reporting.
+    """
+    from PySide6.QtWidgets import QApplication
+
+    app = QApplication.instance()
+
+    if app is None:
+        raise RuntimeError(
+            "Execution progress requires a QApplication"
+        )
+
+    if request_cancel is None:
+        request_cancel = worker.requestInterruption
+
+    dialog.canceled.connect(request_cancel)
+    worker.finished.connect(dialog.complete)
+
+    worker.start()
+
+    try:
+        dialog.exec()
+    finally:
+        if worker.isRunning():
+            worker.requestInterruption()
+
+            while worker.isRunning():
+                app.processEvents()
+                worker.wait(50)
+
+        worker.wait()
+
+
+
+def BatchProgressController(
+    dialog, action, total, *, normalize_result=None
+):
+    """Construct a GUI-thread-owned batch progress controller.
+
+    Operation-specific result normalization occurs inside
+    the receiving GUI-thread slot.
+    """
+    from PySide6.QtCore import QObject, QThread, Slot
+    from PySide6.QtWidgets import QApplication
+
+    app = QApplication.instance()
+
+    if app is None or QThread.currentThread() != app.thread():
+        raise RuntimeError(
+            "Batch progress must be created on the GUI thread"
+        )
+
+    class Controller(QObject):
+        def __init__(self):
+            super().__init__(dialog)
+            self.dialog = dialog
+            self.job = JobStatus(action=action, total=total)
+            self.refresh()
+
+        def refresh(self):
+            if QThread.currentThread() != self.thread():
+                raise RuntimeError(
+                    "Batch progress accessed outside the GUI thread"
+                )
+            self.dialog.setBatchStatus(self.job)
+
+        @Slot(str, int)
+        def started(self, source, index, stage='Inspecting source'):
+            self.job.start(source, index)
+            self.job.stage = stage
+            self.refresh()
+
+        @Slot(int, int, str, str)
+        def progressed(self, index, total, source, stage):
+            self.job.total = total
+            self.started(source, index, stage)
+
+        @Slot(str)
+        def stage_changed(self, stage):
+            self.job.stage = stage
+            self.refresh()
+
+        @Slot(object)
+        @Slot(object, int)
+        def item_finished(self, result, index=None):
+            if QThread.currentThread() != self.thread():
+                raise RuntimeError(
+                    "Batch result delivered outside the GUI thread"
+                )
+
+            if normalize_result is not None:
+                result = normalize_result(result)
+
+            self.job.finish(result)
+            self.refresh()
+
+        def request_cancel(self, worker):
+            self.job.cancelling = True
+            worker.requestInterruption()
+            self.refresh()
+
+        def run(self, worker):
+            run_progress_worker(
+                self.dialog,
+                worker,
+                request_cancel=lambda: self.request_cancel(worker),
+            )
+
+    return Controller()
+
+
+def requires_actionable_result(*, failed, diagnostics=()):
+    """Return whether an ordinary image action needs a result dialog.
+
+    Ordinary success and cancellation return directly to Dolphin.
+    Reviewed exclusions and unprocessed items do not independently
+    require another dialog.
+
+    Actual failures, execution errors and publication warnings
+    remain visible through actionable diagnostics.
+    """
+    return bool(failed or diagnostics)
+
+
 def show_compression_result(
     *,
     ok: int,
@@ -403,6 +714,99 @@ def read_batch_result(path):
         'excluded': len(groups['excluded']),
         'groups': groups,
     }
+
+
+def build_batch_result(
+    action, entries, sources, results,
+    stopped=False, error=None,
+):
+    """Translate ordinary execution outcomes into a structured batch report."""
+    groups = {
+        category: []
+        for category in (
+            'failed', 'cancelled', 'skipped',
+            'unprocessed', 'excluded',
+            'diagnostic', 'retained',
+        )
+    }
+
+    report = {
+        'action': action,
+        'stopped': bool(stopped),
+        'succeeded': 0,
+        'failed': 0,
+        'cancelled': 0,
+        'skipped': 0,
+        'unprocessed': 0,
+        'excluded': 0,
+        'groups': groups,
+    }
+
+    observed = set()
+
+    for result in results:
+        source = os.path.abspath(result['source'])
+        observed.add(source)
+
+        reason = result.get('error', '')
+        detail = source + ('\n' + reason if reason else '')
+
+        if result.get('ok'):
+            report['succeeded'] += 1
+
+            if result.get('warning'):
+                groups['diagnostic'].append(
+                    source + '\n' + result['warning']
+                )
+
+        elif result.get('cancelled'):
+            report['cancelled'] += 1
+            report['stopped'] = True
+            groups['cancelled'].append(detail)
+
+        elif result.get('skipped'):
+            report['skipped'] += 1
+            groups['skipped'].append(detail)
+
+        else:
+            report['failed'] += 1
+            groups['failed'].append(detail)
+
+    for source in sources:
+        if os.path.abspath(source) not in observed:
+            report['unprocessed'] += 1
+            groups['unprocessed'].append(str(source))
+
+    for entry in entries:
+        if entry['status'] == 'change':
+            continue
+
+        report['excluded'] += 1
+
+        reason = (
+            entry.get('skip_reason')
+            or entry.get('error')
+            or 'Excluded during review'
+        )
+
+        groups['excluded'].append(
+            entry['source'] + '\n' + reason
+        )
+
+    if error:
+        groups['diagnostic'].append(str(error))
+
+    if report['succeeded'] and (
+        report['stopped']
+        or report['failed']
+        or report['unprocessed']
+    ):
+        groups['retained'].append(
+            f"{report['succeeded']:,} successfully saved images."
+        )
+
+    return report
+
 
 
 def batch_result_heading(result):

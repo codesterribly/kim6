@@ -338,3 +338,54 @@ terminal colors and animated progress.
 
 Presentation options do not change installation destinations, dependency
 requirements, ownership checks, overwrite protections or removal behavior.
+
+### Optional JPEG XL tools
+
+KIMng detects the JPEG XL reference encoder (`cjxl`) and
+decoder (`djxl`) as an optional dependency.
+
+Install the appropriate package using your distribution's
+normal package manager:
+
+| Distribution | Installation command |
+| --- | --- |
+| Ubuntu / Debian / Linux Mint | `sudo apt install libjxl-tools` |
+| Fedora | `sudo dnf install libjxl-utils` |
+| Arch / Manjaro | `sudo pacman -S libjxl` |
+
+The installer verifies that both utilities can encode and
+decode a small JPEG XL image. Missing or nonfunctional tools
+are reported as an optional dependency, not an installation
+failure.
+
+No compiler, development headers, custom repository or
+ImageMagick rebuild is required.
+
+JPEG XL conversion through the reference codec backend
+requires the corresponding KIMng runtime integration.
+The presence of these tools alone does not establish
+conversion support.
+
+### Optional dependency recommendations
+
+The installer checks optional capabilities independently
+of the required dependency inventory.
+
+When optional components are missing, the captain presents
+their purpose, known distribution package names and a
+consolidated installation command.
+
+The recommendation uses the existing Earl Grey ANSI artwork
+in interactive color terminals. Redirected and monochrome
+output remains readable without artwork or color.
+
+Package suggestions are selected according to the detected
+distribution. Unmapped packages are identified without
+inventing package names.
+
+Missing optional dependencies do not prevent installation.
+When all optional capabilities are available, the
+recommendation is omitted.
+
+Run `bash install.sh --check-dependencies` to check
+dependency availability without installing packages.

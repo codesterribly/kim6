@@ -1,5 +1,6 @@
 """Declarative recipes, storage, planning and create-only batch publication."""
 from kim_psd_source import source_session, parse_header as psd_header, PSDError
+from kim_process import source_token
 import argparse
 import contextlib
 import copy
@@ -64,16 +65,19 @@ def keys(value, required, optional=()):
 
 
 def text(value, limit=500):
-    if not isinstance(value, str) or len(value) > limit or any(ord(c) < 32 for c in value):
-        raise RecipeError('Invalid text')
-    return value
+    from kim_process import validate_workflow_text
+
+    return validate_workflow_text(
+        value, limit, error_type=RecipeError
+    )
 
 
 def component(value):
-    text(value, 180)
-    if not value or value in ('.', '..') or '/' in value or '\\' in value:
-        raise RecipeError('Expected one safe filename component')
-    return value
+    from kim_process import validate_workflow_component
+
+    return validate_workflow_component(
+        value, error_type=RecipeError
+    )
 
 
 SUBFOLDER_DATE_TOKENS = ('year', 'capture_date')
@@ -1110,8 +1114,6 @@ class ApprovedOutput:
     state_json: str
 
 
-def source_identity(info):
-    return (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
 
 
 def directory_binding(directory, *, allow_aliases=False):
@@ -1130,7 +1132,7 @@ def directory_binding(directory, *, allow_aliases=False):
         directory.anchor,
         os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
     )
-    identities = [source_identity(os.fstat(fd))[:2]]
+    identities = [source_token(os.fstat(fd))[:2]]
     try:
         for index, part in enumerate(directory.parts[1:], 1):
             try:
@@ -1151,7 +1153,7 @@ def directory_binding(directory, *, allow_aliases=False):
                 break
             os.close(fd)
             fd = child
-            identities.append(source_identity(os.fstat(fd))[:2])
+            identities.append(source_token(os.fstat(fd))[:2])
     finally:
         os.close(fd)
     return tuple(identities)
@@ -1316,7 +1318,7 @@ def plan(recipe, source, index=1, chosen=None, create=False):
     proposed = str(directory / name) if directory is not None else '<choose directory at run>/' + name
     row = PreviewRow(str(source), proposed, recipe['media'], state['format'],
                      state['properties'], state['metadata'])
-    row.identity = source_identity(before)
+    row.identity = source_token(before)
     row.warnings.extend(state.get('warnings', []))
     row.properties['_proposed_output'] = proposed
     if directory is not None:
@@ -1370,7 +1372,7 @@ def rebind_review_row(recipe, previous, chosen=None):
             'Source is no longer a regular file.'
         )
 
-    if source_identity(before) != item.identity:
+    if source_token(before) != item.identity:
         raise RecipeError(
             'Source changed after inspection; inspect again.'
         )
@@ -1404,7 +1406,7 @@ def rebind_review_row(recipe, previous, chosen=None):
     row.warnings = list(previous.warnings)
     row.properties['_proposed_output'] = proposed
 
-    if source_identity(source.lstat()) != item.identity:
+    if source_token(source.lstat()) != item.identity:
         raise RecipeError(
             'Source changed during destination planning.'
         )
@@ -1457,7 +1459,7 @@ def reusable_review_identity(source, row):
     if not stat.S_ISREG(info.st_mode):
         return None
 
-    actual = source_identity(info)
+    actual = source_token(info)
 
     return actual if actual == item.identity else None
 
@@ -1682,32 +1684,30 @@ class ReviewOutputAllocator:
                 item.state_json,
             )
 
-        while number <= 10000:
-            candidate = candidate_for(number)
-            proposed = candidate_item(candidate)
-            key = output_key(proposed)
+        from kim_destination import (
+            reserve_numbered_destination,
+        )
 
-            if (
-                key not in self.reserved
-                and not os.path.lexists(candidate)
-            ):
-                break
-
-            number += 1
-
-        if number > 10000:
-            self.next_number[original_key] = number
-
-            issue = (
-                "Unable to find a free numbered output filename"
+        try:
+            candidate, number = reserve_numbered_destination(
+                candidate_for,
+                lambda path: output_key(
+                    candidate_item(path)
+                ),
+                self.reserved,
+                start=number,
+                maximum=10000,
             )
+        except ValueError as error:
+            self.next_number[original_key] = 10001
+            issue = str(error)
 
             if issue not in row.problems:
                 row.problems.append(issue)
 
             return row
 
-        self.reserved.add(key)
+        proposed = candidate_item(candidate)
         self.next_number[original_key] = number + 1
 
         if candidate != original:
@@ -1765,43 +1765,17 @@ def preview(recipe, sources, chosen=None, start_index=1,
 
 
 def publish(stage, directory_fd, name):
-    """Publish a completed file with one atomic no-replace link; never renumber.
+    """Publish a completed Recipe output without replacing a target."""
+    from kim_process import publish_completed_file
 
-    The private stage remains until caller cleanup. After linking, failures must
-    never remove the final entry: it is already a successfully published output.
-    """
     component(name)
-    stage_fd = os.open(stage, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-    try:
-        info = os.fstat(stage_fd)
-        if not stat.S_ISREG(info.st_mode) or info.st_size == 0 or info.st_nlink != 1:
-            raise RecipeError('Missing or invalid staged output')
-        if info.st_dev != os.fstat(directory_fd).st_dev:
-            raise RecipeError('Unsupported destination filesystem: staging must be on the destination filesystem')
-        try:
-            os.fsync(stage_fd)
-            # Check directory fsync support before making anything visible.
-            os.fsync(directory_fd)
-        except OSError as exc:
-            if exc.errno in (errno.EINVAL, errno.EOPNOTSUPP, errno.ENOSYS):
-                raise RecipeError('Unsupported destination filesystem: completed-file durability synchronization unavailable: ' + str(exc)) from exc
-            raise
-        if source_identity(os.stat(stage, follow_symlinks=False)) != source_identity(info):
-            raise RecipeError('Staged output changed before publication')
-        from kim_process import checkpoint
-        checkpoint()
-    finally:
-        os.close(stage_fd)
-    # All writers and the synchronization descriptor are closed before linking.
-    try:
-        os.link(stage, name, dst_dir_fd=directory_fd, follow_symlinks=False)
-    except FileExistsError as exc:
-        raise RecipeError('Output collision: approved filename already exists: ' + name) from exc
-    except OSError as exc:
-        if exc.errno in (errno.EPERM, errno.EOPNOTSUPP, errno.ENOSYS, errno.EXDEV, errno.EINVAL):
-            raise RecipeError('Unsupported destination filesystem: atomic no-replace hard-link publication unavailable: ' + str(exc)) from exc
-        raise
-    return name
+
+    return publish_completed_file(
+        stage,
+        directory_fd,
+        name,
+        error_type=RecipeError,
+    )
 
 
 def verify_directory_binding(directory, binding):
@@ -1844,7 +1818,7 @@ def open_approved_directory(item, cache, stack):
                 part = parts[i]
                 cur_path = cur_path / part
                 exp_id = effective_expected[i]
-                parent_identity = source_identity(os.fstat(cur_fd))[:2]
+                parent_identity = source_token(os.fstat(cur_fd))[:2]
 
                 if exp_id is None:
                     # Must not exist yet (any independent creation fails closed).
@@ -1858,7 +1832,7 @@ def open_approved_directory(item, cache, stack):
                 child = os.open(part, flags, dir_fd=cur_fd)
                 os.close(cur_fd)
                 cur_fd = child
-                actual_id = source_identity(os.fstat(cur_fd))[:2]
+                actual_id = source_token(os.fstat(cur_fd))[:2]
                 if exp_id is not None and actual_id != exp_id:
                     raise RecipeError('Destination directory changed since review')
                 if exp_id is None:
@@ -1871,7 +1845,7 @@ def open_approved_directory(item, cache, stack):
 
         stack.callback(os.close, fd)
         binding = recipe_directory_binding(directory)
-        if binding[:deepest + 1] != expected[:deepest + 1] or source_identity(os.fstat(fd))[:2] != binding[-1]:
+        if binding[:deepest + 1] != expected[:deepest + 1] or source_token(os.fstat(fd))[:2] != binding[-1]:
             raise RecipeError('Destination directory changed since review')
         cache[key] = fd, binding, item.destination
     verify_directory_binding(directory, binding)
@@ -1928,23 +1902,25 @@ def execute(recipe, sources, chosen=None, progress=None, start_index=1,
                     job_stage('Checking approved source')
                     source_path = Path(item.source)
                     before_path = os.stat(source_path, follow_symlinks=False)
-                    if not stat.S_ISREG(before_path.st_mode) or source_identity(before_path) != item.identity:
+                    if not stat.S_ISREG(before_path.st_mode) or source_token(before_path) != item.identity:
                         raise RecipeError('Source changed since review; review again')
                     directory = Path(item.output).parent
                     fd, binding = open_approved_directory(item, directories, stack)
                     pinned = Path(f'/proc/{os.getpid()}/fd/{fd}')
-                    with tempfile.TemporaryDirectory(prefix='.kimng-stage.', dir=pinned) as tmp:
+                    from kim_process import private_stage_workspace
+
+                    with private_stage_workspace(pinned) as tmp:
                         original = Path(tmp) / 'input'
                         srcfd = open_inspection_fd(source_path)
                         with os.fdopen(srcfd, 'rb') as inp, original.open('xb') as out:
                             before = os.fstat(inp.fileno())
-                            if not stat.S_ISREG(before.st_mode) or source_identity(before) != item.identity:
+                            if not stat.S_ISREG(before.st_mode) or source_token(before) != item.identity:
                                 raise RecipeError('Source changed before copying; review again')
                             try: psd_header(os.pread(inp.fileno(), 26, 0))
                             except PSDError as exc: raise RecipeError(str(exc)) from exc
                             while block := inp.read(1024*1024):
                                 checkpoint(); out.write(block)
-                            if source_identity(os.fstat(inp.fileno())) != item.identity:
+                            if source_token(os.fstat(inp.fileno())) != item.identity:
                                 raise RecipeError('Source changed while copying; review again')
                         os.utime(original, ns=(before.st_atime_ns,before.st_mtime_ns))
                         media_handler = handler(recipe['media'])
@@ -1972,7 +1948,7 @@ def execute(recipe, sources, chosen=None, progress=None, start_index=1,
 
                         verify_directory_binding(directory, binding)
                         current = os.stat(source_path, follow_symlinks=False)
-                        if not stat.S_ISREG(current.st_mode) or source_identity(current) != item.identity:
+                        if not stat.S_ISREG(current.st_mode) or source_token(current) != item.identity:
                             raise RecipeError('Source changed during execution; review again')
                         job_stage('Writing / publishing output')
                         checkpoint()
@@ -1995,106 +1971,20 @@ def execute(recipe, sources, chosen=None, progress=None, start_index=1,
     return results
 
 
-def web_export_batch_result(
-    entries, sources, results, stopped=False, error=None,
-):
-    """Translate Recipe outcomes into the shared batch report."""
-    groups = {
-        category: []
-        for category in (
-            'failed', 'cancelled', 'skipped',
-            'unprocessed', 'excluded',
-            'diagnostic', 'retained',
-        )
-    }
-
-    report = {
-        'action': 'Web Export',
-        'stopped': bool(stopped),
-        'succeeded': 0,
-        'failed': 0,
-        'cancelled': 0,
-        'skipped': 0,
-        'unprocessed': 0,
-        'excluded': 0,
-        'groups': groups,
-    }
-
-    observed = set()
-
-    for result in results:
-        source = os.path.abspath(result['source'])
-        observed.add(source)
-
-        reason = result.get('error', '')
-        detail = source + ('\n' + reason if reason else '')
-
-        if result.get('ok'):
-            report['succeeded'] += 1
-
-            if result.get('warning'):
-                groups['diagnostic'].append(
-                    source + '\n' + result['warning']
-                )
-
-        elif result.get('cancelled'):
-            report['cancelled'] += 1
-            report['stopped'] = True
-            groups['cancelled'].append(detail)
-
-        elif result.get('skipped'):
-            report['skipped'] += 1
-            groups['skipped'].append(detail)
-
-        else:
-            report['failed'] += 1
-            groups['failed'].append(detail)
-
-    for source in sources:
-        if os.path.abspath(source) not in observed:
-            report['unprocessed'] += 1
-            groups['unprocessed'].append(str(source))
-
-    for entry in entries:
-        if entry['status'] == 'change':
-            continue
-
-        report['excluded'] += 1
-
-        reason = (
-            entry.get('skip_reason')
-            or entry.get('error')
-            or 'Excluded during review'
-        )
-
-        groups['excluded'].append(
-            entry['source'] + '\n' + reason
-        )
-
-    if error:
-        groups['diagnostic'].append(str(error))
-
-    if report['succeeded'] and (
-        report['stopped']
-        or report['failed']
-        or report['unprocessed']
-    ):
-        groups['retained'].append(
-            f"{report['succeeded']:,} successfully saved images."
-        )
-
-    return report
 
 
 def launch_web_export(recipe, files):
     """Run a resolved Web Export Recipe through shared Review Changes."""
     import sys
-    from PySide6.QtCore import Qt
     from PySide6.QtWidgets import (
-        QApplication, QDialog, QMessageBox,
+        QApplication, QDialog,
     )
     from kim_preview import qt_classes
-    from kim_recipe_run import RecipeWorker, JobProgressDialog
+    from kim_recipe_run import RecipeWorker
+    from kim_job import (
+        BatchProgressController,
+        create_job_progress_dialog,
+    )
 
     app = QApplication.instance() or QApplication(sys.argv[:1])
 
@@ -2149,7 +2039,7 @@ def launch_web_export(recipe, files):
     sources = plan['approved_recipe_sources']
     approved = plan['approved_recipe_outputs']
 
-    progress = JobProgressDialog(
+    progress = create_job_progress_dialog(
         'Exporting selected images…',
         'Cancel',
         0,
@@ -2164,30 +2054,39 @@ def launch_web_export(recipe, files):
         approved_plan=approved,
     )
 
-    def started(source, index):
-        progress.setLabelText(
-            f'Image {index} of {len(sources)}: '
-            + Path(source).name
-        )
-        progress.setValue(index - 1)
-
-    worker.item_started.connect(started)
-
-    worker.item_finished.connect(
-        lambda result, index: progress.setValue(index)
+    controller = BatchProgressController(
+        progress,
+        'Web Export',
+        len(sources),
+        normalize_result=lambda result: {
+            'ok': bool(result.get('ok')),
+            'cancelled': bool(result.get('cancelled')),
+            'skipped': bool(result.get('skipped')),
+        },
     )
 
-    worker.stage_changed.connect(progress.setStatusText)
-    progress.canceled.connect(worker.requestInterruption)
-    worker.finished.connect(progress.complete)
+    worker.item_started.connect(
+        controller.started
+    )
 
-    worker.start()
-    progress.exec()
-    worker.wait()
+    worker.item_finished.connect(
+        controller.item_finished
+    )
 
-    from kim_job import batch_result_dialog
+    worker.stage_changed.connect(
+        controller.stage_changed
+    )
 
-    report = web_export_batch_result(
+    controller.run(worker)
+
+    from kim_job import (
+        batch_result_dialog,
+        build_batch_result,
+        requires_actionable_result,
+    )
+
+    report = build_batch_result(
+        'Web Export',
         plan['entries'],
         sources,
         worker.results,
@@ -2195,13 +2094,9 @@ def launch_web_export(recipe, files):
         error=worker.error,
     )
 
-    if (
-        report['stopped']
-        or report['failed']
-        or report['skipped']
-        or report['unprocessed']
-        or report['excluded']
-        or report['groups']['diagnostic']
+    if requires_actionable_result(
+        failed=report['failed'],
+        diagnostics=report['groups']['diagnostic'],
     ):
         batch_result_dialog(report).exec()
 

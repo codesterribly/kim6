@@ -42,7 +42,7 @@ class IconCoreTests(unittest.TestCase):
         import zipfile
         from unittest.mock import patch
         import kim_icon_core as core
-        from kim_icon_formats import PNG_MAGIC
+        from kim_svg import PNG_MAGIC
 
         vector = self.write_svg('<circle cx="16" cy="16" r="14" fill="#ff2000" opacity=".7"/>')
         settings = Settings(platforms=('website', 'linux', 'windows', 'macos', 'pwa', 'apple-touch', 'custom'),
@@ -220,7 +220,7 @@ class IconCoreTests(unittest.TestCase):
         self.assertGreater(doc.stat().st_size, 512 * 1024)
         reviewed = core.plan(doc)
         self.assertEqual(reviewed.source.vector.backend, 'resvg')
-        with patch('kim_icon_svg.MAX_ELEMENTS', 50):
+        with patch('kim_svg.MAX_ELEMENTS', 50):
             with self.assertRaisesRegex(ValueError, 'budget'):
                 core.plan(doc)
 
@@ -234,14 +234,14 @@ class IconCoreTests(unittest.TestCase):
         path = self.write_svg(f'<image width="32" height="32" href="data:image/png;base64,{embedded}"/>')
         result = core.preview(core.plan(path))
         self.assertGreater(self.qt(next(iter(result.values()))).pixelColor(7, 7).alpha(), 0)
-        with patch('kim_icon_svg.MAX_DATA_PIXELS', 1):
+        with patch('kim_svg.MAX_DATA_PIXELS', 1):
             with self.assertRaisesRegex(ValueError, 'budget'):
                 core.plan(path)
 
     def test_svg_qualification_is_reused_for_the_same_protected_identity(self):
         from unittest.mock import patch
         import kim_icon_core as core
-        import kim_icon_svg as svg
+        import kim_svg as svg
 
         path = self.write_svg('<rect width="32" height="32" style="fill: blue"/>')
         settings = core.Settings(platforms=('custom',), custom_png=((16, 16), (32, 32)))
@@ -263,7 +263,7 @@ class IconCoreTests(unittest.TestCase):
             self.assertEqual(qualify.call_count, 2)
 
     def test_unsupported_svg_root_selector_fails_closed(self):
-        import kim_icon_svg as svg
+        import kim_svg as svg
         source = (
             b'<svg xmlns="http://www.w3.org/2000/svg" '
             b'width="32" height="32">'
@@ -276,7 +276,7 @@ class IconCoreTests(unittest.TestCase):
 
     def test_isolated_resvg_canvas_geometry(self):
         import dataclasses
-        import kim_icon_svg as svg
+        import kim_svg as svg
 
         if not svg.resvg_available():
             self.skipTest('Isolated resvg is unavailable')
@@ -369,7 +369,8 @@ class IconCoreTests(unittest.TestCase):
     def test_ico_encodings_and_icns_representations(self):
         import struct
 
-        from kim_icon_formats import ICNS_TYPES, PNG_MAGIC
+        from kim_icon_formats import ICNS_TYPES
+        from kim_svg import PNG_MAGIC
         asset = self.write_svg('<circle cx="16" cy="16" r="13" fill="#fa2100" opacity=".6"/>')
         for mode in ('standard', 'legacy', 'compact'):
             with self.subTest(mode=mode):
@@ -399,7 +400,7 @@ class IconCoreTests(unittest.TestCase):
     def test_nonsquare_ico_entries_are_not_treated_as_256_square(self):
         import struct
 
-        from kim_icon_formats import PNG_MAGIC
+        from kim_svg import PNG_MAGIC
         for mode in ('standard', 'legacy', 'compact'):
             with self.subTest(mode=mode):
                 settings = Settings(platforms=('custom',), custom_ico=((16, 256), (256, 16)),

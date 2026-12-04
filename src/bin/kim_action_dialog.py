@@ -270,6 +270,7 @@ class SourceHeaders(QThread):
         from kim_process import (
             run_process, inspection_context,
             open_inspection_fd, ProcessCancelled,
+            source_token, check_source,
         )
         from kim_image_encoding import canonical_file_type
 
@@ -277,15 +278,6 @@ class SourceHeaders(QThread):
         self.stamps = {}
         self.problems = {}
         self.error = None
-
-        def stamp(info):
-            return (
-                info.st_dev,
-                info.st_ino,
-                info.st_size,
-                info.st_mtime_ns,
-                info.st_ctime_ns,
-            )
 
         try:
             with inspection_context(
@@ -324,7 +316,7 @@ class SourceHeaders(QThread):
                         # All eligibility and identity checks still run.
                         fd = open_inspection_fd(path)
                         try:
-                            if stamp(os.fstat(fd)) != stamp(before):
+                            if source_token(os.fstat(fd)) != source_token(before):
                                 raise ValueError(
                                     'Source changed before inspection'
                                 )
@@ -335,7 +327,7 @@ class SourceHeaders(QThread):
                             os.close(fd)
 
                         if jpeg_signature:
-                            before_stamp = stamp(before)
+                            before_stamp = source_token(before)
 
                             self.headers[path] = (
                                 None, None, 'JPEG', None
@@ -356,7 +348,7 @@ class SourceHeaders(QThread):
 
                             after = Path(path).lstat()
 
-                            if before_stamp != stamp(after):
+                            if before_stamp != source_token(after):
                                 raise ValueError(
                                     'Source changed during inspection'
                                 )
@@ -364,21 +356,43 @@ class SourceHeaders(QThread):
                             self.headers[path] = (
                                 width, height, coder, None
                             )
-                            self.stamps[path] = stamp(after)
+                            self.stamps[path] = source_token(after)
 
                             continue
 
-                        result = run_process(
-                            [
-                                'exiftool',
-                                '-json',
-                                '-G1',
-                                '-FileType',
-                                path,
-                            ],
-                            text=True,
-                            timeout=30,
-                        )
+                        before_stamp = source_token(before)
+
+                        with os.fdopen(
+                            open_inspection_fd(path), 'rb'
+                        ) as stream:
+                            if source_token(
+                                os.fstat(stream.fileno())
+                            ) != before_stamp:
+                                raise ValueError(
+                                    'Source changed before format inspection'
+                                )
+
+                            result = run_process(
+                                [
+                                    'exiftool',
+                                    '-json',
+                                    '-G1',
+                                    '-FileType',
+                                    '-',
+                                ],
+                                stdin=stream,
+                                text=True,
+                                timeout=30,
+                            )
+
+                            if source_token(
+                                os.fstat(stream.fileno())
+                            ) != before_stamp:
+                                raise ValueError(
+                                    'Source changed during format inspection'
+                                )
+
+                        check_source(Path(path), before_stamp)
 
                         if result.returncode:
                             raise ValueError(
@@ -426,7 +440,7 @@ class SourceHeaders(QThread):
                                 'Unrecognized image format'
                             )
 
-                        before_stamp = stamp(before)
+                        before_stamp = source_token(before)
 
                         # Identified format does not authorize compression.
                         self.headers[path] = (
@@ -447,7 +461,7 @@ class SourceHeaders(QThread):
 
                         after = Path(path).lstat()
 
-                        if before_stamp != stamp(after):
+                        if before_stamp != source_token(after):
                             raise ValueError(
                                 'Source changed during inspection'
                             )
@@ -459,7 +473,7 @@ class SourceHeaders(QThread):
                             None,
                         )
 
-                        self.stamps[path] = stamp(after)
+                        self.stamps[path] = source_token(after)
 
                     except ProcessCancelled:
                         return
@@ -474,7 +488,7 @@ class SourceHeaders(QThread):
                         try:
                             if (
                                 before is None
-                                or stamp(Path(path).lstat()) != stamp(before)
+                                or source_token(Path(path).lstat()) != source_token(before)
                             ):
                                 self.headers.pop(path, None)
                         except OSError:
@@ -614,15 +628,12 @@ class ConvertSettingsInspection(QThread):
         self.error = None
 
     def run(self):
-        import os
-
+        from kim_image_encoding import inspect_protected_image
         from kim_process import (
-            check_source,
             checkpoint,
+            check_source,
             inspection_context,
-            open_inspection_fd,
             ProcessCancelled,
-            run_process,
             source_token,
         )
 
@@ -641,72 +652,17 @@ class ConvertSettingsInspection(QThread):
                 try:
                     checkpoint()
 
-                    with os.fdopen(
-                        open_inspection_fd(Path(path)), "rb"
-                    ) as stream:
-                        token = source_token(
-                            os.fstat(stream.fileno())
-                        )
+                    token = source_token(
+                        Path(path).lstat()
+                    )
 
-                        result = run_process(
-                            [
-                                "identify",
-                                "-regard-warnings",
-                                "-ping",
-                                "-format",
-                                "%m %w %h\\n",
-                                "-",
-                            ],
-                            stdin=stream,
-                            timeout=30,
-                        )
+                    records = inspect_protected_image(
+                        Path(path),
+                        token,
+                        timeout=30,
+                    )
 
-                        if result.returncode:
-                            diagnostic = (
-                                result.stderr.decode(
-                                    "utf-8", errors="replace"
-                                ).strip()
-                            )
-
-                            raise ValueError(
-                                diagnostic[:500]
-                                or "Source format inspection unavailable"
-                            )
-
-                        records = (
-                            result.stdout.decode(
-                                "ascii", errors="replace"
-                            ).strip().splitlines()
-                        )
-
-                        if not records:
-                            raise ValueError(
-                                "No image-format information returned"
-                            )
-
-                        parts = records[0].split()
-
-                        if len(parts) != 3:
-                            raise ValueError(
-                                "Invalid image-format information"
-                            )
-
-                        coder, width, height = parts
-
-                        width = int(width)
-                        height = int(height)
-
-                        if width <= 0 or height <= 0:
-                            raise ValueError(
-                                "Invalid image dimensions"
-                            )
-
-                        if source_token(
-                            os.fstat(stream.fileno())
-                        ) != token:
-                            raise ValueError(
-                                "Source changed during inspection"
-                            )
+                    coder, width, height = records[0]
 
                     check_source(Path(path), token)
 
@@ -721,10 +677,8 @@ class ConvertSettingsInspection(QThread):
                     return
 
                 except Exception as exc:
-                    # A Settings thumbnail or identify limitation
-                    # does not establish conversion ineligibility.
-                    # Specialized conversion handling remains with
-                    # the authoritative conversion review planner.
+                    # Settings inspection is advisory.
+                    # Review performs specialized source qualification.
                     problem = str(exc)
                     self.problems[path] = problem
 
@@ -1564,11 +1518,15 @@ class ActionDialog(QDialog):
         )
 
     def configure_convert_formats(self):
-        """Disable output formats without ImageMagick write support."""
+        """Disable output formats without qualified encoder support."""
         import shutil
         import subprocess
 
-        from kim_image_encoding import FormatRegistry, output_coder
+        from kim_image_encoding import (
+            FormatRegistry,
+            conversion_coder_supported,
+            output_coder,
+        )
 
         combo = self.fields['format']
         identify = shutil.which('identify')
@@ -1595,7 +1553,9 @@ class ActionDialog(QDialog):
             fmt = combo.itemData(index)
             coder = output_coder(fmt)
 
-            supported = capabilities.supports(coder, "write")
+            supported = conversion_coder_supported(
+                capabilities, coder, "write"
+            )
 
             item = combo.model().item(index)
 
@@ -2048,29 +2008,15 @@ class ActionDialog(QDialog):
         if self.closing or self.worker is not None:
             return
 
-        table = self.compress_table
-        count = table.rowCount()
-
-        if not count:
-            return
-
-        first = table.rowAt(0)
-        if first < 0:
-            first = 0
-
-        last = table.rowAt(
-            max(0, table.viewport().height() - 1)
-        )
-
-        if last < 0:
-            last = min(count - 1, first + 5)
-
-        start = max(0, first - 2)
-        stop = min(count, last + 3)
+        from kim_review_ui import visible_inventory_rows
 
         self.compress_pending = [
             (row, str(self.files[row]))
-            for row in range(start, stop)
+            for row in visible_inventory_rows(
+                self.compress_table,
+                buffer=2,
+                fallback_rows=6,
+            )
             if row not in self.compression_thumbnails_loaded
         ]
 
@@ -2576,7 +2522,9 @@ class ActionDialog(QDialog):
                     return
                 self.form.setRowVisible(self.fields['jp2_mode'],fmt=='jp2'); self.form.setRowVisible(self.fields['jp2_quality'],fmt=='jp2' and self.fields['jp2_mode'].currentData()=='lossy')
                 for key in ('progressive','optimize'):
-                    self.form.setRowVisible(self.fields[key],fmt=='jpeg')
+                    self.form.setRowVisible(
+                        self.jpeg_help_rows[key], fmt == 'jpeg'
+                    )
 
                 self.format_quality_note.setText(
                     'JPEG 2000 lossy quality applies only in Lossy mode.'
@@ -6280,7 +6228,236 @@ def flip_output_review(inputs_path, approved_path, policy, operation):
         return 0
 
 
+
+def run_convert_workflow(output, destination, files):
+    """Retain Convert Settings across mandatory review navigation."""
+
+    import os
+
+    from kim_preview import (
+        qt_classes,
+        logical_absolute,
+        save_plan,
+        split_name,
+    )
+
+    from kim_process import check_source
+
+    output = Path(output)
+    approved_path = output.with_name('preview.approved')
+
+    if output.exists() or approved_path.exists():
+        raise ValueError(
+            'Convert workspace already contains an approval.'
+        )
+
+    if not files:
+        raise ValueError('No selected images were received.')
+
+    files = [logical_absolute(path) for path in files]
+
+    if destination:
+        destination = os.path.abspath(destination)
+
+        if (
+            '\n' in destination
+            or '\r' in destination
+            or not Path(destination).is_dir()
+            or not os.access(
+                destination, os.W_OK | os.X_OK
+            )
+        ):
+            raise ValueError(
+                'Convert output directory is unavailable.'
+            )
+
+    settings = ActionDialog('convert', files)
+
+    inspection_cache = {}
+
+    _, _, PreviewDialog = qt_classes()
+
+    while True:
+        if settings.exec() != QDialog.Accepted:
+            return 130
+
+        settings.compression_thumbnail_timer.stop()
+
+        if len(settings.values) != 6:
+            raise ValueError(
+                'Incomplete Convert settings.'
+            )
+
+        values = list(settings.values)
+
+        (
+            fmt, jp2_mode, jp2_quality,
+            scan, optimize, strip,
+        ) = values
+
+        # Review uses the same effective parameters as
+        # the existing production conversion executor.
+        config = {
+            'format': fmt,
+            'jp2_mode': (
+                jp2_mode if fmt == 'jp2' else ''
+            ),
+            'jp2_quality': (
+                jp2_quality if fmt == 'jp2' else '75'
+            ),
+            'jpeg_scan': (
+                scan if fmt == 'jpeg' else ''
+            ),
+            'jpeg_optimize': (
+                optimize if fmt == 'jpeg' else 'false'
+            ),
+            'bmp5': 'false',
+            'strip_metadata': strip,
+            'return_to_settings': 'true',
+        }
+
+        if strip == 'true':
+            from kim_process import psd_selection_status
+
+            if (
+                fmt != 'pdf'
+                or any(
+                    Path(path).suffix.lower() == '.svg'
+                    for path in files
+                )
+                or psd_selection_status(files) != 0
+            ):
+                raise ValueError(
+                    'Metadata stripping is available only '
+                    'for Photoshop to PDF conversion.'
+                )
+
+        # Reuse the same destination seed conventions
+        # and mandatory planner as preset Convert.
+        seeds = []
+
+        for filename in files:
+            path = Path(filename)
+            stem, extension = split_name(filename)
+
+            seeds.append(str(
+                Path(destination or path.parent)
+                / (stem + '.' + fmt)
+            ))
+
+        spec = {
+            'operation': 'convert',
+            'policy': 'create',
+            'files': files,
+            'seeds': seeds,
+            'config': config,
+        }
+
+        review = PreviewDialog(spec)
+
+        # Existing cache keys include the complete source
+        # identity and conversion-relevant settings.
+        review.conversion_cache = dict(inspection_cache)
+
+        result = review.exec()
+
+        inspection_cache = dict(
+            review.conversion_cache
+        )
+
+        if result == 131:
+            if review.destination_controls is not None:
+                destination = (
+                    review.destination_controls.entry.text()
+                    .strip()
+                )
+
+            review.deleteLater()
+
+            # Do not reconstruct Settings or repeat valid
+            # source inspection. Reinspect only when a
+            # previously observed identity is stale.
+            changed = False
+
+            for filename, stamp in settings.header_stamps.items():
+                try:
+                    check_source(Path(filename), stamp)
+                except (OSError, ValueError):
+                    changed = True
+                    break
+
+            if changed:
+                settings.headers.clear()
+                settings.header_stamps.clear()
+                settings.compression_original_cache.clear()
+                settings.compression_thumbnails_loaded.clear()
+                settings.header_errors = {}
+                settings.populate_convert_inventory()
+
+                settings.compression_inspection_progress.setValue(0)
+                settings.compression_inspection_progress.show()
+                settings.convert_inspection_summary.setText(
+                    'Inspecting changed sources…'
+                )
+
+                settings.worker = ConvertSettingsInspection(
+                    settings.files, settings
+                )
+                settings.worker.inspected.connect(
+                    settings.update_convert_inspection
+                )
+                settings.worker.finished.connect(
+                    settings.convert_inspection_finished
+                )
+
+                settings.apply.setEnabled(False)
+                settings.worker.start()
+
+                inspection_cache.clear()
+            else:
+                settings.schedule_compression_thumbnails()
+
+            continue
+
+        if result != QDialog.Accepted:
+            return 125 if review.failure is not None else 130
+
+        if not review.plan:
+            raise ValueError(
+                'Convert did not return an approved plan.'
+            )
+
+        # The existing verifier remains authoritative.
+        # No output image is created by this controller.
+        save_plan(approved_path, review.plan)
+
+        output.write_bytes(
+            b''.join(
+                os.fsencode(value) + bytes((0,))
+                for value in values
+            )
+        )
+
+        review.deleteLater()
+
+        return 0
+
+
 def main():
+    if len(sys.argv) >= 6 and sys.argv[1] == 'convert-workflow':
+        _, _, output, destination, *arguments = sys.argv
+
+        if arguments[:1] != ['--']:
+            raise ValueError(
+                'Missing Convert selection delimiter'
+            )
+
+        app = QApplication(sys.argv[:1])
+
+        return run_convert_workflow(
+            output, destination, arguments[1:]
+        )
+
     if len(sys.argv) >= 6 and sys.argv[1] == 'flip-source-read':
         return flip_source_read(Path(sys.argv[2]), sys.argv[3], sys.argv[4:])
     if (
@@ -6353,14 +6530,7 @@ def main():
         return run_rotate_batch_workflow(output, preset, files)
     kind,result,*files=sys.argv[1:]; initial=None; policy='create'; preset='custom'
 
-    convert_resume = None
 
-    if kind == 'convert' and files[:1] == ['--resume-values']:
-        if len(files) < 9 or files[7] != '--':
-            raise ValueError('Incomplete saved Convert settings')
-
-        convert_resume = files[1:7]
-        files = files[8:]
 
     if kind == 'percent':
         kind = 'resize'
@@ -6413,48 +6583,6 @@ def main():
             raise ValueError('Invalid rotation preset')
     app=QApplication(sys.argv[:1]); dialog=ActionDialog(kind,files,policy=policy,preset=preset)
 
-    if convert_resume is not None:
-        fmt, mode, quality, scan, optimize, strip = convert_resume
-
-        formats = (
-            'jpeg', 'png', 'webp', 'avif', 'heic',
-            'bmp', 'gif', 'pdf', 'tiff', 'jp2', 'jxl'
-        )
-
-        if (
-            fmt not in formats
-            or mode not in ('lossless', 'lossy')
-            or not quality.isdecimal()
-            or not 1 <= int(quality) <= 100
-            or scan not in ('Plane', 'None')
-            or optimize not in ('true', 'false')
-            or strip not in ('true', 'false')
-        ):
-            raise ValueError('Invalid saved Convert settings')
-
-        fields = dialog.fields
-
-        for name, value in (
-            ('format', fmt),
-            ('jp2_mode', mode),
-        ):
-            index = fields[name].findData(value)
-            if index < 0:
-                raise ValueError('Saved Convert choice unavailable')
-
-            if (
-                name == 'format'
-                and not fields[name].model().item(index).isEnabled()
-            ):
-                continue
-            fields[name].setCurrentIndex(index)
-
-        fields['jp2_quality'].setValue(int(quality))
-        fields['progressive'].setChecked(scan == 'Plane')
-        fields['optimize'].setChecked(optimize == 'true')
-        fields['strip'].setChecked(strip == 'true')
-
-        dialog.refresh()
     if resize_preset is not None:
         import re
         dimensions = re.fullmatch(

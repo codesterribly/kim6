@@ -37,7 +37,12 @@ fi
 
 show_art() {
   if [[ -t 1 && ${TERM:-dumb} != dumb && -z ${NO_COLOR+x} ]]; then
-    cat "$SOURCE_DIR/tools/install-art-$1.ansi" 2>/dev/null || true
+    if [ "$#" -gt 1 ]; then
+      sed "s/Working[.][.][.]/$2/g" \
+        "$SOURCE_DIR/tools/install-art-$1.ansi" 2>/dev/null || true
+    else
+      cat "$SOURCE_DIR/tools/install-art-$1.ansi" 2>/dev/null || true
+    fi
   fi
   return 0
 }
@@ -159,6 +164,7 @@ kimng_report_dependencies() {
   local -a required_rows=() optional_rows=()
   local -a required_packages=() optional_packages=() words=()
   local -A seen_required=() seen_optional=()
+  local -A dependency_purposes=()
 
   local os_release_file="${KIMNG_OS_RELEASE_FILE:-/etc/os-release}"
   if [ -r "$os_release_file" ]; then
@@ -191,6 +197,7 @@ kimng_report_dependencies() {
       apt:pdftoppm) echo poppler-utils ;;
       apt:magick|apt:identify) echo imagemagick-7.q16 ;;
       apt:exiftool) echo libimage-exiftool-perl ;;
+      apt:jpeg-xl) echo libjxl-tools ;;
       apt:jpegtran) echo libjpeg-turbo-progs ;;
       apt:kdialog) echo kdialog ;;
       apt:qdbus) echo qdbus-qt6 ;;
@@ -212,6 +219,7 @@ kimng_report_dependencies() {
       dnf:pdftoppm) echo poppler-utils ;;
       dnf:magick|dnf:identify) echo ImageMagick ;;
       dnf:exiftool) echo perl-Image-ExifTool ;;
+      dnf:jpeg-xl) echo libjxl-utils ;;
       dnf:jpegtran) echo libjpeg-turbo-utils ;;
       dnf:kdialog) echo kdialog ;;
       dnf:qdbus) echo qt6-qttools ;;
@@ -232,6 +240,7 @@ kimng_report_dependencies() {
       pacman:pdftoppm) echo poppler ;;
       pacman:magick|pacman:identify) echo imagemagick ;;
       pacman:exiftool) echo perl-image-exiftool ;;
+      pacman:jpeg-xl) echo libjxl ;;
       pacman:jpegtran) echo libjpeg-turbo ;;
       pacman:kdialog) echo kdialog ;;
       pacman:qdbus) echo qt6-tools ;;
@@ -273,6 +282,7 @@ kimng_report_dependencies() {
   while IFS='|' read -r group tool label purpose; do
     [ -n "$tool" ] || continue
 
+    dependency_purposes["$tool"]="$purpose"
     found=''
 
     case "$tool" in
@@ -305,6 +315,77 @@ kimng_report_dependencies() {
       tinycss2)
         if python3 -B -c 'import tinycss2' >/dev/null 2>&1; then found=available; fi
         ;;
+      jpeg-xl)
+        if command -v cjxl >/dev/null 2>&1 &&
+           command -v djxl >/dev/null 2>&1 &&
+           python3 -B - >/dev/null 2>&1 <<'KIMNG_JXL_PROBE'
+import os
+import subprocess
+import tempfile
+from pathlib import Path
+
+with tempfile.TemporaryDirectory(
+    prefix="kimng-jxl-check-"
+) as folder:
+    root = Path(folder)
+    original = root / "input.ppm"
+    encoded = root / "output.jxl"
+    decoded = root / "decoded.ppm"
+
+    original.write_bytes(
+        b"P6\n2 2\n255\n"
+        + bytes((
+            255, 0, 0,
+            0, 255, 0,
+            0, 0, 255,
+            255, 255, 255,
+        ))
+    )
+
+    environment = dict(os.environ)
+
+    def run(arguments):
+        subprocess.run(
+            arguments,
+            check=True,
+            timeout=20,
+            env=environment,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+
+    run([
+        "cjxl",
+        str(original),
+        str(encoded),
+        "-d", "0",
+        "--num_threads=1",
+    ])
+
+    with encoded.open("rb") as stream:
+        signature = stream.read(12)
+
+    assert (
+        signature.startswith(bytes.fromhex("ff0a"))
+        or signature == bytes.fromhex(
+            "0000000c4a584c200d0a870a"
+        )
+    ), "Invalid JPEG XL signature"
+
+    run([
+        "djxl",
+        str(encoded),
+        str(decoded),
+        "--num_threads=1",
+    ])
+
+    assert decoded.stat().st_size > 0
+    assert decoded.read_bytes().startswith(b"P6")
+KIMNG_JXL_PROBE
+        then
+          found=available
+        fi
+        ;;
       qt-ico|qt-icns)
         if python3 -B -c '
 import sys
@@ -319,7 +400,7 @@ raise SystemExit(sys.argv[1].encode("ascii") not in QImageReader.supportedImageF
         ;;
       isolated-resvg)
         if [ -x /usr/bin/resvg ] && [ -x /usr/bin/bwrap ] && [ -x /usr/bin/prlimit ]; then
-          if isolation_error="$(python3 -B "$SOURCE_DIR/src/bin/kim_icon_svg.py" --check-isolation 2>&1)"; then
+          if isolation_error="$(python3 -B "$SOURCE_DIR/src/bin/kim_svg.py" --check-isolation 2>&1)"; then
             found=available
           else
             isolation_error="${isolation_error:-Namespace probe failed without a diagnostic}"
@@ -389,6 +470,7 @@ optional|qt-icns|Qt ICNS image plugin|ICNS decoding
 optional|qtwebenginewidgets|PySide6 QtWebEngineWidgets|Embedded User Guide
 optional|pdftoppm|pdftoppm (Poppler)|PDF rendering
 optional|jpegtran|jpegtran|Lossless JPEG transforms
+optional|jpeg-xl|JPEG XL tools|JPEG XL encoding/decoding
 optional|pandoc|Pandoc|Documentation generation
 optional|kbuildsycoca6|kbuildsycoca6|Dolphin menu refresh
 KIMNG_DEPENDENCIES
@@ -449,6 +531,7 @@ KIMNG_DEPENDENCIES
         qtwebenginewidgets) purpose='Embedded HTML User Guide' ;;
         pdftoppm) purpose='PDF pages to images' ;;
         jpegtran) purpose='Lossless JPEG rotation and flipping' ;;
+        jpeg-xl) purpose='Optional JPEG XL reference codec backend' ;;
         pandoc) purpose='Regeneration of offline HTML documentation' ;;
         kbuildsycoca6) purpose='Automatic Dolphin menu refresh' ;;
         *) purpose='Associated KIMng functionality' ;;
@@ -492,8 +575,7 @@ KIMNG_DEPENDENCIES
     done
   done
 
-  if [ "${#required_packages[@]}" -gt 0 ] ||
-     [ "${#optional_packages[@]}" -gt 0 ]; then
+  if [ "${#required_packages[@]}" -gt 0 ]; then
     echo
     echo 'MISSING DEPENDENCY PACKAGES'
     printf '%s\n' '------------------------------------------------------------'
@@ -513,16 +595,69 @@ KIMNG_DEPENDENCIES
       printf '\n'
     fi
 
+    echo
+    echo 'Package availability depends on enabled distribution repositories.'
+    echo 'Other dependency commands are suggestions only; KIMng does not install them automatically.'
+  fi
+
+  if [ "$optional_missing" -gt 0 ]; then
+    echo
+
+    show_art earl-grey 'A recommendation from the captain'
+
+    printf '\n%sA recommendation from the captain%s\n' \
+      "$COLOR_BLUE" "$COLOR_RESET"
+
+    printf '%s\n' '------------------------------------------------------------'
+
+    echo 'You might want to consider adding these packages to your'
+    echo 'system to get the full experience from your starship.'
+    echo
+    echo 'These components are optional. Installation can proceed without them.'
+
+    printf '\nTarget host: %s (%s)\n' "$host_name" "$os_name"
+
+    for entry in "${missing_optional[@]}"; do
+      IFS='|' read -r tool label <<< "$entry"
+
+      package="$(kimng_suggest_package "$tool")"
+
+      printf '\n  %s%s%s\n' \
+        "$COLOR_YELLOW" "$label" "$COLOR_RESET"
+
+      printf '    %s\n' "${dependency_purposes[$tool]}"
+
+      if [ -n "$package" ]; then
+        printf '    Package: %s\n' "$package"
+      else
+        echo '    Package: No verified distribution mapping'
+        echo '    Consult your distribution package manager.'
+      fi
+    done
+
     if [ "${#optional_packages[@]}" -gt 0 ]; then
-      printf 'Optional packages for %s:\n' "$host_name"
-      printf '  %s' "$install_command"
-      printf ' %s' "${optional_packages[@]}"
-      printf '\n'
+      local optional_install_command=''
+
+      case "$manager" in
+        apt) optional_install_command='sudo apt install' ;;
+        dnf) optional_install_command='sudo dnf install' ;;
+        pacman) optional_install_command='sudo pacman -S' ;;
+      esac
+
+      if [ -n "$optional_install_command" ]; then
+        printf '\nRecommended installation:\n\n'
+
+        printf '  %s%s' \
+          "$COLOR_GREEN" "$optional_install_command"
+
+        printf ' %s' "${optional_packages[@]}"
+        printf '%s\n' "$COLOR_RESET"
+      fi
     fi
 
     echo
     echo 'Package availability depends on enabled distribution repositories.'
-    echo 'Other dependency commands are suggestions only; KIMng does not install them automatically.'
+    echo
   fi
 
   if [ -n "$isolation_error" ]; then
@@ -1017,9 +1152,9 @@ success "$menu_count desktop menus verified"
 success "$helper_count Python helpers verified"
 
 echo
-# Retire only explicitly enumerated documentation in an owned runtime.
+# Remove explicitly enumerated retired files in an owned runtime.
 runtime_is_kimng ||
-    die "refusing retired documentation cleanup in an unrecognized runtime"
+    die "refusing retired runtime cleanup in an unrecognized runtime"
 
 for directory in "$RUNTIME/docs" "$RUNTIME/docs/images" \
     "$RUNTIME/docs/images/screenshots" "$RUNTIME/docs/reference"; do
@@ -1033,7 +1168,7 @@ done
 for relative in "${retired_runtime_files[@]}"; do
     if [ -f "$RUNTIME/$relative" ]; then
         rm -f -- "$RUNTIME/$relative"
-        printf 'Removed retired documentation: %s\n' "$relative"
+        printf 'Removed retired runtime file: %s\n' "$relative"
     fi
 done
 

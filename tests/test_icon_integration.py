@@ -116,7 +116,7 @@ from pathlib import Path
 import sys
 sys.path.insert(0, sys.argv[1])
 from kim_icon_core import plan, preview_source
-from kim_icon_formats import decoded_image
+from kim_svg import decoded_image
 
 planned = plan(Path(sys.argv[2]))
 assert planned.source.vector.backend == 'resvg', planned.source.vector.backend

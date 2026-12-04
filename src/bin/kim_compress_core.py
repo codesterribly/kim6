@@ -15,7 +15,6 @@ from pathlib import Path
 import re
 import shutil
 import stat
-import tempfile
 from typing import Callable
 
 from kim_compress_artifact import (
@@ -40,6 +39,7 @@ from kim_process import (
     stage as report_stage,
 )
 from kim_settings_file import read_settings
+from kim_image_encoding import verify_encoded_still_image
 
 SUPPORTED_FORMATS = ("JPEG", "PNG", "WEBP", "AVIF")
 _AFFIX_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$")
@@ -513,53 +513,40 @@ def encode_compression_image(
     timeout: int = 180,
     env: dict[str, str] | None = None,
 ) -> None:
-    """Single authoritative headless encoder used by both preview and final execution (R07)."""
-    checkpoint()
-    with os.fdopen(open_inspection_fd(source), "rb") as stream:
-        if source_token(os.fstat(stream.fileno())) != expected_token:
-            raise ValueError("Source changed before encoding")
+    """Encode using the common protected image encoder."""
+    from kim_image_encoding import run_protected_image_encoder
 
-        cmd = [
-            "magick",
-            *limits,
-            f"{coder}:-",
-            "+profile",
-            "!{icc,exif}",
-            "+set",
-            "comment",
-            *options.flags(coder),
-            f"{coder}:{output_path}",
-        ]
-        completed = run_process(cmd, stdin=stream, timeout=timeout, env=env)
-        if completed.returncode != 0:
-            detail = completed.stderr.decode("utf-8", errors="replace").strip()
-            raise ValueError(detail or "Compression encoder failed")
+    arguments = [
+        "magick",
+        *limits,
+        f"{coder}:-",
+        "+profile",
+        "!{icc,exif}",
+        "+set",
+        "comment",
+        *options.flags(coder),
+        f"{coder}:{output_path}",
+    ]
 
-        if source_token(os.fstat(stream.fileno())) != expected_token:
-            raise ValueError("Source changed during encoding")
+    completed = run_protected_image_encoder(
+        source,
+        expected_token,
+        arguments,
+        timeout=timeout,
+        env=env,
+    )
 
-    check_source(source, expected_token)
-
-
-def verify_staged_output(stage_path: Path, expected_coder: str, expected_w: int, expected_h: int) -> None:
-    """Verify the staged encoded file is non-empty and decodes to the exact format & dimensions."""
-    checkpoint()
-    if not stage_path.is_file() or stage_path.stat().st_size == 0:
-        raise ValueError("Compression encoder produced no output")
-    with open(stage_path, "rb") as stream:
-        completed = run_process(
-            ["identify", "-regard-warnings", "+ping", "-format", "%m %w %h %n\n", "-"],
-            stdin=stream,
-            timeout=60,
-        )
     if completed.returncode != 0:
-        detail = completed.stderr.decode("utf-8", errors="replace").strip()
-        raise ValueError(detail or "Encoded output failed verification")
-    actual = completed.stdout.decode("ascii", errors="replace").strip()
-    if actual != f"{expected_coder} {expected_w} {expected_h} 1":
+        detail = completed.stderr.decode(
+            "utf-8", errors="replace"
+        ).strip()
+
         raise ValueError(
-            f"Encoded output format or dimensions mismatch (expected {expected_coder} {expected_w}x{expected_h}, got {actual!r})"
+            detail or "Compression encoder failed"
         )
+
+
+
 
 
 def _format_settings_summary(
@@ -740,10 +727,11 @@ def execute_compression(
                 checkpoint()
 
                 physical_parent = target_path.parent.resolve(strict=True)
-                stage_dir = Path(
-                    tempfile.mkdtemp(prefix=".kimng-stage.", dir=str(physical_parent))
+                from kim_process import private_stage_directory
+
+                stage_dir = private_stage_directory(
+                    physical_parent
                 )
-                os.chmod(stage_dir, 0o700)
                 stage_path = stage_dir / _stage_filename(target_path)
 
                 used_artifact = False
@@ -763,14 +751,13 @@ def execute_compression(
                     )
 
                 report_stage("Verifying output")
-                verify_staged_output(stage_path, coder, width, height)
+                verify_encoded_still_image(stage_path, coder, width, height)
                 os.chmod(stage_path, source_mode)
 
                 # Capture verified staged output size BEFORE publication (R13).
                 staged_size = stage_path.stat().st_size
 
                 checkpoint()
-                verify_entry(entry)
 
                 report_stage("Writing / publishing output")
                 durability_warning = ""

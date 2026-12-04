@@ -14,7 +14,15 @@ import re
 import stat
 from functools import lru_cache
 import sys
-from kim_image_encoding import FormatRegistry, format_class, output_coder
+from kim_image_encoding import (
+    FormatRegistry,
+    format_class,
+    output_coder,
+    conversion_coder_supported,
+    inspect_protected_image,
+    is_jxl_signature,
+    reject_unqualified_jxl_metadata,
+)
 from kim_process import (PNG_SIGNATURE, checkpoint, inspection_context, is_psd_header,
                          open_inspection_fd, png_review_features, psd_selection_status, run_process,
                          selection_identity_status, webp_review_features)
@@ -140,6 +148,37 @@ def allocate(source, candidate, policy, reserved, separator='_',
     normalize = logical_absolute if preserve_alias else absolute
     key = physical_target_key if preserve_alias else lambda path: path
     candidate=normalize(candidate); stem,ext=split_name(candidate); n=1
+    if (
+        policy == 'create'
+        and not rename
+        and sequential is None
+    ):
+        from kim_destination import (
+            reserve_numbered_destination,
+        )
+
+        def candidate_for(number):
+            if number == 0:
+                return candidate
+
+            return str(
+                Path(candidate).parent
+                / (
+                    stem
+                    + (separator or '_')
+                    + str(number)
+                    + ext
+                )
+            )
+
+        target, _ = reserve_numbered_destination(
+            candidate_for,
+            key,
+            reserved,
+        )
+
+        return target
+
     target=candidate
     while os.path.lexists(target) or key(target) in reserved:
         checkpoint()
@@ -447,8 +486,12 @@ def conversion_plan(entry,config,registry):
     fmt=config['format']; output=format_class(fmt)
     coder = output_coder(fmt)
     capabilities = FormatRegistry.parse(registry) if isinstance(registry, str) else registry
-    if not capabilities.supports(coder, "write"):
-        raise ValueError('Requested encoder is unavailable: '+fmt.upper())
+    if not conversion_coder_supported(
+        capabilities, coder, "write"
+    ):
+        raise ValueError(
+            'Requested encoder is unavailable: ' + fmt.upper()
+        )
     with inspection_path(entry['source']) as (opened,fd):
         signature = os.pread(fd, 26, 0)
         svg = Path(entry['source']).suffix.lower() == '.svg'
@@ -465,7 +508,7 @@ def conversion_plan(entry,config,registry):
             source_alpha = signature[25] in (4, 6)
 
         if svg:
-            from kim_icon_core import conversion_raster
+            from kim_svg import conversion_raster
 
             try:
                 width, height, _ = conversion_raster(
@@ -502,6 +545,17 @@ def conversion_plan(entry,config,registry):
                 raise ValueError('Unsupported PSD version, canvas, depth or color mode.')
             source_depth = depth
             input_format='PSD'; frames=1; entry['warnings'].append(WARNING)
+        elif is_jxl_signature(signature):
+            from kim_process import source_token
+
+            records = inspect_protected_image(
+                Path(entry['source']),
+                source_token(os.fstat(fd)),
+                timeout=60,
+            )
+
+            input_format = records[0][0]
+            frames = len(records)
         else:
             with os.fdopen(os.dup(fd),'rb') as stream:
                 stream.seek(0)
@@ -517,10 +571,16 @@ def conversion_plan(entry,config,registry):
                     'Cannot safely inspect image headers: '
                     + diagnostic[:500]
                 )
-            records=[line.split('|') for line in result.stdout.splitlines()]
-            if not records or any(len(r)!=3 or not r[1].isdigit() or not r[2].isdigit() or int(r[1])*int(r[2])<1 for r in records):
-                raise ValueError('Invalid image dimensions or image list.')
-            input_format=records[0][0]; frames=len(records)
+            from kim_image_encoding import (
+                parse_decoded_image_records,
+            )
+
+            records = parse_decoded_image_records(
+                result.stdout
+            )
+
+            input_format = records[0][0]
+            frames = len(records)
         # Container control chunks, never a decoded frame count for preview.
         animated=False
         if signature.startswith(PNG_SIGNATURE):
@@ -532,11 +592,50 @@ def conversion_plan(entry,config,registry):
         _,ext=split_name(entry['source'])
         entry['input_format']=input_format
         entry['psd']=psd
+
+        # Comparison admission uses these already inspected
+        # source characteristics. This is not authorization
+        # to publish an encoded artifact.
+        entry['preview_source'] = {
+            'format': input_format,
+            'frames': frames,
+            'animated': bool(animated),
+            'width': (
+                width if svg or psd
+                else int(records[0][1])
+            ),
+            'height': (
+                height if svg or psd
+                else int(records[0][2])
+            ),
+        }
+
         entry['status']=conversion_rules(input_format,frames,animated and format_class(input_format)=='PNG',
                                          animated and format_class(input_format)=='WEBP',config,ext[1:])
     if entry['status']=='skip':
         entry['skip_reason']='Already '+format_class(input_format)+'; no conversion required.'
         return
+    if output == 'JXL' or input_format == 'JXL':
+        if input_format in ('PSD', 'SVG'):
+            raise ValueError(
+                'JPEG XL export from this specialized source '
+                'requires additional qualification.'
+            )
+
+        if frames != 1 or animated:
+            raise ValueError(
+                'Animated and multipage JPEG XL conversion '
+                'is not yet supported.'
+            )
+
+        from kim_process import source_token
+
+        reject_unqualified_jxl_metadata(
+            Path(entry['source']),
+            source_token(Path(entry['source']).lstat()),
+            timeout=60,
+        )
+
     if input_format == 'SVG':
         data = {}
     else:
@@ -834,12 +933,43 @@ def build_plan(operation,policy,files,config=None,seeds=None,progress=lambda *_:
     registry = None
     conversion_context = None
     if operation == 'convert':
+        config_key = json.dumps(config, sort_keys=True)
+
+        cached_registries = {
+            key[2][1]
+            for key in (conversion_cache or {})
+            if (
+                isinstance(key, tuple)
+                and len(key) == 3
+                and isinstance(key[2], tuple)
+                and len(key[2]) == 2
+                and key[2][0] == config_key
+                and isinstance(key[2][1], str)
+                and key[2][1]
+            )
+        }
+
         with inspection_context(cancelled=cancelled):
-            result = run_process(['magick', '-list', 'format'], text=True)
-            registry_output = result.stdout if result.returncode == 0 else ''
+            checkpoint()
+
+            if len(cached_registries) == 1:
+                registry_output = next(iter(cached_registries))
+            else:
+                result = run_process(
+                    ['magick', '-list', 'format'],
+                    text=True,
+                )
+
+                registry_output = (
+                    result.stdout
+                    if result.returncode == 0
+                    else ''
+                )
+
             registry = FormatRegistry.parse(registry_output)
+
             conversion_context = (
-                json.dumps(config, sort_keys=True),
+                config_key,
                 registry_output,
             )
     number=[config.get('start',1),config.get('value',''),config.get('padding',3)]
@@ -1524,8 +1654,11 @@ class PostPublicationDurabilityError(RuntimeError):
 
 def publish_reviewed_derivative(entry, stage):
     """Publish an approved derivative through a verified directory fd."""
-    from kim_process import _open_directory_chain
-    from kim_recipe_core import publish
+    from kim_process import (
+        _open_directory_chain,
+        publish_completed_file,
+    )
+    from kim_process import validate_workflow_component
 
     if (
         entry['status'] != 'change'
@@ -1584,7 +1717,13 @@ def publish_reviewed_derivative(entry, stage):
         # before the existing atomic no-replace publisher.
         verify_entry(entry)
 
-        publish(pinned_stage, parent_fd, target.name)
+        validate_workflow_component(target.name)
+
+        publish_completed_file(
+            pinned_stage,
+            parent_fd,
+            target.name,
+        )
         try:
             os.fsync(parent_fd)
         except OSError as exc:
@@ -1596,11 +1735,6 @@ def publish_reviewed_derivative(entry, stage):
         if stage_fd is not None:
             os.close(stage_fd)
         os.close(parent_fd)
-
-
-def publish_reviewed_conversion(entry, stage):
-    """Compatibility entry point for approved conversion."""
-    return publish_reviewed_derivative(entry, stage)
 
 
 def save_plan(path,plan):
@@ -1948,12 +2082,8 @@ def qt_classes():
                 or bool(entry.get('warnings'))
             )
 
-            if operation == 'convert':
-                self.impact_details_button.show()
-                expanded = self.impact_details_button.isChecked()
-            else:
-                self.impact_details_button.hide()
-                expanded = True
+            self.impact_details_button.show()
+            expanded = self.impact_details_button.isChecked()
 
             self.impact_details.setVisible(
                 visible and expanded
@@ -2033,24 +2163,17 @@ def qt_classes():
                 return
 
             selected = self.table.item(self.table.currentRow(), 0)
-            viewport = self.table.viewport().rect()
+            from kim_review_ui import visible_inventory_rows
 
-            # The pending inventory contains table items, not row numbers.
-            # Sorting can move an item without changing its identity.
-            visible_items = set()
-            first = self.table.rowAt(0)
-            last = self.table.rowAt(max(0, viewport.height() - 1))
-
-            if first >= 0:
-                if last < 0:
-                    last = self.table.rowCount() - 1
-
-                for row in range(first, last + 1):
-                    if not self.table.isRowHidden(row):
-                        item = self.table.item(row, 0)
-
-                        if item is not None:
-                            visible_items.add(id(item))
+            # Stable item identities survive visual sorting.
+            visible_items = {
+                id(item)
+                for row in visible_inventory_rows(
+                    self.table,
+                    require_visible=True,
+                )
+                if (item := self.table.item(row, 0)) is not None
+            }
 
             chosen = None
             best = 3
@@ -2147,10 +2270,27 @@ def qt_classes():
 
                     if item.tableWidget() is self.table:
                         if result is not None and not result[0].isNull():
-                            skipped = (
-                                item.data(REVIEW_STATUS_ROLE) == 'skip'
-                            )
-                            item.setIcon(review_icon(result[0], skipped))
+                            try:
+                                if tuple(identity(path)) != tuple(result[1]):
+                                    raise ValueError(
+                                        'Image changed during preview'
+                                    )
+
+                                skipped = (
+                                    item.data(REVIEW_STATUS_ROLE) == 'skip'
+                                )
+
+                                item.setIcon(
+                                    review_icon(result[0], skipped)
+                                )
+
+                            except (OSError, ValueError) as exc:
+                                item.setToolTip(
+                                    item.toolTip()
+                                    + chr(10)
+                                    + 'Preview unavailable: '
+                                    + str(exc)
+                                )
                         elif path in worker.errors:
                             item.setToolTip(
                                 item.toolTip()
@@ -2339,11 +2479,7 @@ def qt_classes():
                     else 'ConvertReview'
                 )
 
-                defaults = (
-                    [300, 260, 250, 190, 88]
-                    if operation == 'webexport'
-                    else [300, 230, 200, 120, 88]
-                )
+                defaults = [300, 230, 200, 120, 88]
 
                 configure_review_columns(
                     self.table, settings_name, defaults,
@@ -2352,24 +2488,23 @@ def qt_classes():
 
                 self._review_column_operation = operation
 
-            if operation == 'convert':
-                self.table.setColumnHidden(2, True)
-                header = self.table.horizontalHeader()
+            self.table.setColumnHidden(2, True)
+            self.table.verticalHeader().hide()
 
-                header.setSectionResizeMode(
-                    0, QHeaderView.Stretch
-                )
-                header.setSectionResizeMode(
-                    1, QHeaderView.Stretch
-                )
-                header.setSectionResizeMode(
-                    3, QHeaderView.ResizeToContents
-                )
-                header.setSectionResizeMode(
-                    4, QHeaderView.ResizeToContents
-                )
-            else:
-                self.table.setColumnHidden(2, False)
+            header = self.table.horizontalHeader()
+
+            header.setSectionResizeMode(
+                0, QHeaderView.Stretch
+            )
+            header.setSectionResizeMode(
+                1, QHeaderView.Stretch
+            )
+            header.setSectionResizeMode(
+                3, QHeaderView.ResizeToContents
+            )
+            header.setSectionResizeMode(
+                4, QHeaderView.ResizeToContents
+            )
 
 
         def begin_progressive_inspection(
@@ -2406,7 +2541,7 @@ def qt_classes():
 
             self._conversion_rows = entries
             self.impact_details.setVisible(
-                operation == 'convert'
+                self.impact_details_button.isChecked()
             )
 
             control = self.table_controls.status
@@ -2518,7 +2653,7 @@ def qt_classes():
                 'config': dict(config),
             }
 
-            self.impact_details.hide()
+            self.show_conversion_impacts()
 
             self.summary.setText(
                 'Updating destination and output filenames…'
@@ -2678,7 +2813,7 @@ def qt_classes():
 
             self._conversion_rows = entries if progressive else []
             self.impact_details.setVisible(
-                operation == 'convert'
+                progressive
                 and self.impact_details_button.isChecked()
             )
 
@@ -2764,7 +2899,7 @@ def qt_classes():
             summary = (
                 (
                     name
-                    if operation == 'convert'
+                    if operation in ('convert', 'webexport')
                     and plan['policy'] == 'create'
                     else f'{name}: {policy}'
                 )
@@ -2840,7 +2975,7 @@ def qt_classes():
             self.table.setHorizontalHeaderLabels(headings)
 
             self.table.setColumnHidden(
-                2, operation == 'convert'
+                2, operation in ('convert', 'webexport')
             )
 
 
@@ -3251,6 +3386,7 @@ def qt_classes():
             self.pending = False
             self.destination_dirty = False
             self.destination_entry = None
+            self.destination_controls = None
             self.back_button = None
 
             if spec['operation'] == 'convert':
@@ -3326,7 +3462,7 @@ def qt_classes():
 
             self.view = PreviewView()
 
-            if spec['operation'] == 'convert':
+            if spec['operation'] in ('convert', 'webexport'):
                 table = self.view.table
                 details = self.view.impact_details
                 inventory_layout = self.view.layout()
@@ -3393,6 +3529,10 @@ def qt_classes():
             else:
                 layout.addWidget(self.view)
 
+            # Convert uses inventory-only review. The shared
+            # comparison implementation remains available
+            # without constructing an unused widget or cache.
+
             self.destination_status = None
 
             if (
@@ -3421,12 +3561,19 @@ def qt_classes():
                 self.destination_entry = self.destination_controls.entry
                 self.destination_status = self.destination_controls.feedback
                 layout.addWidget(self.destination_controls)
-                self.destination_timer = QTimer(self)
-                self.destination_timer.setSingleShot(True)
-                self.destination_timer.setInterval(300)
-                self.destination_timer.timeout.connect(self.update_convert_destination)
-                self.destination_controls.edited.connect(self.invalidate_convert_destination)
-                self.destination_controls.submitted.connect(self.apply_convert_destination)
+                from kim_review_ui import (
+                    DestinationReviewLifecycle,
+                )
+
+                self.destination_lifecycle = (
+                    DestinationReviewLifecycle(
+                        self.destination_controls,
+                        self,
+                        invalidate=self.invalidate_convert_destination,
+                        replan=self.apply_convert_destination,
+                        unchanged=self.restore_convert_destination,
+                    )
+                )
 
             button_row = QHBoxLayout()
             can_return = (spec['operation'] == 'convert'
@@ -3445,14 +3592,16 @@ def qt_classes():
                 )
 
             if self.spec['operation'] in ('convert', 'webexport'):
-                remember_dialog_size(
+                from kim_review_ui import (
+                    remember_image_review_size,
+                )
+
+                remember_image_review_size(
                     self,
-                    'WebExportReviewV2'
+                    'WebExportReviewAdaptive'
                     if self.spec['operation'] == 'webexport'
-                    else 'ConvertReview',
-                    QSize(1200, 800)
-                    if self.spec['operation'] == 'webexport'
-                    else QSize(960, 650),
+                    else 'ConvertReviewAdaptive',
+                    self.view.table,
                 )
             if self.spec['operation'] in ('convert', 'webexport'):
                 column_settings = (
@@ -3510,6 +3659,7 @@ def qt_classes():
                 self.initial_plan_pending = False
                 QTimer.singleShot(0, self.start_initial_plan)
 
+
         def start_initial_plan(self):
             if self.closing or not self.isVisible():
                 return
@@ -3530,14 +3680,12 @@ def qt_classes():
             self.destination_status.setText(
                 'Updating destination review…'
             )
-            self.destination_timer.start()
-
-        def update_convert_destination(self):
-            self.destination_timer.stop()
-            self.destination_controls.submit()
+        def restore_convert_destination(self):
+            self.apply_convert_destination(
+                self.destination_lifecycle.directory
+            )
 
         def apply_convert_destination(self, directory):
-            self.destination_timer.stop()
             self.destination_controls.set_current(directory)
 
             if self.spec['operation'] == 'webexport':
@@ -3552,15 +3700,6 @@ def qt_classes():
             self.plan = None
             self.apply.setEnabled(False)
 
-            if self.spec['operation'] != 'webexport':
-                self.view.cancel_thumbnails()
-                self.view._progressive_items = None
-                self.view._progressive_context = None
-                self.view._conversion_rows = []
-                self.view.plan = None
-                self.view.table_controls.begin_population()
-                self.view.table.setRowCount(0)
-
             if self.worker is not None:
                 self.pending = True
                 self.worker.requestInterruption()
@@ -3574,6 +3713,7 @@ def qt_classes():
             self.done(131)
 
         def start_plan(self):
+
             self.plan = None
             self.failure = None
             self.apply.setEnabled(False)
@@ -3587,9 +3727,8 @@ def qt_classes():
                 seeds = self.spec['strip_seeds'][mode]
 
             if self.spec['operation'] in ('convert', 'webexport'):
-                reuse_recipe_table = (
-                    self.spec['operation'] == 'webexport'
-                    and bool(self.conversion_cache)
+                reuse_review_table = (
+                    bool(self.conversion_cache)
                     and self.view.resume_progressive_review(
                         self.spec['files'],
                         config,
@@ -3597,7 +3736,7 @@ def qt_classes():
                     )
                 )
 
-                if not reuse_recipe_table:
+                if not reuse_review_table:
                     self.view.begin_progressive_inspection(
                         self.spec['files'],
                         config,
@@ -3767,6 +3906,11 @@ def qt_classes():
                     super().reject()
 
                 elif self.pending:
+                    if self.spec['operation'] == 'convert':
+                        self.conversion_cache = dict(
+                            worker.conversion_cache
+                        )
+
                     self.pending = False
                     self.start_plan()
 
@@ -3857,6 +4001,8 @@ def qt_classes():
             finally:
                 worker.deleteLater()
 
+
+
         def show_failure(self, message):
             self.failure = message
             self.apply.setEnabled(False)
@@ -3894,6 +4040,7 @@ def qt_classes():
             super().accept()
 
         def done(self, result):
+
             self.view.shutdown_thumbnails()
             super().done(result)
 
@@ -3913,6 +4060,7 @@ def qt_classes():
                 self.reject()
                 event.ignore()
             else:
+
                 event.accept()
 
 

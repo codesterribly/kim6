@@ -607,6 +607,113 @@ def _open_directory_chain(path: Path) -> int:
         os.close(fd)
         raise
 
+def validate_publication_component(
+    name, *, error_type=ProcessError
+):
+    """Require one safe destination filename component."""
+    if (
+        not isinstance(name, str)
+        or not name
+        or name in (".", "..")
+        or "/" in name
+        or chr(92) in name
+        or chr(0) in name
+        or chr(10) in name
+        or chr(13) in name
+    ):
+        raise error_type("Expected one safe filename component")
+
+    return name
+
+
+def validate_workflow_text(value, limit=500, *, error_type=ProcessError):
+    if not isinstance(value, str) or len(value) > limit or any(ord(c) < 32 for c in value):
+        raise error_type('Invalid text')
+    return value
+
+
+def validate_workflow_component(
+    value, *, error_type=ProcessError
+):
+    validate_workflow_text(
+        value, 180, error_type=error_type
+    )
+
+    return validate_publication_component(
+        value, error_type=error_type
+    )
+
+
+def publish_completed_file(stage, directory_fd, name, *, error_type=ProcessError):
+    """Publish a completed file with one atomic no-replace link; never renumber.
+
+    The private stage remains until caller cleanup. After linking, failures must
+    never remove the final entry: it is already a successfully published output.
+    """
+    import errno
+
+    validate_publication_component(
+        name, error_type=error_type
+    )
+    stage_fd = os.open(stage, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    try:
+        info = os.fstat(stage_fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_size == 0 or info.st_nlink != 1:
+            raise error_type('Missing or invalid staged output')
+        if info.st_dev != os.fstat(directory_fd).st_dev:
+            raise error_type('Unsupported destination filesystem: staging must be on the destination filesystem')
+        try:
+            os.fsync(stage_fd)
+            # Check directory fsync support before making anything visible.
+            os.fsync(directory_fd)
+        except OSError as exc:
+            if exc.errno in (errno.EINVAL, errno.EOPNOTSUPP, errno.ENOSYS):
+                raise error_type('Unsupported destination filesystem: completed-file durability synchronization unavailable: ' + str(exc)) from exc
+            raise
+        if source_token(os.stat(stage, follow_symlinks=False)) != source_token(info):
+            raise error_type('Staged output changed before publication')
+        checkpoint()
+    finally:
+        os.close(stage_fd)
+    # All writers and the synchronization descriptor are closed before linking.
+    try:
+        os.link(stage, name, dst_dir_fd=directory_fd, follow_symlinks=False)
+    except FileExistsError as exc:
+        raise error_type('Output collision: approved filename already exists: ' + name) from exc
+    except OSError as exc:
+        if exc.errno in (errno.EPERM, errno.EOPNOTSUPP, errno.ENOSYS, errno.EXDEV, errno.EINVAL):
+            raise error_type('Unsupported destination filesystem: atomic no-replace hard-link publication unavailable: ' + str(exc)) from exc
+        raise
+    return name
+
+
+def private_stage_directory(parent):
+    """Create an owner-private staging directory beside the output."""
+    import tempfile
+
+    checkpoint()
+
+    return Path(
+        tempfile.mkdtemp(
+            prefix=".kimng-stage.",
+            dir=parent,
+        )
+    )
+
+
+@contextlib.contextmanager
+def private_stage_workspace(parent):
+    """Own and clean a destination-local private staging directory."""
+    import shutil
+
+    directory = private_stage_directory(parent)
+
+    try:
+        yield directory
+    finally:
+        shutil.rmtree(directory)
+
+
 if __name__ == '__main__':
     raise SystemExit(_cli(sys.argv[1:]))
 

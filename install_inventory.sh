@@ -71,7 +71,7 @@ src/bin/kim_recipe_run.py|bin/kim_recipe_run.py|0644
 src/bin/kim_icon_core.py|bin/kim_icon_core.py|0644
 src/bin/kim_icon_dialog.py|bin/kim_icon_dialog.py|0644
 src/bin/kim_icon_formats.py|bin/kim_icon_formats.py|0644
-src/bin/kim_icon_svg.py|bin/kim_icon_svg.py|0644
+src/bin/kim_svg.py|bin/kim_svg.py|0644
 src/bin/kim_icon_widgets.py|bin/kim_icon_widgets.py|0644
 src/bin/kim_review_ui.py|bin/kim_review_ui.py|0644
 src/bin/kim_review_classification.py|bin/kim_review_classification.py|0644
@@ -162,9 +162,10 @@ src/bin/kim_pdf_pages.py|bin/kim_pdf_pages.py|0644
 src/bin/kim_pdf_extract.py|bin/kim_pdf_extract.py|0644
 KIMNG_RUNTIME_FILES
 
-# Retired public documentation from earlier KIMng installations.
+# Retired runtime artifacts from earlier KIMng installations.
 # These exact paths are removed only inside an owned runtime.
 retired_runtime_files=(
+  bin/kim_icon_svg.py
   bin/kim_webexport_review.py
   docs/images/screenshots/kim6-animated-gif-dialog.png
   docs/images/screenshots/kim6-collage-dialog.png
