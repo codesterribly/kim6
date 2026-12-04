@@ -16,11 +16,11 @@ For each operation below, run the `next` command to open the exact disposable ca
 | Check | Commands | What to do and inspect |
 |---|---|---|
 | JPEG compression | `python3 -B qa/acceptance.py next --isolated --case-id 'kim_compress.desktop:Compress50'` | Select `photo.jpg`, choose the displayed JPEG compression submenu and `JPEG quality: 50%`. Check the resulting JPEG and confirm `photo.jpg` remains unchanged in create mode. |
-| Resize | `python3 -B qa/acceptance.py next --isolated --case-id 'kim_compressandresize.desktop:Resize800'` | Select `large.jpg`, choose `Resize (800x800 pixels)`, and compare the result's framing and dimensions. Choose create mode if asked. |
-| Convert | `python3 -B qa/acceptance.py next --isolated --case-id 'kim_convertandrotate.desktop:ConvertWEBP'` | Select `photo.jpg`, choose `Convert to WebP`, save in the case folder if asked, and check that the output opens as WebP. |
-| Remove GPS | `python3 -B qa/acceptance.py next --isolated --case-id 'kim_publication.desktop:StripGPS'` | Select `metadata.jpg`, choose `Remove GPS coordinates…`, confirm GPS-only removal, and check that the picture still looks the same. Do not use a personal photograph. |
-| Video | `python3 -B qa/acceptance.py next --isolated --case-id 'kim_compressandresizevideo.desktop:VideoThumbnail'` | Select `video-audio.mp4`, choose `Extract automatic thumbnail`, and open the resulting image. |
-| Installed manual | `python3 -B qa/acceptance.py next --isolated --case-id 'kim_publication.desktop:Manual'` | Right-click the indicated harmless case image, choose the displayed Manual entry, and check that the installed manual opens with readable styling. |
+| Resize | `python3 -B qa/acceptance.py next --isolated --case-id 'kim_cropresizerotateflipflop.desktop:Resize800'` | Select `large.jpg`, choose `Resize (800x800 pixels)`, and compare the result's framing and dimensions. Choose create mode if asked. |
+| Convert | `python3 -B qa/acceptance.py next --isolated --case-id 'kim_convertcompress.desktop:ConvertWEBP'` | Select `photo.jpg`, choose `Convert to WebP`, save in the case folder if asked, and check that the output opens as WebP. |
+| Remove GPS | `python3 -B qa/acceptance.py next --isolated --case-id 'kim_createpublish.desktop:StripGPS'` | Select `metadata.jpg`, choose `Remove GPS coordinates…`, confirm GPS-only removal, and check that the picture still looks the same. Do not use a personal photograph. |
+| Video | `python3 -B qa/acceptance.py next --isolated --case-id 'kim_video_h265.desktop:VideoThumbnail'` | Select `video-audio.mp4`, choose `Extract automatic thumbnail`, and open the resulting image. |
+| Installed manual | `python3 -B qa/acceptance.py next --isolated --case-id 'kim_createpublish.desktop:Manual'` | Right-click the indicated harmless case image, choose the displayed Manual entry, and check that the installed manual opens with readable styling. |
 
 After each action, inspect the result. If it was a real Dolphin interaction and it looks right, use the `pass --mode gui --policy …` command printed by `next` for that case. That command runs and displays the technical checks and records a pass only when they succeed. The six checks above do not automatically change statuses or cover the other menu actions.
 

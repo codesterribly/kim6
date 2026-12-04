@@ -142,7 +142,7 @@ class AcceptanceInventoryTests(unittest.TestCase):
 
     def test_case_instructions_use_real_submenu_and_action_specific_steps(self):
         cases = acceptance.load_cases(ROOT)
-        preset = next(case for case in cases if case["action_id"] == "2001CompressRecommended")
+        preset = next(case for case in cases if case["action_id"] == "160CompressRecommended")
         text = acceptance._instructions(preset, Path("/qa/generated/cases/example"))
         self.assertIn("KIMng - Convert/Compress → Compress recommended", text)
         self.assertIn("Menu path:", text)
@@ -151,18 +151,18 @@ class AcceptanceInventoryTests(unittest.TestCase):
         self.assertIn("photo_compressed.jpg", text)
         self.assertIn("selected source remains unchanged", text.lower())
         self.assertNotIn("KIMng → JPEG compression →", text)
-        rotate = next(case for case in acceptance.load_cases(ROOT) if case["action_id"] == "10Rotate90")
+        rotate = next(case for case in acceptance.load_cases(ROOT) if case["action_id"] == "070Rotate90")
         rotate_text = acceptance._instructions(rotate, Path("/qa/generated/cases/rotate"))
         self.assertIn("validate --policy in-place", rotate_text)
         self.assertIn("pass --mode gui --policy in-place", rotate_text)
-        convert = next(case for case in acceptance.load_cases(ROOT) if case["action_id"] == "12ConvertWEBP")
+        convert = next(case for case in acceptance.load_cases(ROOT) if case["action_id"] == "030ConvertWebP")
         self.assertEqual(["photo.jpg"], convert["fixtures"])
         self.assertIn("WEBP", acceptance._case_guidance(convert)[1])
-        custom = next(case for case in acceptance.load_cases(ROOT) if case["action_id"] == "05ResizeCustom")
+        custom = next(case for case in acceptance.load_cases(ROOT) if case["action_id"] == "040ResizeCustom")
         self.assertIn("--custom", custom["dispatcher"])
         self.assertIn("custom size", acceptance._case_guidance(custom)[0])
         self.assertIn("correctly sized image", acceptance._case_guidance(custom)[1])
-        av1 = next(case for case in acceptance.load_cases(ROOT) if case["action_id"] == "05Av1hd720Balanced")
+        av1 = next(case for case in acceptance.load_cases(ROOT) if case["action_id"] == "050Video720Balanced")
         self.assertIn("AV1 balanced quality", acceptance._case_guidance(av1)[0])
         self.assertNotIn("CRF ", acceptance._case_guidance(av1)[0])
         self.assertNotIn("custom AV1", " ".join(acceptance._interactive_choices("video", ["--codec", "libx264", "--crf", "23"], "Transcode 720 medium H.264" )).lower())
@@ -212,7 +212,7 @@ class AcceptanceInventoryTests(unittest.TestCase):
             root = Path(tmp)
             first_state = acceptance._owned_tree(root / "first-state", ".kimng-acceptance-state-owner", acceptance.OWNER_TEXT)
             second_state = acceptance._owned_tree(root / "second-state", ".kimng-acceptance-state-owner", acceptance.OWNER_TEXT)
-            case_id = "kim_convertandrotate.desktop:2001CompressRecommended"
+            case_id = "kim_convertcompress.desktop:2001CompressRecommended"
             acceptance._save_result(first_state / "progress.json", case_id, "passed", "gui", "visual check done")
             bundle = root / "transfer.json"
             exported = acceptance.run_cli(["--state-dir", str(first_state), "export", "--output", str(bundle)])
@@ -310,32 +310,32 @@ Name=Separator
     def test_current_dispatcher_options_select_disposable_fixture_and_source_policy(self):
         cases = {case["action_id"]: case for case in acceptance.load_cases(ROOT)}
         expected = {
-            "07ConvertJPG": (["orientation-6.jpg"], "authorized_overwrite"),
-            "10ConvertPNG": (["transparent.png"], "authorized_overwrite"),
-            "03ConvertGIF": (["animated.gif"], "authorized_overwrite"),
-            "01ConvertAVIF": (["profile-wide.jpg"], "authorized_overwrite"),
-            "04ConvertHEIC": (["profile-wide.jpg"], "authorized_overwrite"),
-            "08ConvertJXL": (["profile-wide.jpg"], "authorized_overwrite"),
-            "05ConvertJP2Lossless": (["profile-wide.jpg"], "authorized_overwrite"),
-            "06ConvertJP2Lossy": (["profile-wide.jpg"], "authorized_overwrite"),
-            "09ConvertPDF": (["photo.tif"], "authorized_overwrite"),
-            "14Rotateexif": (["orientation-6.jpg"], "in_place"),
-            "05ResizeCustom": (["large.jpg"], "authorized_overwrite"),
-            "2203CompressCustom": (["-leading ü [1].jpg"], "authorized_overwrite"),
-            "05Av1hd720Balanced": (["video-silent.mp4"], "authorized_overwrite"),
-            "Videohd72017264mp4": (["video-silent.mp4"], "authorized_overwrite"),
-            "A01ExtractVideoAudio": (["video-multiaudio.mkv"], "derived"),
-            "A04MuteVideo": (["video-multiaudio.mkv"], "derived"),
-            "06Crop": (["wide.jpg"], "derived"),
-            "07Overlay": (["metadata.jpg"], "derived"),
-            "05SetDates": (["metadata.jpg"], "authorized_overwrite"),
-            "02View": (["metadata.jpg"], "authorized_overwrite"),
-            "04Reduce": (["metadata.jpg"], "authorized_overwrite"),
-            "01Edit": (["metadata.jpg"], "none"),
-            "06CheckExtensions": (["mislabeled.jpg"], "derived"),
-            "KIMRecipe0Run": (["orientation-6.jpg"], "derived"),
-            "KIMRecipe1Editor": (["photo.jpg"], "none"),
-            "01Settings": (["photo.jpg"], "none"),
+            "010ConvertJPEG": (["orientation-6.jpg"], "authorized_overwrite"),
+            "020ConvertPNG": (["transparent.png"], "authorized_overwrite"),
+            "060ConvertGIF": (["animated.gif"], "authorized_overwrite"),
+            "040ConvertAVIF": (["profile-wide.jpg"], "authorized_overwrite"),
+            "070ConvertHEIC": (["profile-wide.jpg"], "authorized_overwrite"),
+            "090ConvertJXL": (["profile-wide.jpg"], "authorized_overwrite"),
+            "100ConvertJP2Lossless": (["profile-wide.jpg"], "authorized_overwrite"),
+            "110ConvertJP2Lossy": (["profile-wide.jpg"], "authorized_overwrite"),
+            "080ConvertPDF": (["photo.tif"], "authorized_overwrite"),
+            "060RotateExif": (["orientation-6.jpg"], "in_place"),
+            "040ResizeCustom": (["large.jpg"], "authorized_overwrite"),
+            "180CompressCustom": (["-leading ü [1].jpg"], "authorized_overwrite"),
+            "050Video720Balanced": (["video-silent.mp4"], "authorized_overwrite"),
+            "040Video720High": (["video-silent.mp4"], "authorized_overwrite"),
+            "010ExtractVideoAudio": (["video-multiaudio.mkv"], "derived"),
+            "040RemoveVideoAudio": (["video-multiaudio.mkv"], "derived"),
+            "050Crop": (["wide.jpg"], "derived"),
+            "090Overlay": (["metadata.jpg"], "derived"),
+            "070SetDates": (["metadata.jpg"], "authorized_overwrite"),
+            "020EditGPS": (["metadata.jpg"], "authorized_overwrite"),
+            "040ReduceGPS": (["metadata.jpg"], "authorized_overwrite"),
+            "010ViewGPS": (["metadata.jpg"], "none"),
+            "080CheckExtensions": (["mislabeled.jpg"], "derived"),
+            "990RunRecipe": (["orientation-6.jpg"], "derived"),
+            "999RecipeEditor": (["photo.jpg"], "none"),
+            "010Settings": (["photo.jpg"], "none"),
         }
         for action_id, (fixtures, behavior) in expected.items():
             with self.subTest(action=action_id):
@@ -363,9 +363,9 @@ Name=Separator
 
     def test_case_plan_is_derived_from_templates_and_has_correct_fixture_classes(self):
         cases = acceptance.load_cases(ROOT)
-        image = next(case for case in cases if case["action_id"] == "2001CompressRecommended")
+        image = next(case for case in cases if case["action_id"] == "160CompressRecommended")
         video = next(case for case in cases if case["action_id"].startswith("Videohd"))
-        manual = next(case for case in cases if case["action_id"] == "04Manual")
+        manual = next(case for case in cases if case["action_id"] == "040Manual")
         self.assertTrue(any(name.endswith(".jpg") for name in image["fixtures"]))
         self.assertTrue(any("video" in name for name in video["fixtures"]))
         self.assertTrue(manual["fixtures"], "a context-menu file is needed to reveal this menu entry")
@@ -374,7 +374,7 @@ Name=Separator
             ["manual", "--", "%F"],
             "Dolphin must invoke the User Guide once for a multi-file selection",
         )
-        audio = next(case for case in cases if case["action_id"] == "A01ExtractVideoAudio")
+        audio = next(case for case in cases if case["action_id"] == "010ExtractVideoAudio")
         self.assertIn("video-multiaudio.mkv", audio["fixtures"])
         plan = acceptance.render_plan(cases)
         self.assertIn(f"{len(cases)} executable menu actions", plan)
@@ -392,12 +392,12 @@ Name=Separator
 
     def test_generated_checklist_separates_measured_properties_from_human_review(self):
         cases = acceptance.load_cases(ROOT)
-        for action_id in ("Album", "Print", "TiffJoin", "Animation", "z02VideoToGif", "Slideshow", "z01VideoContactSheet"):
+        for action_id in ("040Album", "050Print", "080TiffJoin", "070Animation", "060VideoToGIF", "060Slideshow", "050VideoContactSheet"):
             case = next(item for item in cases if item["action_id"] == action_id)
             text = " ".join(case["technical_checks"])
             self.assertIn("Automated:", text)
             self.assertIn("Human:", text)
-        self.assertIn("Human: inspect timing and loop behavior", " ".join(next(c for c in cases if c["action_id"] == "z02VideoToGif")["technical_checks"]))
+        self.assertIn("Human: inspect timing and loop behavior", " ".join(next(c for c in cases if c["action_id"] == "060VideoToGIF")["technical_checks"]))
 
 
 class AcceptanceStateAndSafetyTests(unittest.TestCase):
@@ -484,7 +484,7 @@ class AcceptanceStateAndSafetyTests(unittest.TestCase):
             root = Path(tmp)
             generated = acceptance.claim_workspace(root / "generated")
             acceptance._owned_tree(generated / "cases", ".kimng-acceptance-owner", acceptance.OWNER_TEXT)
-            case_id = "kim_videoutilities.desktop:A01ExtractVideoAudio"
+            case_id = "kim_video_utilities.desktop:A01ExtractVideoAudio"
             case_dir = acceptance.create_owned_case_dir(generated, case_id)
             (case_dir / "video-audio.mp4").write_bytes(b"old recorded fixture")
             (case_dir / "case.json").write_text(json.dumps({"id": case_id, "fixtures": ["video-audio.mp4"]}))
@@ -572,7 +572,7 @@ class AcceptanceStateAndSafetyTests(unittest.TestCase):
             root = Path(tmp)
             generated = acceptance.claim_workspace(root / "generated")
             acceptance._owned_tree(generated / "cases", ".kimng-acceptance-owner", acceptance.OWNER_TEXT)
-            case_id = "kim_convertandrotate.desktop:2001CompressRecommended"
+            case_id = "kim_convertcompress.desktop:2001CompressRecommended"
             case_dir = acceptance.create_owned_case_dir(generated, case_id)
             (case_dir / "case.json").write_text(json.dumps({"id": case_id, "fixtures": ["photo.jpg"],
                                                              "unavailable_fixtures": []}))
@@ -654,14 +654,14 @@ class AcceptanceStateAndSafetyTests(unittest.TestCase):
 
             # Mutate only the temporary install: arguments, labels and separator
             # placement must still be checked independently of executable totals.
-            installed_menu = prefix / "kim_compressandresize.desktop"
+            installed_menu = prefix / "kim_cropresizerotateflipflop.desktop"
             original = installed_menu.read_text()
             current_label = next(
                 item["label"]
                 for item in acceptance.parse_menu(
-                    ROOT / "src/kim_compressandresize.desktop.in"
+                    ROOT / "src/kim_cropresizerotateflipflop.desktop.in"
                 )
-                if item["action_id"] == "01Resize1600"
+                if item["action_id"] == "010Resize1600"
             )
             self.assertIn("Name=" + current_label, original)
             mutations = {
@@ -669,7 +669,7 @@ class AcceptanceStateAndSafetyTests(unittest.TestCase):
                 "wrong label": original.replace("Name=" + current_label, "Name=Wrong action", 1),
                 "missing separator": original.replace(";_SEPARATOR_;", ";", 1),
                 "executable separator": original.replace("Name=Separator", f'Name=Separator\nExec="{runtime}" about'),
-                "duplicate section": original + "\n[Desktop Action 01Resize1600]\n",
+                "duplicate section": original + "\n[Desktop Action 010Resize1600]\n",
             }
             from contextlib import redirect_stderr
             from io import StringIO

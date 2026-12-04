@@ -35,7 +35,7 @@
 <p>When working from the source directory, use:</p>
 <pre class="sh"><code>./src/bin/kim_all --help</code></pre>
 <p>To run a command from the source directory:</p>
-<pre class="sh"><code>./src/bin/kim_all compress --quality 70 -- photo.jpg</code></pre>
+<pre class="sh"><code>python3 ./src/bin/kim_compress.py --quality 70 -- photo.jpg</code></pre>
 <p>The examples below use <code>kim_all</code> for readability. Replace it with <code>./src/bin/kim_all</code> or the full path to the installed executable when running commands directly.</p>
 <p>Separate command options from filenames with <code>--</code>. Quote filenames containing spaces or special characters.</p>
 <p>Some commands display KDialog prompts when options are omitted. Configuration settings and environment variables can supply defaults; see <a href="#configuration-and-defaults">Configuration and Defaults</a> below.</p>
@@ -313,12 +313,12 @@ KIM_COPYRIGHT_USAGE_RIGHTS=</code></pre>
 <p>PSD sources are readable in supported workflows, but KIMng cannot publish PSD output. A missing required format causes a preflight problem and can be corrected through <strong>Fix recipe…</strong> by adding <strong>Convert Format</strong> and choosing an available output type. KIMng does not silently choose a fallback encoder.</p>
 <p>For all eight built-in Recipes, practical workflows, all 30 operations, folder organization, and safety rules, see the <a href="RECIPES.html">Recipes reference</a>.</p>
 <h3 id="recipe"><code>recipe</code></h3>
-<pre class="sh"><code>kim_all recipe --list
-kim_all recipe --editor [-- FILE...]
-kim_all recipe --choose [-- FILE...]
-kim_all recipe --run-id ID [-- FILE...]
-kim_all recipe --recipe ID_OR_JSON_FILE [--preview] [--destination DIR] -- FILE...
-kim_all recipe --sync-menu</code></pre>
+<pre class="sh"><code>python3 kim_recipe_core.py --list
+python3 kim_recipe_core.py --editor [-- FILE...]
+python3 kim_recipe_core.py --choose [-- FILE...]
+python3 kim_recipe_core.py --run-id ID [-- FILE...]
+python3 kim_recipe_core.py --recipe ID_OR_JSON_FILE [--preview] [--destination DIR] -- FILE...
+python3 kim_recipe_core.py --sync-menu</code></pre>
 <p><code>--list</code> prints built-in and saved user Recipe definitions as JSON. <code>--editor</code> opens Recipe Editor; omitting <code>--recipe</code> also opens the editor. <code>--choose</code> opens Run a Recipe with no Recipe selected. <code>--run-id</code> opens the Runner for a saved Recipe ID without executing automatically. These graphical forms accept an optional initial file selection.</p>
 <p><code>--recipe</code> selects a fixed schema-4 built-in or saved user Recipe by ID, or reads one from a JSON file, and requires at least one input file. Parameterized Recipes that ask questions require the interactive GUI Runner (<code>--run-id</code> or <code>--choose</code>) and are rejected in noninteractive <code>--recipe</code> CLI mode. <code>--preview</code> prints planned outputs and problems as JSON without publishing files. <code>--destination</code> supplies or overrides the directory for a Recipe with a directory destination; beside-source and subfolder destinations use the Recipe definition. Preflight problems or execution failures return a nonzero status. <code>--sync-menu</code> rebuilds installed Root shortcuts from the saved library. <code>--help</code> shows the accepted arguments. Recipes always create derivatives; CLI execution binds one complete plan before publication and blocks occupied or duplicate targets without numbering.</p>
 <h2 id="still-image-actions">Still-image actions</h2>
@@ -366,10 +366,10 @@ kim_all icons -- IMAGE</code></pre>
 </ul>
 <p>Overlay operations produce rendered image results rather than merely adding metadata fields. Inspect the settings and planned output before applying changes. Use the workflow's review and output controls to determine filenames and destinations.</p>
 <h3 id="compress"><code>compress</code></h3>
-<pre class="sh"><code>kim_all compress --recommended [--interactive] -- IMAGE...
-kim_all compress --maximum [--interactive] -- IMAGE...
-kim_all compress --custom -- IMAGE...
-kim_all compress --quality 1..100 [--output-dir DIR] [--jpeg-progressive|--jpeg-baseline] [--jpeg-optimize] -- IMAGE...</code></pre>
+<pre class="sh"><code>python3 kim_compress.py --recommended [--interactive] -- IMAGE...
+python3 kim_compress.py --maximum [--interactive] -- IMAGE...
+python3 kim_compress.py --custom -- IMAGE...
+python3 kim_compress.py --quality 1..100 [--output-dir DIR] [--jpeg-progressive|--jpeg-baseline] [--jpeg-optimize] -- IMAGE...</code></pre>
 <p>Compresses supported JPEG, PNG, WebP, and AVIF images. Available encoding options depend on the image format and installed encoders.</p>
 <p>The Dolphin compression menu provides three choices:</p>
 <ul>

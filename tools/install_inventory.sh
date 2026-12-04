@@ -3,24 +3,36 @@
 # Rows are checkout source | runtime destination | installed mode.
 # Menus are rendered separately. Never recursively copy source directories.
 menu_names=(
-  kim_compressandresize.desktop
-  kim_compressandresizevideo.desktop
-  kim_video_h264.desktop
-  kim_video_av1.desktop
-  kim_convertandrotate.desktop
-  kim_information.desktop
-  kim_metadata.desktop
-  kim_location.desktop
-  kim_publication.desktop
-  kim_publication_icons.desktop
+  kim_convertcompress.desktop
+  kim_createpublish.desktop
+  kim_cropresizerotateflipflop.desktop
+  kim_locationgps.desktop
+  kim_metadataorganize.desktop
   kim_recipes.desktop
-  kim_videoutilities.desktop
+  kim_settingsabout.desktop
+  kim_video_av1.desktop
+  kim_video_h264.desktop
+  kim_video_h265.desktop
+  kim_video_utilities.desktop
   kim_webexport.desktop
 )
 legacy_names=(kim_album kim_compress kim_convert kim_flipflop kim_galery kim_multiburst
   kim_other kim_collage kim_print kim_rename kim_resize kim_resizeandsend kim_rotate
   kim_rotatewithexif kim_sortbydate kim_stripmeta kim_treatment kim_video)
-obsolete_menu_names=(kim_compress.desktop kim_organize.desktop kim_webemail.desktop)
+obsolete_menu_names=(
+  kim_compress.desktop
+  kim_compressandresize.desktop
+  kim_compressandresizevideo.desktop
+  kim_convertandrotate.desktop
+  kim_information.desktop
+  kim_location.desktop
+  kim_metadata.desktop
+  kim_organize.desktop
+  kim_publication.desktop
+  kim_publication_icons.desktop
+  kim_videoutilities.desktop
+  kim_webemail.desktop
+)
 runtime_sources=()
 runtime_files=()
 runtime_modes=()
@@ -231,6 +243,9 @@ try:
     allowed = (
         dispatcher,
         "python3 " + recipe,
+        "python3 " + exec_argument(
+            str(runtime / "bin/kim_compress.py")
+        ),
     )
 
     def valid(command):

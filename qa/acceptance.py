@@ -85,6 +85,21 @@ def parse_menu(path: Path) -> list[dict[str, Any]]:
             launcher = "kim_all"
             dispatcher = words[1:]
         elif (
+            len(words) >= 4
+            and words[:2] == ["python3", "kim_compress.py"]
+            and words[-2:] == ["--", "%F"]
+        ):
+            launcher = "python-compress"
+            dispatcher = ["compress", *words[2:]]
+        elif (
+            len(words) >= 4
+            and words[:2] == ["python3", "kim_recipe_core.py"]
+            and words[2] in {"--choose", "--editor"}
+            and words[-2:] == ["--", "%F"]
+        ):
+            launcher = "python-recipe"
+            dispatcher = ["recipe", *words[2:]]
+        elif (
             path.name == "kim_webexport.desktop.in"
             and len(words) == 8
             and words[:3] == ["python3", "kim_recipe_core.py", "--web-export"]
@@ -2492,7 +2507,19 @@ def _check_isolated_install(generated: Path) -> int:
                 print(f"Missing Exec for {entry['action_id']}", file=sys.stderr); return 1
             try: words = shlex.split(exec_value)
             except ValueError: return 1
-            if entry["launcher"] == "recipe-webexport":
+            if entry["launcher"] == "python-compress":
+                expected_words = [
+                    "python3",
+                    str(runtime.parent / "kim_compress.py"),
+                    *entry["dispatcher"][1:],
+                ]
+            elif entry["launcher"] == "python-recipe":
+                expected_words = [
+                    "python3",
+                    str(recipe_runtime),
+                    *entry["dispatcher"][1:],
+                ]
+            elif entry["launcher"] == "recipe-webexport":
                 expected_words = [
                     "python3", str(recipe_runtime),
                     *entry["dispatcher"][1:],

@@ -30,7 +30,7 @@ development commands. It does not define additional policy.
 | src/bin/kim_video*.py | Video workflows |
 | src/recipes/ | Built-in recipe definitions |
 | src/kim_*.desktop.in | Dolphin service-menu templates |
-| install_inventory.sh | Shared installation ownership inventory |
+| tools/install_inventory.sh | Shared installation ownership inventory |
 | install.sh | Installer |
 | uninstall.sh | Uninstaller |
 | tests/ | Automated verification |
@@ -141,7 +141,7 @@ Do not perform an unsolicited commit or push.
 Dolphin service-menu templates use the selected file placeholder
 and an explicit option separator:
 
-    kim_all compress --recommended -- %F
+    python3 kim_compress.py --recommended -- %F
 
 Inspect the actual templates and dispatch implementation when
 changing an action. See:

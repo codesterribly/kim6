@@ -169,7 +169,7 @@ The installed components include:
 
 - The image and video command dispatcher.
 - A complete inventory of 111 runtime files, including program modules, resources and offline documentation.
-- 62 installed Python dialog, processing, and application helper modules, as enumerated in `install_inventory.sh`.
+- 85 installed Python dialog, processing, and application helper modules, as enumerated in `tools/install_inventory.sh`.
 - Metadata processing and format-verification helpers.
 - Gallery generation resources.
 - 12 Dolphin service-menu definitions, including the Recipes submenu.

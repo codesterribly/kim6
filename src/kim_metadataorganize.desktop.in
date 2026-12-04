@@ -1,0 +1,58 @@
+[Desktop Entry]
+Type=Service
+Name=KIMng
+Icon=document-properties
+X-KDE-ServiceTypes=KonqPopupMenu/Plugin
+X-KDE-Protocol=file
+_X-KDE-Submenu=KIMng - Metadata/Organize
+X-KIMng-Managed=true
+MimeType=image/*;application/x-photoshop;application/pdf;
+Actions=010ViewMetadata;020CompareMetadata;030EditMetadata;040StripMetadata;050SetCopyright;_SEPARATOR_;060Rename;070SetDates;080CheckExtensions;090Overlay;
+
+[Desktop Action 010ViewMetadata]
+_Name=View metadata
+Icon=document-preview
+Exec=kim_all metadata-view -- %F
+
+[Desktop Action 020CompareMetadata]
+_Name=Compare metadata
+Icon=view-split-left-right
+Exec=kim_all metadata-compare -- %F
+
+[Desktop Action 030EditMetadata]
+_Name=Edit metadata…
+Icon=document-edit
+Exec=kim_all metadata-edit -- %F
+
+[Desktop Action 040StripMetadata]
+_Name=Strip metadata…
+Icon=edit-clear
+Exec=kim_all stripmeta --interactive -- %F
+
+[Desktop Action 050SetCopyright]
+_Name=Set creator/copyright/usage…
+Icon=document-edit
+Exec=kim_all copyright --interactive -- %F
+
+[Desktop Action 060Rename]
+_Name=Rename images…
+Icon=edit-rename
+Exec=kim_all rename interactive -- %F
+
+[Desktop Action 070SetDates]
+_Name=Set dates…
+Icon=view-calendar-day
+Exec=kim_all capturedate --mode unified --interactive -- %F
+
+[Desktop Action 080CheckExtensions]
+_Name=Check extensions…
+Icon=document-preview
+Exec=kim_all checkextensions -- %F
+
+[Desktop Action 090Overlay]
+_Name=Add watermark…
+Icon=insert-image
+Exec=kim_all overlay -- %F
+
+[Desktop Action _SEPARATOR_]
+Name=Separator

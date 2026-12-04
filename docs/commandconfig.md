@@ -12,7 +12,7 @@ When working from the source directory, use:
 To run a command from the source directory:
 
 ```sh
-./src/bin/kim_all compress --quality 70 -- photo.jpg
+python3 ./src/bin/kim_compress.py --quality 70 -- photo.jpg
 ```
 
 The examples below use `kim_all` for readability. Replace it with `./src/bin/kim_all` or the full path to the installed executable when running commands directly.
@@ -205,12 +205,12 @@ For all eight built-in Recipes, practical workflows, all 30 operations, folder o
 ### `recipe`
 
 ```sh
-kim_all recipe --list
-kim_all recipe --editor [-- FILE...]
-kim_all recipe --choose [-- FILE...]
-kim_all recipe --run-id ID [-- FILE...]
-kim_all recipe --recipe ID_OR_JSON_FILE [--preview] [--destination DIR] -- FILE...
-kim_all recipe --sync-menu
+python3 kim_recipe_core.py --list
+python3 kim_recipe_core.py --editor [-- FILE...]
+python3 kim_recipe_core.py --choose [-- FILE...]
+python3 kim_recipe_core.py --run-id ID [-- FILE...]
+python3 kim_recipe_core.py --recipe ID_OR_JSON_FILE [--preview] [--destination DIR] -- FILE...
+python3 kim_recipe_core.py --sync-menu
 ```
 
 `--list` prints built-in and saved user Recipe definitions as JSON. `--editor` opens Recipe Editor; omitting `--recipe` also opens the editor. `--choose` opens Run a Recipe with no Recipe selected. `--run-id` opens the Runner for a saved Recipe ID without executing automatically. These graphical forms accept an optional initial file selection.
@@ -316,10 +316,10 @@ Overlay operations produce rendered image results rather than merely adding meta
 ### `compress`
 
 ~~~sh
-kim_all compress --recommended [--interactive] -- IMAGE...
-kim_all compress --maximum [--interactive] -- IMAGE...
-kim_all compress --custom -- IMAGE...
-kim_all compress --quality 1..100 [--output-dir DIR] [--jpeg-progressive|--jpeg-baseline] [--jpeg-optimize] -- IMAGE...
+python3 kim_compress.py --recommended [--interactive] -- IMAGE...
+python3 kim_compress.py --maximum [--interactive] -- IMAGE...
+python3 kim_compress.py --custom -- IMAGE...
+python3 kim_compress.py --quality 1..100 [--output-dir DIR] [--jpeg-progressive|--jpeg-baseline] [--jpeg-optimize] -- IMAGE...
 ~~~
 
 Compresses supported JPEG, PNG, WebP, and AVIF images. Available encoding options depend on the image format and installed encoders.

@@ -1,0 +1,30 @@
+[Desktop Entry]
+Type=Service
+Name=KIMng
+Icon=preferences-system
+X-KDE-ServiceTypes=KonqPopupMenu/Plugin
+X-KDE-Protocol=file
+_X-KDE-Submenu=KIMng - Settings/About
+X-KIMng-Managed=true
+MimeType=image/*;video/*;application/x-photoshop;application/pdf;
+Actions=010Settings;020About;030License;040Manual;
+
+[Desktop Action 010Settings]
+_Name=Settings…
+Icon=configure
+Exec=kim_all settings -- %F
+
+[Desktop Action 020About]
+_Name=About KIMng
+Icon=help-about
+Exec=kim_all about -- %F
+
+[Desktop Action 030License]
+_Name=License
+Icon=text-x-generic
+Exec=kim_all license -- %F
+
+[Desktop Action 040Manual]
+_Name=User Guide
+Icon=help-contents
+Exec=kim_all manual -- %F

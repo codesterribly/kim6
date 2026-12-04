@@ -566,7 +566,7 @@ class TestLosslessWorkflows(unittest.TestCase):
 
     def test_install_inventory_and_dependency_registration(self):
         repo = Path(__file__).resolve().parents[1]
-        inv = (repo / "install_inventory.sh").read_text()
+        inv = (repo / "tools" / "install_inventory.sh").read_text()
         inst = (repo / "install.sh").read_text()
         self.assertIn("src/bin/kim_jpeg_lossless.py|bin/kim_jpeg_lossless.py|0644", inv)
         self.assertIn(

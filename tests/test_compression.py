@@ -124,7 +124,7 @@ class CompressionTests(unittest.TestCase):
         )
 
     def dispatch(self, quality='75', *sources):
-        return self.workspace.dispatch('compress', quality, self.source.parent, *(sources or (self.source,)))
+        return self.workspace.python_action("kim_compress.py", quality, self.source.parent, *(sources or (self.source,)))
 
     def assert_clean(self):
         self.assertFalse(list(self.workspace.root.rglob('.kimng-stage.*')))
@@ -254,7 +254,7 @@ class CompressionTests(unittest.TestCase):
         before = {p: self.workspace.observe(p) for p in (self.source, second, occupied)}
         self.workspace.env['KIM_NAME_AFFIX_POSITION'] = 'prefix'
         self.workspace.use_real_compression()
-        result = self.workspace.dispatch('compress', '75', destination, self.source, second)
+        result = self.workspace.python_action("kim_compress.py", '75', destination, self.source, second)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(set(result.outputs), {'exports/compressed_photo 雪_1.jpg', 'exports/compressed_photo 雪_2.jpg'})
         for p, state in before.items():
@@ -275,7 +275,7 @@ class CompressionTests(unittest.TestCase):
 
     def test_explicit_baseline_jpeg_disables_progressive_scan(self):
         self.workspace.use_real_compression()
-        result = self.workspace.dispatch('compress', '--quality', '85', '--jpeg-baseline', '--', str(self.source))
+        result = self.workspace.python_action("kim_compress.py", '--quality', '85', '--jpeg-baseline', '--', str(self.source))
         self.assertEqual(0, result.returncode, result.stderr)
         output = self.source.with_name('photo 雪_compressed.jpg')
         verbose = subprocess.run([shutil.which('identify'), '-verbose', str(output)],
@@ -284,7 +284,7 @@ class CompressionTests(unittest.TestCase):
 
     def test_progressive_jpeg_option_remains_decodable(self):
         self.workspace.use_real_compression()
-        result = self.workspace.dispatch('compress', '--quality', '85', '--jpeg-progressive', '--', str(self.source))
+        result = self.workspace.python_action("kim_compress.py", '--quality', '85', '--jpeg-progressive', '--', str(self.source))
         self.assertEqual(0, result.returncode, result.stderr)
         output = self.source.with_name('photo 雪_compressed.jpg')
         verbose = subprocess.run([shutil.which('identify'), '-verbose', str(output)],
@@ -301,7 +301,7 @@ class CompressionTests(unittest.TestCase):
         (self.workspace.bin / 'exiftool').symlink_to(exiftool)
         self.workspace.use_real_compression()
         self.workspace.env['KIMNG_TEST_DRIVE_ACTION_DIALOG'] = '1'
-        result = self.workspace.dispatch('compress', '--custom', '--', str(self.source))
+        result = self.workspace.python_action("kim_compress.py", '--custom', '--', str(self.source))
         self.assertEqual(0, result.returncode, result.stderr)
         output = self.source.with_name('photo 雪_compressed.jpg')
         self.assertTrue(output.is_file())
@@ -323,7 +323,7 @@ class CompressionTests(unittest.TestCase):
         source = self.workspace.jpeg("input/optimized.jpg")
         self.workspace.env["KIM_POLICY"] = "create"
         self.workspace.use_real_compression()
-        result = self.workspace.dispatch("compress", "--quality", "82", "--jpeg-optimize", "--", source)
+        result = self.workspace.python_action("kim_compress.py", "--quality", "82", "--jpeg-optimize", "--", source)
         self.assertEqual(0, result.returncode, result.stderr)
         self.assertTrue(any(call["tool"] == "magick" and "jpeg:optimize-coding=true" in call["argv"]
                             for call in result.calls))

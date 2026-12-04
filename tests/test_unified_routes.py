@@ -28,7 +28,7 @@ class RouteTests(unittest.TestCase):
             self.assertCountEqual([a for a in declared if a!='_SEPARATOR_'],[a for a in actual if a!='_SEPARATOR_'],path.name)
 
     def test_date_menu_directions_have_distinct_installed_handlers(self):
-        text=(ROOT/'src/kim_metadata.desktop.in').read_text()
+        text=(ROOT/'src/kim_metadataorganize.desktop.in').read_text()
         for title,command in [
             ('Set Photo Capture Date…','capturedate --interactive'),
             ('Adjust Photo Capture Date…','timeshift --interactive'),

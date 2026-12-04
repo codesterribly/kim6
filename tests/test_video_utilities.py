@@ -367,17 +367,17 @@ class VideoUtilityTests(unittest.TestCase):
 
         menu = (
             Path(__file__).resolve().parents[1]
-            / "src/kim_videoutilities.desktop.in"
+            / "src/kim_video_utilities.desktop.in"
         ).read_text(encoding="utf-8")
 
         expected_order = [
-            "A01ExtractVideoAudio",
-            "A02VideoFrameAt",
-            "A03VideoThumbnail",
-            "A04MuteVideo",
+            "010ExtractVideoAudio",
+            "020ExtractVideoFrame",
+            "030ExtractVideoThumbnail",
+            "040RemoveVideoAudio",
             "_SEPARATOR_",
-            "z01VideoContactSheet",
-            "z02VideoToGif",
+            "050VideoContactSheet",
+            "060VideoToGIF",
         ]
 
         lines = menu.splitlines()
@@ -427,12 +427,12 @@ class VideoUtilityTests(unittest.TestCase):
         self.assertEqual(set(executable_ids), set(actions))
 
         expected_routes = {
-            "A01ExtractVideoAudio": ("videoaudio", "--mode extract"),
-            "A02VideoFrameAt": ("videoframes", "--mode single"),
-            "A03VideoThumbnail": ("videoframes", "--mode thumbnail"),
-            "A04MuteVideo": ("videoaudio", "--mode mute"),
-            "z01VideoContactSheet": ("videoframes", "--mode contact"),
-            "z02VideoToGif": ("videogif", "--interactive"),
+            "010ExtractVideoAudio": ("videoaudio", "--mode extract"),
+            "020ExtractVideoFrame": ("videoframes", "--mode single"),
+            "030ExtractVideoThumbnail": ("videoframes", "--mode thumbnail"),
+            "040RemoveVideoAudio": ("videoaudio", "--mode mute"),
+            "050VideoContactSheet": ("videoframes", "--mode contact"),
+            "060VideoToGIF": ("videogif", "--interactive"),
         }
 
         for action_id, (route, required_option) in expected_routes.items():

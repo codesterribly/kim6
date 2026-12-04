@@ -1,0 +1,73 @@
+[Desktop Entry]
+Type=Service
+Name=KIMng
+Icon=transform-scale
+X-KDE-ServiceTypes=KonqPopupMenu/Plugin
+X-KDE-Protocol=file
+_X-KDE-Submenu=KIMng - Crop/Resize/Rotate
+X-KIMng-Managed=true
+MimeType=image/*;application/x-photoshop;application/pdf;
+Actions=010Resize1600;020Resize1280;030Resize1024;040ResizeCustom;050Crop;_SEPARATOR_;060RotateExif;070Rotate90;080Rotate270;090Rotate180;100RotateCustom;_SEPARATOR_;110FlopHorizontal;120FlipVertical;
+
+[Desktop Action 010Resize1600]
+_Name=Resize to fit 1600 × 1600
+Icon=transform-scale
+Exec=kim_all resize --size 1600x1600 -- %F
+
+[Desktop Action 020Resize1280]
+_Name=Resize to fit 1280 × 1280
+Icon=transform-scale
+Exec=kim_all resize --size 1280x1280 -- %F
+
+[Desktop Action 030Resize1024]
+_Name=Resize to fit 1024 × 1024
+Icon=transform-scale
+Exec=kim_all resize --size 1024x1024 -- %F
+
+[Desktop Action 040ResizeCustom]
+_Name=Resize custom…
+Icon=transform-scale
+Exec=kim_all resize --custom -- %F
+
+[Desktop Action 050Crop]
+_Name=Crop image…
+Icon=transform-crop
+Exec=kim_all crop -- %F
+
+[Desktop Action 060RotateExif]
+_Name=Auto-rotate using EXIF
+Icon=transform-rotate
+Exec=kim_all rotate --preview --exif -- %F
+
+[Desktop Action 070Rotate90]
+_Name=Rotate 90° clockwise
+Icon=object-rotate-right
+Exec=kim_all rotate --preview --angle 90 -- %F
+
+[Desktop Action 080Rotate270]
+_Name=Rotate 90° counterclockwise
+Icon=object-rotate-left
+Exec=kim_all rotate --preview --angle 270 -- %F
+
+[Desktop Action 090Rotate180]
+_Name=Rotate 180°
+Icon=transform-rotate
+Exec=kim_all rotate --preview --angle 180 -- %F
+
+[Desktop Action 100RotateCustom]
+_Name=Rotate custom…
+Icon=transform-rotate
+Exec=kim_all rotate --custom -- %F
+
+[Desktop Action 110FlopHorizontal]
+_Name=Flop horizontally
+Icon=object-flip-horizontal
+Exec=kim_all flipflop flop -- %F
+
+[Desktop Action 120FlipVertical]
+_Name=Flip vertically
+Icon=object-flip-vertical
+Exec=kim_all flipflop flip -- %F
+
+[Desktop Action _SEPARATOR_]
+Name=Separator

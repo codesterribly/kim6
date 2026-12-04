@@ -87,8 +87,8 @@ PREFIX="$(cd -P -- "$PREFIX" && pwd -P)"
 RUNTIME="$PREFIX/kimng"
 
 SOURCE_DIR="$(cd -P -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
-# shellcheck source=install_inventory.sh
-source "$SOURCE_DIR/install_inventory.sh"
+# shellcheck source=tools/install_inventory.sh
+source "$SOURCE_DIR/tools/install_inventory.sh"
 
 die() {
   echo "uninstall.sh: $*" >&2
@@ -126,6 +126,21 @@ for name in "${menu_names[@]}"; do
 
   if [ -f "$path" ] && ! menu_is_kimng "$path"; then
     die "refusing unrelated service menu: $path"
+  fi
+done
+
+# Validate obsolete managed menu paths before deletion.
+for name in "${obsolete_menu_names[@]}"; do
+  path="$PREFIX/$name"
+
+  if [ -L "$path" ]; then
+    die "refusing unsafe obsolete menu: $path"
+  fi
+
+  if [ -f "$path" ] &&
+     grep -Fxq 'X-KIMng-Managed=true' "$path" &&
+     ! menu_is_kimng "$path"; then
+    die "refusing unverified obsolete managed menu: $path"
   fi
 done
 
@@ -198,7 +213,7 @@ removed_files=0
 
 # All relevant paths have now passed preflight.
 # Remove only individually identified, KIMng-owned menus.
-for name in "${menu_names[@]}"; do
+for name in "${menu_names[@]}" "${obsolete_menu_names[@]}"; do
   path="$PREFIX/$name"
   if [ -f "$path" ] && menu_is_kimng "$path"; then
     rm -f -- "$path"

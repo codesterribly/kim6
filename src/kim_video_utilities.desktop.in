@@ -1,42 +1,42 @@
 [Desktop Entry]
-Icon=applications-multimedia
 Type=Service
 Name=KIMng
+Icon=applications-multimedia
 X-KDE-ServiceTypes=KonqPopupMenu/Plugin
-MimeType=video/*;
 X-KDE-Protocol=file
-Actions=A01ExtractVideoAudio;A02VideoFrameAt;A03VideoThumbnail;A04MuteVideo;_SEPARATOR_;z01VideoContactSheet;z02VideoToGif;
 _X-KDE-Submenu=KIMng - Video Utilities
 X-KIMng-Managed=true
+MimeType=video/*;
+Actions=010ExtractVideoAudio;020ExtractVideoFrame;030ExtractVideoThumbnail;040RemoveVideoAudio;_SEPARATOR_;050VideoContactSheet;060VideoToGIF;
 
-[Desktop Action A01ExtractVideoAudio]
-Icon=audio-x-generic
+[Desktop Action 010ExtractVideoAudio]
 _Name=Extract audio…
+Icon=audio-x-generic
 Exec=kim_all videoaudio --mode extract --format m4a --interactive -- %F
 
-[Desktop Action A02VideoFrameAt]
-Icon=camera-photo
+[Desktop Action 020ExtractVideoFrame]
 _Name=Extract frame at timestamp…
+Icon=camera-photo
 Exec=kim_all videoframes --mode single --format png --interactive -- %F
 
-[Desktop Action A03VideoThumbnail]
-Icon=view-preview
+[Desktop Action 030ExtractVideoThumbnail]
 _Name=Extract automatic thumbnail
+Icon=view-preview
 Exec=kim_all videoframes --mode thumbnail --format jpg -- %F
 
-[Desktop Action A04MuteVideo]
-Icon=audio-x-generic
+[Desktop Action 040RemoveVideoAudio]
 _Name=Remove audio (copy video)
+Icon=audio-volume-muted
 Exec=kim_all videoaudio --mode mute -- %F
 
-[Desktop Action z01VideoContactSheet]
-Icon=view-grid
+[Desktop Action 050VideoContactSheet]
 _Name=Create video contact sheet…
+Icon=view-grid
 Exec=kim_all videoframes --mode contact --format jpg --interactive -- %F
 
-[Desktop Action z02VideoToGif]
-Icon=image-x-generic
+[Desktop Action 060VideoToGIF]
 _Name=Create animated GIF from video…
+Icon=image-x-generic
 Exec=kim_all videogif --interactive -- %F
 
 [Desktop Action _SEPARATOR_]

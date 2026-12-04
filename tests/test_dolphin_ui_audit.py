@@ -43,7 +43,7 @@ class DolphinUIAuditTests(unittest.TestCase):
 
         menu = (
             Path(__file__).resolve().parents[1]
-            / "src/kim_information.desktop.in"
+            / "src/kim_settingsabout.desktop.in"
         )
 
         parser = configparser.RawConfigParser()
@@ -51,10 +51,10 @@ class DolphinUIAuditTests(unittest.TestCase):
         self.assertTrue(parser.read(menu, encoding="utf-8"))
 
         routes = {
-            "01Settings": "settings",
-            "02About": "about",
-            "03License": "license",
-            "04Manual": "manual",
+            "010Settings": "settings",
+            "020About": "about",
+            "030License": "license",
+            "040Manual": "manual",
         }
 
         for action_id, route in routes.items():

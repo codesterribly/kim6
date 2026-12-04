@@ -10840,7 +10840,7 @@ filter_selected_pdfs() {
     convert|flipflop|rotate|rotatewithexif|stripmeta|\
     crop|overlay|copyright|timeshift|capturedate|datesync|\
     location-gpx|location-copy|location-apply|location-reduce|location-report|\
-    checkextensions|metadata-view|metadata-compare|metadata-edit|recipe|rename|slideshow|photo-story|gallery-choose)
+    checkextensions|metadata-view|metadata-compare|metadata-edit|rename|slideshow|photo-story|gallery-choose)
       ;;
     *)
       return 0
@@ -10916,9 +10916,7 @@ Commands:
       Build a validated multi-page PDF from selected images on A4 pages.
       Offers eight portrait/landscape album layouts.
 
-  compress --quality 1..100 [--output-dir DIR] [--jpeg-progressive|--jpeg-baseline]
            [--jpeg-optimize] -- <files...>
-  compress --custom -- <files...>
       Compress JPEG, PNG, WebP and AVIF images. PNG compression is lossless.
       Create mode writes *_compressed files beside each source by default.
       JPEG defaults to progressive; baseline selects sequential scans. Huffman
@@ -11132,12 +11130,6 @@ main() {
   shift || true
   unset KIM_PSD_CACHE
 
-  # Python-first actions own their selection validation.
-  # Compression must not traverse the selection twice.
-  if [ "$cmd" = compress ]; then
-    exec python3 "$DISPATCHER_DIR/kim_compress.py" "$@"
-  fi
-
   local -a KIMNG_FILTERED_ARGS=("$@")
   local pdf_filter_status=0
 
@@ -11244,7 +11236,6 @@ main() {
       if [ "${1:-}" = -- ]; then shift; fi
       python3 -B "$DISPATCHER_DIR/kim_icon_dialog.py" -- "$@"
       ;;
-    recipe)          python3 "$DISPATCHER_DIR/kim_recipe_core.py" "$@" ;;
     metadata-view)   action_metadata_ui browser "$@" ;;
     metadata-compare) action_metadata_ui compare "$@" ;;
     metadata-edit)   action_metadata_ui editor "$@" ;;

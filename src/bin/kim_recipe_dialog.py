@@ -1668,6 +1668,40 @@ class RecipeWidget(QWidget):
 
             if index >= len(self.shipped):
                 menu.addSeparator()
+
+                selected_recipe = (
+                    self.recipe
+                    if self.recipe is not None
+                    and self.recipe['id'] == recipe_id
+                    else (self.shipped + self.users)[index]
+                )
+
+                shortcut_action = menu.addAction(
+                    "Show in Dolphin's right-click menu"
+                )
+
+                shortcut_action.setCheckable(True)
+                shortcut_action.setChecked(
+                    selected_recipe.get('dolphin_shortcut', False)
+                )
+
+                def toggle_shortcut(checked, rid=recipe_id):
+                    if (
+                        self.recipe is None
+                        or self.recipe['id'] != rid
+                    ):
+                        self.select_id(rid)
+
+                    if (
+                        self.recipe is not None
+                        and self.recipe['id'] == rid
+                        and not self.immutable
+                    ):
+                        self.shortcut_checkbox.setChecked(checked)
+
+                shortcut_action.triggered.connect(toggle_shortcut)
+
+                menu.addSeparator()
                 move_action = menu.addAction(
                     'Move to Folder…',
                     lambda rid=recipe_id:

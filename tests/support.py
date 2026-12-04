@@ -71,7 +71,7 @@ class Workspace:
         self.dispatcher.chmod(0o700)
         # Mirror the code and data companions declared by the production installer.
         # Keep the isolated dispatcher and restricted tool PATH unchanged.
-        inventory = self.production.parents[2] / "install_inventory.sh"
+        inventory = self.production.parents[2] / "tools" / "install_inventory.sh"
         inventory_command = (
             'set -euo pipefail; source "$1"; '
             'for index in "${!runtime_files[@]}"; do '
@@ -570,6 +570,25 @@ atomic_overwrite_file "$1" "$scratch"
             if str(argument).startswith("/"):
                 self.path(argument)
         return self._run([str(self.dispatcher), *map(str, args)])
+
+    def python_action(self, module, *args):
+        allowed = {
+            "kim_compress.py",
+            "kim_recipe_core.py",
+        }
+
+        if module not in allowed:
+            raise ValueError("unknown Python action")
+
+        for argument in args:
+            if str(argument).startswith("/"):
+                self.path(argument)
+
+        return self._run([
+            str(self.bin / "python3"),
+            str(self.control / module),
+            *map(str, args),
+        ])
 
     def command(self, tool, *args):
         if tool not in self.tools:

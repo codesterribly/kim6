@@ -28,7 +28,7 @@ def action_entries(path):
 
 class MenuContractTests(unittest.TestCase):
     def test_each_menu_action_uses_unified_dispatcher_and_local_argument_boundary(self):
-        self.assertEqual(13, len(MENU_TEMPLATES))
+        self.assertEqual(12, len(MENU_TEMPLATES))
         entries = [entry for path in MENU_TEMPLATES for entry in action_entries(path)]
         self.assertGreater(len(entries), 60)
         for path in MENU_TEMPLATES:
@@ -62,16 +62,16 @@ class MenuContractTests(unittest.TestCase):
         entries = {
             action_id: (command, label)
             for action_id, command, label in action_entries(
-                ROOT / "src/kim_convertandrotate.desktop.in"
+                ROOT / "src/kim_convertcompress.desktop.in"
             )
         }
         expected = {
-            "2001CompressRecommended":
-                "kim_all compress --recommended --interactive -- %F",
-            "2102CompressMaximum":
-                "kim_all compress --maximum --interactive -- %F",
-            "2203CompressCustom":
-                "kim_all compress --custom -- %F",
+            "160CompressRecommended":
+                "python3 kim_compress.py --recommended --interactive -- %F",
+            "170CompressMaximum":
+                "python3 kim_compress.py --maximum --interactive -- %F",
+            "180CompressCustom":
+                "python3 kim_compress.py --custom -- %F",
         }
         for action_id, command in expected.items():
             with self.subTest(action=action_id):
@@ -79,7 +79,7 @@ class MenuContractTests(unittest.TestCase):
                 self.assertIn("Compress", entries[action_id][1])
         self.assertEqual(
             3, sum(
-                command.startswith("kim_all compress ")
+                command.startswith("python3 kim_compress.py ")
                 for command, _ in entries.values()
             )
         )
@@ -162,7 +162,7 @@ class InstallWorkflowTests(unittest.TestCase):
         )
         inventory_result = subprocess.run(
             ["bash", "-c", inventory_command,
-             "bash", str(ROOT / "install_inventory.sh")],
+             "bash", str(ROOT / "tools" / "install_inventory.sh")],
             capture_output=True,
             check=True,
         )
@@ -412,7 +412,7 @@ class InstallWorkflowTests(unittest.TestCase):
         shutil.copyfile(ROOT / "src/bin/archive/kim_compress", runtime_bin / "kim_compress")
         shutil.copyfile(ROOT / "src/bin/archive/kim_video", runtime_bin / "kim_video")
         shutil.copyfile(ROOT / "src/bin/archive/kim_rename", runtime_bin / "kim_rename")
-        legacy_menu = self.prefix / "kim_compressandresize.desktop"
+        legacy_menu = self.prefix / "kim_cropresizerotateflipflop.desktop"
         legacy_menu_text = "[Desktop Entry]\nType=Service\nActions=Compress;\n[Desktop Action Compress]\nExec=kim_compress 50 %D %U\n"
         legacy_menu.write_text(legacy_menu_text)
         result = self.run_install()
@@ -428,7 +428,7 @@ class InstallWorkflowTests(unittest.TestCase):
         runtime = self.prefix / "kimng"
         runtime.mkdir()
         (runtime / "important-user-file").write_text("keep\n")
-        old_menu = self.prefix / "kim_publication.desktop"
+        old_menu = self.prefix / "kim_createpublish.desktop"
         old_menu.write_text("[Desktop Entry]\nExec=kim_galery %U\n")
         empty_path = self.root / "empty-path"
         empty_path.mkdir()
@@ -445,7 +445,7 @@ class InstallWorkflowTests(unittest.TestCase):
         (runtime / "user-state").write_text("old runtime\n")
         (runtime / ".kimng-owned").write_text("KIMng runtime\n")
         shutil.copyfile(ROOT / "src/bin/kim_all", runtime / "bin/kim_all")
-        old_menu = self.prefix / "kim_publication.desktop"
+        old_menu = self.prefix / "kim_createpublish.desktop"
         old_content = ("[Desktop Entry]\nX-KIMng-Managed=true\nName=old owned menu\n"
                        f'Exec="{runtime / "bin/kim_all"}" gallery -- %F\n')
         old_menu.write_text(old_content)
@@ -453,19 +453,19 @@ class InstallWorkflowTests(unittest.TestCase):
         tools.mkdir()
         shim = tools / "mv"
         shim.write_text("#!/usr/bin/env bash\n"
-                        "if [[ \"${@: -1}\" == */kim_publication.desktop && \"$*\" == *.tmp.* ]]; then exit 71; fi\n"
+                        "if [[ \"${@: -1}\" == */kim_createpublish.desktop && \"$*\" == *.tmp.* ]]; then exit 71; fi\n"
                         "exec /bin/mv \"$@\"\n")
         shim.chmod(0o755)
         result = subprocess.run(["bash", str(ROOT / "install.sh"), "--prefix", str(self.prefix)],
                                 cwd=ROOT, env={**self.env, "PATH": f"{tools}:{os.environ['PATH']}"},
                                 text=True, capture_output=True)
         self.assertNotEqual(0, result.returncode, result.stdout + result.stderr)
-        self.assertIn("kim_publication.desktop", result.stderr)
+        self.assertIn("kim_createpublish.desktop", result.stderr)
         self.assertEqual("old runtime\n", (runtime / "user-state").read_text())
         self.assertEqual(old_content, old_menu.read_text())
         self.assertTrue((runtime / "bin/kim_all").is_file())
         updated_menus = [path for path in self.prefix.glob("kim_*.desktop")
-                         if path.name != "kim_publication.desktop"]
+                         if path.name != "kim_createpublish.desktop"]
         self.assertEqual(8, len(updated_menus))
         self.assertTrue(all('Exec="' in path.read_text() and "kimng/bin/kim_all" in path.read_text()
                             for path in updated_menus))
@@ -479,7 +479,7 @@ class InstallWorkflowTests(unittest.TestCase):
 
     def test_unmarked_menu_collision_is_refused_without_modification(self):
         runtime = self.prefix / "kimng"
-        old_menu = self.prefix / "kim_convertandrotate.desktop"
+        old_menu = self.prefix / "kim_convertcompress.desktop"
         old_content = "[Desktop Entry]\nType=Service\nName=unrelated\nExec=custom-launcher %F\n"
         old_menu.write_text(old_content)
         result = self.run_install()
@@ -497,7 +497,7 @@ class InstallWorkflowTests(unittest.TestCase):
         external = self.root / "external menu.desktop"
         content = "[Desktop Entry]\nName=not KIM\nExec=some-launcher\n"
         external.write_text(content)
-        menu = self.prefix / "kim_convertandrotate.desktop"
+        menu = self.prefix / "kim_convertcompress.desktop"
         menu.symlink_to(external)
 
         installed = self.run_install()
@@ -518,7 +518,7 @@ class InstallWorkflowTests(unittest.TestCase):
         unknown_script = runtime / "bin/custom-tool"
         unknown_script.write_text("#!/bin/sh\n# unrelated tool\n")
         (runtime / "my-notes.txt").write_text("user data\n")
-        (self.prefix / "kim_publication.desktop").write_text(
+        (self.prefix / "kim_createpublish.desktop").write_text(
             f'[Desktop Entry]\nX-KIMng-Managed=true\nExec="{runtime / "bin/kim_all"}" gallery -- %F\n')
         result = subprocess.run(["bash", str(ROOT / "uninstall.sh"), "--prefix", str(self.prefix)],
                                 cwd=ROOT, env=self.env, text=True, capture_output=True)
@@ -538,7 +538,7 @@ class MenuArgumentExecutionTests(unittest.TestCase):
                 source = w.jpeg("input/photo.jpg")
                 w.env["KIM_POLICY"] = "create"
                 (w.bin / missing_tool).unlink()
-                result = w.dispatch("compress", "--quality", "75", "--", source)
+                result = w.python_action("kim_compress.py", "--quality", "75", "--", source)
                 self.assertNotEqual(0, result.returncode)
                 error_dialogs = [call for call in result.calls if call["tool"] == "kdialog"
                                  and "--error" in call["argv"]]
@@ -596,7 +596,7 @@ class MenuArgumentExecutionTests(unittest.TestCase):
         source = w.jpeg("input/selected file 雪.jpg")
         w.env["KIM_POLICY"] = "create"
         w.use_real_compression()
-        result = w.dispatch("compress", "--quality", "73", "--", source)
+        result = w.python_action("kim_compress.py", "--quality", "73", "--", source)
         self.assertEqual(0, result.returncode, result.stderr)
         self.assertTrue(source.with_name("selected file 雪_compressed.jpg").is_file(), str(result.after_entries))
 

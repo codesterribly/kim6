@@ -154,7 +154,7 @@ class ManualInstallationTests(unittest.TestCase):
         self.assertEqual(imported.returncode,0,imported.stderr)
         self.assertEqual((self.runtime / 'bin/kim_psd_source.py').read_bytes(),
                          (ROOT / 'src/bin/kim_psd_source.py').read_bytes())
-        for name in ('kim_convertandrotate.desktop', 'kim_publication.desktop', 'kim_webexport.desktop', 'kim_recipes.desktop'):
+        for name in ('kim_convertcompress.desktop', 'kim_createpublish.desktop', 'kim_webexport.desktop', 'kim_recipes.desktop'):
             menu = (self.prefix / name).read_text()
             self.assertIn('image/vnd.adobe.photoshop;', menu)
             self.assertIn('application/x-photoshop;', menu)
@@ -288,7 +288,7 @@ class ManualInstallationTests(unittest.TestCase):
             path.name.removesuffix(".in")
             for path in sorted((ROOT / "src").glob("kim_*.desktop.in"))
         )
-        self.assertEqual(13, len(menu_names))
+        self.assertEqual(12, len(menu_names))
 
         for name in menu_names:
             with self.subTest(menu=name):

@@ -138,7 +138,7 @@ class DocumentationContractTests(unittest.TestCase):
 
         cases = (
             ("Resize an image", "kim_all resize --size 1600x1600 -- %F", "lake_resized.jpg"),
-            ("Compress a JPEG", "kim_all compress ", "lake_compressed.jpg"),
+            ("Compress a JPEG", "python3 kim_compress.py ", "lake_compressed.jpg"),
             ("Convert PNG to JPEG", "kim_all convert --preview --format jpg -- %F", "garden.jpg"),
             ("Remove GPS coordinates", "kim_all stripmeta --mode gps --interactive -- %F", "trip_gps.jpg"),
             ("Resize several images", "kim_all resize --size 1280x1280 -- %F", "portrait_resized.jpg"),
@@ -165,7 +165,7 @@ class DocumentationContractTests(unittest.TestCase):
         headings = list(re.finditer(
             r"^### `(kim_[^`]+\.desktop\.in)`[ \t]*$", document, re.M
         ))
-        self.assertEqual(13, len(menus))
+        self.assertEqual(12, len(menus))
         self.assertEqual([menu.name for menu in menus],
                          [heading.group(1) for heading in headings])
 

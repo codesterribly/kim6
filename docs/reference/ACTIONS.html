@@ -107,15 +107,15 @@
 </tr>
 <tr>
 <td>Compress recommended</td>
-<td><code>kim_all compress --recommended --interactive -- %F</code></td>
+<td><code>python3 kim_compress.py --recommended --interactive -- %F</code></td>
 </tr>
 <tr>
 <td>Compress maximum</td>
-<td><code>kim_all compress --maximum --interactive -- %F</code></td>
+<td><code>python3 kim_compress.py --maximum --interactive -- %F</code></td>
 </tr>
 <tr>
 <td>Compress custom…</td>
-<td><code>kim_all compress --custom -- %F</code></td>
+<td><code>python3 kim_compress.py --custom -- %F</code></td>
 </tr>
 </tbody>
 </table>
@@ -257,11 +257,11 @@
 <tbody>
 <tr>
 <td>Run a recipe…</td>
-<td><code>kim_all recipe --choose -- %F</code></td>
+<td><code>python3 kim_recipe_core.py --choose -- %F</code></td>
 </tr>
 <tr>
 <td>Recipe editor…</td>
-<td><code>kim_all recipe --editor -- %F</code></td>
+<td><code>python3 kim_recipe_core.py --editor -- %F</code></td>
 </tr>
 </tbody>
 </table>
@@ -455,410 +455,323 @@
 </ul>
 <h2 id="authoritative-static-action-inventory">Authoritative static action inventory</h2>
 <p>The following inventory is derived from the current KDE service-menu definitions. It records the exact action IDs, labels and dispatcher commands.</p>
-<h3 id="kim_compressandresizedesktopin"><code>kim_compressandresize.desktop.in</code></h3>
+<h3 id="kim_convertcompressdesktopin"><code>kim_convertcompress.desktop.in</code></h3>
 <table>
 <thead>
 <tr>
 <th>Action ID</th>
 <th>Label</th>
-<th>Command</th>
+<th>Exec</th>
 </tr>
 </thead>
 <tbody>
 <tr>
-<td><code>01Resize1600</code></td>
+<td><code>010ConvertJPEG</code></td>
+<td>Convert to JPEG</td>
+<td><code>kim_all convert --preview --format jpg -- %F</code></td>
+</tr>
+<tr>
+<td><code>020ConvertPNG</code></td>
+<td>Convert to PNG</td>
+<td><code>kim_all convert --preview --format png -- %F</code></td>
+</tr>
+<tr>
+<td><code>030ConvertWebP</code></td>
+<td>Convert to WebP</td>
+<td><code>kim_all convert --preview --format webp -- %F</code></td>
+</tr>
+<tr>
+<td><code>040ConvertAVIF</code></td>
+<td>Convert to AVIF</td>
+<td><code>kim_all convert --preview --format avif -- %F</code></td>
+</tr>
+<tr>
+<td><code>050ConvertTIFF</code></td>
+<td>Convert to TIFF</td>
+<td><code>kim_all convert --preview --format tiff -- %F</code></td>
+</tr>
+<tr>
+<td><code>060ConvertGIF</code></td>
+<td>Convert to GIF</td>
+<td><code>kim_all convert --preview --format gif -- %F</code></td>
+</tr>
+<tr>
+<td><code>070ConvertHEIC</code></td>
+<td>Convert to HEIC/HEIF</td>
+<td><code>kim_all convert --preview --format heic -- %F</code></td>
+</tr>
+<tr>
+<td><code>080ConvertPDF</code></td>
+<td>Convert to PDF</td>
+<td><code>kim_all convert --preview --format pdf -- %F</code></td>
+</tr>
+<tr>
+<td><code>090ConvertJXL</code></td>
+<td>Convert to JPEG XL</td>
+<td><code>kim_all convert --preview --format jxl -- %F</code></td>
+</tr>
+<tr>
+<td><code>100ConvertJP2Lossless</code></td>
+<td>Convert to JPEG 2000 (lossless)</td>
+<td><code>kim_all convert --preview --format jp2 --jp2-mode lossless -- %F</code></td>
+</tr>
+<tr>
+<td><code>110ConvertJP2Lossy</code></td>
+<td>Convert to JPEG 2000 (lossy)</td>
+<td><code>kim_all convert --preview --format jp2 --jp2-mode lossy -- %F</code></td>
+</tr>
+<tr>
+<td><code>120ConvertBMP</code></td>
+<td>Convert to BMP</td>
+<td><code>kim_all convert --preview --format bmp --bmp5 -- %F</code></td>
+</tr>
+<tr>
+<td><code>130ConvertCustom</code></td>
+<td>Convert custom…</td>
+<td><code>kim_all convert --preview --custom-format -- %F</code></td>
+</tr>
+<tr>
+<td><code>140PDFPages</code></td>
+<td>Convert PDF pages to images…</td>
+<td><code>kim_all pdf-pages -- %F</code></td>
+</tr>
+<tr>
+<td><code>150PDFExtract</code></td>
+<td>Extract embedded images from PDF…</td>
+<td><code>kim_all pdf-extract -- %F</code></td>
+</tr>
+<tr>
+<td><code>160CompressRecommended</code></td>
+<td>Compress recommended</td>
+<td><code>python3 kim_compress.py --recommended --interactive -- %F</code></td>
+</tr>
+<tr>
+<td><code>170CompressMaximum</code></td>
+<td>Compress maximum</td>
+<td><code>python3 kim_compress.py --maximum --interactive -- %F</code></td>
+</tr>
+<tr>
+<td><code>180CompressCustom</code></td>
+<td>Compress custom…</td>
+<td><code>python3 kim_compress.py --custom -- %F</code></td>
+</tr>
+</tbody>
+</table>
+<h3 id="kim_createpublishdesktopin"><code>kim_createpublish.desktop.in</code></h3>
+<table>
+<thead>
+<tr>
+<th>Action ID</th>
+<th>Label</th>
+<th>Exec</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>010GalleryChooser</code></td>
+<td>Create a gallery…</td>
+<td><code>kim_all gallery-choose -- %F</code></td>
+</tr>
+<tr>
+<td><code>020Collage</code></td>
+<td>Create a collage…</td>
+<td><code>kim_all collage -- %F</code></td>
+</tr>
+<tr>
+<td><code>030ContactSheet</code></td>
+<td>Create a contact sheet…</td>
+<td><code>kim_all contactsheet -- %F</code></td>
+</tr>
+<tr>
+<td><code>040Album</code></td>
+<td>Create a PDF album…</td>
+<td><code>kim_all album -- %F</code></td>
+</tr>
+<tr>
+<td><code>050Print</code></td>
+<td>Create a print-layout PDF…</td>
+<td><code>kim_all print -- %F</code></td>
+</tr>
+<tr>
+<td><code>060Slideshow</code></td>
+<td>Create a video slideshow…</td>
+<td><code>kim_all slideshow --interactive -- %F</code></td>
+</tr>
+<tr>
+<td><code>070Animation</code></td>
+<td>Create an animated image…</td>
+<td><code>kim_all animate -- %F</code></td>
+</tr>
+<tr>
+<td><code>080TiffJoin</code></td>
+<td>Create a multi-page TIFF…</td>
+<td><code>kim_all tiffjoin -- %F</code></td>
+</tr>
+<tr>
+<td><code>090IconSet</code></td>
+<td>Create an icon set…</td>
+<td><code>kim_all icons -- %F</code></td>
+</tr>
+</tbody>
+</table>
+<h3 id="kim_cropresizerotateflipflopdesktopin"><code>kim_cropresizerotateflipflop.desktop.in</code></h3>
+<table>
+<thead>
+<tr>
+<th>Action ID</th>
+<th>Label</th>
+<th>Exec</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>010Resize1600</code></td>
 <td>Resize to fit 1600 × 1600</td>
 <td><code>kim_all resize --size 1600x1600 -- %F</code></td>
 </tr>
 <tr>
-<td><code>02Resize1280</code></td>
+<td><code>020Resize1280</code></td>
 <td>Resize to fit 1280 × 1280</td>
 <td><code>kim_all resize --size 1280x1280 -- %F</code></td>
 </tr>
 <tr>
-<td><code>03Resize1024</code></td>
+<td><code>030Resize1024</code></td>
 <td>Resize to fit 1024 × 1024</td>
 <td><code>kim_all resize --size 1024x1024 -- %F</code></td>
 </tr>
 <tr>
-<td><code>05ResizeCustom</code></td>
+<td><code>040ResizeCustom</code></td>
 <td>Resize custom…</td>
 <td><code>kim_all resize --custom -- %F</code></td>
 </tr>
 <tr>
-<td><code>06Crop</code></td>
+<td><code>050Crop</code></td>
 <td>Crop image…</td>
 <td><code>kim_all crop -- %F</code></td>
 </tr>
 <tr>
-<td><code>14Rotateexif</code></td>
+<td><code>060RotateExif</code></td>
 <td>Auto-rotate using EXIF</td>
 <td><code>kim_all rotate --preview --exif -- %F</code></td>
 </tr>
 <tr>
-<td><code>10Rotate90</code></td>
+<td><code>070Rotate90</code></td>
 <td>Rotate 90° clockwise</td>
 <td><code>kim_all rotate --preview --angle 90 -- %F</code></td>
 </tr>
 <tr>
-<td><code>11Rotate270</code></td>
+<td><code>080Rotate270</code></td>
 <td>Rotate 90° counterclockwise</td>
 <td><code>kim_all rotate --preview --angle 270 -- %F</code></td>
 </tr>
 <tr>
-<td><code>12Rotate180</code></td>
+<td><code>090Rotate180</code></td>
 <td>Rotate 180°</td>
 <td><code>kim_all rotate --preview --angle 180 -- %F</code></td>
 </tr>
 <tr>
-<td><code>13RotateCustom</code></td>
+<td><code>100RotateCustom</code></td>
 <td>Rotate custom…</td>
 <td><code>kim_all rotate --custom -- %F</code></td>
 </tr>
 <tr>
-<td><code>20FlipHorizontal</code></td>
+<td><code>110FlopHorizontal</code></td>
 <td>Flop horizontally</td>
 <td><code>kim_all flipflop flop -- %F</code></td>
 </tr>
 <tr>
-<td><code>21FlipVertical</code></td>
+<td><code>120FlipVertical</code></td>
 <td>Flip vertically</td>
 <td><code>kim_all flipflop flip -- %F</code></td>
 </tr>
 </tbody>
 </table>
-<h3 id="kim_compressandresizevideodesktopin"><code>kim_compressandresizevideo.desktop.in</code></h3>
+<h3 id="kim_locationgpsdesktopin"><code>kim_locationgps.desktop.in</code></h3>
 <table>
 <thead>
 <tr>
 <th>Action ID</th>
 <th>Label</th>
-<th>Command</th>
+<th>Exec</th>
 </tr>
 </thead>
 <tbody>
 <tr>
-<td><code>Videohd108017265mp4</code></td>
-<td>1080p • High quality • MP4</td>
-<td><code>kim_all video --size hd1080 --crf 17 --codec libx265 --container mp4 -- %F</code></td>
-</tr>
-<tr>
-<td><code>Videohd108023265mp4</code></td>
-<td>1080p • Balanced • MP4</td>
-<td><code>kim_all video --size hd1080 --crf 23 --codec libx265 --container mp4 -- %F</code></td>
-</tr>
-<tr>
-<td><code>Videohd108029265mp4</code></td>
-<td>1080p • Smallest file • MP4</td>
-<td><code>kim_all video --size hd1080 --crf 29 --codec libx265 --container mp4 -- %F</code></td>
-</tr>
-<tr>
-<td><code>Videohd72017265mp4</code></td>
-<td>720p • High quality • MP4</td>
-<td><code>kim_all video --size hd720 --crf 17 --codec libx265 --container mp4 -- %F</code></td>
-</tr>
-<tr>
-<td><code>Videohd72023265mp4</code></td>
-<td>720p • Balanced • MP4</td>
-<td><code>kim_all video --size hd720 --crf 23 --codec libx265 --container mp4 -- %F</code></td>
-</tr>
-<tr>
-<td><code>Videohd72029265mp4</code></td>
-<td>720p • Smallest file • MP4</td>
-<td><code>kim_all video --size hd720 --crf 29 --codec libx265 --container mp4 -- %F</code></td>
-</tr>
-</tbody>
-</table>
-<h3 id="kim_convertandrotatedesktopin"><code>kim_convertandrotate.desktop.in</code></h3>
-<table>
-<thead>
-<tr>
-<th>Action ID</th>
-<th>Label</th>
-<th>Command</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td><code>07ConvertJPG</code></td>
-<td>Convert to JPEG</td>
-<td><code>kim_all convert --preview --format jpg -- %F</code></td>
-</tr>
-<tr>
-<td><code>10ConvertPNG</code></td>
-<td>Convert to PNG</td>
-<td><code>kim_all convert --preview --format png -- %F</code></td>
-</tr>
-<tr>
-<td><code>12ConvertWEBP</code></td>
-<td>Convert to WebP</td>
-<td><code>kim_all convert --preview --format webp -- %F</code></td>
-</tr>
-<tr>
-<td><code>01ConvertAVIF</code></td>
-<td>Convert to AVIF</td>
-<td><code>kim_all convert --preview --format avif -- %F</code></td>
-</tr>
-<tr>
-<td><code>11ConvertTIFF</code></td>
-<td>Convert to TIFF</td>
-<td><code>kim_all convert --preview --format tiff -- %F</code></td>
-</tr>
-<tr>
-<td><code>03ConvertGIF</code></td>
-<td>Convert to GIF</td>
-<td><code>kim_all convert --preview --format gif -- %F</code></td>
-</tr>
-<tr>
-<td><code>04ConvertHEIC</code></td>
-<td>Convert to HEIC/HEIF</td>
-<td><code>kim_all convert --preview --format heic -- %F</code></td>
-</tr>
-<tr>
-<td><code>09ConvertPDF</code></td>
-<td>Convert to PDF</td>
-<td><code>kim_all convert --preview --format pdf -- %F</code></td>
-</tr>
-<tr>
-<td><code>08ConvertJXL</code></td>
-<td>Convert to JPEG XL</td>
-<td><code>kim_all convert --preview --format jxl -- %F</code></td>
-</tr>
-<tr>
-<td><code>05ConvertJP2Lossless</code></td>
-<td>Convert to JPEG 2000 (lossless)</td>
-<td><code>kim_all convert --preview --format jp2 --jp2-mode lossless -- %F</code></td>
-</tr>
-<tr>
-<td><code>06ConvertJP2Lossy</code></td>
-<td>Convert to JPEG 2000 (lossy)</td>
-<td><code>kim_all convert --preview --format jp2 --jp2-mode lossy -- %F</code></td>
-</tr>
-<tr>
-<td><code>02ConvertBMP</code></td>
-<td>Convert to BMP</td>
-<td><code>kim_all convert --preview --format bmp --bmp5 -- %F</code></td>
-</tr>
-<tr>
-<td><code>13ConvertCustom</code></td>
-<td>Convert custom…</td>
-<td><code>kim_all convert --preview --custom-format -- %F</code></td>
-</tr>
-<tr>
-<td><code>14PDFPages</code></td>
-<td>Convert PDF pages to images…</td>
-<td><code>kim_all pdf-pages -- %F</code></td>
-</tr>
-<tr>
-<td><code>15PDFExtract</code></td>
-<td>Extract embedded images from PDF…</td>
-<td><code>kim_all pdf-extract -- %F</code></td>
-</tr>
-<tr>
-<td><code>2001CompressRecommended</code></td>
-<td>Compress recommended</td>
-<td><code>kim_all compress --recommended --interactive -- %F</code></td>
-</tr>
-<tr>
-<td><code>2102CompressMaximum</code></td>
-<td>Compress maximum</td>
-<td><code>kim_all compress --maximum --interactive -- %F</code></td>
-</tr>
-<tr>
-<td><code>2203CompressCustom</code></td>
-<td>Compress custom…</td>
-<td><code>kim_all compress --custom -- %F</code></td>
-</tr>
-</tbody>
-</table>
-<h3 id="kim_informationdesktopin"><code>kim_information.desktop.in</code></h3>
-<table>
-<thead>
-<tr>
-<th>Action ID</th>
-<th>Label</th>
-<th>Command</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td><code>01Settings</code></td>
-<td>Settings…</td>
-<td><code>kim_all settings -- %F</code></td>
-</tr>
-<tr>
-<td><code>02About</code></td>
-<td>About KIMng</td>
-<td><code>kim_all about -- %F</code></td>
-</tr>
-<tr>
-<td><code>03License</code></td>
-<td>License</td>
-<td><code>kim_all license -- %F</code></td>
-</tr>
-<tr>
-<td><code>04Manual</code></td>
-<td>User Guide</td>
-<td><code>kim_all manual -- %F</code></td>
-</tr>
-</tbody>
-</table>
-<h3 id="kim_locationdesktopin"><code>kim_location.desktop.in</code></h3>
-<table>
-<thead>
-<tr>
-<th>Action ID</th>
-<th>Label</th>
-<th>Command</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td><code>01Edit</code></td>
+<td><code>010ViewGPS</code></td>
 <td>View GPS metadata</td>
 <td><code>kim_all location-report -- %F</code></td>
 </tr>
 <tr>
-<td><code>02View</code></td>
+<td><code>020EditGPS</code></td>
 <td>Edit GPS metadata…</td>
 <td><code>kim_all location-apply -- %F</code></td>
 </tr>
 <tr>
-<td><code>03Remove</code></td>
+<td><code>030RemoveGPS</code></td>
 <td>Remove GPS metadata…</td>
 <td><code>kim_all stripmeta --mode gps --interactive -- %F</code></td>
 </tr>
 <tr>
-<td><code>04Reduce</code></td>
+<td><code>040ReduceGPS</code></td>
 <td>Reduce exact GPS location…</td>
 <td><code>kim_all location-reduce -- %F</code></td>
 </tr>
 </tbody>
 </table>
-<h3 id="kim_metadatadesktopin"><code>kim_metadata.desktop.in</code></h3>
+<h3 id="kim_metadataorganizedesktopin"><code>kim_metadataorganize.desktop.in</code></h3>
 <table>
 <thead>
 <tr>
 <th>Action ID</th>
 <th>Label</th>
-<th>Command</th>
+<th>Exec</th>
 </tr>
 </thead>
 <tbody>
 <tr>
-<td><code>00ViewMetadata</code></td>
+<td><code>010ViewMetadata</code></td>
 <td>View metadata</td>
 <td><code>kim_all metadata-view -- %F</code></td>
 </tr>
 <tr>
-<td><code>03CompareMetadata</code></td>
+<td><code>020CompareMetadata</code></td>
 <td>Compare metadata</td>
 <td><code>kim_all metadata-compare -- %F</code></td>
 </tr>
 <tr>
-<td><code>01EditMetadata</code></td>
+<td><code>030EditMetadata</code></td>
 <td>Edit metadata…</td>
 <td><code>kim_all metadata-edit -- %F</code></td>
 </tr>
 <tr>
-<td><code>02StripMetadata</code></td>
+<td><code>040StripMetadata</code></td>
 <td>Strip metadata…</td>
 <td><code>kim_all stripmeta --interactive -- %F</code></td>
 </tr>
 <tr>
-<td><code>08SetCopyright</code></td>
+<td><code>050SetCopyright</code></td>
 <td>Set creator/copyright/usage…</td>
 <td><code>kim_all copyright --interactive -- %F</code></td>
 </tr>
 <tr>
-<td><code>04Rename</code></td>
+<td><code>060Rename</code></td>
 <td>Rename images…</td>
 <td><code>kim_all rename interactive -- %F</code></td>
 </tr>
 <tr>
-<td><code>05SetDates</code></td>
+<td><code>070SetDates</code></td>
 <td>Set dates…</td>
 <td><code>kim_all capturedate --mode unified --interactive -- %F</code></td>
 </tr>
 <tr>
-<td><code>06CheckExtensions</code></td>
+<td><code>080CheckExtensions</code></td>
 <td>Check extensions…</td>
 <td><code>kim_all checkextensions -- %F</code></td>
 </tr>
 <tr>
-<td><code>07Overlay</code></td>
+<td><code>090Overlay</code></td>
 <td>Add watermark…</td>
 <td><code>kim_all overlay -- %F</code></td>
-</tr>
-</tbody>
-</table>
-<h3 id="kim_publicationdesktopin"><code>kim_publication.desktop.in</code></h3>
-<table>
-<thead>
-<tr>
-<th>Action ID</th>
-<th>Label</th>
-<th>Command</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td><code>GalleryChooser</code></td>
-<td>Create a gallery…</td>
-<td><code>kim_all gallery-choose -- %F</code></td>
-</tr>
-<tr>
-<td><code>Collage</code></td>
-<td>Create a collage…</td>
-<td><code>kim_all collage -- %F</code></td>
-</tr>
-<tr>
-<td><code>ContactSheet</code></td>
-<td>Create a contact sheet…</td>
-<td><code>kim_all contactsheet -- %F</code></td>
-</tr>
-<tr>
-<td><code>Album</code></td>
-<td>Create a PDF album…</td>
-<td><code>kim_all album -- %F</code></td>
-</tr>
-<tr>
-<td><code>Print</code></td>
-<td>Create a print-layout PDF…</td>
-<td><code>kim_all print -- %F</code></td>
-</tr>
-<tr>
-<td><code>Slideshow</code></td>
-<td>Create a video slideshow…</td>
-<td><code>kim_all slideshow --interactive -- %F</code></td>
-</tr>
-<tr>
-<td><code>Animation</code></td>
-<td>Create an animated image…</td>
-<td><code>kim_all animate -- %F</code></td>
-</tr>
-<tr>
-<td><code>TiffJoin</code></td>
-<td>Create a multi-page TIFF…</td>
-<td><code>kim_all tiffjoin -- %F</code></td>
-</tr>
-</tbody>
-</table>
-<h3 id="kim_publication_iconsdesktopin"><code>kim_publication_icons.desktop.in</code></h3>
-<p>The icon generator appears in KIMng - Create/Publish for one supported still image or SVG. Run <code>kim_all icons</code> to choose a source from the dialog.</p>
-<table>
-<thead>
-<tr>
-<th>Action ID</th>
-<th>Label</th>
-<th>Command</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td><code>IconSet</code></td>
-<td>Create an icon set…</td>
-<td><code>kim_all icons -- %F</code></td>
 </tr>
 </tbody>
 </table>
@@ -868,19 +781,51 @@
 <tr>
 <th>Action ID</th>
 <th>Label</th>
-<th>Command</th>
+<th>Exec</th>
 </tr>
 </thead>
 <tbody>
 <tr>
-<td><code>KIMRecipe0Run</code></td>
+<td><code>990RunRecipe</code></td>
 <td>Run a recipe…</td>
-<td><code>kim_all recipe --choose -- %F</code></td>
+<td><code>python3 kim_recipe_core.py --choose -- %F</code></td>
 </tr>
 <tr>
-<td><code>KIMRecipe1Editor</code></td>
+<td><code>999RecipeEditor</code></td>
 <td>Recipe editor…</td>
-<td><code>kim_all recipe --editor -- %F</code></td>
+<td><code>python3 kim_recipe_core.py --editor -- %F</code></td>
+</tr>
+</tbody>
+</table>
+<h3 id="kim_settingsaboutdesktopin"><code>kim_settingsabout.desktop.in</code></h3>
+<table>
+<thead>
+<tr>
+<th>Action ID</th>
+<th>Label</th>
+<th>Exec</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>010Settings</code></td>
+<td>Settings…</td>
+<td><code>kim_all settings -- %F</code></td>
+</tr>
+<tr>
+<td><code>020About</code></td>
+<td>About KIMng</td>
+<td><code>kim_all about -- %F</code></td>
+</tr>
+<tr>
+<td><code>030License</code></td>
+<td>License</td>
+<td><code>kim_all license -- %F</code></td>
+</tr>
+<tr>
+<td><code>040Manual</code></td>
+<td>User Guide</td>
+<td><code>kim_all manual -- %F</code></td>
 </tr>
 </tbody>
 </table>
@@ -890,37 +835,37 @@
 <tr>
 <th>Action ID</th>
 <th>Label</th>
-<th>Command</th>
+<th>Exec</th>
 </tr>
 </thead>
 <tbody>
 <tr>
-<td><code>01Av1hd1080High</code></td>
+<td><code>010Video1080High</code></td>
 <td>1080p • High quality • MP4</td>
 <td><code>kim_all video --size hd1080 --codec av1 --av1-quality high --container mp4 -- %F</code></td>
 </tr>
 <tr>
-<td><code>02Av1hd1080Balanced</code></td>
+<td><code>020Video1080Balanced</code></td>
 <td>1080p • Balanced • MP4</td>
 <td><code>kim_all video --size hd1080 --codec av1 --av1-quality balanced --container mp4 -- %F</code></td>
 </tr>
 <tr>
-<td><code>03Av1hd1080Smallest</code></td>
+<td><code>030Video1080Smallest</code></td>
 <td>1080p • Smallest file • MP4</td>
 <td><code>kim_all video --size hd1080 --codec av1 --av1-quality smallest --container mp4 -- %F</code></td>
 </tr>
 <tr>
-<td><code>04Av1hd720High</code></td>
+<td><code>040Video720High</code></td>
 <td>720p • High quality • MP4</td>
 <td><code>kim_all video --size hd720 --codec av1 --av1-quality high --container mp4 -- %F</code></td>
 </tr>
 <tr>
-<td><code>05Av1hd720Balanced</code></td>
+<td><code>050Video720Balanced</code></td>
 <td>720p • Balanced • MP4</td>
 <td><code>kim_all video --size hd720 --codec av1 --av1-quality balanced --container mp4 -- %F</code></td>
 </tr>
 <tr>
-<td><code>06Av1hd720Smallest</code></td>
+<td><code>060Video720Smallest</code></td>
 <td>720p • Smallest file • MP4</td>
 <td><code>kim_all video --size hd720 --codec av1 --av1-quality smallest --container mp4 -- %F</code></td>
 </tr>
@@ -932,79 +877,121 @@
 <tr>
 <th>Action ID</th>
 <th>Label</th>
-<th>Command</th>
+<th>Exec</th>
 </tr>
 </thead>
 <tbody>
 <tr>
-<td><code>Videohd108017264mp4</code></td>
+<td><code>010Video1080High</code></td>
 <td>1080p • High quality • MP4</td>
 <td><code>kim_all video --size hd1080 --crf 17 --codec libx264 --container mp4 -- %F</code></td>
 </tr>
 <tr>
-<td><code>Videohd108023264mp4</code></td>
+<td><code>020Video1080Balanced</code></td>
 <td>1080p • Balanced • MP4</td>
 <td><code>kim_all video --size hd1080 --crf 23 --codec libx264 --container mp4 -- %F</code></td>
 </tr>
 <tr>
-<td><code>Videohd108029264mp4</code></td>
+<td><code>030Video1080Smallest</code></td>
 <td>1080p • Smallest file • MP4</td>
 <td><code>kim_all video --size hd1080 --crf 29 --codec libx264 --container mp4 -- %F</code></td>
 </tr>
 <tr>
-<td><code>Videohd72017264mp4</code></td>
+<td><code>040Video720High</code></td>
 <td>720p • High quality • MP4</td>
 <td><code>kim_all video --size hd720 --crf 17 --codec libx264 --container mp4 -- %F</code></td>
 </tr>
 <tr>
-<td><code>Videohd72023264mp4</code></td>
+<td><code>050Video720Balanced</code></td>
 <td>720p • Balanced • MP4</td>
 <td><code>kim_all video --size hd720 --crf 23 --codec libx264 --container mp4 -- %F</code></td>
 </tr>
 <tr>
-<td><code>Videohd72029264mp4</code></td>
+<td><code>060Video720Smallest</code></td>
 <td>720p • Smallest file • MP4</td>
 <td><code>kim_all video --size hd720 --crf 29 --codec libx264 --container mp4 -- %F</code></td>
 </tr>
 </tbody>
 </table>
-<h3 id="kim_videoutilitiesdesktopin"><code>kim_videoutilities.desktop.in</code></h3>
+<h3 id="kim_video_h265desktopin"><code>kim_video_h265.desktop.in</code></h3>
 <table>
 <thead>
 <tr>
 <th>Action ID</th>
 <th>Label</th>
-<th>Command</th>
+<th>Exec</th>
 </tr>
 </thead>
 <tbody>
 <tr>
-<td><code>A01ExtractVideoAudio</code></td>
+<td><code>010Video1080High</code></td>
+<td>1080p • High quality • MP4</td>
+<td><code>kim_all video --size hd1080 --crf 17 --codec libx265 --container mp4 -- %F</code></td>
+</tr>
+<tr>
+<td><code>020Video1080Balanced</code></td>
+<td>1080p • Balanced • MP4</td>
+<td><code>kim_all video --size hd1080 --crf 23 --codec libx265 --container mp4 -- %F</code></td>
+</tr>
+<tr>
+<td><code>030Video1080Smallest</code></td>
+<td>1080p • Smallest file • MP4</td>
+<td><code>kim_all video --size hd1080 --crf 29 --codec libx265 --container mp4 -- %F</code></td>
+</tr>
+<tr>
+<td><code>040Video720High</code></td>
+<td>720p • High quality • MP4</td>
+<td><code>kim_all video --size hd720 --crf 17 --codec libx265 --container mp4 -- %F</code></td>
+</tr>
+<tr>
+<td><code>050Video720Balanced</code></td>
+<td>720p • Balanced • MP4</td>
+<td><code>kim_all video --size hd720 --crf 23 --codec libx265 --container mp4 -- %F</code></td>
+</tr>
+<tr>
+<td><code>060Video720Smallest</code></td>
+<td>720p • Smallest file • MP4</td>
+<td><code>kim_all video --size hd720 --crf 29 --codec libx265 --container mp4 -- %F</code></td>
+</tr>
+</tbody>
+</table>
+<h3 id="kim_video_utilitiesdesktopin"><code>kim_video_utilities.desktop.in</code></h3>
+<table>
+<thead>
+<tr>
+<th>Action ID</th>
+<th>Label</th>
+<th>Exec</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>010ExtractVideoAudio</code></td>
 <td>Extract audio…</td>
 <td><code>kim_all videoaudio --mode extract --format m4a --interactive -- %F</code></td>
 </tr>
 <tr>
-<td><code>A02VideoFrameAt</code></td>
+<td><code>020ExtractVideoFrame</code></td>
 <td>Extract frame at timestamp…</td>
 <td><code>kim_all videoframes --mode single --format png --interactive -- %F</code></td>
 </tr>
 <tr>
-<td><code>A03VideoThumbnail</code></td>
+<td><code>030ExtractVideoThumbnail</code></td>
 <td>Extract automatic thumbnail</td>
 <td><code>kim_all videoframes --mode thumbnail --format jpg -- %F</code></td>
 </tr>
 <tr>
-<td><code>A04MuteVideo</code></td>
+<td><code>040RemoveVideoAudio</code></td>
 <td>Remove audio (copy video)</td>
 <td><code>kim_all videoaudio --mode mute -- %F</code></td>
 </tr>
 <tr>
-<td><code>z01VideoContactSheet</code></td>
+<td><code>050VideoContactSheet</code></td>
 <td>Create video contact sheet…</td>
 <td><code>kim_all videoframes --mode contact --format jpg --interactive -- %F</code></td>
 </tr>
 <tr>
-<td><code>z02VideoToGif</code></td>
+<td><code>060VideoToGIF</code></td>
 <td>Create animated GIF from video…</td>
 <td><code>kim_all videogif --interactive -- %F</code></td>
 </tr>
@@ -1016,67 +1003,67 @@
 <tr>
 <th>Action ID</th>
 <th>Label</th>
-<th>Command</th>
+<th>Exec</th>
 </tr>
 </thead>
 <tbody>
 <tr>
-<td><code>0101WebExport</code></td>
+<td><code>010WebExportJPEG2048</code></td>
 <td>JPEG · Large (2048 px)</td>
 <td><code>python3 kim_recipe_core.py --web-export jpeg --web-size 2048 -- %F</code></td>
 </tr>
 <tr>
-<td><code>0102WebExport</code></td>
+<td><code>020WebExportJPEG1200</code></td>
 <td>JPEG · Medium (1200 px)</td>
 <td><code>python3 kim_recipe_core.py --web-export jpeg --web-size 1200 -- %F</code></td>
 </tr>
 <tr>
-<td><code>0103WebExport</code></td>
+<td><code>030WebExportJPEG640</code></td>
 <td>JPEG · Small (640 px)</td>
 <td><code>python3 kim_recipe_core.py --web-export jpeg --web-size 640 -- %F</code></td>
 </tr>
 <tr>
-<td><code>0201WebExport</code></td>
+<td><code>040WebExportPNG2048</code></td>
 <td>PNG · Large (2048 px)</td>
 <td><code>python3 kim_recipe_core.py --web-export png --web-size 2048 -- %F</code></td>
 </tr>
 <tr>
-<td><code>0202WebExport</code></td>
+<td><code>050WebExportPNG1200</code></td>
 <td>PNG · Medium (1200 px)</td>
 <td><code>python3 kim_recipe_core.py --web-export png --web-size 1200 -- %F</code></td>
 </tr>
 <tr>
-<td><code>0203WebExport</code></td>
+<td><code>060WebExportPNG640</code></td>
 <td>PNG · Small (640 px)</td>
 <td><code>python3 kim_recipe_core.py --web-export png --web-size 640 -- %F</code></td>
 </tr>
 <tr>
-<td><code>0301WebExport</code></td>
+<td><code>070WebExportWebP2048</code></td>
 <td>WebP · Large (2048 px)</td>
 <td><code>python3 kim_recipe_core.py --web-export webp --web-size 2048 -- %F</code></td>
 </tr>
 <tr>
-<td><code>0302WebExport</code></td>
+<td><code>080WebExportWebP1200</code></td>
 <td>WebP · Medium (1200 px)</td>
 <td><code>python3 kim_recipe_core.py --web-export webp --web-size 1200 -- %F</code></td>
 </tr>
 <tr>
-<td><code>0303WebExport</code></td>
+<td><code>090WebExportWebP640</code></td>
 <td>WebP · Small (640 px)</td>
 <td><code>python3 kim_recipe_core.py --web-export webp --web-size 640 -- %F</code></td>
 </tr>
 <tr>
-<td><code>0401WebExport</code></td>
+<td><code>100WebExportAVIF2048</code></td>
 <td>AVIF · Large (2048 px)</td>
 <td><code>python3 kim_recipe_core.py --web-export avif --web-size 2048 -- %F</code></td>
 </tr>
 <tr>
-<td><code>0402WebExport</code></td>
+<td><code>110WebExportAVIF1200</code></td>
 <td>AVIF · Medium (1200 px)</td>
 <td><code>python3 kim_recipe_core.py --web-export avif --web-size 1200 -- %F</code></td>
 </tr>
 <tr>
-<td><code>0403WebExport</code></td>
+<td><code>120WebExportAVIF640</code></td>
 <td>AVIF · Small (640 px)</td>
 <td><code>python3 kim_recipe_core.py --web-export avif --web-size 640 -- %F</code></td>
 </tr>

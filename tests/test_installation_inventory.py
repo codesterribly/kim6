@@ -36,7 +36,7 @@ done
     result = subprocess.run(
         [
             "bash", "-c", command, "bash",
-            str(ROOT / "install_inventory.sh")
+            str(ROOT / "tools" / "install_inventory.sh")
         ],
         cwd=ROOT,
         capture_output=True,

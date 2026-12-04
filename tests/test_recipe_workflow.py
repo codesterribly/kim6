@@ -70,11 +70,11 @@ class RecipeMenuTests(unittest.TestCase):
         parser = configparser.ConfigParser(interpolation=None)
         parser.read(ROOT/'src/kim_recipes.desktop.in')
         entry = parser['Desktop Entry']
-        self.assertEqual(entry['Actions'], 'KIMRecipe0Run;KIMRecipe1Editor;')
+        self.assertEqual(entry['Actions'], '990RunRecipe;999RecipeEditor;')
         self.assertEqual(entry['_X-KDE-Submenu'], 'KIMng - Recipes')
         self.assertNotIn('X-KDE-Priority', entry)
-        self.assertEqual(parser['Desktop Action KIMRecipe0Run']['Exec'], 'kim_all recipe --choose -- %F')
-        self.assertEqual(parser['Desktop Action KIMRecipe1Editor']['Exec'], 'kim_all recipe --editor -- %F')
+        self.assertEqual(parser['Desktop Action 990RunRecipe']['Exec'], 'python3 kim_recipe_core.py --choose -- %F')
+        self.assertEqual(parser['Desktop Action 999RecipeEditor']['Exec'], 'python3 kim_recipe_core.py --editor -- %F')
         self.assertEqual(len(parser.sections()), 3)
         with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {'XDG_CONFIG_HOME': tmp}):
             core.save_library(core.RecipeLibrary([base.recipe()]))

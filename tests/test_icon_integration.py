@@ -125,26 +125,60 @@ assert image.pixelColor(8, 8).name() == '#ff0000'
 """, runtime, artwork], cwd=base, text=True, capture_output=True, timeout=30)
             self.assertEqual(result.returncode, 0, result.stderr)
 
-    def test_managed_publication_entry_limits_the_icon_action_only(self):
+    def test_managed_publication_includes_icon_generator(self):
         _, menus, _ = inventory()
-        self.assertIn('kim_publication_icons.desktop', menus)
-        icons = ConfigParser(interpolation=None)
-        icons.read(ROOT / 'src/kim_publication_icons.desktop.in', encoding='utf-8')
+
+        self.assertIn('kim_createpublish.desktop', menus)
+        self.assertNotIn('kim_publication_icons.desktop', menus)
+
         publication = ConfigParser(interpolation=None)
-        publication.read(ROOT / 'src/kim_publication.desktop.in', encoding='utf-8')
-        entry = icons['Desktop Entry']
-        original = publication['Desktop Entry']
-        self.assertEqual(entry['_X-KDE-Submenu'], original['_X-KDE-Submenu'])
+        publication.read(
+            ROOT / 'src/kim_createpublish.desktop.in',
+            encoding='utf-8',
+        )
+
+        entry = publication['Desktop Entry']
+
+        self.assertEqual(
+            entry['_X-KDE-Submenu'],
+            'KIMng - Create/Publish',
+        )
+
+        self.assertEqual(
+            entry['X-KIMng-Managed'],
+            'true',
+        )
+
+        self.assertEqual(
+            entry['MimeType'],
+            'image/*;application/x-photoshop;application/pdf;',
+        )
+
+        self.assertNotIn('ExcludeServiceTypes', entry)
         self.assertNotIn('X-KDE-RequiredNumberOfUrls', entry)
-        self.assertNotIn('X-KDE-RequiredNumberOfUrls', original)
-        self.assertEqual(original['Actions'], 'GalleryChooser;Collage;ContactSheet;Album;Print;Slideshow;Animation;TiffJoin;')
-        self.assertEqual(entry['Actions'], 'IconSet;')
-        self.assertEqual(entry['X-KIMng-Managed'], 'true')
-        types = set(entry['MimeType'].rstrip(';').split(';'))
-        self.assertIn('image/svg+xml', types)
-        self.assertIn('image/png', types)
-        self.assertIn('image/apng', entry['ExcludeServiceTypes'].split(','))
-        self.assertIn('image/x-adobe-dng', entry['ExcludeServiceTypes'].split(','))
-        self.assertFalse(types & {'image/*', 'image/apng', 'application/pdf', 'image/x-canon-cr3'})
-        self.assertEqual(icons['Desktop Action IconSet']['_Name'], 'Create an icon set…')
-        self.assertEqual(icons['Desktop Action IconSet']['Exec'], 'kim_all icons -- %F')
+
+        declared = entry['Actions'].rstrip(';').split(';')
+
+        self.assertEqual(len(declared), 9)
+
+        self.assertEqual(
+            len(declared),
+            len(set(declared)),
+        )
+
+        actions = [
+            publication['Desktop Action ' + identifier]
+            for identifier in declared
+        ]
+
+        icons = [
+            action for action in actions
+            if action['Exec'] == 'kim_all icons -- %F'
+        ]
+
+        self.assertEqual(len(icons), 1)
+
+        self.assertEqual(
+            icons[0]['_Name'],
+            'Create an icon set…',
+        )

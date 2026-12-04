@@ -61,7 +61,7 @@ class InstallOwnershipTests(unittest.TestCase):
         self.unrelated = self.runtime / "docs/index.html"
         self.unrelated.write_text("unrelated user file\n")
 
-        self.menu = self.prefix / "kim_publication.desktop"
+        self.menu = self.prefix / "kim_createpublish.desktop"
         self.menu.write_text(
             f'[Desktop Entry]\nX-KIMng-Managed=true\nExec="{self.runtime / "bin/kim_all"}" gallery -- %F\n'
         )

@@ -239,7 +239,7 @@ class CompressionNavigationTests(unittest.TestCase):
             'steps': steps, 'settings': self.settings, 'directory': str(directory),
         }))
         before = {source: self.workspace.observe(source) for source in self.sources}
-        result = self.workspace.dispatch('compress', '--custom', '--', *self.sources)
+        result = self.workspace.python_action("kim_compress.py", '--custom', '--', *self.sources)
         events = self.config.with_suffix('.jsonl')
         screens = [json.loads(line) for line in events.read_text().splitlines()] if events.exists() else []
         self.assertFalse([screen['error'] for screen in screens if 'error' in screen], screens)

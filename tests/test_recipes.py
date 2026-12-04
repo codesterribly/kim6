@@ -442,12 +442,12 @@ class RecipeContracts(unittest.TestCase):
             self.assertFalse((base/'out_3.jpg').exists())
 
     def test_install_registration(self):
-        inventory = (ROOT / 'install_inventory.sh').read_text()
+        inventory = (ROOT / 'tools' / 'install_inventory.sh').read_text()
 
         for filename in ('install.sh', 'uninstall.sh'):
             data = (ROOT / filename).read_text()
             self.assertIn(
-                'source "$SOURCE_DIR/install_inventory.sh"', data
+                'source "$SOURCE_DIR/tools/install_inventory.sh"', data
             )
             self.assertIn('runtime_files', data)
             self.assertIn('"$RUNTIME/recipes"', data)
@@ -465,7 +465,7 @@ class RecipeContracts(unittest.TestCase):
             self.assertIn(relative, inventory)
 
         self.assertIn(
-            'Exec=kim_all recipe --choose -- %F',
+            'Exec=python3 kim_recipe_core.py --choose -- %F',
             (ROOT / 'src/kim_recipes.desktop.in').read_text()
         )
         self.assertIn(
@@ -989,7 +989,7 @@ class RecipePackagingTests(unittest.TestCase):
                     self.assertEqual((helper.runtime/relative).read_bytes(), (ROOT/'src'/relative).read_bytes())
                 menu = helper.prefix/'kim_recipes.desktop'
                 self.assertIn('recipe --choose -- %F', menu.read_text())
-                self.assertIn('Actions=KIMRecipe0Run;KIMRecipe1Editor;', menu.read_text())
+                self.assertIn('Actions=990RunRecipe;999RecipeEditor;', menu.read_text())
                 self.assertIn('X-KDE-Submenu=KIMng - Recipes', menu.read_text())
                 self.assertNotIn('X-KDE-Priority', menu.read_text())
                 self.assertIn('Name=Run a recipe…', menu.read_text())

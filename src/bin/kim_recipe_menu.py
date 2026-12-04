@@ -26,44 +26,133 @@ def exec_argument(text):
         raise RecipeError(str(exc)) from exc
 
 
-def render(library, dispatcher):
+def render(library, entrypoint):
     from kim_recipe_core import validate_library
-    library = validate_library({'schema': LIBRARY_SCHEMA, 'recipes': library.recipes, 'folders': library.folders})
-    recipes = sorted((r for r in library.recipes if r['dolphin_shortcut']),
-                     key=lambda r: (r['name'].casefold(), r['id']))
-    actions = ['KIMShortcut-' + r['id'] for r in recipes]
-    if recipes: actions.append('_SEPARATOR_')
-    actions += ['KIMRecipe0Run', 'KIMRecipe1Editor']
-    command = exec_argument(str(dispatcher)) + ' recipe '
-    lines = ['[Desktop Entry]', 'Type=Service', 'Icon=view-list-details', 'Name=KIMng',
-             'X-KDE-ServiceTypes=KonqPopupMenu/Plugin', 'MimeType=image/*;image/vnd.adobe.photoshop;application/x-photoshop;', 'X-KDE-Protocol=file',
-             'X-KDE-Submenu=KIMng - Recipes', 'X-KIMng-Managed=true',
-             'Actions=' + ';'.join(actions) + ';']
-    for r in recipes:
-        duplicate = sum(x['name'].casefold() == r['name'].casefold() for x in recipes) > 1
-        label = r['name'] + (' [' + r['id'] + ']' if duplicate else '')
-        lines += ['', '[Desktop Action KIMShortcut-' + r['id'] + ']', 'Name=' + value(label),
-                  'Exec=' + command + '--run-id ' + r['id'] + ' -- %F']
-    if recipes: lines += ['', '[Desktop Action _SEPARATOR_]', 'Name=Separator']
-    lines += ['', '[Desktop Action KIMRecipe0Run]', 'Name=Run a recipe…',
-              'Icon=view-list-details', 'Exec=' + command + '--choose -- %F',
-              '', '[Desktop Action KIMRecipe1Editor]', 'Name=Recipe editor…',
-              'Icon=document-edit', 'Exec=' + command + '--editor -- %F', '']
-    result = '\n'.join(lines)
-    parser = configparser.ConfigParser(interpolation=None, strict=True)
+
+    library = validate_library({
+        'schema': LIBRARY_SCHEMA,
+        'recipes': library.recipes,
+        'folders': library.folders,
+    })
+
+    recipes = sorted(
+        (
+            recipe for recipe in library.recipes
+            if recipe['dolphin_shortcut']
+        ),
+        key=lambda recipe: (
+            recipe['name'].casefold(),
+            recipe['id'],
+        ),
+    )
+
+    from collections import Counter
+
+    names = Counter(
+        recipe['name'].casefold()
+        for recipe in recipes
+    )
+
+    shortcuts = [
+        (
+            f'{index + 1:03d}Recipe-{recipe["id"]}',
+            recipe,
+        )
+        for index, recipe in enumerate(recipes)
+    ]
+
+    if len(shortcuts) > 989:
+        raise RecipeError(
+            'Too many Dolphin Recipe shortcuts.'
+        )
+
+    actions = [
+        identifier
+        for identifier, _ in shortcuts
+    ]
+
+    if shortcuts:
+        actions.append('_SEPARATOR_')
+
+    actions.extend([
+        '990RunRecipe',
+        '999RecipeEditor',
+    ])
+
+    command = 'python3 ' + exec_argument(
+        str(entrypoint)
+    ) + ' '
+
+    lines = [
+        '[Desktop Entry]',
+        'Type=Service',
+        'Name=KIMng',
+        'Icon=view-list-details',
+        'X-KDE-ServiceTypes=KonqPopupMenu/Plugin',
+        'X-KDE-Protocol=file',
+        'X-KDE-Submenu=KIMng - Recipes',
+        'X-KIMng-Managed=true',
+        'MimeType=image/*;application/x-photoshop;application/pdf;',
+        'Actions=' + ';'.join(actions) + ';',
+        '',
+    ]
+
+    for identifier, recipe in shortcuts:
+        label = recipe['name']
+
+        if names[label.casefold()] > 1:
+            label += ' [' + recipe['id'] + ']'
+
+        lines += [
+            '',
+            '[Desktop Action ' + identifier + ']',
+            'Name=' + value(label),
+            'Icon=view-list-details',
+            'Exec=' + command + '--run-id '
+                + recipe['id'] + ' -- %F',
+        ]
+
+    if shortcuts:
+        lines += [
+            '',
+            '[Desktop Action _SEPARATOR_]',
+            'Name=Separator',
+        ]
+
+    lines += [
+        '',
+        '[Desktop Action 990RunRecipe]',
+        'Name=Run a recipe…',
+        'Icon=view-list-details',
+        'Exec=' + command + '--choose -- %F',
+        '',
+        '[Desktop Action 999RecipeEditor]',
+        'Name=Recipe editor…',
+        'Icon=document-edit',
+        'Exec=' + command + '--editor -- %F',
+    ]
+
+    result = '\n'.join(lines) + '\n'
+
+    parser = configparser.ConfigParser(
+        interpolation=None,
+        strict=True,
+    )
+
     parser.read_string(result)
+
     return result
 
 
 def installed_paths():
     runtime = Path(__file__).absolute().parent.parent
     if runtime.name != 'kimng' or runtime.resolve() != runtime:
-        raise RecipeError('No active installed KIMng runtime; run sync from an installed dispatcher')
-    return runtime.parent / 'kim_recipes.desktop', runtime / 'bin' / 'kim_all'
+        raise RecipeError('No active installed KIMng runtime; run sync from an installed Recipe controller')
+    return runtime.parent / 'kim_recipes.desktop', runtime / 'bin' / 'kim_recipe_core.py'
 
 
-def sync_menu():
-    menu, dispatcher = installed_paths()
+def sync_menu(*, refresh_cache=True):
+    menu, entrypoint = installed_paths()
     # Lock the directory inode: no persistent lock file, no symlink-following lock.
     fd = os.open(menu.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
@@ -75,9 +164,9 @@ def sync_menu():
         if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_uid != os.geteuid():
             raise RecipeError('Recipes menu is not a user-owned regular file')
         previous = menu.read_text(encoding='utf-8')
-        if 'X-KIMng-Managed=true' not in previous.splitlines() or exec_argument(str(dispatcher)) not in previous:
+        if 'X-KIMng-Managed=true' not in previous.splitlines() or exec_argument(str(entrypoint)) not in previous:
             raise RecipeError('Recipes menu belongs to another installation')
-        content = render(load_library(), dispatcher)
+        content = render(load_library(), entrypoint)
         if content == previous and stat.S_IMODE(info.st_mode) == 0o755: return False
         stage = None
         try:
@@ -94,7 +183,7 @@ def sync_menu():
     finally:
         os.close(fd)
     cache = shutil.which('kbuildsycoca6')
-    if cache:
+    if refresh_cache and cache:
         # Detached cache refresh never holds up the editor.
         subprocess.Popen([cache, '--noincremental'], stdin=subprocess.DEVNULL,
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)

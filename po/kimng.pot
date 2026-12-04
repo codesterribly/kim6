@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: KIMng development\n"
 "Report-Msgid-Bugs-To: https://github.com/codesterribly/kim6/issues\n"
-"POT-Creation-Date: 2026-12-01 18:59+0000\n"
+"POT-Creation-Date: 2026-12-04 19:05+0000\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -16,101 +16,101 @@ msgstr ""
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
 
-#: src/bin/kim_all:2601
+#: src/bin/kim_compress_core.py:565
 msgid "(adjusted)"
 msgstr ""
 
-#: src/kim_compressandresizevideo.desktop.in:19 src/kim_video_av1.desktop.in:19
-#: src/kim_video_h264.desktop.in:19
+#: src/kim_video_av1.desktop.in:18 src/kim_video_h264.desktop.in:18
+#: src/kim_video_h265.desktop.in:18
 msgid "1080p • Balanced • MP4"
 msgstr ""
 
-#: src/kim_compressandresizevideo.desktop.in:14 src/kim_video_av1.desktop.in:14
-#: src/kim_video_h264.desktop.in:14
+#: src/kim_video_av1.desktop.in:13 src/kim_video_h264.desktop.in:13
+#: src/kim_video_h265.desktop.in:13
 msgid "1080p • High quality • MP4"
 msgstr ""
 
-#: src/kim_compressandresizevideo.desktop.in:24 src/kim_video_av1.desktop.in:24
-#: src/kim_video_h264.desktop.in:24
+#: src/kim_video_av1.desktop.in:23 src/kim_video_h264.desktop.in:23
+#: src/kim_video_h265.desktop.in:23
 msgid "1080p • Smallest file • MP4"
 msgstr ""
 
-#: src/kim_compressandresizevideo.desktop.in:34 src/kim_video_av1.desktop.in:34
-#: src/kim_video_h264.desktop.in:34
+#: src/kim_video_av1.desktop.in:33 src/kim_video_h264.desktop.in:33
+#: src/kim_video_h265.desktop.in:33
 msgid "720p • Balanced • MP4"
 msgstr ""
 
-#: src/kim_compressandresizevideo.desktop.in:29 src/kim_video_av1.desktop.in:29
-#: src/kim_video_h264.desktop.in:29
+#: src/kim_video_av1.desktop.in:28 src/kim_video_h264.desktop.in:28
+#: src/kim_video_h265.desktop.in:28
 msgid "720p • High quality • MP4"
 msgstr ""
 
-#: src/kim_compressandresizevideo.desktop.in:39 src/kim_video_av1.desktop.in:39
-#: src/kim_video_h264.desktop.in:39
+#: src/kim_video_av1.desktop.in:38 src/kim_video_h264.desktop.in:38
+#: src/kim_video_h265.desktop.in:38
 msgid "720p • Smallest file • MP4"
 msgstr ""
 
-#: src/bin/kim_all:405
+#: src/bin/kim_all:414
 msgid "A selected file is no longer available. Nothing was changed."
 msgstr ""
 
-#: src/bin/kim_all:11695
+#: src/bin/kim_all:10607
 msgid "A slideshow can contain at most 200 images."
 msgstr ""
 
-#: src/bin/kim_all:8625
+#: src/bin/kim_all:7565
 msgid "A timezone-less camera value is not assumed to be UTC."
 msgstr ""
 
-#: src/bin/kim_all:9818
+#: src/bin/kim_all:8758
 msgid "AV1 CRF must be between 0 and 63."
 msgstr ""
 
-#: src/bin/kim_all:9816
+#: src/bin/kim_all:8756
 msgid "AV1 CRF quality (0-63):"
 msgstr ""
 
-#: src/bin/kim_all:9806
+#: src/bin/kim_all:8746
 msgid "AV1 quality options require --codec av1."
 msgstr ""
 
-#: src/bin/kim_all:9786
+#: src/bin/kim_all:8726
 msgid "AV1 quality was specified more than once."
 msgstr ""
 
-#: src/bin/kim_all:9821
+#: src/bin/kim_all:8761
 msgid "AV1 requires --av1-quality high, balanced, smallest or custom."
 msgstr ""
 
-#: src/bin/kim_all:9817
+#: src/bin/kim_all:8757
 msgid "AV1 speed preset (0-13; lower is slower):"
 msgstr ""
 
-#: src/bin/kim_all:9819
+#: src/bin/kim_all:8759
 msgid "AV1 speed preset must be between -2 and 13."
 msgstr ""
 
-#: src/bin/kim_all:9810
+#: src/bin/kim_all:8750
 msgid "AV1 uses --av1-quality; do not pass the H.264/H.265 --crf option."
 msgstr ""
 
-#: src/bin/kim_all:2729
+#: src/bin/kim_compress_core.py:582
 msgid "AVIF lossy quality:"
 msgstr ""
 
-#: src/kim_webexport.desktop.in:59
+#: src/kim_webexport.desktop.in:58
 msgid "AVIF · Large (2048 px)"
 msgstr ""
 
-#: src/kim_webexport.desktop.in:64
+#: src/kim_webexport.desktop.in:63
 msgid "AVIF · Medium (1200 px)"
 msgstr ""
 
-#: src/kim_webexport.desktop.in:69
+#: src/kim_webexport.desktop.in:68
 msgid "AVIF · Small (640 px)"
 msgstr ""
 
-#: src/bin/kim_all:9385
+#: src/bin/kim_all:8325
 msgid "About KIMng"
 msgstr ""
 
@@ -118,127 +118,111 @@ msgstr ""
 msgid "Above image"
 msgstr ""
 
-#: src/bin/kim_all:525 src/bin/kim_all:533
+#: src/bin/kim_all:524 src/bin/kim_all:532
 msgid "Action:"
 msgstr ""
 
-#: src/bin/kim_all:5113
+#: src/bin/kim_all:4565
 msgid "Add prefix"
 msgstr ""
 
-#: src/bin/kim_all:5114
+#: src/bin/kim_all:4566
 msgid "Add suffix"
 msgstr ""
 
-#: src/kim_metadata.desktop.in:49
+#: src/kim_metadataorganize.desktop.in:53
 msgid "Add watermark…"
 msgstr ""
 
-#: src/bin/kim_all:486
+#: src/bin/kim_all:485
 msgid "After the renamed files have been published, the old selected filenames will be removed. KIMng cannot undo this operation."
 msgstr ""
 
-#: src/bin/kim_all:8398
+#: src/bin/kim_all:7338
 msgid "After:"
 msgstr ""
 
-#: src/bin/kim_all:2289
+#: src/bin/kim_all:2232
 msgid "Album saved, but its progress window could not be closed:"
 msgstr ""
 
-#: src/bin/kim_all:2281
+#: src/bin/kim_all:2224
 msgid "Album: ImageMagick failed or produced an invalid PDF."
 msgstr ""
 
-#: src/bin/kim_all:2286
+#: src/bin/kim_all:2229
 msgid "Album: PDF publication failed; existing files were preserved."
 msgstr ""
 
-#: src/bin/kim_all:2272
+#: src/bin/kim_all:2215
 msgid "Album: PDF rendering failed."
 msgstr ""
 
-#: src/bin/kim_all:2223
+#: src/bin/kim_all:2152 src/bin/kim_all:2166
 msgid "Album: an input image could not be inspected:"
 msgstr ""
 
-#: src/bin/kim_all:2257
+#: src/bin/kim_all:2200
 msgid "Album: annotated image rendering failed or was interrupted."
 msgstr ""
 
-#: src/bin/kim_all:2238
+#: src/bin/kim_all:2181
 msgid "Album: approved destination is unavailable. Review the destination again."
 msgstr ""
 
-#: src/bin/kim_all:2243
+#: src/bin/kim_all:2186
 msgid "Album: cannot create destination-local staging."
 msgstr ""
 
-#: src/bin/kim_all:2097
+#: src/bin/kim_all:2037
 msgid "Album: select regular, unambiguous image files."
 msgstr ""
 
-#: src/bin/kim_all:2218
+#: src/bin/kim_all:2161
 msgid "Album: source preparation failed:"
 msgstr ""
 
-#: src/bin/kim_all:5108
+#: src/bin/kim_all:4560
 msgid "All Uppercase"
 msgstr ""
 
-#: src/bin/kim_all:4096
-msgid "All correctly named copies were saved."
-msgstr ""
-
-#: src/bin/kim_all:5107
+#: src/bin/kim_all:4559
 msgid "All lowercase"
 msgstr ""
 
-#: src/bin/kim_all:4027
-msgid "An inspected source changed. Inspect it again before creating copies."
-msgstr ""
-
-#: src/bin/kim_all:11750
+#: src/bin/kim_all:10662
 msgid "An installed Rec. 709 ICC profile is required for slideshow color conversion."
 msgstr ""
 
-#: src/bin/kim_all:11742
+#: src/bin/kim_all:10654
 msgid "An installed sRGB ICC profile is required for slideshow color conversion."
 msgstr ""
 
-#: src/bin/kim_all:6126
-msgid "Animated PNG email resizing is unavailable; use full size to keep the animation."
-msgstr ""
-
-#: src/bin/kim_all:5826
-msgid "Animated PNG resizing is unavailable: the original animation is unchanged."
-msgstr ""
-
-#: src/bin/kim_all:8399
+#: src/bin/kim_all:7339
 msgid "Apply this fixed local-clock offset? Timezone offsets are not converted."
 msgstr ""
 
-#: src/bin/kim_all:10837 src/bin/kim_all:11221
+#: src/bin/kim_all:9777 src/bin/kim_all:10161
 msgid "Approved destination is occupied; review the operation again."
 msgstr ""
 
-#: src/bin/kim_all:10972
+#: src/bin/kim_all:9912
 msgid "Audio format must be m4a, mp3, flac or wav."
 msgstr ""
 
-#: src/bin/kim_all:10979
+#: src/bin/kim_all:9919
 msgid "Audio mode must be extract or mute."
 msgstr ""
 
-#: src/bin/kim_all:10933
+#: src/bin/kim_all:9873
 msgid "Audio options require values."
 msgstr ""
 
-#: src/bin/kim_all:10964
+#: src/bin/kim_all:9904
 msgid "Audio output format:"
 msgstr ""
 
-#: src/bin/kim_all:11281
+#: src/bin/kim_all:10221
 msgid "Audio validation"
 msgstr ""
 
@@ -246,11 +230,11 @@ msgstr ""
 msgid "Auto (recommended)"
 msgstr ""
 
-#: src/kim_compressandresize.desktop.in:59
+#: src/kim_cropresizerotateflipflop.desktop.in:38
 msgid "Auto-rotate using EXIF"
 msgstr ""
 
-#: src/bin/kim_all:8397
+#: src/bin/kim_all:7337
 msgid "Before:"
 msgstr ""
 
@@ -262,7 +246,7 @@ msgstr ""
 msgid "Blank captions are allowed"
 msgstr ""
 
-#: src/bin/kim_job.py:236
+#: src/bin/kim_job.py:613
 msgid "Bytes saved:"
 msgstr ""
 
@@ -274,63 +258,63 @@ msgstr ""
 msgid "Camera and lens"
 msgstr ""
 
-#: src/bin/kim_all:8621
+#: src/bin/kim_all:7561
 msgid "Camera capture time:"
 msgstr ""
 
-#: src/bin/kim_all:8624
+#: src/bin/kim_all:7564
 msgid "Camera offset:"
 msgstr ""
 
-#: src/bin/kim_all:505 src/bin/kim_all:539 src/bin/kim_all:1374
+#: src/bin/kim_all:504 src/bin/kim_all:538 src/bin/kim_all:1273
 msgid "Cancel"
 msgstr ""
 
-#: src/bin/kim_all:1376
+#: src/bin/kim_all:1275
 msgid "Cancel All"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:178
-msgid "Cancel scan"
-msgstr ""
-
-#: src/bin/kim_all:1142 src/bin/kim_all:4109
+#: src/bin/kim_compress_core.py:121
 msgid "Cancelled files:"
 msgstr ""
 
-#: src/bin/kim_all:4105
-msgid "Cancelled:"
+#: src/bin/kim_extensions_dialog.py:813
+msgid "Cancelling inspection…"
 msgstr ""
 
-#: src/bin/kim_all:1436
+#: src/bin/kim_all:1334 src/bin/kim_all:1925
 msgid "Cannot check progress cancellation. Processing stopped."
 msgstr ""
 
-#: src/bin/kim_all:4092
-msgid "Cannot close the progress dialog cleanly."
-msgstr ""
-
-#: src/bin/kim_all:1384 src/bin/kim_all:1403
+#: src/bin/kim_all:1283 src/bin/kim_all:1302
 msgid "Cannot initialize the progress dialog. Processing stopped."
 msgstr ""
 
-#: src/bin/kim_all:1396
+#: src/bin/kim_all:1295
 msgid "Cannot register the progress dialog. Processing stopped."
 msgstr ""
 
-#: src/bin/kim_all:2008
+#: src/bin/kim_all:379 src/bin/kim_all:2467 src/bin/kim_all:2793
+msgid "Cannot safely inspect the selected sources."
+msgstr ""
+
+#: src/bin/kim_all:3342
+msgid "Cannot safely inspect the source."
+msgstr ""
+
+#: src/bin/kim_all:1943
 msgid "Cannot set the progress range. Processing stopped."
 msgstr ""
 
-#: src/bin/kim_all:1515
+#: src/bin/kim_all:1426
 msgid "Cannot update the progress label. Processing stopped."
 msgstr ""
 
-#: src/bin/kim_all:2013
+#: src/bin/kim_all:1948
 msgid "Cannot update the progress range. Processing stopped."
 msgstr ""
 
-#: src/bin/kim_all:1523 src/bin/kim_all:1528
+#: src/bin/kim_all:1434 src/bin/kim_all:1439
 msgid "Cannot update the progress value. Processing stopped."
 msgstr ""
 
@@ -354,169 +338,161 @@ msgstr ""
 msgid "Captions beneath each image"
 msgstr ""
 
-#: src/bin/kim_all:2226
+#: src/bin/kim_all:2169
 msgid "Captions beneath each image require single-frame sources. Set Caption source to None and uncheck Include image capture date and Include camera and lens to retain every frame of a multi-frame input."
 msgstr ""
 
-#: src/kim_metadata.desktop.in:44
-msgid "Check and correct extensions…"
+#: src/bin/kim_extensions_dialog.py:343
+msgid "Change destination"
 msgstr ""
 
-#: src/bin/kim_all:5104
+#: src/kim_metadataorganize.desktop.in:48
+msgid "Check extensions…"
+msgstr ""
+
+#: src/bin/kim_all:4556
 msgid "Choose a rename method:"
 msgstr ""
 
-#: src/bin/kim_all:8591
+#: src/bin/kim_all:7531
 msgid "Choose date synchronization direction:"
-msgstr ""
-
-#: src/bin/kim_extensions_dialog.py:188
-msgid "Choose folder"
-msgstr ""
-
-#: src/bin/kim_extensions_dialog.py:177
-msgid "Choose folder…"
 msgstr ""
 
 #: src/bin/kim_ui.py:25
 msgid "Choose which dates inside the image to update. This doesn't change the file's modification date unless you also select that operation."
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:182
-msgid "Close"
-msgstr ""
-
-#: src/bin/kim_all:9268
+#: src/bin/kim_all:8208
 msgid "Collage: ImageMagick failed or produced an invalid tile."
 msgstr ""
 
-#: src/bin/kim_all:9120
+#: src/bin/kim_all:8060
 msgid "Collage: approved image selection is invalid."
 msgstr ""
 
-#: src/bin/kim_all:9196
+#: src/bin/kim_all:8136
 msgid "Collage: border must be from 0 to 50 percent."
 msgstr ""
 
-#: src/bin/kim_all:8851 src/bin/kim_all:9232
+#: src/bin/kim_all:7791 src/bin/kim_all:8172
 msgid "Collage: cannot create destination-local staging."
 msgstr ""
 
-#: src/bin/kim_all:9234
+#: src/bin/kim_all:8174
 msgid "Collage: cannot create private staging."
 msgstr ""
 
-#: src/bin/kim_all:8858
+#: src/bin/kim_all:7798
 msgid "Collage: cannot create staging."
 msgstr ""
 
-#: src/bin/kim_all:9026
+#: src/bin/kim_all:7966
 msgid "Collage: cannot finalize the PNG."
 msgstr ""
 
-#: src/bin/kim_all:8864
+#: src/bin/kim_all:7804
 msgid "Collage: cannot initialize canvas."
 msgstr ""
 
-#: src/bin/kim_all:8804
+#: src/bin/kim_all:7744
 msgid "Collage: canvas dimensions must be 100–8192 pixels."
 msgstr ""
 
-#: src/bin/kim_all:9013
+#: src/bin/kim_all:7953
 msgid "Collage: could not composite an image tile."
 msgstr ""
 
-#: src/bin/kim_all:8994
+#: src/bin/kim_all:7934
 msgid "Collage: could not render a shadow."
 msgstr ""
 
-#: src/bin/kim_all:8980
+#: src/bin/kim_all:7920
 msgid "Collage: could not render an image tile."
 msgstr ""
 
-#: src/bin/kim_all:9040
+#: src/bin/kim_all:7980
 msgid "Collage: generated output failed validation or was cancelled."
 msgstr ""
 
-#: src/bin/kim_all:9288
+#: src/bin/kim_all:8228
 msgid "Collage: generated output failed validation."
 msgstr ""
 
-#: src/bin/kim_all:8898 src/bin/kim_all:8985 src/bin/kim_all:9021
-#: src/bin/kim_all:9241 src/bin/kim_all:9257 src/bin/kim_all:9275
-#: src/bin/kim_all:9291
+#: src/bin/kim_all:7838 src/bin/kim_all:7925 src/bin/kim_all:7961
+#: src/bin/kim_all:8181 src/bin/kim_all:8197 src/bin/kim_all:8215
+#: src/bin/kim_all:8231
 msgid "Collage: interrupted before publication."
 msgstr ""
 
-#: src/bin/kim_all:9212
+#: src/bin/kim_all:8152
 msgid "Collage: invalid background color."
 msgstr ""
 
-#: src/bin/kim_all:8843
+#: src/bin/kim_all:7783
 msgid "Collage: invalid or source-aliasing destination."
 msgstr ""
 
-#: src/bin/kim_all:9113
+#: src/bin/kim_all:8053
 msgid "Collage: invalid settings or empty image selection."
 msgstr ""
 
-#: src/bin/kim_all:9069
+#: src/bin/kim_all:8009
 msgid "Collage: missing layout option value."
 msgstr ""
 
-#: src/bin/kim_all:9061
+#: src/bin/kim_all:8001
 msgid "Collage: missing option value."
 msgstr ""
 
-#: src/bin/kim_all:9125
+#: src/bin/kim_all:8065
 msgid "Collage: no approved images remain."
 msgstr ""
 
-#: src/bin/kim_all:9226
+#: src/bin/kim_all:8166
 msgid "Collage: output destination is invalid or aliases a selected image."
 msgstr ""
 
-#: src/bin/kim_all:9193
+#: src/bin/kim_all:8133
 msgid "Collage: overlap must be from 0 to 90 percent."
 msgstr ""
 
-#: src/bin/kim_all:9044 src/bin/kim_all:9294
+#: src/bin/kim_all:7984 src/bin/kim_all:8234
 msgid "Collage: publication failed; existing files were preserved."
 msgstr ""
 
-#: src/bin/kim_all:9199
+#: src/bin/kim_all:8139
 msgid "Collage: random rotation must be from 0 to 180 degrees."
 msgstr ""
 
-#: src/bin/kim_all:9203
+#: src/bin/kim_all:8143
 msgid "Collage: rotation must be from -180 to 180 degrees."
 msgstr ""
 
-#: src/bin/kim_all:9207
+#: src/bin/kim_all:8147
 msgid "Collage: seed must be an integer."
 msgstr ""
 
-#: src/bin/kim_all:8819
+#: src/bin/kim_all:7759
 msgid "Collage: select between 1 and 100 images."
 msgstr ""
 
-#: src/bin/kim_all:9095
+#: src/bin/kim_all:8035
 msgid "Collage: select regular, unambiguous image files."
 msgstr ""
 
-#: src/bin/kim_all:9185
+#: src/bin/kim_all:8125
 msgid "Collage: size must be WIDTHxHEIGHT."
 msgstr ""
 
-#: src/bin/kim_all:9189
+#: src/bin/kim_all:8129
 msgid "Collage: tile layout must be COLUMNSxROWS."
 msgstr ""
 
-#: src/bin/kim_all:8969
+#: src/bin/kim_all:7909
 msgid "Collage: too many images for the chosen canvas."
 msgstr ""
 
-#: src/bin/kim_all:9082
+#: src/bin/kim_all:8022
 msgid "Collage: unknown option."
 msgstr ""
 
@@ -528,27 +504,27 @@ msgstr ""
 msgid "Color profiles tell applications how colors should appear. sRGB is a good choice for web sharing and general compatibility. KIMng converts colors using the original profile when available."
 msgstr ""
 
-#: src/bin/kim_all:9409
+#: src/bin/kim_all:8349
 msgid "Compare metadata"
 msgstr ""
 
-#: src/bin/kim_all:1411
+#: src/bin/kim_all:1310
 msgid "Compress Images"
 msgstr ""
 
-#: src/kim_convertandrotate.desktop.in:89
+#: src/kim_convertcompress.desktop.in:98
 msgid "Compress custom…"
 msgstr ""
 
-#: src/kim_convertandrotate.desktop.in:84
+#: src/kim_convertcompress.desktop.in:93
 msgid "Compress maximum"
 msgstr ""
 
-#: src/kim_convertandrotate.desktop.in:79
+#: src/kim_convertcompress.desktop.in:88
 msgid "Compress recommended"
 msgstr ""
 
-#: src/bin/kim_all:2621
+#: src/bin/kim_compress.py:243
 msgid "Compressing selected images…"
 msgstr ""
 
@@ -556,351 +532,319 @@ msgstr ""
 msgid "Compression Quality"
 msgstr ""
 
-#: src/bin/kim_job.py:215
+#: src/bin/kim_job.py:592
 msgid "Compression cancelled. Successfully saved results were kept"
 msgstr ""
 
-#: src/bin/kim_job.py:221
+#: src/bin/kim_job.py:598
 msgid "Compression completed"
 msgstr ""
 
-#: src/bin/kim_job.py:217
+#: src/bin/kim_job.py:594
 msgid "Compression failed"
 msgstr ""
 
-#: src/bin/kim_all:2727
+#: src/bin/kim_compress_core.py:578
 msgid "Compression level:"
 msgstr ""
 
-#: src/bin/kim_job.py:219
+#: src/bin/kim_job.py:596
 msgid "Compression partially completed"
 msgstr ""
 
-#: src/bin/kim_all:2461 src/bin/kim_all:2466
+#: src/bin/kim_compress_core.py:228 src/bin/kim_compress_core.py:231
 msgid "Compression quality must be 1-100."
 msgstr ""
 
-#: src/bin/kim_job.py:243
+#: src/bin/kim_job.py:620
 msgid "Compression settings:"
 msgstr ""
 
-#: src/bin/kim_all:10584
+#: src/bin/kim_all:9524
 msgid "Contact grid must be 3x3, 4x4 or 5x5."
 msgstr ""
 
-#: src/bin/kim_all:10877
+#: src/bin/kim_all:9817
 msgid "Contact sheet"
 msgstr ""
 
-#: src/bin/kim_all:4359
+#: src/bin/kim_all:3797
 msgid "Contact sheet interrupted."
 msgstr ""
 
-#: src/bin/kim_all:4430
+#: src/bin/kim_all:3868
 msgid "Contact sheet: PDF publication failed; existing files were preserved."
 msgstr ""
 
-#: src/bin/kim_all:4425
+#: src/bin/kim_all:3863
 msgid "Contact sheet: PDF validation failed or was interrupted."
 msgstr ""
 
-#: src/bin/kim_all:4366
+#: src/bin/kim_all:3804
 msgid "Contact sheet: annotated thumbnail failed or was interrupted."
 msgstr ""
 
-#: src/bin/kim_all:4224
+#: src/bin/kim_all:3662
 msgid "Contact sheet: approved destination is unavailable. Review the destination again."
 msgstr ""
 
-#: src/bin/kim_all:4273
+#: src/bin/kim_all:3711
 msgid "Contact sheet: automatic layout failed or was interrupted."
 msgstr ""
 
-#: src/bin/kim_all:4313
+#: src/bin/kim_all:3751
 msgid "Contact sheet: cannot allocate destination-local staging."
 msgstr ""
 
-#: src/bin/kim_all:4318
+#: src/bin/kim_all:3756
 msgid "Contact sheet: cannot initialize staging."
 msgstr ""
 
-#: src/bin/kim_all:4242
+#: src/bin/kim_all:3680
 msgid "Contact sheet: each source must be a single-frame image."
 msgstr ""
 
-#: src/bin/kim_all:4335
+#: src/bin/kim_all:3773
 msgid "Contact sheet: heading rendering failed or was interrupted."
 msgstr ""
 
-#: src/bin/kim_all:4174
+#: src/bin/kim_all:3612
 msgid "Contact sheet: invalid dialog settings."
 msgstr ""
 
-#: src/bin/kim_all:4229
+#: src/bin/kim_all:3667
 msgid "Contact sheet: invalid or unsafe output destination."
 msgstr ""
 
-#: src/bin/kim_all:4342
+#: src/bin/kim_all:3780
 msgid "Contact sheet: page numbering failed or was interrupted."
 msgstr ""
 
-#: src/bin/kim_all:4407
+#: src/bin/kim_all:3845
 msgid "Contact sheet: page sizing failed."
 msgstr ""
 
-#: src/bin/kim_all:4390
+#: src/bin/kim_all:3828
 msgid "Contact sheet: progress update failed."
 msgstr ""
 
-#: src/bin/kim_all:4159
+#: src/bin/kim_all:3597
 msgid "Contact sheet: select images in Dolphin."
 msgstr ""
 
-#: src/bin/kim_all:4212
+#: src/bin/kim_all:3650
 msgid "Contact sheet: select regular, unambiguous image files."
 msgstr ""
 
-#: src/bin/kim_all:4249
+#: src/bin/kim_all:3687
 msgid "Contact sheet: source geometry inspection failed or was interrupted."
 msgstr ""
 
-#: src/bin/kim_all:4374
+#: src/bin/kim_all:3812
 msgid "Contact sheet: unable to render a thumbnail."
 msgstr ""
 
-#: src/bin/kim_all:1410
+#: src/bin/kim_all:1309
 msgid "Convert Images"
 msgstr ""
 
-#: src/kim_convertandrotate.desktop.in:97
+#: src/kim_convertcompress.desktop.in:78
 msgid "Convert PDF pages to images…"
 msgstr ""
 
-#: src/bin/kim_all:3101
+#: src/bin/kim_all:2533
 msgid "Convert aborted. Destination aliases a selected source:"
 msgstr ""
 
-#: src/bin/kim_all:3087
+#: src/bin/kim_all:2519
 msgid "Convert aborted. Two files would write the same destination:"
 msgstr ""
 
-#: src/kim_convertandrotate.desktop.in:74
+#: src/kim_convertcompress.desktop.in:73
 msgid "Convert custom…"
 msgstr ""
 
-#: src/kim_convertandrotate.desktop.in:14
+#: src/kim_convertcompress.desktop.in:28
 msgid "Convert to AVIF"
 msgstr ""
 
-#: src/kim_convertandrotate.desktop.in:19
+#: src/kim_convertcompress.desktop.in:68
 msgid "Convert to BMP"
 msgstr ""
 
-#: src/kim_convertandrotate.desktop.in:24
+#: src/kim_convertcompress.desktop.in:38
 msgid "Convert to GIF"
 msgstr ""
 
-#: src/kim_convertandrotate.desktop.in:29
+#: src/kim_convertcompress.desktop.in:43
 msgid "Convert to HEIC/HEIF"
 msgstr ""
 
-#: src/kim_convertandrotate.desktop.in:44
+#: src/kim_convertcompress.desktop.in:13
 msgid "Convert to JPEG"
 msgstr ""
 
-#: src/kim_convertandrotate.desktop.in:34
+#: src/kim_convertcompress.desktop.in:58
 msgid "Convert to JPEG 2000 (lossless)"
 msgstr ""
 
-#: src/kim_convertandrotate.desktop.in:39
+#: src/kim_convertcompress.desktop.in:63
 msgid "Convert to JPEG 2000 (lossy)"
 msgstr ""
 
-#: src/kim_convertandrotate.desktop.in:49
+#: src/kim_convertcompress.desktop.in:53
 msgid "Convert to JPEG XL"
 msgstr ""
 
-#: src/kim_convertandrotate.desktop.in:54
+#: src/kim_convertcompress.desktop.in:48
 msgid "Convert to PDF"
 msgstr ""
 
-#: src/kim_convertandrotate.desktop.in:59
+#: src/kim_convertcompress.desktop.in:18
 msgid "Convert to PNG"
 msgstr ""
 
-#: src/kim_convertandrotate.desktop.in:64
+#: src/kim_convertcompress.desktop.in:33
 msgid "Convert to TIFF"
 msgstr ""
 
-#: src/kim_convertandrotate.desktop.in:69
+#: src/kim_convertcompress.desktop.in:23
 msgid "Convert to WebP"
 msgstr ""
 
-#: src/bin/kim_all:2947
+#: src/bin/kim_all:2383
 msgid "Convert: --bmp5 is valid only with BMP output."
 msgstr ""
 
-#: src/bin/kim_all:3284
+#: src/bin/kim_all:2782
 msgid "Convert: APNG animation could not be safely inspected."
 msgstr ""
 
-#: src/bin/kim_all:2841
+#: src/bin/kim_all:2277
 msgid "Convert: PSD composite decoding or normalization failed. Check that the document has a usable composite/layers and valid color information."
 msgstr ""
 
-#: src/bin/kim_all:2836
+#: src/bin/kim_all:2265
 msgid "Convert: a resource or security-policy limit was exceeded. Try a smaller image/batch or review the ImageMagick policy."
 msgstr ""
 
-#: src/bin/kim_all:3039
+#: src/bin/kim_all:2452
 msgid "Convert: ambiguous filename."
 msgstr ""
 
-#: src/bin/kim_all:3554
+#: src/bin/kim_all:3073
 msgid "Convert: destination or encoder/output validation failed. Check the destination, encoder capability and color-profile support:"
 msgstr ""
 
-#: src/bin/kim_all:2843
+#: src/bin/kim_all:2279
 msgid "Convert: image identification or decoding failed. Check that the input is a complete, readable image."
 msgstr ""
 
-#: src/bin/kim_all:2943
+#: src/bin/kim_all:2379
 msgid "Convert: invalid format."
 msgstr ""
 
-#: src/bin/kim_all:2838
+#: src/bin/kim_all:2267
 msgid "Convert: invalid or unsupported image format. Check the file and available ImageMagick decoders."
 msgstr ""
 
-#: src/bin/kim_all:2937
+#: src/bin/kim_all:2373
 msgid "Convert: missing format."
 msgstr ""
 
-#: src/bin/kim_all:3551
+#: src/bin/kim_all:3070
 msgid "Convert: the encoder exceeded a resource or security-policy limit. Try a smaller output or review the ImageMagick policy."
-msgstr ""
-
-#: src/bin/kim_extensions_dialog.py:94
-msgid "Copied bytes differ"
-msgstr ""
-
-#: src/bin/kim_extensions_dialog.py:89
-msgid "Copy aliases source"
-msgstr ""
-
-#: src/bin/kim_all:4099
-msgid "Copying cancelled. Already saved copies were kept."
-msgstr ""
-
-#: src/bin/kim_all:4101
-msgid "Copying did not complete successfully. Already saved copies were kept."
-msgstr ""
-
-#: src/bin/kim_all:4057
-msgid "Copying image without re-encoding:"
 msgstr ""
 
 #: src/bin/kim_extensions_dialog.py:62
 msgid "Correct"
 msgstr ""
 
-#: src/bin/kim_all:4019
-msgid "Correctly named copies require distinct regular files without symlinks or hardlink aliases."
-msgstr ""
-
-#: src/bin/kim_all:9473
+#: src/bin/kim_all:8413
 msgid "Could not open the KIMng license."
 msgstr ""
 
-#: src/bin/kim_all:9457
+#: src/bin/kim_all:8397
 msgid "Could not open the metadata application. Check the diagnostic below and reinstall KIMng if an installed component is missing."
 msgstr ""
 
-#: src/kim_publication.desktop.in:14
+#: src/kim_createpublish.desktop.in:28
 msgid "Create a PDF album…"
 msgstr ""
 
-#: src/kim_publication.desktop.in:24
+#: src/kim_createpublish.desktop.in:18
 msgid "Create a collage…"
 msgstr ""
 
-#: src/kim_publication.desktop.in:29
+#: src/kim_createpublish.desktop.in:23
 msgid "Create a contact sheet…"
 msgstr ""
 
-#: src/kim_publication.desktop.in:34
+#: src/kim_createpublish.desktop.in:13
 msgid "Create a gallery…"
 msgstr ""
 
-#: src/kim_publication.desktop.in:49
+#: src/kim_createpublish.desktop.in:48
 msgid "Create a multi-page TIFF…"
 msgstr ""
 
-#: src/kim_publication.desktop.in:39
+#: src/kim_createpublish.desktop.in:33
 msgid "Create a print-layout PDF…"
 msgstr ""
 
-#: src/kim_publication.desktop.in:44
+#: src/kim_createpublish.desktop.in:38
 msgid "Create a video slideshow…"
 msgstr ""
 
-#: src/kim_publication.desktop.in:19
+#: src/kim_createpublish.desktop.in:43
 msgid "Create an animated image…"
 msgstr ""
 
-#: src/kim_publication_icons.desktop.in:15
+#: src/kim_createpublish.desktop.in:53
 msgid "Create an icon set…"
 msgstr ""
 
-#: src/kim_videoutilities.desktop.in:39
+#: src/kim_video_utilities.desktop.in:38
 msgid "Create animated GIF from video…"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:261
-msgid "Create copies"
-msgstr ""
-
-#: src/bin/kim_extensions_dialog.py:180 src/bin/kim_extensions_dialog.py:248
-msgid "Create correctly named copies"
-msgstr ""
-
-#: src/bin/kim_all:8166
+#: src/bin/kim_all:7106
 msgid "Create dated copies or explicitly update the selected originals?"
 msgstr ""
 
-#: src/bin/kim_all:8650
+#: src/bin/kim_all:7590
 msgid "Create dated copies or update the selected files?"
 msgstr ""
 
-#: src/bin/kim_all:448
+#: src/bin/kim_all:447
 msgid "Create new files (originals untouched)"
 msgstr ""
 
-#: src/bin/kim_all:451
+#: src/bin/kim_all:450
 msgid "Create renamed copies"
 msgstr ""
 
-#: src/kim_videoutilities.desktop.in:34
+#: src/kim_video_utilities.desktop.in:33
 msgid "Create video contact sheet…"
 msgstr ""
 
-#: src/bin/kim_all:4053
-msgid "Creating correctly named copies…"
-msgstr ""
-
-#: src/kim_compressandresize.desktop.in:34
+#: src/kim_cropresizerotateflipflop.desktop.in:33
 msgid "Crop image…"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:159
-msgid "Current Extension"
+#: src/bin/kim_extensions_dialog.py:312
+msgid "Current"
 msgstr ""
 
-#: src/bin/kim_all:8623 src/bin/kim_all:8628
+#: src/bin/kim_extensions_dialog.py:595
+msgid "Current extension"
+msgstr ""
+
+#: src/bin/kim_all:7563 src/bin/kim_all:7568
 msgid "Current file time:"
 msgstr ""
 
-#: src/bin/kim_all:2362
+#: src/bin/kim_compress_core.py:223 src/bin/kim_compress_core.py:564
 msgid "Custom"
 msgstr ""
 
@@ -908,7 +852,7 @@ msgstr ""
 msgid "Custom per-image captions"
 msgstr ""
 
-#: src/bin/kim_all:5112
+#: src/bin/kim_all:4564
 msgid "Dashes to Spaces"
 msgstr ""
 
@@ -916,128 +860,108 @@ msgstr ""
 msgid "Date Fields / All Dates"
 msgstr ""
 
-#: src/bin/kim_all:8378
+#: src/bin/kim_all:7318
 msgid "Date fields to shift:"
 msgstr ""
 
-#: src/bin/kim_all:8576
+#: src/bin/kim_all:7516
 msgid "Date sync: select local, unambiguous regular files."
 msgstr ""
 
-#: src/bin/kim_all:8596
+#: src/bin/kim_all:7536
 msgid "DateTimeOriginal only"
 msgstr ""
 
-#: src/bin/kim_all:8596
+#: src/bin/kim_all:7536
 msgid "DateTimeOriginal, CreateDate and ModifyDate"
 msgstr ""
 
-#: src/bin/kim_all:2039 src/bin/kim_all:2210
+#: src/bin/kim_all:1975 src/bin/kim_all:2150
 msgid "Decoding and staging PSD composite"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:159
-msgid "Detected Format"
+#: src/bin/kim_extensions_dialog.py:594
+msgid "Detected format"
 msgstr ""
 
-#: src/bin/kim_all:3054 src/bin/kim_all:5222 src/bin/kim_all:7072
-#: src/bin/kim_all:7851 src/bin/kim_all:8281 src/bin/kim_all:8404
+#: src/bin/kim_all:2482 src/bin/kim_all:4666 src/bin/kim_all:6062
+#: src/bin/kim_all:6791 src/bin/kim_all:7222 src/bin/kim_all:7344
 msgid "Do you want to create new files?"
 msgstr ""
 
-#: src/bin/kim_all:5106
+#: src/bin/kim_all:4558
 msgid "EXIF date"
 msgstr ""
 
-#: src/bin/kim_all:5184
+#: src/bin/kim_all:4635
 msgid "EXIF date rename pattern:"
 msgstr ""
 
-#: src/bin/kim_all:8595
+#: src/bin/kim_all:7535
 msgid "EXIF fields to update:"
 msgstr ""
 
-#: src/bin/kim_all:8628
+#: src/bin/kim_all:7568
 msgid "EXIF timestamp preview"
 msgstr ""
 
-#: src/kim_location.desktop.in:19
+#: src/kim_locationgps.desktop.in:18
 msgid "Edit GPS metadata…"
 msgstr ""
 
-#: src/bin/kim_all:9410
+#: src/bin/kim_all:8350
 msgid "Edit metadata"
 msgstr ""
 
-#: src/kim_metadata.desktop.in:24
+#: src/kim_metadataorganize.desktop.in:23
 msgid "Edit metadata…"
-msgstr ""
-
-#: src/bin/kim_all:6030
-msgid "Email resize: --size needs a value."
-msgstr ""
-
-#: src/bin/kim_all:6052
-msgid "Email resize: select regular, unambiguous image files."
-msgstr ""
-
-#: src/bin/kim_all:6098
-msgid "Email resize: size must be full or positive WIDTHxHEIGHT."
-msgstr ""
-
-#: src/bin/kim_all:6042
-msgid "Email resize: unknown option."
 msgstr ""
 
 #: src/bin/kim_album_dialog.py:86 src/bin/kim_contactsheet_dialog.py:72
 msgid "Embedded caption"
 msgstr ""
 
-#: src/bin/kim_all:11835
+#: src/bin/kim_all:10747
 msgid "Encoding MP4 slideshow"
 msgstr ""
 
-#: src/bin/kim_all:10182
+#: src/bin/kim_all:9122
 msgid "Encoding video"
 msgstr ""
 
-#: src/bin/kim_all:5122
+#: src/bin/kim_all:4574
 msgid "ExifTool is required for EXIF-date renaming."
 msgstr ""
 
-#: src/bin/kim_all:8372
+#: src/bin/kim_all:7312
 msgid "ExifTool is required for camera timestamp editing."
 msgstr ""
 
-#: src/bin/kim_all:8264
+#: src/bin/kim_all:7205
 msgid "ExifTool is required for copyright metadata editing."
 msgstr ""
 
-#: src/bin/kim_all:8587
+#: src/bin/kim_all:7527
 msgid "ExifTool is required for date synchronization."
 msgstr ""
 
-#: src/bin/kim_all:7834
+#: src/bin/kim_all:6774
 msgid "ExifTool is required for selective metadata removal."
 msgstr ""
 
-#: src/bin/kim_all:496
+#: src/bin/kim_all:495
 msgid "Existing files may be replaced without backup. This cannot be undone by KIMng."
 msgstr ""
 
-#: src/bin/kim_all:491
+#: src/bin/kim_all:490
 msgid "Existing output files may be replaced without backups. KIMng cannot undo this operation."
 msgstr ""
 
-#: src/bin/kim_all:1420
-msgid "Export Images"
-msgstr ""
-
-#: src/bin/kim_all:3398
+#: src/bin/kim_all:2901
 msgid "Export a single-page PDF with sRGB pixels at 72 pixels per inch, without camera/descriptive metadata or an embedded ICC profile? Choose No to select JPEG, PNG or TIFF instead. The Photoshop source stays unchanged."
 msgstr ""
 
-#: src/bin/kim_all:11166
+#: src/bin/kim_all:10106
 msgid "Exporting the first audio stream only; additional streams are omitted:"
 msgstr ""
 
@@ -1045,239 +969,231 @@ msgstr ""
 msgid "Extension mismatch"
 msgstr ""
 
-#: src/kim_videoutilities.desktop.in:14
+#: src/kim_video_utilities.desktop.in:13
 msgid "Extract audio…"
 msgstr ""
 
-#: src/kim_videoutilities.desktop.in:24
+#: src/kim_video_utilities.desktop.in:23
 msgid "Extract automatic thumbnail"
 msgstr ""
 
-#: src/kim_convertandrotate.desktop.in:102
+#: src/kim_convertcompress.desktop.in:83
 msgid "Extract embedded images from PDF…"
 msgstr ""
 
-#: src/kim_videoutilities.desktop.in:19
+#: src/kim_video_utilities.desktop.in:18
 msgid "Extract frame at timestamp…"
 msgstr ""
 
-#: src/bin/kim_all:9836
+#: src/bin/kim_all:8776
 msgid "FFmpeg and ffprobe are required for video transcoding."
 msgstr ""
 
-#: src/bin/kim_all:10456
+#: src/bin/kim_all:9396
 msgid "FFmpeg and ffprobe are required for video utilities."
 msgstr ""
 
-#: src/bin/kim_all:11682
+#: src/bin/kim_all:10594
 msgid "FFmpeg encoder capabilities could not be queried for slideshow creation."
 msgstr ""
 
-#: src/bin/kim_all:9839
+#: src/bin/kim_all:8779
 msgid "FFmpeg encoder capabilities could not be queried."
 msgstr ""
 
-#: src/bin/kim_all:10190
+#: src/bin/kim_all:9130
 msgid "FFmpeg failed or produced no complete output"
 msgstr ""
 
-#: src/bin/kim_all:1139 src/bin/kim_all:4108
+#: src/bin/kim_compress_core.py:118
 msgid "Failed files (first 10):"
 msgstr ""
 
-#: src/bin/kim_all:4104
-msgid "Failed:"
-msgstr ""
-
-#: src/bin/kim_all:8630
+#: src/bin/kim_all:7570
 msgid "Fields:"
 msgstr ""
 
-#: src/bin/kim_album_dialog.py:87 src/bin/kim_extensions_dialog.py:159
+#: src/bin/kim_album_dialog.py:87 src/bin/kim_extensions_dialog.py:593
 msgid "Filename"
 msgstr ""
 
-#: src/bin/kim_all:5197
+#: src/bin/kim_all:4648
 msgid "Filename base:"
 msgstr ""
 
-#: src/bin/kim_job.py:225
+#: src/bin/kim_job.py:602
 msgid "Files cancelled:"
 msgstr ""
 
-#: src/bin/kim_job.py:223
+#: src/bin/kim_job.py:600
 msgid "Files failed:"
 msgstr ""
 
-#: src/bin/kim_all:4111
-msgid "Files not scheduled:"
-msgstr ""
-
-#: src/bin/kim_job.py:225
+#: src/bin/kim_job.py:602
 msgid "Files skipped:"
 msgstr ""
 
-#: src/bin/kim_job.py:222
+#: src/bin/kim_job.py:599
 msgid "Files successfully processed:"
 msgstr ""
 
-#: src/bin/kim_all:8621
+#: src/bin/kim_all:7561
 msgid "Filesystem modification time preview"
 msgstr ""
 
-#: src/bin/kim_all:1414
+#: src/bin/kim_all:1313
 msgid "Flip and Flop"
 msgstr ""
 
-#: src/kim_compressandresize.desktop.in:69
+#: src/kim_cropresizerotateflipflop.desktop.in:68
 msgid "Flip vertically"
 msgstr ""
 
-#: src/kim_compressandresize.desktop.in:64
+#: src/kim_cropresizerotateflipflop.desktop.in:63
 msgid "Flop horizontally"
 msgstr ""
 
-#: src/bin/kim_all:10513
+#: src/bin/kim_all:9453
 msgid "Frame extraction mode:"
 msgstr ""
 
-#: src/bin/kim_all:10599
+#: src/bin/kim_all:9539
 msgid "Frame format must be png or jpg."
 msgstr ""
 
-#: src/bin/kim_all:10591
+#: src/bin/kim_all:9531
 msgid "Frame mode must be single, thumbnail or contact."
 msgstr ""
 
-#: src/bin/kim_all:10476
+#: src/bin/kim_all:9416
 msgid "Frame options require values."
 msgstr ""
 
-#: src/bin/kim_all:7063
+#: src/bin/kim_all:6053
 msgid "Full metadata stripping also removes ordinary metadata fields, but signed C2PA / Content Credentials may remain because ExifTool cannot guarantee their removal."
 msgstr ""
 
-#: src/bin/kim_all:11401
+#: src/bin/kim_all:10341
 msgid "GIF duration must be greater than 0 and at most 15 seconds."
 msgstr ""
 
-#: src/bin/kim_all:11405
+#: src/bin/kim_all:10345
 msgid "GIF frame rate must be 10, 12, 15 or 24."
 msgstr ""
 
-#: src/bin/kim_all:11443
+#: src/bin/kim_all:10383
 msgid "GIF interval exceeds video duration; shorten the requested interval"
 msgstr ""
 
-#: src/bin/kim_all:11413
+#: src/bin/kim_all:10353
 msgid "GIF loop must be infinite or once."
 msgstr ""
 
-#: src/bin/kim_all:11341
+#: src/bin/kim_all:10281
 msgid "GIF options require values."
 msgstr ""
 
-#: src/bin/kim_all:11523
+#: src/bin/kim_all:10463
 msgid "GIF output is invalid or contains fewer than two frames"
 msgstr ""
 
-#: src/bin/kim_all:11415
+#: src/bin/kim_all:10355
 msgid "GIF request exceeds 360 frames; shorten the duration or lower the frame rate."
 msgstr ""
 
-#: src/bin/kim_all:11463
+#: src/bin/kim_all:10403
 msgid "GIF request exceeds the 200 million output pixel-frame work limit; lower the frame rate, width or duration"
 msgstr ""
 
-#: src/bin/kim_all:11399
+#: src/bin/kim_all:10339
 msgid "GIF start must be HH:MM:SS[.sss]."
 msgstr ""
 
-#: src/bin/kim_all:11499
+#: src/bin/kim_all:10439
 msgid "GIF validation"
 msgstr ""
 
-#: src/bin/kim_all:11409
+#: src/bin/kim_all:10349
 msgid "GIF width must be 320, 480, 640 or 800."
 msgstr ""
 
-#: src/bin/kim_all:7845
+#: src/bin/kim_all:6785
 msgid "GPS removal is limited to recognized coordinate fields and cannot guarantee complete location anonymization. AI removal covers IPTC Extension DigitalSourceType AI values, AIPromptInformation, AIPromptWriterName, AISystemUsed and AISystemVersionUsed; generator-specific fields and signed C2PA / Content Credentials may remain."
 msgstr ""
 
-#: src/bin/kim_all:3969
+#: src/bin/kim_all:3494
 msgid "Gallery: a staged resource is missing or unsafe."
 msgstr ""
 
-#: src/bin/kim_all:3879
+#: src/bin/kim_all:3404
 msgid "Gallery: an image or thumbnail could not be generated and validated."
 msgstr ""
 
-#: src/bin/kim_all:3741
+#: src/bin/kim_all:3260
 msgid "Gallery: cannot create destination-local staging."
 msgstr ""
 
-#: src/bin/kim_all:3973
+#: src/bin/kim_all:3498
 msgid "Gallery: cannot finalize the staged output."
 msgstr ""
 
-#: src/bin/kim_all:3961
+#: src/bin/kim_all:3486
 msgid "Gallery: cannot finish the HTML page."
 msgstr ""
 
-#: src/bin/kim_all:3913
+#: src/bin/kim_all:3438
 msgid "Gallery: cannot finish the HTML template."
 msgstr ""
 
-#: src/bin/kim_all:3787
+#: src/bin/kim_all:3306
 msgid "Gallery: cannot initialize the HTML page."
 msgstr ""
 
-#: src/bin/kim_all:3760
+#: src/bin/kim_all:3279
 msgid "Gallery: cannot locate the dispatcher resources."
 msgstr ""
 
-#: src/bin/kim_all:3768
+#: src/bin/kim_all:3287
 msgid "Gallery: cannot read the HTML template."
 msgstr ""
 
-#: src/bin/kim_all:3754
+#: src/bin/kim_all:3273
 msgid "Gallery: cannot read the current date."
 msgstr ""
 
-#: src/bin/kim_all:3898
+#: src/bin/kim_all:3423
 msgid "Gallery: cannot write the HTML gallery."
 msgstr ""
 
-#: src/bin/kim_all:3801
+#: src/bin/kim_all:3320
 msgid "Gallery: cannot write the HTML page."
 msgstr ""
 
-#: src/bin/kim_all:3707
+#: src/bin/kim_all:3226
 msgid "Gallery: columns must be a positive number."
 msgstr ""
 
-#: src/bin/kim_all:3748
+#: src/bin/kim_all:3267
 msgid "Gallery: failed to create owned staging directories."
 msgstr ""
 
-#: src/bin/kim_all:3965
+#: src/bin/kim_all:3490
 msgid "Gallery: generated HTML is empty."
 msgstr ""
 
-#: src/bin/kim_all:3981
+#: src/bin/kim_all:3506
 msgid "Gallery: publication failed; existing directories were preserved."
 msgstr ""
 
-#: src/bin/kim_all:3845 src/bin/kim_all:3863
+#: src/bin/kim_all:3370 src/bin/kim_all:3388
 msgid "Gallery: publication interrupted; no gallery was published."
 msgstr ""
 
-#: src/bin/kim_all:3633
+#: src/bin/kim_all:3152
 msgid "Gallery: select regular, unambiguous image files."
 msgstr ""
 
-#: src/bin/kim_all:3715
+#: src/bin/kim_all:3234
 msgid "Gallery: selected output folder is unavailable."
 msgstr ""
 
@@ -1285,7 +1201,7 @@ msgstr ""
 msgid "Higher quality generally preserves more detail but creates larger files. Lower quality generally makes smaller files but may lose detail. Results vary by image and format."
 msgstr ""
 
-#: src/bin/kim_all:6529
+#: src/bin/kim_all:5501
 msgid "How should KIMng save the results?"
 msgstr ""
 
@@ -1293,23 +1209,23 @@ msgstr ""
 msgid "Image Capture Date"
 msgstr ""
 
-#: src/bin/kim_all:1417
+#: src/bin/kim_all:1316
 msgid "Image Capture Dates"
 msgstr ""
 
-#: src/bin/kim_all:8224
+#: src/bin/kim_all:7165
 msgid "Image capture date update failed; no incomplete output was published."
 msgstr ""
 
-#: src/bin/kim_all:8378
+#: src/bin/kim_all:7318
 msgid "Image capture time only"
 msgstr ""
 
-#: src/bin/kim_all:8378
+#: src/bin/kim_all:7318
 msgid "Image capture, creation and modification dates"
 msgstr ""
 
-#: src/bin/kim_all:11690
+#: src/bin/kim_all:10602
 msgid "ImageMagick, ExifTool and setsid are required to prepare cancellable color-managed slideshow frames."
 msgstr ""
 
@@ -1321,327 +1237,306 @@ msgstr ""
 msgid "Include image capture date"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:195
-msgid "Inspecting file content…"
+#: src/bin/kim_extensions_dialog.py:583
+msgid "Inspecting selected images…"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:73 src/bin/kim_extensions_dialog.py:140
+#: src/bin/kim_extensions_dialog.py:73
 msgid "Inspection failure"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:217
-msgid "Inspection finished. Originals are unchanged."
+#: src/bin/kim_extensions_dialog.py:623
+msgid "Inspection uses file content. Unknown formats are not necessarily corrupt."
 msgstr ""
 
-#: src/bin/kim_all:4110
-msgid "Interrupted files:"
-msgstr ""
-
-#: src/bin/kim_all:4105
-msgid "Interrupted:"
-msgstr ""
-
-#: src/bin/kim_all:10560
+#: src/bin/kim_all:9500
 msgid "Invalid frame extraction options."
 msgstr ""
 
-#: src/bin/kim_all:10550
+#: src/bin/kim_all:9490
 msgid "Invalid per-video timestamps."
 msgstr ""
 
-#: src/bin/kim_all:11389
+#: src/bin/kim_all:10329
 msgid "Invalid video GIF settings."
 msgstr ""
 
-#: src/bin/kim_all:2972
+#: src/bin/kim_all:2408
 msgid "JPEG 2000 lossy quality must be between 1 and 100."
 msgstr ""
 
-#: src/bin/kim_all:2967
+#: src/bin/kim_all:2403
 msgid "JPEG 2000 mode must be lossless or lossy."
 msgstr ""
 
-#: src/bin/kim_all:2979
+#: src/bin/kim_all:2415
 msgid "JPEG 2000 mode options apply only to JP2 output."
 msgstr ""
 
-#: src/bin/kim_all:2726
+#: src/bin/kim_compress_core.py:575
 msgid "JPEG Huffman optimization:"
 msgstr ""
 
-#: src/bin/kim_all:2724
+#: src/bin/kim_all:2424
+msgid "JPEG XL requires the distribution JPEG XL tools package (cjxl, djxl and jxlinfo)."
+msgstr ""
+
+#: src/bin/kim_compress_core.py:573
 msgid "JPEG quality:"
 msgstr ""
 
-#: src/bin/kim_all:2958
+#: src/bin/kim_all:2394
 msgid "JPEG scan and optimization options require JPEG output."
 msgstr ""
 
-#: src/kim_webexport.desktop.in:14
+#: src/kim_webexport.desktop.in:13
 msgid "JPEG · Large (2048 px)"
 msgstr ""
 
-#: src/kim_webexport.desktop.in:19
+#: src/kim_webexport.desktop.in:18
 msgid "JPEG · Medium (1200 px)"
 msgstr ""
 
-#: src/kim_webexport.desktop.in:24
+#: src/kim_webexport.desktop.in:23
 msgid "JPEG · Small (640 px)"
 msgstr ""
 
-#: src/bin/kim_all:1379
+#: src/bin/kim_all:1278
 msgid "KDialog or qdbus is unavailable. Processing stopped."
 msgstr ""
 
-#: src/bin/kim_all:1389
+#: src/bin/kim_all:1288
 msgid "KDialog returned an invalid progress reference. Processing stopped."
 msgstr ""
 
-#: src/bin/kim_all:264 src/bin/kim_all:519 src/bin/kim_all:524
-#: src/bin/kim_all:537 src/bin/kim_all:1278 src/bin/kim_all:2097
-#: src/bin/kim_all:2937 src/bin/kim_all:2943 src/bin/kim_all:2947
-#: src/bin/kim_all:3039 src/bin/kim_all:3053 src/bin/kim_all:3086
-#: src/bin/kim_all:3100 src/bin/kim_all:3176 src/bin/kim_all:3283
-#: src/bin/kim_all:3569 src/bin/kim_all:3633 src/bin/kim_all:3707
-#: src/bin/kim_all:3715 src/bin/kim_all:3816 src/bin/kim_all:3844
-#: src/bin/kim_all:3862 src/bin/kim_all:3878 src/bin/kim_all:3897
-#: src/bin/kim_all:3905 src/bin/kim_all:3976 src/bin/kim_all:3980
-#: src/bin/kim_all:3988 src/bin/kim_all:4212 src/bin/kim_all:4224
-#: src/bin/kim_all:4229 src/bin/kim_all:4242 src/bin/kim_all:4446
-#: src/bin/kim_all:4477 src/bin/kim_all:4485 src/bin/kim_all:4534
-#: src/bin/kim_all:4555 src/bin/kim_all:4560 src/bin/kim_all:4570
-#: src/bin/kim_all:4576 src/bin/kim_all:4584 src/bin/kim_all:5057
-#: src/bin/kim_all:5222 src/bin/kim_all:5289 src/bin/kim_all:5471
-#: src/bin/kim_all:5596 src/bin/kim_all:5612 src/bin/kim_all:5814
-#: src/bin/kim_all:6001 src/bin/kim_all:6030 src/bin/kim_all:6042
-#: src/bin/kim_all:6052 src/bin/kim_all:6098 src/bin/kim_all:6219
-#: src/bin/kim_all:6225 src/bin/kim_all:6231 src/bin/kim_all:6279
-#: src/bin/kim_all:6286 src/bin/kim_all:6292 src/bin/kim_all:6300
-#: src/bin/kim_all:6308 src/bin/kim_all:6309 src/bin/kim_all:6373
-#: src/bin/kim_all:6392 src/bin/kim_all:6529 src/bin/kim_all:6873
-#: src/bin/kim_all:7063 src/bin/kim_all:7071 src/bin/kim_all:7104
-#: src/bin/kim_all:7300 src/bin/kim_all:7845 src/bin/kim_all:7851
-#: src/bin/kim_all:7972 src/bin/kim_all:8281 src/bin/kim_all:8335
-#: src/bin/kim_all:8377 src/bin/kim_all:8378 src/bin/kim_all:8400
-#: src/bin/kim_all:8404 src/bin/kim_all:8453 src/bin/kim_all:8591
-#: src/bin/kim_all:8595 src/bin/kim_all:8781 src/bin/kim_all:8804
-#: src/bin/kim_all:8819 src/bin/kim_all:8843 src/bin/kim_all:8897
-#: src/bin/kim_all:9048 src/bin/kim_all:9061 src/bin/kim_all:9069
-#: src/bin/kim_all:9082 src/bin/kim_all:9095 src/bin/kim_all:9185
-#: src/bin/kim_all:9189 src/bin/kim_all:9193 src/bin/kim_all:9196
-#: src/bin/kim_all:9199 src/bin/kim_all:9203 src/bin/kim_all:9207
-#: src/bin/kim_all:9212 src/bin/kim_all:9226 src/bin/kim_all:9241
-#: src/bin/kim_all:9257 src/bin/kim_all:9268 src/bin/kim_all:9275
-#: src/bin/kim_all:9288 src/bin/kim_all:9291 src/bin/kim_all:9294
-#: src/bin/kim_all:9297 src/bin/kim_all:9469 src/bin/kim_all:9473
-#: src/bin/kim_all:10075 src/bin/kim_all:10079 src/bin/kim_all:10098
-#: src/bin/kim_all:10107 src/bin/kim_all:10121 src/bin/kim_all:10138
-#: src/bin/kim_all:10146 src/bin/kim_all:10152 src/bin/kim_all:10159
-#: src/bin/kim_all:10185 src/bin/kim_all:10192 src/bin/kim_all:10197
-#: src/bin/kim_all:10204 src/bin/kim_all:10215 src/bin/kim_all:10220
-#: src/bin/kim_all:10221 src/bin/kim_all:10226 src/bin/kim_all:10234
-#: src/bin/kim_all:10255 src/bin/kim_all:10258 src/bin/kim_all:10449
-#: src/bin/kim_all:10794 src/bin/kim_all:10810 src/bin/kim_all:10888
-#: src/bin/kim_all:10912 src/bin/kim_all:10919 src/bin/kim_all:11138
-#: src/bin/kim_all:11154 src/bin/kim_all:11168 src/bin/kim_all:11250
-#: src/bin/kim_all:11318 src/bin/kim_all:11325 src/bin/kim_all:11424
-#: src/bin/kim_all:11440 src/bin/kim_all:11483 src/bin/kim_all:11507
-#: src/bin/kim_all:11534 src/bin/kim_all:11541 src/bin/kim_all:11761
-#: src/bin/kim_all:11765 src/bin/kim_all:11775 src/bin/kim_all:11790
-#: src/bin/kim_all:11795 src/bin/kim_all:11804 src/bin/kim_all:11808
-#: src/bin/kim_all:11817 src/bin/kim_all:11843 src/bin/kim_all:11866
-#: src/bin/kim_all:11897 src/bin/kim_all:11916
+#: src/bin/kim_all:284 src/bin/kim_all:518 src/bin/kim_all:523
+#: src/bin/kim_all:536 src/bin/kim_all:1177 src/bin/kim_all:2037
+#: src/bin/kim_all:2373 src/bin/kim_all:2379 src/bin/kim_all:2383
+#: src/bin/kim_all:2452 src/bin/kim_all:2481 src/bin/kim_all:2518
+#: src/bin/kim_all:2532 src/bin/kim_all:2663 src/bin/kim_all:2781
+#: src/bin/kim_all:3088 src/bin/kim_all:3152 src/bin/kim_all:3226
+#: src/bin/kim_all:3234 src/bin/kim_all:3335 src/bin/kim_all:3369
+#: src/bin/kim_all:3387 src/bin/kim_all:3403 src/bin/kim_all:3422
+#: src/bin/kim_all:3430 src/bin/kim_all:3501 src/bin/kim_all:3505
+#: src/bin/kim_all:3513 src/bin/kim_all:3650 src/bin/kim_all:3662
+#: src/bin/kim_all:3667 src/bin/kim_all:3680 src/bin/kim_all:3884
+#: src/bin/kim_all:3915 src/bin/kim_all:3923 src/bin/kim_all:3972
+#: src/bin/kim_all:3993 src/bin/kim_all:3998 src/bin/kim_all:4008
+#: src/bin/kim_all:4014 src/bin/kim_all:4022 src/bin/kim_all:4497
+#: src/bin/kim_all:4666 src/bin/kim_all:4740 src/bin/kim_all:4923
+#: src/bin/kim_all:5048 src/bin/kim_all:5064 src/bin/kim_all:5318
+#: src/bin/kim_all:5355 src/bin/kim_all:5501 src/bin/kim_all:5863
+#: src/bin/kim_all:6053 src/bin/kim_all:6061 src/bin/kim_all:6094
+#: src/bin/kim_all:6290 src/bin/kim_all:6785 src/bin/kim_all:6791
+#: src/bin/kim_all:6912 src/bin/kim_all:7222 src/bin/kim_all:7275
+#: src/bin/kim_all:7317 src/bin/kim_all:7318 src/bin/kim_all:7340
+#: src/bin/kim_all:7344 src/bin/kim_all:7393 src/bin/kim_all:7531
+#: src/bin/kim_all:7535 src/bin/kim_all:7721 src/bin/kim_all:7744
+#: src/bin/kim_all:7759 src/bin/kim_all:7783 src/bin/kim_all:7837
+#: src/bin/kim_all:7988 src/bin/kim_all:8001 src/bin/kim_all:8009
+#: src/bin/kim_all:8022 src/bin/kim_all:8035 src/bin/kim_all:8125
+#: src/bin/kim_all:8129 src/bin/kim_all:8133 src/bin/kim_all:8136
+#: src/bin/kim_all:8139 src/bin/kim_all:8143 src/bin/kim_all:8147
+#: src/bin/kim_all:8152 src/bin/kim_all:8166 src/bin/kim_all:8181
+#: src/bin/kim_all:8197 src/bin/kim_all:8208 src/bin/kim_all:8215
+#: src/bin/kim_all:8228 src/bin/kim_all:8231 src/bin/kim_all:8234
+#: src/bin/kim_all:8237 src/bin/kim_all:8409 src/bin/kim_all:8413
+#: src/bin/kim_all:9015 src/bin/kim_all:9019 src/bin/kim_all:9038
+#: src/bin/kim_all:9047 src/bin/kim_all:9061 src/bin/kim_all:9078
+#: src/bin/kim_all:9086 src/bin/kim_all:9092 src/bin/kim_all:9099
+#: src/bin/kim_all:9125 src/bin/kim_all:9132 src/bin/kim_all:9137
+#: src/bin/kim_all:9144 src/bin/kim_all:9155 src/bin/kim_all:9160
+#: src/bin/kim_all:9161 src/bin/kim_all:9166 src/bin/kim_all:9174
+#: src/bin/kim_all:9195 src/bin/kim_all:9198 src/bin/kim_all:9389
+#: src/bin/kim_all:9734 src/bin/kim_all:9750 src/bin/kim_all:9828
+#: src/bin/kim_all:9852 src/bin/kim_all:9859 src/bin/kim_all:10078
+#: src/bin/kim_all:10094 src/bin/kim_all:10108 src/bin/kim_all:10190
+#: src/bin/kim_all:10258 src/bin/kim_all:10265 src/bin/kim_all:10364
+#: src/bin/kim_all:10380 src/bin/kim_all:10423 src/bin/kim_all:10447
+#: src/bin/kim_all:10474 src/bin/kim_all:10481 src/bin/kim_all:10673
+#: src/bin/kim_all:10677 src/bin/kim_all:10687 src/bin/kim_all:10702
+#: src/bin/kim_all:10707 src/bin/kim_all:10716 src/bin/kim_all:10720
+#: src/bin/kim_all:10729 src/bin/kim_all:10755 src/bin/kim_all:10778
+#: src/bin/kim_all:10809 src/bin/kim_all:10828
 msgid "KIMng"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:154
-msgid "KIMng - Check and correct extensions"
+#: src/bin/kim_extensions_dialog.py:577 src/bin/kim_extensions_dialog.py:866
+msgid "KIMng - Check extensions"
 msgstr ""
 
-#: src/bin/kim_all:2638
-msgid "KIMng - Compressing file: "
-msgstr ""
-
-#: src/bin/kim_job.py:253
+#: src/bin/kim_job.py:630
 msgid "KIMng - Compression results"
 msgstr ""
 
-#: src/kim_video_av1.desktop.in:9
+#: src/kim_video_av1.desktop.in:7
 msgid "KIMng - Convert Video: AV1"
 msgstr ""
 
-#: src/kim_video_h264.desktop.in:9
+#: src/kim_video_h264.desktop.in:7
 msgid "KIMng - Convert Video: H.264"
 msgstr ""
 
-#: src/kim_compressandresizevideo.desktop.in:9
+#: src/kim_video_h265.desktop.in:7
 msgid "KIMng - Convert Video: H.265"
 msgstr ""
 
-#: src/kim_convertandrotate.desktop.in:9
+#: src/kim_convertcompress.desktop.in:7
 msgid "KIMng - Convert/Compress"
 msgstr ""
 
-#: src/bin/kim_all:3368
+#: src/bin/kim_all:2871
 msgid "KIMng - Converting animated image: "
 msgstr ""
 
-#: src/bin/kim_all:3173
+#: src/bin/kim_all:2660
 msgid "KIMng - Converting file: "
 msgstr ""
 
-#: src/bin/kim_all:4113
-msgid "KIMng - Correctly named copies"
-msgstr ""
-
-#: src/kim_publication.desktop.in:9 src/kim_publication_icons.desktop.in:10
+#: src/kim_createpublish.desktop.in:7
 msgid "KIMng - Create/Publish"
 msgstr ""
 
-#: src/bin/kim_all:11417
+#: src/bin/kim_all:10357
 msgid "KIMng - Creating video GIFs…"
 msgstr ""
 
-#: src/bin/kim_all:8620 src/bin/kim_all:8627 src/bin/kim_all:8650
+#: src/kim_cropresizerotateflipflop.desktop.in:7
+msgid "KIMng - Crop/Resize/Rotate"
+msgstr ""
+
+#: src/bin/kim_all:7560 src/bin/kim_all:7567 src/bin/kim_all:7590
 msgid "KIMng - Date synchronization"
 msgstr ""
 
-#: src/bin/kim_all:10964
+#: src/bin/kim_all:9904
 msgid "KIMng - Extract audio"
 msgstr ""
 
-#: src/bin/kim_all:10787
+#: src/bin/kim_all:9727
 msgid "KIMng - Extracting video frames…"
 msgstr ""
 
-#: src/bin/kim_all:3733 src/bin/kim_all:5793 src/bin/kim_all:6109
-#: src/bin/kim_all:7079 src/bin/kim_all:7860 src/bin/kim_all:8285
-#: src/bin/kim_all:8406 src/bin/kim_all:8848 src/bin/kim_all:9230
+#: src/bin/kim_all:3252 src/bin/kim_all:5298 src/bin/kim_all:6069
+#: src/bin/kim_all:6800 src/bin/kim_all:7226 src/bin/kim_all:7346
+#: src/bin/kim_all:7788 src/bin/kim_all:8170
 msgid "KIMng - Initialising ..."
 msgstr ""
 
-#: src/bin/kim_all:10066
+#: src/bin/kim_all:9006
 msgid "KIMng - Initializing video transcode…"
 msgstr ""
 
-#: src/kim_location.desktop.in:9
+#: src/kim_locationgps.desktop.in:7
 msgid "KIMng - Location/GPS"
 msgstr ""
 
-#: src/kim_metadata.desktop.in:9
+#: src/kim_metadataorganize.desktop.in:7
 msgid "KIMng - Metadata/Organize"
 msgstr ""
 
-#: src/bin/kim_all:3397
+#: src/bin/kim_all:2900
 msgid "KIMng - Photoshop to PDF"
 msgstr ""
 
-#: src/bin/kim_all:5279
+#: src/bin/kim_all:4728
 msgid "KIMng - Planning renames ..."
 msgstr ""
 
-#: src/bin/kim_all:2196
+#: src/bin/kim_all:2136
 msgid "KIMng - Preparing PDF album sources…"
 msgstr ""
 
-#: src/bin/kim_all:6113
-msgid "KIMng - Preparing email image: "
-msgstr ""
-
-#: src/bin/kim_all:11758
+#: src/bin/kim_all:10670
 msgid "KIMng - Preparing image:"
 msgstr ""
 
-#: src/bin/kim_all:11753
+#: src/bin/kim_all:10665
 msgid "KIMng - Preparing slideshow…"
 msgstr ""
 
-#: src/bin/kim_all:3813 src/bin/kim_all:6612 src/bin/kim_all:8895
-#: src/bin/kim_all:9240
+#: src/bin/kim_all:3332 src/bin/kim_all:5588 src/bin/kim_all:7835
+#: src/bin/kim_all:8180
 msgid "KIMng - Processing file: "
 msgstr ""
 
-#: src/bin/kim_all:11131
+#: src/bin/kim_all:10071
 msgid "KIMng - Processing video audio…"
 msgstr ""
 
-#: src/kim_recipes.desktop.in:9
+#: src/kim_recipes.desktop.in:7
 msgid "KIMng - Recipes"
 msgstr ""
 
-#: src/bin/kim_all:5368
+#: src/bin/kim_all:4819
 msgid "KIMng - Renaming file: "
 msgstr ""
 
-#: src/kim_compressandresize.desktop.in:9
-msgid "KIMng - Resize/Crop/Rotate"
-msgstr ""
-
-#: src/bin/kim_all:5811
+#: src/bin/kim_all:5315
 msgid "KIMng - Resizing file: "
 msgstr ""
 
-#: src/bin/kim_all:8166 src/bin/kim_all:8182 src/bin/kim_all:8228
+#: src/bin/kim_all:7106 src/bin/kim_all:7122 src/bin/kim_all:7169
 msgid "KIMng - Set dates"
 msgstr ""
 
-#: src/bin/kim_all:8288
+#: src/bin/kim_all:7229
 msgid "KIMng - Setting rights: "
 msgstr ""
 
-#: src/kim_information.desktop.in:9
+#: src/kim_settingsabout.desktop.in:7
 msgid "KIMng - Settings/About"
 msgstr ""
 
-#: src/bin/kim_all:8409
+#: src/bin/kim_all:7349
 msgid "KIMng - Shifting camera time: "
 msgstr ""
 
-#: src/bin/kim_all:7100
+#: src/bin/kim_all:6090
 msgid "KIMng - Stripping metadata from file: "
 msgstr ""
 
-#: src/bin/kim_all:8666
+#: src/bin/kim_all:7606
 msgid "KIMng - Synchronizing date: "
 msgstr ""
 
-#: src/bin/kim_all:8653
+#: src/bin/kim_all:7593
 msgid "KIMng - Synchronizing image capture dates…"
 msgstr ""
 
-#: src/bin/kim_all:10072
+#: src/bin/kim_all:9012
 msgid "KIMng - Transcoding video:"
 msgstr ""
 
-#: src/bin/kim_all:6590
+#: src/bin/kim_all:5566
 msgid "KIMng - Transforming images ..."
 msgstr ""
 
-#: src/bin/kim_all:7868
+#: src/bin/kim_all:6808
 msgid "KIMng - Updating metadata: "
 msgstr ""
 
-#: src/bin/kim_all:3391
+#: src/bin/kim_all:2894
 msgid "KIMng - Validating animated PNG: "
 msgstr ""
 
-#: src/bin/kim_all:11422
+#: src/bin/kim_all:10362
 msgid "KIMng - Video GIF:"
 msgstr ""
 
-#: src/kim_videoutilities.desktop.in:9
+#: src/kim_video_utilities.desktop.in:7
 msgid "KIMng - Video Utilities"
 msgstr ""
 
-#: src/bin/kim_all:11136
+#: src/bin/kim_all:10076
 msgid "KIMng - Video audio:"
 msgstr ""
 
-#: src/bin/kim_all:10792
+#: src/bin/kim_all:9732
 msgid "KIMng - Video frame:"
 msgstr ""
 
-#: src/kim_webexport.desktop.in:9
+#: src/kim_webexport.desktop.in:7
 msgid "KIMng - Web Export"
 msgstr ""
 
@@ -1653,15 +1548,19 @@ msgstr ""
 msgid "KIMng uses Photoshop's saved composite when available, or ImageMagick's best-effort reconstruction. Complex layers and effects may look different. Your original PSD is never modified."
 msgstr ""
 
-#: src/bin/kim_all:2621
+#: src/bin/kim_compress.py:249 src/bin/kim_compress.py:292
+#: src/bin/kim_compress.py:297 src/bin/kim_compress.py:321
+#: src/bin/kim_compress.py:331 src/bin/kim_compress.py:379
+#: src/bin/kim_compress.py:419 src/bin/kim_compress.py:515
+#: src/bin/kim_compress.py:524 src/bin/kim_compress.py:544
 msgid "KIMng – Compress"
 msgstr ""
 
-#: src/bin/kim_all:3148
+#: src/bin/kim_all:2635
 msgid "KIMng – Convert"
 msgstr ""
 
-#: src/bin/kim_all:526
+#: src/bin/kim_all:525
 msgid "Keep originals unchanged"
 msgstr ""
 
@@ -1669,15 +1568,15 @@ msgstr ""
 msgid "Large"
 msgstr ""
 
-#: src/kim_information.desktop.in:19
+#: src/kim_settingsabout.desktop.in:23
 msgid "License"
 msgstr ""
 
-#: src/bin/kim_all:10106
+#: src/bin/kim_all:9046
 msgid "MP4 cannot replace a source with a different filename extension; choose Create new files"
 msgstr ""
 
-#: src/bin/kim_all:2360
+#: src/bin/kim_compress_core.py:218
 msgid "Maximum"
 msgstr ""
 
@@ -1685,39 +1584,35 @@ msgstr ""
 msgid "Medium"
 msgstr ""
 
-#: src/bin/kim_all:5199
+#: src/bin/kim_all:4650
 msgid "Minimum number width (1-18):"
 msgstr ""
 
-#: src/bin/kim_all:5143
+#: src/bin/kim_all:4594
 msgid "Missing EXIF Dates"
 msgstr ""
 
-#: src/bin/kim_all:2721 src/bin/kim_all:2722
+#: src/bin/kim_compress_core.py:570 src/bin/kim_compress_core.py:571
 msgid "No"
 msgstr ""
 
-#: src/bin/kim_all:10831 src/bin/kim_all:11215
+#: src/bin/kim_all:9771 src/bin/kim_all:10155
 msgid "No approved output filename; review the operation again."
 msgstr ""
 
-#: src/bin/kim_job.py:242
+#: src/bin/kim_job.py:619
 msgid "No outputs were successfully published; size savings are not applicable."
 msgstr ""
 
-#: src/bin/kim_all:11811
+#: src/bin/kim_all:10723
 msgid "No slideshow frames prepared."
 msgstr ""
 
-#: src/bin/kim_all:9847
+#: src/bin/kim_all:8787
 msgid "No supported AV1 encoder is available (libsvtav1 or libaom-av1)."
 msgstr ""
 
-#: src/bin/kim_all:6373
-msgid "No supported mail client was found. Prepared images are kept here; attach them manually and delete the folder when finished:"
-msgstr ""
-
-#: src/bin/kim_all:8616
+#: src/bin/kim_all:7556
 msgid "No valid destination date can be calculated. No date was changed. Use Set Image Capture Date… or choose an explicit camera timezone."
 msgstr ""
 
@@ -1725,63 +1620,63 @@ msgstr ""
 msgid "None"
 msgstr ""
 
-#: src/bin/kim_job.py:237
+#: src/bin/kim_job.py:614
 msgid "Not applicable (zero original size)"
-msgstr ""
-
-#: src/bin/kim_all:4106
-msgid "Not scheduled:"
 msgstr ""
 
 #: src/bin/kim_ui.py:30
 msgid "Optimize JPEG Huffman Coding"
 msgstr ""
 
-#: src/bin/kim_all:535
+#: src/bin/kim_all:534
 msgid "Original files will be replaced without backup. KIMng cannot undo this operation."
 msgstr ""
 
-#: src/bin/kim_job.py:234
+#: src/bin/kim_job.py:611
 msgid "Original total size:"
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:302
+msgid "Originals will be kept."
 msgstr ""
 
 #: src/bin/kim_ui.py:33
 msgid "Output Filename / Location"
 msgstr ""
 
-#: src/bin/kim_job.py:235
+#: src/bin/kim_job.py:612
 msgid "Output total size:"
 msgstr ""
 
-#: src/bin/kim_all:495
+#: src/bin/kim_all:494
 msgid "Overwrite original images or existing output files?"
 msgstr ""
 
-#: src/bin/kim_all:449 src/bin/kim_all:527
+#: src/bin/kim_all:448 src/bin/kim_all:526
 msgid "Overwrite originals (confirmation required)"
 msgstr ""
 
-#: src/bin/kim_all:480
+#: src/bin/kim_all:479
 msgid "Overwrite the selected original files?"
 msgstr ""
 
-#: src/bin/kim_all:531
+#: src/bin/kim_all:530
 msgid "Overwrite the selected original images?"
 msgstr ""
 
-#: src/bin/kim_all:5182
+#: src/bin/kim_all:4633
 msgid "Overwrite with:"
 msgstr ""
 
-#: src/kim_webexport.desktop.in:29
+#: src/kim_webexport.desktop.in:28
 msgid "PNG · Large (2048 px)"
 msgstr ""
 
-#: src/kim_webexport.desktop.in:34
+#: src/kim_webexport.desktop.in:33
 msgid "PNG · Medium (1200 px)"
 msgstr ""
 
-#: src/kim_webexport.desktop.in:39
+#: src/kim_webexport.desktop.in:38
 msgid "PNG · Small (640 px)"
 msgstr ""
 
@@ -1789,127 +1684,123 @@ msgstr ""
 msgid "PSD Compatibility"
 msgstr ""
 
-#: src/bin/kim_job.py:238
+#: src/bin/kim_job.py:615
 msgid "Percentage increased:"
 msgstr ""
 
-#: src/bin/kim_job.py:238
+#: src/bin/kim_job.py:615
 msgid "Percentage saved:"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:253
-msgid "Planned destination"
+#: src/bin/kim_extensions_dialog.py:313
+msgid "Planned"
 msgstr ""
 
-#: src/bin/kim_all:4269
+#: src/bin/kim_all:3707
 msgid "Planning automatic contact-sheet pages…"
 msgstr ""
 
-#: src/bin/kim_all:8196
+#: src/bin/kim_all:7136
 msgid "Planning date change:"
 msgstr ""
 
-#: src/bin/kim_all:5177
+#: src/bin/kim_all:4628
 msgid "Prefix to add:"
 msgstr ""
 
-#: src/bin/kim_all:2236
+#: src/bin/kim_all:2179
 msgid "Preparing PDF output destination…"
 msgstr ""
 
-#: src/bin/kim_all:2038 src/bin/kim_all:2208
+#: src/bin/kim_all:1973 src/bin/kim_all:2148
 msgid "Preparing and validating source images"
 msgstr ""
 
-#: src/bin/kim_all:3148
+#: src/bin/kim_all:2635
 msgid "Preparing selected images…"
 msgstr ""
 
-#: src/bin/kim_all:4236 src/bin/kim_all:4481 src/bin/kim_all:4566
+#: src/bin/kim_all:3674 src/bin/kim_all:3919 src/bin/kim_all:4004
 msgid "Preparing source images…"
 msgstr ""
 
-#: src/bin/kim_all:8396
+#: src/bin/kim_all:7336
 msgid "Preview camera-time adjustment"
 msgstr ""
 
-#: src/bin/kim_all:4507
+#: src/bin/kim_all:3945
 msgid "Print: ImageMagick failed or produced an invalid PDF."
 msgstr ""
 
-#: src/bin/kim_all:4511
+#: src/bin/kim_all:3949
 msgid "Print: PDF publication failed; existing files were preserved."
 msgstr ""
 
-#: src/bin/kim_all:4485
+#: src/bin/kim_all:3923
 msgid "Print: an input image could not be inspected."
 msgstr ""
 
-#: src/bin/kim_all:4477
+#: src/bin/kim_all:3915
 msgid "Print: approved destination is unavailable. Review the destination again."
 msgstr ""
 
-#: src/bin/kim_all:4496
+#: src/bin/kim_all:3934
 msgid "Print: cannot create destination-local staging."
 msgstr ""
 
-#: src/bin/kim_all:4508
+#: src/bin/kim_all:3946
 msgid "Print: publication interrupted; no output was written."
 msgstr ""
 
-#: src/bin/kim_all:4446
+#: src/bin/kim_all:3884
 msgid "Print: select regular, unambiguous image files."
-msgstr ""
-
-#: src/bin/kim_all:6308
-msgid "Processing stopped. Completed attachments were kept here (not attached):"
 msgstr ""
 
 #: src/bin/kim_ui.py:29
 msgid "Progressive JPEG"
 msgstr ""
 
-#: src/bin/kim_all:2725
+#: src/bin/kim_compress_core.py:574
 msgid "Progressive JPEG:"
 msgstr ""
 
-#: src/bin/kim_all:8629
+#: src/bin/kim_all:7569
 msgid "Proposed DateTimeOriginal:"
 msgstr ""
 
-#: src/bin/kim_all:8622
+#: src/bin/kim_all:7562
 msgid "Proposed local filesystem time:"
 msgstr ""
 
-#: src/bin/kim_all:2284
+#: src/bin/kim_all:2227
 msgid "Publishing completed PDF…"
 msgstr ""
 
-#: src/bin/kim_all:4428 src/bin/kim_all:4509 src/bin/kim_all:4620
+#: src/bin/kim_all:3866 src/bin/kim_all:3947 src/bin/kim_all:4058
 msgid "Publishing completed output…"
 msgstr ""
 
-#: src/bin/kim_all:9451
+#: src/bin/kim_all:8391
 msgid "Python 3 with PySide6 is required. Install PySide6 for the python3 on PATH, then try again."
 msgstr ""
 
-#: src/bin/kim_all:8724
+#: src/bin/kim_all:7664
 msgid "RAW metadata editing is unsupported"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:156
-msgid "Read-only inspection. Unknown format does not mean corrupt. Folder scans are nonrecursive."
+#: src/bin/kim_extensions_dialog.py:401 src/bin/kim_extensions_dialog.py:408
+msgid "Ready"
 msgstr ""
 
-#: src/kim_recipes.desktop.in:19
+#: src/kim_recipes.desktop.in:18
 msgid "Recipe editor…"
 msgstr ""
 
-#: src/bin/kim_all:2361
+#: src/bin/kim_compress_core.py:221
 msgid "Recommended"
 msgstr ""
 
-#: src/kim_location.desktop.in:29
+#: src/kim_locationgps.desktop.in:28
 msgid "Reduce exact GPS location…"
 msgstr ""
 
@@ -1917,15 +1808,15 @@ msgstr ""
 msgid "Remove All Metadata"
 msgstr ""
 
-#: src/kim_location.desktop.in:24
+#: src/kim_locationgps.desktop.in:23
 msgid "Remove GPS metadata…"
 msgstr ""
 
-#: src/bin/kim_all:1418
+#: src/bin/kim_all:1317
 msgid "Remove Metadata"
 msgstr ""
 
-#: src/kim_videoutilities.desktop.in:29
+#: src/kim_video_utilities.desktop.in:28
 msgid "Remove audio (copy video)"
 msgstr ""
 
@@ -1933,63 +1824,63 @@ msgstr ""
 msgid "Removes embedded information such as camera details, dates, GPS, copyright and color profiles. Use the more specific removal options if you want to keep other information."
 msgstr ""
 
-#: src/bin/kim_all:1419 src/bin/kim_all:5103 src/bin/kim_all:5121
+#: src/bin/kim_all:1318 src/bin/kim_all:4555 src/bin/kim_all:4573
 msgid "Rename Images"
 msgstr ""
 
-#: src/bin/kim_all:5233
+#: src/bin/kim_all:4676
 msgid "Rename destination"
 msgstr ""
 
-#: src/kim_metadata.desktop.in:34
+#: src/kim_metadataorganize.desktop.in:38
 msgid "Rename images…"
 msgstr ""
 
-#: src/bin/kim_all:452
+#: src/bin/kim_all:451
 msgid "Rename selected originals (confirmation required)"
 msgstr ""
 
-#: src/bin/kim_all:485
+#: src/bin/kim_all:484
 msgid "Rename selected originals and remove their old filenames?"
 msgstr ""
 
-#: src/bin/kim_all:2264
+#: src/bin/kim_all:2207
 msgid "Rendering PDF document"
 msgstr ""
 
-#: src/bin/kim_all:2254
+#: src/bin/kim_all:2197
 msgid "Rendering album caption"
 msgstr ""
 
-#: src/bin/kim_all:4413
+#: src/bin/kim_all:3851
 msgid "Rendering contact-sheet PDF…"
 msgstr ""
 
-#: src/bin/kim_all:4397 src/bin/kim_all:4400
+#: src/bin/kim_all:3835 src/bin/kim_all:3838
 msgid "Rendering contact-sheet page"
 msgstr ""
 
-#: src/bin/kim_all:4358
+#: src/bin/kim_all:3796
 msgid "Rendering contact-sheet thumbnail"
 msgstr ""
 
-#: src/bin/kim_all:4595
+#: src/bin/kim_all:4033
 msgid "Rendering multi-page TIFF…"
 msgstr ""
 
-#: src/bin/kim_all:4499
+#: src/bin/kim_all:3937
 msgid "Rendering print-layout PDF…"
 msgstr ""
 
-#: src/bin/kim_all:10850
+#: src/bin/kim_all:9790
 msgid "Rendering video contact sheet…"
 msgstr ""
 
-#: src/bin/kim_all:5115
+#: src/bin/kim_all:4567
 msgid "Replace Text"
 msgstr ""
 
-#: src/bin/kim_all:490
+#: src/bin/kim_all:489
 msgid "Replace existing derived output files?"
 msgstr ""
 
@@ -1997,15 +1888,15 @@ msgstr ""
 msgid "Reset from Settings"
 msgstr ""
 
-#: src/bin/kim_all:1412
+#: src/bin/kim_all:1311
 msgid "Resize Images"
 msgstr ""
 
-#: src/kim_compressandresize.desktop.in:29
+#: src/kim_cropresizerotateflipflop.desktop.in:28
 msgid "Resize custom…"
 msgstr ""
 
-#: src/bin/kim_all:5567
+#: src/bin/kim_all:5019
 msgid "Resize percentage must be an integer from 1 to 1000."
 msgstr ""
 
@@ -2017,72 +1908,68 @@ msgstr ""
 msgid "Resize to Fit keeps the original proportions within your chosen dimensions. Exact Dimensions forces the specified width and height, which can stretch the image."
 msgstr ""
 
-#: src/kim_compressandresize.desktop.in:24
+#: src/kim_cropresizerotateflipflop.desktop.in:23
 msgid "Resize to fit 1024 × 1024"
 msgstr ""
 
-#: src/kim_compressandresize.desktop.in:19
+#: src/kim_cropresizerotateflipflop.desktop.in:18
 msgid "Resize to fit 1280 × 1280"
 msgstr ""
 
-#: src/kim_compressandresize.desktop.in:14
+#: src/kim_cropresizerotateflipflop.desktop.in:13
 msgid "Resize to fit 1600 × 1600"
 msgstr ""
 
-#: src/bin/kim_all:5596
+#: src/bin/kim_all:5092
+msgid "Resize: could not obtain complete source inspection results."
+msgstr ""
+
+#: src/bin/kim_all:5048
 msgid "Resize: missing scale."
 msgstr ""
 
-#: src/bin/kim_all:5612
+#: src/bin/kim_all:5064
 msgid "Resize: output directory is unavailable:"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:250
-msgid "Review every destination. Originals will be kept. Existing destinations will never be replaced; a changed or occupied destination will fail safely."
+#: src/bin/kim_extensions_dialog.py:370 src/bin/kim_extensions_dialog.py:785
+msgid "Review Changes"
 msgstr ""
 
-#: src/kim_compressandresize.desktop.in:49
+#: src/bin/kim_extensions_dialog.py:647
+msgid "Review Changes…"
+msgstr ""
+
+#: src/kim_cropresizerotateflipflop.desktop.in:53
 msgid "Rotate 180°"
 msgstr ""
 
-#: src/kim_compressandresize.desktop.in:39
+#: src/kim_cropresizerotateflipflop.desktop.in:43
 msgid "Rotate 90° clockwise"
 msgstr ""
 
-#: src/kim_compressandresize.desktop.in:44
+#: src/kim_cropresizerotateflipflop.desktop.in:48
 msgid "Rotate 90° counterclockwise"
 msgstr ""
 
-#: src/bin/kim_all:1413
+#: src/bin/kim_all:1312
 msgid "Rotate Images"
 msgstr ""
 
-#: src/kim_compressandresize.desktop.in:54
+#: src/kim_cropresizerotateflipflop.desktop.in:58
 msgid "Rotate custom…"
 msgstr ""
 
-#: src/kim_recipes.desktop.in:14
+#: src/kim_recipes.desktop.in:13
 msgid "Run a recipe…"
 msgstr ""
 
-#: src/bin/kim_all:4107
-msgid "Saved copies:"
-msgstr ""
-
-#: src/bin/kim_all:1275
+#: src/bin/kim_all:1174
 msgid "Saved result retained:"
 msgstr ""
 
 #: src/bin/kim_ui.py:29
 msgid "Saves JPEG images in multiple passes, so a partially downloaded image can appear before the full file arrives. It does not change image dimensions or the selected quality. File size may change slightly."
-msgstr ""
-
-#: src/bin/kim_extensions_dialog.py:216
-msgid "Scan cancelled. Showing inspected files only."
-msgstr ""
-
-#: src/bin/kim_extensions_dialog.py:185
-msgid "Select a folder to inspect. No originals will be changed."
 msgstr ""
 
 #: src/bin/kim_extensions_dialog.py:42
@@ -2093,32 +1980,32 @@ msgstr ""
 msgid "Select an ordinary file with no symlinks or hardlink aliases"
 msgstr ""
 
-#: src/bin/kim_all:9420
+#: src/bin/kim_all:8360
 msgid "Select at least one image."
 msgstr ""
 
-#: src/bin/kim_all:9416
+#: src/bin/kim_all:8356
 msgid "Select exactly two images to compare their metadata."
 msgstr ""
 
-#: src/bin/kim_all:11693
+#: src/bin/kim_all:10605
 msgid "Select local, unambiguous image files for the slideshow."
 msgstr ""
 
-#: src/bin/kim_all:8133
+#: src/bin/kim_all:7073
 msgid "Select local, unambiguous image files."
 msgstr ""
 
-#: src/bin/kim_all:10449
+#: src/bin/kim_all:9389
 msgid "Select local, unambiguous regular video files."
 msgstr ""
 
-#: src/bin/kim_all:397
+#: src/bin/kim_all:401
 msgid "Selected filenames containing line breaks cannot be processed safely."
 msgstr ""
 
-#: src/bin/kim_all:461 src/bin/kim_all:500 src/bin/kim_all:525
-#: src/bin/kim_all:534
+#: src/bin/kim_all:460 src/bin/kim_all:499 src/bin/kim_all:524
+#: src/bin/kim_all:533
 msgid "Selected files:"
 msgstr ""
 
@@ -2126,136 +2013,136 @@ msgstr ""
 msgid "Selected information appears beneath each image. Nothing is printed over the image."
 msgstr ""
 
-#: src/bin/kim_all:481
+#: src/bin/kim_all:480
 msgid "Selected original files will be replaced without backups. KIMng cannot undo this operation."
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:80 src/bin/kim_extensions_dialog.py:86
-#: src/bin/kim_extensions_dialog.py:97
+#: src/bin/kim_extensions_dialog.py:89 src/bin/kim_extensions_dialog.py:94
+#: src/bin/kim_extensions_dialog.py:99
 msgid "Selected source changed"
 msgstr ""
 
-#: src/bin/kim_all:5105
+#: src/bin/kim_all:4557
 msgid "Sequential numbering"
 msgstr ""
 
-#: src/bin/kim_all:1415
+#: src/bin/kim_all:1314
 msgid "Set Creator and Copyright"
 msgstr ""
 
-#: src/kim_metadata.desktop.in:54
+#: src/kim_metadataorganize.desktop.in:33
 msgid "Set creator/copyright/usage…"
 msgstr ""
 
-#: src/kim_metadata.desktop.in:39
+#: src/kim_metadataorganize.desktop.in:43
 msgid "Set dates…"
 msgstr ""
 
-#: src/bin/kim_all:8592
+#: src/bin/kim_all:7532
 msgid "Set file modification time from DateTimeOriginal"
 msgstr ""
 
-#: src/bin/kim_all:8593
+#: src/bin/kim_all:7533
 msgid "Set image capture time from file modification time"
 msgstr ""
 
-#: src/kim_information.desktop.in:29
+#: src/kim_settingsabout.desktop.in:13
 msgid "Settings…"
 msgstr ""
 
-#: src/bin/kim_all:8377
+#: src/bin/kim_all:7317
 msgid "Signed camera-time offset (±HH:MM:SS):"
 msgstr ""
 
-#: src/bin/kim_job.py:236
+#: src/bin/kim_job.py:613
 msgid "Size increase:"
 msgstr ""
 
-#: src/bin/kim_job.py:240
+#: src/bin/kim_job.py:617
 msgid "Size statistics unavailable: a published output size could not be read."
 msgstr ""
 
-#: src/bin/kim_all:1145
+#: src/bin/kim_compress_core.py:124
 msgid "Skipped files:"
 msgstr ""
 
-#: src/bin/kim_all:11678
+#: src/bin/kim_all:10590
 msgid "Slideshow background must be a supported color name or #RRGGBB."
 msgstr ""
 
-#: src/bin/kim_all:11727
+#: src/bin/kim_all:10639
 msgid "Slideshow destination is occupied; choose a new path."
 msgstr ""
 
-#: src/bin/kim_all:11674
+#: src/bin/kim_all:10586
 msgid "Slideshow dimensions must be even and no larger than 1920x1080."
 msgstr ""
 
-#: src/bin/kim_all:11697
+#: src/bin/kim_all:10609
 msgid "Slideshow duration is limited to 600 seconds and 18,000 frames."
 msgstr ""
 
-#: src/bin/kim_all:11856 src/bin/kim_all:11860
+#: src/bin/kim_all:10768 src/bin/kim_all:10772
 msgid "Slideshow encoder failed or produced no output."
 msgstr ""
 
-#: src/bin/kim_all:11895
+#: src/bin/kim_all:10807
 msgid "Slideshow failed container, frame, duration or full-decode validation."
 msgstr ""
 
-#: src/bin/kim_all:11699
+#: src/bin/kim_all:10611
 msgid "Slideshow filenames cannot contain newlines."
 msgstr ""
 
-#: src/bin/kim_all:11670
+#: src/bin/kim_all:10582
 msgid "Slideshow frame rate must be 1-30 fps."
 msgstr ""
 
-#: src/bin/kim_all:11676
+#: src/bin/kim_all:10588
 msgid "Slideshow frame size exceeds the 1080p resource limit."
 msgstr ""
 
-#: src/bin/kim_all:11815
+#: src/bin/kim_all:10727
 msgid "Slideshow interrupted before encoding."
 msgstr ""
 
-#: src/bin/kim_all:11841
+#: src/bin/kim_all:10753
 msgid "Slideshow interrupted during encoding."
 msgstr ""
 
-#: src/bin/kim_all:11585
+#: src/bin/kim_all:10497
 msgid "Slideshow options require a value."
 msgstr ""
 
-#: src/bin/kim_all:11725
+#: src/bin/kim_all:10637
 msgid "Slideshow output cannot alias a selected source."
 msgstr ""
 
-#: src/bin/kim_all:11721 src/bin/kim_all:11723
+#: src/bin/kim_all:10633 src/bin/kim_all:10635
 msgid "Slideshow output directory is unavailable."
 msgstr ""
 
-#: src/bin/kim_all:11720
+#: src/bin/kim_all:10632
 msgid "Slideshow output must use the .mp4 extension."
 msgstr ""
 
-#: src/bin/kim_all:11912
+#: src/bin/kim_all:10824
 msgid "Slideshow publication failed or was interrupted."
 msgstr ""
 
-#: src/bin/kim_all:11904
+#: src/bin/kim_all:10816
 msgid "Slideshow publication failed; destination was preserved."
 msgstr ""
 
-#: src/bin/kim_all:11669
+#: src/bin/kim_all:10581
 msgid "Slideshow seconds per image must be 1–30."
 msgstr ""
 
-#: src/bin/kim_all:11671
+#: src/bin/kim_all:10583
 msgid "Slideshow size must be WIDTHxHEIGHT."
 msgstr ""
 
-#: src/bin/kim_all:11755
+#: src/bin/kim_all:10667
 msgid "Slideshow staging failed."
 msgstr ""
 
@@ -2263,107 +2150,99 @@ msgstr ""
 msgid "Small"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:253
-msgid "Source"
-msgstr ""
-
 #: src/bin/kim_extensions_dialog.py:45
 msgid "Source changed during inspection"
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:314
+msgid "Source directory"
 msgstr ""
 
 #: src/bin/kim_album_dialog.py:106
 msgid "Source filename"
 msgstr ""
 
-#: src/bin/kim_all:2044
+#: src/bin/kim_all:1977 src/bin/kim_all:1984
 msgid "Source preparation failed:"
 msgstr ""
 
-#: src/bin/kim_all:5109
+#: src/bin/kim_all:4561
 msgid "Spaces to Dashes"
 msgstr ""
 
-#: src/bin/kim_all:5110
+#: src/bin/kim_all:4562
 msgid "Spaces to Underscores"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:99
-msgid "Staged copy changed"
-msgstr ""
-
-#: src/bin/kim_all:5198
+#: src/bin/kim_all:4649
 msgid "Starting number:"
 msgstr ""
 
-#: src/bin/kim_all:2616
+#: src/bin/kim_compress_core.py:566
 msgid "Starting preset:"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:160
+#: src/bin/kim_extensions_dialog.py:315 src/bin/kim_extensions_dialog.py:597
 msgid "Status"
 msgstr ""
 
-#: src/kim_metadata.desktop.in:29
+#: src/kim_metadataorganize.desktop.in:28
 msgid "Strip metadata…"
 msgstr ""
 
-#: src/bin/kim_all:4104
-msgid "Succeeded:"
-msgstr ""
-
-#: src/bin/kim_all:5178
+#: src/bin/kim_all:4629
 msgid "Suffix to add:"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:160
-msgid "Suggested Extension"
+#: src/bin/kim_extensions_dialog.py:596
+msgid "Suggested extension"
 msgstr ""
 
-#: src/bin/kim_all:4613
+#: src/bin/kim_all:4051
 msgid "TIFF join: ImageMagick failed or produced an invalid TIFF."
 msgstr ""
 
-#: src/bin/kim_all:4576
+#: src/bin/kim_all:4014
 msgid "TIFF join: an input frame has invalid dimensions or format."
 msgstr ""
 
-#: src/bin/kim_all:4570
+#: src/bin/kim_all:4008
 msgid "TIFF join: an input image could not be decoded."
 msgstr ""
 
-#: src/bin/kim_all:4555
+#: src/bin/kim_all:3993
 msgid "TIFF join: approved destination is unavailable. Review the destination again."
 msgstr ""
 
-#: src/bin/kim_all:4592
+#: src/bin/kim_all:4030
 msgid "TIFF join: cannot create destination-local staging."
 msgstr ""
 
-#: src/bin/kim_all:4560
+#: src/bin/kim_all:3998
 msgid "TIFF join: invalid or unsafe output destination."
 msgstr ""
 
-#: src/bin/kim_all:4584
+#: src/bin/kim_all:4022
 msgid "TIFF join: no image frames were found."
 msgstr ""
 
-#: src/bin/kim_all:4622
+#: src/bin/kim_all:4060
 msgid "TIFF join: publication failed; existing files were preserved."
 msgstr ""
 
-#: src/bin/kim_all:4617
+#: src/bin/kim_all:4055
 msgid "TIFF join: publication interrupted; no output was written."
 msgstr ""
 
-#: src/bin/kim_all:4534
+#: src/bin/kim_all:3972
 msgid "TIFF join: select regular, unambiguous image files."
 msgstr ""
 
-#: src/bin/kim_all:5180
+#: src/bin/kim_all:4631
 msgid "Text to overwrite:"
 msgstr ""
 
-#: src/bin/kim_all:11686
+#: src/bin/kim_all:10598
 msgid "The FFmpeg libx264 encoder is required to create an H.264 slideshow."
 msgstr ""
 
@@ -2371,39 +2250,35 @@ msgstr ""
 msgid "The date and time the image was taken, stored inside the image as metadata. This is different from the file's modification date."
 msgstr ""
 
-#: src/bin/kim_all:3014
+#: src/bin/kim_all:2429
 msgid "The installed ImageMagick HEIC/HEIF encoder is unavailable."
 msgstr ""
 
-#: src/bin/kim_all:2990
+#: src/bin/kim_all:2419
 msgid "The installed ImageMagick JPEG 2000 encoder is unavailable for:"
 msgstr ""
 
-#: src/bin/kim_all:3002
-msgid "The installed ImageMagick JPEG XL encoder is unavailable."
-msgstr ""
-
-#: src/bin/kim_all:9469
+#: src/bin/kim_all:8409
 msgid "The installed license or xdg-open is unavailable."
 msgstr ""
 
-#: src/bin/kim_all:9446
+#: src/bin/kim_all:8386
 msgid "The installed metadata component is missing or unreadable. Reinstall KIMng:"
 msgstr ""
 
-#: src/bin/kim_all:410
+#: src/bin/kim_all:412
 msgid "The same file was selected more than once. Nothing was changed."
 msgstr ""
 
-#: src/bin/kim_all:9851
+#: src/bin/kim_all:8791
 msgid "The selected AV1 encoder accepts custom CPU speed values from 0 to 8."
 msgstr ""
 
-#: src/bin/kim_all:9854
+#: src/bin/kim_all:8794
 msgid "The selected FFmpeg video encoder is unavailable:"
 msgstr ""
 
-#: src/bin/kim_all:8186
+#: src/bin/kim_all:7126
 msgid "The selected source changed. Select it again to review its date."
 msgstr ""
 
@@ -2411,27 +2286,27 @@ msgstr ""
 msgid "The timezone where the image was taken. If you don't know it, choose Unknown. KIMng won't guess based on your computer's timezone."
 msgstr ""
 
-#: src/bin/kim_all:520
+#: src/bin/kim_all:519
 msgid "This action modifies original files. KIM_POLICY=create does not permit it; use KIM_POLICY=prompt to review the operation."
 msgstr ""
 
-#: src/bin/kim_all:525
+#: src/bin/kim_all:524
 msgid "This action replaces selected original images, not copies."
 msgstr ""
 
-#: src/bin/kim_all:5111
+#: src/bin/kim_all:4563
 msgid "Underscores to Spaces"
 msgstr ""
 
-#: src/bin/kim_all:1442
+#: src/bin/kim_all:1340 src/bin/kim_all:1923
 msgid "Unexpected progress cancellation reply. Processing stopped."
 msgstr ""
 
-#: src/bin/kim_all:10952
+#: src/bin/kim_all:9892
 msgid "Unknown audio option:"
 msgstr ""
 
-#: src/bin/kim_all:10499
+#: src/bin/kim_all:9439
 msgid "Unknown frame option:"
 msgstr ""
 
@@ -2439,31 +2314,19 @@ msgstr ""
 msgid "Unknown or unsupported format"
 msgstr ""
 
-#: src/bin/kim_all:11607
+#: src/bin/kim_all:10519
 msgid "Unknown slideshow option:"
 msgstr ""
 
-#: src/bin/kim_all:11365
+#: src/bin/kim_all:10305
 msgid "Unknown video GIF option:"
 msgstr ""
 
-#: src/bin/kim_all:9796
+#: src/bin/kim_all:8736
 msgid "Unknown video option:"
 msgstr ""
 
-#: src/bin/kim_all:4034
-msgid "Unsafe destination for a correctly named copy."
-msgstr ""
-
-#: src/bin/kim_all:4041
-msgid "Unsafe or changed destination for a correctly named copy."
-msgstr ""
-
-#: src/bin/kim_extensions_dialog.py:88
-msgid "Unsafe staged copy"
-msgstr ""
-
-#: src/bin/kim_all:10572
+#: src/bin/kim_all:9512
 msgid "Use a timestamp formatted HH:MM:SS[.sss]."
 msgstr ""
 
@@ -2475,7 +2338,7 @@ msgstr ""
 msgid "Use the value from KIMng Settings instead of a custom recipe value. Future changes in Settings will automatically apply to this recipe."
 msgstr ""
 
-#: src/kim_information.desktop.in:24
+#: src/kim_settingsabout.desktop.in:28
 msgid "User Guide"
 msgstr ""
 
@@ -2483,375 +2346,371 @@ msgstr ""
 msgid "Uses more efficient lossless coding of the JPEG's compressed data. It can reduce file size without changing the decoded image pixels or selected JPEG quality. It may take slightly longer to encode."
 msgstr ""
 
-#: src/bin/kim_all:11891
+#: src/bin/kim_all:10803
 msgid "Validating slideshow decode"
 msgstr ""
 
-#: src/bin/kim_all:10211
+#: src/bin/kim_all:9151
 msgid "Validating video"
 msgstr ""
 
-#: src/bin/kim_all:4599
+#: src/bin/kim_all:4037
 msgid "Verifying multi-page TIFF…"
 msgstr ""
 
-#: src/bin/kim_all:2275
+#: src/bin/kim_all:2218
 msgid "Verifying resulting PDF"
 msgstr ""
 
-#: src/bin/kim_all:4423 src/bin/kim_all:4502
+#: src/bin/kim_all:3861 src/bin/kim_all:3940
 msgid "Verifying resulting PDF…"
 msgstr ""
 
-#: src/bin/kim_all:9807
+#: src/bin/kim_all:8747
 msgid "Video CRF must be 17, 23 or 29."
 msgstr ""
 
-#: src/bin/kim_all:9783
+#: src/bin/kim_all:8723
 msgid "Video CRF was specified more than once."
 msgstr ""
 
-#: src/bin/kim_all:11478
+#: src/bin/kim_all:10418
 msgid "Video GIF"
 msgstr ""
 
-#: src/bin/kim_all:11245
+#: src/bin/kim_all:10185
 msgid "Video audio"
 msgstr ""
 
-#: src/bin/kim_all:10963
+#: src/bin/kim_all:9903
 msgid "Video audio operation:"
 msgstr ""
 
-#: src/bin/kim_all:10900
+#: src/bin/kim_all:9840
 msgid "Video changed after approval"
 msgstr ""
 
-#: src/bin/kim_all:9824
+#: src/bin/kim_all:8764
 msgid "Video codec must be libx264, libx265 or av1."
 msgstr ""
 
-#: src/bin/kim_all:9784
+#: src/bin/kim_all:8724
 msgid "Video codec was specified more than once."
 msgstr ""
 
-#: src/bin/kim_all:9831
+#: src/bin/kim_all:8771
 msgid "Video container must be orig or mp4."
 msgstr ""
 
-#: src/bin/kim_all:9785
+#: src/bin/kim_all:8725
 msgid "Video container was specified more than once."
 msgstr ""
 
-#: src/bin/kim_all:10882
+#: src/bin/kim_all:9822
 msgid "Video frame"
 msgstr ""
 
-#: src/bin/kim_all:9779
+#: src/bin/kim_all:8719
 msgid "Video options require a value."
 msgstr ""
 
-#: src/bin/kim_all:9857
+#: src/bin/kim_all:8797
 msgid "Video selection is empty or contains an unsafe, aliased, linked or invalid source."
 msgstr ""
 
-#: src/bin/kim_all:9803
+#: src/bin/kim_all:8743
 msgid "Video size must be hd720 or hd1080."
 msgstr ""
 
-#: src/bin/kim_all:9782
+#: src/bin/kim_all:8722
 msgid "Video size was specified more than once."
 msgstr ""
 
-#: src/bin/kim_all:11294
+#: src/bin/kim_all:10234
 msgid "Video validation"
 msgstr ""
 
-#: src/kim_location.desktop.in:14
+#: src/kim_locationgps.desktop.in:13
 msgid "View GPS metadata"
 msgstr ""
 
-#: src/bin/kim_all:9408
+#: src/bin/kim_all:8348
 msgid "View metadata"
 msgstr ""
 
-#: src/bin/kim_all:2728
+#: src/bin/kim_compress_core.py:127
+msgid "Warnings:"
+msgstr ""
+
+#: src/bin/kim_compress_core.py:580
 msgid "WebP lossy quality:"
 msgstr ""
 
-#: src/kim_webexport.desktop.in:44
+#: src/kim_webexport.desktop.in:43
 msgid "WebP · Large (2048 px)"
 msgstr ""
 
-#: src/kim_webexport.desktop.in:49
+#: src/kim_webexport.desktop.in:48
 msgid "WebP · Medium (1200 px)"
 msgstr ""
 
-#: src/kim_webexport.desktop.in:54
+#: src/kim_webexport.desktop.in:53
 msgid "WebP · Small (640 px)"
 msgstr ""
 
-#: src/bin/kim_all:996
+#: src/bin/kim_all:901
 msgid "Writing / publishing output"
 msgstr ""
 
-#: src/bin/kim_all:2721 src/bin/kim_all:2723
+#: src/bin/kim_compress_core.py:570 src/bin/kim_compress_core.py:571
 msgid "Yes"
 msgstr ""
 
-#: src/bin/kim_all:477
+#: src/bin/kim_all:476
 msgid "Yes, overwrite existing files"
 msgstr ""
 
-#: src/bin/kim_all:482 src/bin/kim_all:538
+#: src/bin/kim_all:481 src/bin/kim_all:537
 msgid "Yes, overwrite selected originals"
 msgstr ""
 
-#: src/bin/kim_all:487
+#: src/bin/kim_all:486
 msgid "Yes, rename selected originals"
 msgstr ""
 
-#: src/bin/kim_all:492
+#: src/bin/kim_all:491
 msgid "Yes, replace existing outputs"
 msgstr ""
 
-#: src/bin/kim_all:10136
+#: src/bin/kim_all:9076
 msgid "approved output filename is now occupied; review again before converting"
 msgstr ""
 
-#: src/bin/kim_all:10249
+#: src/bin/kim_all:9189
 msgid "approved output filename was occupied during publication; review again"
 msgstr ""
 
-#: src/bin/kim_all:11299
+#: src/bin/kim_all:10239
 msgid "audio output validation failed"
 msgstr ""
 
-#: src/bin/kim_job.py:232
+#: src/bin/kim_job.py:609
 msgid "bytes"
 msgstr ""
 
-#: src/bin/kim_all:11205
+#: src/bin/kim_all:10145
 msgid "cannot select a safe output container for this video"
 msgstr ""
 
-#: src/bin/kim_all:10145
+#: src/bin/kim_all:9085
 msgid "could not create destination-local staging"
 msgstr ""
 
-#: src/bin/kim_all:10078
+#: src/bin/kim_all:9018
 msgid "could not inspect a valid video stream and container"
 msgstr ""
 
-#: src/bin/kim_all:8713
+#: src/bin/kim_all:7653
 msgid "could not set modification time"
 msgstr ""
 
-#: src/bin/kim_all:8694
+#: src/bin/kim_all:7634
 msgid "date copy preparation failed"
 msgstr ""
 
-#: src/bin/kim_all:10119
+#: src/bin/kim_all:9059
 msgid "destination is no longer available"
 msgstr ""
 
-#: src/bin/kim_all:6299
-msgid "email attachment copy"
-msgstr ""
-
-#: src/bin/kim_all:6285 src/bin/kim_all:6291
-msgid "email attachment storage"
-msgstr ""
-
-#: src/bin/kim_all:11793
+#: src/bin/kim_all:10705
 msgid "frame preparation failed"
 msgstr ""
 
-#: src/bin/kim_all:10892
+#: src/bin/kim_all:9832
 msgid "frame production or validation failed"
 msgstr ""
 
-#: src/bin/kim_all:10196
+#: src/bin/kim_all:9136
 msgid "interrupted after encoding; no output was published"
 msgstr ""
 
-#: src/bin/kim_all:11438
+#: src/bin/kim_all:10378
 msgid "interrupted before GIF encoding"
 msgstr ""
 
-#: src/bin/kim_all:11152
+#: src/bin/kim_all:10092
 msgid "interrupted before audio processing"
 msgstr ""
 
-#: src/bin/kim_all:10151
+#: src/bin/kim_all:9091
 msgid "interrupted before encoding"
 msgstr ""
 
-#: src/bin/kim_all:10808
+#: src/bin/kim_all:9748
 msgid "interrupted before frame extraction"
 msgstr ""
 
-#: src/bin/kim_all:11759
+#: src/bin/kim_all:10671
 msgid "interrupted before frame preparation"
 msgstr ""
 
-#: src/bin/kim_all:10074
+#: src/bin/kim_all:9014
 msgid "interrupted before processing"
 msgstr ""
 
-#: src/bin/kim_all:10184
+#: src/bin/kim_all:9124
 msgid "interrupted during encoding; no output was published"
 msgstr ""
 
-#: src/bin/kim_all:11788
+#: src/bin/kim_all:10700
 msgid "interrupted during frame preparation"
 msgstr ""
 
-#: src/bin/kim_all:10214
+#: src/bin/kim_all:9154
 msgid "interrupted during output validation; no output was published"
 msgstr ""
 
-#: src/bin/kim_all:10224
+#: src/bin/kim_all:9164
 msgid "interrupted immediately before publication"
 msgstr ""
 
-#: src/bin/kim_all:8697
+#: src/bin/kim_all:7637
 msgid "interrupted or publication failed"
 msgstr ""
 
-#: src/bin/kim_all:11480 src/bin/kim_all:11504
+#: src/bin/kim_all:10420 src/bin/kim_all:10444
 msgid "interrupted; no GIF was published"
 msgstr ""
 
-#: src/bin/kim_all:11247
+#: src/bin/kim_all:10187
 msgid "interrupted; no audio artifact was published"
 msgstr ""
 
-#: src/bin/kim_all:10885
+#: src/bin/kim_all:9825
 msgid "interrupted; no frame was published"
 msgstr ""
 
-#: src/bin/kim_all:8741
+#: src/bin/kim_all:7681
 msgid "invalid CreateDate timezone offset"
 msgstr ""
 
-#: src/bin/kim_all:8742
+#: src/bin/kim_all:7682
 msgid "invalid ModifyDate timezone offset"
 msgstr ""
 
-#: src/bin/kim_all:8728
+#: src/bin/kim_all:7668
 msgid "invalid timezone offset"
 msgstr ""
 
-#: src/bin/kim_all:10798 src/bin/kim_all:11142 src/bin/kim_all:11428
+#: src/bin/kim_all:9738 src/bin/kim_all:10082 src/bin/kim_all:10368
 msgid "invalid video"
 msgstr ""
 
-#: src/bin/kim_all:8621 src/bin/kim_all:8622
+#: src/bin/kim_all:7561 src/bin/kim_all:7562
 msgid "missing or invalid"
 msgstr ""
 
-#: src/bin/kim_all:8671
+#: src/bin/kim_all:7611
 msgid "missing or invalid image capture date"
 msgstr ""
 
-#: src/bin/kim_all:11160
+#: src/bin/kim_all:10100
 msgid "no audio stream"
 msgstr ""
 
-#: src/bin/kim_all:8397
+#: src/bin/kim_all:7337
 msgid "no capture time"
 msgstr ""
 
-#: src/bin/kim_all:10803 src/bin/kim_all:11147 src/bin/kim_all:11433
+#: src/bin/kim_all:9743 src/bin/kim_all:10087 src/bin/kim_all:10373
 msgid "no video stream"
 msgstr ""
 
-#: src/bin/kim_all:8624
+#: src/bin/kim_all:7564
 msgid "none; interpreted in system local time"
 msgstr ""
 
-#: src/bin/kim_all:10218
+#: src/bin/kim_all:9158
 msgid "output did not fully decode or processing was interrupted"
 msgstr ""
 
-#: src/bin/kim_all:10202
+#: src/bin/kim_all:9142
 msgid "output validation failed: wrong container, codec, dimensions, streams, duration or incomplete decode"
 msgstr ""
 
-#: src/bin/kim_all:2233
+#: src/bin/kim_all:2176
 msgid "page"
 msgstr ""
 
-#: src/bin/kim_all:2232
+#: src/bin/kim_all:2175
 msgid "pages"
 msgstr ""
 
-#: src/bin/kim_all:11802
+#: src/bin/kim_all:10714
 msgid "prepared frame failed validation"
 msgstr ""
 
-#: src/bin/kim_all:2057
+#: src/bin/kim_all:1997
 msgid "processing failed."
 msgstr ""
 
-#: src/bin/kim_all:10909 src/bin/kim_all:11315 src/bin/kim_all:11531
+#: src/bin/kim_all:9849 src/bin/kim_all:10255 src/bin/kim_all:10471
 msgid "publication failed or operation interrupted"
 msgstr ""
 
-#: src/bin/kim_all:10251
+#: src/bin/kim_all:9191
 msgid "publication failed; existing files were preserved"
 msgstr ""
 
-#: src/bin/kim_all:1294
+#: src/bin/kim_all:1193
 msgid "required dependency is unavailable:"
 msgstr ""
 
-#: src/bin/kim_all:8659
+#: src/bin/kim_all:7599
 msgid "selected original changed before processing"
 msgstr ""
 
-#: src/bin/kim_all:8705
+#: src/bin/kim_all:7645
 msgid "selected original changed before timestamp update"
 msgstr ""
 
-#: src/bin/kim_all:10156
+#: src/bin/kim_all:9096
 msgid "source changed after review; no output was published"
 msgstr ""
 
-#: src/bin/kim_all:10231
+#: src/bin/kim_all:9171
 msgid "source changed during conversion; no output was published"
 msgstr ""
 
-#: src/bin/kim_all:8691 src/bin/kim_all:10843 src/bin/kim_all:11229
-#: src/bin/kim_all:11469
+#: src/bin/kim_all:7631 src/bin/kim_all:9783 src/bin/kim_all:10169
+#: src/bin/kim_all:10409
 msgid "staging failed"
 msgstr ""
 
-#: src/bin/kim_all:10096
+#: src/bin/kim_all:9036
 msgid "the original container cannot be identified safely from the file extension"
 msgstr ""
 
-#: src/bin/kim_all:10094
+#: src/bin/kim_all:9034
 msgid "the selected codec is incompatible with the original container; choose MP4 explicitly"
 msgstr ""
 
-#: src/bin/kim_all:11765
+#: src/bin/kim_all:10677
 msgid "this layered, raw, vector or HDR input requires an explicit development/color workflow"
 msgstr ""
 
-#: src/bin/kim_all:8718
+#: src/bin/kim_all:7658
 msgid "timestamp changed but original access time could not be restored"
 msgstr ""
 
-#: src/bin/kim_all:10818
+#: src/bin/kim_all:9758
 msgid "timestamp is outside the video"
 msgstr ""
 
-#: src/bin/kim_all:8398
+#: src/bin/kim_all:7338
 msgid "unavailable"
 msgstr ""
 
-#: src/bin/kim_all:11773
+#: src/bin/kim_all:10685
 msgid "unsupported, ambiguous or multi-frame image"
 msgstr ""

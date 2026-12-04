@@ -318,8 +318,8 @@ class PublicationIntegrationTests(unittest.TestCase):
             root=Path(directory); original=root/'source.psd'; original.write_bytes(b'source identity')
             cache=root/'psd'; cache.mkdir()
             (cache/'warnings.jsonl').write_text(json.dumps({'source':str(original),'warning':WARNING})+'\n')
-            actions={'album':'PDF Album','contactsheet':'Contact Sheet','collage':'Collage','print':'Print PDF',
-                     'tiffjoin':'TIFF Document','animate':'Animated GIF','gallery':'Web Gallery','slideshow':'Slideshow','convert':'PDF files'}
+            actions={'album':'PDF Album','contactsheet':'Contact Sheet','collage':'020Collage','print':'Print PDF',
+                     'tiffjoin':'TIFF Document','animate':'Animated GIF','gallery':'Web Gallery','slideshow':'060Slideshow','convert':'PDF files'}
             env=os.environ.copy(); env.pop('DISPLAY',None); env.pop('WAYLAND_DISPLAY',None)
             env.update(KIMDIR=str(root),KIM_PSD_CACHE=str(cache),DISPATCHER_DIR=str(source.parent),REPORT_FAIL='0',REPORT_CANCELLED='0')
             for action,label in actions.items():

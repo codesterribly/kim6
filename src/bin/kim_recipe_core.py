@@ -1070,7 +1070,7 @@ def save_library(library, path=None):
             from kim_recipe_menu import sync_menu
             sync_menu()
         except (OSError, RecipeError) as exc:
-            return 'Recipe saved, but shortcuts could not be updated: ' + str(exc) + '\nRetry: kim_all recipe --sync-menu (from the active installation), or reinstall KIMng to a writable user prefix.'
+            return 'Recipe saved, but shortcuts could not be updated: ' + str(exc) + '\nRetry: python3 kim_recipe_core.py --sync-menu (from the active installation), or reinstall KIMng to a writable user prefix.'
     return None
 
 
@@ -2106,6 +2106,40 @@ def launch_web_export(recipe, files):
     return int(bool(report['failed'] or worker.error))
 
 
+
+def recipe_image_selection(files):
+    """Preserve image selection order while excluding PDFs."""
+    retained = [
+        filename for filename in files
+        if not (
+            os.path.isfile(filename)
+            and filename.lower().endswith('.pdf')
+        )
+    ]
+
+    removed = len(files) - len(retained)
+
+    if not removed:
+        return retained
+
+    import sys
+
+    message = (
+        f'Excluded {removed} PDF document(s). '
+        'Recipes require image inputs.'
+    )
+
+    print('KIMng: ' + message, file=sys.stderr)
+
+    if not retained:
+        raise RecipeError(
+            'No image files remain after excluding PDF documents.'
+        )
+
+    return retained
+
+
+
 def main():
     parser = argparse.ArgumentParser(description='KIMng create-only media recipes')
     parser.add_argument('--recipe', help='Recipe id or JSON file containing one recipe')
@@ -2127,6 +2161,11 @@ def main():
         '--web-jpeg-optimize', action='store_true'
     )
     parser.add_argument('--sync-menu', action='store_true', help='Rebuild installed Root shortcuts from the saved library')
+    parser.add_argument(
+        '--no-cache-refresh',
+        action='store_true',
+        help='Suppress the shortcut cache refresh during installation',
+    )
     parser.add_argument('--editor', action='store_true')
     parser.add_argument('--run-id', help='Open read-only confirmation for a saved recipe id')
     parser.add_argument('--choose', action='store_true', help='Open Run a Recipe with no recipe selected')
@@ -2135,6 +2174,8 @@ def main():
     parser.add_argument('files', nargs='*')
     args = parser.parse_args()
     try:
+        args.files = recipe_image_selection(args.files)
+
         if args.web_export:
             resolved = resolve_web_export_preset(
                 args.web_export,
@@ -2151,7 +2192,7 @@ def main():
 
         if args.sync_menu:
             from kim_recipe_menu import sync_menu
-            sync_menu(); return 0
+            sync_menu(refresh_cache=not args.no_cache_refresh); return 0
         if args.run_id or args.choose:
             from kim_recipe_run import launch_run
             return launch_run(args.run_id, args.files)

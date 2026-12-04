@@ -2478,3 +2478,49 @@ Standalone Recipe-backed reviews may open the exact active
 Recipe in the shared Recipe Editor as an editable User copy.
 Returning an edited Recipe requires explicit substitution and
 a new Review Changes plan. Editing never authorizes publication.
+
+
+### ARCH-15 desktop and installer consolidation
+
+KIMng maintains twelve static service-menu templates grouped by
+Dolphin submenu family. Icon Generator belongs to Create/Publish.
+Static action identifiers use ordered three-digit numeric prefixes.
+Dynamic Recipe shortcuts preserve saved Recipe identity and appear
+before the static Recipe controls.
+
+Desktop MIME declarations express broad relevance. Application
+controllers retain responsibility for actual format eligibility,
+source protection, review and publication authorization.
+
+Installation inventory resides in `tools/install_inventory.sh`.
+The installation-only `tools/render_desktop_menus.py` validates and
+renders the complete static menu inventory in one invocation, before
+installed files are replaced. Literal executable escaping remains
+shared with the runtime Recipe menu implementation.
+
+Compression and Recipes use direct Python entry points. Superseded
+dispatcher routes are removed. Actions still requiring dispatcher
+orchestration retain that orchestration.
+
+Recipe shortcut synchronization suppresses its independent KDE
+cache refresh during installation. Interactive shortcut changes
+retain automatic refresh.
+
+Installed Python helper compilation is batched. Managed obsolete
+menus are removed using ownership validation; unrelated files and
+user Recipes remain untouched.
+
+**Status: Implemented, qualified and accepted on December 4, 2026.**
+
+Isolated installation, reinstallation, obsolete managed menu cleanup,
+and uninstallation passed. The installed inventory contains twelve
+service menus, 135 runtime files, and 85 Python helpers.
+
+Native Dolphin acceptance on natacha is complete, including menu
+organization, icons, direct Compression and Recipe entry points,
+Icon Generator integration, dynamic Recipe shortcuts, and the
+Recipe Editor context-menu shortcut toggle.
+
+The acceptance inventory contains 94 actions. Historical regression
+reconciliation remains a separate maintenance activity. No full
+regression campaign was repeated for ARCH-15.

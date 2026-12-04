@@ -43,7 +43,7 @@ class PackagingTests(unittest.TestCase):
     def test_required_runtime_files(self):
         installer = (ROOT / "install.sh").read_text()
         self.assertIn(
-            'source "$SOURCE_DIR/install_inventory.sh"',
+            'source "$SOURCE_DIR/tools/install_inventory.sh"',
             installer,
         )
         self.assertIn(
@@ -61,7 +61,7 @@ class PackagingTests(unittest.TestCase):
         )
         inventory_result = run(
             "bash", "-c", inventory_command, "bash",
-            ROOT / "install_inventory.sh",
+            ROOT / "tools" / "install_inventory.sh",
         )
         self.assertEqual(
             inventory_result.returncode,

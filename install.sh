@@ -789,14 +789,15 @@ mkdir -p -- "$PREFIX"
 PREFIX="$(cd -P -- "$PREFIX" && pwd -P)"
 RUNTIME="$PREFIX/kimng"
 
-# shellcheck source=install_inventory.sh
-source "$SOURCE_DIR/install_inventory.sh"
+# shellcheck source=tools/install_inventory.sh
+source "$SOURCE_DIR/tools/install_inventory.sh"
 temporary=''
+menu_stage=''
 die() { echo "install.sh: $*" >&2; exit 1; }
 check_dir() { [[ ! -L "$1" && ( ! -e "$1" || -d "$1" ) ]] || die "refusing unsafe directory: $1"; }
 check_file() { [[ ! -L "$1" && ( ! -e "$1" || -f "$1" ) ]] || die "refusing unsafe file: $1"; }
 
-trap 'status=$?; if [ -n "$temporary" ]; then rm -f -- "$temporary" || { cleanup_status=$?; if [ "$status" -eq 0 ]; then status=$cleanup_status; fi; }; fi; show_failure_art "$status"; exit "$status"' EXIT
+trap 'status=$?; if [ -n "$menu_stage" ]; then rm -rf -- "$menu_stage"; fi; if [ -n "$temporary" ]; then rm -f -- "$temporary" || { cleanup_status=$?; if [ "$status" -eq 0 ]; then status=$cleanup_status; fi; }; fi; show_failure_art "$status"; exit "$status"' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
@@ -866,6 +867,21 @@ for name in "${menu_names[@]}"; do
   fi
 done
 
+# Validate retired managed menu ownership before changing files.
+for name in "${obsolete_menu_names[@]}"; do
+  path="$PREFIX/$name"
+
+  if [ -L "$path" ]; then
+    die "refusing unsafe obsolete menu: $path"
+  fi
+
+  if [ -f "$path" ] &&
+     grep -Fxq 'X-KIMng-Managed=true' "$path" &&
+     ! menu_is_kimng "$path"; then
+    die "refusing unverified obsolete managed menu: $path"
+  fi
+done
+
 # Preflight the same complete inventory that will be copied. Nothing installed
 # is replaced until every required source and menu template is present.
 # shellcheck disable=SC2154
@@ -875,6 +891,14 @@ done
 for name in "${menu_names[@]}"; do
   [[ -f "$SOURCE_DIR/src/$name.in" && ! -L "$SOURCE_DIR/src/$name.in" ]] || die "menu template is missing: $SOURCE_DIR/src/$name.in"
 done
+
+# Prepare and validate the complete static menu inventory.
+menu_stage="$(mktemp -d)"
+python3 -B "$SOURCE_DIR/tools/render_desktop_menus.py" \
+  --runtime "$RUNTIME" \
+  --output "$menu_stage" \
+  "${menu_names[@]}" ||
+    die "static desktop inventory could not be rendered"
 
 # Keep the offline HTML User Guide synchronized with its Markdown sources.
 # A writable, non-root development checkout regenerates reference pages
@@ -934,106 +958,13 @@ success "${#runtime_files[@]} runtime files installed"
 
 stage '03  Configuring Dolphin'
 
-# Use the same Desktop Entry encoder as Recipe rendering and ownership checks.
-exec_path="$(python3 -B "$RUNTIME/bin/kim_desktop_exec.py" "$RUNTIME/bin/kim_all")"
-recipe_exec_path="$(python3 -B "$RUNTIME/bin/kim_desktop_exec.py" "$RUNTIME/bin/kim_recipe_core.py")"
+# The complete static inventory is already validated.
 for name in "${menu_names[@]}"; do
-  destination="$PREFIX/$name"
-  temporary="$(mktemp "$PREFIX/.${name}.tmp.XXXXXX")"
-  python3 - "$SOURCE_DIR/src/$name.in" "$temporary" <<'KIMNG_MENU_RENDER'
-from pathlib import Path
-import re
-import sys
-
-source = Path(sys.argv[1])
-target = Path(sys.argv[2])
-
-content = source.read_text(encoding="utf-8")
-
-# The templates use intltool's leading underscore to mark
-# translatable Desktop Entry keys. Render their English values
-# as ordinary Desktop Entry keys.
-content = re.sub(
-    r"^_([A-Za-z][A-Za-z0-9-]*)=",
-    r"\1=",
-    content,
-    flags=re.MULTILINE,
-)
-
-if re.search(r"^_[A-Za-z][A-Za-z0-9-]*=", content, re.MULTILINE):
-    raise SystemExit("Unrendered translation key")
-
-if "[Desktop Entry]" not in content:
-    raise SystemExit("Invalid Desktop Entry template")
-
-target.write_text(content, encoding="utf-8")
-KIMNG_MENU_RENDER
-chmod 0755 -- "$temporary"
-  # Pass data as arguments; a callable replacement adds no sed/regex escaping.
-  python3 - "$exec_path" "$temporary" "$recipe_exec_path" <<'KIMNG_EXEC_REPLACE'
-from pathlib import Path
-import re
-import sys
-
-path = Path(sys.argv[2])
-content = re.sub(r'^Exec=kim_all(?=[ \t]|$)', lambda _: 'Exec=' + sys.argv[1],
-                 path.read_text(encoding='utf-8'), flags=re.MULTILINE)
-content = re.sub(
-    r'^Exec=python3 kim_recipe_core\.py(?=[ \t]|$)',
-    lambda _: 'Exec=python3 ' + sys.argv[3],
-    content,
-    flags=re.MULTILINE,
-)
-path.write_text(content, encoding='utf-8')
-KIMNG_EXEC_REPLACE
-  if [ "$name" = kim_location.desktop ]; then
-    # Replacing the complete managed artifact removes the old Copy action too.
-    if grep -Eq '^\[Desktop Action 02Copy\]$|^Exec=.*[[:space:]]location-copy[[:space:]]' "$temporary" ||
-       [ "$(grep -c '^Exec=.*[[:space:]]location-apply -- %F$' "$temporary")" -ne 1 ]; then
-      die "location menu must contain one Apply GPS entry and no redundant Copy GPS action"
-    fi
-  fi
-  # Every service action must use an approved installed entry point.
-  # Recipe-based actions do not require the legacy shell dispatcher.
-  python3 - "$temporary" "$exec_path" "$recipe_exec_path" <<'KIMNG_EXEC_VALIDATE'
-from pathlib import Path
-import sys
-
-path = Path(sys.argv[1])
-allowed = (
-    sys.argv[2],
-    'python3 ' + sys.argv[3],
-)
-
-commands = [
-    line.removeprefix('Exec=')
-    for line in path.read_text(encoding='utf-8').splitlines()
-    if line.startswith('Exec=')
-]
-
-if not commands:
-    raise SystemExit(
-        f"install.sh: no executable actions in {path.name}"
-    )
-
-for command in commands:
-    if not any(
-        command == entry
-        or command.startswith(entry + ' ')
-        or command.startswith(entry + '\\t')
-        for entry in allowed
-    ):
-        raise SystemExit(
-            f"install.sh: invalid installed entry point: {command}"
-        )
-KIMNG_EXEC_VALIDATE
-  chmod 0755 -- "$temporary"
-  if ! mv -f -- "$temporary" "$destination"; then
-    echo "install.sh: could not install menu $destination" >&2
-    exit 1
-  fi
-  temporary=''
+  install_file "$menu_stage/$name" "$PREFIX/$name" 0755
 done
+
+rm -rf -- "$menu_stage"
+menu_stage=''
 
 # Remove explicitly retired KIMng-owned service menus.
 # Never remove unrelated files or follow symbolic links.
@@ -1063,10 +994,10 @@ done
 
 success "${#menu_names[@]} service menus installed"
 
-if python3 "$RUNTIME/bin/kim_recipe_core.py" --sync-menu; then
+if python3 "$RUNTIME/bin/kim_recipe_core.py" --sync-menu --no-cache-refresh; then
   success 'Recipe shortcuts synchronized'
 else
-  echo "install.sh: Recipes shortcuts were not synchronized; retry using the installed dispatcher recipe --sync-menu" >&2
+  echo "install.sh: Recipes shortcuts were not synchronized; retry using the installed Recipe controller --sync-menu" >&2
 fi
 
 if command -v kbuildsycoca6 >/dev/null 2>&1; then
@@ -1081,29 +1012,35 @@ fi
 
 stage '04  Verifying installation'
 
-# Installation is incomplete if any required Qt helper is absent.
-for relative in "${runtime_files[@]}"; do
-  [[ "$relative" == bin/*.py ]] || continue
-  helper="${relative#bin/}"
-  helper_path="$RUNTIME/bin/$helper"
-
-  if [ ! -f "$helper_path" ] || [ -L "$helper_path" ]; then
-    echo "install.sh: required GUI helper was not installed: $helper_path" >&2
-    exit 1
-  fi
-
-  if ! python3 - "$helper_path" <<'KIMNG_PY_CHECK'
-import pathlib
+# Validate all installed Python helpers in one invocation.
+python3 -B - "$RUNTIME" "${runtime_files[@]}" <<'KIMNG_PY_CHECK'
+from pathlib import Path
 import sys
 
-path = pathlib.Path(sys.argv[1])
-compile(path.read_bytes(), str(path), "exec")
+runtime = Path(sys.argv[1])
+
+count = 0
+
+for relative in sys.argv[2:]:
+    if not (
+        relative.startswith("bin/")
+        and relative.endswith(".py")
+    ):
+        continue
+
+    path = runtime / relative
+
+    if path.is_symlink() or not path.is_file():
+        raise SystemExit(
+            f"Missing or unsafe installed Python helper: {path}"
+        )
+
+    compile(path.read_bytes(), str(path), "exec")
+    count += 1
+
+print(f"PASS  {count} installed Python modules compile")
 KIMNG_PY_CHECK
-  then
-    echo "install.sh: invalid installed GUI helper: $helper_path" >&2
-    exit 1
-  fi
-done
+
 
 echo
 echo

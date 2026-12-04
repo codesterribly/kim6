@@ -1,20 +1,20 @@
 [Desktop Entry]
 Type=Service
-Icon=view-list-details
 Name=KIMng
+Icon=view-list-details
 X-KDE-ServiceTypes=KonqPopupMenu/Plugin
-MimeType=image/*;image/vnd.adobe.photoshop;application/x-photoshop;application/pdf;
 X-KDE-Protocol=file
-Actions=KIMRecipe0Run;KIMRecipe1Editor;
 _X-KDE-Submenu=KIMng - Recipes
 X-KIMng-Managed=true
+MimeType=image/*;application/x-photoshop;application/pdf;
+Actions=990RunRecipe;999RecipeEditor;
 
-[Desktop Action KIMRecipe0Run]
-Icon=view-list-details
+[Desktop Action 990RunRecipe]
 _Name=Run a recipe…
-Exec=kim_all recipe --choose -- %F
+Icon=view-list-details
+Exec=python3 kim_recipe_core.py --choose -- %F
 
-[Desktop Action KIMRecipe1Editor]
-Icon=document-edit
+[Desktop Action 999RecipeEditor]
 _Name=Recipe editor…
-Exec=kim_all recipe --editor -- %F
+Icon=document-edit
+Exec=python3 kim_recipe_core.py --editor -- %F

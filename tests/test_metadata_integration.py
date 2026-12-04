@@ -198,7 +198,7 @@ if os.environ.get('KIM_TEST_LAUNCH_FAILURE'):
 class MetadataMenuTests(unittest.TestCase):
     def test_actions_append_to_existing_group_and_forward_the_complete_selection(self):
         menu = configparser.ConfigParser(interpolation=None)
-        menu.read(installation.ROOT / 'src/kim_metadata.desktop.in')
+        menu.read(installation.ROOT / 'src/kim_metadataorganize.desktop.in')
         self.assertEqual('KIMng - Metadata/Organize', menu['Desktop Entry']['_X-KDE-Submenu'])
         self.assertEqual(
             '00ViewMetadata;03CompareMetadata;01EditMetadata;02StripMetadata;08SetCopyright;'
@@ -206,9 +206,9 @@ class MetadataMenuTests(unittest.TestCase):
             menu['Desktop Entry']['Actions'],
         )
         for action, label, command in (
-            ('00ViewMetadata', 'View metadata', 'metadata-view'),
-            ('03CompareMetadata', 'Compare metadata', 'metadata-compare'),
-            ('01EditMetadata', 'Edit metadata…', 'metadata-edit'),
+            ('010ViewMetadata', 'View metadata', 'metadata-view'),
+            ('020CompareMetadata', 'Compare metadata', 'metadata-compare'),
+            ('030EditMetadata', 'Edit metadata…', 'metadata-edit'),
         ):
             with self.subTest(action=action):
                 section = menu['Desktop Action ' + action]

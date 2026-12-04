@@ -22,7 +22,7 @@ class RootTests(unittest.TestCase):
             root = Path(tmp)
             runtime = root / 'kimng'
             shutil.copytree(base.ROOT / 'src', runtime)
-            dispatcher = runtime / 'bin/kim_all'
+            dispatcher = runtime / 'bin/kim_recipe_core.py'
             target = root / 'kim_recipes.desktop'
             target.write_text(menu.render(core.RecipeLibrary(), dispatcher))
             target.chmod(0o755)
@@ -47,7 +47,7 @@ class RootTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertIn('Recipe saved', result.stdout)
                 self.assertIn('--sync-menu', result.stdout)
-                self.assertNotIn('KIMRoot-test', target.read_text())
+                self.assertNotIn('001Recipe-test', target.read_text())
             # A pending sync must render the latest saved names/IDs, not an old snapshot.
             recipe['name'] = 'Changed while pending'
             result = subprocess.run([sys.executable, '-B', '-c', code, json.dumps(recipe)],
@@ -75,16 +75,16 @@ class RootTests(unittest.TestCase):
         a = base.recipe(); a.update(id='z', name='Same;= % 雪 \\"', folder=core.ROOT_FOLDER)
         b = dict(a, id='a')
         result = menu.render(core.RecipeLibrary([a, b]), Path('/tmp/space $`"%/kim_all'))
-        self.assertIn('Actions=KIMRoot-a;KIMRoot-z;_SEPARATOR_;KIMRecipe0Run;KIMRecipe1Editor;', result)
+        self.assertIn('Actions=001Recipe-a;002Recipe-z;_SEPARATOR_;990RunRecipe;999RecipeEditor;', result)
         self.assertIn('[Desktop Action _SEPARATOR_]\nName=Separator', result)
         self.assertIn('--run-id a -- %F', result)
         self.assertNotIn('--recipe ', result)
         self.assertIn('[a]', result); self.assertIn('[z]', result)
         self.assertNotIn('TopLevel', result)
         a['name'] = 'bad\nExec=evil'
-        with self.assertRaises(core.RecipeError): menu.render(core.RecipeLibrary([a]), Path('/bin/kim_all'))
-        empty = menu.render(core.RecipeLibrary(), Path('/bin/kim_all'))
-        self.assertIn('Actions=KIMRecipe0Run;KIMRecipe1Editor;', empty)
+        with self.assertRaises(core.RecipeError): menu.render(core.RecipeLibrary([a]), Path('/bin/kim_recipe_core.py'))
+        empty = menu.render(core.RecipeLibrary(), Path('/bin/kim_recipe_core.py'))
+        self.assertIn('Actions=990RunRecipe;999RecipeEditor;', empty)
         self.assertNotIn('_SEPARATOR_', empty)
 
     def test_quick_launcher_preserves_files_and_requires_confirmation(self):
@@ -101,7 +101,7 @@ class RootTests(unittest.TestCase):
 
     def test_atomic_repeat_foreign_symlink_and_saved_mutations(self):
         with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp); target = root/'kim_recipes.desktop'; dispatcher = root/'kimng/bin/kim_all'
+            root = Path(tmp); target = root/'kim_recipes.desktop'; dispatcher = root/'kimng/bin/kim_recipe_core.py'
             library = core.RecipeLibrary(); target.write_text(menu.render(library, dispatcher)); target.chmod(0o755)
             with patch.object(menu, 'installed_paths', return_value=(target, dispatcher)), patch.object(menu, 'load_library', return_value=library), patch.object(menu.shutil, 'which', return_value=None):
                 self.assertFalse(menu.sync_menu())
@@ -173,8 +173,8 @@ class RootInstallerTests(unittest.TestCase):
             for _ in range(2):
                 fixture.run_installer('install.sh')
                 rendered = (fixture.prefix / 'kim_recipes.desktop').read_text()
-                self.assertIn('Actions=KIMRoot-test;_SEPARATOR_;KIMRecipe0Run;KIMRecipe1Editor;', rendered)
-                self.assertIn('Exec="' + str(fixture.runtime / 'bin/kim_all') + '" recipe --run-id test -- %F', rendered)
+                self.assertIn('Actions=001Recipe-test;_SEPARATOR_;990RunRecipe;999RecipeEditor;', rendered)
+                self.assertIn('Exec="' + str(fixture.runtime / 'bin/kim_recipe_core.py') + '" recipe --run-id test -- %F', rendered)
             fixture.run_installer('uninstall.sh')
             self.assertTrue(library.exists())
             self.assertFalse((fixture.prefix / 'kim_recipes.desktop').exists())

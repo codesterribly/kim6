@@ -937,7 +937,7 @@ class RecipeEditorAuthoringTests(unittest.TestCase):
             'label': 'Profile',
             'type': 'choice',
             'default': 'web',
-            'choices': [{'value': 'web', 'label': 'Web'}, {'value': 'print', 'label': 'Print'}],
+            'choices': [{'value': 'web', 'label': 'Web'}, {'value': 'print', 'label': '050Print'}],
         })
         compound = {'all': [{'param': gps_param['id'], 'equals': True}, {'param': 'profile', 'equals': 'web'}]}
         w.recipe['steps'][2]['enabled_when'] = copy.deepcopy(compound)
