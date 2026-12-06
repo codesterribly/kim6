@@ -418,15 +418,19 @@ class PinDelegate(QStyledItemDelegate):
 class PreviewLabel(QLabel):
     """Keep the bounded decoded preview crisp and fitted after window resizing."""
     painted = Signal()
-    def __init__(self, parent=None):
+    def __init__(self, parent=None, *, responsive=False):
         super().__init__(parent)
         self.image = QImage()
         self.setAlignment(Qt.AlignCenter)
         self.setMinimumSize(40, 90)
-        self.setMaximumHeight(200)
+        self.responsive = responsive
+        self.setMaximumHeight(
+            16777215 if responsive else 200
+        )
         self.setSizePolicy(
             QSizePolicy.Ignored,
-            QSizePolicy.Preferred,
+            QSizePolicy.Expanding
+            if responsive else QSizePolicy.Preferred,
         )
         self.setWordWrap(True)
 
@@ -453,8 +457,10 @@ class PreviewLabel(QLabel):
         height = min(
             available.height(),
             self.image.height(),
-            200,
         )
+
+        if not self.responsive:
+            height = min(height, 200)
 
         if width <= 0 or height <= 0:
             return
@@ -858,7 +864,7 @@ class PreviewWorker(QThread):
     def __init__(self, path, parent, size=None):
         super().__init__(parent)
         self.path = path
-        self.size = size or QSize(640, 480)
+        self.size = size or QSize(1280, 960)
 
     def run(self):
         stamp = _file_stamp(self.path)
@@ -1987,7 +1993,7 @@ class MetadataBrowser(QMainWindow, OverviewPresentation, ListThumbnails):
         )
         self.image_list.setUniformItemSizes(True)
         self.image_list.verticalScrollBar().valueChanged.connect(lambda _value: self._pump_thumbnails())
-        self.preview = PreviewLabel()
+        self.preview = PreviewLabel(responsive=True)
         self.preview.painted.connect(self._preview_painted)
         self.preview.setText("Choose one or more images to inspect")
         self.preview.setFrameShape(QFrame.StyledPanel)
@@ -1996,7 +2002,7 @@ class MetadataBrowser(QMainWindow, OverviewPresentation, ListThumbnails):
         palette = self.preview.palette()
         palette.setColor(self.preview.backgroundRole(), self.palette().color(self.backgroundRole()))
         self.preview.setPalette(palette)
-        layout.addWidget(self.preview, 1)
+        layout.addWidget(self.preview, 3)
         self.filename = _ElidedMetadataPathLabel("")
         self.filename.setStyleSheet("font-weight: 600")
         self.filename.setTextFormat(Qt.PlainText)
@@ -2083,7 +2089,7 @@ class MetadataBrowser(QMainWindow, OverviewPresentation, ListThumbnails):
         self.metadata_progress.hide()
         layout.addWidget(self.metadata_progress)
 
-        layout.addWidget(self.image_list, 3)
+        layout.addWidget(self.image_list, 2)
 
     def _build_right(self):
         self.right_panel = QWidget()
@@ -4346,15 +4352,28 @@ class MetadataBrowser(QMainWindow, OverviewPresentation, ListThumbnails):
         if available <= 0:
             return
 
-        target = max(1, available // 5)
+        minimum = min(220, max(1, available // 5))
+
+        maximum = max(
+            minimum,
+            min(available // 2, available - 480),
+        )
 
         self.left_panel.setMinimumWidth(0)
-        self.left_panel.setMaximumWidth(target)
-        self.left_panel.setMinimumWidth(target)
+        self.left_panel.setMaximumWidth(maximum)
+        self.left_panel.setMinimumWidth(minimum)
 
-        sizes = splitter.sizes()
+        if not getattr(self, "_preview_sidebar_initialized", False):
+            if not self.isVisible():
+                return
 
-        if len(sizes) == 2 and sizes[0] != target:
+            self._preview_sidebar_initialized = True
+
+            target = max(
+                minimum,
+                min(maximum, round(available * 0.30)),
+            )
+
             splitter.setSizes([
                 target,
                 available - target,

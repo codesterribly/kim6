@@ -43,7 +43,7 @@ class RegistryTests(unittest.TestCase):
 
 
 class FormatClassificationTests(unittest.TestCase):
-    def test_dispatcher_and_planner_use_the_same_encoded_format_families(self):
+    def test_canonical_encoded_format_families(self):
         from kim_image_encoding import format_class, output_coder
 
         names = {
@@ -51,16 +51,10 @@ class FormatClassificationTests(unittest.TestCase):
             'png32': 'PNG', 'png7fixture': 'PNG', 'pngx': 'PNGX',
             'dib': 'BMP', 'gif87': 'GIF', 'jpc': 'JP2', 'heif': 'HEIC', '': '',
         }
-        root = Path(__file__).resolve().parents[1]
-        dispatcher = (root / 'src/bin/kim_all').read_text()
-        start = dispatcher.index('load_image_encoding_data() {')
-        end = dispatcher.index('image_format_extension() {', start)
-        command = (dispatcher[start:end] + '\nDISPATCHER_DIR="$1"; shift\n'
-                   'load_image_encoding_data\nfor format in "$@"; do image_format_class "$format"; done')
-        kinds = subprocess.run(['bash', '-eu', '-c', command, 'bash', root / 'src/bin', *names],
-                               text=True, capture_output=True, check=True).stdout.splitlines()
-        self.assertEqual(kinds, list(names.values()))
-        self.assertEqual([format_class(name) for name in names], kinds)
+        self.assertEqual(
+            [format_class(name) for name in names],
+            list(names.values()),
+        )
         self.assertEqual(output_coder('jpc'), 'JPC')
         self.assertEqual(output_coder('jfif'), 'JPEG')
         self.assertEqual(output_coder('heif'), 'HEIC')

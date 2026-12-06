@@ -505,19 +505,8 @@ def step_details(step):
             ('Text style', step['font'] + (' bold' if step['bold'] else '') + (' italic' if step['italic'] else '') + ', ' + step['color'] + ', ' + step['assistance'])]
 
 
-def has_image_operations(recipe):
-    return any(s['op'] in ('image.crop', 'image.overlay') and s.get('enabled', True) for s in recipe['steps'])
 
 
-def preflight_batch(recipe, sources, chosen=None, start_index=1):
-    """Fail before the first publication if any selected image has no safe plan."""
-    from kim_recipe_core import preview
-    from kim_process import checkpoint
-    problems = []
-    for row in preview(recipe, sources, chosen, start_index):
-        checkpoint()
-        problems.extend(row.source + ': ' + issue for issue in row.problems)
-    if problems: raise RecipeError('Batch preflight blocked publication:\n' + '\n'.join(problems))
 
 
 def picker_preview(path, edge, workspace):

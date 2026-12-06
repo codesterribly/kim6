@@ -9,7 +9,7 @@ from pathlib import Path
 from kim_photo_selection import choose_images, RECIPE_IMAGE_EXTENSIONS
 from PySide6.QtCore import QThread, Signal, Slot, Qt, QTimer, QStandardPaths, QSettings, QUrl
 from PySide6.QtGui import QPalette, QIcon, QDesktopServices
-from PySide6.QtWidgets import (QApplication, QDialog, QWidget, QVBoxLayout, QHBoxLayout,
+from PySide6.QtWidgets import (QApplication, QDialog, QDialogButtonBox, QWidget, QVBoxLayout, QHBoxLayout,
     QLabel, QPushButton, QLineEdit, QComboBox, QTreeWidget, QTreeWidgetItem, QSplitter, QGroupBox, QTableWidget,
     QTableWidgetItem, QHeaderView, QPlainTextEdit, QFileDialog, QMessageBox, QProgressBar, QScrollArea, QSizePolicy)
 from kim_dialog_buttons import style_button
@@ -1643,20 +1643,30 @@ class RunRecipeDialog(QDialog):
             self.settings_back_button = QPushButton('Back')
             style_button(self.settings_back_button, 'back')
             self.settings_back_button.clicked.connect(
-                self.open_settings_page
+                self.leave_recipe_review
             )
             self.settings_back_button.hide()
             buttons.addWidget(self.settings_back_button)
         buttons.addStretch(1)
+
+        self.workflow_buttons = QDialogButtonBox(self)
+
         if not operation_title:
             self.review_button = QPushButton('Review Changes')
-            style_button(self.review_button, 'review')
+            style_button(
+                self.review_button, 'review',
+                workflow_colors=True
+            )
             self.review_button.setEnabled(False)
             self.review_button.clicked.connect(
                 self.enter_review_from_settings
             )
+            self.workflow_buttons.addButton(
+                self.review_button,
+                QDialogButtonBox.ApplyRole,
+            )
             self.review_button.hide()
-            buttons.addWidget(self.review_button)
+
         self.run_button = QPushButton(
             ('Apply Changes to ' + file_count(len(self.files)).title()
              if operation_title else
@@ -1668,11 +1678,28 @@ class RunRecipeDialog(QDialog):
         self.cancel_button = QPushButton('Cancel')
         self.cancel_button.clicked.connect(self.cancel_or_close)
 
-        style_button(self.run_button, 'apply')
-        style_button(self.cancel_button, 'cancel')
+        style_button(
+            self.run_button, 'apply',
+            workflow_colors=True
+        )
+        style_button(
+            self.cancel_button, 'cancel',
+            workflow_colors=True
+        )
 
-        buttons.addWidget(self.run_button)
-        buttons.addWidget(self.cancel_button)
+        # Retain existing explicit signal handlers.
+        # Never connect the button box's accepted signal
+        # directly to the dialog's accept method.
+        self.workflow_buttons.addButton(
+            self.run_button,
+            QDialogButtonBox.AcceptRole,
+        )
+        self.workflow_buttons.addButton(
+            self.cancel_button,
+            QDialogButtonBox.RejectRole,
+        )
+
+        buttons.addWidget(self.workflow_buttons)
         layout.addLayout(buttons)
         if self.files: self.inputs.setCurrentItem(self.inputs.source_item(0))
         self.update_file_actions()
@@ -1944,7 +1971,10 @@ class RunRecipeDialog(QDialog):
             self.run_button.setVisible(not in_settings)
         if hasattr(self, 'settings_back_button'):
             self.settings_back_button.setVisible(
-                in_review and self.authored_recipe is not None
+                in_review
+                and not getattr(
+                    self, '_execution_completed', False
+                )
             )
 
     def showEvent(self, event):
@@ -3883,7 +3913,38 @@ class RunRecipeDialog(QDialog):
         worker.deleteLater()
         if self._closing: super().reject()
 
+    def leave_recipe_review(self):
+        """Leave an unexecuted review without closing the runner."""
+        if (
+            self.operation_title
+            or self.runner_phase != 'review'
+            or self.worker is not None
+            or self.editor_dialog is not None
+            or self.add_worker is not None
+            or self.filters_worker is not None
+            or self._addition_queue
+            or self.results
+            or getattr(self, '_execution_completed', False)
+        ):
+            return False
+
+        # Invalidate reviewed authority and interrupt obsolete
+        # inspection. Existing generation checks discard stale
+        # results from the previous review.
+        if self.authored_recipe is not None:
+            self.open_settings_page()
+        else:
+            self.apply_recipe(None)
+            self.selector.setFocus()
+
+        self.cancel_button.setEnabled(True)
+        self.cancel_button.setText('Cancel')
+        self.update_summary()
+        return True
+
     def cancel_or_close(self):
+        if self.leave_recipe_review():
+            return
         if (
             not self.operation_title
             and self.preflight_worker is not None
@@ -3919,6 +3980,8 @@ class RunRecipeDialog(QDialog):
         self.start_preflight()
 
     def reject(self):
+        if self.leave_recipe_review():
+            return
         if self.filters_worker is not None:
             self._closing=True; self._pending_picker=False; self.filters_worker.requestInterruption()
             if self.add_worker is not None: self.add_worker.requestInterruption()
@@ -3942,6 +4005,9 @@ class RunRecipeDialog(QDialog):
         super().reject()
 
     def closeEvent(self, event):
+        if self.leave_recipe_review():
+            event.ignore()
+            return
         if self.worker is not None or self.preflight_worker is not None or self.add_worker is not None or self.editor_dialog is not None or self.filters_worker is not None:
             self.reject(); event.ignore()
         else:

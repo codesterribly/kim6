@@ -98,21 +98,59 @@ mk_workdir
                 self.assertEqual(good.read_bytes(), b'not a picture')
 
     def test_duplicate_preflight_policy_is_action_specific(self):
+        from kim_process import selection_identity_status
+        from kim_selection import dispatcher_arguments
+
         source = self.root / 'ordinary.jpg'
+        other = self.root / 'other.jpg'
+
         source.write_bytes(b'unchanged input')
-        repeated = self.run_action(
-            'files=(); collect_valid_files_with_repeats files "$1" "$1"; '
-            'rc=$?; printf "count=%d\n" "${#files[@]}"; exit "$rc"',
-            source)
-        self.assertEqual(repeated.returncode, 0, repeated.stdout + repeated.stderr)
-        self.assertIn('count=2', repeated.stdout)
-        rejected = self.run_action(
-            'files=(); collect_valid_files files "$1" "$1"; '
-            'rc=$?; printf "count=%d\n" "${#files[@]}"; exit "$rc"',
-            source)
-        self.assertNotEqual(rejected.returncode, 0)
-        self.assertIn('count=0', rejected.stdout)
-        self.assertEqual(source.read_bytes(), b'unchanged input')
+        other.write_bytes(b'distinct input')
+
+        # The ordered selection boundary must preserve deliberate
+        # repetitions and their original positions.
+        arguments = [
+            '--',
+            str(source),
+            str(other),
+            str(source),
+        ]
+
+        status, selected = dispatcher_arguments(
+            'animate', arguments
+        )
+
+        self.assertEqual(status, 'ok')
+        self.assertEqual(selected, arguments)
+        self.assertEqual(selected.count(str(source)), 2)
+
+        # Actions requiring unique source identities use the
+        # canonical identity rejection boundary.
+        self.assertEqual(
+            selection_identity_status([source, source]),
+            1,
+        )
+
+        self.assertEqual(
+            selection_identity_status([source, other]),
+            0,
+        )
+
+        alias = self.root / 'alias.jpg'
+        os.link(source, alias)
+
+        self.assertEqual(
+            selection_identity_status([source, alias]),
+            1,
+        )
+
+        self.assertEqual(
+            source.read_bytes(), b'unchanged input'
+        )
+
+        self.assertEqual(
+            other.read_bytes(), b'distinct input'
+        )
 
     @unittest.skipUnless(shutil.which('magick') and shutil.which('identify'),
                          'ImageMagick 7 is required for the resize fixture')

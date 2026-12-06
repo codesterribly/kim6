@@ -830,21 +830,6 @@ def _field_summary(record, spec):
     return state, values[0] + suffix
 
 
-def field_input_value(record, spec):
-    """Choose the canonical editable value only when the logical field is not conflicted."""
-    state, _details, _sources = field_state(record, spec)
-    if state == "Conflicting":
-        return ""
-    entries = comparable_entries(field_entries(record, spec), spec)
-    if not entries:
-        entries = field_entries(record, spec)
-    if not entries:
-        return ""
-    entries = sorted(entries, key=lambda entry: (
-        0 if "xmp" in " ".join(str(g).casefold() for g in entry.groups) else
-        1 if "iptc" in " ".join(str(g).casefold() for g in entry.groups) else 2,
-        0 if entry.language in (None, "x-default") else 1))
-    return _entry_value(entries[0])
 
 
 def candidate_conflict_entries(record, spec):
@@ -854,27 +839,8 @@ def candidate_conflict_entries(record, spec):
     return entries
 
 
-def has_clear_target(record, spec):
-    return bool(comparable_entries(field_entries(record, spec), spec))
 
 
-def _state_values(paths, records, spec):
-    result = []
-    for path in paths:
-        record = records.get(str(Path(path).resolve(strict=False)))
-        name = Path(path).name
-        if record is None:
-            result.append((name, "Scanning", "", "Scanning"))
-            continue
-        state, details, _sources = field_state(record, spec)
-        if record.error:
-            state = "Unreadable"
-        elif detected_file_type(record) != "JPEG":
-            state = "Unsupported"
-        summary_state, summary_value = _field_summary(record, spec)
-        logical = (summary_state, summary_value if summary_state == "Present populated" else state)
-        result.append((name, _user_state(state), details or "(not present)", logical))
-    return result
 
 
 class ReviewDialog(QDialog):
@@ -1148,20 +1114,6 @@ def _set_editor_text(widget, value):
     widget.blockSignals(False)
 
 
-def _resized_splitter_sizes(saved, total, minimum_first, minimum_second):
-    """Validate stored pane proportions and keep both panes visible."""
-    if not isinstance(saved, (list, tuple)) or len(saved) != 2:
-        return None
-    try:
-        first, second = (int(value) for value in saved)
-    except (TypeError, ValueError, OverflowError):
-        return None
-    if first <= 0 or second <= 0 or total <= minimum_first + minimum_second:
-        return None
-    first_size = round(total * first / (first + second))
-    first_size = max(minimum_first, min(first_size, total - minimum_second))
-    second_size = total - first_size
-    return [first_size, second_size]
 
 
 def _batch_value_summary(paths, records, spec, priority=SOURCE_PRIORITY_DEFAULT):
@@ -1432,8 +1384,8 @@ class EditorImageList(QListWidget):
 
 
 class MetadataEditor(QMainWindow, ListThumbnails):
-    HORIZONTAL_SPLITTER_KEY = "metadata/editorHorizontalSplitterSizes"
-    IMAGE_SPLITTER_KEY = "metadata/editorImagePanelSplitterSizes"
+    HORIZONTAL_SPLITTER_KEY = "metadata/editorHorizontalSplitterSizesV2"
+    IMAGE_SPLITTER_KEY = "metadata/editorImagePanelSplitterSizesV2"
     EDIT_TAB, OVERVIEW_TAB, ALL_TAB, ADVANCED_TAB = range(4)
 
     def __init__(self, paths, preferences=None, *, current_path=None):
@@ -1498,6 +1450,7 @@ class MetadataEditor(QMainWindow, ListThumbnails):
         top.addWidget(self.image_heading, 1)
         self.batch_button = QPushButton("Edit selected images…")
         self.batch_button.setEnabled(False)
+        self.batch_button.hide()
         self.batch_button.clicked.connect(self.batch_edit_selected)
         top.addWidget(self.batch_button)
         layout.addLayout(top)
@@ -1506,11 +1459,8 @@ class MetadataEditor(QMainWindow, ListThumbnails):
         self.left_panel = QWidget()
         self.left_panel.setMinimumWidth(0)
         left = QVBoxLayout(self.left_panel)
-        left.setContentsMargins(0, 0, 5, 0)
-        self.image_splitter = QSplitter(Qt.Vertical)
-        self.image_splitter.setObjectName("imagePreviewSplitter")
-        self.image_splitter.setHandleWidth(7)
-        self.image_splitter.setChildrenCollapsible(False)
+        left.setContentsMargins(12, 12, 10, 12)
+        left.setSpacing(6)
         self.image_list_panel = QWidget()
         image_list_layout = QVBoxLayout(self.image_list_panel)
         image_list_layout.setContentsMargins(0, 0, 0, 0)
@@ -1535,20 +1485,21 @@ class MetadataEditor(QMainWindow, ListThumbnails):
         image_list_layout.addWidget(self.selection_summary)
         self.image_list_panel.setMinimumHeight(120)
 
-        self.preview_panel = QWidget()
-        preview_layout = QVBoxLayout(self.preview_panel)
-        preview_layout.setContentsMargins(0, 0, 0, 0)
-        self.preview = QLabel("Image preview")
-        self.preview.setAlignment(Qt.AlignCenter)
-        self.preview.setMinimumSize(40, 90)
-        self.preview.setMaximumHeight(200)
-        self.preview.setSizePolicy(
-            QSizePolicy.Ignored,
-            QSizePolicy.Preferred,
+        from kim_metadata_browser import PreviewLabel
+
+        self.preview = PreviewLabel(responsive=True)
+        self.preview.setText("Image preview")
+        self.preview.setFrameShape(QFrame.StyledPanel)
+        self.preview.setFrameShadow(QFrame.Sunken)
+        self.preview.setAutoFillBackground(True)
+
+        palette = self.preview.palette()
+        palette.setColor(
+            self.preview.backgroundRole(),
+            self.palette().color(self.backgroundRole()),
         )
-        self.preview.setWordWrap(True)
-        self.preview.setStyleSheet("border: 1px solid palette(mid); border-radius: 4px;")
-        preview_layout.addWidget(self.preview, 1)
+        self.preview.setPalette(palette)
+        left.addWidget(self.preview, 3)
         nav = QHBoxLayout()
         self.previous_button = QPushButton("Previous")
         self.previous_button.clicked.connect(lambda: self.navigate(-1))
@@ -1556,18 +1507,12 @@ class MetadataEditor(QMainWindow, ListThumbnails):
         self.next_button.clicked.connect(lambda: self.navigate(1))
         nav.addWidget(self.previous_button)
         nav.addWidget(self.next_button)
-        preview_layout.addLayout(nav)
+
         self.image_info = QLabel("Reading image information…")
         self.image_info.setWordWrap(True)
-        preview_layout.addWidget(self.image_info)
-        self.preview_panel.setMinimumHeight(120)
-        self.preview_panel.setMaximumHeight(300)
-        self.image_splitter.addWidget(self.preview_panel)
-        self.image_splitter.addWidget(self.image_list_panel)
-        self.image_splitter.setStretchFactor(0, 1)
-        self.image_splitter.setStretchFactor(1, 4)
-        self.image_splitter.setSizes([220, 600])
-        left.addWidget(self.image_splitter, 1)
+        left.addWidget(self.image_info)
+        left.addLayout(nav)
+        left.addWidget(self.image_list_panel, 2)
         self.splitter.addWidget(self.left_panel)
 
         self.form_scroll = QScrollArea()
@@ -1760,12 +1705,6 @@ class MetadataEditor(QMainWindow, ListThumbnails):
         self._initialize_metadata_sidebar()
 
         self.current_preview_path = None
-        self.splitter.splitterMoved.connect(self._splitter_moved)
-        self.image_splitter.splitterMoved.connect(self._splitter_moved)
-        self._splitter_save_timer = QTimer(self)
-        self._splitter_save_timer.setSingleShot(True)
-        self._splitter_save_timer.setInterval(250)
-        self._splitter_save_timer.timeout.connect(self._persist_splitter_sizes)
 
         footer = QHBoxLayout()
         self.pending_label = QLabel("Pending changes: 0")
@@ -2968,73 +2907,38 @@ class MetadataEditor(QMainWindow, ListThumbnails):
         row = self.file_list.editing_row
         return self.paths[row] if 0 <= row < len(self.paths) else None
 
-    def _splitter_moved(self, *_args):
-        self._refresh_preview()
-        self._splitter_save_timer.start()
 
     def _restore_splitter_sizes(self):
-        settings = self.preferences.settings
-        for splitter, key, minimums, first_fraction in (
-                (self.splitter, self.HORIZONTAL_SPLITTER_KEY, (220, 640), 0.31),
-                (self.image_splitter, f'{self.IMAGE_SPLITTER_KEY}/preview-first', (155, 120), 0.62)):
-            total = sum(splitter.sizes())
-            if total <= sum(minimums):
-                total = (splitter.width() if splitter.orientation() == Qt.Horizontal
-                         else splitter.height()) - splitter.handleWidth()
-            if total <= sum(minimums):
-                continue
-            saved = settings.value(key, None)
-            if splitter is self.image_splitter and saved is None:
-                previous = settings.value(self.IMAGE_SPLITTER_KEY, None)
-                if isinstance(previous, (list, tuple)) and len(previous) == 2:
-                    saved = [previous[1], previous[0]]
-            sizes = _resized_splitter_sizes(saved, total, *minimums)
-            if sizes is None:
-                first = max(minimums[0], min(round(total * first_fraction), total - minimums[1]))
-                sizes = [first, total - first]
-            splitter.setSizes(sizes)
+        self._limit_metadata_sidebar()
         self._refresh_preview()
 
-    def _persist_splitter_sizes(self):
-        settings = self.preferences.settings
-        for splitter, key in ((self.splitter, self.HORIZONTAL_SPLITTER_KEY),
-                              (self.image_splitter, f'{self.IMAGE_SPLITTER_KEY}/preview-first')):
-            sizes = splitter.sizes()
-            if len(sizes) == 2 and all(size > 0 for size in sizes):
-                settings.setValue(key, list(sizes))
-        settings.sync()
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
-        from PySide6.QtCore import QTimer
-        QTimer.singleShot(
-            0, self._limit_metadata_sidebar
-        )
-        self._refresh_preview()
+
+        if not hasattr(self, "current_preview_path"):
+            return
+
+        QTimer.singleShot(0, self._limit_metadata_sidebar)
         QTimer.singleShot(0, self._refresh_preview)
 
     def _refresh_preview(self):
         path = self.current_preview_path
         image = self._preview_image(path)
         thumbnail = self.thumbnails.get(path) if path else None
+
         if image is None and thumbnail is not None:
             image = thumbnail[0]
+
         if image is None:
             return
+
         if image.isNull():
-            self.preview.setPixmap(QPixmap())
+            self.preview.set_image(image)
             self.preview.setText("Preview unavailable")
             return
-        size = self.preview.contentsRect().size()
-        if size.width() <= 0 or size.height() <= 0:
-            return
-        key = (path, image.cacheKey(), size.width(), size.height())
-        if getattr(self, '_painted_preview', None) == key and self.preview.pixmap() and not self.preview.pixmap().isNull():
-            return
-        self._painted_preview = key
-        scaled = image.scaled(size, Qt.KeepAspectRatio, Qt.SmoothTransformation)
-        self.preview.setText("")
-        self.preview.setPixmap(QPixmap.fromImage(scaled))
+
+        self.preview.set_image(image)
 
     def navigate(self, direction):
         row = self.file_list.editing_row
@@ -3057,6 +2961,7 @@ class MetadataEditor(QMainWindow, ListThumbnails):
         self.batch_button.setToolTip(f"Edit {count} selected images" if count >= 2 else
                                      "Select two or more images with Ctrl+click or Shift+click")
         self.batch_button.setEnabled(count >= 2)
+        self.batch_button.setVisible(self.batch_button.isEnabled())
 
     def _field_draft(self, path, spec):
         return self.drafts.get(path, {}).get(spec.key)
@@ -3261,7 +3166,7 @@ class MetadataEditor(QMainWindow, ListThumbnails):
         self.current_preview_path = path
         if path:
             if self._preview_image(path) is None and self.thumbnails.get(path) is None:
-                self.preview.setPixmap(QPixmap())
+                self.preview.set_image(QImage())
                 self.preview.setText("Loading preview…")
             else:
                 self._refresh_preview()
@@ -3285,7 +3190,7 @@ class MetadataEditor(QMainWindow, ListThumbnails):
         else:
             self.image_heading.setText("No images selected")
             self.image_info.setText("")
-            self.preview.setPixmap(QPixmap())
+            self.preview.set_image(QImage())
             self.preview.setText("Image preview")
         self._refresh_individual(path)
         self._refresh_pending()
@@ -3813,7 +3718,6 @@ class MetadataEditor(QMainWindow, ListThumbnails):
         if self._gps_dialog is not None or self._gps_inspection is not None or self.worker is not None or self.preview_workers or self._inspection_filter is not None or self.thumbnail_workers:
             event.ignore()
             return
-        self._persist_splitter_sizes()
         super().closeEvent(event)
 
 
@@ -3824,39 +3728,34 @@ class MetadataEditor(QMainWindow, ListThumbnails):
         if not hasattr(self, "left_panel"):
             return
 
-        splitter = self.splitter
-
-        if splitter.count() != 2:
-            return
-
         available = (
-            splitter.contentsRect().width()
-            - splitter.handleWidth()
+            self.splitter.contentsRect().width()
+            - self.splitter.handleWidth()
         )
 
         if available <= 0:
             return
 
-        target = max(1, available // 5)
+        target = max(
+            1,
+            min(
+                round(available * 0.30),
+                max(1, available - 480),
+            ),
+        )
 
         self.left_panel.setMinimumWidth(0)
-        self.left_panel.setMaximumWidth(target)
+        self.left_panel.setMaximumWidth(16777215)
+
         self.left_panel.setMinimumWidth(target)
+        self.left_panel.setMaximumWidth(target)
 
-        sizes = splitter.sizes()
-
-        if len(sizes) == 2 and sizes[0] != target:
-            splitter.setSizes([
-                target,
-                available - target,
-            ])
+        self.splitter.setSizes([
+            target,
+            available - target,
+        ])
 
     def _initialize_metadata_sidebar(self):
-        from PySide6.QtCore import QTimer
-        from PySide6.QtWidgets import QSizePolicy
-
-        self.left_panel.setMinimumWidth(0)
-
         self.left_panel.setSizePolicy(
             QSizePolicy.Ignored,
             QSizePolicy.Expanding,
@@ -3865,13 +3764,7 @@ class MetadataEditor(QMainWindow, ListThumbnails):
         self.splitter.setStretchFactor(0, 0)
         self.splitter.setStretchFactor(1, 1)
 
-        self.splitter.splitterMoved.connect(
-            self._limit_metadata_sidebar
-        )
-
-        QTimer.singleShot(
-            0, self._limit_metadata_sidebar
-        )
+        QTimer.singleShot(0, self._limit_metadata_sidebar)
 
 
 def main(argv=None):

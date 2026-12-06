@@ -6,7 +6,7 @@ import json
 import os
 from pathlib import Path
 
-from PySide6.QtCore import QThread, QTimer, Signal
+from PySide6.QtCore import Qt, QThread, QTimer, Signal
 from PySide6.QtGui import QBrush, QIcon
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -26,6 +26,7 @@ from PySide6.QtWidgets import (
     QPushButton,
     QRadioButton,
     QStyle,
+    QSizePolicy,
     QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
@@ -201,7 +202,7 @@ class SetDatesDialog(QDialog):
         self._zones = {}
 
         self.setWindowTitle('KIMng - Set dates')
-        self.resize(910, 625)
+        self.resize(1060, 720)
         self.setMinimumWidth(800)
 
         main = QVBoxLayout(self)
@@ -219,10 +220,24 @@ class SetDatesDialog(QDialog):
             self.target_buttons[key] = button
             target_row.addWidget(button)
 
+        target_row.addStretch(1)
         main.addLayout(target_row)
 
         self.source_row = QFormLayout()
         self.source_box = QComboBox()
+        self.source_box.setSizePolicy(
+            QSizePolicy.Maximum, QSizePolicy.Fixed
+        )
+        self.source_box.setMinimumContentsLength(35)
+        self.source_box.setSizeAdjustPolicy(
+            QComboBox.AdjustToMinimumContentsLengthWithIcon
+        )
+        self.source_row.setFieldGrowthPolicy(
+            QFormLayout.FieldsStayAtSizeHint
+        )
+        self.source_row.setFormAlignment(
+            Qt.AlignLeft | Qt.AlignTop
+        )
 
         self.source_row.addRow(
             'Use date from', self.source_box
@@ -236,7 +251,7 @@ class SetDatesDialog(QDialog):
         )
         self.reference_text.setWordWrap(True)
 
-        reference_row.addWidget(self.reference_text, 1)
+        reference_row.addWidget(self.reference_text)
 
         self.use_reference = QPushButton(
             'Use selected as reference'
@@ -254,12 +269,49 @@ class SetDatesDialog(QDialog):
             self.select_external_reference
         )
         reference_row.addWidget(self.choose_external_reference)
+        reference_row.addStretch(1)
         main.addLayout(reference_row)
 
         self.date = CaptureDateInput()
         self.adjustment = CaptureAdjustment()
 
+        # Limit these controls locally. The shared Recipe
+        # date widgets retain their established behavior.
+        self.date.setSizePolicy(
+            QSizePolicy.Maximum, QSizePolicy.Preferred
+        )
+        self.date.layout().setFieldGrowthPolicy(
+            QFormLayout.FieldsStayAtSizeHint
+        )
+        self.date.time.setSizePolicy(
+            QSizePolicy.Fixed, QSizePolicy.Fixed
+        )
+        self.date.time.setMinimumWidth(
+            self.date.time.sizeHint().width()
+        )
+
+        self.adjustment.setSizePolicy(
+            QSizePolicy.Maximum, QSizePolicy.Preferred
+        )
+        self.adjustment.sign.setSizePolicy(
+            QSizePolicy.Maximum, QSizePolicy.Fixed
+        )
+
+        for control, _unit in self.adjustment.parts:
+            control.setSizePolicy(
+                QSizePolicy.Maximum, QSizePolicy.Fixed
+            )
+            control.setMinimumWidth(
+                control.sizeHint().width()
+            )
+
         self.input_form = QFormLayout()
+        self.input_form.setFieldGrowthPolicy(
+            QFormLayout.FieldsStayAtSizeHint
+        )
+        self.input_form.setFormAlignment(
+            Qt.AlignLeft | Qt.AlignTop
+        )
         self.input_form.addRow(self.date)
         self.input_form.addRow(
             'Adjustment', self.adjustment
@@ -273,6 +325,20 @@ class SetDatesDialog(QDialog):
         self.zone = self.advanced.zone
         self.offset = self.advanced.offset
         self.fields = self.advanced.fields
+
+        self.advanced.form.setFieldGrowthPolicy(
+            QFormLayout.FieldsStayAtSizeHint
+        )
+        self.advanced.form.setFormAlignment(
+            Qt.AlignLeft | Qt.AlignTop
+        )
+
+        for control in (
+            self.zone, self.offset, self.fields
+        ):
+            control.setSizePolicy(
+                QSizePolicy.Maximum, QSizePolicy.Fixed
+            )
 
         main.addWidget(self.advanced)
 
@@ -312,10 +378,17 @@ class SetDatesDialog(QDialog):
                 column, QHeaderView.Interactive
             )
 
-        self.table.setColumnWidth(0, 290)
-        self.table.setColumnWidth(1, 205)
-        self.table.setColumnWidth(2, 235)
-        self.table.setColumnWidth(3, 85)
+        self.table.setColumnWidth(0, 330)
+        self.table.setColumnWidth(1, 220)
+        self.table.setColumnWidth(2, 250)
+        self.table.setColumnWidth(3, 110)
+
+        # Allocate spare width to readable image filenames
+        # rather than leaving an unused table column.
+        header.setSectionResizeMode(
+            0, QHeaderView.Stretch
+        )
+        header.setMinimumSectionSize(80)
 
         self.table.setHorizontalScrollMode(
             QAbstractItemView.ScrollPerPixel
@@ -336,6 +409,10 @@ class SetDatesDialog(QDialog):
                     QTableWidgetItem(value),
                 )
 
+        self.table.setSizePolicy(
+            QSizePolicy.Expanding, QSizePolicy.Expanding
+        )
+        self.table.setMinimumHeight(180)
         main.addWidget(self.table, 1)
 
         self.message = QLabel(
@@ -411,16 +488,18 @@ class SetDatesDialog(QDialog):
         buttons.addStretch()
 
         self.apply = QPushButton('Review changes…')
-        style_button(self.apply)
-        self.apply.setIcon(self.apply.style().standardIcon(QStyle.SP_DialogApplyButton))
+        style_button(
+            self.apply, 'review', workflow_colors=True
+        )
         self.apply.setEnabled(False)
         self.apply.clicked.connect(self.review_changes)
 
         buttons.addWidget(self.apply)
 
         cancel = QPushButton('Cancel')
-        style_button(cancel)
-        cancel.setIcon(cancel.style().standardIcon(QStyle.SP_DialogCancelButton))
+        style_button(
+            cancel, 'cancel', workflow_colors=True
+        )
         cancel.clicked.connect(self.reject)
 
         buttons.addWidget(cancel)

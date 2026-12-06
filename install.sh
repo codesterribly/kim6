@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #
 # Install KIMng's unified dispatcher, resources, and service menus.
-# Usage: ./install.sh [--prefix SERVICEMENU_DIRECTORY] [--verbose] [--check-dependencies]. The default user path
+# Usage: ./install.sh [--prefix SERVICEMENU_DIRECTORY] [--verbose] [--check-dependencies] [--dry-run] [--doctor]. The default user path
 # is ${XDG_DATA_HOME:-$HOME/.local/share}/kio/servicemenus; root uses the first
 # XDG_DATA_DIRS entry (default /usr/local/share). --prefix names that directory.
 # Rerun to upgrade. Files are replaced individually through same-directory
@@ -18,6 +18,8 @@ SOURCE_DIR="$(cd -P -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 PREFIX=''
 verbose=false
 check_dependencies_only=false
+dry_run=false
+doctor=false
 
 COLOR_BLUE=''
 COLOR_GREEN=''
@@ -55,9 +57,34 @@ show_failure_art() {
   return 0
 }
 
+separator() {
+  printf '%s\n' '----------------------------------------------------------------'
+}
+
+installation_table() {
+  local rn="$1" rc="$2" ru="$3"
+  local mn="$4" mc="$5" mu="$6"
+
+  printf '%-26s %10s %10s %12s\n' \
+    Category New Updated Unchanged
+
+  separator
+
+  printf '%-26s %10d %10d %12d\n' \
+    'Runtime files' "$rn" "$rc" "$ru"
+
+  printf '%-26s %10d %10d %12d\n' \
+    'Service menus' "$mn" "$mc" "$mu"
+
+  separator
+
+  printf '%-26s %10d %10d %12d\n' \
+    Total "$((rn + mn))" "$((rc + mc))" "$((ru + mu))"
+}
+
 stage() {
   printf '\n%s%s%s\n' "$COLOR_BLUE" "$1" "$COLOR_RESET"
-  printf '%s\n' '------------------------------------------------------------'
+  separator
 }
 
 success() {
@@ -114,6 +141,96 @@ install_progress() {
 }
 
 
+show_help() {
+  show_art worf
+
+  printf '%sKIMng Installer%s\n' "$COLOR_BLUE" "$COLOR_RESET"
+  echo 'Image workflow tools for KDE Plasma 6 and Dolphin.'
+
+  cat <<'KIMNG_HELP_TEXT'
+
+USAGE
+  ./install.sh [OPTIONS]
+
+OPTIONS
+  -h, --help
+      Display this help message.
+
+  -v, --verbose
+      Show detailed dependency checks, file operations,
+      and verification results.
+
+  --prefix DIRECTORY
+      Use a custom Dolphin service menu directory.
+      Applies to installation and diagnostic modes.
+
+  --dry-run
+      Preview installation changes without installing anything.
+
+  --check-dependencies
+      Report required and optional dependencies without
+      installing packages or application files.
+
+  --doctor
+      Diagnose the health of an existing KIMng installation.
+      No automatic repairs are performed.
+
+  --dry-run, --check-dependencies, and --doctor are
+  mutually exclusive operating modes.
+
+EXAMPLES
+  ./install.sh
+      Install or update KIMng.
+
+  ./install.sh --verbose
+      Install with detailed reporting.
+
+  ./install.sh --dry-run
+      Preview installation changes.
+
+  ./install.sh --check-dependencies
+      Check available dependencies.
+
+  ./install.sh --doctor
+      Check installation health.
+
+  ./install.sh --doctor --verbose
+      Display detailed diagnostic results.
+
+  ./install.sh --prefix /path/to/servicemenus
+      Install to a custom location.
+
+  ./uninstall.sh
+      Remove KIMng while preserving user data.
+
+DEFAULT INSTALLATION LOCATIONS
+  Current user:
+      ${XDG_DATA_HOME:-$HOME/.local/share}/kio/servicemenus
+
+  System installation:
+      First XDG_DATA_DIRS entry, normally
+      /usr/local/share/kio/servicemenus
+
+INSTALLATION BEHAVIOR
+  Existing installations are updated incrementally.
+  Unchanged runtime files and service menus are preserved.
+  Unrelated files and unsafe symbolic links are protected.
+  User settings and saved recipes are preserved.
+
+TERMINAL OUTPUT
+  Set NO_COLOR=1 to disable colors, artwork, and
+  interactive progress indicators.
+
+EXIT STATUS
+  0   Successful operation
+  1   Operation failed or diagnostic errors detected
+  2   Invalid command-line arguments
+
+  Doctor warnings alone do not cause a nonzero exit status.
+
+KIMNG_HELP_TEXT
+}
+
 # Choose the normal user location, or the first system data directory for root.
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -121,6 +238,14 @@ while [ "$#" -gt 0 ]; do
       [ "$#" -ge 2 ] || { echo "install.sh: --prefix needs a directory" >&2; exit 2; }
       PREFIX="$2"
       shift 2
+      ;;
+    --doctor)
+      doctor=true
+      shift
+      ;;
+    --dry-run)
+      dry_run=true
+      shift
       ;;
     --check-dependencies)
       check_dependencies_only=true
@@ -131,7 +256,7 @@ while [ "$#" -gt 0 ]; do
       shift
       ;;
     -h|--help)
-      echo "Usage: install.sh [--prefix SERVICEMENU_DIRECTORY] [--verbose] [--check-dependencies]"
+      show_help
       exit 0
       ;;
     *)
@@ -141,6 +266,19 @@ while [ "$#" -gt 0 ]; do
   esac
 done
 
+if [ "$doctor" = true ] &&
+   { [ "$dry_run" = true ] ||
+     [ "$check_dependencies_only" = true ]; }; then
+  echo "install.sh: --doctor must be used independently" >&2
+  exit 2
+fi
+
+if [ "$dry_run" = true ] &&
+   [ "$check_dependencies_only" = true ]; then
+  echo "install.sh: --dry-run and --check-dependencies are separate modes" >&2
+  exit 2
+fi
+
 if [ -z "$PREFIX" ]; then
   if [ "$(id -u)" -eq 0 ]; then
     data_root="${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
@@ -149,6 +287,18 @@ if [ -z "$PREFIX" ]; then
     PREFIX="${XDG_DATA_HOME:-$HOME/.local/share}/kio/servicemenus"
   fi
 fi
+if [ "$doctor" = true ]; then
+  doctor_args=("$PREFIX")
+
+  if [ "$verbose" = true ]; then
+    doctor_args+=(--verbose)
+  fi
+
+  exec python3 -B \
+    "$SOURCE_DIR/tools/install_doctor.py" \
+    "${doctor_args[@]}"
+fi
+
 # Validate before creating directories or replacing any installed files.
 python3 -B "$SOURCE_DIR/src/bin/kim_desktop_exec.py" "$PREFIX" >/dev/null || {
   echo "install.sh: prefix cannot be represented in a Desktop Entry" >&2
@@ -267,20 +417,24 @@ kimng_report_dependencies() {
 
   echo
   host_name="$(hostname -s 2>/dev/null || hostname)"
+
   printf '%sKIMng%s  |  Installer\n' "$COLOR_BLUE" "$COLOR_RESET"
   echo 'Image workflow tools for KDE Plasma 6 and Dolphin'
-  printf '\nInstallation directory: %s\n' "$PREFIX"
+  separator
+
+  printf '%-18s %s\n' 'Host:' "$host_name"
+  printf '%-18s %s\n' 'OS:' "$os_name"
+  printf '%-18s %s\n' 'Package manager:' "$manager"
 
   if [ "$(id -u)" -eq 0 ]; then
-    echo 'Installation type: System'
+    printf '%-18s %s\n' 'Installation:' System
   else
-    echo 'Installation type: Current user'
+    printf '%-18s %s\n' 'Installation:' 'Current user'
   fi
 
+  printf '%-18s %s\n' 'Target:' "$PREFIX"
+
   stage '01  Checking dependencies'
-  printf 'Host: %s\n' "$host_name"
-  printf 'OS: %s\n' "$os_name"
-  printf 'Package manager: %s\n' "$manager"
 
   while IFS='|' read -r group tool label purpose; do
     [ -n "$tool" ] || continue
@@ -326,22 +480,28 @@ kimng_report_dependencies() {
     fi
   done < <(kimng_dependency_inventory)
 
-  # The table is displayed in two groups, independent of check order.
-  printf '\n%-34s %-27s %s\n' 'REQUIRED DEPENDENCIES' 'FUNCTION' 'STATUS'
-  printf '%s\n' '------------------------------------------------------------'
-  for row in "${required_rows[@]}"; do
-    IFS='|' read -r label purpose status <<< "$row"
-    printf '%-34s %-27s %s\n' "$label" "$purpose" "$(status_color "$status" required | sed "s/MISSING/Not Found/g")"
-  done
+  if [ "$verbose" = true ] ||
+     [ "$check_dependencies_only" = true ] ||
+     [ "$required_missing" -gt 0 ] ||
+     [ "$optional_missing" -gt 0 ]; then
+    # The table is displayed in two groups, independent of check order.
+    printf '\n%-34s %-27s %s\n' 'REQUIRED DEPENDENCIES' 'FUNCTION' 'STATUS'
+    separator
+    for row in "${required_rows[@]}"; do
+      IFS='|' read -r label purpose status <<< "$row"
+      printf '%-34s %-27s %s\n' "$label" "$purpose" "$(status_color "$status" required | sed "s/MISSING/Not Found/g")"
+    done
 
-  printf '\n%-34s %-27s %s\n' 'OPTIONAL DEPENDENCIES' 'FUNCTION' 'STATUS'
-  printf '%s\n' '------------------------------------------------------------'
-  for row in "${optional_rows[@]}"; do
-    IFS='|' read -r label purpose status <<< "$row"
-    printf '%-34s %-27s %s\n' "$label" "$purpose" "$(status_color "$status" optional | sed "s/MISSING/Not Found/g")"
-  done
+    printf '\n%-34s %-27s %s\n' 'OPTIONAL DEPENDENCIES' 'FUNCTION' 'STATUS'
+    separator
+    for row in "${optional_rows[@]}"; do
+      IFS='|' read -r label purpose status <<< "$row"
+      printf '%-34s %-27s %s\n' "$label" "$purpose" "$(status_color "$status" optional | sed "s/MISSING/Not Found/g")"
+    done
 
-  printf '\n%s\n' '------------------------------------------------------------'
+    printf '\n%s\n' '------------------------------------------------------------'
+
+  fi
 
   if [ "$required_missing" -eq 0 ]; then
     printf 'PASS  %d/%d required dependencies available.\n' "$required_ok" "$required_ok"
@@ -358,7 +518,7 @@ kimng_report_dependencies() {
   if [ "$required_missing" -gt 0 ] || [ "$optional_missing" -gt 0 ]; then
     echo
     echo 'AFFECTED FEATURES'
-    printf '%s\n' '------------------------------------------------------------'
+    separator
     for entry in "${missing_required[@]}" "${missing_optional[@]}"; do
       IFS="|" read -r tool label <<< "$entry"
       case "$tool" in
@@ -429,7 +589,7 @@ kimng_report_dependencies() {
   if [ "${#required_packages[@]}" -gt 0 ]; then
     echo
     echo 'MISSING DEPENDENCY PACKAGES'
-    printf '%s\n' '------------------------------------------------------------'
+    separator
     printf 'Target host: %s (%s)\n' "$host_name" "$os_name"
 
     local install_command=''
@@ -459,7 +619,7 @@ kimng_report_dependencies() {
     printf '\n%sA recommendation from the captain%s\n' \
       "$COLOR_BLUE" "$COLOR_RESET"
 
-    printf '%s\n' '------------------------------------------------------------'
+    separator
 
     echo 'You might want to consider adding these packages to your'
     echo 'system to get the full experience from your starship.'
@@ -603,6 +763,7 @@ kimng_report_dependencies() {
 
   echo
 }
+if [ "$dry_run" = false ]; then
 if [ "$check_dependencies_only" = false ]; then
   trap 'status=$?; show_failure_art "$status"; exit "$status"' EXIT
   show_art make-it-so
@@ -630,14 +791,40 @@ if ! map_probe_output="$(python3 -B "$SOURCE_DIR/src/bin/kim_location_map.py" --
   echo "Check the missing components reported above." >&2
   exit 1
 fi
-echo "PASS  Qt map modules, TLS, PNG and platform files available."
-echo "      Display authorization and network access are checked at runtime."
+success 'Qt map dependencies available'
+
+if [ "$verbose" = true ]; then
+  echo '      TLS, PNG and platform files verified.'
+  echo '      Display authorization and network access are checked at runtime.'
+fi
 
 
+
+fi
 
 [[ ! -L "$PREFIX" ]] || { echo "install.sh: refusing symlinked prefix: $PREFIX" >&2; exit 1; }
-mkdir -p -- "$PREFIX"
-PREFIX="$(cd -P -- "$PREFIX" && pwd -P)"
+if [ "$dry_run" = true ]; then
+  [[ ! -e "$PREFIX" || -d "$PREFIX" ]] || {
+    echo "install.sh: refusing non-directory prefix: $PREFIX" >&2
+    exit 1
+  }
+
+  PREFIX="$(realpath -m -- "$PREFIX")"
+
+  ancestor="$PREFIX"
+  while [ ! -e "$ancestor" ] && [ ! -L "$ancestor" ]; do
+    ancestor="$(dirname -- "$ancestor")"
+  done
+
+  [ -d "$ancestor" ] || {
+    echo "install.sh: unsafe prefix ancestor: $ancestor" >&2
+    exit 1
+  }
+else
+  mkdir -p -- "$PREFIX"
+  PREFIX="$(cd -P -- "$PREFIX" && pwd -P)"
+fi
+
 RUNTIME="$PREFIX/kimng"
 
 # shellcheck source=tools/install_inventory.sh
@@ -651,6 +838,13 @@ check_file() { [[ ! -L "$1" && ( ! -e "$1" || -f "$1" ) ]] || die "refusing unsa
 trap 'status=$?; if [ -n "$menu_stage" ]; then rm -rf -- "$menu_stage"; fi; if [ -n "$temporary" ]; then rm -f -- "$temporary" || { cleanup_status=$?; if [ "$status" -eq 0 ]; then status=$cleanup_status; fi; }; fi; show_failure_art "$status"; exit "$status"' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
+
+if [ "$dry_run" = true ]; then
+  printf '\n%sKIMng INSTALLATION PLAN%s\n' "$COLOR_BLUE" "$COLOR_RESET"
+  printf '\nHost: %s\n' "$(hostname -s 2>/dev/null || hostname)"
+  printf 'Source revision: %s\n' "$(git -C "$SOURCE_DIR" rev-parse --short HEAD 2>/dev/null || echo unknown)"
+  printf 'Target: %s\n\n' "$PREFIX"
+fi
 
 # Recognize only KIMng-owned installations.
 # A populated runtime requires a valid ownership marker.
@@ -745,11 +939,213 @@ done
 
 # Prepare and validate the complete static menu inventory.
 menu_stage="$(mktemp -d)"
-python3 -B "$SOURCE_DIR/tools/render_desktop_menus.py" \
-  --runtime "$RUNTIME" \
-  --output "$menu_stage" \
-  "${menu_names[@]}" ||
-    die "static desktop inventory could not be rendered"
+if ! menu_render_output="$(
+  python3 -B "$SOURCE_DIR/tools/render_desktop_menus.py" \
+    --runtime "$RUNTIME" \
+    --output "$menu_stage" \
+    "${menu_names[@]}"
+)"; then
+  printf '%s\n' "$menu_render_output" >&2
+  die "static desktop inventory could not be rendered"
+fi
+
+if [ "$verbose" = true ]; then
+  printf '%s\n' "$menu_render_output"
+fi
+
+
+# Classify actual installed bytes and permission modes.
+# Call only after destination ownership and safety preflight.
+classify_install_file() {
+  local source="$1"
+  local destination="$2"
+  local mode="$3"
+  local actual_mode
+
+  if [ ! -e "$destination" ]; then
+    printf '%s\n' New
+    return 0
+  fi
+
+  actual_mode="$(stat -c '%a' -- "$destination")"
+
+  if cmp -s -- "$source" "$destination" &&
+     [ "$actual_mode" = "${mode#0}" ]; then
+    printf '%s\n' Unchanged
+  else
+    printf '%s\n' Changed
+  fi
+}
+
+report_installation_plan() {
+  local index name relative path active candidate expected
+  local classification
+  local retired_runtime_count=0
+  local retired_menu_count=0
+
+  local -A runtime_counts=(
+    [New]=0
+    [Changed]=0
+    [Unchanged]=0
+  )
+
+  local -A menu_counts=(
+    [New]=0
+    [Changed]=0
+    [Unchanged]=0
+  )
+
+  if [ "$verbose" = true ]; then
+    printf '\nRUNTIME FILES\n'
+  fi
+
+  for index in "${!runtime_files[@]}"; do
+    relative="${runtime_files[$index]}"
+
+    classification="$(classify_install_file \
+      "$SOURCE_DIR/${runtime_sources[$index]}" \
+      "$RUNTIME/$relative" \
+      "${runtime_modes[$index]}")"
+
+    runtime_counts[$classification]=$((${runtime_counts[$classification]} + 1))
+
+    if [ "$verbose" = true ]; then
+      printf '  %-10s %s\n' "$classification" "$relative"
+    fi
+  done
+
+  if [ "$verbose" = true ]; then
+    printf '\nSERVICE MENUS\n'
+  fi
+
+  for name in "${menu_names[@]}"; do
+    classification="$(classify_install_file \
+      "$menu_stage/$name" \
+      "$PREFIX/$name" \
+      0755)"
+
+    menu_counts[$classification]=$((${menu_counts[$classification]} + 1))
+
+    if [ "$verbose" = true ]; then
+      printf '  %-10s %s\n' "$classification" "$name"
+    fi
+  done
+
+  for relative in "${retired_runtime_files[@]}"; do
+    if [ -f "$RUNTIME/$relative" ]; then
+      retired_runtime_count=$((retired_runtime_count + 1))
+
+      if [ "$verbose" = true ]; then
+        printf '  %-10s %s\n' Remove "$relative"
+      fi
+    fi
+  done
+
+  for name in "${obsolete_menu_names[@]}"; do
+    for active in "${menu_names[@]}"; do
+      [ "$name" != "$active" ] ||
+        die "active menu incorrectly listed as obsolete: $name"
+    done
+
+    path="$PREFIX/$name"
+
+    if [ -f "$path" ] && menu_is_kimng "$path"; then
+      retired_menu_count=$((retired_menu_count + 1))
+
+      if [ "$verbose" = true ]; then
+        printf '  %-10s %s\n' Remove "$name"
+      fi
+    fi
+  done
+
+  # Match the existing installer's unexpected managed-menu
+  # verification, while allowing scheduled obsolete removals.
+  for path in "$PREFIX"/kim*.desktop; do
+    [ -f "$path" ] && [ ! -L "$path" ] || continue
+    grep -Fxq 'X-KIMng-Managed=true' "$path" || continue
+
+    name="${path##*/}"
+    expected=false
+
+    for candidate in "${menu_names[@]}" "${obsolete_menu_names[@]}"; do
+      if [ "$name" = "$candidate" ]; then
+        expected=true
+        break
+      fi
+    done
+
+    [ "$expected" = true ] ||
+      die "unexpected KIMng-owned menu: $path"
+  done
+
+  installation_table \
+    "${runtime_counts[New]}" \
+    "${runtime_counts[Changed]}" \
+    "${runtime_counts[Unchanged]}" \
+    "${menu_counts[New]}" \
+    "${menu_counts[Changed]}" \
+    "${menu_counts[Unchanged]}"
+
+  printf '\n%-28s %d\n' \
+    'Retired runtime files:' "$retired_runtime_count"
+
+  printf '%-28s %d\n' \
+    'Obsolete service menus:' "$retired_menu_count"
+
+  printf '%-28s %d\n' 'Conflicts:' 0
+
+  if [ -f "$RUNTIME/.kimng-manifest" ]; then
+    printf '%-28s %s\n' 'Build manifest:' Update
+  else
+    printf '%-28s %s\n' 'Build manifest:' Create
+  fi
+
+  printf '%-28s %s\n' \
+    'Documentation:' 'Regenerate or verify if applicable'
+
+  printf '%-28s %s\n' \
+    'Recipe shortcuts:' Synchronize
+
+  if command -v kbuildsycoca6 >/dev/null 2>&1; then
+    printf '%-28s %s\n' 'KDE service cache:' Refresh
+  else
+    printf '%-28s %s\n' 'KDE service cache:' Unavailable
+  fi
+
+  printf '%-28s %s\n' \
+    'Dependency checks:' 'Deferred to installation'
+
+  printf '\n'
+  separator
+  printf 'Dry run complete. No installation changes made.\n'
+}
+
+if [ "$dry_run" = true ]; then
+  python3 -B - "$SOURCE_DIR/src/bin" "$RUNTIME" "$menu_stage/kim_recipes.desktop" <<'KIMNG_PLAN_RECIPES'
+import sys
+from pathlib import Path
+
+sys.path.insert(0, sys.argv[1])
+
+from kim_recipe_core import load_library
+from kim_recipe_menu import render
+
+runtime = Path(sys.argv[2])
+destination = Path(sys.argv[3])
+
+content = render(
+    load_library(),
+    runtime / "bin/kim_recipe_core.py",
+)
+
+destination.write_text(content, encoding="utf-8")
+KIMNG_PLAN_RECIPES
+
+  report_installation_plan
+  exit 0
+fi
+
+stage '02  Installing runtime files'
 
 # Keep the offline HTML User Guide synchronized with its Markdown sources.
 # A writable, non-root development checkout regenerates reference pages
@@ -760,9 +1156,18 @@ if [ -f "$SOURCE_DIR/tools/build_manual.py" ]; then
      command -v pandoc >/dev/null 2>&1; then
     if [ "$(id -u)" -ne 0 ] &&
        [ -w "$SOURCE_DIR/docs/reference" ]; then
-      echo "install.sh: updating offline HTML documentation..."
-      python3 "$SOURCE_DIR/tools/build_manual.py" ||
+      if ! documentation_output="$(
+        python3 "$SOURCE_DIR/tools/build_manual.py"
+      )"; then
+        printf '%s\n' "$documentation_output" >&2
         die "could not regenerate HTML documentation"
+      fi
+
+      if [ "$verbose" = true ]; then
+        printf '%s\n' "$documentation_output"
+      fi
+
+      success 'Offline HTML documentation prepared'
     else
       python3 "$SOURCE_DIR/tools/build_manual.py" --check ||
         die "HTML documentation is stale; regenerate it before installing"
@@ -770,11 +1175,38 @@ if [ -f "$SOURCE_DIR/tools/build_manual.py" ]; then
   fi
 fi
 
-# Write one file beside its destination, then rename it into place. This keeps
-# individual files intact if copying or compiling is interrupted.
+# Count actual installation work separately from the inventory size.
+install_new=0
+install_changed=0
+install_unchanged=0
+
+# Preserve identical installed files. Changed and missing files
+# retain the existing atomic, same-directory replacement mechanism.
 install_file() {
   local source="$1" destination="$2" mode="$3"
+  local classification
+
   check_file "$destination"
+
+  classification="$(classify_install_file "$source" "$destination" "$mode")"
+
+  case "$classification" in
+    Unchanged)
+      install_unchanged=$((install_unchanged + 1))
+
+      if [ "$verbose" = true ]; then
+        printf '  Unchanged: %s\n' "$destination"
+      fi
+
+      return 0
+      ;;
+    New|Changed)
+      ;;
+    *)
+      die "unexpected installation classification: $classification"
+      ;;
+  esac
+
   mkdir -p -- "${destination%/*}"
   temporary="$(mktemp "${destination}.tmp.XXXXXX")"
   install -m "$mode" -- "$source" "$temporary"
@@ -783,6 +1215,19 @@ install_file() {
     return 1
   fi
   temporary=''
+
+  case "$classification" in
+    New)
+      install_new=$((install_new + 1))
+      ;;
+    Changed)
+      install_changed=$((install_changed + 1))
+      ;;
+  esac
+
+  if [ "$verbose" = true ]; then
+    printf '  %s: %s\n' "$classification" "$destination"
+  fi
 }
 
 mkdir -p -- "$RUNTIME/bin" "$RUNTIME/gallery" "$RUNTIME/recipes" "$RUNTIME/docs" "$RUNTIME/docs/images" "$RUNTIME/docs/reference"
@@ -792,25 +1237,47 @@ printf 'KIMng runtime\n' > "$temporary"
 chmod 0644 -- "$temporary"
 mv -f -- "$temporary" "$RUNTIME/.kimng-owned"
 temporary=''
-stage '02  Installing runtime files'
 
 for index in "${!runtime_files[@]}"; do
 # shellcheck disable=SC2154
   install_file "$SOURCE_DIR/${runtime_sources[$index]}" "$RUNTIME/${runtime_files[$index]}" "${runtime_modes[$index]}"
 
-  if [ "$verbose" = true ]; then
-    printf '  Installed: %s\n' "${runtime_files[$index]}"
-  fi
-
   install_progress "$((index + 1))" "${#runtime_files[@]}"
 done
 
-success "${#runtime_files[@]} runtime files installed"
+success "${#runtime_files[@]} runtime files ready"
+
+runtime_new="$install_new"
+runtime_changed="$install_changed"
+runtime_unchanged="$install_unchanged"
+
+install_new=0
+install_changed=0
+install_unchanged=0
 
 stage '03  Configuring Dolphin'
 
 # The complete static inventory is already validated.
+recipe_menu_existing=false
+recipe_menu_before=''
+
 for name in "${menu_names[@]}"; do
+  if [ "$name" = kim_recipes.desktop ] &&
+     [ -f "$PREFIX/$name" ]; then
+
+    check_file "$PREFIX/$name"
+
+    menu_is_kimng "$PREFIX/$name" ||
+      die "refusing unrelated Recipes menu: $PREFIX/$name"
+
+    recipe_menu_existing=true
+
+    recipe_menu_before="$(stat -c '%d:%i:%s:%a:%y:%z' \
+      -- "$PREFIX/$name")"
+
+    continue
+  fi
+
   install_file "$menu_stage/$name" "$PREFIX/$name" 0755
 done
 
@@ -843,13 +1310,36 @@ for name in "${obsolete_menu_names[@]}"; do
   fi
 done
 
-success "${#menu_names[@]} service menus installed"
-
 if python3 "$RUNTIME/bin/kim_recipe_core.py" --sync-menu --no-cache-refresh; then
   success 'Recipe shortcuts synchronized'
+
+  if [ "$recipe_menu_existing" = true ]; then
+    recipe_menu_after="$(stat -c '%d:%i:%s:%a:%y:%z' \
+      -- "$PREFIX/kim_recipes.desktop")"
+
+    if [ "$recipe_menu_before" = "$recipe_menu_after" ]; then
+      install_unchanged=$((install_unchanged + 1))
+
+      if [ "$verbose" = true ]; then
+        printf '  Unchanged: %s\n' "$PREFIX/kim_recipes.desktop"
+      fi
+    else
+      install_changed=$((install_changed + 1))
+
+      if [ "$verbose" = true ]; then
+        printf '  Changed: %s\n' "$PREFIX/kim_recipes.desktop"
+      fi
+    fi
+  fi
 else
-  echo "install.sh: Recipes shortcuts were not synchronized; retry using the installed Recipe controller --sync-menu" >&2
+  echo "install.sh: Recipe shortcuts were not synchronized; retry using the installed Recipe controller --sync-menu" >&2
+
+  if [ "$recipe_menu_existing" = true ]; then
+    install_unchanged=$((install_unchanged + 1))
+  fi
 fi
+
+success "${#menu_names[@]} service menus ready"
 
 if command -v kbuildsycoca6 >/dev/null 2>&1; then
   if kbuildsycoca6 --noincremental >/dev/null 2>&1; then
@@ -892,11 +1382,6 @@ for relative in sys.argv[2:]:
 print(f"PASS  {count} installed Python modules compile")
 KIMNG_PY_CHECK
 
-
-echo
-echo
-echo "======================================================================"
-echo
 if [ "$verbose" = true ]; then
   echo "VERIFIED DESKTOP MENUS"
   echo "----------------------"
@@ -963,9 +1448,6 @@ for relative in "${runtime_files[@]}"; do
 done
 
 success "$menu_count desktop menus verified"
-success "$helper_count Python helpers verified"
-
-echo
 # Remove explicitly enumerated retired files in an owned runtime.
 runtime_is_kimng ||
     die "refusing retired runtime cleanup in an unrecognized runtime"
@@ -1075,17 +1557,37 @@ temporary=''
 success 'Installed build manifest recorded'
 
 echo
-echo "======================================================================"
-printf '%s KIMng INSTALLATION COMPLETE%s\n' "$COLOR_GREEN" "$COLOR_RESET"
-echo "======================================================================"
+separator
+printf '%sKIMng INSTALLATION COMPLETE%s\n' \
+  "$COLOR_GREEN" "$COLOR_RESET"
+separator
+
 echo
-printf 'Installed to: %s\n' "$PREFIX"
-printf 'Runtime files: %s\n' "$RUNTIME"
-printf 'Installed: %d runtime files, %d service menus\n' "${#runtime_files[@]}" "$menu_count"
+installation_table \
+  "$runtime_new" \
+  "$runtime_changed" \
+  "$runtime_unchanged" \
+  "$install_new" \
+  "$install_changed" \
+  "$install_unchanged"
+
+total_new=$((runtime_new + install_new))
+total_changed=$((runtime_changed + install_changed))
+
+echo
+
+if [ "$total_new" -eq 0 ] &&
+   [ "$total_changed" -eq 0 ]; then
+  success 'Managed runtime files and service menus are up to date'
+else
+  success 'Managed runtime files and service menus installed'
+fi
+
+printf '%-18s %s\n' 'Installed to:' "$PREFIX"
 
 if [ "$verbose" = false ]; then
-  echo 'For detailed installation output, use --verbose.'
+  echo 'Use --verbose for the complete installation report.'
 fi
-echo
-echo "Please restart Dolphin to see the KIMng menus."
+
+echo 'Restart Dolphin if the service menus have changed.'
 show_art engage

@@ -119,10 +119,6 @@ def _entry_display(entry: MetadataEntry | None) -> str:
     return text if len(text) <= 240 else text[:239] + '…'
 
 
-def entry_provenance(entry: MetadataEntry | None, record: MetadataRecord) -> str:
-    if entry is None:
-        return "Not present"
-    return "XMP sidecar" if _source_kind(entry, record) == "sidecar" else "Embedded image metadata"
 
 
 def compare_records(reference: MetadataRecord, comparison: MetadataRecord, *,

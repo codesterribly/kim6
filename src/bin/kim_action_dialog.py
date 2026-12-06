@@ -6261,7 +6261,7 @@ def flip_output_review(source_target_pairs, operation, *, destination='', naming
 
 
 
-def run_convert_workflow(destination, files):
+def run_convert_workflow(destination, files, *, preset_request=None):
     """Retain Convert Settings across mandatory review navigation in-process."""
 
     import os
@@ -6296,7 +6296,72 @@ def run_convert_workflow(destination, files):
 
     settings = ActionDialog('convert', files)
     settings.apply.setText('Review Changes…')
+    style_button(
+        settings.apply, 'review', workflow_colors=True
+    )
     settings.layout.setSpacing(6)
+
+    preset_format = None
+    preset_initial_values = None
+
+    if preset_request is not None:
+        requested = preset_request['format']
+
+        preset_format = (
+            'jpeg'
+            if requested in ('jpg', 'jpeg', 'jpe', 'jfif')
+            else requested
+        )
+
+        combo = settings.fields['format']
+        index = combo.findData(preset_format)
+
+        if index < 0:
+            raise ValueError(
+                'Unsupported Convert preset format: '
+                + requested
+            )
+
+        item = combo.model().item(index)
+
+        if item is not None and not item.isEnabled():
+            raise ValueError(
+                'Requested encoder is unavailable: '
+                + requested
+            )
+
+        combo.setCurrentIndex(index)
+
+        if preset_format == 'jp2':
+            mode = settings.fields['jp2_mode']
+            mode.setCurrentIndex(
+                mode.findData(
+                    preset_request['jp2_mode'] or 'lossy'
+                )
+            )
+            settings.fields['jp2_quality'].setValue(
+                int(preset_request['jp2_quality'])
+            )
+
+        settings.fields['progressive'].setChecked(
+            preset_request['jpeg_scan'] == 'Plane'
+        )
+        settings.fields['optimize'].setChecked(
+            bool(preset_request['jpeg_optimize'])
+        )
+        settings.fields['strip'].setChecked(
+            bool(preset_request['strip_metadata'])
+        )
+
+        preset_initial_values = {
+            'scan': (
+                'Plane'
+                if settings.fields['progressive'].isChecked()
+                else 'None'
+            ),
+        }
+
+        settings.refresh()
 
     inspection_cache = {}
 
@@ -6340,6 +6405,28 @@ def run_convert_workflow(destination, files):
             'strip_metadata': strip,
             'return_to_settings': 'true',
         }
+
+        if (
+            preset_request is not None
+            and fmt == preset_format
+        ):
+            config['format'] = preset_request['format']
+
+            if fmt == 'bmp':
+                config['bmp5'] = (
+                    'true' if preset_request['bmp5']
+                    else 'false'
+                )
+
+            if (
+                fmt == 'jpeg'
+                and scan == preset_initial_values['scan']
+            ):
+                config['jpeg_scan'] = (
+                    preset_request['jpeg_scan']
+                )
+
+        fmt = config['format']
 
         if strip == 'true':
             from kim_process import psd_selection_status
@@ -6391,7 +6478,16 @@ def run_convert_workflow(destination, files):
             review.conversion_cache
         )
 
-        if result == 131:
+        # Back and ordinary cancellation both return to
+        # the existing configuration. Review failures remain
+        # terminal and must never authorize execution.
+        if (
+            result == 131
+            or (
+                result != QDialog.Accepted
+                and review.failure is None
+            )
+        ):
             if review.destination_controls is not None:
                 destination = (
                     review.destination_controls.entry.text()

@@ -1,6 +1,9 @@
 """APNG control must be a PNG chunk type, not incidental metadata bytes."""
 
 import struct
+import subprocess
+import sys
+from pathlib import Path
 import unittest
 import zlib
 
@@ -35,8 +38,20 @@ class ApngChunkDetectionTests(unittest.TestCase):
         self.addCleanup(self.w.close)
         self.source = self.w.png("input/still.png")
 
-    def probe(self, command):
-        return self.w.shared_progress(command, self.source)
+    def probe(self, mode):
+        runtime = Path(__file__).resolve().parents[1] / "src/bin"
+        return subprocess.run(
+            [
+                sys.executable,
+                "-B",
+                str(runtime / "kim_process.py"),
+                mode,
+                str(self.source),
+            ],
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
 
     def test_png_text_value_containing_acTL_is_not_animation(self):
         insert_after_ihdr(
@@ -47,13 +62,10 @@ class ApngChunkDetectionTests(unittest.TestCase):
             ),
         )
 
-        result = self.probe(
-            'if image_has_apng_control_chunk "$1"; '
-            'then echo animated; else echo still; fi'
-        )
+        result = self.probe("has-apng")
 
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(result.stdout.strip(), "still")
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertEqual(result.stdout.strip(), "")
 
     def test_real_chunk_type_is_found_after_text_with_same_marker(self):
         insert_after_ihdr(
@@ -65,7 +77,7 @@ class ApngChunkDetectionTests(unittest.TestCase):
             png_chunk(b"acTL", struct.pack(">II", 2, 3)),
         )
 
-        result = self.probe('image_apng_play_count "$1"')
+        result = self.probe("apng-plays")
 
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout.strip(), "3")
@@ -82,13 +94,10 @@ class ApngChunkDetectionTests(unittest.TestCase):
             + image[iend:]
         )
 
-        result = self.probe(
-            'if image_has_apng_control_chunk "$1"; '
-            'then echo animated; else echo still; fi'
-        )
+        result = self.probe("has-apng")
 
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(result.stdout.strip(), "still")
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertEqual(result.stdout.strip(), "")
 
 
     def test_actl_after_large_metadata_chunk_is_detected(self):
@@ -99,11 +108,11 @@ class ApngChunkDetectionTests(unittest.TestCase):
             png_chunk(b"acTL", struct.pack(">II", 2, 3)),
         )
 
-        result = self.probe('image_apng_control_offset "$1"')
+        result = self.probe("apng-offset")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertGreater(int(result.stdout.strip()), 1_048_576)
 
-        result = self.probe('image_apng_play_count "$1"')
+        result = self.probe("apng-plays")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout.strip(), "3")
 
@@ -116,13 +125,10 @@ class ApngChunkDetectionTests(unittest.TestCase):
             ),
         )
 
-        result = self.probe(
-            'if image_has_apng_control_chunk "$1"; '
-            'then echo animated; else echo still; fi'
-        )
+        result = self.probe("has-apng")
 
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(result.stdout.strip(), "still")
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertEqual(result.stdout.strip(), "")
 
 
 if __name__ == "__main__":

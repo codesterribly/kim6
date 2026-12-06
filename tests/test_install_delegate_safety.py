@@ -11,24 +11,16 @@ ROOT = Path(__file__).resolve().parents[1]
 
 class DelegateRegistryTests(unittest.TestCase):
     def probe(self, registry, coder, operation):
-        source = (ROOT / "src/bin/kim_all").read_text()
-        start = source.index("image_coder_supports() {\n")
-        end = source.index("\n}\n", start) + 2
-        function = source[start:end]
+        import sys
 
-        code = (
-            "magick() { printf '%s\\n' \"$REGISTRY\"; }\n"
-            + function
-            + '\nimage_coder_supports "$1" "$2"\n'
-        )
-
-        return subprocess.run(
-            ["bash", "-c", code, "_", coder, operation],
-            env={**os.environ, "REGISTRY": registry, "DISPATCHER_DIR": str(ROOT / "src/bin")},
-            capture_output=True,
-            text=True,
-            timeout=5,
-        ).returncode == 0
+        sys.path.insert(0, str(ROOT / 'src/bin'))
+        try:
+            from kim_image_encoding import FormatRegistry
+            return FormatRegistry.parse(registry).supports(
+                coder, operation
+            )
+        finally:
+            sys.path.pop(0)
 
     def test_three_column_image_magick_registry(self):
         registry = " JXL rw+ JPEG XL\n WEBP r-- WebP\n AVIF -w+ AV1"

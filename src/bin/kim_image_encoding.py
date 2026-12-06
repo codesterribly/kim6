@@ -1920,68 +1920,6 @@ def encode_reviewed_still_entry(entry, destination, config):
     checkpoint()
 
 
-def ordinary_conversion_admitted(plan):
-    """Return whether every approved entry is qualified."""
-
-    if (
-        plan.get("operation") != "convert"
-        or plan.get("policy") != "create"
-        or not plan.get("entries")
-    ):
-        return False
-
-    config = plan.get("config", {})
-
-    if (
-        config.get("format")
-        not in ORDINARY_CONVERSION_OUTPUTS
-    ):
-        return False
-
-    if (
-        config.get("strip_metadata") in ("true", True)
-        or (
-            config.get("bmp5") in ("true", True)
-            and config.get("format") != "bmp"
-        )
-    ):
-        return False
-
-    for entry in plan["entries"]:
-        facts = entry.get("preview_source", {})
-
-        if (
-            entry.get("status") != "change"
-            or entry.get("publication") != "create"
-            or facts.get("animated")
-            or facts.get("frames") != 1
-            or format_class(
-                facts.get("format", "")
-            ) not in (
-                ORDINARY_CONVERSION_CODERS
-                | {"SVG", "PSD"}
-            )
-            or type(facts.get("width")) is not int
-            or type(facts.get("height")) is not int
-            or facts["width"] <= 0
-            or facts["height"] <= 0
-        ):
-            return False
-
-        source_format = format_class(
-            facts.get("format", "")
-        )
-
-        if source_format == "SVG":
-            if Path(entry["source"]).suffix.lower() != ".svg":
-                return False
-
-        if bool(entry.get("psd")) != (
-            source_format == "PSD"
-        ):
-            return False
-
-    return True
 
 
 _CONVERT_OPAQUE_BACKGROUND_FORMATS = frozenset({

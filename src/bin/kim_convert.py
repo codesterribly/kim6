@@ -269,9 +269,26 @@ def run_convert_controller(argv: list[str]) -> int:
     authoritative_config: dict | None = None
     authoritative_destination = destination
 
-    if req["custom"]:
+    # Dolphin's named presets explicitly request --preview.
+    # They prefill the ordinary configuration dialog, rather
+    # than bypassing it and opening the Apply page directly.
+    menu_preset = (
+        "--preview" in argv
+        and not req["custom"]
+    )
+
+    if req["custom"] or menu_preset:
         try:
-            outcome = run_convert_workflow(destination, files)
+            if menu_preset:
+                outcome = run_convert_workflow(
+                    destination,
+                    files,
+                    preset_request=req,
+                )
+            else:
+                outcome = run_convert_workflow(
+                    destination, files
+                )
         except (OSError, ValueError) as exc:
             _show_error("KIMng - Convert", str(exc))
             return 1

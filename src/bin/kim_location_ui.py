@@ -143,8 +143,6 @@ def value_text(value):
     return json.dumps(value, ensure_ascii=False) if isinstance(value, (dict, list)) else str(value)
 
 
-def privacy_status(info):
-    return privacy_classification(info)
 
 
 def camera_status(info):
@@ -242,13 +240,6 @@ def places_text(info):
     return '; '.join(dict.fromkeys(values)) or 'No place names recorded in the file'
 
 
-def gps_overview(info):
-    if not info: return 'Inspection unavailable'
-    text = position_text(info['position']) if info['position'] is not None else ('Camera coordinates need review' if info['categories']['camera']['issues'] else 'No camera coordinates recorded')
-    other = [COORDINATE_CATEGORIES[r['category']] for r in info['records']
-             if r['category'] != 'camera' and r['position'] is not None]
-    if other: text += '; ' + ', '.join(dict.fromkeys(other)) + ' also recorded'
-    return text
 
 
 def reference_caption(path, data, units):

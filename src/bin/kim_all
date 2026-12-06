@@ -108,15 +108,6 @@ job_cleanup() {
   rm -rf -- "$KIMDIR"
 }
 
-action_options_dialog() {
-  local kind="$1"; shift
-  case "$kind" in
-    convert|rotate)
-      preview_run python3 "$DISPATCHER_DIR/kim_action_dialog.py" "$kind" "$KIMDIR/options" "$@" || return $?
-      [ -f "$KIMDIR/options" ] || { progress_error 'The preview editor did not return its selected values. No images were changed.'; return 1; } ;;
-    *) python3 "$DISPATCHER_DIR/kim_action_dialog.py" "$kind" "$KIMDIR/options" "$@" ;;
-  esac
-}
 
 # Only Batch C GUI boundaries use this wrapper. Helpers return 130 for Cancel
 # and 125 for a failure already displayed in their preview; all other failures
@@ -183,36 +174,6 @@ preview_guard() {
       return 1
     fi
   fi
-}
-preview_confirm() {
-  local operation="$1" policy="$2" tag="$3"; shift 3
-  local source dir base stem ext candidate
-  : > "$KIMDIR/preview.inputs" || { progress_error 'Could not prepare Preview Changes inputs. No images were changed.'; return 1; }
-  for source in "${files[@]}"; do
-    if [ "$operation" = convert ] && [[ "$source" = /* && "$source" != */ ]]; then
-      dir="${source%/*}"
-      [ -n "$dir" ] || dir=/
-      base="${source##*/}"
-      if [[ "$base" == .* && "$base" != *.*.* ]]; then
-        stem="$base"; ext=''
-      elif [[ "$base" == *.* ]]; then
-        stem="${base%.*}"; ext="${base##*.}"
-      else
-        stem="$base"; ext=''
-      fi
-    else
-      { IFS= read -r dir; IFS= read -r base; IFS= read -r stem; IFS= read -r ext; } < <(split_path "$source")
-    fi
-    if [ "$operation" = convert ]; then
-      candidate="${outdir:-$dir}/${stem}.${FORMAT}"
-      if [ "$policy" = overwrite ] && [ "${ext,,}" = "$FORMAT" ]; then candidate="$dir/$base"; fi
-    elif [ "$policy" = overwrite ]; then candidate="$source"
-    else candidate="$dir/$(affixed_filename "$stem" "$tag" "$ext")"; fi
-    printf '%s\0%s\0' "$source" "$candidate" >> "$KIMDIR/preview.inputs" || { progress_error 'Could not prepare Preview Changes inputs. No images were changed.'; return 1; }
-  done
-  preview_run python3 "$DISPATCHER_DIR/kim_preview.py" spec "$KIMDIR/preview" "$operation" "$policy" "$@" || return 1
-  preview_run python3 "$DISPATCHER_DIR/kim_preview.py" confirm "$KIMDIR/preview" || return $?
-  preview_verify || return 1
 }
 
 job_run_tool() { job_read_tool '' "$@"; }
@@ -296,19 +257,7 @@ policy_mode() {
 # Helpers
 # ---------------------------------------------------------------------------
 
-# Count only real files from Dolphin selection.
-count_valid_files() {
-  local n=0 i
-  for i in "$@"; do
-    [ -f "$i" ] && n=$((n + 1))
-  done
-  echo "$n"
-}
 
-# Collect valid selection paths, rejecting line breaks for every action.
-# Most actions reject repeated file identities before any processing.
-# In-place transforms and time shifting retain their existing per-action
-# duplicate handling, while still requiring complete selection preflight.
 # This boundary is activated only after an in-scope consumer receives a PSD.
 # Non-PSD commands keep their original external-tool invocation paths.
 is_psd_source() {
@@ -356,56 +305,8 @@ $detail"
   esac
 }
 
-_collect_valid_files() {
-  local outvar="$1" duplicates="$2"
-  shift 2
 
-  # Bash nameref to fill caller-provided array.
-  local -n out_arr="$outvar"
-  out_arr=()
 
-  local i identity_rc=0
-  for i in "$@"; do
-    if [ -f "$i" ]; then
-      if [[ "$i" == *$'\n'* || "$i" == *$'\r'* ]]; then
-        out_arr=()
-        progress_error "$(gettext 'Selected filenames containing line breaks cannot be processed safely.')"
-        return 1
-      fi
-      out_arr+=("$i")
-    fi
-  done
-  if [ "$duplicates" = reject ] && [ "${#out_arr[@]}" -gt 0 ]; then
-    python3 "$DISPATCHER_DIR/kim_process.py" selection-identities "${out_arr[@]}" || identity_rc=$?
-    if [ "$identity_rc" -ne 0 ]; then
-      out_arr=()
-      if [ "$identity_rc" -eq 1 ]; then
-        progress_error "$(gettext 'The same file was selected more than once. Nothing was changed.')"
-      else
-        progress_error "$(gettext 'A selected file is no longer available. Nothing was changed.')"
-      fi
-      return 1
-    fi
-  fi
-
-  enable_psd_sources "${out_arr[@]}" || {
-    local status=$?
-    out_arr=()
-    return "$status"
-  }
-}
-
-collect_valid_files() {
-  local outvar="$1"
-  shift || true
-  _collect_valid_files "$outvar" reject "$@"
-}
-
-collect_valid_files_with_repeats() {
-  local outvar="$1"
-  shift || true
-  _collect_valid_files "$outvar" allow "$@"
-}
 
 
 # ---------------------------------------------------------------------------
@@ -471,34 +372,6 @@ choose_output_mode() {
   fi
 }
 
-# Explicit authorization for actions that replace selected originals.
-confirm_inplace_overwrite() {
-  local action="$1" count="$2" choice warning
-  [[ "$count" =~ ^[1-9][0-9]*$ ]] || return 1
-
-  if [ "$(policy_mode)" = create ]; then
-    kdialog --title "$(gettext 'KIMng')" --error \
-      "$(gettext 'This action modifies original files. KIM_POLICY=create does not permit it; use KIM_POLICY=prompt to review the operation.')" 2>/dev/null || true
-    return 1
-  fi
-
-  choice="$(kdialog --title "$(gettext 'KIMng')" --radiolist \
-    "$(gettext 'This action replaces selected original images, not copies.')$(printf '\n%s %s\n%s %s' "$(gettext 'Action:')" "$action" "$(gettext 'Selected files:')" "$count")" \
-    cancel "$(gettext 'Keep originals unchanged')" on \
-    review "$(gettext 'Overwrite originals (confirmation required)')" off)" || return 1
-
-  [ "$choice" = review ] || return 1
-
-  warning="$(gettext 'Overwrite the selected original images?')"
-  warning+="$(printf '\n\n%s %s\n%s %s\n\n%s' \
-    "$(gettext 'Action:')" "$action" \
-    "$(gettext 'Selected files:')" "$count" \
-    "$(gettext 'Original files will be replaced without backup. KIMng cannot undo this operation.')")"
-
-  kdialog --title "$(gettext 'KIMng')" --warningyesno "$warning" \
-    --yes-label "$(gettext 'Yes, overwrite selected originals')" \
-    --no-label "$(gettext 'Cancel')"
-}
 
 # Split a path into dir/base/stem/ext.
 # Prints 4 lines: dir, base, stem, ext (ext without dot, empty if none)
@@ -577,121 +450,23 @@ affixed_filename() {
   printf '%s\n' "$name"
 }
 
-# Load the validated encoding table once per affected dispatcher action.
-load_image_encoding_data() {
-  local records kind key value
-  records="$(python3 -B "$DISPATCHER_DIR/kim_image_encoding.py" encoding-data)" || return 1
-  declare -gA image_format_aliases=() image_format_patterns=() image_encoder_defines=()
-  declare -ga web_srgb_profiles=()
-  while IFS=$'\t' read -r kind key value; do
-    case "$kind" in
-      alias) image_format_aliases["$key"]="$value" ;;
-      pattern) image_format_patterns["$key"]="$value" ;;
-      define) image_encoder_defines["$key"]="$value" ;;
-      profile|web-profile) web_srgb_profiles+=("$value") ;;
-    esac
-  done <<< "$records"
-}
 
-# Compare encoded families without substituting a different writer.
-image_format_class() {
-  local name="${1^^}" pattern
-  if [ -n "$name" ]; then
-    for pattern in "${!image_format_patterns[@]}"; do
-      # The installed pattern deliberately uses glob syntax.
-      # shellcheck disable=SC2254
-      case "$name" in
-        $pattern) printf '%s\n' "${image_format_patterns[$pattern]}"; return ;;
-      esac
-    done
-    name="${image_format_aliases[$name]:-$name}"
-  fi
-  printf '%s\n' "$name"
-}
 
-image_format_extension() {
-  case "$(image_format_class "$1")" in
-    JPEG) printf 'jpg\n' ;; TIFF) printf 'tiff\n' ;; PNG) printf 'png\n' ;;
-    BMP) printf 'bmp\n' ;; GIF) printf 'gif\n' ;; JP2) printf 'jp2\n' ;;
-    AVIF) printf 'avif\n' ;; HEIC) printf 'heic\n' ;; HEIF) printf 'heif\n' ;;
-    PPM) printf 'ppm\n' ;; PGM) printf 'pgm\n' ;; PBM) printf 'pbm\n' ;;
-    PAM) printf 'pam\n' ;; PNM) printf 'pnm\n' ;; MIFF) printf 'miff\n' ;;
-    PDF) printf 'pdf\n' ;; *) printf '%s\n' "${1,,}" ;;
-  esac
-}
 
-image_extension_matches_format() {
-  [ -n "$1" ] && [ "$(image_format_class "$1")" = "$(image_format_class "$2")" ]
-}
 
-# Match the stream-capable coders used by Recipe image processing. Some
-# delegates (including HEIC) need ImageMagick's named scratch input via -.
-image_stdin_operand() {
-  case "$1" in
-    JPEG|PNG|WEBP|TIFF|GIF|BMP|PPM|JP2) printf '%s:fd:0\n' "$1" ;;
-    *) printf '%s\n' - ;;
-  esac
-}
 
-# Test the installed ImageMagick coder registry rather than assuming an
-# extension implies an encoder. The first column is the coder name and the
-# permissions column explicitly reports read/write support.
-image_coder_supports() {
-  local registry
-  registry="$(magick -list format 2>/dev/null)" || return 1
-  python3 -B "$DISPATCHER_DIR/kim_image_encoding.py" supports "$1" "$2" <<< "$registry"
-}
-
-# Build flags once per approved operation. All tokens occupy one line each.
-load_jpeg_options() {
-  local -n options_array="$1"
-  local flags
-  flags="$(python3 -B "$DISPATCHER_DIR/kim_image_encoding.py" jpeg "$2" "$3" "${4:-}")" || return 1
-  options_array=()
-  if [ -n "$flags" ]; then
-    # The nameref writes to the caller's array.
-    # shellcheck disable=SC2034
-    mapfile -t options_array <<< "$flags"
-  fi
-}
-
-image_output_preserves_frames() {
-  case "${1,,}" in
-    gif|tif|tiff|tiff64|webp|avif|heic|heif|apng|pdf|ico|cur) return 0 ;;
-    *) return 1 ;;
-  esac
-}
 
 # Walk PNG chunk boundaries without decoding image data. Only an actual acTL
 # chunk before IDAT counts as animation; embedded metadata text does not.
-image_apng_control_offset() {
-  python3 "$DISPATCHER_DIR/kim_process.py" apng-offset "$1"
-}
 
 image_has_apng_control_chunk() {
   python3 "$DISPATCHER_DIR/kim_process.py" has-apng "$1"
 }
 
-image_apng_play_count() {
-  python3 "$DISPATCHER_DIR/kim_process.py" apng-plays "$1"
-}
 
 # The selection order is fixed for the lifetime of one Resize review.
 # Accept the new generation only after every NUL-terminated record is validated.
-# Compare encoded WebP animation metadata without decoding image payloads.
-# RIFF headers are little endian; ANIM carries the background and loop count,
-# while ANMF carries per-frame offsets, geometry, millisecond timing and flags.
-# Include VP8X canvas/feature flags because these affect playback composition.
-image_webp_animation_signature() {
-  python3 "$DISPATCHER_DIR/kim_process.py" webp-signature "$1"
-}
 
-# APNG control chunks explicitly record frame timing, canvas offsets,
-# blend/disposal modes and play count. Sequence numbers are bookkeeping and
-# must not be compared between two valid encodings.
-image_apng_animation_signature() {
-  python3 "$DISPATCHER_DIR/kim_process.py" apng-signature "$1"
-}
 
 # Compare packet presentation durations in milliseconds for GIF -> APNG.
 # Unknown, missing or negative durations are not safe to publish.
@@ -705,48 +480,6 @@ image_animation_packet_durations() {
     END { if (count < 2) exit 1 }' <<< "$records"
 }
 
-image_format_carries_icc() {
-  case "$(image_format_class "$1")" in
-    JPEG|PNG|TIFF|GIF|WEBP|AVIF|HEIC|HEIF|JP2|JXL|EXR|HDR) return 0 ;;
-    *) return 1 ;;
-  esac
-}
-
-# Return the dimensions ImageMagick's plain `-resize WIDTHxHEIGHT` fit geometry
-# should produce, without allocating a synthetic image. ImageMagick rounds the
-# unconstrained dimension to the nearest integer; clamp extreme aspect ratios
-# to one pixel, as its resize operation does.
-resize_fit_dimensions() {
-  local source_dimensions="$1" max_width="$2" max_height="$3"
-  local source_width="${source_dimensions%x*}" source_height="${source_dimensions#*x}"
-  local result_width result_height
-  if (( max_width * source_height <= max_height * source_width )); then
-    result_width="$max_width"
-    result_height="$(( (source_height * max_width + source_width / 2) / source_width ))"
-  else
-    result_height="$max_height"
-    result_width="$(( (source_width * max_height + source_height / 2) / source_height ))"
-  fi
-  [ "$result_width" -gt 0 ] || result_width=1
-  [ "$result_height" -gt 0 ] || result_height=1
-  printf '%sx%s\n' "$result_width" "$result_height"
-}
-
-oriented_image_dimensions() {
-  local width="$1" height="$2" orientation="$3"
-  if image_orientation_swaps_dimensions "$orientation"; then
-    printf '%sx%s\n' "$height" "$width"
-  else
-    printf '%sx%s\n' "$width" "$height"
-  fi
-}
-
-image_orientation_swaps_dimensions() {
-  case "$1" in
-    LeftTop|RightTop|RightBottom|LeftBottom) return 0 ;;
-    *) return 1 ;;
-  esac
-}
 
 # Best-effort: copy timestamps and permissions (mode) from src to dst.
 preserve_meta_from() {
@@ -919,12 +652,6 @@ atomic_overwrite_file() {
   commit_tmp_to_target "$tmp" "$dst" overwrite
 }
 
-# When creating a new output from src, preserve metadata best-effort.
-finalize_created_file() {
-  local src="$1"
-  local out_file="$2"
-  preserve_meta_from "$src" "$out_file"
-}
 
 # Simple per-action reporting helpers.
 report_init() {

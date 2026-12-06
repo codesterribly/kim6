@@ -234,7 +234,599 @@ from kim_destination import (
 )
 
 
+
+PROCESSING_DEFAULTS = {
+    "KIM_PROCESSING_JPEG_SCAN": "auto",
+    "KIM_PROCESSING_JPEG_OPTIMIZE": "no",
+    "KIM_PROCESSING_JP2_MODE": "lossy",
+    "KIM_PROCESSING_JP2_QUALITY": "95",
+    "KIM_PROCESSING_RESIZE_FILTER": "auto",
+    "KIM_PROCESSING_BACKGROUND": "#FFFFFF",
+}
+
+PROCESSING_CHOICES = {
+    "KIM_PROCESSING_JPEG_SCAN": {
+        "auto", "baseline", "progressive",
+    },
+    "KIM_PROCESSING_JPEG_OPTIMIZE": {
+        "yes", "no",
+    },
+    "KIM_PROCESSING_JP2_MODE": {
+        "lossless", "lossy",
+    },
+    "KIM_PROCESSING_RESIZE_FILTER": {
+        "auto", "Lanczos", "Cubic", "Point",
+    },
+}
+
+PROCESSING_LABELS = {
+    "KIM_PROCESSING_JPEG_SCAN": "JPEG encoding mode",
+    "KIM_PROCESSING_JPEG_OPTIMIZE": "Optimize JPEG encoding",
+    "KIM_PROCESSING_JP2_MODE": "JPEG 2000 encoding mode",
+    "KIM_PROCESSING_JP2_QUALITY": "JPEG 2000 lossy quality",
+    "KIM_PROCESSING_RESIZE_FILTER": "Resampling algorithm",
+    "KIM_PROCESSING_BACKGROUND": "Transparency background color",
+}
+
+
+
+WORKFLOW_PLANNING_DEFAULTS = {
+    "KIM_DESTINATION_SUBFOLDER_MODE": "none",
+    "KIM_DESTINATION_SUBFOLDER_NAME": "Edited",
+    "KIM_FILENAME_COLLISION_POLICY": "number",
+}
+
+WORKFLOW_PLANNING_LABELS = {
+    "KIM_DESTINATION_SUBFOLDER_MODE": "Destination subfolder",
+    "KIM_DESTINATION_SUBFOLDER_NAME": "Subfolder name",
+    "KIM_FILENAME_COLLISION_POLICY": "Filename collision handling",
+}
+
+
+
+PRIVACY_PROFILE_KEY = "KIM_METADATA_PRIVACY_PROFILES"
+
+PRIVACY_FIELDS = (
+    ("copyright", "Copyright notice"),
+    ("creator", "Creator / artist"),
+    ("licensing", "Usage rights and licensing"),
+    ("credit", "Credit and attribution"),
+    ("title", "Image title"),
+    ("caption", "Caption / description"),
+    ("keywords", "Keywords"),
+    ("dates", "Image capture dates"),
+    ("camera", "Camera and exposure information"),
+    ("gps", "GPS coordinates"),
+    ("equipment", "Camera and lens serial numbers"),
+    ("ai", "Recognized AI-generation metadata"),
+    ("contact", "Creator contact information"),
+)
+
+PRIVACY_PRESERVATION_DEFAULTS = (
+    "copyright",
+    "creator",
+    "licensing",
+    "credit",
+)
+
+PRIVACY_DESCRIPTIVE_DEFAULTS = (
+    *PRIVACY_PRESERVATION_DEFAULTS,
+    "title",
+    "caption",
+    "keywords",
+)
+
+# name, strategy, selected fields
+PRIVACY_BUILTINS = (
+    ("Preserve metadata", "selected", ()),
+    ("Location privacy", "selected", ("gps",)),
+    ("Equipment privacy", "selected", ("equipment",)),
+    (
+        "Public sharing",
+        "selected",
+        ("gps", "equipment"),
+    ),
+    ("AI metadata removal", "selected", ("ai",)),
+    (
+        "Copyright and attribution only",
+        "except",
+        PRIVACY_PRESERVATION_DEFAULTS,
+    ),
+    (
+        "Copyright and descriptive information only",
+        "except",
+        PRIVACY_DESCRIPTIVE_DEFAULTS,
+    ),
+    (
+        "Maximum privacy",
+        "except",
+        (),
+    ),
+)
+
+PRIVACY_PROFILE_LIMIT = 32
+PRIVACY_DOCUMENT_LIMIT = 32768
+PRIVACY_ADDITIONAL_FIELD_LIMIT = 64
+
+PRIVACY_SELECTOR_PATTERN = re.compile(
+    r"(?:EXIF|IFD0|IFD1|ExifIFD|GPS|IPTC|XMP|"
+    r"XMP-[A-Za-z0-9_-]+):"
+    r"[A-Za-z][A-Za-z0-9_-]{0,127}\Z",
+    re.IGNORECASE,
+)
+
+
+def valid_privacy_selector(selector):
+    return (
+        isinstance(selector, str)
+        and len(selector) <= 192
+        and PRIVACY_SELECTOR_PATTERN.fullmatch(
+            selector
+        ) is not None
+    )
+
+
+def normalize_privacy_additional_fields(fields):
+    if (
+        not isinstance(fields, list)
+        or len(fields) > PRIVACY_ADDITIONAL_FIELD_LIMIT
+    ):
+        raise ValueError(
+            "Invalid additional metadata field inventory."
+        )
+
+    result = []
+    seen = set()
+
+    for entry in fields:
+        if (
+            not isinstance(entry, dict)
+            or set(entry) != {
+                "selector", "label", "selected"
+            }
+        ):
+            raise ValueError(
+                "Invalid additional metadata field."
+            )
+
+        selector = entry["selector"]
+        label = entry["label"]
+        selected = entry["selected"]
+
+        if not valid_privacy_selector(selector):
+            raise ValueError(
+                "Invalid qualified metadata selector."
+            )
+
+        if (
+            not isinstance(label, str)
+            or not 1 <= len(label) <= 160
+            or not all(
+                character.isprintable()
+                for character in label
+            )
+        ):
+            raise ValueError(
+                "Invalid metadata field label."
+            )
+
+        if type(selected) is not bool:
+            raise ValueError(
+                "Invalid additional field selection."
+            )
+
+        folded = selector.casefold()
+
+        if folded in seen:
+            raise ValueError(
+                "Duplicate additional metadata selector."
+            )
+
+        seen.add(folded)
+
+        result.append({
+            "selector": selector,
+            "label": label,
+            "selected": selected,
+        })
+
+    return result
+
+PRIVACY_LEGACY_FIELDS = {
+    "gps": ("gps",),
+    "equipment": ("equipment",),
+    "ai": ("ai",),
+    "camera": ("camera",),
+    "dates": ("dates",),
+    "description": ("caption", "keywords"),
+    "rights": ("copyright", "creator", "licensing"),
+}
+
+
+def default_privacy_profiles():
+    return {
+        "schema": 2,
+        "active": "Preserve metadata",
+        "profiles": [],
+    }
+
+
+def privacy_unique_object(pairs):
+    result = {}
+
+    for key, value in pairs:
+        if key in result:
+            raise ValueError(
+                "Duplicate privacy profile document key."
+            )
+
+        result[key] = value
+
+    return result
+
+
+def valid_privacy_profile_name(name):
+    return (
+        isinstance(name, str)
+        and 1 <= len(name) <= 80
+        and name == name.strip()
+        and all(
+            character.isprintable()
+            for character in name
+        )
+    )
+
+
+def migrate_privacy_profiles(document):
+    if (
+        not isinstance(document, dict)
+        or set(document) != {
+            "schema", "active", "profiles"
+        }
+        or type(document["schema"]) is not int
+    ):
+        raise ValueError(
+            "Invalid metadata privacy profile document."
+        )
+
+    if document["schema"] == 2:
+        return document
+
+    if document["schema"] != 1:
+        raise ValueError(
+            "Unsupported privacy profile schema."
+        )
+
+    profiles = document["profiles"]
+
+    if (
+        not isinstance(profiles, list)
+        or len(profiles) > PRIVACY_PROFILE_LIMIT
+    ):
+        raise ValueError(
+            "Invalid legacy privacy profile inventory."
+        )
+
+    migrated = []
+
+    reserved = {
+        name.casefold()
+        for name, strategy, fields in PRIVACY_BUILTINS
+    }
+
+    used = set(reserved)
+
+    active = document["active"]
+
+    if not valid_privacy_profile_name(active):
+        raise ValueError(
+            "Invalid legacy active privacy profile."
+        )
+
+    legacy_seen = set()
+
+    for profile in profiles:
+        if (
+            not isinstance(profile, dict)
+            or set(profile) != {"name", "remove"}
+        ):
+            raise ValueError(
+                "Invalid legacy privacy profile."
+            )
+
+        name = profile["name"]
+        fields = profile["remove"]
+
+        if not valid_privacy_profile_name(name):
+            raise ValueError(
+                "Invalid legacy privacy profile name."
+            )
+
+        if name.casefold() in legacy_seen:
+            raise ValueError(
+                "Duplicate legacy privacy profile name."
+            )
+
+        legacy_seen.add(name.casefold())
+
+        if (
+            not isinstance(fields, list)
+            or len(fields) > len(PRIVACY_LEGACY_FIELDS)
+            or any(
+                not isinstance(field, str)
+                or field not in PRIVACY_LEGACY_FIELDS
+                for field in fields
+            )
+            or len(set(fields)) != len(fields)
+        ):
+            raise ValueError(
+                "Invalid legacy metadata removal policy."
+            )
+
+        # New built-in names may overlap an existing custom
+        # profile. Preserve that profile with a unique name.
+        migrated_name = name
+
+        if migrated_name.casefold() in used:
+            suffix = " (custom)"
+
+            migrated_name = (
+                name[:80 - len(suffix)].rstrip()
+                + suffix
+            )
+
+            index = 2
+
+            while migrated_name.casefold() in used:
+                suffix = f" (custom {index})"
+
+                migrated_name = (
+                    name[:80 - len(suffix)].rstrip()
+                    + suffix
+                )
+
+                index += 1
+
+        used.add(migrated_name.casefold())
+
+        mapped = {
+            new_field
+            for old_field in fields
+            for new_field in PRIVACY_LEGACY_FIELDS[
+                old_field
+            ]
+        }
+
+        migrated.append({
+            "name": migrated_name,
+            "strategy": "selected",
+            "fields": [
+                key for key, label in PRIVACY_FIELDS
+                if key in mapped
+            ],
+        })
+
+        if active == name:
+            active = migrated_name
+
+    return {
+        "schema": 2,
+        "active": active,
+        "profiles": migrated,
+    }
+
+
+def validate_privacy_profiles(document):
+    document = migrate_privacy_profiles(document)
+
+    if (
+        not isinstance(document, dict)
+        or set(document) != {
+            "schema", "active", "profiles"
+        }
+        or type(document["schema"]) is not int
+        or document["schema"] != 2
+    ):
+        raise ValueError(
+            "Unsupported metadata privacy profile document."
+        )
+
+    active = document["active"]
+    profiles = document["profiles"]
+
+    if not valid_privacy_profile_name(active):
+        raise ValueError("Invalid active privacy profile.")
+
+    if (
+        not isinstance(profiles, list)
+        or len(profiles) > PRIVACY_PROFILE_LIMIT
+    ):
+        raise ValueError(
+            "Invalid custom privacy profile inventory."
+        )
+
+    available_names = {
+        name
+        for name, strategy, fields in PRIVACY_BUILTINS
+    }
+
+    seen = {
+        name.casefold()
+        for name in available_names
+    }
+
+    valid_fields = {
+        key for key, label in PRIVACY_FIELDS
+    }
+
+    normalized = []
+
+    for profile in profiles:
+        if (
+            not isinstance(profile, dict)
+            or set(profile) not in (
+                {"name", "strategy", "fields"},
+                {
+                    "name", "strategy", "fields",
+                    "additional_fields",
+                },
+            )
+        ):
+            raise ValueError(
+                "Invalid custom privacy profile."
+            )
+
+        name = profile["name"]
+        strategy = profile["strategy"]
+        fields = profile["fields"]
+
+        if not valid_privacy_profile_name(name):
+            raise ValueError(
+                "Invalid custom privacy profile name."
+            )
+
+        if name.casefold() in seen:
+            raise ValueError(
+                "Privacy profile names must be unique."
+            )
+
+        if (
+            not isinstance(strategy, str)
+            or strategy not in {"selected", "except"}
+        ):
+            raise ValueError(
+                "Invalid metadata removal strategy."
+            )
+
+        if (
+            not isinstance(fields, list)
+            or len(fields) > len(PRIVACY_FIELDS)
+            or any(
+                not isinstance(field, str)
+                or field not in valid_fields
+                for field in fields
+            )
+            or len(set(fields)) != len(fields)
+        ):
+            raise ValueError(
+                "Invalid metadata field selection."
+            )
+
+        seen.add(name.casefold())
+        available_names.add(name)
+
+        normalized_profile = {
+            "name": name,
+            "strategy": strategy,
+            "fields": [
+                key
+                for key, label in PRIVACY_FIELDS
+                if key in fields
+            ],
+        }
+
+        additional = normalize_privacy_additional_fields(
+            profile.get("additional_fields", [])
+        )
+
+        if additional:
+            normalized_profile["additional_fields"] = additional
+
+        normalized.append(normalized_profile)
+
+    if active not in available_names:
+        raise ValueError(
+            "The active privacy profile does not exist."
+        )
+
+    return {
+        "schema": 2,
+        "active": active,
+        "profiles": normalized,
+    }
+
+
+def encode_privacy_profiles(document):
+    normalized = validate_privacy_profiles(document)
+
+    raw = json.dumps(
+        normalized,
+        ensure_ascii=True,
+        separators=(",", ":"),
+        sort_keys=True,
+    )
+
+    if len(raw.encode("utf-8")) > PRIVACY_DOCUMENT_LIMIT:
+        raise ValueError(
+            "Privacy profile document exceeds its size limit."
+        )
+
+    return raw
+
+
+def decode_privacy_profiles(raw):
+    if raw == "":
+        return default_privacy_profiles()
+
+    if (
+        not isinstance(raw, str)
+        or len(raw.encode("utf-8")) > PRIVACY_DOCUMENT_LIMIT
+    ):
+        raise ValueError(
+            "Invalid privacy profile document size."
+        )
+
+    try:
+        return validate_privacy_profiles(
+            json.loads(
+                raw,
+                object_pairs_hook=privacy_unique_object,
+            )
+        )
+
+    except (
+        ValueError,
+        TypeError,
+        RecursionError,
+    ) as error:
+        raise ValueError(
+            "Invalid metadata privacy profile document."
+        ) from error
+
+
+def privacy_profile_policy(document, name):
+    for builtin_name, strategy, fields in PRIVACY_BUILTINS:
+        if name == builtin_name:
+            return strategy, tuple(fields)
+
+    for profile in document["profiles"]:
+        if profile["name"] == name:
+            return (
+                profile["strategy"],
+                tuple(profile["fields"]),
+            )
+
+    raise ValueError("Privacy profile not found.")
+
+
+def privacy_profile_fields(document, name):
+    return privacy_profile_policy(document, name)[1]
+
+
+def privacy_profile_is_builtin(name):
+    return any(
+        name == builtin_name
+        for builtin_name, strategy, fields in PRIVACY_BUILTINS
+    )
+
+
+
 DEFAULTS = {
+    PRIVACY_PROFILE_KEY: encode_privacy_profiles(
+        default_privacy_profiles()
+    ),
+    **WORKFLOW_PLANNING_DEFAULTS,
+    **PROCESSING_DEFAULTS,
     "KIM_CHECKPOINT_RETENTION": "20",
     "KIM_POLICY": "prompt",
     DESTINATION_MODE_KEY: "source",
@@ -281,6 +873,15 @@ def validated_setting(key, value):
     if any(character in value for character in ("\r", "\n", "\0")):
         return None
 
+    if key == PRIVACY_PROFILE_KEY:
+        try:
+            return encode_privacy_profiles(
+                decode_privacy_profiles(value)
+            )
+
+        except (ValueError, TypeError, RecursionError):
+            return None
+
     if key == COPYRIGHT_PROFILE_KEY:
         if value == "":
             return value
@@ -297,6 +898,59 @@ def validated_setting(key, value):
 
     if key == DESTINATION_FOLDER_KEY:
         return value if valid_destination_preference(value) else None
+
+    if key == "KIM_DESTINATION_SUBFOLDER_MODE":
+        return (
+            value
+            if value in {"none", "named", "operation"}
+            else None
+        )
+
+    if key == "KIM_DESTINATION_SUBFOLDER_NAME":
+        if (
+            1 <= len(value) <= 64
+            and value == value.strip()
+            and value not in (".", "..")
+            and not any(
+                character in value
+                for character in '/\\'
+            )
+            and all(character.isprintable() for character in value)
+        ):
+            return value
+
+        return None
+
+    if key == "KIM_FILENAME_COLLISION_POLICY":
+        return (
+            value
+            if value in {"number", "skip", "block"}
+            else None
+        )
+
+    if key in PROCESSING_CHOICES:
+        return (
+            value
+            if value in PROCESSING_CHOICES[key]
+            else None
+        )
+
+    if key == "KIM_PROCESSING_JP2_QUALITY":
+        if (
+            value.isascii()
+            and value.isdecimal()
+            and len(value) <= 3
+            and 1 <= int(value) <= 100
+        ):
+            return str(int(value))
+
+        return None
+
+    if key == "KIM_PROCESSING_BACKGROUND":
+        if re.fullmatch(r"#[0-9A-Fa-f]{6}", value):
+            return value.upper()
+
+        return None
 
     choices = {
         DESTINATION_MODE_KEY: {"source", "preferred"},
@@ -731,6 +1385,8 @@ def checkpoint_general_categories():
             "KIM_POLICY",
             DESTINATION_MODE_KEY,
             DESTINATION_FOLDER_KEY,
+            "KIM_DESTINATION_SUBFOLDER_MODE",
+            "KIM_DESTINATION_SUBFOLDER_NAME",
         ),
         "After Report": tuple(
             key for key in DEFAULTS
@@ -742,11 +1398,18 @@ def checkpoint_general_categories():
         "Image processing": tuple(
             key for key in DEFAULTS
             if key.startswith("KIM_WEB_QUALITY_")
+            or key in PROCESSING_DEFAULTS
         ),
         "Output filenames": tuple(
             key for key in DEFAULTS
             if key.startswith("KIM_AFFIX_")
-            or key == "KIM_NAME_AFFIX_POSITION"
+            or key in (
+                "KIM_NAME_AFFIX_POSITION",
+                "KIM_FILENAME_COLLISION_POLICY",
+            )
+        ),
+        "Metadata privacy": (
+            PRIVACY_PROFILE_KEY,
         ),
         "Copyright and rights": tuple(
             key for key in DEFAULTS
@@ -1026,6 +1689,9 @@ class ConfigurationCheckpoints:
 
         recognized = set(DEFAULTS)
         required = recognized - {
+            PRIVACY_PROFILE_KEY,
+            *WORKFLOW_PLANNING_DEFAULTS,
+            *PROCESSING_DEFAULTS,
             DESTINATION_MODE_KEY,
             DESTINATION_FOLDER_KEY,
             COPYRIGHT_PROFILE_KEY,
@@ -1904,6 +2570,1979 @@ class CopyrightProfilesTab(QWidget):
         self.load_document(
             default_copyright_profiles()
         )
+
+
+
+
+
+
+
+from PySide6.QtCore import (
+    QAbstractTableModel,
+    QModelIndex,
+    QSortFilterProxyModel,
+)
+from PySide6.QtWidgets import (
+    QTableView,
+    QSplitter,
+    QToolButton,
+)
+
+
+_PRIVACY_FIELD_CATALOG = None
+_PRIVACY_CATALOG_LOCK = threading.Lock()
+
+PRIVACY_PROTECTED_TAGS = frozenset({
+    "orientation",
+    "imagewidth",
+    "imageheight",
+    "exifimagewidth",
+    "exifimageheight",
+    "compression",
+    "bitspersample",
+    "samplesperpixel",
+    "photometricinterpretation",
+    "planarconfiguration",
+    "stripoffsets",
+    "stripbytecounts",
+    "tileoffsets",
+    "tilebytecounts",
+    "jpeginterchangeformat",
+    "jpeginterchangeformatlength",
+    "icc_profile",
+    "iccprofile",
+    "all",
+})
+
+
+def privacy_selectable_field(selector):
+    if not valid_privacy_selector(selector):
+        return False
+
+    tag = selector.split(":", 1)[1].casefold()
+
+    return tag not in PRIVACY_PROTECTED_TAGS
+
+
+def privacy_field_catalog():
+    """Discover metadata definitions without inspecting image files."""
+    global _PRIVACY_FIELD_CATALOG
+
+    with _PRIVACY_CATALOG_LOCK:
+        if _PRIVACY_FIELD_CATALOG is not None:
+            return _PRIVACY_FIELD_CATALOG
+
+        result = build_privacy_field_catalog()
+
+        # Cache successful inventories, but allow a failed
+        # discovery to be retried on the next opening.
+        if not result[1]:
+            _PRIVACY_FIELD_CATALOG = result
+
+        return result
+
+
+def build_privacy_field_catalog():
+    import xml.etree.ElementTree as ET
+
+    from kim_metadata_sources import OVERVIEW_CATALOG
+
+    friendly = {}
+
+    for field in OVERVIEW_CATALOG:
+        friendly[field.selector.casefold()] = field.label
+
+        for alias in field.aliases:
+            friendly.setdefault(
+                alias.casefold(),
+                field.label,
+            )
+
+    fallback = (
+        ("EXIF:Artist", "Artist"),
+        ("EXIF:Copyright", "Copyright"),
+        ("EXIF:DateTimeOriginal", "Original capture date"),
+        ("EXIF:ExposureTime", "Exposure time"),
+        ("EXIF:FNumber", "Aperture"),
+        ("EXIF:ISO", "ISO"),
+        ("EXIF:FocalLength", "Focal length"),
+        ("EXIF:BodySerialNumber", "Camera body serial number"),
+        ("EXIF:LensSerialNumber", "Lens serial number"),
+        ("EXIF:ImageUniqueID", "Unique image identifier"),
+        ("EXIF:Software", "Processing software"),
+        ("EXIF:UserComment", "User comment"),
+        ("EXIF:WhiteBalance", "White balance"),
+        ("EXIF:Flash", "Flash"),
+        ("IPTC:By-line", "Creator"),
+        ("IPTC:Credit", "Credit"),
+        ("IPTC:Source", "Source"),
+        ("IPTC:City", "City"),
+        ("IPTC:Country-PrimaryLocationName", "Country"),
+        ("IPTC:Keywords", "Keywords"),
+        ("IPTC:Caption-Abstract", "Caption"),
+        ("XMP-dc:Title", "Image title"),
+        ("XMP-dc:Creator", "Creator"),
+        ("XMP-dc:Rights", "Copyright and rights"),
+        ("XMP-dc:Description", "Description"),
+        ("XMP-dc:Subject", "Keywords"),
+        ("XMP-xmp:Rating", "Image rating"),
+        ("XMP-xmp:CreatorTool", "Creator tool"),
+        ("XMP-photoshop:Instructions", "Special instructions"),
+        ("XMP-iptcCore:CreatorContactInfo", "Creator contact information"),
+        ("XMP-xmpRights:WebStatement", "Rights information URL"),
+        ("XMP-xmpRights:UsageTerms", "Usage terms"),
+    )
+
+    entries = {
+        selector.casefold(): (selector, label)
+        for selector, label in fallback
+    }
+
+    errors = []
+    counts = {}
+
+    executable = shutil.which("exiftool")
+
+    if executable is None:
+        return (
+            fallback,
+            ("ExifTool executable not found.",),
+            counts,
+        )
+
+    def local_name(element):
+        return element.tag.rsplit("}", 1)[-1]
+
+    for family in ("EXIF", "IPTC", "XMP"):
+        discovered = {}
+
+        try:
+            result = subprocess.run(
+                [
+                    executable,
+                    "-lang", "en",
+                    "-listx",
+                    "-" + family + ":All",
+                ],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                timeout=30,
+                check=False,
+            )
+
+            if result.returncode:
+                reason = result.stderr.decode(
+                    "utf-8", errors="replace"
+                ).strip()
+
+                raise ValueError(
+                    reason[:300]
+                    or f"ExifTool exit status {result.returncode}"
+                )
+
+            if not result.stdout:
+                raise ValueError("Empty tag inventory.")
+
+            if len(result.stdout) > 64 * 1024 * 1024:
+                raise ValueError("Tag inventory exceeds size limit.")
+
+            root = ET.fromstring(result.stdout)
+
+            for table in root.iter():
+                if local_name(table) != "table":
+                    continue
+
+                table_group = (
+                    table.get("g1")
+                    or table.get("g0")
+                    or family
+                )
+
+                for tag in table:
+                    if local_name(tag) != "tag":
+                        continue
+
+                    name = tag.get("name", "")
+
+                    group = (
+                        tag.get("g1")
+                        or table_group
+                    )
+
+                    selector = group + ":" + name
+
+                    if not privacy_selectable_field(selector):
+                        continue
+
+                    writable = tag.get(
+                        "writable", ""
+                    ).casefold()
+
+                    if writable in {"false", "no", "0"}:
+                        continue
+
+                    description = next(
+                        (
+                            item.text
+                            for item in tag
+                            if local_name(item) == "desc"
+                            and item.get("lang", "en") == "en"
+                            and item.text
+                        ),
+                        None,
+                    )
+
+                    label = (
+                        friendly.get(name.casefold())
+                        or description
+                        or name
+                    )
+
+                    label = " ".join(
+                        label.split()
+                    )[:160]
+
+                    if not label:
+                        continue
+
+                    discovered.setdefault(
+                        selector.casefold(),
+                        (selector, label),
+                    )
+
+            if not discovered:
+                raise ValueError(
+                    "No eligible qualified fields were found."
+                )
+
+            entries.update(discovered)
+            counts[family] = len(discovered)
+
+        except (
+            OSError,
+            ValueError,
+            ET.ParseError,
+            subprocess.SubprocessError,
+        ) as error:
+            errors.append(
+                family + ": " + str(error)
+            )
+
+    return (
+        tuple(sorted(
+            entries.values(),
+            key=lambda item: (
+                item[1].casefold(),
+                item[0].casefold(),
+            ),
+        )),
+        tuple(errors),
+        counts,
+    )
+
+
+class PrivacyCatalogModel(QAbstractTableModel):
+    """Virtualized checkable field catalog."""
+
+    def __init__(self, selected, callback, parent=None):
+        super().__init__(parent)
+
+        self.rows = ()
+        self.selected = selected
+        self.callback = callback
+
+    def replace_rows(self, rows):
+        self.beginResetModel()
+        self.rows = tuple(rows)
+        self.endResetModel()
+
+    def rowCount(self, parent=QModelIndex()):
+        return 0 if parent.isValid() else len(self.rows)
+
+    def columnCount(self, parent=QModelIndex()):
+        return 0 if parent.isValid() else 3
+
+    def headerData(self, section, orientation, role):
+        if (
+            orientation == Qt.Horizontal
+            and role == Qt.DisplayRole
+        ):
+            return ("Field", "Group", "Tag")[section]
+
+        return None
+
+    def data(self, index, role=Qt.DisplayRole):
+        if not index.isValid():
+            return None
+
+        selector, label = self.rows[index.row()]
+        group, tag = selector.split(":", 1)
+
+        if role == Qt.DisplayRole:
+            return (label, group, tag)[index.column()]
+
+        if role == Qt.ToolTipRole:
+            return selector
+
+        if (
+            role == Qt.CheckStateRole
+            and index.column() == 0
+        ):
+            return (
+                Qt.Checked
+                if selector.casefold() in self.selected
+                else Qt.Unchecked
+            )
+
+        if role == Qt.UserRole:
+            return selector
+
+        return None
+
+    def flags(self, index):
+        flags = super().flags(index)
+
+        if index.isValid() and index.column() == 0:
+            flags |= Qt.ItemIsUserCheckable
+
+        return flags
+
+    def setData(self, index, value, role=Qt.EditRole):
+        if (
+            not index.isValid()
+            or index.column() != 0
+            or role != Qt.CheckStateRole
+        ):
+            return False
+
+        selector, label = self.rows[index.row()]
+
+        self.callback(
+            selector,
+            label,
+            value == Qt.Checked
+            or value == Qt.Checked.value,
+        )
+
+        self.dataChanged.emit(
+            index,
+            index,
+            [Qt.CheckStateRole],
+        )
+
+        return True
+
+    def refresh_checks(self):
+        if self.rows:
+            self.dataChanged.emit(
+                self.index(0, 0),
+                self.index(len(self.rows) - 1, 0),
+                [Qt.CheckStateRole],
+            )
+
+
+class PrivacyCatalogFilter(QSortFilterProxyModel):
+    def __init__(self, parent=None):
+        super().__init__(parent)
+
+        self.terms = ()
+        self.group = ""
+
+        self.setSortCaseSensitivity(
+            Qt.CaseInsensitive
+        )
+
+    def set_filters(self, text, group):
+        self.terms = tuple(
+            text.casefold().split()
+        )
+        self.group = group.casefold()
+
+        self.invalidateFilter()
+
+    def filterAcceptsRow(self, row, parent):
+        selector, label = self.sourceModel().rows[row]
+
+        group = selector.split(
+            ":", 1
+        )[0].casefold()
+
+        if self.group:
+            if self.group == "family:exif":
+                if group not in {
+                    "exif",
+                    "ifd0",
+                    "ifd1",
+                    "exififd",
+                    "gps",
+                }:
+                    return False
+
+            elif self.group == "family:xmp":
+                if not group.startswith("xmp"):
+                    return False
+
+            elif group != self.group:
+                return False
+
+        searchable = (
+            label + " " + selector
+        ).casefold()
+
+        return all(
+            term in searchable
+            for term in self.terms
+        )
+
+
+class PrivacyFieldPicker(QDialog):
+    """Select additional metadata fields without reading images."""
+
+    def __init__(self, existing, parent=None):
+        super().__init__(parent)
+
+        self.setWindowTitle(
+            "KIMng - Add metadata fields"
+        )
+
+        self.resize(880, 650)
+        self.setMinimumSize(560, 420)
+
+        self.existing = {
+            selector.casefold()
+            for selector in existing
+        }
+
+        self.remaining = max(
+            0,
+            PRIVACY_ADDITIONAL_FIELD_LIMIT
+            - len(self.existing),
+        )
+
+        self.selected = {}
+        self.catalog = ()
+        self.catalog_errors = ()
+
+        # The worker communicates through a plain Python queue.
+        # No Qt widget is accessed from the worker thread.
+        self.catalog_results = queue.Queue(maxsize=1)
+
+        layout = QVBoxLayout(self)
+
+        layout.addWidget(settings_page_heading(
+            "Add metadata fields",
+            "Choose additional fields for the privacy profile.",
+        ))
+
+        filters = QHBoxLayout()
+
+        self.search = QLineEdit()
+        self.search.setClearButtonEnabled(True)
+        self.search.setPlaceholderText(
+            "Search field names, groups and tags…"
+        )
+
+        self.group = QComboBox()
+        self.group.addItem("All groups", "")
+
+        filters.addWidget(self.search, 1)
+        filters.addWidget(self.group)
+
+        layout.addLayout(filters)
+
+        self.catalog_status = QLabel(
+            "Loading metadata field catalog…"
+        )
+
+        self.catalog_status.setWordWrap(True)
+
+        layout.addWidget(self.catalog_status)
+
+        self.details_button = QToolButton()
+        self.details_button.setText("Catalog details")
+        self.details_button.setToolButtonStyle(
+            Qt.ToolButtonTextBesideIcon
+        )
+        self.details_button.setIcon(
+            QIcon.fromTheme("dialog-information")
+        )
+        self.details_button.hide()
+
+        self.details_button.clicked.connect(
+            self.show_catalog_details
+        )
+
+        layout.addWidget(
+            self.details_button,
+            0,
+            Qt.AlignLeft,
+        )
+
+        self.splitter = QSplitter(Qt.Vertical)
+
+        self.model = PrivacyCatalogModel(
+            self.selected,
+            self.set_field_selected,
+            self,
+        )
+
+        self.proxy = PrivacyCatalogFilter(self)
+        self.proxy.setSourceModel(self.model)
+
+        self.results = QTableView()
+        self.results.setModel(self.proxy)
+        self.results.setAlternatingRowColors(True)
+        self.results.setSortingEnabled(True)
+        self.results.setSelectionBehavior(
+            QAbstractItemView.SelectRows
+        )
+        self.results.setSelectionMode(
+            QAbstractItemView.SingleSelection
+        )
+        self.results.setEditTriggers(
+            QAbstractItemView.NoEditTriggers
+        )
+
+        self.results.verticalHeader().hide()
+
+        self.results.verticalHeader().setDefaultSectionSize(
+            self.fontMetrics().height() + 10
+        )
+
+        header = self.results.horizontalHeader()
+
+        header.setSectionResizeMode(
+            0, QHeaderView.Stretch
+        )
+
+        header.setSectionResizeMode(
+            1, QHeaderView.Interactive
+        )
+
+        header.setSectionResizeMode(
+            2, QHeaderView.Interactive
+        )
+
+        self.results.setColumnWidth(1, 160)
+        self.results.setColumnWidth(2, 240)
+
+        self.results.sortByColumn(
+            0, Qt.AscendingOrder
+        )
+
+        self.splitter.addWidget(self.results)
+
+        selected_group = QGroupBox(
+            "Selected fields"
+        )
+
+        selected_layout = QVBoxLayout(
+            selected_group
+        )
+
+        self.selected_list = QTreeWidget()
+
+        self.selected_list.setHeaderLabels(
+            ["Field", "Qualified tag"]
+        )
+
+        self.selected_list.setRootIsDecorated(False)
+        self.selected_list.setAlternatingRowColors(True)
+
+        self.selected_list.setSelectionMode(
+            QAbstractItemView.ExtendedSelection
+        )
+
+        self.selected_list.header().setSectionResizeMode(
+            0, QHeaderView.Stretch
+        )
+
+        self.selected_list.header().setSectionResizeMode(
+            1, QHeaderView.ResizeToContents
+        )
+
+        selected_layout.addWidget(
+            self.selected_list
+        )
+
+        selected_buttons = QHBoxLayout()
+
+        remove_button = QPushButton(
+            QIcon.fromTheme("list-remove"),
+            "Remove selected",
+        )
+
+        clear_button = QPushButton("Clear all")
+
+        remove_button.clicked.connect(
+            self.remove_selected
+        )
+
+        clear_button.clicked.connect(
+            self.clear_selected
+        )
+
+        selected_buttons.addWidget(remove_button)
+        selected_buttons.addWidget(clear_button)
+        selected_buttons.addStretch()
+
+        selected_layout.addLayout(
+            selected_buttons
+        )
+
+        self.splitter.addWidget(selected_group)
+
+        self.splitter.setStretchFactor(0, 3)
+        self.splitter.setStretchFactor(1, 1)
+
+        layout.addWidget(self.splitter, 1)
+
+        self.advanced_button = QToolButton()
+
+        self.advanced_button.setText(
+            "Advanced: enter a qualified tag"
+        )
+
+        self.advanced_button.setCheckable(True)
+        self.advanced_button.setChecked(False)
+
+        self.advanced_button.setArrowType(
+            Qt.RightArrow
+        )
+
+        self.advanced_button.setToolButtonStyle(
+            Qt.ToolButtonTextBesideIcon
+        )
+
+        layout.addWidget(
+            self.advanced_button,
+            0,
+            Qt.AlignLeft,
+        )
+
+        self.manual_widget = QWidget()
+
+        manual_layout = QHBoxLayout(
+            self.manual_widget
+        )
+
+        manual_layout.setContentsMargins(
+            0, 0, 0, 0
+        )
+
+        self.manual = QLineEdit()
+
+        self.manual.setPlaceholderText(
+            "For example: XMP-xmp:Rating"
+        )
+
+        self.manual.setMaxLength(192)
+
+        manual_add = QPushButton(
+            QIcon.fromTheme("list-add"),
+            "Add",
+        )
+
+        manual_add.clicked.connect(
+            self.add_manual
+        )
+
+        manual_layout.addWidget(self.manual, 1)
+        manual_layout.addWidget(manual_add)
+
+        layout.addWidget(self.manual_widget)
+
+        self.manual_widget.hide()
+
+        self.advanced_button.toggled.connect(
+            self.toggle_advanced
+        )
+
+        self.summary = QLabel()
+        self.summary.setWordWrap(True)
+
+        layout.addWidget(self.summary)
+
+        self.buttons = QDialogButtonBox(
+            QDialogButtonBox.Ok
+            | QDialogButtonBox.Cancel
+        )
+
+        add_button = self.buttons.button(
+            QDialogButtonBox.Ok
+        )
+
+        add_button.setText("Add fields")
+        add_button.setIcon(
+            QIcon.fromTheme("dialog-ok")
+        )
+
+        self.buttons.accepted.connect(self.accept)
+        self.buttons.rejected.connect(self.reject)
+
+        layout.addWidget(self.buttons)
+
+        self.search.textChanged.connect(
+            self.update_filter
+        )
+
+        self.group.currentIndexChanged.connect(
+            self.update_filter
+        )
+
+        # Persist benign geometry only.
+        self.ui_settings = QSettings(
+            "KIMng", "Settings"
+        )
+
+        prefix = "privacyFieldPicker/"
+
+        geometry = self.ui_settings.value(
+            prefix + "geometry"
+        )
+
+        columns = self.ui_settings.value(
+            prefix + "columns"
+        )
+
+        splitter = self.ui_settings.value(
+            prefix + "splitter"
+        )
+
+        if geometry:
+            self.restoreGeometry(geometry)
+
+        if columns:
+            header.restoreState(columns)
+
+        if splitter:
+            self.splitter.restoreState(splitter)
+
+        self.finished.connect(
+            self.save_ui_state
+        )
+
+        self.catalog_timer = QTimer(self)
+
+        self.catalog_timer.setInterval(100)
+
+        self.catalog_timer.timeout.connect(
+            self.poll_catalog
+        )
+
+        self.finished.connect(
+            self.catalog_timer.stop
+        )
+
+        self.catalog_timer.start()
+
+        result_queue = self.catalog_results
+
+        def load_catalog():
+            try:
+                result = privacy_field_catalog()
+            except Exception as error:
+                result = (
+                    (),
+                    (str(error),),
+                    {},
+                )
+
+            result_queue.put(result)
+
+        threading.Thread(
+            target=load_catalog,
+            daemon=True,
+        ).start()
+
+        self.update_summary()
+
+    def save_ui_state(self, *_unused):
+        prefix = "privacyFieldPicker/"
+
+        self.ui_settings.setValue(
+            prefix + "geometry",
+            self.saveGeometry(),
+        )
+
+        self.ui_settings.setValue(
+            prefix + "columns",
+            self.results.horizontalHeader().saveState(),
+        )
+
+        self.ui_settings.setValue(
+            prefix + "splitter",
+            self.splitter.saveState(),
+        )
+
+    def poll_catalog(self):
+        try:
+            catalog, errors, counts = (
+                self.catalog_results.get_nowait()
+            )
+        except queue.Empty:
+            return
+
+        self.catalog_timer.stop()
+
+        self.catalog_errors = errors
+
+        self.catalog = tuple(
+            (selector, label)
+            for selector, label in catalog
+            if selector.casefold() not in self.existing
+        )
+
+        self.model.replace_rows(self.catalog)
+
+        groups = sorted({
+            selector.split(":", 1)[0]
+            for selector, label in self.catalog
+        }, key=str.casefold)
+
+        previous = self.group.blockSignals(True)
+
+        try:
+            self.group.clear()
+            self.group.addItem("All groups", "")
+            self.group.addItem("EXIF family", "family:exif")
+            self.group.addItem("XMP family", "family:xmp")
+
+            for group in groups:
+                self.group.addItem(group, group)
+
+        finally:
+            self.group.blockSignals(previous)
+
+        if errors:
+            self.catalog_status.setText(
+                f"{len(self.catalog):,} fields available. "
+                "Some metadata catalogs could not be loaded."
+            )
+            self.details_button.show()
+
+        else:
+            self.catalog_status.setText(
+                f"{len(self.catalog):,} metadata fields available."
+            )
+
+        self.details_button.setToolTip(
+            "\n".join(
+                f"{family}: {count:,} fields"
+                for family, count in counts.items()
+            )
+        )
+
+        self.update_filter()
+
+    def show_catalog_details(self):
+        QMessageBox.information(
+            self,
+            "Metadata catalog details",
+            "\n\n".join(
+                self.catalog_errors
+            ) or "Catalog loaded successfully.",
+        )
+
+    def update_filter(self, *_unused):
+        self.proxy.set_filters(
+            self.search.text(),
+            self.group.currentData() or "",
+        )
+
+        self.update_summary()
+
+    def toggle_advanced(self, checked):
+        self.advanced_button.setArrowType(
+            Qt.DownArrow
+            if checked
+            else Qt.RightArrow
+        )
+
+        self.manual_widget.setVisible(checked)
+
+    def set_field_selected(
+        self,
+        selector,
+        label,
+        checked,
+    ):
+        key = selector.casefold()
+
+        if checked:
+            if key in self.existing:
+                return
+
+            if (
+                key not in self.selected
+                and len(self.selected) >= self.remaining
+            ):
+                QMessageBox.information(
+                    self,
+                    "Additional field limit",
+                    f"You may add {self.remaining} more fields.",
+                )
+                return
+
+            self.selected[key] = (
+                selector, label
+            )
+
+        else:
+            self.selected.pop(key, None)
+
+        self.refresh_selected()
+
+    def refresh_selected(self):
+        self.selected_list.clear()
+
+        for selector, label in self.selected.values():
+            item = QTreeWidgetItem([
+                label,
+                selector,
+            ])
+
+            item.setData(
+                0, Qt.UserRole, selector.casefold()
+            )
+
+            self.selected_list.addTopLevelItem(item)
+
+        self.model.refresh_checks()
+        self.update_summary()
+
+    def remove_selected(self):
+        for item in self.selected_list.selectedItems():
+            self.selected.pop(
+                item.data(0, Qt.UserRole),
+                None,
+            )
+
+        self.refresh_selected()
+
+    def clear_selected(self):
+        self.selected.clear()
+        self.refresh_selected()
+
+    def update_summary(self):
+        self.summary.setText(
+            f"{self.proxy.rowCount():,} matching fields"
+            f"  ·  {len(self.selected)} selected"
+            f"  ·  {self.remaining} available slots"
+        )
+
+        self.buttons.button(
+            QDialogButtonBox.Ok
+        ).setEnabled(bool(self.selected))
+
+    def add_manual(self):
+        selector = self.manual.text().strip()
+
+        if not privacy_selectable_field(selector):
+            QMessageBox.warning(
+                self,
+                "Invalid or protected metadata field",
+                "Enter an individual qualified metadata "
+                "tag that is not a protected image field.",
+            )
+            return
+
+        key = selector.casefold()
+
+        if key in self.existing:
+            QMessageBox.information(
+                self,
+                "Field already included",
+                "This field is already in the profile.",
+            )
+            return
+
+        entry = next(
+            (
+                entry
+                for entry in self.catalog
+                if entry[0].casefold() == key
+            ),
+            None,
+        )
+
+        if entry is None:
+            entry = (
+                selector,
+                selector.split(":", 1)[1],
+            )
+
+        self.set_field_selected(
+            entry[0],
+            entry[1],
+            True,
+        )
+
+        self.manual.clear()
+
+    def selected_fields(self):
+        return [
+            {
+                "selector": selector,
+                "label": label,
+                "selected": True,
+            }
+            for selector, label in self.selected.values()
+        ]
+
+
+class MetadataPrivacyProfilesTab(QWidget):
+    """Manage pending privacy policies without modifying images."""
+
+    def __init__(self, values, parent=None):
+        super().__init__(parent)
+
+        self.loading = False
+
+        self.document = decode_privacy_profiles(
+            values.get(PRIVACY_PROFILE_KEY, "")
+        )
+
+        layout = QVBoxLayout(self)
+        layout.setSpacing(10)
+
+        profile_group = QGroupBox("Active profile")
+        profile_layout = QVBoxLayout(profile_group)
+
+        profile_row = QHBoxLayout()
+
+        self.selector = QComboBox()
+
+        self.selector.setAccessibleName(
+            "Active metadata privacy profile"
+        )
+
+        profile_row.addWidget(self.selector, 1)
+
+        actions = (
+            (
+                "list-add",
+                "Create profile",
+                self.create_profile,
+                "create_button",
+            ),
+            (
+                "edit-copy",
+                "Duplicate profile",
+                self.duplicate_profile,
+                "duplicate_button",
+            ),
+            (
+                "edit-rename",
+                "Rename profile",
+                self.rename_profile,
+                "rename_button",
+            ),
+            (
+                "edit-delete",
+                "Delete profile",
+                self.delete_profile,
+                "delete_button",
+            ),
+        )
+
+        for icon_name, label, callback, attribute in actions:
+            button = QPushButton(
+                QIcon.fromTheme(icon_name),
+                "",
+            )
+
+            button.setToolTip(label)
+            button.setAccessibleName(label)
+            button.clicked.connect(callback)
+
+            setattr(self, attribute, button)
+            profile_row.addWidget(button)
+
+        profile_layout.addLayout(profile_row)
+
+        self.profile_status = QLabel()
+        self.profile_status.setWordWrap(True)
+
+        profile_layout.addWidget(self.profile_status)
+
+        strategy_form = QFormLayout()
+
+        self.strategy = QComboBox()
+
+        self.strategy.addItem(
+            "Remove selected metadata",
+            "selected",
+        )
+
+        self.strategy.addItem(
+            "Remove all metadata except selected fields",
+            "except",
+        )
+
+        self.strategy.setAccessibleName(
+            "Metadata removal strategy"
+        )
+
+        self.strategy.setToolTip(
+            "Remove selected metadata preserves unrelated fields. "
+            "Remove all except selected fields specifies an "
+            "explicit preservation policy."
+        )
+
+        strategy_form.addRow(
+            "Removal strategy:",
+            self.strategy,
+        )
+
+        profile_layout.addLayout(strategy_form)
+
+        self.strategy.currentIndexChanged.connect(
+            self.change_strategy
+        )
+
+        layout.addWidget(profile_group)
+
+        self.removal_group = QGroupBox("Remove metadata")
+        removal_layout = QVBoxLayout(self.removal_group)
+
+        self.fields = {}
+
+        fields_container = QWidget(self)
+        fields_container.hide()
+
+        fields_layout = QVBoxLayout(fields_container)
+
+        fields_layout.setContentsMargins(0, 0, 0, 0)
+        fields_layout.setSpacing(3)
+
+        tooltips = {
+            "copyright": "Copyright notice and ownership statements.",
+            "creator": "Creator, photographer or artist names.",
+            "licensing": "Usage terms, licenses and rights URLs.",
+            "credit": "Credit lines and attribution information.",
+            "title": "Embedded image title.",
+            "caption": "Embedded image captions and descriptions.",
+            "keywords": "Embedded keywords and subject tags.",
+            "contact": "Creator email, telephone and postal contact information.",
+            "gps": (
+                "Recognized embedded GPS coordinates. "
+                "Other location clues may remain."
+            ),
+            "equipment": (
+                "Recognized camera, camera body and lens "
+                "serial numbers and equipment identifiers."
+            ),
+            "ai": (
+                "Recognized AI-generation metadata. "
+                "Signed Content Credentials and proprietary "
+                "generator metadata may remain."
+            ),
+            "camera": (
+                "Camera model, lens and exposure information."
+            ),
+            "dates": (
+                "Embedded image capture dates. "
+                "This does not select filesystem timestamp changes."
+            ),
+            "description": (
+                "Embedded captions, descriptions and keywords."
+            ),
+            "rights": (
+                "Embedded copyright, creator and usage rights information."
+            ),
+        }
+
+        for key, label in PRIVACY_FIELDS:
+            control = QCheckBox(label)
+            control.setAccessibleName(label)
+            control.setToolTip(tooltips[key])
+
+            control.toggled.connect(self.update_fields)
+
+            self.fields[key] = control
+            fields_layout.addWidget(control)
+
+        self.profile_fields = QTreeWidget()
+
+        self.profile_fields.setHeaderLabels(
+            ["Metadata field", "Group / tag"]
+        )
+
+        self.profile_fields.setRootIsDecorated(False)
+        self.profile_fields.setAlternatingRowColors(True)
+
+        self.profile_fields.setSelectionMode(
+            QAbstractItemView.ExtendedSelection
+        )
+
+        self.profile_fields.setUniformRowHeights(True)
+
+        self.profile_fields.header().setSectionResizeMode(
+            0, QHeaderView.Stretch
+        )
+
+        self.profile_fields.header().setSectionResizeMode(
+            1, QHeaderView.Interactive
+        )
+
+        self.profile_fields.setColumnWidth(1, 220)
+
+        self.profile_fields.setMinimumHeight(200)
+
+        removal_layout.addWidget(
+            self.profile_fields, 1
+        )
+
+        self.profile_fields.itemChanged.connect(
+            self.update_unified_fields
+        )
+
+        field_buttons = QHBoxLayout()
+
+        self.add_fields_button = QPushButton(
+            QIcon.fromTheme("list-add"),
+            "Add fields…",
+        )
+
+        self.remove_fields_button = QPushButton(
+            QIcon.fromTheme("list-remove"),
+            "Remove fields",
+        )
+
+        self.add_fields_button.clicked.connect(
+            self.add_additional_fields
+        )
+
+        self.remove_fields_button.clicked.connect(
+            self.remove_additional_fields
+        )
+
+        self.profile_fields.itemSelectionChanged.connect(
+            self.update_additional_buttons
+        )
+
+        field_buttons.addWidget(self.add_fields_button)
+        field_buttons.addWidget(self.remove_fields_button)
+
+        self.select_all_button = QPushButton("Select all")
+        self.clear_all_button = QPushButton("Clear all")
+
+        self.select_all_button.clicked.connect(
+            lambda: self.set_all_fields(True)
+        )
+
+        self.clear_all_button.clicked.connect(
+            lambda: self.set_all_fields(False)
+        )
+
+        field_buttons.addWidget(self.select_all_button)
+        field_buttons.addWidget(self.clear_all_button)
+        field_buttons.addStretch()
+
+        removal_layout.addLayout(field_buttons)
+
+        layout.addWidget(self.removal_group, 1)
+
+        protection_note = QLabel(
+            "Protected: ICC color profiles and image orientation. "
+            "Original images and sidecars remain unchanged."
+        )
+
+        protection_note.setWordWrap(True)
+
+        layout.addWidget(protection_note)
+
+        pending_note = QLabel(
+            "Profiles are not yet applied to operations. "
+            "Field support depends on the image format."
+        )
+
+        pending_note.setWordWrap(True)
+        layout.addWidget(pending_note)
+
+        # Reuse Settings' existing textChanged dirty-state
+        # infrastructure, as the copyright profile editor does.
+        self.state = QLineEdit(self)
+        self.state.setMaxLength(PRIVACY_DOCUMENT_LIMIT)
+        self.state.hide()
+
+        self.selector.currentIndexChanged.connect(
+            self.select_profile
+        )
+
+        self.load_document(self.document)
+
+    def serialized(self):
+        return encode_privacy_profiles(self.document)
+
+    def publish_state(self):
+        self.state.setText(self.serialized())
+
+    def load_document(self, document):
+        normalized = validate_privacy_profiles(document)
+
+        # Enforce the serialized size limit before touching
+        # any existing widget state.
+        encode_privacy_profiles(normalized)
+
+        self.loading = True
+
+        previous = self.selector.blockSignals(True)
+
+        try:
+            self.document = normalized
+            self.selector.clear()
+
+            for name, strategy, fields in PRIVACY_BUILTINS:
+                self.selector.addItem(name, name)
+
+            for profile in self.document["profiles"]:
+                name = profile["name"]
+                self.selector.addItem(name, name)
+
+            index = self.selector.findData(
+                self.document["active"]
+            )
+
+            if index < 0:
+                raise ValueError(
+                    "Unable to select the active privacy profile."
+                )
+
+            self.selector.setCurrentIndex(index)
+
+            self.show_profile()
+
+        finally:
+            self.selector.blockSignals(previous)
+            self.loading = False
+
+        self.publish_state()
+
+    def show_profile(self):
+        name = self.document["active"]
+
+        builtin = privacy_profile_is_builtin(name)
+
+        strategy, selected_fields = privacy_profile_policy(
+            self.document,
+            name,
+        )
+
+        fields = set(selected_fields)
+
+        previous = self.strategy.blockSignals(True)
+
+        try:
+            self.strategy.setCurrentIndex(
+                self.strategy.findData(strategy)
+            )
+
+            self.strategy.setEnabled(not builtin)
+
+        finally:
+            self.strategy.blockSignals(previous)
+
+        self.removal_group.setTitle(
+            "Keep selected metadata"
+            if strategy == "except"
+            else "Remove selected metadata"
+        )
+
+        self.select_all_button.setEnabled(not builtin)
+        self.clear_all_button.setEnabled(not builtin)
+
+        self.add_fields_button.setEnabled(not builtin)
+
+        for key, control in self.fields.items():
+            previous = control.blockSignals(True)
+
+            try:
+                control.setChecked(key in fields)
+                control.setEnabled(not builtin)
+
+            finally:
+                control.blockSignals(previous)
+
+        self.refresh_additional_fields()
+
+        available = (
+            len(self.document["profiles"])
+            < PRIVACY_PROFILE_LIMIT
+        )
+
+        self.create_button.setEnabled(available)
+        self.duplicate_button.setEnabled(available)
+        self.rename_button.setEnabled(not builtin)
+        self.delete_button.setEnabled(not builtin)
+
+        if builtin:
+            text = (
+                "Built-in profile. Duplicate it to customize "
+                "its settings."
+            )
+        else:
+            text = "Custom profile."
+
+        self.profile_status.setText(text)
+
+    def select_profile(self, *_unused):
+        if self.loading:
+            return
+
+        name = self.selector.currentData()
+
+        if not isinstance(name, str):
+            return
+
+        self.document["active"] = name
+
+        self.show_profile()
+        self.publish_state()
+
+    def update_fields(self, *_unused):
+        if self.loading:
+            return
+
+        name = self.document["active"]
+
+        if privacy_profile_is_builtin(name):
+            return
+
+        for profile in self.document["profiles"]:
+            if profile["name"] == name:
+                profile["fields"] = [
+                    key
+                    for key, label in PRIVACY_FIELDS
+                    if self.fields[key].isChecked()
+                ]
+
+                self.publish_state()
+                return
+
+    def active_custom_profile(self):
+        active = self.document["active"]
+
+        return next(
+            (
+                profile
+                for profile in self.document["profiles"]
+                if profile["name"] == active
+            ),
+            None,
+        )
+
+    def refresh_additional_fields(self):
+        profile = self.active_custom_profile()
+
+        builtin = profile is None
+
+        entries = (
+            profile.get("additional_fields", [])
+            if profile is not None
+            else []
+        )
+
+        previous = self.profile_fields.blockSignals(True)
+
+        try:
+            self.profile_fields.clear()
+
+            for key, label in PRIVACY_FIELDS:
+                item = QTreeWidgetItem([
+                    label,
+                    "Standard category",
+                ])
+
+                item.setData(
+                    0, Qt.UserRole, ("standard", key)
+                )
+
+                item.setFlags(
+                    item.flags() | Qt.ItemIsUserCheckable
+                )
+
+                if builtin:
+                    item.setFlags(
+                        item.flags()
+                        & ~Qt.ItemIsUserCheckable
+                    )
+
+                item.setCheckState(
+                    0,
+                    Qt.Checked
+                    if self.fields[key].isChecked()
+                    else Qt.Unchecked,
+                )
+
+                item.setToolTip(
+                    0,
+                    self.fields[key].toolTip(),
+                )
+
+                self.profile_fields.addTopLevelItem(item)
+
+            for entry in entries:
+                item = QTreeWidgetItem([
+                    entry["label"],
+                    entry["selector"],
+                ])
+
+                item.setData(
+                    0,
+                    Qt.UserRole,
+                    ("additional", entry["selector"]),
+                )
+
+                item.setFlags(
+                    item.flags() | Qt.ItemIsUserCheckable
+                )
+
+                item.setCheckState(
+                    0,
+                    Qt.Checked
+                    if entry["selected"]
+                    else Qt.Unchecked,
+                )
+
+                item.setToolTip(
+                    1, entry["selector"]
+                )
+
+                self.profile_fields.addTopLevelItem(item)
+
+        finally:
+            self.profile_fields.blockSignals(previous)
+
+        self.update_additional_buttons()
+
+    def update_additional_buttons(self):
+        custom = self.active_custom_profile() is not None
+
+        removable = any(
+            item.data(0, Qt.UserRole)[0] == "additional"
+            for item in self.profile_fields.selectedItems()
+        )
+
+        self.remove_fields_button.setEnabled(
+            custom and removable
+        )
+
+    def update_unified_fields(self, item, column):
+        if self.loading or column != 0:
+            return
+
+        profile = self.active_custom_profile()
+
+        if profile is None:
+            return
+
+        kind, key = item.data(
+            0, Qt.UserRole
+        )
+
+        checked = (
+            item.checkState(0) == Qt.Checked
+        )
+
+        if kind == "standard":
+            control = self.fields[key]
+
+            previous = control.blockSignals(True)
+
+            try:
+                control.setChecked(checked)
+
+            finally:
+                control.blockSignals(previous)
+
+            self.update_fields()
+
+        else:
+            for entry in profile.get(
+                "additional_fields", []
+            ):
+                if entry["selector"] == key:
+                    entry["selected"] = checked
+                    break
+
+            self.publish_state()
+
+    def add_additional_fields(self):
+        profile = self.active_custom_profile()
+
+        if profile is None:
+            return
+
+        existing = profile.get(
+            "additional_fields", []
+        )
+
+        if len(existing) >= PRIVACY_ADDITIONAL_FIELD_LIMIT:
+            QMessageBox.information(
+                self,
+                "Additional field limit",
+                f"Each custom profile may contain up to "
+                f"{PRIVACY_ADDITIONAL_FIELD_LIMIT} additional fields.",
+            )
+            return
+
+        picker = PrivacyFieldPicker(
+            [
+                entry["selector"]
+                for entry in existing
+            ],
+            self,
+        )
+
+        if picker.exec() != QDialog.Accepted:
+            return
+
+        additions = picker.selected_fields()
+
+        document = decode_privacy_profiles(
+            self.serialized()
+        )
+
+        active = document["active"]
+
+        target = next(
+            profile for profile in document["profiles"]
+            if profile["name"] == active
+        )
+
+        target.setdefault(
+            "additional_fields", []
+        ).extend(additions)
+
+        # Validate the complete document before modifying
+        # the original pending profile.
+        self.try_load_document(document)
+
+    def remove_additional_fields(self):
+        profile = self.active_custom_profile()
+
+        if profile is None:
+            return
+
+        selected = {
+            item.data(0, Qt.UserRole)[1]
+            for item in self.profile_fields.selectedItems()
+            if item.data(0, Qt.UserRole)[0] == "additional"
+        }
+
+        if not selected:
+            return
+
+        document = decode_privacy_profiles(
+            self.serialized()
+        )
+
+        target = next(
+            profile for profile in document["profiles"]
+            if profile["name"] == document["active"]
+        )
+
+        target["additional_fields"] = [
+            entry
+            for entry in target.get(
+                "additional_fields", []
+            )
+            if entry["selector"] not in selected
+        ]
+
+        self.try_load_document(document)
+
+    def change_strategy(self, *_unused):
+        if self.loading:
+            return
+
+        active = self.document["active"]
+
+        if privacy_profile_is_builtin(active):
+            return
+
+        strategy = self.strategy.currentData()
+
+        if strategy not in ("selected", "except"):
+            return
+
+        for profile in self.document["profiles"]:
+            if profile["name"] != active:
+                continue
+
+            if strategy == profile["strategy"]:
+                return
+
+            profile["strategy"] = strategy
+
+            # Do not silently reinterpret checked removal
+            # fields as preservation exceptions.
+            profile["fields"] = (
+                list(PRIVACY_PRESERVATION_DEFAULTS)
+                if strategy == "except"
+                else []
+            )
+
+            for entry in profile.get(
+                "additional_fields", []
+            ):
+                entry["selected"] = False
+
+            self.show_profile()
+            self.publish_state()
+            return
+
+    def set_all_fields(self, checked):
+        active = self.document["active"]
+
+        if privacy_profile_is_builtin(active):
+            return
+
+        for profile in self.document["profiles"]:
+            if profile["name"] != active:
+                continue
+
+            profile["fields"] = (
+                [key for key, label in PRIVACY_FIELDS]
+                if checked
+                else []
+            )
+
+            for entry in profile.get(
+                "additional_fields", []
+            ):
+                entry["selected"] = checked
+
+            self.show_profile()
+            self.publish_state()
+            return
+
+    def unique_suggestion(self, base):
+        used = {
+            name.casefold()
+            for name, strategy, fields in PRIVACY_BUILTINS
+        }
+
+        used.update(
+            profile["name"].casefold()
+            for profile in self.document["profiles"]
+        )
+
+        base = base[:80].strip()
+
+        if base.casefold() not in used:
+            return base
+
+        for index in range(2, PRIVACY_PROFILE_LIMIT + 3):
+            suffix = " " + str(index)
+
+            candidate = (
+                base[:80 - len(suffix)].rstrip()
+                + suffix
+            )
+
+            if candidate.casefold() not in used:
+                return candidate
+
+        raise ValueError("Unable to generate a unique profile name.")
+
+    def request_name(self, title, suggestion, exclude=None):
+        used = {
+            name.casefold()
+            for name, strategy, fields in PRIVACY_BUILTINS
+        }
+
+        used.update(
+            profile["name"].casefold()
+            for profile in self.document["profiles"]
+            if profile["name"] != exclude
+        )
+
+        name, accepted = QInputDialog.getText(
+            self,
+            title,
+            "Profile name:",
+            QLineEdit.Normal,
+            suggestion,
+        )
+
+        if not accepted:
+            return None
+
+        name = name.strip()
+
+        if (
+            not valid_privacy_profile_name(name)
+            or name.casefold() in used
+        ):
+            QMessageBox.warning(
+                self,
+                "Invalid profile name",
+                "Use a unique profile name of 1 to 80 characters.",
+            )
+
+            return None
+
+        return name
+
+    def try_load_document(self, document):
+        try:
+            self.load_document(document)
+            return True
+
+        except (ValueError, TypeError) as error:
+            QMessageBox.warning(
+                self,
+                "Unable to change privacy profiles",
+                str(error),
+            )
+
+            return False
+
+    def add_profile(
+        self,
+        name,
+        fields,
+        strategy="selected",
+        additional_fields=(),
+    ):
+        if len(self.document["profiles"]) >= PRIVACY_PROFILE_LIMIT:
+            return
+
+        document = decode_privacy_profiles(
+            self.serialized()
+        )
+
+        document["profiles"].append({
+            "name": name,
+            "strategy": strategy,
+            "fields": list(fields),
+            "additional_fields": [
+                dict(entry)
+                for entry in additional_fields
+            ],
+        })
+
+        document["active"] = name
+
+        self.try_load_document(document)
+
+    def create_profile(self):
+        name = self.request_name(
+            "Create privacy profile",
+            self.unique_suggestion("Custom profile"),
+        )
+
+        if name is not None:
+            self.add_profile(name, ())
+
+    def duplicate_profile(self):
+        active = self.document["active"]
+
+        name = self.request_name(
+            "Duplicate privacy profile",
+            self.unique_suggestion(active + " copy"),
+        )
+
+        if name is not None:
+            strategy, fields = privacy_profile_policy(
+                self.document,
+                active,
+            )
+
+            original_profile = self.active_custom_profile()
+
+            self.add_profile(
+                name,
+                fields,
+                strategy,
+                additional_fields=(
+                    original_profile.get(
+                        "additional_fields", []
+                    )
+                    if original_profile is not None
+                    else ()
+                ),
+            )
+
+    def rename_profile(self):
+        active = self.document["active"]
+
+        if privacy_profile_is_builtin(active):
+            return
+
+        name = self.request_name(
+            "Rename privacy profile",
+            active,
+            exclude=active,
+        )
+
+        if name is None or name == active:
+            return
+
+        document = decode_privacy_profiles(
+            self.serialized()
+        )
+
+        for profile in document["profiles"]:
+            if profile["name"] == active:
+                profile["name"] = name
+                break
+
+        document["active"] = name
+
+        self.try_load_document(document)
+
+    def delete_profile(self):
+        active = self.document["active"]
+
+        if privacy_profile_is_builtin(active):
+            return
+
+        confirmation = QMessageBox.question(
+            self,
+            "Delete privacy profile",
+            "Delete the custom privacy profile?\n\n" + active,
+            QMessageBox.Yes | QMessageBox.Cancel,
+            QMessageBox.Cancel,
+        )
+
+        if confirmation != QMessageBox.Yes:
+            return
+
+        document = decode_privacy_profiles(
+            self.serialized()
+        )
+
+        document["profiles"] = [
+            profile
+            for profile in document["profiles"]
+            if profile["name"] != active
+        ]
+
+        document["active"] = "Preserve metadata"
+
+        self.try_load_document(document)
+
+    def restore_defaults(self):
+        if self.document["profiles"]:
+            confirmation = QMessageBox.question(
+                self,
+                "Restore metadata privacy defaults",
+                "Remove all custom privacy profiles and "
+                "select Preserve metadata?\n\n"
+                "Changes are not saved until you click Apply or OK.",
+                QMessageBox.Yes | QMessageBox.Cancel,
+                QMessageBox.Cancel,
+            )
+
+            if confirmation != QMessageBox.Yes:
+                return
+
+        self.load_document(default_privacy_profiles())
 
 
 class ConfigurationRestorationTab(QWidget):
@@ -2962,7 +5601,10 @@ class ConfigurationRestorationTab(QWidget):
             categories = [
                 (
                     "General",
-                    "KIM_POLICY" in general,
+                    any(
+                        key in general
+                        for key in checkpoint_general_categories()["General"]
+                    ),
                 ),
                 (
                     "After Report and notifications",
@@ -2978,15 +5620,22 @@ class ConfigurationRestorationTab(QWidget):
                     "Image processing",
                     any(
                         key.startswith("KIM_WEB_QUALITY_")
+                        or key in PROCESSING_DEFAULTS
                         for key in general
                     ),
                 ),
                 (
                     "Output filenames",
                     any(
-                        key.startswith("KIM_AFFIX_")
+                        key in checkpoint_general_categories()[
+                            "Output filenames"
+                        ]
                         for key in general
                     ),
+                ),
+                (
+                    "Metadata privacy",
+                    PRIVACY_PROFILE_KEY in general,
                 ),
                 (
                     "Copyright and rights",
@@ -5714,6 +8363,102 @@ def create_dialog(about_path, path=None, metadata_preferences=None):
 
     update_destination_controls()
 
+    subfolder_group = QGroupBox("Destination subfolders")
+    subfolder_layout = QVBoxLayout(subfolder_group)
+
+    subfolder_form = QFormLayout()
+    subfolder_layout.addLayout(subfolder_form)
+
+    subfolder_mode = combo(
+        "Destination subfolder:",
+        [
+            ("None", "none"),
+            ("Named subfolder", "named"),
+            ("Operation-specific subfolder", "operation"),
+        ],
+        values["KIM_DESTINATION_SUBFOLDER_MODE"],
+        subfolder_form,
+    )
+
+    subfolder_mode.setToolTip(
+        "Choose whether future derivative plans use a subfolder "
+        "within the selected destination."
+    )
+
+    subfolder_name = QLineEdit(
+        values["KIM_DESTINATION_SUBFOLDER_NAME"]
+    )
+
+    subfolder_name.setMaxLength(64)
+    subfolder_name.setMaximumWidth(320)
+
+    subfolder_name.setToolTip(
+        "Enter a single folder name, not a directory path."
+    )
+
+    subfolder_form.addRow(
+        "Subfolder name:",
+        subfolder_name,
+    )
+
+    subfolder_preview = QLabel()
+    subfolder_preview.setWordWrap(True)
+    subfolder_preview.setTextFormat(Qt.PlainText)
+    subfolder_preview.setTextInteractionFlags(
+        Qt.TextSelectableByMouse
+    )
+
+    subfolder_layout.addWidget(subfolder_preview)
+
+    def update_subfolder_preview(*_unused):
+        mode = subfolder_mode.currentData()
+        name = subfolder_name.text()
+
+        subfolder_name.setEnabled(mode == "named")
+
+        if mode == "named":
+            valid = validated_setting(
+                "KIM_DESTINATION_SUBFOLDER_NAME",
+                name,
+            )
+
+            if valid is None:
+                subfolder_preview.setText(
+                    "Enter a valid subfolder name."
+                )
+                return
+
+            relative = name + "/image_resized.jpg"
+
+        elif mode == "operation":
+            relative = "Resized/image_resized.jpg"
+
+        else:
+            relative = "image_resized.jpg"
+
+        subfolder_preview.setText(
+            "Example: " + relative
+        )
+
+    subfolder_mode.currentIndexChanged.connect(
+        update_subfolder_preview
+    )
+
+    subfolder_name.textChanged.connect(
+        update_subfolder_preview
+    )
+
+    update_subfolder_preview()
+
+    subfolder_note = QLabel(
+        "Subfolder preferences are saved but not yet "
+        "applied to operations."
+    )
+    subfolder_note.setWordWrap(True)
+
+    subfolder_layout.addWidget(subfolder_note)
+    settings_layout.addWidget(subfolder_group)
+
     location_tab = QWidget()
     location_layout = QVBoxLayout(location_tab)
     location_layout.addWidget(page_heading(
@@ -5759,20 +8504,27 @@ def create_dialog(about_path, path=None, metadata_preferences=None):
 
     processing_tab = QWidget()
     processing_layout = QVBoxLayout(processing_tab)
+
     processing_layout.addWidget(page_heading(
         "Image processing",
-        "Configure default quality values used by applicable web exports.",
+        "Configure default settings for image processing.",
     ))
 
+    processing_widgets = {}
+
+    # Existing operational web quality preferences.
+    quality_group = QGroupBox("Web export quality")
+    quality_layout = QVBoxLayout(quality_group)
+
     processing_form = QFormLayout()
-    processing_layout.addLayout(processing_form)
+    quality_layout.addLayout(processing_form)
 
     quality = {}
 
     for key, label in (
-        ("KIM_WEB_QUALITY_JPEG", "JPEG export quality:"),
-        ("KIM_WEB_QUALITY_WEBP", "WebP export quality:"),
-        ("KIM_WEB_QUALITY_AVIF", "AVIF export quality:"),
+        ("KIM_WEB_QUALITY_JPEG", "JPEG quality:"),
+        ("KIM_WEB_QUALITY_WEBP", "WebP quality:"),
+        ("KIM_WEB_QUALITY_AVIF", "AVIF quality:"),
     ):
         widget = QSpinBox()
         widget.setRange(1, 100)
@@ -5781,12 +8533,324 @@ def create_dialog(about_path, path=None, metadata_preferences=None):
         quality[key] = widget
 
     quality_note = QLabel(
-        "Quality values are format-specific. The same numeric value "
-        "does not necessarily produce equivalent quality or file sizes "
-        "across JPEG, WebP and AVIF."
+        "Quality values are format-specific and are not "
+        "directly comparable between formats."
     )
     quality_note.setWordWrap(True)
-    processing_layout.addWidget(quality_note)
+    quality_layout.addWidget(quality_note)
+
+    processing_layout.addWidget(quality_group)
+
+    # Additional defaults are stored but not consumed by
+    # processing workflows in this development increment.
+    format_group = QGroupBox("Format-specific defaults")
+    format_form = QFormLayout(format_group)
+
+    jpeg_scan = combo(
+        "JPEG encoding mode:",
+        [
+            ("Automatic (encoder default)", "auto"),
+            ("Baseline", "baseline"),
+            ("Progressive", "progressive"),
+        ],
+        values["KIM_PROCESSING_JPEG_SCAN"],
+        format_form,
+    )
+
+    jpeg_scan.setToolTip(
+        "Automatic uses the encoder default. "
+        "Baseline uses conventional JPEG encoding. "
+        "Progressive allows an image to appear at low detail "
+        "and become sharper as it loads."
+    )
+
+    processing_widgets["KIM_PROCESSING_JPEG_SCAN"] = jpeg_scan
+
+    jpeg_optimize = QCheckBox("Optimize JPEG encoding")
+
+    jpeg_optimize.setChecked(
+        values["KIM_PROCESSING_JPEG_OPTIMIZE"] == "yes"
+    )
+
+    jpeg_optimize.setToolTip(
+        "Optimize JPEG entropy coding without changing "
+        "the selected quality setting."
+    )
+
+    format_form.addRow("", jpeg_optimize)
+
+    processing_widgets[
+        "KIM_PROCESSING_JPEG_OPTIMIZE"
+    ] = jpeg_optimize
+
+    jp2_mode = combo(
+        "JPEG 2000 encoding mode:",
+        [
+            ("Lossy", "lossy"),
+            ("Lossless", "lossless"),
+        ],
+        values["KIM_PROCESSING_JP2_MODE"],
+        format_form,
+    )
+
+    processing_widgets["KIM_PROCESSING_JP2_MODE"] = jp2_mode
+
+    jp2_quality = QSpinBox()
+    jp2_quality.setRange(1, 100)
+
+    jp2_quality.setValue(
+        int(values["KIM_PROCESSING_JP2_QUALITY"])
+    )
+
+    jp2_quality.setToolTip(
+        "Quality used for lossy JPEG 2000 encoding."
+    )
+
+    format_form.addRow(
+        "JPEG 2000 lossy quality:",
+        jp2_quality,
+    )
+
+    processing_widgets[
+        "KIM_PROCESSING_JP2_QUALITY"
+    ] = jp2_quality
+
+    def update_jp2_quality_state(*_unused):
+        jp2_quality.setEnabled(
+            jp2_mode.currentData() == "lossy"
+        )
+
+    jp2_mode.currentIndexChanged.connect(
+        update_jp2_quality_state
+    )
+
+    update_jp2_quality_state()
+
+    processing_layout.addWidget(format_group)
+
+    resize_group = QGroupBox("Resize defaults")
+    resize_form = QFormLayout(resize_group)
+
+    resize_filter = combo(
+        "Resampling algorithm:",
+        [
+            ("Automatic (ImageMagick default)", "auto"),
+            ("Lanczos", "Lanczos"),
+            ("Bicubic", "Cubic"),
+            ("Nearest-neighbor", "Point"),
+        ],
+        values["KIM_PROCESSING_RESIZE_FILTER"],
+        resize_form,
+    )
+
+    resize_filter.setToolTip(
+        "Initial resampling algorithm for new resize operations."
+    )
+
+    processing_widgets[
+        "KIM_PROCESSING_RESIZE_FILTER"
+    ] = resize_filter
+
+    processing_layout.addWidget(resize_group)
+
+    transparency_group = QGroupBox("Transparency handling")
+    transparency_layout = QVBoxLayout(transparency_group)
+    transparency_form = QFormLayout()
+    transparency_layout.addLayout(transparency_form)
+
+    background_color = QLineEdit(
+        values["KIM_PROCESSING_BACKGROUND"]
+    )
+
+    background_color.setReadOnly(True)
+    background_color.setMaxLength(7)
+
+    background_color.setFixedWidth(
+        max(
+            background_color.fontMetrics().horizontalAdvance(
+                "#FFFFFF"
+            ) + 32,
+            background_color.minimumSizeHint().width(),
+        )
+    )
+
+    background_color.setAccessibleName(
+        "Transparency background color"
+    )
+
+    background_color.setToolTip(
+        "Background used when an output cannot retain transparency."
+    )
+
+    background_row = QWidget()
+    background_layout = QHBoxLayout(background_row)
+
+    background_layout.setContentsMargins(0, 0, 0, 0)
+    background_layout.setSpacing(6)
+
+    background_swatch = QFrame()
+    background_swatch.setFixedSize(26, 26)
+    background_swatch.setFrameShape(QFrame.StyledPanel)
+
+    background_choose = QPushButton("Choose color…")
+
+    background_choose.setIcon(
+        QIcon.fromTheme("color-management")
+    )
+
+    background_choose.setAccessibleName(
+        "Choose transparency background color"
+    )
+
+    background_layout.addWidget(background_swatch)
+    background_layout.addWidget(background_color)
+    background_layout.addWidget(background_choose)
+    background_layout.addStretch(1)
+
+    transparency_form.addRow(
+        "Background color:",
+        background_row,
+    )
+
+    def update_background_swatch(*_unused):
+        value = validated_setting(
+            "KIM_PROCESSING_BACKGROUND",
+            background_color.text(),
+        )
+
+        if value is None:
+            value = PROCESSING_DEFAULTS[
+                "KIM_PROCESSING_BACKGROUND"
+            ]
+
+        background_swatch.setStyleSheet(
+            "background-color: " + value + ";"
+        )
+
+    def choose_background_color():
+        from PySide6.QtGui import QColor
+        from PySide6.QtWidgets import QColorDialog
+
+        initial = QColor(background_color.text())
+
+        if not initial.isValid():
+            initial = QColor("#FFFFFF")
+
+        selected = QColorDialog.getColor(
+            initial,
+            dialog,
+            "Choose transparency background color",
+        )
+
+        if selected.isValid():
+            background_color.setText(
+                selected.name().upper()
+            )
+
+    background_choose.clicked.connect(
+        choose_background_color
+    )
+
+    background_color.textChanged.connect(
+        update_background_swatch
+    )
+
+    update_background_swatch()
+
+    processing_widgets[
+        "KIM_PROCESSING_BACKGROUND"
+    ] = background_color
+
+    transparency_note = QLabel(
+        "Used when converting transparent images to opaque formats."
+    )
+    transparency_note.setWordWrap(True)
+
+    transparency_layout.addWidget(transparency_note)
+    processing_layout.addWidget(transparency_group)
+
+    def align_processing_forms():
+        forms = (
+            processing_form,
+            format_form,
+            resize_form,
+            transparency_form,
+        )
+
+        labels = []
+
+        for current_form in forms:
+            current_form.setLabelAlignment(
+                Qt.AlignRight | Qt.AlignVCenter
+            )
+
+            current_form.setFormAlignment(
+                Qt.AlignLeft | Qt.AlignTop
+            )
+
+            current_form.setFieldGrowthPolicy(
+                QFormLayout.FieldsStayAtSizeHint
+            )
+
+            for row in range(current_form.rowCount()):
+                item = current_form.itemAt(
+                    row,
+                    QFormLayout.LabelRole,
+                )
+
+                if item is None:
+                    continue
+
+                label = item.widget()
+
+                if isinstance(label, QLabel):
+                    labels.append(label)
+
+        if labels:
+            label_width = max(
+                label.sizeHint().width()
+                for label in labels
+            )
+
+            for label in labels:
+                label.setMinimumWidth(label_width)
+
+        spinboxes = (
+            *quality.values(),
+            jp2_quality,
+        )
+
+        quality_width = max(
+            max(
+                widget.sizeHint().width(),
+                widget.fontMetrics().horizontalAdvance("100")
+                + 38,
+            )
+            for widget in spinboxes
+        )
+
+        for widget in spinboxes:
+            widget.setFixedWidth(quality_width)
+
+        # The three form-only groups and the two groups
+        # containing nested form layouts should have the
+        # same effective left and right content margins.
+        for current_form in (
+            processing_form,
+            transparency_form,
+        ):
+            current_form.setContentsMargins(0, 0, 0, 0)
+
+    align_processing_forms()
+
+    processing_pending_note = QLabel(
+        "New processing defaults are saved but not yet "
+        "applied to operations."
+    )
+
+    processing_pending_note.setWordWrap(True)
+    processing_layout.addWidget(processing_pending_note)
+
     processing_layout.addStretch()
 
 
@@ -5947,6 +9011,63 @@ def create_dialog(about_path, path=None, metadata_preferences=None):
     affix.setMaximumWidth(360)
     names_layout.addWidget(affix, 0, Qt.AlignLeft)
 
+    collision_group = QGroupBox("Filename collisions")
+    collision_layout = QVBoxLayout(collision_group)
+
+    collision_form = QFormLayout()
+    collision_layout.addLayout(collision_form)
+
+    collision_policy = combo(
+        "If a planned filename already exists:",
+        [
+            ("Append a sequence number", "number"),
+            ("Skip the image", "skip"),
+            ("Require conflict resolution", "block"),
+        ],
+        values["KIM_FILENAME_COLLISION_POLICY"],
+        collision_form,
+    )
+
+    collision_preview = QLabel()
+    collision_preview.setWordWrap(True)
+    collision_preview.setTextFormat(Qt.PlainText)
+
+    collision_layout.addWidget(collision_preview)
+
+    def update_collision_preview(*_unused):
+        descriptions = {
+            "number": (
+                "Example: image_resized_2.jpg"
+            ),
+            "skip": (
+                "The conflicting image is skipped."
+            ),
+            "block": (
+                "Resolve the filename conflict before applying."
+            ),
+        }
+
+        collision_preview.setText(
+            descriptions[collision_policy.currentData()]
+        )
+
+    collision_policy.currentIndexChanged.connect(
+        update_collision_preview
+    )
+
+    update_collision_preview()
+
+    collision_note = QLabel(
+        "This preference applies to planning only and is "
+        "not yet active. Existing collision protection "
+        "remains unchanged."
+    )
+
+    collision_note.setWordWrap(True)
+    collision_layout.addWidget(collision_note)
+
+    names_layout.addWidget(collision_group)
+
     scroll = QScrollArea()
     scroll.setWidgetResizable(True)
     content = QWidget()
@@ -6070,8 +9191,44 @@ def create_dialog(about_path, path=None, metadata_preferences=None):
     update_filename_previews()
     tabs.addTab(names_tab, "Output filenames")
 
+    metadata_page = QWidget()
+    metadata_page_layout = QVBoxLayout(metadata_page)
+
+    metadata_page_layout.addWidget(page_heading(
+        "Metadata",
+        "Configure metadata reading, synchronization and privacy.",
+    ))
+
+    metadata_sections = QTabWidget()
+
     metadata_tab = MetadataSettingsTab(preferences)
-    tabs.addTab(metadata_tab, "Metadata")
+
+    # The outer page supplies the shared heading.
+    # Remove only the original reading page heading.
+    original_heading = metadata_tab.layout().takeAt(0)
+
+    if original_heading is not None:
+        heading_widget = original_heading.widget()
+
+        if heading_widget is not None:
+            heading_widget.hide()
+            heading_widget.deleteLater()
+
+    privacy_tab = MetadataPrivacyProfilesTab(values)
+
+    metadata_sections.addTab(
+        metadata_tab,
+        "Reading and synchronization",
+    )
+
+    metadata_sections.addTab(
+        privacy_tab,
+        "Privacy profiles",
+    )
+
+    metadata_page_layout.addWidget(metadata_sections, 1)
+
+    tabs.addTab(metadata_page, "Metadata")
     tabs.addTab(copyright_tab, "Copyright and rights")
     tabs.addTab(location_tab, "Location and maps")
 
@@ -6434,6 +9591,30 @@ def create_dialog(about_path, path=None, metadata_preferences=None):
     )
 
     register_form_setting(
+        settings_tab,
+        subfolder_form,
+        subfolder_mode,
+        "Destination subfolder",
+        "output directory operation named subfolder destination",
+    )
+
+    register_form_setting(
+        settings_tab,
+        subfolder_form,
+        subfolder_name,
+        "Subfolder name",
+        "custom destination directory folder name",
+    )
+
+    register_form_setting(
+        names_tab,
+        collision_form,
+        collision_policy,
+        "Filename collision handling",
+        "duplicate existing file conflict numbering skip block",
+    )
+
+    register_form_setting(
         completion_tab, report_form, after_report_mode,
         "Automatically open After Report",
         "after action report results warnings errors "
@@ -6479,6 +9660,15 @@ def create_dialog(about_path, path=None, metadata_preferences=None):
             + ("jpg" if format_name == "JPEG" else ""),
         )
 
+    for key, widget in processing_widgets.items():
+        register_setting(
+            processing_tab,
+            widget,
+            PROCESSING_LABELS[key],
+            "image processing encoding conversion resize "
+            "resampling quality transparency background color",
+        )
+
     register_setting(
         names_tab,
         affix,
@@ -6507,17 +9697,46 @@ def create_dialog(about_path, path=None, metadata_preferences=None):
         )
 
     register_setting(
-        metadata_tab,
+        metadata_page,
         metadata_tab.sources,
         "Metadata reading priority",
         "embedded exif xmp iptc iim sidecar order source",
     )
     register_setting(
-        metadata_tab,
+        metadata_page,
         metadata_tab.sync_default,
         metadata_tab.sync_default.text(),
         "metadata synchronization iptc xmp edit planner",
     )
+
+    register_setting(
+        metadata_page,
+        privacy_tab.selector,
+        "Active metadata privacy profile",
+        "privacy removal custom profile public sharing",
+    )
+
+    register_setting(
+        metadata_page,
+        privacy_tab.add_fields_button,
+        "Add metadata fields",
+        "privacy additional custom exif iptc xmp tag selector",
+    )
+
+    register_setting(
+        metadata_page,
+        privacy_tab.strategy,
+        "Metadata removal strategy",
+        "remove all metadata except keep preserve fields",
+    )
+
+    for key, label in PRIVACY_FIELDS:
+        register_setting(
+            metadata_page,
+            privacy_tab.profile_fields,
+            label,
+            "metadata privacy remove preserve " + key,
+        )
 
     register_setting(
         copyright_tab,
@@ -6748,7 +9967,8 @@ def create_dialog(about_path, path=None, metadata_preferences=None):
             "Metadata",
             "document-properties",
             "exif iptc xmp sidecar reading priority "
-            "synchronization browser editor",
+            "synchronization browser editor privacy profiles "
+            "remove preserve copyright attribution gps equipment",
         ),
         "Copyright and rights": (
             "Copyright and rights",
@@ -7025,6 +10245,19 @@ def create_dialog(about_path, path=None, metadata_preferences=None):
 
         tabs.setCurrentWidget(page)
 
+        if page is metadata_page:
+            if (
+                control is privacy_tab
+                or privacy_tab.isAncestorOf(control)
+            ):
+                metadata_sections.setCurrentWidget(
+                    privacy_tab
+                )
+            else:
+                metadata_sections.setCurrentWidget(
+                    metadata_tab
+                )
+
         # Scroll controls in long pages into view using Qt itself.
         ancestor = control.parentWidget()
 
@@ -7227,8 +10460,11 @@ def create_dialog(about_path, path=None, metadata_preferences=None):
                 )
             )
 
-        elif page is metadata_tab:
-            metadata_tab.restore_defaults()
+        elif page is metadata_page:
+            if metadata_sections.currentWidget() is privacy_tab:
+                privacy_tab.restore_defaults()
+            else:
+                metadata_tab.restore_defaults()
 
         elif page is settings_tab:
             policy.setCurrentIndex(
@@ -7241,6 +10477,16 @@ def create_dialog(about_path, path=None, metadata_preferences=None):
 
             destination_folder.clear()
 
+            subfolder_mode.setCurrentIndex(
+                subfolder_mode.findData(
+                    DEFAULTS["KIM_DESTINATION_SUBFOLDER_MODE"]
+                )
+            )
+
+            subfolder_name.setText(
+                DEFAULTS["KIM_DESTINATION_SUBFOLDER_NAME"]
+            )
+
         elif page is location_tab:
             general_defaults_requested = True
 
@@ -7252,6 +10498,12 @@ def create_dialog(about_path, path=None, metadata_preferences=None):
             )
 
         elif page is names_tab:
+            collision_policy.setCurrentIndex(
+                collision_policy.findData(
+                    DEFAULTS["KIM_FILENAME_COLLISION_POLICY"]
+                )
+            )
+
             affix.setCurrentIndex(
                 affix.findData(DEFAULTS["KIM_NAME_AFFIX_POSITION"])
             )
@@ -7288,6 +10540,23 @@ def create_dialog(about_path, path=None, metadata_preferences=None):
             for key, widget in quality.items():
                 widget.setValue(int(DEFAULTS[key]))
 
+            for key, widget in processing_widgets.items():
+                value = PROCESSING_DEFAULTS[key]
+
+                if isinstance(widget, QComboBox):
+                    widget.setCurrentIndex(
+                        widget.findData(value)
+                    )
+
+                elif isinstance(widget, QCheckBox):
+                    widget.setChecked(value == "yes")
+
+                elif isinstance(widget, QSpinBox):
+                    widget.setValue(int(value))
+
+                elif isinstance(widget, QLineEdit):
+                    widget.setText(value)
+
         elif page is copyright_tab:
             copyright_tab.restore_defaults()
 
@@ -7310,6 +10579,15 @@ def create_dialog(about_path, path=None, metadata_preferences=None):
             "KIM_POLICY": policy.currentData(),
             DESTINATION_MODE_KEY: destination_mode.currentData(),
             DESTINATION_FOLDER_KEY: destination_folder.text(),
+            "KIM_DESTINATION_SUBFOLDER_MODE": (
+                subfolder_mode.currentData()
+            ),
+            "KIM_DESTINATION_SUBFOLDER_NAME": (
+                subfolder_name.text()
+            ),
+            "KIM_FILENAME_COLLISION_POLICY": (
+                collision_policy.currentData()
+            ),
             "KIM_NAME_AFFIX_POSITION": affix.currentData(),
             "KIM_COMPLETION_NOTIFY": completion_notify.currentData(),
             "KIM_COMPLETION_OPEN_OUTPUT": (
@@ -7335,6 +10613,26 @@ def create_dialog(about_path, path=None, metadata_preferences=None):
         for key, widget in quality.items():
             updated[key] = str(widget.value())
 
+        for key, widget in processing_widgets.items():
+            if isinstance(widget, QComboBox):
+                updated[key] = widget.currentData()
+
+            elif isinstance(widget, QCheckBox):
+                updated[key] = (
+                    "yes" if widget.isChecked() else "no"
+                )
+
+            elif isinstance(widget, QSpinBox):
+                updated[key] = str(widget.value())
+
+            elif isinstance(widget, QLineEdit):
+                updated[key] = widget.text()
+
+            else:
+                raise ValueError(
+                    f"Unsupported processing preference: {key}"
+                )
+
         updated.update(
             copyright_profile_values(
                 copyright_tab.document
@@ -7343,6 +10641,10 @@ def create_dialog(about_path, path=None, metadata_preferences=None):
 
         updated[COPYRIGHT_PROFILE_KEY] = (
             copyright_tab.serialized()
+        )
+
+        updated[PRIVACY_PROFILE_KEY] = (
+            privacy_tab.serialized()
         )
 
         return updated
@@ -7410,7 +10712,8 @@ def create_dialog(about_path, path=None, metadata_preferences=None):
         "After Report": completion_tab,
         "Image processing": processing_tab,
         "Output filenames": names_tab,
-        "Metadata": metadata_tab,
+        "Metadata": metadata_page,
+        "Metadata privacy": metadata_page,
         "Copyright and rights": copyright_tab,
         "Location and maps": location_tab,
         "Configuration Backup/Restore": restoration_tab,
@@ -7458,6 +10761,9 @@ def create_dialog(about_path, path=None, metadata_preferences=None):
                 if key == COPYRIGHT_PROFILE_KEY:
                     control = copyright_tab
 
+                elif key == PRIVACY_PROFILE_KEY:
+                    control = privacy_tab
+
                 if key.startswith("KIM_AFFIX_"):
                     reason = (
                         "Use 1 to 32 letters, digits, underscores "
@@ -7465,6 +10771,11 @@ def create_dialog(about_path, path=None, metadata_preferences=None):
                     )
                 elif key == DESTINATION_FOLDER_KEY:
                     reason = "Choose an absolute destination folder."
+                elif key == "KIM_DESTINATION_SUBFOLDER_NAME":
+                    reason = (
+                        "Enter a single folder name of 1 to 64 "
+                        "characters, without directory separators."
+                    )
                 else:
                     reason = "Enter a valid value for this preference."
 
@@ -7674,6 +10985,8 @@ def create_dialog(about_path, path=None, metadata_preferences=None):
             "KIM_POLICY",
             DESTINATION_MODE_KEY,
             DESTINATION_FOLDER_KEY,
+            "KIM_DESTINATION_SUBFOLDER_MODE",
+            "KIM_DESTINATION_SUBFOLDER_NAME",
         ),
         "After Report": (
             "KIM_AFTER_REPORT_MODE",
@@ -7682,10 +10995,17 @@ def create_dialog(about_path, path=None, metadata_preferences=None):
             "KIM_COMPLETION_NOTIFY",
             "KIM_COMPLETION_SOUND",
         ),
-        "Image processing": tuple(quality),
+        "Image processing": (
+            *quality,
+            *processing_widgets,
+        ),
         "Output filenames": (
             "KIM_NAME_AFFIX_POSITION",
+            "KIM_FILENAME_COLLISION_POLICY",
             *affix_widgets,
+        ),
+        "Metadata privacy": (
+            PRIVACY_PROFILE_KEY,
         ),
         "Copyright and rights": (
             *copyright_widgets,
@@ -7704,6 +11024,9 @@ def create_dialog(about_path, path=None, metadata_preferences=None):
         "KIM_POLICY": policy,
         DESTINATION_MODE_KEY: destination_mode,
         DESTINATION_FOLDER_KEY: destination_folder,
+        "KIM_DESTINATION_SUBFOLDER_MODE": subfolder_mode,
+        "KIM_DESTINATION_SUBFOLDER_NAME": subfolder_name,
+        "KIM_FILENAME_COLLISION_POLICY": collision_policy,
         "KIM_NAME_AFFIX_POSITION": affix,
         "KIM_LOCATION_UNITS": location_units,
         "KIM_LOCATION_ONLINE_MAPS": online_maps,
@@ -7714,14 +11037,19 @@ def create_dialog(about_path, path=None, metadata_preferences=None):
         "KIM_AFTER_REPORT_DETAILS": after_report_details,
         **affix_widgets,
         **quality,
+        **processing_widgets,
         **copyright_widgets,
         COPYRIGHT_PROFILE_KEY: copyright_tab.state,
+        PRIVACY_PROFILE_KEY: privacy_tab.state,
     }
 
     preference_names = {
+        **WORKFLOW_PLANNING_LABELS,
+        **PROCESSING_LABELS,
         DESTINATION_MODE_KEY: "Default destination",
         DESTINATION_FOLDER_KEY: "Preferred destination folder",
         COPYRIGHT_PROFILE_KEY: "Copyright profiles",
+        PRIVACY_PROFILE_KEY: "Metadata privacy profiles",
         "KIM_CHECKPOINT_RETENTION": "Automatic checkpoint retention",
         "KIM_POLICY": "Output policy",
         "KIM_NAME_AFFIX_POSITION": "Filename label position",
@@ -7762,6 +11090,75 @@ def create_dialog(about_path, path=None, metadata_preferences=None):
         )
 
     def restoration_display(key, value):
+        if key == PRIVACY_PROFILE_KEY:
+            document = decode_privacy_profiles(value)
+
+            labels = dict(PRIVACY_FIELDS)
+
+            def describe(name):
+                strategy, fields = privacy_profile_policy(
+                    document,
+                    name,
+                )
+
+                selected = ", ".join(
+                    labels[field]
+                    for field in fields
+                )
+
+                if strategy == "except":
+                    policy = (
+                        "Remove all except: " + selected
+                        if fields else
+                        "Remove all nonessential metadata"
+                    )
+
+                else:
+                    policy = (
+                        "Remove: " + selected
+                        if fields else
+                        "No additional removal"
+                    )
+
+                custom = next(
+                    (
+                        profile
+                        for profile in document["profiles"]
+                        if profile["name"] == name
+                    ),
+                    None,
+                )
+
+                if custom is not None:
+                    additional = custom.get(
+                        "additional_fields", []
+                    )
+
+                    if additional:
+                        policy += "; additional fields: " + ", ".join(
+                            entry["selector"]
+                            + (
+                                " (selected)"
+                                if entry["selected"]
+                                else " (not selected)"
+                            )
+                            for entry in additional
+                        )
+
+                return name + ": " + policy
+
+            descriptions = [
+                "Active: " + describe(document["active"])
+            ]
+
+            descriptions.extend(
+                describe(profile["name"])
+                for profile in document["profiles"]
+                if profile["name"] != document["active"]
+            )
+
+            return "\\n".join(descriptions)
+
         if key == COPYRIGHT_PROFILE_KEY:
             if not value:
                 return "Default profile"
@@ -7801,6 +11198,12 @@ def create_dialog(about_path, path=None, metadata_preferences=None):
 
     def set_restoration_control(key, value):
         nonlocal general_defaults_requested
+
+        if key == PRIVACY_PROFILE_KEY:
+            privacy_tab.load_document(
+                decode_privacy_profiles(value)
+            )
+            return
 
         if key == COPYRIGHT_PROFILE_KEY:
             if value:
@@ -8695,6 +12098,9 @@ def create_dialog(about_path, path=None, metadata_preferences=None):
 
     connect_dirty_signal(destination_mode.currentIndexChanged)
     connect_dirty_signal(destination_folder.textChanged)
+    connect_dirty_signal(subfolder_mode.currentIndexChanged)
+    connect_dirty_signal(subfolder_name.textChanged)
+    connect_dirty_signal(collision_policy.currentIndexChanged)
 
     for widget in (
         online_maps,
@@ -8708,9 +12114,23 @@ def create_dialog(about_path, path=None, metadata_preferences=None):
     for widget in quality.values():
         connect_dirty_signal(widget.valueChanged)
 
+    for widget in processing_widgets.values():
+        if isinstance(widget, QComboBox):
+            connect_dirty_signal(widget.currentIndexChanged)
+
+        elif isinstance(widget, QCheckBox):
+            connect_dirty_signal(widget.toggled)
+
+        elif isinstance(widget, QSpinBox):
+            connect_dirty_signal(widget.valueChanged)
+
+        elif isinstance(widget, QLineEdit):
+            connect_dirty_signal(widget.textChanged)
+
     for widget in (
         *affix_widgets.values(),
         copyright_tab.state,
+        privacy_tab.state,
     ):
         connect_dirty_signal(widget.textChanged)
 
@@ -8737,7 +12157,7 @@ def create_dialog(about_path, path=None, metadata_preferences=None):
         completion_tab,
         processing_tab,
         names_tab,
-        metadata_tab,
+        metadata_page,
         copyright_tab,
         location_tab,
     }
