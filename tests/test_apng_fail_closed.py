@@ -19,6 +19,7 @@ class APNGFailClosedTests(unittest.TestCase):
         self.addCleanup(self.w.close)
         self.w.env["KIM_POLICY"] = "create"
         self.w.env["KIM_WEB_COLOR_MODE"] = "preserve"
+        self.w.env.setdefault("QT_QPA_PLATFORM", "offscreen")
 
         self.source = self.w.path("input/moving.png")
         self.source.parent.mkdir(parents=True, exist_ok=True)
@@ -41,58 +42,49 @@ class APNGFailClosedTests(unittest.TestCase):
 
         self.before = self.w.observe(self.source)
 
-        # Simulate only the Qt review boundaries exercised by this suite.
-        # Real processing helpers still run through the test adapters.
-        python_shim = self.w.bin / "python3"
-
-        # Workspace installs a symlink to the real Python interpreter.
-        # Replace only the symlink in this private test workspace.
-        # Never write through it to the system interpreter.
-        if not python_shim.is_symlink():
-            raise RuntimeError("Expected test-local Python symlink")
-
-        if python_shim.resolve() != Path(sys.executable).resolve():
-            raise RuntimeError("Unexpected test-local Python target")
-
-        python_shim.unlink()
-        python_shim.write_text(
-            f"#!{sys.executable}\n" + """
-import os
+        # Wrap only the Qt dialog entry points in this private test workspace
+        # while keeping real kim_resize.py APNG inspection and approval checks.
+        helper = self.w.control / "kim_action_dialog.py"
+        real_helper = self.w.control / "kim_action_dialog_real.py"
+        shutil.copyfile(helper, real_helper)
+        helper.write_text(
+            """import os
 from pathlib import Path
-import sys
+from PySide6.QtWidgets import QDialog
+from kim_action_dialog_real import *
+import kim_action_dialog_real as _real
 
-helper = Path(sys.argv[1]).name if len(sys.argv) > 1 else ""
-kind = sys.argv[2] if len(sys.argv) > 2 else ""
-control = Path(os.environ["KIM_TEST_ROOT"]) / ".control"
-nul = bytes([0])
+_control = Path(os.environ["KIM_TEST_ROOT"]) / ".control"
 
-if helper == "kim_action_dialog.py":
-    if kind == "resize":
-        if sys.argv[4:6] != ["--preset", "8x8"]:
-            sys.exit(97)
-        Path(sys.argv[3]).write_bytes(b"8x8" + nul + b"auto" + nul)
-        sys.exit(0)
 
-    if kind == "resize-output-review":
-        fields = Path(sys.argv[3]).read_bytes().split(nul)
-        if (b"Blocked" not in fields
-                or b"Animated PNG cannot be resized safely." not in fields):
-            sys.exit(97)
-        (control / "apng-resize-blocked").write_text("blocked")
-        # Simulate a blocked review. A separate case verifies
-        # that returning success without approval also fails.
-        sys.exit(
-            0 if os.environ.get("KIM_TEST_FORGE_RESIZE_APPROVAL")
-            else 130
+class ActionDialog(_real.ActionDialog):
+    def exec(self):
+        if self.kind == "resize":
+            self.values = ["8x8", "auto"]
+            return QDialog.Accepted
+        return super().exec()
+
+
+def resize_output_review(
+    records, seeds, cache_dir, destination, geometry, resize_filter, auto_orient=False
+):
+    if not any(
+        len(r) >= 4
+        and r[2] == "Blocked"
+        and r[3] == "Animated PNG cannot be resized safely."
+        for r in records
+    ):
+        raise SystemExit(97)
+    (_control / "apng-resize-blocked").write_text("blocked")
+    if os.environ.get("KIM_TEST_FORGE_RESIZE_APPROVAL"):
+        return {"status": "approved", "destination": destination, "plan": None}
+    return {"status": "cancelled", "destination": destination}
+""",
+            encoding="utf-8",
         )
 
-os.execv(sys.executable, [sys.executable, *sys.argv[1:]])
-"""
-        )
-        python_shim.chmod(0o700)
-
-    def assert_refused(self, command, *args):
-        result = self.w.dispatch(command, *args)
+    def assert_refused(self, *args):
+        result = self.w.python_action("kim_resize.py", *args)
 
         self.assertNotEqual(result.returncode, 0, result.events)
         self.assertEqual(self.w.observe(self.source), self.before)
@@ -119,14 +111,14 @@ os.execv(sys.executable, [sys.executable, *sys.argv[1:]])
 
     def test_resize_refuses_real_animated_png(self):
         self.assert_refused(
-            "resize", "--size", "8x8", "--", self.source
+            "--size", "8x8", "--", self.source
         )
 
     def test_resize_rejects_success_without_approval(self):
         self.w.env["KIM_TEST_FORGE_RESIZE_APPROVAL"] = "1"
 
         self.assert_refused(
-            "resize", "--size", "8x8", "--", self.source
+            "--size", "8x8", "--", self.source
         )
 
     def test_resize_refuses_apng_extension(self):
@@ -137,7 +129,7 @@ os.execv(sys.executable, [sys.executable, *sys.argv[1:]])
         self.before = self.w.observe(alternate)
 
         self.assert_refused(
-            "resize", "--size", "8x8", "--", alternate
+            "--size", "8x8", "--", alternate
         )
 
 

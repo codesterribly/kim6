@@ -1,0 +1,344 @@
+#!/usr/bin/env python3
+"""KIMng Python-first Convert workflow controller (DEV-G).
+
+Owns CLI parsing, PDF selection filtering, mandatory Settings and Review
+Changes coordination, explicit conversion admission, independent approval
+verification, and in-process reviewed batch execution for both ordinary
+still conversions and qualified specialized conversions.
+"""
+from __future__ import annotations
+
+import os
+from pathlib import Path
+import re
+import shutil
+import sys
+
+from kim_selection import filter_image_selection
+from kim_destination import initial_derivative_destination
+from kim_image_encoding import (
+    admit_conversion_plan,
+    run_reviewed_image_batch,
+    verify_image_approval_against_request,
+)
+from kim_preview import (
+    logical_absolute,
+    qt_classes,
+    split_name,
+)
+from kim_process import psd_selection_status
+
+_FORMAT_RE = re.compile(r"^[a-z0-9]+$")
+
+
+def _has_display() -> bool:
+    return bool(os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"))
+
+
+def _show_error(title: str, message: str) -> None:
+    if not _has_display():
+        print(f"{title}: {message}", file=sys.stderr)
+        return
+    from PySide6.QtWidgets import QApplication, QMessageBox
+
+    _app = QApplication.instance() or QApplication(sys.argv[:1])
+    QMessageBox.critical(None, title, message)
+
+
+def _require_tools() -> str | None:
+    missing = [t for t in ("magick", "identify", "exiftool") if shutil.which(t) is None]
+    if missing:
+        return "Required tools are unavailable: " + ", ".join(missing)
+    return None
+
+
+def parse_convert_args(argv: list[str]) -> dict:
+    """Parse established Convert CLI flags and positional forms."""
+    args = list(argv)
+    fmt = ""
+    custom = False
+    preview = True
+    jp2_mode = ""
+    jp2_quality = "75"
+    jpeg_scan = ""
+    jpeg_optimize = False
+    bmp5 = False
+    strip_metadata = False
+    output_dir = None
+    raw_files: list[str] = []
+
+    if args and args[0].startswith("--"):
+        i = 0
+        while i < len(args):
+            tok = args[i]
+            if tok == "--preview":
+                preview = True
+                i += 1
+            elif tok == "--custom-format":
+                custom = True
+                i += 1
+            elif tok == "--format":
+                if i + 1 >= len(args):
+                    raise ValueError("convert: --format needs a value")
+                fmt = args[i + 1].strip().lower()
+                i += 2
+            elif tok == "--jp2-mode":
+                if i + 1 >= len(args):
+                    raise ValueError("convert: --jp2-mode needs a value")
+                jp2_mode = args[i + 1].strip().lower()
+                i += 2
+            elif tok == "--jp2-quality":
+                if i + 1 >= len(args):
+                    raise ValueError("convert: --jp2-quality needs a value")
+                jp2_quality = args[i + 1].strip()
+                i += 2
+            elif tok == "--jpeg-progressive":
+                if jpeg_scan:
+                    raise ValueError("convert: conflicting JPEG scan options")
+                jpeg_scan = "Plane"
+                i += 1
+            elif tok == "--jpeg-baseline":
+                if jpeg_scan:
+                    raise ValueError("convert: conflicting JPEG scan options")
+                jpeg_scan = "None"
+                i += 1
+            elif tok == "--jpeg-optimize":
+                jpeg_optimize = True
+                i += 1
+            elif tok == "--bmp5":
+                bmp5 = True
+                i += 1
+            elif tok == "--strip-metadata":
+                strip_metadata = True
+                i += 1
+            elif tok == "--output-dir":
+                if i + 1 >= len(args):
+                    raise ValueError("convert: --output-dir needs a value")
+                output_dir = args[i + 1]
+                i += 2
+            elif tok == "--":
+                raw_files.extend(args[i + 1:])
+                break
+            else:
+                raise ValueError(f"convert: unknown option {tok}")
+    else:
+        if len(args) < 2:
+            raise ValueError("convert: missing target format or files")
+        fmt = args[0].strip().lower()
+        rest = args[1:]
+        if rest and rest[0] == "--":
+            rest = rest[1:]
+        raw_files.extend(rest)
+
+    if not raw_files:
+        raise ValueError("convert: select at least one image")
+
+    if custom and fmt:
+        raise ValueError("convert: --custom-format conflicts with --format")
+
+    if not custom:
+        if not fmt or not _FORMAT_RE.fullmatch(fmt):
+            raise ValueError(f"convert: invalid target format: {fmt or '(empty)'}")
+        if fmt in ("psd", "psb"):
+            raise ValueError(
+                "Photoshop documents are read-only inputs; "
+                "choose JPEG, PNG, TIFF or PDF output."
+            )
+        if bmp5 and fmt != "bmp":
+            raise ValueError("convert: --bmp5 is valid only with BMP output.")
+        if (jpeg_scan or jpeg_optimize) and fmt not in ("jpg", "jpeg", "jpe", "jfif"):
+            raise ValueError(
+                "JPEG scan and optimization options require JPEG output."
+            )
+        if jp2_mode not in ("", "lossless", "lossy"):
+            raise ValueError("JPEG 2000 mode must be lossless or lossy.")
+        if fmt in ("jp2", "j2k", "jpc"):
+            if not jp2_mode:
+                jp2_mode = "lossy"
+            if fmt != "jp2" and jp2_mode != "lossy":
+                raise ValueError(
+                    "JPEG 2000 mode options apply only to JP2 output."
+                )
+
+    if not jp2_quality.isdigit() or not 1 <= int(jp2_quality) <= 100:
+        raise ValueError("JPEG 2000 lossy quality must be between 1 and 100.")
+
+    return {
+        "format": fmt,
+        "custom": custom,
+        "preview": preview,
+        "jp2_mode": jp2_mode,
+        "jp2_quality": jp2_quality,
+        "jpeg_scan": jpeg_scan,
+        "jpeg_optimize": jpeg_optimize,
+        "bmp5": bmp5,
+        "strip_metadata": strip_metadata,
+        "output_dir": output_dir,
+        "files": raw_files,
+    }
+
+
+def _build_convert_config(fmt: str, req: dict, *, return_to_settings: bool = False) -> dict:
+    return {
+        "format": fmt,
+        "jp2_mode": req["jp2_mode"] if fmt in ("jp2", "j2k", "jpc") else "",
+        "jp2_quality": req["jp2_quality"] if fmt in ("jp2", "j2k", "jpc") else "75",
+        "jpeg_scan": req["jpeg_scan"] if fmt in ("jpeg", "jpg", "jpe", "jfif") else "",
+        "jpeg_optimize": (
+            "true" if req["jpeg_optimize"] else "false"
+        ) if fmt in ("jpeg", "jpg", "jpe", "jfif") else "false",
+        "bmp5": "true" if req["bmp5"] and fmt == "bmp" else "false",
+        "strip_metadata": "true" if req["strip_metadata"] else "false",
+        "return_to_settings": "true" if return_to_settings else "false",
+    }
+
+
+def _destination_seeds(files: list[str], fmt: str, destination: str) -> list[str]:
+    seeds = []
+    for filename in files:
+        path = Path(filename)
+        stem, _ext = split_name(filename)
+        seeds.append(str(Path(destination or path.parent) / f"{stem}.{fmt}"))
+    return seeds
+
+
+def run_convert_controller(argv: list[str]) -> int:
+    """Authoritative Python-first Convert workflow controller."""
+    try:
+        req = parse_convert_args(argv)
+    except ValueError as exc:
+        _show_error("KIMng - Convert", str(exc))
+        return 1
+
+    tool_err = _require_tools()
+    if tool_err:
+        _show_error("KIMng - Convert", tool_err)
+        return 1
+
+    try:
+        kept, pdf_count = filter_image_selection(req["files"])
+    except (OSError, ValueError) as exc:
+        _show_error("KIMng - Convert", str(exc))
+        return 1
+    if not kept:
+        _show_error(
+            "KIMng - Convert",
+            "PDF documents are not supported as image inputs for Convert.",
+        )
+        return 0 if pdf_count else 1
+
+    files = [logical_absolute(p) for p in kept]
+    if any("\n" in path for path in files):
+        _show_error("KIMng - Convert", "Convert: ambiguous filename.")
+        return 1
+
+    try:
+        destination = initial_derivative_destination(req["output_dir"])
+    except (OSError, ValueError) as exc:
+        _show_error("KIMng - Convert", str(exc))
+        return 1
+    if destination:
+        if "\n" in destination or "\r" in destination:
+            _show_error("KIMng - Convert", "Convert: ambiguous output directory.")
+            return 1
+        destination = os.path.abspath(destination)
+        if not (Path(destination).is_dir() and os.access(destination, os.W_OK | os.X_OK)):
+            _show_error("KIMng - Convert", f"Output directory is unavailable: {destination}")
+            return 1
+
+    if not req["custom"] and req["strip_metadata"]:
+        if (
+            req["format"] != "pdf"
+            or any(Path(path).suffix.lower() == ".svg" for path in files)
+            or psd_selection_status(files, require_all=True) != 0
+        ):
+            _show_error(
+                "KIMng - Convert",
+                "convert: --strip-metadata is available only for PSD to PDF; "
+                "use the metadata menus for other exports.",
+            )
+            return 1
+
+    from PySide6.QtWidgets import QApplication, QDialog
+    from kim_action_dialog import run_convert_workflow
+
+    _app = QApplication.instance() or QApplication(sys.argv[:1])
+    _, _, PreviewDialog = qt_classes()
+
+    approved_plan: dict | None = None
+    authoritative_config: dict | None = None
+    authoritative_destination = destination
+
+    if req["custom"]:
+        try:
+            outcome = run_convert_workflow(destination, files)
+        except (OSError, ValueError) as exc:
+            _show_error("KIMng - Convert", str(exc))
+            return 1
+        if outcome["status"] == "cancelled":
+            return 130
+        if outcome["status"] != "approved":
+            _show_error(
+                "KIMng - Convert",
+                outcome.get("error") or "Convert review did not succeed.",
+            )
+            return 125
+        approved_plan = outcome["plan"]
+        authoritative_config = outcome["config"]
+        authoritative_destination = outcome.get("destination", "")
+    else:
+        fmt = req["format"]
+        authoritative_config = _build_convert_config(fmt, req, return_to_settings=False)
+        spec = {
+            "operation": "convert",
+            "policy": "create",
+            "files": files,
+            "seeds": _destination_seeds(files, fmt, destination),
+            "config": authoritative_config,
+        }
+        review = PreviewDialog(spec)
+        rc = review.exec()
+        if rc != QDialog.Accepted or review.plan is None:
+            review.deleteLater()
+            return 130
+        approved_plan = review.plan
+        if review.destination_controls is not None:
+            authoritative_destination = (
+                review.destination_controls.entry.text().strip()
+            )
+        review.deleteLater()
+
+    assert approved_plan is not None
+    assert authoritative_config is not None
+
+    expected_request = {
+        "operation": "convert",
+        "policy": "create",
+        "sources": files,
+        "config": authoritative_config,
+        "destination": authoritative_destination,
+    }
+
+    try:
+        verify_image_approval_against_request(approved_plan, expected_request)
+        admit_conversion_plan(approved_plan)
+    except (OSError, ValueError) as exc:
+        _show_error(
+            "KIMng - Convert",
+            f"Invalid conversion approval: {exc}\n\nNo images were changed.",
+        )
+        return 1
+
+    return run_reviewed_image_batch(
+        approved_plan,
+        "convert",
+        expected_request=expected_request,
+    )
+
+
+def main(argv: list[str] | None = None) -> int:
+    return run_convert_controller(sys.argv[1:] if argv is None else argv)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

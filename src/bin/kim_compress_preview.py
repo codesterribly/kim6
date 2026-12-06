@@ -592,7 +592,7 @@ class ConvertComparisonWorker(QThread):
 class ConvertComparison(QWidget):
     """Demand-driven comparison using shared preview storage."""
 
-    def __init__(self, table, parent=None):
+    def __init__(self, table, parent=None, *, original_cache=None):
         super().__init__(parent)
 
         self.table = table
@@ -607,7 +607,11 @@ class ConvertComparison(QWidget):
 
         self.cache = PreviewCache(
             Path(self.workspace.name),
-            original_cache=OriginalImageCache(),
+            original_cache=(
+                original_cache
+                if original_cache is not None
+                else OriginalImageCache()
+            ),
         )
 
         layout = QVBoxLayout(self)

@@ -241,6 +241,10 @@ class Py01ExecutionAndSafetyTests(unittest.TestCase):
             with patch.object(QDialog, "exec", click_back):
                 outcome = kcr.run_compression_review(
                     plan,
+                    sources=[str(src)],
+                    affix="compressed",
+                    position="suffix",
+                    option_args=_default_options(),
                     policy="create",
                     destination="",
                     interactive=True,
@@ -321,6 +325,10 @@ class Py01ExecutionAndSafetyTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 kcr.run_compression_review(
                     valid_create_plan,
+                    sources=[str(src)],
+                    affix="compressed",
+                    position="suffix",
+                    option_args=_default_options(),
                     policy="overwrite",
                     destination="",
                     interactive=False,
@@ -350,6 +358,10 @@ class Py01ExecutionAndSafetyTests(unittest.TestCase):
             try:
                 outcome = kcr.run_compression_review(
                     valid_create_plan,
+                    sources=[str(src)],
+                    affix="compressed",
+                    position="suffix",
+                    option_args=_default_options(),
                     policy="create",
                     destination="",
                     interactive=False,
@@ -422,7 +434,7 @@ class Py01ExecutionAndSafetyTests(unittest.TestCase):
 
     def test_direct_kim_all_dispatcher_handoff_validates_args(self):
         res = subprocess.run(
-            ["bash", str(SRC_BIN / "kim_all"), "compress", "--quality", "999", "--", "/tmp/nonexistent.jpg"],
+            [sys.executable, "-B", str(SRC_BIN / "kim_compress.py"), "--quality", "999", "--", "/tmp/nonexistent.jpg"],
             env={**os.environ, "DISPLAY": "", "WAYLAND_DISPLAY": ""},
             capture_output=True,
             text=True,

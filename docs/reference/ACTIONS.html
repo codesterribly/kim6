@@ -31,7 +31,7 @@
       <div class="reference-source">KIMng DOCUMENTATION · docs/ACTIONS.md</div>
       <article class="markdown-body">
 <h1 id="kimng-dolphin-menu-actions">KIMng Dolphin Menu Actions</h1>
-<p>KIMng integrates image and video operations into KDE Dolphin. Its 13 service-menu definitions expose <strong>95 executable static actions</strong> across eight image-related submenu categories and four video-related categories. 5 additional desktop action blocks are visual separators, not executable menu actions. 8 menu-entry references point to separator blocks.</p>
+<p>KIMng integrates image and video operations into KDE Dolphin. Its 12 service-menu definitions expose <strong>94 executable static actions</strong> across eight image-related submenu categories and four video-related categories. 5 additional desktop action blocks are visual separators, not executable menu actions. 8 menu-entry references point to separator blocks.</p>
 <p>The action inventory below is derived directly from the current <code>.desktop.in</code> files in <code>src/</code>. These are the actual static Dolphin menu labels and dispatcher commands, not historical descriptions.</p>
 <p>Saved recipes assigned to Root may also appear dynamically in the Recipes submenu. They are not part of the static service-menu definitions.</p>
 <h2 id="image-menus">Image menus</h2>
@@ -41,61 +41,61 @@
 <thead>
 <tr>
 <th>Menu action</th>
-<th>Dispatcher command</th>
+<th>Command</th>
 </tr>
 </thead>
 <tbody>
 <tr>
 <td>Convert to JPEG</td>
-<td><code>kim_all convert --preview --format jpg -- %F</code></td>
+<td><code>python3 kim_convert.py --preview --format jpg -- %F</code></td>
 </tr>
 <tr>
 <td>Convert to PNG</td>
-<td><code>kim_all convert --preview --format png -- %F</code></td>
+<td><code>python3 kim_convert.py --preview --format png -- %F</code></td>
 </tr>
 <tr>
 <td>Convert to WebP</td>
-<td><code>kim_all convert --preview --format webp -- %F</code></td>
+<td><code>python3 kim_convert.py --preview --format webp -- %F</code></td>
 </tr>
 <tr>
 <td>Convert to AVIF</td>
-<td><code>kim_all convert --preview --format avif -- %F</code></td>
+<td><code>python3 kim_convert.py --preview --format avif -- %F</code></td>
 </tr>
 <tr>
 <td>Convert to TIFF</td>
-<td><code>kim_all convert --preview --format tiff -- %F</code></td>
+<td><code>python3 kim_convert.py --preview --format tiff -- %F</code></td>
 </tr>
 <tr>
 <td>Convert to GIF</td>
-<td><code>kim_all convert --preview --format gif -- %F</code></td>
+<td><code>python3 kim_convert.py --preview --format gif -- %F</code></td>
 </tr>
 <tr>
 <td>Convert to HEIC/HEIF</td>
-<td><code>kim_all convert --preview --format heic -- %F</code></td>
+<td><code>python3 kim_convert.py --preview --format heic -- %F</code></td>
 </tr>
 <tr>
 <td>Convert to PDF</td>
-<td><code>kim_all convert --preview --format pdf -- %F</code></td>
+<td><code>python3 kim_convert.py --preview --format pdf -- %F</code></td>
 </tr>
 <tr>
 <td>Convert to JPEG XL</td>
-<td><code>kim_all convert --preview --format jxl -- %F</code></td>
+<td><code>python3 kim_convert.py --preview --format jxl -- %F</code></td>
 </tr>
 <tr>
 <td>Convert to JPEG 2000 (lossless)</td>
-<td><code>kim_all convert --preview --format jp2 --jp2-mode lossless -- %F</code></td>
+<td><code>python3 kim_convert.py --preview --format jp2 --jp2-mode lossless -- %F</code></td>
 </tr>
 <tr>
 <td>Convert to JPEG 2000 (lossy)</td>
-<td><code>kim_all convert --preview --format jp2 --jp2-mode lossy -- %F</code></td>
+<td><code>python3 kim_convert.py --preview --format jp2 --jp2-mode lossy -- %F</code></td>
 </tr>
 <tr>
 <td>Convert to BMP</td>
-<td><code>kim_all convert --preview --format bmp --bmp5 -- %F</code></td>
+<td><code>python3 kim_convert.py --preview --format bmp --bmp5 -- %F</code></td>
 </tr>
 <tr>
 <td>Convert custom…</td>
-<td><code>kim_all convert --preview --custom-format -- %F</code></td>
+<td><code>python3 kim_convert.py --preview --custom-format -- %F</code></td>
 </tr>
 <tr>
 <td>Convert PDF pages to images…</td>
@@ -163,6 +163,10 @@
 <td>Create a multi-page TIFF…</td>
 <td><code>kim_all tiffjoin -- %F</code></td>
 </tr>
+<tr>
+<td>Create an icon set…</td>
+<td><code>kim_all icons -- %F</code></td>
+</tr>
 </tbody>
 </table>
 <h3 id="kimng---locationgps">KIMng - Location/GPS</h3>
@@ -171,7 +175,7 @@
 <thead>
 <tr>
 <th>Menu action</th>
-<th>Dispatcher command</th>
+<th>Command</th>
 </tr>
 </thead>
 <tbody>
@@ -185,7 +189,7 @@
 </tr>
 <tr>
 <td>Remove GPS metadata…</td>
-<td><code>kim_all stripmeta --mode gps --interactive -- %F</code></td>
+<td><code>python3 kim_metadata_workflow.py stripmeta --mode gps --interactive -- %F</code></td>
 </tr>
 <tr>
 <td>Reduce exact GPS location…</td>
@@ -202,7 +206,7 @@
 <thead>
 <tr>
 <th>Menu action</th>
-<th>Dispatcher command</th>
+<th>Command</th>
 </tr>
 </thead>
 <tbody>
@@ -220,19 +224,19 @@
 </tr>
 <tr>
 <td>Strip metadata…</td>
-<td><code>kim_all stripmeta --interactive -- %F</code></td>
+<td><code>python3 kim_metadata_workflow.py stripmeta --interactive -- %F</code></td>
 </tr>
 <tr>
 <td>Set creator/copyright/usage…</td>
-<td><code>kim_all copyright --interactive -- %F</code></td>
+<td><code>python3 kim_metadata_workflow.py copyright --interactive -- %F</code></td>
 </tr>
 <tr>
 <td>Rename images…</td>
-<td><code>kim_all rename interactive -- %F</code></td>
+<td><code>python3 kim_rename.py interactive -- %F</code></td>
 </tr>
 <tr>
 <td>Set dates…</td>
-<td><code>kim_all capturedate --mode unified --interactive -- %F</code></td>
+<td><code>python3 kim_date_dialog.py capturedate --mode unified --interactive -- %F</code></td>
 </tr>
 <tr>
 <td>Check extensions…</td>
@@ -265,31 +269,31 @@
 </tr>
 </tbody>
 </table>
-<h3 id="kimng---resizecroprotate">KIMng - Resize/Crop/Rotate</h3>
+<h3 id="kimng---cropresizerotate">KIMng - Crop/Resize/Rotate</h3>
 <p><a href="../images/screenshots/07-resize-crop-rotate.png">View submenu screenshot</a></p>
 <table>
 <thead>
 <tr>
 <th>Menu action</th>
-<th>Dispatcher command</th>
+<th>Command</th>
 </tr>
 </thead>
 <tbody>
 <tr>
 <td>Resize to fit 1600 × 1600</td>
-<td><code>kim_all resize --size 1600x1600 -- %F</code></td>
+<td><code>python3 kim_resize.py --size 1600x1600 -- %F</code></td>
 </tr>
 <tr>
 <td>Resize to fit 1280 × 1280</td>
-<td><code>kim_all resize --size 1280x1280 -- %F</code></td>
+<td><code>python3 kim_resize.py --size 1280x1280 -- %F</code></td>
 </tr>
 <tr>
 <td>Resize to fit 1024 × 1024</td>
-<td><code>kim_all resize --size 1024x1024 -- %F</code></td>
+<td><code>python3 kim_resize.py --size 1024x1024 -- %F</code></td>
 </tr>
 <tr>
 <td>Resize custom…</td>
-<td><code>kim_all resize --custom -- %F</code></td>
+<td><code>python3 kim_resize.py --custom -- %F</code></td>
 </tr>
 <tr>
 <td>Crop image…</td>
@@ -297,31 +301,31 @@
 </tr>
 <tr>
 <td>Auto-rotate using EXIF</td>
-<td><code>kim_all rotate --preview --exif -- %F</code></td>
+<td><code>python3 kim_transform.py rotate --preview --exif -- %F</code></td>
 </tr>
 <tr>
 <td>Rotate 90° clockwise</td>
-<td><code>kim_all rotate --preview --angle 90 -- %F</code></td>
+<td><code>python3 kim_transform.py rotate --preview --angle 90 -- %F</code></td>
 </tr>
 <tr>
 <td>Rotate 90° counterclockwise</td>
-<td><code>kim_all rotate --preview --angle 270 -- %F</code></td>
+<td><code>python3 kim_transform.py rotate --preview --angle 270 -- %F</code></td>
 </tr>
 <tr>
 <td>Rotate 180°</td>
-<td><code>kim_all rotate --preview --angle 180 -- %F</code></td>
+<td><code>python3 kim_transform.py rotate --preview --angle 180 -- %F</code></td>
 </tr>
 <tr>
 <td>Rotate custom…</td>
-<td><code>kim_all rotate --custom -- %F</code></td>
+<td><code>python3 kim_transform.py rotate --custom -- %F</code></td>
 </tr>
 <tr>
-<td>Flip horizontally</td>
-<td><code>kim_all flipflop flop -- %F</code></td>
+<td>Flop horizontally</td>
+<td><code>python3 kim_transform.py flipflop flop -- %F</code></td>
 </tr>
 <tr>
 <td>Flip vertically</td>
-<td><code>kim_all flipflop flip -- %F</code></td>
+<td><code>python3 kim_transform.py flipflop flip -- %F</code></td>
 </tr>
 </tbody>
 </table>
@@ -468,67 +472,67 @@
 <tr>
 <td><code>010ConvertJPEG</code></td>
 <td>Convert to JPEG</td>
-<td><code>kim_all convert --preview --format jpg -- %F</code></td>
+<td><code>python3 kim_convert.py --preview --format jpg -- %F</code></td>
 </tr>
 <tr>
 <td><code>020ConvertPNG</code></td>
 <td>Convert to PNG</td>
-<td><code>kim_all convert --preview --format png -- %F</code></td>
+<td><code>python3 kim_convert.py --preview --format png -- %F</code></td>
 </tr>
 <tr>
 <td><code>030ConvertWebP</code></td>
 <td>Convert to WebP</td>
-<td><code>kim_all convert --preview --format webp -- %F</code></td>
+<td><code>python3 kim_convert.py --preview --format webp -- %F</code></td>
 </tr>
 <tr>
 <td><code>040ConvertAVIF</code></td>
 <td>Convert to AVIF</td>
-<td><code>kim_all convert --preview --format avif -- %F</code></td>
+<td><code>python3 kim_convert.py --preview --format avif -- %F</code></td>
 </tr>
 <tr>
 <td><code>050ConvertTIFF</code></td>
 <td>Convert to TIFF</td>
-<td><code>kim_all convert --preview --format tiff -- %F</code></td>
+<td><code>python3 kim_convert.py --preview --format tiff -- %F</code></td>
 </tr>
 <tr>
 <td><code>060ConvertGIF</code></td>
 <td>Convert to GIF</td>
-<td><code>kim_all convert --preview --format gif -- %F</code></td>
+<td><code>python3 kim_convert.py --preview --format gif -- %F</code></td>
 </tr>
 <tr>
 <td><code>070ConvertHEIC</code></td>
 <td>Convert to HEIC/HEIF</td>
-<td><code>kim_all convert --preview --format heic -- %F</code></td>
+<td><code>python3 kim_convert.py --preview --format heic -- %F</code></td>
 </tr>
 <tr>
 <td><code>080ConvertPDF</code></td>
 <td>Convert to PDF</td>
-<td><code>kim_all convert --preview --format pdf -- %F</code></td>
+<td><code>python3 kim_convert.py --preview --format pdf -- %F</code></td>
 </tr>
 <tr>
 <td><code>090ConvertJXL</code></td>
 <td>Convert to JPEG XL</td>
-<td><code>kim_all convert --preview --format jxl -- %F</code></td>
+<td><code>python3 kim_convert.py --preview --format jxl -- %F</code></td>
 </tr>
 <tr>
 <td><code>100ConvertJP2Lossless</code></td>
 <td>Convert to JPEG 2000 (lossless)</td>
-<td><code>kim_all convert --preview --format jp2 --jp2-mode lossless -- %F</code></td>
+<td><code>python3 kim_convert.py --preview --format jp2 --jp2-mode lossless -- %F</code></td>
 </tr>
 <tr>
 <td><code>110ConvertJP2Lossy</code></td>
 <td>Convert to JPEG 2000 (lossy)</td>
-<td><code>kim_all convert --preview --format jp2 --jp2-mode lossy -- %F</code></td>
+<td><code>python3 kim_convert.py --preview --format jp2 --jp2-mode lossy -- %F</code></td>
 </tr>
 <tr>
 <td><code>120ConvertBMP</code></td>
 <td>Convert to BMP</td>
-<td><code>kim_all convert --preview --format bmp --bmp5 -- %F</code></td>
+<td><code>python3 kim_convert.py --preview --format bmp --bmp5 -- %F</code></td>
 </tr>
 <tr>
 <td><code>130ConvertCustom</code></td>
 <td>Convert custom…</td>
-<td><code>kim_all convert --preview --custom-format -- %F</code></td>
+<td><code>python3 kim_convert.py --preview --custom-format -- %F</code></td>
 </tr>
 <tr>
 <td><code>140PDFPages</code></td>
@@ -627,22 +631,22 @@
 <tr>
 <td><code>010Resize1600</code></td>
 <td>Resize to fit 1600 × 1600</td>
-<td><code>kim_all resize --size 1600x1600 -- %F</code></td>
+<td><code>python3 kim_resize.py --size 1600x1600 -- %F</code></td>
 </tr>
 <tr>
 <td><code>020Resize1280</code></td>
 <td>Resize to fit 1280 × 1280</td>
-<td><code>kim_all resize --size 1280x1280 -- %F</code></td>
+<td><code>python3 kim_resize.py --size 1280x1280 -- %F</code></td>
 </tr>
 <tr>
 <td><code>030Resize1024</code></td>
 <td>Resize to fit 1024 × 1024</td>
-<td><code>kim_all resize --size 1024x1024 -- %F</code></td>
+<td><code>python3 kim_resize.py --size 1024x1024 -- %F</code></td>
 </tr>
 <tr>
 <td><code>040ResizeCustom</code></td>
 <td>Resize custom…</td>
-<td><code>kim_all resize --custom -- %F</code></td>
+<td><code>python3 kim_resize.py --custom -- %F</code></td>
 </tr>
 <tr>
 <td><code>050Crop</code></td>
@@ -652,37 +656,37 @@
 <tr>
 <td><code>060RotateExif</code></td>
 <td>Auto-rotate using EXIF</td>
-<td><code>kim_all rotate --preview --exif -- %F</code></td>
+<td><code>python3 kim_transform.py rotate --preview --exif -- %F</code></td>
 </tr>
 <tr>
 <td><code>070Rotate90</code></td>
 <td>Rotate 90° clockwise</td>
-<td><code>kim_all rotate --preview --angle 90 -- %F</code></td>
+<td><code>python3 kim_transform.py rotate --preview --angle 90 -- %F</code></td>
 </tr>
 <tr>
 <td><code>080Rotate270</code></td>
 <td>Rotate 90° counterclockwise</td>
-<td><code>kim_all rotate --preview --angle 270 -- %F</code></td>
+<td><code>python3 kim_transform.py rotate --preview --angle 270 -- %F</code></td>
 </tr>
 <tr>
 <td><code>090Rotate180</code></td>
 <td>Rotate 180°</td>
-<td><code>kim_all rotate --preview --angle 180 -- %F</code></td>
+<td><code>python3 kim_transform.py rotate --preview --angle 180 -- %F</code></td>
 </tr>
 <tr>
 <td><code>100RotateCustom</code></td>
 <td>Rotate custom…</td>
-<td><code>kim_all rotate --custom -- %F</code></td>
+<td><code>python3 kim_transform.py rotate --custom -- %F</code></td>
 </tr>
 <tr>
 <td><code>110FlopHorizontal</code></td>
 <td>Flop horizontally</td>
-<td><code>kim_all flipflop flop -- %F</code></td>
+<td><code>python3 kim_transform.py flipflop flop -- %F</code></td>
 </tr>
 <tr>
 <td><code>120FlipVertical</code></td>
 <td>Flip vertically</td>
-<td><code>kim_all flipflop flip -- %F</code></td>
+<td><code>python3 kim_transform.py flipflop flip -- %F</code></td>
 </tr>
 </tbody>
 </table>
@@ -709,7 +713,7 @@
 <tr>
 <td><code>030RemoveGPS</code></td>
 <td>Remove GPS metadata…</td>
-<td><code>kim_all stripmeta --mode gps --interactive -- %F</code></td>
+<td><code>python3 kim_metadata_workflow.py stripmeta --mode gps --interactive -- %F</code></td>
 </tr>
 <tr>
 <td><code>040ReduceGPS</code></td>
@@ -746,22 +750,22 @@
 <tr>
 <td><code>040StripMetadata</code></td>
 <td>Strip metadata…</td>
-<td><code>kim_all stripmeta --interactive -- %F</code></td>
+<td><code>python3 kim_metadata_workflow.py stripmeta --interactive -- %F</code></td>
 </tr>
 <tr>
 <td><code>050SetCopyright</code></td>
 <td>Set creator/copyright/usage…</td>
-<td><code>kim_all copyright --interactive -- %F</code></td>
+<td><code>python3 kim_metadata_workflow.py copyright --interactive -- %F</code></td>
 </tr>
 <tr>
 <td><code>060Rename</code></td>
 <td>Rename images…</td>
-<td><code>kim_all rename interactive -- %F</code></td>
+<td><code>python3 kim_rename.py interactive -- %F</code></td>
 </tr>
 <tr>
 <td><code>070SetDates</code></td>
 <td>Set dates…</td>
-<td><code>kim_all capturedate --mode unified --interactive -- %F</code></td>
+<td><code>python3 kim_date_dialog.py capturedate --mode unified --interactive -- %F</code></td>
 </tr>
 <tr>
 <td><code>080CheckExtensions</code></td>

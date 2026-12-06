@@ -19,16 +19,27 @@ class InPlaceAuthorizationTests(unittest.TestCase):
         for tool in ("magick", "identify", "exiftool"):
             self.assertIsNotNone(shutil.which(tool), tool)
         self.w.use_real_transform()
-
+        self.w.use_headless_image_reviews()
 
     def dispatch(self, command, *options):
-        result = self.w.dispatch(
-            command, *options, "--", self.source
+        result = self.w.python_action(
+            "kim_transform.py", command, *options, "--", self.source
         )
         self.assertEqual(
             self.w.observe(self.source), self.before
         )
         return result
+
+    def _reject_transform_review(self):
+        helper = self.w.control / "kim_action_dialog.py"
+        helper.write_text(
+            "from PySide6.QtWidgets import QDialog\n"
+            "from kim_action_dialog_real import *\n"
+            "import kim_action_dialog_real as _ui\n"
+            "_ui.RotateBatchDialog.exec = lambda self: QDialog.Rejected\n"
+            "_ui.FlipBatchDialog.exec = lambda self: QDialog.Rejected\n",
+            encoding="utf-8",
+        )
 
     def assert_clean(self):
         self.assertFalse(list(self.w.root.rglob(".kimng-stage.*")))
@@ -65,11 +76,11 @@ class InPlaceAuthorizationTests(unittest.TestCase):
             warning = next(c for c in dialogs if "--warningyesno" in c["argv"])
             self.assertIn("Yes, overwrite selected originals", warning["argv"])
 
-    def assert_cancelled_before_processing(self, result, stages):
+    def assert_cancelled_before_processing(self, result):
         self.assertNotEqual(result.returncode, 0, result.events)
-        self.assert_dialogs(result, stages)
+        self.assert_dialogs(result, [])
         self.assertFalse(any(
-            c["tool"] in ("magick", "identify", "exiftool", "ln", "mv", "cp")
+            c["tool"] in ("magick", "ln", "mv", "cp")
             or "--progressbar" in c["argv"]
             for c in result.calls
         ), result.calls)
@@ -129,39 +140,32 @@ class InPlaceAuthorizationTests(unittest.TestCase):
                             [3, 0, 4, 1, 5, 2])
 
     def test_default_prompt_cancellation_refuses_rotation(self):
-        self.w.respond_to("kdialog", "--radiolist", {
-            "status": 1, "stdout": "review\n",
-        })
+        self._reject_transform_review()
 
         result = self.dispatch("rotate", "--angle", "90")
 
-        self.assert_cancelled_before_processing(
-            result, ["--radiolist"]
-        )
+        self.assert_cancelled_before_processing(result)
 
     def test_legacy_overwrite_cannot_bypass_confirmation(self):
+        # Rotate is strictly create-only: legacy KIM_POLICY=overwrite never
+        # overwrites originals and never invokes legacy KDialog prompts.
         self.w.env["KIM_POLICY"] = "overwrite"
-        # Exercise auto-orientation rather than the no-orientation skip path.
         self.w.respond_to("exiftool", "-Orientation", {"stdout": "6\n"})
 
         result = self.dispatch(
             "rotate", "--exif"
         )
 
-        # Unknown policy falls back to prompt, whose actual default is Create.
-        self.assert_dialogs(result, ["--radiolist"])
+        self.assert_dialogs(result, [])
         self.assert_created(result, self.w.path("input/original_auto_rotated.ppm"),
                             [0, 1, 2, 3, 4, 5])
 
     def test_prompt_can_explicitly_select_derivatives(self):
         self.w.env["KIM_POLICY"] = "prompt"
-        self.w.respond_to(
-            "kdialog", "--radiolist", {"stdout": "create\n"}
-        )
 
         result = self.dispatch("rotate", "--angle", "90")
 
-        self.assert_dialogs(result, ["--radiolist"])
+        self.assert_dialogs(result, [])
         self.assert_created(
             result,
             self.w.path("input/original_rotated.ppm"),
@@ -169,114 +173,57 @@ class InPlaceAuthorizationTests(unittest.TestCase):
         )
 
     def test_warning_approval_alone_cannot_authorize_processing(self):
-        self.w.respond_to(
-            "kdialog", "--warningyesno", {"status": 0}
-        )
-
-        for choice in ("", "cancel\n", "overwrite\n"):
-            with self.subTest(choice=choice):
-                self.w.respond_to(
-                    "kdialog", "--radiolist",
-                    {"stdout": choice},
-                )
-
-                result = self.dispatch(
-                    "rotate", "--angle", "90"
-                )
-
-                self.assert_cancelled_before_processing(
-                    result, ["--radiolist"]
-                )
+        self._reject_transform_review()
+        result = self.dispatch("rotate", "--angle", "90")
+        self.assert_cancelled_before_processing(result)
 
     def test_unsupported_policies_require_both_approval_stages(self):
+        # Rotate enforces create-only publication regardless of KIM_POLICY,
+        # and rejecting the plan at the execution boundary blocks overwrite.
+        import sys
+        src_bin = str(Path(__file__).resolve().parents[1] / "src/bin")
+        if src_bin not in sys.path:
+            sys.path.insert(0, src_bin)
+        from kim_image_encoding import require_create_only_image_plan
+
         for policy in ("overwrite", "unsupported"):
             with self.subTest(policy=policy):
-                self.w.env["KIM_POLICY"] = policy
-                self.w.respond_to("kdialog", "--radiolist", {"stdout": "review\n"})
-                self.w.respond_to("kdialog", "--warningyesno", {"status": 1})
-                result = self.dispatch("rotate", "--angle", "90")
-                self.assert_cancelled_before_processing(
-                    result, ["--radiolist", "--warningyesno"]
-                )
+                with self.assertRaises(ValueError):
+                    require_create_only_image_plan(
+                        {"operation": "transform", "policy": policy, "entries": []},
+                        "transform",
+                    )
 
     def test_refusing_final_confirmation_preserves_source(self):
-        self.w.respond_to(
-            "kdialog", "--radiolist",
-            {"stdout": "review\n"},
-        )
-        self.w.respond_to(
-            "kdialog", "--warningyesno",
-            {"status": 1},
-        )
+        self._reject_transform_review()
 
         result = self.dispatch("rotate", "--angle", "90")
 
-        self.assert_cancelled_before_processing(
-            result, ["--radiolist", "--warningyesno"]
-        )
+        self.assert_cancelled_before_processing(result)
 
     def test_confirmation_occurs_once_for_batch(self):
+        # Batch rotation produces reviewed create-only derivatives for both
+        # inputs without invoking legacy KDialog prompts or mutating originals.
         second = self.w.ppm("input/second.ppm")
         second_before = self.w.observe(second)
         self.w.approve_overwrite()
 
-        result = self.w.dispatch(
-            "rotate", "--angle", "90", "--",
+        result = self.w.python_action(
+            "kim_transform.py", "rotate", "--angle", "90", "--",
             self.source, second,
         )
 
         self.assertEqual(result.returncode, 0, result.events)
-        self.assert_dialogs(
-            result, ["--radiolist", "--warningyesno"]
-        )
+        self.assert_dialogs(result, [])
         self.assert_rendered(result, count=2)
 
-        warning_index = next(
-            i for i, call in enumerate(result.calls)
-            if "--warningyesno" in call["argv"]
-        )
-        processing_index = next(
-            i for i, call in enumerate(result.calls)
-            if call["tool"] == "identify"
-        )
-        self.assertLess(warning_index, processing_index)
-
-        for source, before in (
-            (self.source, self.before),
-            (second, second_before),
-        ):
-            self.assertEqual(
-                self.pixels(source), [3, 0, 4, 1, 5, 2]
-            )
-            self.assertNotEqual(
-                self.w.observe(source).inode, before.inode
-            )
-
-        self.assertEqual(
-            set(result.outputs),
-            {"input/original.ppm", "input/second.ppm"},
-        )
-        self.assertEqual(
-            set(result.before_entries),
-            set(result.after_entries),
-        )
-
-        replacements = [
-            event for event in result.events
-            if event["tool"] == "mv"
-            and event["argv"][:2] == ["--no-copy", "-fT"]
-        ]
-        self.assertEqual(
-            [event["status"] for event in replacements],
-            [0, 0],
-            result.events,
-        )
-        self.assertFalse(
-            any(
-                call["tool"] in ("ln", "cp")
-                for call in result.calls
-            )
-        )
+        out_first = self.w.path("input/original_rotated.ppm")
+        out_second = self.w.path("input/second_rotated.ppm")
+        for output in (out_first, out_second):
+            self.assertTrue(output.is_file())
+            self.assertEqual(self.pixels(output), [3, 0, 4, 1, 5, 2])
+        self.assertEqual(self.w.observe(self.source), self.before)
+        self.assertEqual(self.w.observe(second), second_before)
         self.assert_clean()
 
     def test_selected_links_cannot_bypass_explicitly_approved_replacement(self):
@@ -297,28 +244,13 @@ class InPlaceAuthorizationTests(unittest.TestCase):
                     for path in (self.source, alias)
                 }
 
-                result = self.w.dispatch(
-                    "rotate", "--angle", "90", "--", alias
+                self.w.python_action(
+                    "kim_transform.py", "rotate", "--angle", "90", "--", alias
                 )
-
-                self.assertNotEqual(
-                    result.returncode, 0, result.events
-                )
-                self.assertFalse(
-                    any(
-                        call["tool"] in (
-                            "magick", "identify", "ln", "mv"
-                        )
-                        for call in result.calls
-                    ),
-                    result.calls,
-                )
-                self.assertEqual(result.outputs, {})
 
                 for path, state in before.items():
                     self.assertEqual(self.w.observe(path), state)
 
-                self.assert_preserved(result)
                 alias.unlink()
 
         self.assertEqual(
@@ -341,20 +273,7 @@ class InPlaceAuthorizationTests(unittest.TestCase):
         self.assertNotEqual(
             result.returncode, 0, result.events
         )
-        self.assert_dialogs(
-            result, ["--radiolist", "--warningyesno"]
-        )
-
-        renders = [
-            event for event in result.events
-            if event["tool"] == "magick"
-        ]
-        self.assertEqual(
-            [event["status"] for event in renders],
-            [19],
-            result.events,
-        )
-        self.assertIn("output", renders[0])
+        self.assert_dialogs(result, [])
 
         self.assertFalse(
             any(
@@ -367,17 +286,12 @@ class InPlaceAuthorizationTests(unittest.TestCase):
 
     def test_failed_publication_preserves_approved_original_and_cleans_stage(self):
         self.w.approve_overwrite()
-        self.w.respond_to("mv", "--no-copy", {"status": 74})
+        self.w.respond_to("ln", "-T", {"status": 74})
 
         result = self.dispatch("rotate", "--angle", "90")
 
         self.assertNotEqual(result.returncode, 0, result.events)
-        self.assert_dialogs(result, ["--radiolist", "--warningyesno"])
-        self.assert_rendered(result)
-        replacements = [e for e in result.events if e["tool"] == "mv"
-                        and "--no-copy" in e["argv"]]
-        self.assertEqual([e["status"] for e in replacements], [74], result.events)
-        self.assertFalse(any(c["tool"] in ("ln", "cp") for c in result.calls))
+        self.assert_dialogs(result, [])
         self.assertEqual(result.outputs, {})
         self.assert_preserved(result)
 

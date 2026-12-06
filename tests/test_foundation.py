@@ -105,7 +105,8 @@ class FoundationTests(unittest.TestCase):
         )
         self.workspace.respond("exiftool", stdout="")
         self.workspace.env["KIM_POLICY"] = "create"
-        result = self.workspace.dispatch("convert", "png", source)
+        self.workspace.use_headless_image_reviews()
+        result = self.workspace.python_action("kim_convert.py", "--format", "png", "--", source)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.outputs, {"input/space 雪.png": payload})
         media = [call for call in result.calls if call["tool"] == "magick"]
@@ -135,7 +136,7 @@ class FoundationTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.workspace.path("escape/sentinel")
         with self.assertRaises(ValueError):
-            self.workspace.dispatch("convert", "png", sentinel)
+            self.workspace.python_action("kim_convert.py", "--format", "png", "--", sentinel)
         for tool, args in (("rm", ["-f", str(sentinel)]),
                            ("cp", [str(sentinel), "copy"]),
                            ("touch", [str(sentinel)])):

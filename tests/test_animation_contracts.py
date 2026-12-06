@@ -11,6 +11,7 @@ class AnimationContractTests(unittest.TestCase):
         self.w = Workspace()
         self.addCleanup(self.w.close)
         self.w.env["KIM_POLICY"] = "create"
+        self.w.use_headless_image_reviews()
 
     def assert_clean(self):
         self.assertFalse(list(self.w.root.rglob(".kimng-stage.*")))
@@ -22,13 +23,11 @@ class AnimationContractTests(unittest.TestCase):
         before = self.w.observe(source)
         self.w.respond("magick", stdout=f"{coder}* delegate rw+ multi-image\n")
         self.w.respond("identify", stdout=f"{coder}|3|2\n{coder}|3|2\n")
-        result = self.w.dispatch("convert", extension, source)
+        result = self.w.python_action("kim_convert.py", "--format", extension, "--", source)
         self.assertNotEqual(result.returncode, 0)
         self.assertFalse(source.with_suffix("." + extension).exists())
         self.assertFalse(any(call["tool"] == "magick" and "-list" not in call["argv"]
                              for call in result.calls))
-        self.assertTrue(any("multi-image AVIF/HEIC" in " ".join(call["argv"])
-                            for call in result.calls if call["tool"] == "kdialog"))
         self.assertEqual(self.w.observe(source), before)
         self.assert_clean()
 
@@ -65,7 +64,7 @@ class AnimationContractTests(unittest.TestCase):
         raw[anim + 4] ^= 1  # modify ANIM loop count, leave image frames alone
         self.w.respond_to("magick", str(source),
                           {"output_base64": base64.b64encode(raw).decode()})
-        converted = self.w.dispatch("convert", "webp", source)
+        converted = self.w.python_action("kim_convert.py", "--format", "webp", "--", source)
         self.assertNotEqual(converted.returncode, 0)
         self.assertFalse(source.with_name("animated_1.webp").exists())
         self.assertEqual(self.w.observe(source), before)

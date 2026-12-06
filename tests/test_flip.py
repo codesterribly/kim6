@@ -22,68 +22,71 @@ def automate_flip_review(workspace, **options):
     (workspace.control / 'flip-test-options.json').write_text(json.dumps(options))
     helper.write_text('''import json
 from pathlib import Path
-import sys
+from kim_action_dialog_real import *
 import kim_action_dialog_real as ui
+
 root = Path(__file__).parent
 options = json.loads((root / 'flip-test-options.json').read_text())
-if sys.argv[1] == 'flip-output-review':
-    orig_batch_exec = ui.FlipBatchDialog.exec
-    orig_review_exec = ui.RotateReviewDialog.exec
-    def batch_exec(dialog):
-        def click():
-            if dialog.pending:
-                ui.QTimer.singleShot(10, click)
-                return
-            if options.get('destination'):
-                ui.QFileDialog.getExistingDirectory = lambda *args: options['destination']
-                button = next(button for button in dialog.findChildren(ui.QPushButton)
-                              if button.text() == 'Change Destination…')
-                button.click()
-            if not dialog.apply.isEnabled():
-                rows = [{'source': row['path'], 'target': None,
-                         'name': 'Blocked',
-                         'directory': str(Path(row['path']).parent),
-                         'original_colour': None, 'result_colour': None}
-                        for row in dialog.rows]
-                (root / 'flip-reviewed.json').write_text(json.dumps(rows))
-                dialog.reject()
-                return
-            dialog.apply.click()
-            if dialog.isVisible():
-                dialog.reject()
-        ui.QTimer.singleShot(0, click)
-        ui.QTimer.singleShot(5000, dialog.reject)
-        return orig_batch_exec(dialog)
-    def review_exec(dialog):
-        def click():
-            rows = [{'source': item['source'], 'target': item['target'],
-                     'name': Path(item['target']).name if item.get('target') else 'Blocked',
-                     'directory': str(Path(item['target']).parent) if item.get('target') else str(Path(item['source']).parent),
-                     'original_colour': item['original'].pixelColor(0, 0).name()
-                         if item.get('original') is not None and not item['original'].isNull() else None,
-                     'result_colour': item['result'].pixelColor(0, 0).name()
-                         if item.get('result') is not None and not item['result'].isNull() else None}
-                    for item in dialog.review_rows]
+orig_batch_exec = ui.FlipBatchDialog.exec
+orig_review_exec = ui.RotateReviewDialog.exec
+
+def batch_exec(dialog):
+    def click():
+        if dialog.pending:
+            ui.QTimer.singleShot(10, click)
+            return
+        if options.get('destination'):
+            ui.QFileDialog.getExistingDirectory = lambda *args: options['destination']
+            button = next(button for button in dialog.findChildren(ui.QPushButton)
+                          if button.text() == 'Change Destination…')
+            button.click()
+        if not dialog.apply.isEnabled():
+            rows = [{'source': row['path'], 'target': None,
+                     'name': 'Blocked',
+                     'directory': str(Path(row['path']).parent),
+                     'original_colour': None, 'result_colour': None}
+                    for row in dialog.rows]
             (root / 'flip-reviewed.json').write_text(json.dumps(rows))
-            if options.get('cancel') or not dialog.apply_button.isEnabled():
-                dialog.reject()
-                return
-            if options.get('change_source'):
-                Path(dialog.review_rows[0]['source']).write_bytes(b'changed after preview')
-            dialog.apply_button.click()
-            if dialog.isVisible():
-                dialog.reject()
-        ui.QTimer.singleShot(0, click)
-        ui.QTimer.singleShot(5000, dialog.reject)
-        return orig_review_exec(dialog)
-    ui.FlipBatchDialog.exec = batch_exec
-    ui.RotateReviewDialog.exec = review_exec
-sys.exit(ui.main())
+            dialog.reject()
+            return
+        dialog.apply.click()
+        if dialog.isVisible():
+            dialog.reject()
+    ui.QTimer.singleShot(0, click)
+    ui.QTimer.singleShot(5000, dialog.reject)
+    return orig_batch_exec(dialog)
+
+def review_exec(dialog):
+    def click():
+        rows = [{'source': item['source'], 'target': item['target'],
+                 'name': Path(item['target']).name if item.get('target') else 'Blocked',
+                 'directory': str(Path(item['target']).parent) if item.get('target') else str(Path(item['source']).parent),
+                 'original_colour': item['original'].pixelColor(0, 0).name()
+                     if item.get('original') is not None and not item['original'].isNull() else None,
+                 'result_colour': item['result'].pixelColor(0, 0).name()
+                     if item.get('result') is not None and not item['result'].isNull() else None}
+                for item in dialog.review_rows]
+        (root / 'flip-reviewed.json').write_text(json.dumps(rows))
+        if options.get('cancel') or not dialog.apply_button.isEnabled():
+            dialog.reject()
+            return
+        if options.get('change_source'):
+            Path(dialog.review_rows[0]['source']).write_bytes(b'changed after preview')
+        dialog.apply_button.click()
+        if dialog.isVisible():
+            dialog.reject()
+    ui.QTimer.singleShot(0, click)
+    ui.QTimer.singleShot(5000, dialog.reject)
+    return orig_review_exec(dialog)
+
+ui.FlipBatchDialog.exec = batch_exec
+ui.RotateReviewDialog.exec = review_exec
 ''')
     if options.get('late_collision') or options.get('processing_cancel'):
         encoder = workspace.control / 'kim_image_encoding.py'
         real_encoder = workspace.control / 'kim_image_encoding_real.py'
-        shutil.copyfile(encoder, real_encoder)
+        if not real_encoder.exists():
+            shutil.copyfile(encoder, real_encoder)
         encoder.write_text('''import json
 from pathlib import Path
 import sys
@@ -94,7 +97,7 @@ root = Path(__file__).parent
 options = json.loads((root / 'flip-test-options.json').read_text())
 execute = actual.execute_reviewed_image_batch
 
-def run(plan, *, progress=None, item_finished=None, cancelled=None):
+def run(plan, *, expected_request, progress=None, item_finished=None, cancelled=None):
     def report(index, total, source, stage):
         if options.get('late_collision') and stage == 'Publishing approved output':
             Path(plan['entries'][index - 1]['target']).write_bytes(b'late collision; preserve me')
@@ -106,9 +109,16 @@ def run(plan, *, progress=None, item_finished=None, cancelled=None):
                 or (options.get('processing_cancel')
                     and (root / 'progress-state').exists()))
 
-    return execute(plan, progress=report, item_finished=item_finished, cancelled=stopped)
+    return execute(
+        plan,
+        expected_request=expected_request,
+        progress=report,
+        item_finished=item_finished,
+        cancelled=stopped,
+    )
 
 actual.execute_reviewed_image_batch = run
+execute_reviewed_image_batch = run
 if __name__ == '__main__':
     sys.exit(actual.main(sys.argv[1:]))
 ''')
@@ -161,7 +171,7 @@ class FlipPublicationTests(unittest.TestCase):
                 protected[occupied] = signature(occupied)
         automate_flip_review(workspace, destination=str(destination) if destination else None)
         before = {source: signature(source) for source in sources}
-        result = workspace.dispatch('flipflop', operation, '--', *sources)
+        result = workspace.python_action('kim_transform.py', 'flipflop', operation, '--', *sources)
         self.assertEqual(0, result.returncode, result.stderr)
         reviewed = json.loads((workspace.control / 'flip-reviewed.json').read_text())
         self.assertEqual(count, len(reviewed))
@@ -206,7 +216,7 @@ class FlipPublicationTests(unittest.TestCase):
         source = self.workspace.png('input/photo.png')
         before = signature(source)
         automate_flip_review(self.workspace, cancel=True)
-        result = self.workspace.dispatch('flipflop', 'flop', source)
+        result = self.workspace.python_action('kim_transform.py', 'flipflop', 'flop', '--', source)
         self.assertNotEqual(0, result.returncode)
         self.assertEqual({}, result.outputs)
         self.assertEqual(before, signature(source))
@@ -225,7 +235,7 @@ class FlipPublicationTests(unittest.TestCase):
                             'time.sleep(5)\n'
                             '(root / "producer.finished").write_text("not cancelled")\n')
         producer.chmod(0o700)
-        result = self.workspace.dispatch('flipflop', 'flop', source)
+        result = self.workspace.python_action('kim_transform.py', 'flipflop', 'flop', '--', source)
         self.assertNotEqual(0, result.returncode)
         self.assertEqual({}, result.outputs)
         self.assertFalse((self.workspace.control / 'producer.finished').exists())
@@ -239,7 +249,7 @@ class FlipPublicationTests(unittest.TestCase):
         source = self.workspace.png('input/photo.png')
         before = signature(source)
         automate_flip_review(self.workspace, late_collision=True)
-        result = self.workspace.dispatch('flipflop', 'flip', source)
+        result = self.workspace.python_action('kim_transform.py', 'flipflop', 'flip', '--', source)
         self.assertNotEqual(0, result.returncode)
         self.assertEqual({'input/photo_flipped_vertical.png': b'late collision; preserve me'}, result.outputs)
         self.assertEqual(before, signature(source))
@@ -248,7 +258,7 @@ class FlipPublicationTests(unittest.TestCase):
     def test_source_change_after_review_cannot_publish(self):
         source = self.workspace.png('input/photo.png')
         automate_flip_review(self.workspace, change_source=True)
-        result = self.workspace.dispatch('flipflop', 'flop', source)
+        result = self.workspace.python_action('kim_transform.py', 'flipflop', 'flop', '--', source)
         self.assertNotEqual(0, result.returncode)
         self.assertEqual({'input/photo.png': b'changed after preview'}, result.outputs)
 
@@ -265,7 +275,7 @@ class FlipPublicationTests(unittest.TestCase):
                         '-ICC_Profile<=' + str(profile), str(source)], check=True, capture_output=True)
         before = signature(source)
         automate_flip_review(self.workspace)
-        result = self.workspace.dispatch('flipflop', 'flop', source)
+        result = self.workspace.python_action('kim_transform.py', 'flipflop', 'flop', '--', source)
         self.assertEqual(0, result.returncode, result.stderr)
         target = source.with_name('portrait 雪_flopped_horizontal.jpg')
         reviewed = json.loads((self.workspace.control / 'flip-reviewed.json').read_text())
@@ -284,7 +294,7 @@ class FlipPublicationTests(unittest.TestCase):
         source.write_bytes(self.workspace._read_without_atime(fixture))
         before = signature(source)
         automate_flip_review(self.workspace)
-        result = self.workspace.dispatch('flipflop', 'flip', source)
+        result = self.workspace.python_action('kim_transform.py', 'flipflop', 'flip', '--', source)
         self.assertEqual(0, result.returncode, result.stderr)
         target = root / 'fresh 雪_flipped_vertical.png'
         reviewed = json.loads((self.workspace.control / 'flip-reviewed.json').read_text())
@@ -312,33 +322,30 @@ class FlipReviewContractTests(unittest.TestCase):
         self.approved = self.workspace.control / 'approved.json'
 
     def test_malformed_requests_are_rejected_instead_of_suppressed(self):
-        for payload, message in ((b'source\\0target\\0', 'Incomplete'),
-                                 (b'source\0target', 'Incomplete'),
-                                 (b'source\0', 'Invalid'), (b'\0target\0', 'Invalid')):
-            with self.subTest(payload=payload):
-                self.inputs.write_bytes(payload)
+        for pairs, operation, message in (
+            ([], 'flop', 'Invalid Flip source and target pairs'),
+            ([('source', '')], 'flop', 'Invalid Flip source and target pairs'),
+            ([('', 'target')], 'flop', 'Invalid Flip source and target pairs'),
+            ([('source', 'target')], 'rotate', 'Invalid Flip output operation'),
+        ):
+            with self.subTest(pairs=pairs, operation=operation):
                 with self.assertRaisesRegex(ValueError, message):
-                    self.ui.flip_output_review(self.inputs, self.approved, 'create', 'flop')
-                self.assertFalse(self.approved.exists())
+                    self.ui.flip_output_review(pairs, operation)
 
     def test_noatime_denial_fails_closed_without_delegating_a_read(self):
-        from kim_preview import base_entry, finish_entry
-        entry = base_entry(self.source)
-        entry['atime_ns'] = self.source.stat().st_atime_ns
-        finish_entry(entry, str(self.source.with_name('result.png')), 'create')
-        plan = {'policy': 'create', 'config': {'flip': 'flop'}, 'entries': [entry]}
-        self.approved.write_text(json.dumps(plan))
+        from kim_image_encoding import run_protected_image_encoder
+        from kim_process import source_token
+        expected_identity = source_token(self.source.stat())
         before = signature(self.source)
-        with patch('kim_preview.os.open', side_effect=PermissionError('fixture denial')), \
+        with patch('kim_process.os.open', side_effect=PermissionError('fixture denial')), \
              patch('kim_process.run_process') as run:
-            with self.assertRaisesRegex(ValueError, 'access time'):
-                self.ui.flip_source_read(self.approved, str(self.source), ['identify', '-'])
+            with self.assertRaisesRegex(PermissionError, 'access time'):
+                run_protected_image_encoder(self.source, expected_identity, ['identify', '-'])
         run.assert_not_called()
         self.assertEqual(before, signature(self.source))
 
     def test_destination_edits_invalidate_apply_until_a_valid_plan_is_reviewed(self):
         target = self.source.with_name('photo_flopped_horizontal.png')
-        self.inputs.write_bytes(os.fsencode(self.source) + b'\0' + os.fsencode(target) + b'\0')
         before = signature(self.source)
 
         def review(window):
@@ -364,9 +371,11 @@ class FlipReviewContractTests(unittest.TestCase):
             return self.ui.QDialog.Rejected
 
         with patch.object(self.ui.FlipBatchDialog, 'exec', review):
-            self.assertEqual(130, self.ui.flip_output_review(self.inputs, self.approved, 'create', 'flop'))
+            self.assertEqual(
+                {'status': 'cancelled'},
+                self.ui.flip_output_review([(str(self.source), str(target))], 'flop'),
+            )
         self.app.processEvents()
-        self.assertFalse(self.approved.exists())
         self.assertFalse(target.exists())
         self.assertEqual(before, signature(self.source))
 

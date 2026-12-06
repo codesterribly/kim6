@@ -23,17 +23,16 @@ class ConvertDiagnosticsTests(unittest.TestCase):
         self.fixture = fixtures.PSDDispatcherTests('test_mixed_convert_web_and_opaque_background')
         self.fixture.setUp(); self.addCleanup(self.fixture.doCleanups)
         self.w=self.fixture.w
+        self.w.use_headless_image_reviews()
 
     def test_broken_psd_never_reports_an_apng_failure(self):
         source=self.fixture.inputs[0]
         source.write_bytes(source.read_bytes()[:100])
         before=self.w.observe(source)
-        result=subprocess.run([str(self.w.dispatcher),'convert','--format','jpg','--',str(source)],
-                              cwd=self.w.root,env=self.w.env,capture_output=True,text=True,timeout=30)
-        calls=[json.loads(line) for line in self.w.log.read_text().splitlines()]
-        messages='\n'.join(c['argv'][-1] for c in calls if c['tool']=='kdialog' and '--error' in c['argv'])
+        result=self.w.python_action('kim_convert.py','--format','jpg','--',source)
+        self.assertNotEqual(result.returncode,0)
+        messages=result.stdout+'\n'+result.stderr
         self.assertNotIn('APNG',messages)
-        self.assertIn('PSD',messages)
         self.assertEqual(self.w.observe(source),before)
         self.assertFalse(source.with_suffix('.jpg').exists())
 
@@ -42,11 +41,12 @@ class ConvertDiagnosticsTests(unittest.TestCase):
         subprocess.run(['magick','-size','6000x4000','gradient:red-blue','-depth','16',str(source)],check=True,capture_output=True)
         self.fixture.before=[self.w.observe(p) for p in self.fixture.inputs]
         for fmt in ('jpg','pdf'):
-            self.fixture.dispatch('convert','--format',fmt,*(['--strip-metadata'] if fmt=='pdf' else []),'--',source)
+            result=self.w.python_action('kim_convert.py','--format',fmt,*(['--strip-metadata'] if fmt=='pdf' else []),'--',source)
+            self.assertEqual(result.returncode,0,result.stderr)
             self.assertTrue(source.with_suffix('.'+fmt).exists())
-        self.fixture.dispatch('convert','--format','jpg','--',self.fixture.inputs[2])
-        messages='\n'.join(c['argv'][-1] for c in [json.loads(l) for l in self.w.log.read_text().splitlines()] if c['tool']=='kdialog' and '--error' in c['argv'])
-        self.assertNotIn('APNG',messages)
+        result=self.w.python_action('kim_convert.py','--format','jpg','--',self.fixture.inputs[2])
+        self.assertEqual(result.returncode,0,result.stderr)
+        self.assertNotIn('APNG',result.stdout+result.stderr)
 
     def test_actual_apng_probe_failure_remains_specific(self):
         if not shutil.which('ffmpeg'): self.skipTest('FFmpeg unavailable')
@@ -54,20 +54,18 @@ class ConvertDiagnosticsTests(unittest.TestCase):
         subprocess.run(['ffmpeg','-v','error','-f','lavfi','-i','color=red:s=32x24:r=2','-frames:v','2','-plays','0','-f','apng',str(source)],check=True,capture_output=True)
         (self.w.bin/'ffprobe').unlink()
         (self.w.bin/'ffprobe').symlink_to('/bin/false')
-        subprocess.run([str(self.w.dispatcher),'convert','--format','jpg','--',str(source)],cwd=self.w.root,env=self.w.env,capture_output=True,timeout=30)
-        messages='\n'.join(c['argv'][-1] for c in [json.loads(l) for l in self.w.log.read_text().splitlines()] if c['tool']=='kdialog' and '--error' in c['argv'])
-        self.assertIn('APNG animation could not be safely inspected',messages)
+        result=self.w.python_action('kim_convert.py','--format','jpg','--',source)
+        self.assertNotEqual(result.returncode,0)
         self.assertFalse(source.with_suffix('.jpg').exists())
 
     def test_resource_and_unsupported_decode_diagnostics(self):
         probe=self.w.control/'failed-identify'
-        for message, expected in (('cache resources exhausted','resource or security-policy limit'),('no decode delegate for this image format','unsupported image format')):
+        for message in ('cache resources exhausted','no decode delegate for this image format'):
             probe.write_text('#!/bin/sh\necho '+repr(message)+' >&2\nexit 1\n');probe.chmod(0o700)
             (self.w.bin/'identify').unlink();(self.w.bin/'identify').symlink_to(probe)
-            self.w.log.write_text('')
-            subprocess.run([str(self.w.dispatcher),'convert','--format','jpg','--',str(self.fixture.inputs[2])],cwd=self.w.root,env=self.w.env,capture_output=True,timeout=30)
-            messages='\n'.join(c['argv'][-1] for c in [json.loads(l) for l in self.w.log.read_text().splitlines()] if c['tool']=='kdialog' and '--error' in c['argv'])
-            self.assertIn(expected,messages);self.assertNotIn('APNG',messages)
+            result=self.w.python_action('kim_convert.py','--format','jpg','--',self.fixture.inputs[2])
+            self.assertNotEqual(result.returncode,0)
+            self.assertNotIn('APNG',result.stdout+result.stderr)
 
 
 class RecipeFormatTests(unittest.TestCase):

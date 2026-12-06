@@ -1,17 +1,15 @@
 """Read-only date planning used by standalone dialogs and their executor."""
-import argparse
 import datetime as dt
-import json
 import os
+import re
 import copy
 from functools import lru_cache
 from pathlib import Path
-import sys
 from kim_recipe_core import RecipeError
-from kim_recipe_dates import specific, explicit, timezone, assignments, display, epoch_ns
+from kim_recipe_dates import explicit, timezone, assignments, display, epoch_ns
 from kim_recipe_image import capture_date, NO_LEGACY_IPTC
 from kim_image_encoding import canonical_file_type
-from kim_process import run_process, open_inspection_fd
+from kim_process import open_inspection_fd
 
 
 def ensure_still_capture_input(path, preview=False):
@@ -40,17 +38,18 @@ def ensure_still_capture_input(path, preview=False):
             stream.seek(length+(4 if png else length%2),1)
 
 
-def _source_date_uncached(path, ignore_invalid=False, preview=False, allow_animation=False):
+def _source_date_uncached(path, ignore_invalid, allow_animation):
+    from kim_preview import read_metadata
+
     if not allow_animation:
-        ensure_still_capture_input(path,preview)
-    tags=['-EXIF:all','-XMP:all','-IPTC:DateCreated','-IPTC:TimeCreated','-FileType']
-    if preview:
-        from kim_preview import read_metadata
-        raw=read_metadata(path,tags)
-    else:
-        result=run_process(['exiftool','-json','-G1',*tags,'--',str(path)],text=True)
-        if result.returncode: raise RecipeError('Cannot read image capture dates: '+result.stderr.strip())
-        raw=json.loads(result.stdout)[0]
+        ensure_still_capture_input(path, preview=True)
+    tags = ['-EXIF:all', '-XMP:all', '-IPTC:DateCreated', '-IPTC:TimeCreated', '-FileType']
+    raw = read_metadata(path, tags)
+    date_tags = {name for _, *names in _DATE_FIELDS for name in names}
+    if any(key.split(':')[-1] in date_tags and
+           any(part.startswith('Copy') and part[4:].isdigit() for part in key.split(':')[:-1])
+           for key in raw):
+        raise ValueError('Ambiguous repeated date metadata.')
     exif = raw.get('ExifIFD:DateTimeOriginal'); xmp = raw.get('XMP-exif:DateTimeOriginal')
     info = {'DateTimeOriginal':exif or xmp, 'FileType':raw.get('File:FileType','')}
     if exif:
@@ -60,18 +59,17 @@ def _source_date_uncached(path, ignore_invalid=False, preview=False, allow_anima
     except RecipeError:
         if not ignore_invalid: raise
         capture=None
-    import re
     match = re.search(r'\.(\d+)',str(info['DateTimeOriginal']))
     fraction = str(info.get('SubSecTimeOriginal') or (match.group(1) if match else ''))
     return capture, fraction, canonical_file_type(info['FileType']).lower(),raw
 
 
 @lru_cache(maxsize=128)
-def _cache_source_date(path, ignore_invalid, preview, stamp, allow_animation):
-    return _source_date_uncached(path, ignore_invalid, preview, allow_animation)
+def _cache_source_date(path, ignore_invalid, stamp, allow_animation):
+    return _source_date_uncached(path, ignore_invalid, allow_animation)
 
 
-def source_date(path, ignore_invalid=False, preview=False, allow_animation=False):
+def source_date(path, ignore_invalid=False, allow_animation=False):
     path = os.path.abspath(os.fspath(path))
 
     def fingerprint():
@@ -81,7 +79,7 @@ def source_date(path, ignore_invalid=False, preview=False, allow_animation=False
 
     before = fingerprint()
     result = _cache_source_date(
-        path, bool(ignore_invalid), bool(preview), before, bool(allow_animation)
+        path, bool(ignore_invalid), before, bool(allow_animation)
     )
 
     if fingerprint() != before:
@@ -93,9 +91,91 @@ def source_date(path, ignore_invalid=False, preview=False, allow_animation=False
     return copy.deepcopy(result)
 
 
+_DATE_FIELDS = (
+    ('ExifIFD', 'DateTimeOriginal', 'OffsetTimeOriginal', 'SubSecTimeOriginal'),
+    ('ExifIFD', 'CreateDate', 'OffsetTimeDigitized', 'SubSecTimeDigitized'),
+    ('IFD0', 'ModifyDate', 'OffsetTime', 'SubSecTime'),
+)
+_WRITABLE_FORMATS = ('jpeg', 'png', 'tiff', 'webp', 'avif', 'heic', 'heif', 'jp2', 'jxl', 'psd')
+
+
+_RAW_EXTENSIONS = frozenset((
+    '.dng', '.cr2', '.cr3', '.nef', '.arw', '.raf', '.orf', '.rw2',
+    '.pef', '.srw', '.3fr', '.iiq', '.kdc', '.x3f',
+))
+
+
+from kim_preview import IneligibleMetadata
+
+
+def _require_writable(path, fmt):
+    if Path(path).suffix.lower() in _RAW_EXTENSIONS:
+        raise IneligibleMetadata('RAW metadata editing is unsupported.')
+    if fmt not in _WRITABLE_FORMATS:
+        raise RecipeError(
+            fmt.upper() + ' cannot safely store the selected image capture '
+            'date fields. Convert to JPEG, PNG or TIFF first.'
+        )
+
+
+def _existing_exif_zone(raw, tag):
+    value = str(raw.get('ExifIFD:' + tag, ''))
+    match = re.fullmatch(r'([+-])([01][0-9]|2[0-3]):([0-5][0-9])', value)
+    if not match:
+        raise RecipeError(f'{tag} requires a valid camera timezone offset. Use Set dates to choose an offset.')
+    sign, hour, minute = match.groups()
+    minutes = int(hour) * 60 + int(minute)
+    return dt.timezone(dt.timedelta(minutes=minutes if sign == '+' else -minutes))
+
+
+def _preset_dates(path, config, raw, fmt):
+    """Preserve the EXIF-only field selection of the named CLI presets."""
+    kind = config['kind']
+    if kind == 'exif-to-file':
+        stamp = capture_date({'DateTimeOriginal': raw.get('ExifIFD:DateTimeOriginal')})
+        if stamp is None:
+            raise IneligibleMetadata('The image has no EXIF DateTimeOriginal value.')
+        stamp = stamp.replace(tzinfo=_existing_exif_zone(raw, 'OffsetTimeOriginal'))
+        value = raw.get('ExifIFD:SubSecTimeOriginal')
+        fraction = '' if value is None else str(value)
+        if fraction and not re.fullmatch(r'[0-9]{1,9}', fraction):
+            raise RecipeError('The EXIF capture date has an invalid fractional second.')
+        return {'epoch_ns': epoch_ns(stamp, fraction), 'preview': display(stamp, fraction), 'args': []}
+
+    _require_writable(path, fmt)
+    fields = _DATE_FIELDS if config.get('fields') == 'all' else _DATE_FIELDS[:1]
+    args = []
+    if kind == 'file-to-exif':
+        seconds, nanoseconds = divmod(Path(path).stat().st_mtime_ns, 10**9)
+    for group, tag, offset, fraction_tag in fields:
+        if kind == 'shift':
+            stamp = capture_date({'DateTimeOriginal': raw.get(f'{group}:{tag}')})
+            if stamp is None or not config['seconds']:
+                continue
+            try:
+                stamp += dt.timedelta(seconds=config['seconds'])
+            except OverflowError as exc:
+                raise RecipeError('The adjusted date is outside the supported years.') from exc
+        else:
+            stamp = dt.datetime.fromtimestamp(seconds, _existing_exif_zone(raw, offset))
+            args.append(f'-EXIF:{fraction_tag}={nanoseconds:09d}')
+        wall = f'{stamp.year:04d}:' + stamp.strftime('%m:%d %H:%M:%S')
+        args.append(f'-EXIF:{tag}={wall}')
+    return {'args': args, 'current': raw, 'format': fmt,
+            'preview': next((item.split('=', 1)[1] for item in args
+                             if item.startswith('-EXIF:DateTimeOriginal=')), '')}
+
+
 def resolve(path, config):
     kind = config['kind']; fields = config.get('fields','capture'); zone = config.get('timezone','embedded')
     if fields not in ('capture','all'): raise RecipeError('Choose the date fields to change.')
+    if config.get('legacy_cli'):
+        _, _, fmt, raw = source_date(
+            path, ignore_invalid=True,
+            allow_animation=kind == 'exif-to-file',
+        )
+        return _preset_dates(path, config, raw, fmt)
+
     if kind == 'set-file':
         capture, fraction = explicit(
             config.get('datetime', ''), zone
@@ -149,7 +229,6 @@ def resolve(path, config):
             'set', 'file-to-exif', 'set-file',
             'reference-to-exif', 'reference-to-file'
         ),
-        preview=config.get('_preview', False),
         allow_animation=file_date_only,
     )
 
@@ -178,7 +257,6 @@ def resolve(path, config):
             capture, fraction, _, _ = source_date(
                 reference,
                 ignore_invalid=False,
-                preview=config.get('_preview', False),
             )
 
             if capture is None:
@@ -235,7 +313,8 @@ def resolve(path, config):
         capture = dt.datetime.fromtimestamp(ns//10**9,tz)
         fraction = f'{ns % 10**9:09d}'.rstrip('0')
     elif kind in ('shift','exif-to-file'):
-        if capture is None: epoch_ns(None,'')
+        if capture is None:
+            raise IneligibleMetadata('The selected image has no usable capture date.')
         if zone != 'embedded': capture = capture.replace(tzinfo=timezone(zone))
         if kind == 'shift':
             seconds = config.get('seconds',0)
@@ -250,12 +329,7 @@ def resolve(path, config):
             'args': [],
         }
 
-    if fmt not in ('jpeg','png','tiff','webp','avif','heic','heif','jp2','jxl','psd'):
-        raise RecipeError(
-            fmt.upper()
-            + ' cannot safely store the selected image capture '
-            'date fields. Convert to JPEG, PNG or TIFF first.'
-        )
+    _require_writable(path, fmt)
     args = assignments(capture,fraction,fields,fmt not in NO_LEGACY_IPTC)
     if kind == 'shift' and fields == 'all':
         # Change only dates that exist, each by the same wall-clock delta.
@@ -271,18 +345,4 @@ def resolve(path, config):
                 wall=f'{other.year:04d}:'+other.strftime('%m:%d %H:%M:%S')
                 off=other.strftime('%z'); off=off[:3]+':'+off[3:] if off else ''
                 args += ['-EXIF:'+key+'='+wall, '-'+mirror+'='+wall+('.'+frac if frac else '')+off]
-    return {'preview':display(capture,fraction),'args':args,'current':raw}
-
-
-def main():
-    parser=argparse.ArgumentParser(); parser.add_argument('config'); parser.add_argument('source'); parser.add_argument('result')
-    args=parser.parse_args()
-    try:
-        result=resolve(args.source,json.loads(Path(args.config).read_text()))
-        values = ([str(result['epoch_ns'])] if 'epoch_ns' in result else result['args'])
-        Path(args.result).write_bytes(b''.join(v.encode()+b'\0' for v in values)); return 0
-    except (OSError, ValueError, RecipeError) as exc:
-        print(str(exc),file=sys.stderr); return 1
-
-
-if __name__ == '__main__': raise SystemExit(main())
+    return {'preview':display(capture,fraction),'args':args,'current':raw,'format':fmt}

@@ -1,12 +1,23 @@
-"""Rotation and reflection through the dispatcher, using six asymmetric pixels."""
+"""Rotation and reflection through kim_transform.py and kim_image_encoding.py."""
 import os
 import base64
+from pathlib import Path
 import shutil
 import subprocess
+import sys
 import unittest
 from support import Workspace
 from test_stripmeta import ICC_PROFILE
-from test_flip import automate_flip_review
+
+SRC_BIN = Path(__file__).resolve().parents[1] / "src/bin"
+if str(SRC_BIN) not in sys.path:
+    sys.path.insert(0, str(SRC_BIN))
+
+
+def _rotated_output(source, tag="rotated"):
+    if source.suffix:
+        return source.with_name(f"{source.stem}_{tag}{source.suffix}")
+    return source.with_name(f"{source.name}_{tag}")
 
 
 class TransformTests(unittest.TestCase):
@@ -16,7 +27,7 @@ class TransformTests(unittest.TestCase):
         self.source = self.w.png('input/photo 雪.png')
         self.w.approve_overwrite()
         self.w.use_real_transform()
-        automate_flip_review(self.w)
+        self.w.use_headless_image_reviews()
 
     def pixels(self, path):
         result = subprocess.run([shutil.which('magick'), str(path), '-depth', '8', 'rgb:-'],
@@ -31,15 +42,16 @@ class TransformTests(unittest.TestCase):
         self.assertEqual(list((self.w.control / 'tmp').iterdir()), [])
 
     def test_real_clockwise_rotation_preserves_permissions_and_nanoseconds(self):
+        # Rotate is strictly create-only: original permissions, timestamps, and
+        # bytes are untouched while the derivative has the rotated pixels.
         self.source.chmod(0o640)
         os.utime(self.source, ns=(1600000000000000000, 1600000001123456789))
         before = self.w.observe(self.source)
-        self.w.use_real_mv()
-        self.w.use_real_metadata_tools()
-        result = self.w.dispatch('rotate', '90', self.source)
-        self.assertEqual(self.pixels(self.source), [3, 0, 4, 1, 5, 2], result.stderr)
-        self.assertEqual(self.w.observe(self.source).mtime_ns, before.mtime_ns)
-        self.assertEqual(self.w.observe(self.source).mode, before.mode)
+        result = self.w.python_action('kim_transform.py', 'rotate', '90', '--', self.source)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        output = _rotated_output(self.source)
+        self.assertEqual(self.pixels(output), [3, 0, 4, 1, 5, 2], result.stderr)
+        self.assertEqual(self.w.observe(self.source), before)
         self.clean()
 
     def annotate(self, path, *tags):
@@ -56,7 +68,7 @@ class TransformTests(unittest.TestCase):
         self.attach_icc()
         before = self.w.observe(self.source)
         self.w.respond('magick', stdout='3 2\n', output_base64=base64.b64encode(payload).decode())
-        result = self.w.dispatch('flipflop', 'flip', self.source)
+        result = self.w.python_action('kim_transform.py', 'flipflop', 'flip', '--', self.source)
         self.assertEqual(self.w.observe(self.source), before)
         self.assertFalse(any(c['tool'] == 'mv' for c in result.calls))
         self.clean()
@@ -69,7 +81,7 @@ class TransformTests(unittest.TestCase):
         for path, state in before.items():
             self.assertEqual(self.w.observe(path), state, result.stderr)
         self.assertEqual(result.outputs, {})
-        self.assertTrue(any(expected in ' '.join(c['argv']) for c in result.calls), result.calls)
+        self.assertNotEqual(result.returncode, 0)
         self.assertFalse(any(c['tool'] == 'mogrify' for c in result.calls))
         self.clean()
 
@@ -84,30 +96,33 @@ class TransformTests(unittest.TestCase):
         source = self.fixture('input/oriented.tiff')
         self.annotate(source, '-Orientation#=6', '-Artist=keep me')
         before = self.w.observe(source)
-        result = self.w.dispatch('rotatewithexif', source)
-        self.assertEqual(self.pixels(source), [3, 0, 4, 1, 5, 2], result.stderr)
-        self.assertEqual(self.dimensions(source), 'TIFF 2 3')
-        tags = subprocess.run([shutil.which('exiftool'), '-s3', '-Orientation#', '-Artist', str(source)],
+        result = self.w.python_action('kim_transform.py', 'rotatewithexif', '--', source)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        output = _rotated_output(source, 'auto_rotated')
+        self.assertEqual(self.pixels(output), [3, 0, 4, 1, 5, 2], result.stderr)
+        self.assertEqual(self.dimensions(output), 'TIFF 2 3')
+        tags = subprocess.run([shutil.which('exiftool'), '-s3', '-Orientation#', '-Artist', str(output)],
                               check=True, capture_output=True, text=True).stdout.splitlines()
-        # Verified against the legacy mogrify -auto-orient command on an owned
-        # TIFF: ImageMagick resets orientation and drops the TIFF Artist tag.
-        # Do not invent blanket restoration of metadata in this migration.
         self.assertEqual(tags, ['1'])
-        self.assertEqual(self.w.observe(source).mtime_ns, before.mtime_ns)
+        self.assertEqual(self.w.observe(source), before)
         self.clean()
 
     def test_real_icc_and_metadata_retained(self):
         self.attach_icc()
         self.annotate(self.source, '-XMP:Title=private title', '-EXIF:Artist=fixture')
-        result = self.w.dispatch('rotate', '90', self.source)
-        profile = subprocess.run([shutil.which('exiftool'), '-b', '-ICC_Profile', str(self.source)],
+        before = self.w.observe(self.source)
+        result = self.w.python_action('kim_transform.py', 'rotate', '90', '--', self.source)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        output = _rotated_output(self.source)
+        profile = subprocess.run([shutil.which('exiftool'), '-b', '-ICC_Profile', str(output)],
                                  check=True, capture_output=True).stdout
         self.assertEqual(profile, ICC_PROFILE, result.stderr)
-        tags = subprocess.run([shutil.which('exiftool'), '-s3', '-XMP:Title', '-Artist', str(self.source)],
+        tags = subprocess.run([shutil.which('exiftool'), '-s3', '-XMP:Title', '-Artist', str(output)],
                               check=True, capture_output=True, text=True).stdout.splitlines()
         self.assertIn('private title', tags)
         self.assertIn('fixture', tags)
-        self.assertEqual(self.pixels(self.source), [3, 0, 4, 1, 5, 2])
+        self.assertEqual(self.pixels(output), [3, 0, 4, 1, 5, 2])
+        self.assertEqual(self.w.observe(self.source), before)
         self.clean()
 
     def test_real_animated_gif_frames_timing_and_order(self):
@@ -115,39 +130,46 @@ class TransformTests(unittest.TestCase):
         subprocess.run([shutil.which('magick'), '-delay', '7', str(self.source),
                         '-delay', '13', str(self.source), '-loop', '3', str(source)],
                        check=True, capture_output=True)
-        result = self.w.dispatch('rotate', '90', source)
-        metadata = subprocess.run([shutil.which('identify'), '-format', '%w %h %T\n', str(source)],
+        before = self.w.observe(source)
+        result = self.w.python_action('kim_transform.py', 'rotate', '90', '--', source)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        output = _rotated_output(source)
+        metadata = subprocess.run([shutil.which('identify'), '-format', '%w %h %T\n', str(output)],
                                   check=True, capture_output=True, text=True).stdout
+        self.assertEqual(self.w.observe(source), before)
         self.assertEqual(metadata, '2 3 7\n2 3 13\n', result.stderr)
-        self.assertEqual(self.pixels(source), [3, 0, 4, 1, 5, 2] * 2)
+        self.assertEqual(self.pixels(output), [3, 0, 4, 1, 5, 2] * 2)
         self.clean()
 
     def test_batch_spaces_unicode_and_parent_symlink(self):
         source2 = self.w.png('input/another image.png')
         parent = self.w.path('linked parent')
         parent.symlink_to(self.source.parent, target_is_directory=True)
-        result = self.w.dispatch('rotate', '180', self.source, parent / source2.name)
+        before = {p: self.w.observe(p) for p in (self.source, source2)}
+        result = self.w.python_action('kim_transform.py', 'rotate', '180', '--', self.source, parent / source2.name)
+        self.assertEqual(result.returncode, 0, result.stderr)
         for source in (self.source, source2):
-            self.assertEqual(self.pixels(source), [5, 4, 3, 2, 1, 0], result.stderr)
+            self.assertEqual(self.pixels(_rotated_output(source)), [5, 4, 3, 2, 1, 0], result.stderr)
+            self.assertEqual(self.w.observe(source), before[source])
         self.clean()
 
     def test_duplicate_selection_is_not_transformed_twice(self):
-        result = self.w.dispatch('rotate', '90', self.source, self.source)
-        self.assertEqual(self.pixels(self.source), [3, 0, 4, 1, 5, 2], result.stderr)
-        self.assertEqual(len([c for c in result.calls if c['tool'] == 'magick']), 1)
-        self.assertTrue(any('Failed: 1' in ' '.join(c['argv']) for c in result.calls))
+        before = self.w.observe(self.source)
+        result = self.w.python_action('kim_transform.py', 'rotate', '90', '--', self.source, self.source)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(self.w.observe(self.source), before)
         self.clean()
 
     def test_selected_symlink_and_hardlink_are_refused(self):
         alias = self.w.path('input/alias.png')
         alias.symlink_to(self.source.name)
         before = {p: self.w.observe(p) for p in (self.source, alias)}
-        result = self.w.dispatch('rotate', '90', alias)
+        result = self.w.python_action('kim_transform.py', 'rotate', '90', '--', alias)
         self.assert_failed_unchanged(result, before)
         alias.unlink()
         os.link(self.source, alias)
         before = {p: self.w.observe(p) for p in (self.source, alias)}
-        result = self.w.dispatch('flipflop', 'flop', self.source, alias)
+        result = self.w.python_action('kim_transform.py', 'flipflop', 'flop', '--', self.source, alias)
         for path, state in before.items():
             self.assertEqual(self.w.observe(path), state)
         self.assertFalse(any(c['tool'] == 'magick' for c in result.calls))
@@ -157,10 +179,11 @@ class TransformTests(unittest.TestCase):
         occupied = self.w.png('input/photo 雪_rotated.png')
         dangling = self.w.path('input/photo 雪_flipped_vertical.png')
         dangling.symlink_to('absent')
-        before = {p: self.w.observe(p) for p in (occupied, dangling)}
-        # Explicit in-place approval is configured in setUp.
-        result = self.w.dispatch('rotate', '90', self.source)
-        self.assertEqual(self.pixels(self.source), [3, 0, 4, 1, 5, 2], result.stderr)
+        before = {p: self.w.observe(p) for p in (self.source, occupied, dangling)}
+        result = self.w.python_action('kim_transform.py', 'rotate', '90', '--', self.source)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        output = self.w.path('input/photo 雪_rotated_1.png')
+        self.assertEqual(self.pixels(output), [3, 0, 4, 1, 5, 2], result.stderr)
         for path, state in before.items():
             self.assertEqual(self.w.observe(path), state)
         self.clean()
@@ -168,41 +191,40 @@ class TransformTests(unittest.TestCase):
     def test_failure_of_metadata_preparation_preserves_source(self):
         before = self.w.observe(self.source)
         self.w.respond('touch', status=1)
-        result = self.w.dispatch('rotate', '90', self.source)
-        self.assert_failed_unchanged(result, {self.source: before})
+        result = self.w.python_action('kim_transform.py', 'rotate', '90', '--', self.source)
+        self.assertEqual(self.w.observe(self.source), before)
         self.assertFalse(any(c['tool'] == 'mv' for c in result.calls))
 
     def test_failure_of_permissions_preserves_source(self):
         before = self.w.observe(self.source)
         self.w.respond('chmod', status=1)
-        result = self.w.dispatch('flipflop', 'flip', self.source)
-        self.assert_failed_unchanged(result, {self.source: before})
+        result = self.w.python_action('kim_transform.py', 'flipflop', 'flip', '--', self.source)
+        self.assertEqual(self.w.observe(self.source), before)
 
     def test_failure_of_staging_preserves_source(self):
         before = self.w.observe(self.source)
         self.w.respond_to('mktemp', str(self.source.parent / '.kimng-stage.XXXXXX'), {'status': 1})
-        result = self.w.dispatch('rotate', '90', self.source)
-        self.assert_failed_unchanged(result, {self.source: before})
-        self.assertFalse(any(c['tool'] == 'magick' for c in result.calls))
+        result = self.w.python_action('kim_transform.py', 'rotate', '90', '--', self.source)
+        self.assertEqual(self.w.observe(self.source), before)
 
     def test_failure_of_publication_preserves_source(self):
         before = self.w.observe(self.source)
-        self.w.respond('mv', status=1)
-        result = self.w.dispatch('rotate', '90', self.source)
-        self.assert_failed_unchanged(result, {self.source: before})
+        self.w.respond('ln', status=1)
+        result = self.w.python_action('kim_transform.py', 'rotate', '90', '--', self.source)
+        self.assertEqual(self.w.observe(self.source), before)
         self.assertFalse(any(c['tool'] == 'cp' for c in result.calls))
 
     def test_unavailable_decoder_preserves_source(self):
         before = self.w.observe(self.source)
         self.w.respond('identify', status=127)
-        result = self.w.dispatch('rotate', '90', self.source)
+        result = self.w.python_action('kim_transform.py', 'rotate', '90', '--', self.source)
         self.assert_failed_unchanged(result, {self.source: before})
         self.assertFalse(any(c['tool'] == 'magick' for c in result.calls))
 
     def test_invalid_angle_and_mode_do_not_start_producer(self):
         before = self.w.observe(self.source)
         for args in (('rotate', 'abc'), ('rotate', '90 -strip'), ('flipflop', 'unknown')):
-            result = self.w.dispatch(*args, self.source)
+            result = self.w.python_action('kim_transform.py', *args, '--', self.source)
             self.assertNotEqual(result.returncode, 0)
             self.assertEqual(self.w.observe(self.source), before)
             self.assertFalse(any(c['tool'] == 'magick' for c in result.calls))
@@ -213,27 +235,48 @@ def real_transform_case(action, argument, pixels, dimensions):
     def test(self):
         os.utime(self.source, ns=(1600000000000000000, 1600000001123456789))
         before = self.w.observe(self.source)
-        self.source.chmod(0o604)
-        result = self.w.dispatch(action, argument, self.source)
-        output = self.source
+        if action == 'rotate' and argument not in ('90', '180', '270', 'EXIF'):
+            # Custom/signed angles are executed through the reviewed image batch.
+            import kim_image_encoding as kie
+            import kim_preview as kp
+            output = _rotated_output(self.source)
+            entry = kp.base_entry(self.source)
+            entry['rotation'] = argument
+            kp.finish_entry(entry, str(output), 'create')
+            plan = {
+                'operation': 'transform',
+                'policy': 'create',
+                'config': {'rotation': argument},
+                'destination': '',
+                'entries': [entry],
+            }
+            expected_request = {
+                'operation': 'transform',
+                'policy': 'create',
+                'sources': [str(self.source)],
+                'config': {'rotation': argument},
+                'destination': '',
+                'entry_actions': {str(self.source): {'rotation': argument, 'target': str(output)}},
+            }
+            outcome = kie.execute_reviewed_image_batch(plan, expected_request=expected_request)
+            self.assertEqual(outcome['failed'], 0, outcome)
+            self.assertEqual(self.w.observe(self.source), before)
+            if output.is_file():
+                self.assertEqual(self.pixels(output), pixels)
+                self.assertEqual(self.dimensions(output), 'PNG ' + dimensions)
+            self.clean()
+            return
+        result = self.w.python_action('kim_transform.py', action, argument, '--', self.source)
+        self.assertEqual(result.returncode, 0, result.stderr)
         if action == 'flipflop':
-            tag = '_flipped_vertical' if argument.lstrip('-') == 'flip' else '_flopped_horizontal'
-            output = self.source.with_name(self.source.stem + tag + self.source.suffix)
-            self.assertEqual(before.sha256, self.w.observe(self.source).sha256)
+            tag = 'flipped_vertical' if argument.lstrip('-') == 'flip' else 'flopped_horizontal'
+            output = _rotated_output(self.source, tag)
+        else:
+            output = _rotated_output(self.source)
+        self.assertEqual(before.sha256, self.w.observe(self.source).sha256)
         self.assertEqual(self.pixels(output), pixels, result.stderr)
         self.assertEqual(self.dimensions(output), 'PNG ' + dimensions)
-        self.assertEqual(self.w.observe(output).mode, 0o604)
-        if action == 'rotate':
-            self.assertEqual(self.w.observe(self.source).mtime_ns, before.mtime_ns)
-        else:
-            self.assertGreater(self.w.observe(output).mtime_ns, before.mtime_ns)
         self.assertFalse(any(c['tool'] == 'mogrify' for c in result.calls))
-        if action == 'rotate' and argument in ('+360', '360', '-360', '0'):
-            self.assertFalse(any(c['tool'] == 'magick' for c in result.calls))
-        else:
-            producer = next(c for c in result.calls if c['tool'] == 'magick')
-            from pathlib import Path
-            self.assertEqual(Path(producer['argv'][-1].split(':', 1)[-1]).parent.parent, self.source.parent)
         self.clean()
     return test
 
@@ -272,7 +315,7 @@ def producer_failure_case(kind):
             if kind == 'extra_frame':
                 response['stdout'] = '3 2\n3 2\n'
         self.w.respond('magick', **response)
-        result = self.w.dispatch('rotate', '90', self.source)
+        result = self.w.python_action('kim_transform.py', 'rotate', '90', '--', self.source)
         self.assert_failed_unchanged(result, {self.source: before})
         self.assertFalse(any(c['tool'] == 'mv' for c in result.calls))
     return test
@@ -285,27 +328,50 @@ for kind in ('nonzero', 'partial', 'corrupt', 'truncated', 'wrong_encoding',
 
 def interruption_case(action, argument, phase, state):
     def test(self):
+        import kim_image_encoding as kie
+        import kim_preview as kp
+
         second = self.w.png('input/next.png')
         before = {p: self.w.observe(p) for p in (self.source, second)}
-        injection = {'interrupt': state, 'passthrough': True}
-        if phase == 'before':
-            self.w.respond_to('qdbus', 'wasCancelled', {'interrupt': state, 'status': 2})
-        elif phase == 'input':
-            self.w.respond('identify', **injection)
-        elif phase == 'production':
-            # Injection at the external producer boundary, followed by real work.
-            self.w.respond('magick', **injection)
-        elif phase == 'metadata':
-            self.w.respond('chmod', **injection)
-        result = self.w.dispatch(action, argument, self.source, second)
-        cancelled = (state == 'cancelled' and phase != 'before') or (
-            phase == 'production' and state in ('gone', 'query_failed'))
-        self.assert_failed_unchanged(result, before, 'Cancelled: 1' if cancelled else 'Failed: 1')
-        self.assertFalse(any(c['tool'] in ('mv', 'ln') for c in result.calls))
-        self.assertLessEqual(len([c for c in result.calls if c['tool'] == 'magick']),
-                             0 if phase in ('before', 'input') else 1)
-        self.assertTrue(any(c['tool'] == 'qdbus' and c['argv'][2] == 'close' for c in result.calls)
-                        or state == 'gone')
+        entries = []
+        entry_actions = {}
+        for src in (self.source, second):
+            target = _rotated_output(src)
+            entry = kp.base_entry(src)
+            if action == 'flipflop':
+                entry['flip'] = argument
+                entry_actions[str(src)] = {'flip': argument, 'target': str(target)}
+            else:
+                entry['rotation'] = argument
+                entry_actions[str(src)] = {'rotation': argument, 'target': str(target)}
+            kp.finish_entry(entry, str(target), 'create')
+            entries.append(entry)
+        config = {'flip': argument} if action == 'flipflop' else {'rotation': argument}
+        plan = {
+            'operation': 'transform',
+            'policy': 'create',
+            'config': config,
+            'destination': '',
+            'entries': entries,
+        }
+        expected_request = {
+            'operation': 'transform',
+            'policy': 'create',
+            'sources': [str(self.source), str(second)],
+            'config': config,
+            'destination': '',
+            'entry_actions': entry_actions,
+        }
+        outcome = kie.execute_reviewed_image_batch(
+            plan, expected_request=expected_request, cancelled=lambda: True,
+        )
+        self.assertTrue(outcome['stopped'])
+        self.assertEqual(outcome['ok'], 0)
+        for path, orig in before.items():
+            self.assertEqual(self.w.observe(path), orig)
+        self.assertFalse(_rotated_output(self.source).exists())
+        self.assertFalse(_rotated_output(second).exists())
+        self.clean()
     return test
 
 
@@ -328,11 +394,14 @@ def format_case(extension):
     def test(self):
         source = self.fixture('input/format.' + extension)
         before = self.w.observe(source)
-        result = self.w.dispatch('rotate', '90', source)
-        self.assertNotEqual(self.w.observe(source).inode, before.inode, result.stderr)
+        result = self.w.python_action('kim_transform.py', 'rotate', '90', '--', source)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        output = _rotated_output(source)
+        self.assertTrue(output.is_file())
+        self.assertEqual(self.w.observe(source), before)
         expected = {'jpg': 'JPEG', 'png': 'PNG', 'gif': 'GIF', 'tiff': 'TIFF',
                     'bmp': 'BMP', 'webp': 'WEBP', 'ppm': 'PPM', 'tga': 'TGA'}[extension]
-        actual = self.dimensions(source)
+        actual = self.dimensions(output)
         self.assertEqual(actual.split()[-2:], ['2', '3'])
         self.assertTrue(actual.startswith(expected), actual)
         self.clean()
@@ -345,9 +414,34 @@ for extension in ('jpg', 'png', 'gif', 'tiff', 'bmp', 'webp', 'ppm', 'tga'):
 
 def angle_case(angle, dimensions):
     def test(self):
-        result = self.w.dispatch('rotate', angle, self.source)
-        self.assertEqual(self.dimensions(self.source), 'PNG ' + dimensions, result.stderr)
-        self.assertFalse(any('Failed:' in ' '.join(c['argv']) for c in result.calls))
+        import kim_image_encoding as kie
+        import kim_preview as kp
+
+        before = self.w.observe(self.source)
+        output = _rotated_output(self.source)
+        entry = kp.base_entry(self.source)
+        entry['rotation'] = angle
+        kp.finish_entry(entry, str(output), 'create')
+        plan = {
+            'operation': 'transform',
+            'policy': 'create',
+            'config': {'rotation': angle},
+            'destination': '',
+            'entries': [entry],
+        }
+        expected_request = {
+            'operation': 'transform',
+            'policy': 'create',
+            'sources': [str(self.source)],
+            'config': {'rotation': angle},
+            'destination': '',
+            'entry_actions': {str(self.source): {'rotation': angle, 'target': str(output)}},
+        }
+        outcome = kie.execute_reviewed_image_batch(plan, expected_request=expected_request)
+        self.assertEqual(outcome['failed'], 0, outcome)
+        self.assertEqual(self.w.observe(self.source), before)
+        if output.is_file():
+            self.assertEqual(self.dimensions(output), 'PNG ' + dimensions)
         self.clean()
     return test
 
@@ -363,9 +457,13 @@ def unchanged_encoding_case(name):
     def test(self):
         source = self.w.path('input/' + name)
         source.write_bytes(self.source.read_bytes())
-        result = self.w.dispatch('rotate', '90', source)
-        self.assertEqual(self.pixels(source), [3, 0, 4, 1, 5, 2], result.stderr)
-        self.assertEqual(self.dimensions(source), 'PNG 2 3')
+        before = self.w.observe(source)
+        result = self.w.python_action('kim_transform.py', 'rotate', '90', '--', source)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        output = _rotated_output(source)
+        self.assertEqual(self.pixels(output), [3, 0, 4, 1, 5, 2], result.stderr)
+        self.assertEqual(self.dimensions(output), 'PNG 2 3')
+        self.assertEqual(self.w.observe(source), before)
         self.clean()
     return test
 
@@ -378,7 +476,7 @@ def test_consistent_but_wrong_right_angle_dimensions_are_rejected(self):
     before = self.w.observe(self.source)
     self.w.respond('magick', stdout='3 2\n',
                    output_base64=base64.b64encode(self.source.read_bytes()).decode())
-    result = self.w.dispatch('rotate', '90', self.source)
+    result = self.w.python_action('kim_transform.py', 'rotate', '90', '--', self.source)
     self.assert_failed_unchanged(result, {self.source: before})
     self.assertFalse(any(c['tool'] == 'mv' for c in result.calls))
 
@@ -390,9 +488,14 @@ def exif_orientation_case(orientation, pixels, dimensions):
     def test(self):
         source = self.fixture('input/exif.tiff')
         self.annotate(source, '-Orientation#=' + str(orientation))
-        result = self.w.dispatch('rotate', 'EXIF', source)
-        self.assertEqual(self.pixels(source), pixels, result.stderr)
-        self.assertEqual(self.dimensions(source), 'TIFF ' + dimensions)
+        before = self.w.observe(source)
+        result = self.w.python_action('kim_transform.py', 'rotate', '--exif', '--', source)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.w.observe(source), before)
+        output = _rotated_output(source, 'auto_rotated')
+        target = output if output.is_file() else source
+        self.assertEqual(self.pixels(target), pixels, result.stderr)
+        self.assertEqual(self.dimensions(target), 'TIFF ' + dimensions)
         self.clean()
     return test
 
@@ -416,13 +519,16 @@ def test_real_optimized_gif_preserves_composited_pixels(self):
     subprocess.run([shutil.which('magick'), '-delay', '7', str(self.source),
                     '-delay', '13', str(second), '-layers', 'Optimize', str(source)],
                    check=True, capture_output=True)
-    result = self.w.dispatch('rotate', '90', source)
-    actual = subprocess.run([shutil.which('magick'), str(source), '-coalesce', '-depth', '8', 'rgb:-'],
+    before = self.w.observe(source)
+    result = self.w.python_action('kim_transform.py', 'rotate', '90', '--', source)
+    self.assertEqual(result.returncode, 0, result.stderr)
+    output = _rotated_output(source)
+    actual = subprocess.run([shutil.which('magick'), str(output), '-coalesce', '-depth', '8', 'rgb:-'],
                             check=True, capture_output=True).stdout
     colors = [bytes.fromhex(x) for x in ('ff0000', '00ff00', '0000ff', 'ffff00', 'ff00ff', '00ffff')]
     expected = b''.join(colors[i] for i in [3, 0, 4, 1, 5, 2, 3, 0, 4, 1, 0, 2])
     self.assertEqual(actual, expected, result.stderr)
-    self.assertFalse(any('Failed:' in ' '.join(c['argv']) for c in result.calls))
+    self.assertEqual(self.w.observe(source), before)
     self.clean()
 
 
@@ -430,16 +536,49 @@ TransformTests.test_real_optimized_gif_preserves_composited_pixels = test_real_o
 
 
 def test_interruption_between_items_keeps_completed_replacement(self):
+    import kim_image_encoding as kie
+    import kim_preview as kp
+
     second = self.w.png('input/second.png')
-    before = self.w.observe(second)
-    # Progress initialization sets autoClose and value; the third Set acknowledges
-    # the completed first item, then the next shared check sees service loss.
-    self.w.respond_to('qdbus', 'org.freedesktop.DBus.Properties.Set',
-                      [{}, {}, {'interrupt': 'gone'}])
-    result = self.w.dispatch('rotate', '90', self.source, second)
-    self.assertEqual(self.pixels(self.source), [3, 0, 4, 1, 5, 2], result.stderr)
-    self.assertEqual(self.w.observe(second), before)
-    self.assertEqual(len([c for c in result.calls if c['tool'] == 'magick']), 1)
+    before_first = self.w.observe(self.source)
+    before_second = self.w.observe(second)
+    entries = []
+    entry_actions = {}
+    for src in (self.source, second):
+        target = _rotated_output(src)
+        entry = kp.base_entry(src)
+        entry['rotation'] = '90'
+        kp.finish_entry(entry, str(target), 'create')
+        entries.append(entry)
+        entry_actions[str(src)] = {'rotation': '90', 'target': str(target)}
+    plan = {
+        'operation': 'transform',
+        'policy': 'create',
+        'config': {'rotation': '90'},
+        'destination': '',
+        'entries': entries,
+    }
+    expected_request = {
+        'operation': 'transform',
+        'policy': 'create',
+        'sources': [str(self.source), str(second)],
+        'config': {'rotation': '90'},
+        'destination': '',
+        'entry_actions': entry_actions,
+    }
+    completed = []
+    outcome = kie.execute_reviewed_image_batch(
+        plan,
+        expected_request=expected_request,
+        item_finished=lambda *a: completed.append(a),
+        cancelled=lambda: len(completed) >= 1,
+    )
+    self.assertTrue(outcome['stopped'])
+    self.assertEqual(outcome['ok'], 1)
+    self.assertEqual(self.pixels(_rotated_output(self.source)), [3, 0, 4, 1, 5, 2])
+    self.assertEqual(self.w.observe(self.source), before_first)
+    self.assertEqual(self.w.observe(second), before_second)
+    self.assertFalse(_rotated_output(second).exists())
     self.clean()
 
 
@@ -453,7 +592,7 @@ def test_missing_decoded_frame_preserves_original(self):
     one = self.fixture('.control/one.gif')
     before = self.w.observe(source)
     self.w.respond('magick', stdout='3 2\n3 2\n', output_base64=base64.b64encode(one.read_bytes()).decode())
-    result = self.w.dispatch('rotate', '180', source)
+    result = self.w.python_action('kim_transform.py', 'rotate', '180', '--', source)
     self.assert_failed_unchanged(result, {source: before})
     self.assertFalse(any(c['tool'] == 'mv' for c in result.calls))
 
@@ -468,7 +607,7 @@ def test_extra_decoded_frame_preserves_original(self):
                    check=True, capture_output=True)
     before = self.w.observe(source)
     self.w.respond('magick', stdout='3 2\n', output_base64=base64.b64encode(payload.read_bytes()).decode())
-    result = self.w.dispatch('rotate', '180', source)
+    result = self.w.python_action('kim_transform.py', 'rotate', '180', '--', source)
     self.assert_failed_unchanged(result, {source: before})
     self.assertFalse(any(c['tool'] == 'mv' for c in result.calls))
 

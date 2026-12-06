@@ -1,6 +1,5 @@
 """Native progress controller for reviewed filename operations."""
 
-from pathlib import Path
 from kim_file_copy import execute_reviewed_copies
 
 def run_interactive_copies(
@@ -9,12 +8,14 @@ def run_interactive_copies(
     original_rename_authorized=False,
 ):
     """Execute a reviewed filename plan with native Qt progress."""
+    from pathlib import Path
     from PySide6.QtCore import QThread, Signal
     from PySide6.QtWidgets import QApplication, QMessageBox
 
     from kim_job import (
         BatchProgressController,
         create_job_progress_dialog,
+        present_batch_completion,
     )
     from kim_process import inspection_context
     from kim_preview import verify_plan
@@ -108,6 +109,7 @@ def run_interactive_copies(
     worker.completed.connect(controller.item_finished)
 
     controller.run(worker)
+    active = dialog.completion_active
 
     results = worker.results
 
@@ -140,106 +142,68 @@ def run_interactive_copies(
         if row["status"] == "partial"
     ]
 
-    if failures or warnings or interrupted or partial:
-        from kim_job import (
-            build_batch_result,
-            batch_result_dialog,
+    from kim_job import build_batch_result
+
+    normalized = []
+
+    for row in results:
+        status = row["status"]
+
+        if status in ("not-scheduled", "skipped"):
+            continue
+
+        item = normalize(row)
+
+        item["warning"] = "; ".join(
+            row.get("warnings", ())
         )
 
-        normalized = []
-
-        for row in results:
-            status = row["status"]
-
-            if status in ("not-scheduled", "skipped"):
-                continue
-
-            item = normalize(row)
-
-            item["warning"] = "; ".join(
-                row.get("warnings", ())
+        if status == "partial":
+            item["error"] = (
+                "Partial rename. Original retained: "
+                + str(row["source"])
+                + "; published destination: "
+                + str(row["target"])
+                + "; "
+                + item["warning"]
             )
 
-            if status == "partial":
-                item["error"] = (
-                    "Partial rename. Original retained: "
-                    + str(row["source"])
-                    + "; published destination: "
-                    + str(row["target"])
-                    + "; "
-                    + item["warning"]
-                )
+        normalized.append(item)
 
-            normalized.append(item)
+    actionable = [
+        entry["source"]
+        for entry in plan["entries"]
+        if entry["status"] == "change"
+    ]
 
-        actionable = [
-            entry["source"]
-            for entry in plan["entries"]
-            if entry["status"] == "change"
-        ]
+    report = build_batch_result(
+        action,
+        plan["entries"],
+        actionable,
+        normalized,
+        stopped=bool(interrupted),
+    )
 
-        report = build_batch_result(
-            action,
-            plan["entries"],
-            actionable,
-            normalized,
-            stopped=bool(interrupted),
-        )
+    for row in results:
+        if row.get("published") and row["status"] == "partial":
+            report["groups"]["retained"].append(
+                str(row["target"])
+            )
 
-        for row in results:
-            if row.get("published") and row["status"] == "partial":
-                report["groups"]["retained"].append(
-                    str(row["target"])
-                )
+    outputs = tuple(dict.fromkeys(
+        str(Path(row["target"]))
+        for row in results
+        if row["status"] == "succeeded"
+        and row.get("target")
+        and Path(row["target"]).is_absolute()
+        and Path(row["target"]).is_file()
+    ))
 
-        dialog = batch_result_dialog(report)
-        dialog.exec()
+    present_batch_completion(
+        report,
+        outputs=outputs,
+        active=active,
+        force_report=bool(failures or partial or warnings),
+    )
 
     return int(bool(failures or interrupted or partial))
-
-
-def main(argv=None):
-    import json
-    import sys
-
-    args = list(sys.argv[1:] if argv is None else argv)
-
-    if len(args) != 2 or args[0] not in (
-        "--execute-reviewed-copies",
-        "--execute-confirmed-original-renames",
-    ):
-        raise ValueError("Expected a reviewed filename plan")
-
-    plan = json.loads(Path(args[1]).read_text())
-
-    authorized = (
-        args[0] == "--execute-confirmed-original-renames"
-    )
-
-    if authorized and (
-        plan.get("operation") != "rename"
-        or plan.get("policy") != "overwrite"
-    ):
-        raise ValueError(
-            "Expected a confirmed original-renaming plan"
-        )
-
-    if not authorized and plan.get("policy") != "create":
-        raise ValueError(
-            "Original renaming requires explicit authorization"
-        )
-
-    return run_interactive_copies(
-        plan,
-        original_rename_authorized=authorized,
-    )
-
-
-if __name__ == "__main__":
-    import sys
-
-    try:
-        raise SystemExit(main())
-    except (OSError, ValueError, RuntimeError) as exc:
-        print(str(exc), file=sys.stderr)
-        raise SystemExit(1)

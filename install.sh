@@ -156,6 +156,9 @@ python3 -B "$SOURCE_DIR/src/bin/kim_desktop_exec.py" "$PREFIX" >/dev/null || {
 }
 # Display required and optional dependencies without installing packages.
 # Distribution-specific package names are suggestions, not guarantees.
+KIMNG_DEPENDENCY_BIN="$SOURCE_DIR/src/bin"
+source "$KIMNG_DEPENDENCY_BIN/kim_dependencies.sh"
+
 kimng_report_dependencies() {
   local os_name='Linux' os_id='' os_like='' manager='' host_name=''
   local group tool label purpose found package row status isolation_error=''
@@ -283,134 +286,7 @@ kimng_report_dependencies() {
     [ -n "$tool" ] || continue
 
     dependency_purposes["$tool"]="$purpose"
-    found=''
-
-    case "$tool" in
-      qdbus)
-        found="$(type -P qdbus 2>/dev/null || true)"
-        [ -n "$found" ] ||
-          found="$(type -P qdbus6 2>/dev/null || true)"
-        if [ -z "$found" ] && [ -x /usr/lib/qt6/bin/qdbus ]; then
-          found=/usr/lib/qt6/bin/qdbus
-        fi
-        ;;
-      qtwidgets)
-        if python3 -c 'from PySide6.QtWidgets import QApplication, QDialog' \
-          >/dev/null 2>&1; then
-          found=available
-        fi
-        ;;
-      qtwebenginewidgets)
-        if python3 -c 'from PySide6.QtWebEngineWidgets import QWebEngineView' \
-          >/dev/null 2>&1; then
-          found=available
-        fi
-        ;;
-      qtnetwork)
-        if python3 -B "$SOURCE_DIR/src/bin/kim_location_map.py" --check \
-          >/dev/null 2>&1; then
-          found=available
-        fi
-        ;;
-      tinycss2)
-        if python3 -B -c 'import tinycss2' >/dev/null 2>&1; then found=available; fi
-        ;;
-      jpeg-xl)
-        if command -v cjxl >/dev/null 2>&1 &&
-           command -v djxl >/dev/null 2>&1 &&
-           python3 -B - >/dev/null 2>&1 <<'KIMNG_JXL_PROBE'
-import os
-import subprocess
-import tempfile
-from pathlib import Path
-
-with tempfile.TemporaryDirectory(
-    prefix="kimng-jxl-check-"
-) as folder:
-    root = Path(folder)
-    original = root / "input.ppm"
-    encoded = root / "output.jxl"
-    decoded = root / "decoded.ppm"
-
-    original.write_bytes(
-        b"P6\n2 2\n255\n"
-        + bytes((
-            255, 0, 0,
-            0, 255, 0,
-            0, 0, 255,
-            255, 255, 255,
-        ))
-    )
-
-    environment = dict(os.environ)
-
-    def run(arguments):
-        subprocess.run(
-            arguments,
-            check=True,
-            timeout=20,
-            env=environment,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-        )
-
-    run([
-        "cjxl",
-        str(original),
-        str(encoded),
-        "-d", "0",
-        "--num_threads=1",
-    ])
-
-    with encoded.open("rb") as stream:
-        signature = stream.read(12)
-
-    assert (
-        signature.startswith(bytes.fromhex("ff0a"))
-        or signature == bytes.fromhex(
-            "0000000c4a584c200d0a870a"
-        )
-    ), "Invalid JPEG XL signature"
-
-    run([
-        "djxl",
-        str(encoded),
-        str(decoded),
-        "--num_threads=1",
-    ])
-
-    assert decoded.stat().st_size > 0
-    assert decoded.read_bytes().startswith(b"P6")
-KIMNG_JXL_PROBE
-        then
-          found=available
-        fi
-        ;;
-      qt-ico|qt-icns)
-        if python3 -B -c '
-import sys
-from PySide6.QtCore import QCoreApplication
-from PySide6.QtGui import QImageReader
-app = QCoreApplication([])
-raise SystemExit(sys.argv[1].encode("ascii") not in QImageReader.supportedImageFormats())
-' "${tool#qt-}" >/dev/null 2>&1; then found=available; fi
-        ;;
-      resvg|bwrap|prlimit)
-        if [ -x "/usr/bin/$tool" ]; then found="/usr/bin/$tool"; fi
-        ;;
-      isolated-resvg)
-        if [ -x /usr/bin/resvg ] && [ -x /usr/bin/bwrap ] && [ -x /usr/bin/prlimit ]; then
-          if isolation_error="$(python3 -B "$SOURCE_DIR/src/bin/kim_svg.py" --check-isolation 2>&1)"; then
-            found=available
-          else
-            isolation_error="${isolation_error:-Namespace probe failed without a diagnostic}"
-          fi
-        fi
-        ;;
-      *)
-        found="$(command -v "$tool" 2>/dev/null || true)"
-        ;;
-    esac
+    kimng_probe_dependency
 
     if [ "$tool" = isolated-resvg ]; then
       if [ -z "$found" ]; then
@@ -448,32 +324,7 @@ raise SystemExit(sys.argv[1].encode("ascii") not in QImageReader.supportedImageF
     else
       optional_rows+=("$label|$purpose|$status")
     fi
-  done <<'KIMNG_DEPENDENCIES'
-required|magick|ImageMagick|Image processing
-required|identify|identify (ImageMagick)|Image inspection
-required|exiftool|ExifTool|Metadata
-required|kdialog|KDialog|KDE dialogs
-required|qdbus|qdbus|Desktop integration
-required|ffmpeg|FFmpeg|Video processing
-required|ffprobe|FFprobe|Video inspection
-required|python3|Python 3|Application runtime
-required|qtwidgets|PySide6 QtWidgets|Graphical dialogs
-required|qtnetwork|PySide6 QtLocation / QtNetwork|Maps and networking
-required|xdg-open|xdg-open|Open files
-required|tinycss2|tinycss2|SVG stylesheet parsing
-required|resvg|resvg|SVG rendering
-required|bwrap|Bubblewrap|SVG sandboxing
-required|prlimit|prlimit|Process resource limits
-required|isolated-resvg|Isolated resvg|SVG renderer isolation
-optional|qt-ico|Qt ICO image plugin|ICO decoding
-optional|qt-icns|Qt ICNS image plugin|ICNS decoding
-optional|qtwebenginewidgets|PySide6 QtWebEngineWidgets|Embedded User Guide
-optional|pdftoppm|pdftoppm (Poppler)|PDF rendering
-optional|jpegtran|jpegtran|Lossless JPEG transforms
-optional|jpeg-xl|JPEG XL tools|JPEG XL encoding/decoding
-optional|pandoc|Pandoc|Documentation generation
-optional|kbuildsycoca6|kbuildsycoca6|Dolphin menu refresh
-KIMNG_DEPENDENCIES
+  done < <(kimng_dependency_inventory)
 
   # The table is displayed in two groups, independent of check order.
   printf '\n%-34s %-27s %s\n' 'REQUIRED DEPENDENCIES' 'FUNCTION' 'STATUS'
@@ -1136,6 +987,92 @@ for relative in "${retired_runtime_files[@]}"; do
 done
 
 success 'Offline User Guide installed'
+
+# Record the actual installed runtime bytes.
+temporary="$(mktemp "$RUNTIME/.kimng-manifest.tmp.XXXXXX")"
+
+python3 -B - \
+    "$SOURCE_DIR" "$RUNTIME" "$temporary" \
+    "${runtime_files[@]}" <<'KIMNG_BUILD_MANIFEST'
+import hashlib
+import json
+import os
+import re
+import subprocess
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+
+source, runtime, destination = map(Path, sys.argv[1:4])
+
+
+def git(*args):
+    try:
+        return subprocess.run(
+            ["git", "-C", str(source), *args],
+            capture_output=True,
+            text=True,
+            timeout=8,
+            check=True,
+        ).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
+revision = git("rev-parse", "HEAD")
+
+if revision and not re.fullmatch(r"[0-9a-f]{40,64}", revision):
+    revision = None
+
+changes = git("status", "--porcelain", "--untracked-files=normal")
+files = {}
+
+for name in sys.argv[4:]:
+    path = runtime / name
+
+    if path.is_symlink() or not path.is_file():
+        raise SystemExit(f"Missing or unsafe runtime file: {name}")
+
+    with path.open("rb") as stream:
+        digest = hashlib.file_digest(stream, "sha256").hexdigest()
+
+    info = path.stat()
+
+    files[name] = {
+        "sha256": digest,
+        "size": info.st_size,
+        "mode": info.st_mode & 0o777,
+    }
+
+manifest = {
+    "schema": 1,
+    "project": "KIMng",
+    "release": "Unreleased",
+    "revision": revision,
+    "modified_checkout": bool(changes) if changes is not None else None,
+    "installed_utc": datetime.now(timezone.utc).isoformat(),
+    "build_sha256": hashlib.sha256(
+        json.dumps(
+            files,
+            sort_keys=True,
+            separators=(",", ":"),
+        ).encode()
+    ).hexdigest(),
+    "files": files,
+}
+
+with destination.open("w", encoding="utf-8") as stream:
+    json.dump(manifest, stream, indent=2, sort_keys=True)
+    stream.write("\n")
+    stream.flush()
+    os.fsync(stream.fileno())
+KIMNG_BUILD_MANIFEST
+
+chmod 0644 -- "$temporary"
+mv -f -- "$temporary" "$RUNTIME/.kimng-manifest"
+temporary=''
+
+success 'Installed build manifest recorded'
 
 echo
 echo "======================================================================"

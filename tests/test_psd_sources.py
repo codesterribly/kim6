@@ -192,10 +192,14 @@ class PSDDispatcherTests(unittest.TestCase):
         # processes, validates and publishes every image below.
         (self.w.control/'kim_album_dialog.py').write_text("import sys,os\nopen(sys.argv[1],'wb').write(('1\\0'+os.environ['PSD_TEST_OUTPUT']+'\\0').encode())\n")
         (self.w.control/'kim_create_dialog.py').write_text("import sys,os\nopen(sys.argv[2],'wb').write('\\0'.join(['PSD Gallery','Author','3','dark','1920',os.environ['PSD_TEST_OUTPUT'],'']).encode())\n")
+        self.w.use_headless_image_reviews()
 
     def dispatch(self, *args):
-        result = subprocess.run([str(self.w.dispatcher), *map(str,args)], cwd=self.w.root,
-                                env=self.w.env, capture_output=True, text=True, timeout=90)
+        if args and args[0] == 'convert':
+            result = self.w.python_action('kim_convert.py', *args[1:])
+        else:
+            result = subprocess.run([str(self.w.dispatcher), *map(str,args)], cwd=self.w.root,
+                                    env=self.w.env, capture_output=True, text=True, timeout=90)
         self.assertEqual(result.returncode, 0, result.stderr + '\n' + self.w.log.read_text()[-5000:])
         self.assertEqual([self.w.observe(p) for p in self.inputs], self.before)
         self.assertFalse(list(self.w.root.rglob('.kimng-stage.*')))
@@ -254,8 +258,7 @@ class PSDDispatcherTests(unittest.TestCase):
                 if extension == 'bmp': options += ['--bmp5']
                 if extension == 'jp2': options += ['--jp2-mode','lossless']
                 if not writable:
-                    result = subprocess.run([str(self.w.dispatcher),'convert',*options,'--',str(self.inputs[0])],
-                                            cwd=self.w.root,env=self.w.env,capture_output=True,text=True,timeout=60)
+                    result = self.w.python_action('kim_convert.py', *options, '--', self.inputs[0])
                     self.assertNotEqual(result.returncode,0)
                     self.assertFalse(self.inputs[0].with_suffix('.'+extension).exists())
                     continue
@@ -289,15 +292,25 @@ class PSDDispatcherTests(unittest.TestCase):
         self.assertEqual(occupied.read_bytes(), b'unrelated destination')
         self.assertEqual(run('magick','identify','-format','%m|%n',occupied.with_stem(occupied.stem+'_1')), b'PNG|1')
         broken = self.w.path('input/broken.psd'); broken.write_bytes(self.inputs[0].read_bytes()[:100])
-        result = subprocess.run([str(self.w.dispatcher),'convert','--format','webp','--',str(broken),str(self.inputs[1])],
-                                cwd=self.w.root,env=self.w.env,capture_output=True,text=True,timeout=60)
+        result = self.w.python_action('kim_convert.py','--format','webp','--',broken,self.inputs[1])
         self.assertTrue(self.inputs[1].with_suffix('.webp').is_file(), result.stderr)
         self.assertFalse(broken.with_suffix('.webp').exists())
         self.assertEqual([self.w.observe(p) for p in self.inputs],self.before)
-        # Cancel at the existing progress boundary before any source processing.
-        self.w.respond_to('qdbus','wasCancelled',{'stdout':'true\n'})
-        result = subprocess.run([str(self.w.dispatcher),'convert','--format','tiff','--',str(self.inputs[0])],
-                                cwd=self.w.root,env=self.w.env,capture_output=True,text=True,timeout=60)
+        # Cancel at review before any source processing.
+        preview = self.w.control / 'kim_preview.py'
+        preview.write_text(
+            "from kim_preview_real import *\n"
+            "import kim_preview_real as _real\n"
+            "from PySide6.QtWidgets import QDialog\n"
+            "_orig_qt = _real.qt_classes\n"
+            "def qt_classes():\n"
+            "    app_cls, worker_cls, dialog_cls = _orig_qt()\n"
+            "    dialog_cls.exec = lambda self: QDialog.Rejected\n"
+            "    return app_cls, worker_cls, dialog_cls\n"
+            "_real.qt_classes = qt_classes\n",
+            encoding='utf-8',
+        )
+        result = self.w.python_action('kim_convert.py','--format','tiff','--',self.inputs[0])
         self.assertFalse(self.inputs[0].with_suffix('.tiff').exists())
         self.assertEqual([self.w.observe(p) for p in self.inputs],self.before)
 

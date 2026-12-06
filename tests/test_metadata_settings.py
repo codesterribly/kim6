@@ -96,7 +96,7 @@ class MetadataSettingsTests(unittest.TestCase):
         dialog = self.open_settings()
         quality = dialog.findChild(QSpinBox)
         quality.setValue(72)
-        self.click(dialog, 'Restore Defaults')
+        self.click(dialog, 'Restore this category')
         self.assertEqual(('Embedded XMP', 'XMP sidecar', 'IPTC-IIM', 'EXIF'), self.order())
         self.assertFalse(self.sync.isChecked())
         self.assertEqual(72, quality.value())
@@ -160,13 +160,147 @@ class MetadataSettingsTests(unittest.TestCase):
         self.assertEqual(QDialog.Accepted, dialog.result())
         self.assertEqual('72', settings.load_settings(self.path)['KIM_WEB_QUALITY_JPEG'])
 
-    def test_general_restore_defaults_still_resets_legacy_location_units(self):
-        settings.save_settings(self.path, {**settings.DEFAULTS, 'KIM_LOCATION_UNITS': settings.system_location_units()})
+    def select_category(self, name):
+        index = next(
+            i for i in range(self.tabs.count())
+            if self.tabs.tabText(i) == name
+        )
+        self.tabs.setCurrentIndex(index)
+
+    def test_location_restore_defaults_resets_legacy_location_units(self):
+        settings.save_settings(self.path, {
+            **settings.DEFAULTS,
+            'KIM_LOCATION_UNITS': settings.system_location_units(),
+        })
         dialog = self.open_settings()
-        self.tabs.setCurrentIndex(0)
-        self.click(dialog, 'Restore Defaults')
+        self.select_category('Location and maps')
+        self.click(dialog, 'Restore this category')
         self.buttons.button(QDialogButtonBox.Save).click()
-        self.assertEqual('system', settings.load_settings(self.path)['KIM_LOCATION_UNITS'])
+        self.assertEqual(
+            'system',
+            settings.load_settings(self.path)['KIM_LOCATION_UNITS'],
+        )
+
+    def test_general_reset_does_not_reset_other_categories(self):
+        values = {
+            **settings.DEFAULTS,
+            'KIM_POLICY': 'create',
+            'KIM_LOCATION_UNITS': settings.system_location_units(),
+            'KIM_LOCATION_ONLINE_MAPS': 'yes',
+            'KIM_WEB_QUALITY_JPEG': '83',
+            'KIM_COPYRIGHT_CREATOR': 'Photographer',
+            'KIM_AFFIX_COMPRESSED': 'small',
+        }
+        settings.save_settings(self.path, values)
+
+        dialog = self.open_settings()
+        self.select_category('Settings')
+        self.click(dialog, 'Restore this category')
+
+        self.buttons.button(QDialogButtonBox.Save).click()
+
+        self.assertEqual(QDialog.Accepted, dialog.result())
+
+        expected = {
+            **values,
+            'KIM_POLICY': settings.DEFAULTS['KIM_POLICY'],
+        }
+        self.assertEqual(expected, settings.load_settings(self.path))
+
+    def test_processing_reset_does_not_reset_other_categories(self):
+        values = {
+            **settings.DEFAULTS,
+            'KIM_POLICY': 'create',
+            'KIM_WEB_QUALITY_JPEG': '83',
+            'KIM_WEB_QUALITY_WEBP': '76',
+            'KIM_WEB_QUALITY_AVIF': '68',
+            'KIM_COPYRIGHT_CREATOR': 'Photographer',
+            'KIM_LOCATION_ONLINE_MAPS': 'yes',
+        }
+        settings.save_settings(self.path, values)
+
+        dialog = self.open_settings()
+        self.select_category('Image processing')
+        self.click(dialog, 'Restore this category')
+        self.buttons.button(QDialogButtonBox.Save).click()
+
+        expected = dict(values)
+
+        for key in (
+            'KIM_WEB_QUALITY_JPEG',
+            'KIM_WEB_QUALITY_WEBP',
+            'KIM_WEB_QUALITY_AVIF',
+        ):
+            expected[key] = settings.DEFAULTS[key]
+
+        self.assertEqual(QDialog.Accepted, dialog.result())
+        self.assertEqual(expected, settings.load_settings(self.path))
+
+    def test_sidebar_search_and_programmatic_navigation(self):
+        from PySide6.QtWidgets import QLineEdit
+
+        dialog = self.open_settings()
+
+        search = dialog.findChild(QLineEdit, 'settingsSearch')
+        navigation = dialog.findChild(QListWidget, 'settingsNavigation')
+
+        self.assertIsNotNone(search)
+        self.assertIsNotNone(navigation)
+
+        self.assertEqual(9, navigation.count())
+        self.assertEqual(9, self.tabs.count())
+
+        def visible_categories():
+            return [
+                navigation.item(i).text()
+                for i in range(navigation.count())
+                if not navigation.item(i).isHidden()
+            ]
+
+        search.setText('GPS')
+        self.assertIn('Location and maps', visible_categories())
+        self.assertEqual(
+            'Location and maps',
+            self.tabs.tabText(self.tabs.currentIndex()),
+        )
+
+        search.setText('AVIF')
+        self.assertEqual(['Image processing'], visible_categories())
+        self.assertEqual(
+            'Image processing',
+            self.tabs.tabText(self.tabs.currentIndex()),
+        )
+
+        self.select_category('Metadata')
+
+        self.assertEqual('', search.text())
+        self.assertEqual('Metadata', navigation.currentItem().text())
+
+        search.setText('no-such-setting-123456')
+        self.assertEqual([], visible_categories())
+
+        search.clear()
+        self.assertEqual(9, len(visible_categories()))
+
+    def test_save_remains_available_on_read_only_pages(self):
+        dialog = self.open_settings()
+        dialog.show()
+
+        dialog.findChild(QSpinBox).setValue(83)
+        self.select_category('About')
+
+        self.assertFalse(self.buttons.isHidden())
+        self.assertTrue(
+            self.buttons.button(QDialogButtonBox.Save).isEnabled()
+        )
+
+        self.buttons.button(QDialogButtonBox.Save).click()
+
+        self.assertEqual(QDialog.Accepted, dialog.result())
+        self.assertEqual(
+            '83',
+            settings.load_settings(self.path)['KIM_WEB_QUALITY_JPEG'],
+        )
 
 
 class MetadataSettingsActivationTests(unittest.TestCase):

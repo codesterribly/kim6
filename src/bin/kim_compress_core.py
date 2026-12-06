@@ -40,13 +40,11 @@ from kim_process import (
     source_token,
     stage as report_stage,
 )
-from kim_settings_file import read_settings
 from kim_image_encoding import verify_encoded_still_image
 
 SUPPORTED_FORMATS = ("JPEG", "PNG", "WEBP", "AVIF")
-_AFFIX_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$")
 _IDENTIFY_RE = re.compile(r"^(JPEG|PNG|WEBP|AVIF) ([1-9][0-9]*) ([1-9][0-9]*) ([1-9][0-9]*)$")
-_PDF_MAGIC = b"%PDF-"
+from kim_selection import pdf_descriptor
 
 
 def _translator() -> Callable[[str], str]:
@@ -66,7 +64,7 @@ class CompressionRequest:
     png_level: int
     jpeg_scan: str  # 'Plane' or 'None'
     jpeg_optimize: bool
-    output_dir: str
+    output_dir: str | None
     raw_files: tuple[str, ...]
     preset_label: str = ""
 
@@ -143,7 +141,7 @@ def parse_compress_args(argv: list[str] | tuple[str, ...]) -> CompressionRequest
     tr = _translator()
     args = list(argv)
     quality_raw = ""
-    output_dir = ""
+    output_dir = None
     custom = False
     preset = ""
     jpeg_scan = ""
@@ -249,32 +247,17 @@ def parse_compress_args(argv: list[str] | tuple[str, ...]) -> CompressionRequest
 
 
 def load_compression_affix(env: dict[str, str] | None = None) -> tuple[str, str]:
-    """Return validated (affix, position) from KIMng settings.conf and environment.
+    """Read Compression naming preferences from the shared reader."""
+    from kim_settings_file import read_affix_preferences
 
-    Missing settings.conf yields defaults; malformed settings.conf raises ValueError.
-    """
-    environ = os.environ if env is None else env
-    xdg_config = environ.get("XDG_CONFIG_HOME") or str(Path.home() / ".config")
-    settings_path = Path(xdg_config) / "kimng" / "settings.conf"
+    values = read_affix_preferences({
+        "KIM_AFFIX_COMPRESSED": "compressed",
+    }, env=env)
 
-    values: dict[str, str] = {}
-    for key, value in read_settings(settings_path):
-        values[key] = value
-
-    for key in ("KIM_AFFIX_COMPRESSED", "KIM_NAME_AFFIX_POSITION"):
-        if key in environ:
-            values[key] = environ[key]
-
-    affix_raw = values.get("KIM_AFFIX_COMPRESSED", "")
-    affix = affix_raw if _AFFIX_RE.fullmatch(affix_raw) else "compressed"
-    pos_raw = values.get("KIM_NAME_AFFIX_POSITION", "suffix")
-    position = "prefix" if pos_raw == "prefix" else "suffix"
-    return affix, position
-
-
-def _is_pdf_fd(fd: int) -> bool:
-    header = os.pread(fd, 5, 0)
-    return header == _PDF_MAGIC
+    return (
+        values["KIM_AFFIX_COMPRESSED"],
+        values["KIM_NAME_AFFIX_POSITION"],
+    )
 
 
 def collect_valid_sources(raw_paths: list[str] | tuple[str, ...]) -> list[str]:
@@ -296,7 +279,7 @@ def collect_valid_sources(raw_paths: list[str] | tuple[str, ...]) -> list[str]:
             info = os.fstat(fd)
             if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
                 raise ValueError(f"Source must be an independent regular file: {logical}")
-            if _is_pdf_fd(fd):
+            if pdf_descriptor(fd):
                 continue
             key = (info.st_dev, info.st_ino)
             if key in seen_identities:
@@ -351,48 +334,74 @@ def _verify_jpeg_has_no_auxiliary_payload(fd: int, size: int) -> None:
 
     trailer = data[end:]
 
-    # Classify known metadata before reporting an unknown
-    # trailer. A trailer alone is not proof of HDR.
-    if trailer and data.endswith(b"SEFT"):
-        raise ValueError(
-            "Compression cannot safely preserve Samsung SEF auxiliary content"
-        )
+    # Classify all detected auxiliary representations before reporting so
+    # HDR gain maps are distinguished from Motion Photo embedded video and MPF.
+    has_sef = bool(trailer and data.endswith(b"SEFT"))
+    has_iso = False
+    has_mpf = False
+    has_ext_xmp = False
+    has_hdr_xmp = False
+    has_motion_xmp = False
+    has_container_dir = False
 
     for seg in segments:
         if seg.marker == 0xE2:
             p = payload(data, seg)
-            if p.startswith(MPF) or p.startswith(ISO):
-                raise ValueError(
-                    "Compression cannot safely preserve HDR gain-map or MPF auxiliary content"
-                )
+            if p.startswith(ISO):
+                has_iso = True
+            elif p.startswith(MPF):
+                has_mpf = True
         elif seg.marker == 0xE1:
             p = payload(data, seg)
             if p.startswith(EXTENDED_XMP):
-                raise ValueError(
-                    "Compression cannot safely preserve Extended XMP auxiliary content"
-                )
-            if p.startswith(XMP):
+                has_ext_xmp = True
+            elif p.startswith(XMP):
                 pkt = p[len(XMP):]
-                if (
-                    b"Container:Directory" in pkt
-                    or b"MicroVideo" in pkt
-                    or b"MotionPhoto" in pkt
-                    or b"hdrgm:" in pkt
-                ):
-                    raise ValueError(
-                        "Compression cannot safely preserve HDR gain-map or Motion Photo metadata"
-                    )
+                if b"hdrgm:" in pkt or b"GainMap" in pkt:
+                    has_hdr_xmp = True
+                if b"MicroVideo" in pkt or b"MotionPhoto" in pkt:
+                    has_motion_xmp = True
+                if b"Container:Directory" in pkt:
+                    has_container_dir = True
+
+    has_mp4_trailer = bool(len(trailer) >= 8 and trailer[4:8] == b"ftyp")
+    has_hdr = has_iso or has_hdr_xmp
+    has_motion = has_motion_xmp or has_mp4_trailer
+
+    if has_hdr and has_motion:
+        raise ValueError(
+            "Compression cannot safely preserve HDR gain map and Motion Photo embedded video"
+        )
+    if has_hdr:
+        raise ValueError(
+            "Compression cannot safely preserve HDR gain map auxiliary content"
+        )
+    if has_motion:
+        raise ValueError(
+            "Compression cannot safely preserve Motion Photo embedded video"
+        )
+    if has_sef:
+        raise ValueError(
+            "Compression cannot safely preserve Samsung SEF auxiliary content"
+        )
+    if has_mpf:
+        raise ValueError(
+            "Compression cannot safely preserve MPF auxiliary JPEG images"
+        )
+    if has_ext_xmp:
+        raise ValueError(
+            "Compression cannot safely preserve Extended XMP auxiliary content"
+        )
+    if has_container_dir:
+        raise ValueError(
+            "Compression cannot safely preserve embedded container directory auxiliary content"
+        )
 
     if trailer:
         if not any(trailer):
             description = "zero-byte padding"
         elif trailer.startswith(bytes((255, 216))):
             description = "appended JPEG image"
-        elif (
-            len(trailer) >= 8
-            and trailer[4:8] == b"ftyp"
-        ):
-            description = "appended ISO media container"
         else:
             description = "unclassified trailing data"
 

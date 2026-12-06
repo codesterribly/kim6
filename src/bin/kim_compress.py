@@ -33,7 +33,9 @@ from kim_compress_core import (
 )
 from kim_compress_core import VerifiedCompressionSource
 from kim_job import (
-    requires_actionable_result,
+    completion_decision,
+    completion_preferences_or_default,
+    perform_completion_actions,
     show_compression_result,
 )
 from kim_preview import (
@@ -274,6 +276,7 @@ def _run_with_progress(
         raise RuntimeError(worker.fatal_error)
     if worker.result_batch is None:
         raise RuntimeError("Compression execution ended without a result.")
+    worker.result_batch.completion_active = dialog.completion_active
     return worker.result_batch
 
 
@@ -332,7 +335,13 @@ def run_compression_workflow(argv: list[str] | tuple[str, ...]) -> int:
         return 1
 
     policy = "create"
-    output_dir = request.output_dir
+    from kim_destination import initial_derivative_destination
+
+    try:
+        output_dir = initial_derivative_destination(request.output_dir)
+    except (OSError, ValueError) as exc:
+        _show_error(tr("KIMng - Compress"), str(exc))
+        return 1
     files = list(all_files)
     expected_identities: dict[str, tuple[int, int, int, int, int]] | None = None
     previous_plan: dict | None = None
@@ -472,6 +481,7 @@ def run_compression_workflow(argv: list[str] | tuple[str, ...]) -> int:
 
             outcome = run_compression_review(
                 plan,
+                sources=files, affix=affix, position=position, option_args=option_args,
                 replan_destination=replan_destination,
                 policy=policy,
                 destination=output_dir,
@@ -544,13 +554,54 @@ def run_compression_workflow(argv: list[str] | tuple[str, ...]) -> int:
             _show_error(tr("KIMng – Compress"), f"Compression failed: {exc}")
             return 1
 
-        # Show a completion dialog only when actionable failures or publication
-        # durability warnings require user attention. Ordinary success and
-        # ordinary cancellation close progress and return directly to Dolphin.
-        if requires_actionable_result(
+        preferences = completion_preferences_or_default()
+        graphical = _has_display()
+        active = getattr(batch, 'completion_active', None)
+
+        outputs = tuple(dict.fromkeys(
+            str(Path(item.target))
+            for item in batch.results
+            if item.status == "ok"
+            and Path(item.target).is_absolute()
+            and Path(item.target).is_file()
+        ))
+
+        decision = completion_decision(
+            preferences,
+            succeeded=batch.ok,
             failed=batch.failed,
-            diagnostics=batch.warnings,
-        ):
+            cancelled=max(batch.cancelled, int(batch.stopped)),
+            skipped=batch.skipped,
+            warnings=bool(batch.warnings),
+            outputs=outputs,
+            active=active is not False,
+        )
+
+        if batch.failed or batch.warnings:
+            from dataclasses import replace
+
+            decision = replace(
+                decision,
+                show_report=True,
+                show_destinations=preferences.show_destinations,
+                expand_details=preferences.expand_details,
+            )
+
+        if graphical:
+            message = (
+                f"{batch.ok} succeeded; "
+                f"{batch.failed} failed; "
+                f"{batch.cancelled} cancelled; "
+                f"{batch.skipped} skipped."
+            )
+
+            perform_completion_actions(
+                "Compress",
+                decision,
+                message=message,
+            )
+
+        if decision.show_report:
             show_compression_result(
                 ok=batch.ok,
                 failed=batch.failed,

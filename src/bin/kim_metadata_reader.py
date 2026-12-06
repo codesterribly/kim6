@@ -144,17 +144,63 @@ def _entry(key: str, value: Any, source: str) -> MetadataEntry:
     return MetadataEntry(name, groups, tag_id, value, source, key, language)
 
 
+def document_fields(payload):
+    """Decode ordered top-level fields without losing repeated tag names."""
+    class Pairs(list):
+        pass
+
+    def value(item):
+        if isinstance(item, Pairs):
+            result = {}
+            for key, child in item:
+                if key in result:
+                    raise MetadataReadError('Ambiguous repeated member in a structured metadata value.')
+                result[key] = value(child)
+            return result
+        if isinstance(item, list):
+            return [value(child) for child in item]
+        return item
+
+    try:
+        documents = json.loads(payload, object_pairs_hook=Pairs)
+    except (ValueError, UnicodeError) as exc:
+        raise MetadataReadError('ExifTool returned invalid JSON.') from exc
+    if type(documents) is not list or any(not isinstance(doc, Pairs) for doc in documents):
+        raise MetadataReadError('ExifTool returned an unexpected JSON structure.')
+    return [[(key, value(item)) for key, item in doc] for doc in documents]
+
+
+def embedded_fields(path, tags):
+    """Read one embedded document from verified no-atime stdin."""
+    from kim_process import open_inspection_fd
+
+    expected = _source_identity(os.lstat(path))
+    with os.fdopen(open_inspection_fd(path), 'rb') as stream:
+        if _source_identity(os.fstat(stream.fileno())) != expected:
+            raise ValueError('Source changed before metadata inspection.')
+        result = run_process(['exiftool', '-j', '-a', '-G1:4', '-struct', *tags,
+                              '-Error', '-Warning', '--', '-'], stdin=stream)
+        if (_source_identity(os.fstat(stream.fileno())) != expected
+                or _source_identity(os.lstat(path)) != expected):
+            raise ValueError('Source changed during metadata inspection.')
+    if result.returncode or result.stderr.strip():
+        raise ValueError(result.stderr.decode(errors='replace').strip() or 'Metadata inspection failed.')
+    try:
+        doc, = document_fields(result.stdout)
+    except MetadataReadError as exc:
+        raise ValueError(str(exc)) from exc
+    if [value for key, value in doc if key == 'SourceFile'] != ['-']:
+        raise ValueError('Unexpected metadata input record.')
+    for key, value in doc:
+        if key.split(':')[-1] in ('Error', 'Warning'):
+            raise ValueError(f'{key}: {value}')
+    return [(key, value) for key, value in doc if key != 'SourceFile']
+
+
 def parse_exiftool_json(payload: str | bytes, requested: Iterable[str] = (),
                         source_aliases: dict[str, str] | None = None) -> dict[str, MetadataRecord]:
     """Parse ExifTool JSON without losing array, structure or duplicate rows."""
-    try:
-        if isinstance(payload, bytes):
-            payload = payload.decode("utf-8", errors="strict")
-        documents = json.loads(payload)
-    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-        raise MetadataReadError(f"ExifTool returned invalid JSON: {exc}") from exc
-    if not isinstance(documents, list):
-        raise MetadataReadError("ExifTool returned an unexpected JSON structure")
+    documents = document_fields(payload)
 
     records: dict[str, MetadataRecord] = {}
     aliases: dict[str, str] = {}
@@ -165,16 +211,14 @@ def parse_exiftool_json(payload: str | bytes, requested: Iterable[str] = (),
         aliases[absolute] = absolute
 
     for document in documents:
-        if not isinstance(document, dict):
-            continue
-        source_value = document.get("SourceFile")
+        source_value = next((v for k, v in document if k == 'SourceFile'), None)
         source = str(source_value) if source_value is not None else ""
         record_key = (aliases.get(source) or (source_aliases or {}).get(source)
                       or (str(Path(source).resolve(strict=False)) if source else ""))
         if not record_key:
             continue
         record = records.setdefault(record_key, MetadataRecord(path=record_key))
-        for key, value in document.items():
+        for key, value in document:
             if key == "SourceFile":
                 continue
             entry = _entry(str(key), value, record_key)

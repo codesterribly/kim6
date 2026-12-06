@@ -33,7 +33,7 @@ KIMng accepts supported Photoshop PSD files as **read-only sources** for applica
 
 **Recipes never save PSD output.** If a recipe cannot determine an output format for a PSD, the Run a Recipe preflight stops and offers **Fix recipe…**, where **Convert Format** can be added and a supported format selected. KIMng does not automatically substitute JPEG or PNG. PSD source bytes remain unchanged.
 
-For direct PSD-to-PDF conversion, `kim_all convert --format pdf --strip-metadata -- DOCUMENT.psd` is supported. The `--strip-metadata` conversion flag is not available for arbitrary formats or non-PSD inputs. Other metadata-removal workflows use the dedicated `stripmeta` action.
+For direct PSD-to-PDF conversion, `python3 kim_convert.py --format pdf --strip-metadata -- DOCUMENT.psd` is supported. The `--strip-metadata` conversion flag is not available for arbitrary formats or non-PSD inputs. Other metadata-removal workflows use the dedicated `stripmeta` action.
 
 Some PSDs contain CMYK data, transparency, embedded ICC profiles, or higher bit depths. KIMng checks source and output capabilities and applies operation-specific profile, alpha, and precision handling. The output's format and properties must be inspected rather than assuming the source document's characteristics will be preserved identically.
 

@@ -22,7 +22,7 @@ Exec=kim_all location-apply -- %F
 [Desktop Action 030RemoveGPS]
 _Name=Remove GPS metadata…
 Icon=edit-clear
-Exec=kim_all stripmeta --mode gps --interactive -- %F
+Exec=python3 kim_metadata_workflow.py stripmeta --mode gps --interactive -- %F
 
 [Desktop Action 040ReduceGPS]
 _Name=Reduce exact GPS location…

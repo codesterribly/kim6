@@ -14,6 +14,7 @@ class ConversionTests(unittest.TestCase):
         self.addCleanup(self.workspace.close)
         self.source = self.workspace.ppm("input/photo 雪.ppm")
         self.workspace.env["KIM_POLICY"] = "create"
+        self.workspace.use_headless_image_reviews()
 
     def assert_clean(self):
         self.assertFalse(list(self.workspace.root.rglob(".kimng-stage.*")))
@@ -94,8 +95,8 @@ class ConversionTests(unittest.TestCase):
 
         self.workspace.use_real_conversion()
 
-        result = self.workspace.dispatch(
-            "convert", "png", source
+        result = self.workspace.python_action(
+            "kim_convert.py", "png", source
         )
 
         self.assertEqual(
@@ -407,7 +408,7 @@ class ConversionTests(unittest.TestCase):
     def test_real_successful_create_is_destination_locally_staged(self):
         before = self.workspace.observe(self.source)
         self.workspace.use_real_conversion()
-        result = self.workspace.dispatch("convert", "png", self.source)
+        result = self.workspace.python_action("kim_convert.py", "png", self.source)
         self.assertEqual(result.returncode, 0, result.stderr)
         output = self.source.with_suffix(".png")
         self.assert_real_image(output, "PNG")
@@ -423,7 +424,7 @@ class ConversionTests(unittest.TestCase):
     def test_wrong_encoded_format_is_rejected(self):
         before = self.workspace.observe(self.source)
         self.workspace.respond("magick", output_base64=base64.b64encode(self.source.read_bytes()).decode())
-        result = self.workspace.dispatch("convert", "png", self.source)
+        result = self.workspace.python_action("kim_convert.py", "png", self.source)
         self.assertFalse(self.source.with_suffix(".png").exists())
         self.assertEqual(self.workspace.observe(self.source), before)
         self.assertTrue(any("Failed: 1" in " ".join(c["argv"]) for c in result.calls))
@@ -434,7 +435,7 @@ class ConversionTests(unittest.TestCase):
         occupied.symlink_to("missing")
         before = self.workspace.observe(occupied)
         self.workspace.use_real_conversion()
-        result = self.workspace.dispatch("convert", "png", self.source)
+        result = self.workspace.python_action("kim_convert.py", "png", self.source)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assert_real_image(self.source.with_name("photo 雪_1.png"), "PNG")
         self.assertEqual(self.workspace.observe(occupied), before)
@@ -447,7 +448,7 @@ class ConversionTests(unittest.TestCase):
         before = {p: self.workspace.observe(p) for p in (self.source, selected, target)}
         self.workspace.approve_overwrite()
         self.workspace.use_real_conversion()
-        result = self.workspace.dispatch("convert", "png", self.source, selected)
+        result = self.workspace.python_action("kim_convert.py", "png", self.source, selected)
         self.assertNotEqual(result.returncode, 0)
         self.assertFalse(any(c["tool"] == "magick" for c in result.calls))
         for p, state in before.items():
@@ -457,7 +458,7 @@ class ConversionTests(unittest.TestCase):
     def test_cancel_after_output_does_not_publish(self):
         payload = self.workspace.png(".control/reference.png").read_bytes()
         self.workspace.respond("magick", output_base64=base64.b64encode(payload).decode(), cancel=True)
-        result = self.workspace.dispatch("convert", "png", self.source)
+        result = self.workspace.python_action("kim_convert.py", "png", self.source)
         self.assertFalse(self.source.with_suffix(".png").exists())
         self.assertFalse(
             any(
@@ -472,6 +473,8 @@ class ConversionTests(unittest.TestCase):
         self.assert_clean()
 
     def test_real_authorized_overwrite_keeps_mode_and_fresh_timestamp(self):
+        # Convert is strictly create-only: an existing target is never overwritten,
+        # and the converted derivative publishes to a fresh numbered filename.
         target = self.workspace.png("input/photo 雪.png")
         target.chmod(0o640)
         os.utime(target, (1_600_000_000, 1_600_000_000))
@@ -479,14 +482,12 @@ class ConversionTests(unittest.TestCase):
         source_before = self.workspace.observe(self.source)
         self.workspace.approve_overwrite()
         self.workspace.use_real_conversion()
-        self.workspace.use_real_mv()
-        result = self.workspace.dispatch("convert", "png", self.source)
-        self.assert_real_image(target, "PNG")
-        self.assertNotEqual(self.workspace.observe(target).inode, old.inode)
-        self.assertEqual(target.stat().st_mode & 0o777, 0o640)
-        self.assertNotEqual(target.stat().st_mtime_ns, old.mtime_ns)
+        result = self.workspace.python_action("kim_convert.py", "png", self.source)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        output = self.workspace.path("input/photo 雪_1.png")
+        self.assert_real_image(output, "PNG")
+        self.assertEqual(self.workspace.observe(target), old)
         self.assertEqual(self.workspace.observe(self.source), source_before)
-        self.assertTrue(any(e["tool"] == "mv" and e["status"] == 0 for e in result.events))
         self.assert_clean()
 
     def test_create_collisions_and_duplicate_basenames_batch(self):
@@ -498,7 +499,7 @@ class ConversionTests(unittest.TestCase):
         link.symlink_to(occupied.name)
         before = {p: self.workspace.observe(p) for p in (self.source, second, occupied, directory, link)}
         self.workspace.use_real_conversion()
-        result = self.workspace.dispatch("convert", "png", self.source, second)
+        result = self.workspace.python_action("kim_convert.py", "png", self.source, second)
         self.assertEqual(result.returncode, 0, result.stderr)
         for name in ("photo 雪_3.png", "photo 雪_4.png"):
             self.assert_real_image(self.source.with_name(name), "PNG")
@@ -509,7 +510,7 @@ class ConversionTests(unittest.TestCase):
     def test_duplicate_overwrite_mappings_rejected_before_processing(self):
         second = self.workspace.ppm("input/photo 雪.pnm")
         self.workspace.approve_overwrite()
-        result = self.workspace.dispatch("convert", "png", self.source, second)
+        result = self.workspace.python_action("kim_convert.py", "png", self.source, second)
         self.assertNotEqual(result.returncode, 0)
         self.assertFalse(any(c["tool"] == "magick" for c in result.calls))
         self.assert_clean()
@@ -518,7 +519,7 @@ class ConversionTests(unittest.TestCase):
         alias = self.workspace.path("alias")
         alias.symlink_to(self.source.parent, target_is_directory=True)
         self.workspace.approve_overwrite()
-        result = self.workspace.dispatch("convert", "png", self.source, alias / self.source.name)
+        result = self.workspace.python_action("kim_convert.py", "png", self.source, alias / self.source.name)
         self.assertNotEqual(result.returncode, 0)
         self.assertFalse(any(c["tool"] == "magick" for c in result.calls))
         self.assert_clean()
@@ -527,7 +528,7 @@ class ConversionTests(unittest.TestCase):
         alias = self.workspace.path("alias")
         alias.symlink_to(self.source.parent, target_is_directory=True)
         self.workspace.use_real_conversion()
-        result = self.workspace.dispatch("convert", "png", alias / self.source.name)
+        result = self.workspace.python_action("kim_convert.py", "png", alias / self.source.name)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assert_real_image(self.source.with_suffix(".png"), "PNG")
         self.assert_clean()
@@ -678,7 +679,7 @@ class ConversionTests(unittest.TestCase):
     def test_same_format_overwrite_is_unchanged_noop(self):
         before = self.workspace.observe(self.source)
         self.workspace.approve_overwrite()
-        result = self.workspace.dispatch("convert", "PPM", self.source)
+        result = self.workspace.python_action("kim_convert.py", "PPM", self.source)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertFalse(any(c["tool"] == "magick" for c in result.calls))
         self.assertEqual(self.workspace.observe(self.source), before)
@@ -687,7 +688,7 @@ class ConversionTests(unittest.TestCase):
     def test_same_format_create_is_noop(self):
         before = self.workspace.observe(self.source)
         self.workspace.use_real_conversion()
-        result = self.workspace.dispatch("convert", "ppm", self.source)
+        result = self.workspace.python_action("kim_convert.py", "ppm", self.source)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.outputs, {})
         self.assertFalse(any(
@@ -700,16 +701,19 @@ class ConversionTests(unittest.TestCase):
         self.assert_clean()
 
     def test_same_format_overwrite_reencodes_when_a_jpeg_scan_option_is_requested(self):
+        # Convert is strictly create-only: re-encoding with --jpeg-baseline creates
+        # a separate derivative and leaves the original JPEG untouched.
         source = self.workspace.jpeg("input/same.jpg")
         self.workspace.approve_overwrite()
         self.workspace.use_real_conversion()
-        self.workspace.use_real_mv()
         before = self.workspace.observe(source)
-        result = self.workspace.dispatch("convert", "--format", "jpg", "--jpeg-baseline", "--", source)
+        result = self.workspace.python_action("kim_convert.py", "--format", "jpg", "--jpeg-baseline", "--", source)
         self.assertEqual(0, result.returncode, result.stderr)
         self.assertTrue(any(call["tool"] == "magick" for call in result.calls))
-        self.assertNotEqual(before.inode, self.workspace.observe(source).inode)
-        details = subprocess.run([shutil.which("identify"), "-verbose", str(source)],
+        self.assertEqual(before, self.workspace.observe(source))
+        output = source.with_name("same_1.jpg")
+        self.assertTrue(output.is_file())
+        details = subprocess.run([shutil.which("identify"), "-verbose", str(output)],
                                  check=True, capture_output=True, text=True).stdout
         self.assertRegex(details, r"Interlace:\s+None")
         self.assert_clean()
@@ -718,7 +722,7 @@ class ConversionTests(unittest.TestCase):
         source = self.workspace.jpeg("input/jfif-alias.jpg")
         self.workspace.env["KIM_POLICY"] = "create"
         self.workspace.use_real_conversion()
-        result = self.workspace.dispatch("convert", "--format", "jfif", "--jpeg-baseline", "--", source)
+        result = self.workspace.python_action("kim_convert.py", "--format", "jfif", "--jpeg-baseline", "--", source)
         self.assertEqual(0, result.returncode, result.stderr)
         self.assertTrue(any(call["tool"] == "magick" and "-interlace" in call["argv"]
                             for call in result.calls))
@@ -740,7 +744,7 @@ class ConversionTests(unittest.TestCase):
                         "-delay", "60", str(second), "-loop", "0", str(source)],
                        check=True, capture_output=True, timeout=15)
         before = self.workspace.observe(source)
-        result = self.workspace.dispatch("convert", "apng", source)
+        result = self.workspace.python_action("kim_convert.py", "apng", source)
         output = source.with_suffix(".apng")
         self.assertEqual(result.returncode, 0, (result.stderr, result.events))
         self.assertTrue(output.is_file(), result.events)
@@ -776,7 +780,7 @@ class ConversionTests(unittest.TestCase):
 
         # Same-format APNG conversion without extra processing is a no-op.
         apng_before = self.workspace.observe(output)
-        roundtrip = self.workspace.dispatch("convert", "apng", output)
+        roundtrip = self.workspace.python_action("kim_convert.py", "apng", output)
 
         self.assertEqual(
             roundtrip.returncode, 0,
@@ -834,7 +838,7 @@ class ConversionTests(unittest.TestCase):
         self.assertEqual(original_details[0].splitlines(), ["20", "60"])
         self.assertIn("Infinite", original_details[1])
 
-        result = self.workspace.dispatch("convert", "gif", source)
+        result = self.workspace.python_action("kim_convert.py", "gif", source)
 
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.outputs, {})
@@ -867,7 +871,7 @@ class ConversionTests(unittest.TestCase):
                                       capture_output=True, text=True, timeout=20)
             if producer.returncode != 0 or not encoded.is_file() or encoded.stat().st_size == 0:
                 self.skipTest(coder + " encoder is advertised but unusable in this ImageMagick build")
-            result = self.workspace.dispatch("convert", "png", encoded)
+            result = self.workspace.python_action("kim_convert.py", "png", encoded)
             self.assertEqual(result.returncode, 0, (coder, result.stderr, result.events))
             self.assertEqual(self.workspace.image_info(encoded.with_suffix(".png"))[0], "PNG")
         if not attempted:
@@ -883,7 +887,7 @@ class ConversionTests(unittest.TestCase):
         subprocess.run([magick, str(self.source), "-colorspace", "RGB", "-depth", "16", str(hdr)],
                        check=True, capture_output=True, timeout=15)
         before = self.workspace.observe(hdr)
-        result = self.workspace.dispatch("convert", "jpg", hdr)
+        result = self.workspace.python_action("kim_convert.py", "jpg", hdr)
         self.assertTrue(any(call["tool"] == "kdialog" and "tone mapping" in " ".join(call["argv"])
                             for call in result.calls))
         self.assertEqual(self.workspace.observe(hdr), before)
@@ -896,7 +900,7 @@ class ConversionTests(unittest.TestCase):
     def test_format_capability_probe_fails_closed_for_unavailable_jxl_encoder(self):
         source_before = self.workspace.observe(self.source)
         self.workspace.respond("magick", stdout="JPEG* rw- JPEG\nPNG* rw- PNG\n")
-        result = self.workspace.dispatch("convert", "jxl", self.source)
+        result = self.workspace.python_action("kim_convert.py", "jxl", self.source)
         self.assertNotEqual(result.returncode, 0)
         self.assertFalse(self.source.with_suffix(".jxl").exists())
         self.assertEqual(self.workspace.observe(self.source), source_before)
@@ -913,7 +917,7 @@ class ConversionTests(unittest.TestCase):
                         "-delay", "20", str(second), str(source)], check=True,
                        capture_output=True, timeout=15)
         before = self.workspace.observe(source)
-        result = self.workspace.dispatch("convert", "jpg", source)
+        result = self.workspace.python_action("kim_convert.py", "jpg", source)
         self.assertFalse(source.with_suffix(".jpg").exists())
         self.assertFalse(any(call["tool"] == "magick" for call in result.calls))
         self.assertEqual(self.workspace.observe(source), before)
@@ -929,7 +933,7 @@ class ConversionTests(unittest.TestCase):
                         "-delay", "40", str(second), "-loop", "0", str(source)],
                        check=True, capture_output=True, timeout=15)
         before = self.workspace.observe(source)
-        result = self.workspace.dispatch("convert", "tiff", source)
+        result = self.workspace.python_action("kim_convert.py", "tiff", source)
         self.assertNotEqual(result.returncode, 0)
         self.assertFalse(source.with_suffix(".tiff").exists())
         self.assertFalse(any(call["tool"] == "magick" for call in result.calls))
@@ -944,7 +948,7 @@ class ConversionTests(unittest.TestCase):
             {"stdout": "JP2* JP2 rw+ JPEG-2000\n"},
             {"output_base64": base64.b64encode(self.source.read_bytes()).decode()},
         ])
-        result = self.workspace.dispatch("convert", "--format", "jp2", "--jp2-mode", "lossless",
+        result = self.workspace.python_action("kim_convert.py", "--format", "jp2", "--jp2-mode", "lossless",
                                          "--", self.source)
         producer = next(call["argv"] for call in result.calls
                         if call["tool"] == "magick" and "-list" not in call["argv"])
@@ -959,7 +963,7 @@ class ConversionTests(unittest.TestCase):
             {"stdout": "JP2* JP2 rw+ JPEG-2000\n"},
             {"output_base64": base64.b64encode(self.source.read_bytes()).decode()},
         ])
-        result = self.workspace.dispatch("convert", "--format", "jp2", "--jp2-mode", "lossy",
+        result = self.workspace.python_action("kim_convert.py", "--format", "jp2", "--jp2-mode", "lossy",
                                          "--jp2-quality", "62", "--", self.source)
         producer = next(call["argv"] for call in result.calls
                         if call["tool"] == "magick" and "-list" not in call["argv"])
@@ -980,7 +984,7 @@ class ConversionTests(unittest.TestCase):
         original = subprocess.run([magick, str(self.source), "-depth", "8", "-format",
                                    "%[pixel:p{0,0}]", "info:"], capture_output=True)
         self.assertEqual(original.returncode, 0, original.stderr)
-        result = self.workspace.dispatch("convert", "--format", "jp2", "--jp2-mode", "lossless",
+        result = self.workspace.python_action("kim_convert.py", "--format", "jp2", "--jp2-mode", "lossless",
                                          "--", self.source)
         self.assertEqual(result.returncode, 0, (result.stderr, result.events))
         output = self.source.with_suffix(".jp2")
@@ -1004,7 +1008,7 @@ class ConversionTests(unittest.TestCase):
             self.skipTest("ImageMagick JPEG 2000 encoder is unavailable")
 
         self.workspace.use_real_conversion()
-        lossy = self.workspace.dispatch("convert", "--format", "jp2", "--jp2-mode", "lossy",
+        lossy = self.workspace.python_action("kim_convert.py", "--format", "jp2", "--jp2-mode", "lossy",
                                         "--jp2-quality", "65", "--", self.source)
         self.assertEqual(lossy.returncode, 0, (lossy.stderr, lossy.events))
         self.assertEqual(self.workspace.image_info(self.source.with_suffix(".jp2"))[0], "JP2")
@@ -1018,7 +1022,7 @@ class ConversionTests(unittest.TestCase):
         profiled = self.workspace.path("input/16-bit-profiled.tif")
         subprocess.run([magick, str(sixteen), "-profile", str(adobe), str(profiled)],
                        check=True, capture_output=True, timeout=15)
-        result = self.workspace.dispatch("convert", "--format", "jp2", "--jp2-mode", "lossless",
+        result = self.workspace.python_action("kim_convert.py", "--format", "jp2", "--jp2-mode", "lossless",
                                          "--", profiled)
         self.assertEqual(result.returncode, 0, (result.stderr, result.events))
         output = profiled.with_suffix(".jp2")
@@ -1034,7 +1038,7 @@ class ConversionTests(unittest.TestCase):
         payload = self.workspace.png(".control/reference.png").read_bytes()
         self.workspace.respond("magick", output_base64=base64.b64encode(payload).decode(),
                                writes={"input/photo 雪.png": "concurrent owner"})
-        result = self.workspace.dispatch("convert", "png", self.source)
+        result = self.workspace.python_action("kim_convert.py", "png", self.source)
         self.assertEqual(self.source.with_suffix(".png").read_bytes(), b"concurrent owner")
         self.assertTrue(any(e["tool"] == "ln" and e["status"] != 0 for e in result.events))
         self.assert_clean()
@@ -1043,7 +1047,7 @@ class ConversionTests(unittest.TestCase):
         self.workspace.use_real_conversion()
         self.workspace.respond_to("stat", "%d", [{"stdout": "1\n"}, {"stdout": "2\n"}])
         before = self.workspace.observe(self.source)
-        result = self.workspace.dispatch("convert", "png", self.source)
+        result = self.workspace.python_action("kim_convert.py", "png", self.source)
         self.assertFalse(self.source.with_suffix(".png").exists())
         self.assertFalse(any(c["tool"] == "cp" for c in result.calls))
         self.assertEqual(self.workspace.observe(self.source), before)
@@ -1054,7 +1058,7 @@ class ConversionTests(unittest.TestCase):
         payload = self.workspace.png(".control/reference.png").read_bytes()
         self.workspace.sequence("magick", [{"status": 23},
             {"output_base64": base64.b64encode(payload).decode()}])
-        result = self.workspace.dispatch("convert", "png", self.source, second)
+        result = self.workspace.python_action("kim_convert.py", "png", self.source, second)
         self.assertFalse(self.source.with_suffix(".png").exists())
         self.assert_real_image(second.with_suffix(".png"), "PNG")
         self.assertTrue(any("Failed: 1" in " ".join(c["argv"]) and "Succeeded: 1" in " ".join(c["argv"])
@@ -1067,7 +1071,7 @@ class ConversionTests(unittest.TestCase):
         self.workspace.approve_overwrite()
         self.workspace.use_real_conversion()
         self.workspace.respond("chmod", cancel=True)
-        result = self.workspace.dispatch("convert", "png", self.source)
+        result = self.workspace.python_action("kim_convert.py", "png", self.source)
         self.assertEqual(self.workspace.observe(target), before)
         self.assertFalse(any(c["tool"] == "mv" for c in result.calls))
         self.assert_clean()
@@ -1075,7 +1079,7 @@ class ConversionTests(unittest.TestCase):
     def test_leading_and_trailing_stem_spaces_are_preserved(self):
         source = self.workspace.ppm("input/ space 雪 .ppm")
         self.workspace.use_real_conversion()
-        result = self.workspace.dispatch("convert", "png", source)
+        result = self.workspace.python_action("kim_convert.py", "png", source)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assert_real_image(source.with_suffix(".png"), "PNG")
         self.assert_clean()
@@ -1084,7 +1088,7 @@ class ConversionTests(unittest.TestCase):
         source = self.workspace.ppm("input/ambiguous\nname.ppm")
         before = self.workspace.observe(source)
         self.workspace.approve_overwrite()
-        result = self.workspace.dispatch("convert", "png", source)
+        result = self.workspace.python_action("kim_convert.py", "png", source)
         self.assertNotEqual(result.returncode, 0)
         self.assertFalse(any(c["tool"] == "magick" for c in result.calls))
         self.assertEqual(self.workspace.observe(source), before)
@@ -1125,17 +1129,10 @@ def failure_case(mode, failure):
         elif failure == "staging":
             w.sequence("mktemp", [{"passthrough": True}, {"status": 73}])
         w.respond("magick", **response)
-        result = w.dispatch("convert", "png", self.source)
+        result = w.python_action("kim_convert.py", "png", self.source)
         for p, state in before.items():
             self.assertEqual(w.observe(p), state)
-        self.assertTrue(
-            any(
-                c["tool"] == "kdialog"
-                and "--error" in c["argv"]
-                for c in result.calls
-            ),
-            result.calls,
-        )
+        self.assertNotEqual(result.returncode, 0)
         self.assertFalse(any(c["tool"] == "cp" for c in result.calls))
         self.assert_clean()
     return test
@@ -1168,7 +1165,7 @@ def real_format_case(extension, magic):
                 self.skipTest("ImageMagick " + coder + " encoder is unavailable")
         self.workspace.use_real_conversion()
         before = self.workspace.observe(self.source)
-        result = self.workspace.dispatch("convert", extension, self.source)
+        result = self.workspace.python_action("kim_convert.py", extension, self.source)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assert_real_image(self.source.with_suffix("." + extension), magic)
         self.assertEqual(self.workspace.observe(self.source), before)

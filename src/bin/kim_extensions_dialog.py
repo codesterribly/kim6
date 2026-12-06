@@ -77,29 +77,6 @@ def inspect_file(path):
 
 
 
-def stage_copy(source, stage, expected):
-    """Stage verified bytes from an inspected independent source."""
-    from kim_file_copy import stage_verified_copy
-    from kim_process import source_token
-
-    source = Path(source)
-    stage = Path(stage)
-
-    if source_stamp(source) != expected:
-        raise ValueError(tr('Selected source changed'))
-
-    token = source_token(source.lstat())
-
-    if source_stamp(source) != expected:
-        raise ValueError(tr('Selected source changed'))
-
-    stage_verified_copy(source, stage, token)
-
-    if source_stamp(source) != expected:
-        raise ValueError(tr('Selected source changed'))
-
-
-
 def build_extension_plan(rows, directory=""):
     """Create an exact, collision-safe plan from inspected sources."""
     from kim_destination import (
@@ -875,23 +852,6 @@ def run_selection(inputs):
 
 def main():
     args = sys.argv[1:]
-
-    # These two private execution helpers remain necessary
-    # for the legacy Rename dispatcher.
-
-    if args[:1] == ["--stamp"]:
-        if len(args) != 2:
-            raise ValueError("Invalid source stamp arguments")
-
-        print(source_stamp(args[1]))
-        return 0
-
-    if args[:1] == ["--stage-copy"]:
-        if len(args) != 4:
-            raise ValueError("Invalid protected copy arguments")
-
-        stage_copy(*args[1:])
-        return 0
 
     if args[:1] == ["--selection"]:
         return run_selection(args[1:])

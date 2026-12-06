@@ -134,8 +134,356 @@ def shell_warning_rows(directory):
             for entry in [json.loads(line)]]
 
 
-def completion_dialog(action, outputs, groups):
-    """One modeless result window. Advisory details open only on an explicit click."""
+@dataclass(frozen=True)
+class CompletionPreferences:
+    """Persistent preferences captured for one completion event."""
+
+    report_mode: str = 'issues'
+    show_destinations: bool = True
+    expand_details: bool = False
+    notify: str = 'inactive'
+    open_output: bool = False
+    sound: bool = False
+
+
+@dataclass(frozen=True)
+class CompletionDecision:
+    """Presentation decisions, independent of processing success."""
+
+    show_report: bool
+    show_destinations: bool
+    expand_details: bool
+    notify: bool
+    open_directories: tuple
+    play_sound: bool
+
+
+def load_completion_preferences(*, env=None):
+    """Read completion preferences through the protected Settings reader."""
+    from kim_settings_file import read_setting_values
+
+    values = read_setting_values({
+        'KIM_AFTER_REPORT_MODE': 'issues',
+        'KIM_AFTER_REPORT_DESTINATIONS': 'yes',
+        'KIM_AFTER_REPORT_DETAILS': 'no',
+        'KIM_COMPLETION_NOTIFY': 'inactive',
+        'KIM_COMPLETION_OPEN_OUTPUT': 'no',
+        'KIM_COMPLETION_SOUND': 'no',
+    }, env=env)
+
+    def choice(key, allowed, default):
+        value = values[key]
+        return value if value in allowed else default
+
+    def flag(key, default):
+        return choice(
+            key, ('yes', 'no'), default
+        ) == 'yes'
+
+    return CompletionPreferences(
+        report_mode=choice(
+            'KIM_AFTER_REPORT_MODE',
+            ('always', 'issues', 'never'),
+            'issues',
+        ),
+        show_destinations=flag(
+            'KIM_AFTER_REPORT_DESTINATIONS', 'yes'
+        ),
+        expand_details=flag(
+            'KIM_AFTER_REPORT_DETAILS', 'no'
+        ),
+        notify=choice(
+            'KIM_COMPLETION_NOTIFY',
+            ('always', 'inactive', 'never'),
+            'inactive',
+        ),
+        open_output=flag(
+            'KIM_COMPLETION_OPEN_OUTPUT', 'no'
+        ),
+        sound=flag(
+            'KIM_COMPLETION_SOUND', 'no'
+        ),
+    )
+
+
+def successful_output_directories(outputs):
+    """Return distinct existing directories of published result files.
+
+    Callers must supply only successfully published output paths.
+    Planned paths and failed results do not belong in this collection.
+    """
+    directories = {}
+
+    for output in outputs:
+        path = Path(output)
+
+        if not path.is_absolute():
+            continue
+
+        try:
+            if not path.is_file():
+                continue
+
+            parent = path.parent.resolve(strict=True)
+
+            if not parent.is_dir():
+                continue
+
+        except (OSError, RuntimeError):
+            continue
+
+        directories.setdefault(str(parent), None)
+
+    return tuple(directories)
+
+
+def completion_decision(
+    preferences,
+    *,
+    succeeded=0,
+    failed=0,
+    cancelled=0,
+    skipped=0,
+    warnings=False,
+    outputs=(),
+    active=True,
+):
+    """Resolve presentation policy without changing a job's outcome."""
+
+    counts = (succeeded, failed, cancelled, skipped)
+
+    if any(type(count) is not int or count < 0 for count in counts):
+        raise ValueError('Invalid completion result counts.')
+
+    retained = bool(outputs)
+
+    if retained and not succeeded:
+        raise ValueError(
+            'Published outputs require successful results.'
+        )
+
+    actionable = bool(
+        failed
+        or (succeeded and (cancelled or skipped))
+        or (cancelled and retained)
+    )
+
+    issues = bool(actionable or warnings or skipped)
+
+    cancelled_only = bool(
+        cancelled
+        and not succeeded
+        and not failed
+        and not retained
+    )
+
+    empty = not any(counts) and not warnings
+
+    if cancelled_only or empty:
+        show_report = False
+    else:
+        show_report = (
+            actionable
+            or preferences.report_mode == 'always'
+            or (
+                preferences.report_mode == 'issues'
+                and issues
+            )
+        )
+
+    completed = bool(succeeded or failed or skipped)
+
+    notify = bool(
+        completed
+        and not cancelled_only
+        and (
+            preferences.notify == 'always'
+            or (
+                preferences.notify == 'inactive'
+                and not active
+            )
+        )
+    )
+
+    open_directories = ()
+
+    if (
+        preferences.open_output
+        and succeeded
+        and retained
+    ):
+        open_directories = successful_output_directories(
+            outputs
+        )
+
+    return CompletionDecision(
+        show_report=show_report,
+        show_destinations=(
+            show_report and preferences.show_destinations
+        ),
+        expand_details=(
+            show_report and preferences.expand_details
+        ),
+        notify=notify,
+        open_directories=open_directories,
+        play_sound=bool(
+            preferences.sound
+            and completed
+            and not cancelled_only
+        ),
+    )
+
+
+def completion_application_active():
+    """Return application activity, or None when it is unknown."""
+    from PySide6.QtCore import Qt
+    from PySide6.QtWidgets import QApplication
+
+    app = QApplication.instance()
+
+    if app is None:
+        return None
+
+    return app.applicationState() == Qt.ApplicationActive
+
+
+def send_completion_notification(action, message):
+    """Send an optional desktop notification without invoking a shell."""
+    import shutil
+    import subprocess
+
+    executable = shutil.which('notify-send')
+
+    if executable is None:
+        return False
+
+    result = subprocess.run(
+        [
+            executable,
+            '--app-name=KIMng',
+            '--icon=image-x-generic',
+            '--',
+            'KIMng - ' + action,
+            message,
+        ],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        timeout=3,
+        check=False,
+    )
+
+    return result.returncode == 0
+
+
+def open_completion_directory(directory):
+    """Open an existing successful destination using the desktop."""
+    from PySide6.QtCore import QUrl
+    from PySide6.QtGui import QDesktopServices
+
+    path = Path(directory)
+
+    if not path.is_absolute() or not path.is_dir():
+        return False
+
+    return QDesktopServices.openUrl(
+        QUrl.fromLocalFile(str(path))
+    )
+
+
+def play_completion_sound():
+    """Request the desktop's normal application alert sound."""
+    from PySide6.QtWidgets import QApplication
+
+    if QApplication.instance() is None:
+        return False
+
+    QApplication.beep()
+    return True
+
+
+def perform_completion_actions(
+    action,
+    decision,
+    *,
+    message,
+    graphical=True,
+):
+    """Deliver optional completion actions independently of job results."""
+    import sys
+    import subprocess
+
+    if not graphical:
+        return ()
+
+    failures = []
+
+    def deliver(label, callback):
+        try:
+            if not callback():
+                failures.append(label)
+        except (
+            OSError,
+            ValueError,
+            RuntimeError,
+            subprocess.SubprocessError,
+        ):
+            failures.append(label)
+
+    if decision.notify:
+        deliver(
+            'Desktop notification',
+            lambda: send_completion_notification(
+                action, message
+            ),
+        )
+
+    if decision.play_sound:
+        deliver(
+            'Completion sound',
+            play_completion_sound,
+        )
+
+    for directory in dict.fromkeys(decision.open_directories):
+        deliver(
+            'Open output directory: ' + directory,
+            lambda directory=directory: open_completion_directory(
+                directory
+            ),
+        )
+
+    for failure in failures:
+        print(
+            'KIMng completion action unavailable: ' + failure,
+            file=sys.stderr,
+        )
+
+    return tuple(failures)
+
+
+def completion_preferences_or_default():
+    """Keep presentation failures separate from completed publication."""
+    import sys
+
+    try:
+        return load_completion_preferences()
+    except (OSError, ValueError) as exc:
+        print(
+            'Unable to read KIMng completion preferences: ' + str(exc),
+            file=sys.stderr,
+        )
+        return CompletionPreferences()
+
+
+def completion_dialog(action, outputs, groups, *, decision=None):
+    """One modeless result window using captured presentation preferences."""
+    if decision is None:
+        decision = completion_decision(
+            CompletionPreferences(report_mode='always'),
+            succeeded=len(outputs),
+            warnings=bool(groups),
+            outputs=outputs,
+        )
     from PySide6.QtCore import QUrl, Qt
     from PySide6.QtGui import QDesktopServices
     from PySide6.QtWidgets import (QDialog,QVBoxLayout,QHBoxLayout,QLabel,QPushButton,QPlainTextEdit,QLayout,QSizePolicy)
@@ -152,6 +500,7 @@ def completion_dialog(action, outputs, groups):
     saved.setMaximumWidth(dialog.screen().availableGeometry().width()*3//4)
     saved.setTextInteractionFlags(Qt.TextSelectableByMouse|Qt.TextSelectableByKeyboard)
     layout.addWidget(saved); dialog.saved_label=saved
+    saved.setVisible(bool(outputs) and decision.show_destinations)
     dialog.details=QPlainTextEdit(); dialog.details.setReadOnly(True)
     dialog.details.setPlainText('\n\n'.join(caption+'\n'+details for caption,details in groups))
     dialog.details.hide(); layout.addWidget(dialog.details)
@@ -163,10 +512,13 @@ def completion_dialog(action, outputs, groups):
         dialog.details.setVisible(opened); dialog.copy.setVisible(opened)
         layout.invalidate(); layout.activate(); dialog.adjustSize()
     dialog.details_button.toggled.connect(expand)
+    dialog.details_button.setChecked(bool(groups) and decision.expand_details)
     from PySide6.QtWidgets import QApplication
     dialog.copy.clicked.connect(lambda:QApplication.clipboard().setText(dialog.details.toPlainText()))
     buttons=QHBoxLayout(); folder=QPushButton('Open folder'); dialog.done_button=QPushButton('Done')
-    folder.clicked.connect(lambda:QDesktopServices.openUrl(QUrl.fromLocalFile(str(Path(outputs[0]).parent))))
+    dialog.folder_button = folder
+    folder.setEnabled(bool(outputs))
+    folder.clicked.connect(lambda:QDesktopServices.openUrl(QUrl.fromLocalFile(str(Path(outputs[0]).parent))) if outputs else None)
     buttons.addWidget(folder); buttons.addStretch(1); buttons.addWidget(dialog.details_button); buttons.addWidget(dialog.done_button); layout.addLayout(buttons)
     dialog.done_button.clicked.connect(dialog.accept); dialog.done_button.setDefault(True)
     dialog.ensurePolished(); layout.activate(); dialog.adjustSize()
@@ -187,15 +539,52 @@ def publication_result(directory, action, outputs, status, graphical=None):
         for caption,details in groups: print(caption+'\n'+details,file=sys.stderr)
         return None
     if graphical is None: graphical=bool(os.environ.get('DISPLAY') or os.environ.get('WAYLAND_DISPLAY'))
-    # Successful publications return quietly unless source advisories need attention.
-    if not groups: return None
+    preferences = completion_preferences_or_default()
+
+    # This EXIT adapter may run separately from the original
+    # operation window. Unknown activity must not be treated
+    # as confirmed inactivity.
+    decision = completion_decision(
+        preferences,
+        succeeded=len(outputs),
+        warnings=bool(groups),
+        outputs=outputs,
+        active=True,
+    )
+
+    app = None
+
+    if graphical and (
+        decision.show_report
+        or decision.notify
+        or decision.open_directories
+        or decision.play_sound
+    ):
+        from PySide6.QtWidgets import QApplication
+        app = QApplication.instance() or QApplication([])
+
+        count = len(outputs)
+        noun = 'output' if count == 1 else 'outputs'
+        message = f'{count} {noun} created successfully.'
+
+        if groups:
+            message += ' Source advisories are available.'
+
+        perform_completion_actions(
+            action,
+            decision,
+            message=message,
+        )
+
+    if not decision.show_report:
+        return None
     if not graphical:
-        print(action+' created successfully\nSaved as: '+'; '.join(outputs),file=sys.stderr)
+        print(action+' created successfully', file=sys.stderr)
+        if decision.show_destinations:
+            print('Saved as: '+'; '.join(outputs), file=sys.stderr)
         for caption,details in groups: print(caption+'\n'+details,file=sys.stderr)
         return None
-    from PySide6.QtWidgets import QApplication
-    app=QApplication.instance() or QApplication([])
-    dialog=completion_dialog(action,outputs,groups); dialog.show()
+    dialog=completion_dialog(action,outputs,groups,decision=decision); dialog.show()
     app.exec()
     return dialog
 
@@ -266,6 +655,7 @@ def create_job_progress_dialog(
         def __init__(self, text, cancel_text, minimum, maximum, parent=None):
             super().__init__(parent)
             self.finished_job = False
+            self.completion_active = None
             self.cancelling = False
             self.setWindowModality(Qt.ApplicationModal)
             self.setWindowTitle('KIMng - Job progress')
@@ -427,7 +817,9 @@ def create_job_progress_dialog(
             self.canceled.emit()
 
         def complete(self):
-            self.finished_job=True; self.accept()
+            self.completion_active = completion_application_active()
+            self.finished_job = True
+            self.accept()
 
         def closeEvent(self,event):
             if self.finished_job: event.accept()
@@ -882,7 +1274,145 @@ def batch_result_details(result):
     return '\n\n'.join(sections)
 
 
-def batch_result_dialog(result):
+def published_batch_outputs(entries, results):
+    """Collect successful result paths, never unsuccessful planned outputs."""
+    approved = {
+        os.path.abspath(entry['source']): entry
+        for entry in entries
+        if entry['status'] == 'change'
+    }
+
+    outputs = {}
+
+    for result in results:
+        if not result.get('ok'):
+            continue
+
+        entry = approved.get(
+            os.path.abspath(result['source'])
+        )
+
+        if entry is None:
+            continue
+
+        target = entry.get('target') or entry.get('output')
+        observed = result.get('target') or result.get('output')
+
+        if observed and target:
+            if os.path.abspath(observed) != os.path.abspath(target):
+                continue
+
+        destination = observed or target
+
+        if not destination:
+            continue
+
+        path = Path(destination)
+
+        if path.is_absolute() and path.is_file():
+            outputs.setdefault(str(path), None)
+
+    return tuple(outputs)
+
+
+def present_batch_completion(
+    report,
+    *,
+    outputs=(),
+    graphical=True,
+    active=None,
+    force_report=False,
+):
+    """Present one completed batch without changing its execution outcome."""
+    import sys
+
+    preferences = completion_preferences_or_default()
+
+    diagnostics = report['groups']['diagnostic']
+    failed = int(report['failed'])
+    succeeded = int(report['succeeded'])
+
+    cancelled = int(report['cancelled'])
+    skipped = int(report['skipped']) + int(report['excluded'])
+
+    if report['stopped']:
+        cancelled += int(report['unprocessed'])
+
+        if not cancelled:
+            cancelled = 1
+
+    elif report['unprocessed']:
+        skipped += int(report['unprocessed'])
+
+    decision = completion_decision(
+        preferences,
+        succeeded=succeeded,
+        failed=failed,
+        cancelled=cancelled,
+        skipped=skipped,
+        warnings=bool(diagnostics),
+        outputs=outputs,
+        active=active is not False,
+    )
+
+    # Existing execution diagnostics remain actionable.
+    # A zero per-file failure count does not prove that
+    # execution itself completed without errors.
+    if force_report or failed or diagnostics:
+        from dataclasses import replace
+
+        decision = replace(
+            decision,
+            show_report=True,
+            show_destinations=preferences.show_destinations,
+            expand_details=preferences.expand_details,
+        )
+
+    message = batch_result_heading(report) + '. '
+    message += '; '.join(
+        f'{count} {label.lower()}'
+        for label, count in batch_result_rows(report)
+    ) + '.'
+
+    if diagnostics:
+        message += ' Diagnostics available.'
+
+    if graphical:
+        perform_completion_actions(
+            report['action'],
+            decision,
+            message=message,
+        )
+
+    if not decision.show_report:
+        return decision
+
+    if not graphical:
+        print(batch_result_heading(report), file=sys.stderr)
+
+        for label, count in batch_result_rows(report):
+            print(f'{label}: {count}', file=sys.stderr)
+
+        if decision.show_destinations and outputs:
+            print('Saved as: ' + '; '.join(outputs), file=sys.stderr)
+
+        details = batch_result_details(report)
+
+        if details:
+            print(details, file=sys.stderr)
+
+        return decision
+
+    batch_result_dialog(
+        report,
+        decision=decision,
+        outputs=outputs,
+    ).exec()
+
+    return decision
+
+
+def batch_result_dialog(result, *, decision=None, outputs=()):
     """Native compact result summary with optional wrapped details."""
     from PySide6.QtCore import Qt
     from PySide6.QtWidgets import (
@@ -948,6 +1478,18 @@ def batch_result_dialog(result):
 
     layout.addLayout(counts)
 
+    if (
+        decision is not None
+        and decision.show_destinations
+        and outputs
+    ):
+        destinations = QPlainTextEdit()
+        destinations.setReadOnly(True)
+        destinations.setPlainText('\n'.join(outputs))
+        destinations.setMaximumHeight(90)
+        layout.addWidget(QLabel('Saved as:'))
+        layout.addWidget(destinations)
+
     details_text = batch_result_details(result)
 
     dialog.details = QPlainTextEdit()
@@ -1009,6 +1551,8 @@ def batch_result_dialog(result):
         clamp_review_geometry(dialog)
 
     dialog.details_button.toggled.connect(expand)
+    if decision is not None and decision.expand_details and details_text:
+        dialog.details_button.setChecked(True)
 
     dialog.ensurePolished()
     layout.activate()

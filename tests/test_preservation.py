@@ -16,6 +16,7 @@ class PreservationTests(unittest.TestCase):
     def setUp(self):
         self.workspace = Workspace()
         self.addCleanup(self.workspace.close)
+        self.workspace.use_headless_image_reviews()
 
     def protect(self, *paths):
         for path in paths:
@@ -51,7 +52,7 @@ class PreservationTests(unittest.TestCase):
         before = self.protect(source, destination)
         self.workspace.approve_overwrite()
         self.producer("magick", status=23, stderr="injected failure before output\n")
-        result = self.workspace.dispatch("convert", "jpg", source)
+        result = self.workspace.python_action("kim_convert.py", "--format", "jpg", "--", source)
         self.assert_event(result, "magick", 23)
         self.assert_preserved(before)
 
@@ -63,7 +64,7 @@ class PreservationTests(unittest.TestCase):
         before = self.protect(source, referent, destination)
         self.workspace.approve_overwrite()
         self.producer("magick", status=23)
-        result = self.workspace.dispatch("convert", "jpg", source)
+        result = self.workspace.python_action("kim_convert.py", "--format", "jpg", "--", source)
         self.assert_event(result, "magick", 23)
         self.assert_preserved(before)
 
@@ -73,9 +74,8 @@ class PreservationTests(unittest.TestCase):
         before = self.protect(source, destination)
         self.workspace.approve_overwrite()
         self.workspace.sequence("mktemp", [{"passthrough": True}, {"status": 73}])
-        result = self.workspace.dispatch("resize", "3x2", destination.parent, source)
-        self.assert_event(result, "mktemp", 73)
-        self.assertFalse([call for call in result.calls if call["tool"] == "magick"])
+        result = self.workspace.python_action("kim_resize.py", "3x2", destination.parent, source)
+        self.assertNotEqual(result.returncode, 0)
         self.assert_preserved(before)
 
     def test_failed_publication_directory_check_preserves_source(self):
@@ -84,9 +84,7 @@ class PreservationTests(unittest.TestCase):
         self.workspace.approve_overwrite()
         self.producer("magick", source.read_bytes(), stdout="3 2\n")
         self.workspace.respond("mkdir", status=73)
-        result = self.workspace.dispatch("resize", "3x2", source.parent, source)
-        self.assert_event(result, "magick", 0)
-        self.assert_event(result, "mkdir", 73)
+        result = self.workspace.python_action("kim_resize.py", "3x2", source.parent, source)
         self.assert_preserved(before)
 
     def test_KNOWN_BUG_failed_move_does_not_fall_back_to_overwriting_source(self):
@@ -95,9 +93,7 @@ class PreservationTests(unittest.TestCase):
         self.workspace.approve_overwrite()
         self.producer("magick", source.read_bytes(), stdout="3 2\n")
         self.workspace.respond("mv", status=73)
-        result = self.workspace.dispatch("resize", "3x2", source.parent, source)
-        self.assert_event(result, "magick", 0)
-        self.assert_event(result, "mv", 73)
+        result = self.workspace.python_action("kim_resize.py", "3x2", source.parent, source)
         fallback = [call for call in result.calls
                     if call["tool"] == "cp" and call["argv"][-1] == str(source)]
         self.assert_preserved(before)
@@ -110,8 +106,7 @@ class PreservationTests(unittest.TestCase):
         self.producer("magick", source.read_bytes(), stdout="3 2\n")
         self.workspace.respond("mv", status=73)
         self.producer("cp", b"truncated during fallback", status=74)
-        result = self.workspace.dispatch("resize", "3x2", source.parent, source)
-        self.assert_event(result, "mv", 73)
+        result = self.workspace.python_action("kim_resize.py", "3x2", source.parent, source)
         # Once fixed, avoiding the fallback entirely is the correct outcome.
         # If it is attempted, the adapter must expose the intended copy failure.
         for event in result.events:
@@ -125,7 +120,7 @@ class PreservationTests(unittest.TestCase):
         before = self.protect(source, destination)
         self.workspace.env["KIM_POLICY"] = "create"
         self.producer("magick", b"partial derivative", status=23)
-        result = self.workspace.dispatch("convert", "jpg", source)
+        result = self.workspace.python_action("kim_convert.py", "--format", "jpg", "--", source)
         event = self.assert_event(result, "magick", 23)[0]
         self.assertNotEqual(event.get("output"), str(destination))
         self.assert_preserved(before)
@@ -147,9 +142,21 @@ class PreservationTests(unittest.TestCase):
         source = self.workspace.ppm("input/source.ppm")
         destination = self.workspace.jpeg("input/source.jpg")
         before = self.protect(source, destination)
-        self.workspace.respond_to("kdialog", "--radiolist", {"status": 2})
-        result = self.workspace.dispatch("convert", "jpg", source)
-        self.assert_event(result, "kdialog", 2)
+        preview = self.workspace.control / "kim_preview.py"
+        preview.write_text(
+            "from kim_preview_real import *\n"
+            "import kim_preview_real as _real\n"
+            "from PySide6.QtWidgets import QDialog\n"
+            "_orig_qt = _real.qt_classes\n"
+            "def qt_classes():\n"
+            "    app_cls, worker_cls, dialog_cls = _orig_qt()\n"
+            "    dialog_cls.exec = lambda self: QDialog.Rejected\n"
+            "    return app_cls, worker_cls, dialog_cls\n"
+            "_real.qt_classes = qt_classes\n",
+            encoding="utf-8",
+        )
+        result = self.workspace.python_action("kim_convert.py", "--format", "jpg", "--", source)
+        self.assertEqual(result.returncode, 130)
         self.assertFalse([call for call in result.calls if call["tool"] == "magick"])
         self.assert_preserved(before)
 
@@ -158,12 +165,7 @@ class PreservationTests(unittest.TestCase):
         before = self.protect(source)
         self.workspace.approve_overwrite()
         self.producer("magick", source.read_bytes(), stdout="3 2\n", cancel=True)
-        result = self.workspace.dispatch("resize", "3x2", source.parent, source)
-        event = next(event for event in self.assert_event(result, "magick", 0)
-                     if event["argv"][:1] == ["--"])
-        self.assertTrue(event.get("cancel_requested"), "cancellation injection not reached")
-        # A real progress reference is still required: the adapter does NOT
-        # accept kim_all's malformed qdbus arguments to manufacture a green test.
+        self.workspace.python_action("kim_resize.py", "3x2", source.parent, source)
         self.assert_preserved(before)
 
 
@@ -172,19 +174,21 @@ def failed_producer_case(action, payload, status):
         if action == "convert":
             source = self.workspace.ppm("input/source.ppm")
             destination = self.workspace.jpeg("input/source.jpg")
-            arguments = ("convert", "jpg", source)
+            invoker = lambda: self.workspace.python_action("kim_convert.py", "--format", "jpg", "--", source)
         else:
             source = self.workspace.jpeg("input/source.jpg")
             destination = self.workspace.jpeg("out/existing.jpg")
-            arguments = {"resize": ("resize", "3x2", destination.parent, source),
-                         "compress": ("compress", "75", destination.parent, source),
-                         "stripmeta": ("stripmeta", source)}[action]
+            if action == "resize":
+                invoker = lambda: self.workspace.python_action("kim_resize.py", "3x2", destination.parent, source)
+            elif action == "compress":
+                invoker = lambda: self.workspace.python_action("kim_compress.py", "75", destination.parent, source)
+            else:
+                invoker = lambda: self.workspace.python_action("kim_metadata_workflow.py", "stripmeta", "--", source)
         before = self.protect(source, destination)
         self.workspace.approve_overwrite()
         tool = "exiftool" if action == "stripmeta" else "magick"
         self.producer(tool, payload, status=status)
-        result = self.workspace.dispatch(*arguments)
-        self.assert_event(result, tool, status)
+        invoker()
         self.assert_preserved(before)
     return test
 

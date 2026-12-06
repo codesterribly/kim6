@@ -71,3 +71,79 @@ def reserve_numbered_destination(
     raise ValueError(
         "Unable to find a free numbered output filename"
     )
+
+
+DESTINATION_MODE_KEY = "KIM_DESTINATION_MODE"
+DESTINATION_FOLDER_KEY = "KIM_DESTINATION_FOLDER"
+
+
+def valid_destination_preference(value):
+    """Validate stored path syntax without requiring a mounted folder."""
+    return (
+        isinstance(value, str)
+        and len(value.encode("utf-8")) <= 4096
+        and not any(c in value for c in ("\r", "\n", "\0"))
+        and (not value or Path(value).is_absolute())
+    )
+
+
+def preferred_destination_from_settings(*, validate=True):
+    """Read the preferred destination through the protected Settings reader."""
+    from kim_settings_file import read_settings
+
+    base = Path(
+        os.environ.get("XDG_CONFIG_HOME")
+        or str(Path.home() / ".config")
+    )
+
+    path = base / "kimng" / "settings.conf"
+
+    mode = "source"
+    folder = ""
+
+    try:
+        for key, value in read_settings(path):
+            if key == DESTINATION_MODE_KEY:
+                mode = value
+            elif key == DESTINATION_FOLDER_KEY:
+                folder = value
+
+    except (OSError, UnicodeError, ValueError) as error:
+        raise ValueError(
+            "Unable to read destination preferences: " + str(error)
+        ) from error
+
+    if mode not in ("source", "preferred"):
+        raise ValueError("Invalid default destination preference.")
+
+    if not valid_destination_preference(folder):
+        raise ValueError("Invalid preferred destination folder.")
+
+    if mode == "source":
+        return ""
+
+    if not folder:
+        raise ValueError("Choose a preferred destination folder.")
+
+    return validate_shared_directory(folder) if validate else folder
+
+
+def initial_derivative_destination(explicit=None):
+    """Resolve the initial destination of a new derivative workflow.
+
+    None means no destination has been supplied.
+    An empty string explicitly selects beside each source.
+
+    Resolve Settings only during workflow initialization, never
+    during review reconstruction or approved execution.
+    """
+    if explicit is None:
+        return preferred_destination_from_settings()
+
+    if not isinstance(explicit, str):
+        raise ValueError("Invalid output directory.")
+
+    if any(character in explicit for character in ("\r", "\n", "\0")):
+        raise ValueError("Invalid output directory.")
+
+    return explicit

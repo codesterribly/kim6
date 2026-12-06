@@ -18,6 +18,7 @@ class ICCMetadataCrossFormatTests(unittest.TestCase):
         self.w = Workspace()
         self.addCleanup(self.w.close)
         self.w.env["KIM_POLICY"] = "create"
+        self.w.use_headless_image_reviews()
 
     def profile(self, path):
         return subprocess.run(
@@ -51,7 +52,7 @@ class ICCMetadataCrossFormatTests(unittest.TestCase):
         self.w.use_real_conversion()
         for extension in ("png", "webp"):
             with self.subTest(format=extension):
-                result = self.w.dispatch("convert", extension, source)
+                result = self.w.python_action("kim_convert.py", "--format", extension, "--", source)
                 output = source.with_suffix("." + extension)
                 self.assertEqual(result.returncode, 0, (result.stderr, result.events))
                 self.assertTrue(output.is_file())

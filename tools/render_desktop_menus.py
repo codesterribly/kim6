@@ -15,6 +15,12 @@ from kim_desktop_exec import exec_argument
 DIRECT_MODULES = {
     "kim_recipe_core.py",
     "kim_compress.py",
+    "kim_convert.py",
+    "kim_resize.py",
+    "kim_transform.py",
+    "kim_metadata_workflow.py",
+    "kim_rename.py",
+    "kim_date_dialog.py",
 }
 
 REQUIRED_FIELDS = {

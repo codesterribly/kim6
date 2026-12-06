@@ -54,7 +54,7 @@
 <li><strong>KDialog and qdbus:</strong> Dialogs, progress reporting, and interaction with KDE.</li>
 </ul>
 <p>Some image formats and video codecs require additional system support. See <a href="FORMATS.html">Formats and codecs</a>. A declared extension is not proof that the installed encoder or delegate can process a file. APNG has operation-specific processing paths and restrictions. Resize and Web Export refuse animated APNG to prevent silent frame loss. Backend availability does not imply that every APNG workflow is enabled in the graphical interface.</p>
-<p><strong>Output policy:</strong> In Dolphin, open <strong>Actions → KIMng - Settings/About → Settings</strong> to choose whether supported actions automatically create separate files or prompt you to choose. Overwriting originals still requires explicit approval and a second warning. Rotation and EXIF auto-orientation can support authorized replacement, while horizontal and vertical Flip always publish separate reviewed copies. Other derived-only actions keep sources intact. Advanced environment overrides are described in <a href="commandconfig.html#configuration-and-defaults">Configuration and Defaults</a>.</p>
+<p><strong>Output policy:</strong> In Dolphin, open <strong>Actions → KIMng - Settings/About → Settings</strong> to choose whether supported actions automatically create separate files or prompt you to choose. Overwriting or modifying originals still requires explicit approval and a second warning. Image transformation workflows (Convert, Resize, Rotate, Flip/Flop, and Compression) always publish separate reviewed copies without overwriting selected originals, while supported Rename, metadata, date, GPS, and video actions retain explicitly authorized original modification. Other derived-only actions keep sources intact. Advanced environment overrides are described in <a href="commandconfig.html#configuration-and-defaults">Configuration and Defaults</a>.</p>
 <p>Download or clone the KIMng source code, then open a terminal in the project directory and run:</p>
 <pre class="sh"><code>./install.sh</code></pre>
 <p>If you downloaded a source archive, extract it first and run the installer from the extracted folder.</p>
@@ -217,15 +217,15 @@
 <p>The installed components include:</p>
 <ul>
 <li>The image and video command dispatcher.</li>
-<li>A complete inventory of 111 runtime files, including program modules, resources and offline documentation.</li>
-<li>85 installed Python dialog, processing, and application helper modules, as enumerated in <code>tools/install_inventory.sh</code>.</li>
+<li>A complete inventory of 147 runtime files, including program modules, resources and offline documentation.</li>
+<li>94 installed Python controller, dialog, processing, and application helper modules, as enumerated in <code>tools/install_inventory.sh</code>.</li>
 <li>Metadata processing and format-verification helpers.</li>
 <li>Gallery generation resources.</li>
 <li>12 Dolphin service-menu definitions, including the Recipes submenu.</li>
 <li>The English source interface (no translated language catalogs currently ship).</li>
 <li>The offline HTML User Guide, illustrations, stylesheet, and reference pages.</li>
 </ul>
-<p>The installer renders the English values of the menu templates using its own Python renderer (without an <code>intltool-merge</code> dependency) and replaces their command references with the absolute path to the installed dispatcher. No manual shell <code>PATH</code> changes are needed.</p>
+<p>The installer renders the English values of the menu templates using its own Python renderer (without an <code>intltool-merge</code> dependency) and replaces their command references with the absolute paths to the installed dispatcher and approved Python controllers. No manual shell <code>PATH</code> changes are needed.</p>
 <h3 id="safe-file-replacement">Safe file replacement</h3>
 <p>Each installed file is written to a temporary file beside its destination and then moved into place. This prevents an interrupted copy from leaving that individual destination file partially written.</p>
 <p>Installation is not a whole-tree transaction. An interruption can leave different installed files at different revision levels. Rerunning <code>./install.sh</code> completes or repairs the installation.</p>
@@ -233,8 +233,8 @@
 <h3 id="post-installation-verification">Post-installation verification</h3>
 <p>After copying files, the installer:</p>
 <ul>
-<li>Confirms that all 12 installed Dolphin menus exist, carry KIMng's identification marker, and reference the installed dispatcher.</li>
-<li>Confirms that all 62 installed Python helper files are present, are not symbolic links, and have valid Python syntax.</li>
+<li>Confirms that all 12 installed Dolphin menus exist, carry KIMng's identification marker, and reference the installed dispatcher or approved Python controllers.</li>
+<li>Confirms that all 94 installed Python modules are present, are not symbolic links, and have valid Python syntax.</li>
 <li>Refreshes the KDE service cache with <code>kbuildsycoca6</code> when available.</li>
 <li>Prints verified menu and helper counts, installation paths, and a completion summary. Use <code>--verbose</code> to list individual installed files and verified helpers.</li>
 </ul>
@@ -264,7 +264,7 @@
 <p>The installer creates the chosen folder if needed. It does not install system packages, change KDE settings, or modify your images and videos.</p>
 <h2 id="installation-and-removal-troubleshooting">Installation and Removal Troubleshooting</h2>
 <h3 id="dolphin-does-not-show-an-action">Dolphin does not show an action</h3>
-<p>First verify that all 12 KIMng service-menu files were installed to a KDE service-menu directory and that the installed menu files contain the expected <code>kim_all</code> command. Confirm that the action’s MIME filter matches the selected local file. KDE may require a logout/login or menu-cache refresh. KDE Frameworks 6.29 can prevent Dolphin service submenus from appearing. KIMng keeps its normal submenu structure rather than modifying the menu files to work around this issue. Installation can be verified without relying on submenu display; see the installation instructions above.</p>
+<p>First verify that all 12 KIMng service-menu files were installed to a KDE service-menu directory and that the installed menu files contain the expected installed <code>kim_all</code> or Python controller commands. Confirm that the action’s MIME filter matches the selected local file. KDE may require a logout/login or menu-cache refresh. KDE Frameworks 6.29 can prevent Dolphin service submenus from appearing. KIMng keeps its normal submenu structure rather than modifying the menu files to work around this issue. Installation can be verified without relying on submenu display; see the installation instructions above.</p>
 <h3 id="installation-or-removal-reports-a-conflict">Installation or removal reports a conflict</h3>
 <p>The installer identifies existing KIMng installations using its ownership marker and recognized program files. It also accepts an empty runtime directory left by an interrupted installation. An owned runtime with a missing dispatcher can be repaired by rerunning the installer. An unfamiliar dispatcher, unsafe symbolic link or unrecognized runtime directory still blocks installation. Unrelated files are protected.</p>
 <p>Installation and removal operate one file at a time, not as a single transaction. If installation is interrupted, rerun <code>./install.sh</code>. There is no automatic rollback.</p>

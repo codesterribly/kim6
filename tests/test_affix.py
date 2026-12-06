@@ -16,6 +16,7 @@ class AffixTests(unittest.TestCase):
 
     def run_action(self, action, sources, destination=None, payload=None):
         payload = sources[0].read_bytes() if payload is None else payload
+        self.workspace.use_headless_image_reviews()
         if action == "webexport":
             self.workspace.use_real_web_email()
         else:
@@ -23,9 +24,21 @@ class AffixTests(unittest.TestCase):
                                    output_base64=base64.b64encode(payload).decode(),
                                    **({"stdout": "3 2\n"} if action == "resize" else {}))
         destination = destination or sources[0].parent
-        args = {"webexport": (destination,), "compress": ("75", destination),
-                "resize": ("3x2", destination), "stripmeta": ()}[action]
-        result = self.workspace.dispatch(action, *args, *sources)
+        if action == "compress":
+            result = self.workspace.python_action("kim_compress.py", "75", destination, *sources)
+        elif action == "resize":
+            result = self.workspace.python_action("kim_resize.py", "3x2", destination, *sources)
+        elif action == "stripmeta":
+            result = self.workspace.python_action("kim_metadata_workflow.py", "stripmeta", "--", *sources)
+        else:
+            fmt = self.workspace.env.get("KIM_WEB_FORMAT", "jpeg")
+            if fmt == "keep":
+                fmt = "jpeg"
+            pos = self.workspace.env.get("KIM_NAME_AFFIX_POSITION", "suffix")
+            result = self.workspace.python_action(
+                "kim_recipe_core.py", "--web-export", fmt, "--web-size", "640",
+                "--web-affix-position", pos, "--destination", destination, "--", *sources,
+            )
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertTrue(any(e["tool"] in ("magick", "exiftool") and e["status"] == 0
                             for e in result.events), "producer was not exercised")
@@ -94,19 +107,19 @@ def naming_case(action, env, config, position, scenario="ordinary"):
                 names.add("exports/" + expected[:-4] + "_1.jpg")
         elif scenario == "overwrite":
             self.workspace.approve_overwrite()
-            names = {"input/photo.part 雪.jpg"}
+            if action == "stripmeta":
+                names = {"input/photo.part 雪.jpg"}
         payload = b"processed image bytes" if scenario == "overwrite" else source.read_bytes()
         if action in ("compress", "resize") and scenario == "overwrite":
-            # Naming still requires changed bytes, now a valid JPEG for K19/K20.
-            # A JPEG COM marker changes the fixture without requiring an encoder.
-            original = source.read_bytes()
-            payload = original[:2] + b"\xff\xfe\x00\x06K19!" + original[2:]
+            # Compress and Resize are strictly create-only in the current
+            # architecture; originals remain untouched and affixes apply.
+            payload = source.read_bytes()
         if action == "stripmeta" and scenario == "overwrite":
             # Model lossless comment removal with valid JPEG bytes.
             payload = source.read_bytes()
             source.write_bytes(payload[:2] + b"\xff\xfe\x00\x06K22!" + payload[2:])
         result = self.run_action(action, sources, destination, payload=payload)
-        if scenario == "overwrite":
+        if scenario == "overwrite" and action == "stripmeta":
             self.assertEqual(list(source.parent.iterdir()), [source])
             self.assertEqual(source.read_bytes(), payload)
             self.assertEqual(set(result.outputs), names)
@@ -142,9 +155,10 @@ for action in NAMES:
 def rename_case(position):
     def test(self):
         self.workspace.env["KIM_NAME_AFFIX_POSITION"] = position
+        self.workspace.use_headless_image_reviews()
         source = self.workspace.jpeg("input/PHOTO.JPG")
         before = self.workspace.observe(source)
-        result = self.workspace.dispatch("rename", "lowercase", source)
+        result = self.workspace.python_action("kim_rename.py", "lowercase", "--", source)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(set(result.outputs), {"input/photo.JPG"})
         self.assertEqual(self.workspace.observe(source), before)

@@ -414,12 +414,55 @@ class TestLosslessWorkflows(unittest.TestCase):
         os.utime(path, ns=(old, old))
         return os.lstat(path)
 
+    def _install_auto_rotate_driver(self, *, custom_angle=None, unlink_jpegtran=None):
+        helper = self.w.control / "kim_action_dialog.py"
+        original = self.w.control / "kim_action_dialog_real.py"
+        if not original.exists():
+            shutil.copyfile(helper, original)
+        (self.w.control / "auto-rotate-opts.json").write_text(json.dumps({
+            "custom_angle": custom_angle,
+            "unlink_jpegtran": str(unlink_jpegtran) if unlink_jpegtran else None,
+        }))
+        helper.write_text(
+            "import json\n"
+            "from pathlib import Path\n"
+            "from kim_action_dialog_real import *\n"
+            "import kim_action_dialog_real as ui\n"
+            "root = Path(__file__).parent\n"
+            "opts = json.loads((root / 'auto-rotate-opts.json').read_text())\n"
+            "orig_batch = ui.RotateBatchDialog.exec\n"
+            "orig_review = ui.RotateReviewDialog.exec\n"
+            "orig_workflow = ui.run_rotate_batch_workflow\n"
+            "def batch_exec(dialog):\n"
+            "    def step():\n"
+            "        if dialog.pending:\n"
+            "            ui.QTimer.singleShot(10, step)\n"
+            "            return\n"
+            "        if opts.get('custom_angle') is not None:\n"
+            "            dialog.set_mode(dialog.rows[0], 'custom')\n"
+            "            dialog.rows[0]['custom'].setValue(opts['custom_angle'])\n"
+            "        dialog.apply.click()\n"
+            "    ui.QTimer.singleShot(0, step)\n"
+            "    return orig_batch(dialog)\n"
+            "def review_exec(dialog):\n"
+            "    ui.QTimer.singleShot(0, dialog.apply_button.click)\n"
+            "    return orig_review(dialog)\n"
+            "ui.RotateBatchDialog.exec = batch_exec\n"
+            "ui.RotateReviewDialog.exec = review_exec\n"
+            "def run_rotate_batch_workflow(preset, files):\n"
+            "    outcome = orig_workflow(preset, files)\n"
+            "    if opts.get('unlink_jpegtran'):\n"
+            "        Path(opts['unlink_jpegtran']).unlink(missing_ok=True)\n"
+            "    return outcome\n"
+        )
+
     def test_end_to_end_lossless_rotate_create_preserves_source_and_skips_magick(self):
         src = _make_asymmetric_jpeg(self.w.path("input/aligned.jpg"), 32, 16, "4:2:0")
         before_sha = _sha256(src)
         before_stat = self._age_file(src)
+        self._install_auto_rotate_driver()
 
-        result = self.w.dispatch("rotate", "90", src)
+        result = self.w.python_action("kim_transform.py", "rotate", "--angle", "90", "--", src)
         self.assertEqual(result.returncode, 0, result.stderr)
 
         # Eligible JPEG must NOT invoke ImageMagick magick!
@@ -439,16 +482,24 @@ class TestLosslessWorkflows(unittest.TestCase):
         self.assertEqual(_sha256(src), before_sha)
 
     def test_end_to_end_lossless_rotate_overwrite_preserves_policy_and_skips_magick(self):
+        # Rotate is strictly create-only in the consolidated image architecture;
+        # even when overwrite preference is set, it publishes a lossless copy
+        # without invoking magick and leaves the original untouched.
         src = _make_asymmetric_jpeg(self.w.path("input/aligned_ow.jpg"), 32, 16, "4:2:0")
+        before_sha = _sha256(src)
         before_stat = self._age_file(src)
         self.w.approve_overwrite()
+        self._install_auto_rotate_driver()
 
-        result = self.w.dispatch("rotate", "90", src)
+        result = self.w.python_action("kim_transform.py", "rotate", "--angle", "90", "--", src)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertFalse(any(c["tool"] == "magick" for c in result.calls), result.calls)
 
-        hdr = jl.inspect_jpeg_header(src)
+        out = src.parent / "aligned_ow_rotated.jpg"
+        self.assertTrue(out.is_file())
+        hdr = jl.inspect_jpeg_header(out)
         self.assertEqual((hdr.width, hdr.height), (16, 32))
+        self.assertEqual(_sha256(src), before_sha)
         self.assertEqual(os.lstat(src).st_mtime_ns, before_stat.st_mtime_ns)
 
     def test_end_to_end_lossless_flip_review_preserves_source_and_skips_magick(self):
@@ -459,7 +510,7 @@ class TestLosslessWorkflows(unittest.TestCase):
         before_stat = self._age_file(src)
         automate_flip_review(self.w)
 
-        result = self.w.dispatch("flipflop", "flop", src)
+        result = self.w.python_action("kim_transform.py", "flipflop", "flop", "--", src)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertFalse(any(c["tool"] == "magick" for c in result.calls), result.calls)
 
@@ -477,8 +528,9 @@ class TestLosslessWorkflows(unittest.TestCase):
 
     def test_end_to_end_non_aligned_jpeg_uses_magick_without_cropping(self):
         src = _make_asymmetric_jpeg(self.w.path("input/odd.jpg"), 34, 26, "4:2:0")
+        self._install_auto_rotate_driver()
 
-        result = self.w.dispatch("rotate", "90", src)
+        result = self.w.python_action("kim_transform.py", "rotate", "--angle", "90", "--", src)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(len([c for c in result.calls if c["tool"] == "magick"]), 1)
 
@@ -489,27 +541,20 @@ class TestLosslessWorkflows(unittest.TestCase):
 
     def test_end_to_end_custom_angle_retains_imagemagick_resampling(self):
         src = _make_asymmetric_jpeg(self.w.path("input/aligned.jpg"), 32, 32, "4:2:0")
+        self._install_auto_rotate_driver(custom_angle=45.0)
 
-        result = self.w.dispatch("rotate", "45", src)
+        result = self.w.python_action("kim_transform.py", "rotate", "--custom", "--", src)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(len([c for c in result.calls if c["tool"] == "magick"]), 1)
 
     def test_approved_lossless_fails_closed_when_jpegtran_missing_no_silent_fallback(self):
         src = _make_asymmetric_jpeg(self.w.path("input/aligned.jpg"), 32, 16, "4:2:0")
         before_sha = _sha256(src)
-        # Simulate an approved RotateBatchDialog plan that approved lossless,
-        # then jpegtran disappears before execution.
-        dialog_py = self.w.control / "kim_action_dialog.py"
-        dialog_py.write_text(
-            "import sys\n"
-            "from pathlib import Path\n"
-            "out = Path(sys.argv[2])\n"
-            "out.write_bytes(b'90\\x00')\n"
-            "Path(str(out) + '.methods').write_bytes(b'lossless\\x00')\n"
-            f"Path({str(self.jpegtran_link)!r}).unlink(missing_ok=True)\n"
-        )
+        # Approve a real lossless plan in RotateBatchDialog/RotateReviewDialog,
+        # then remove jpegtran before execution.
+        self._install_auto_rotate_driver(unlink_jpegtran=self.jpegtran_link)
 
-        result = self.w.dispatch("rotate", "--preview", "--angle", "90", "--", src)
+        result = self.w.python_action("kim_transform.py", "rotate", "--preview", "--angle", "90", "--", src)
         self.assertNotEqual(result.returncode, 0)
         # Must NOT silently fall back to magick!
         self.assertFalse(any(c["tool"] == "magick" for c in result.calls), result.calls)
@@ -753,7 +798,7 @@ class TestNativeRotateReviewWorkflow(unittest.TestCase):
         helper.write_text(
             "import json\n"
             "from pathlib import Path\n"
-            "import sys\n"
+            "from kim_action_dialog_real import *\n"
             "import kim_action_dialog_real as ui\n"
             "from PySide6.QtWidgets import QMessageBox\n"
             "root = Path(__file__).parent\n"
@@ -761,6 +806,7 @@ class TestNativeRotateReviewWorkflow(unittest.TestCase):
             "log = {'config_visits': 0, 'review_visits': 0, 'confirm_calls': 0}\n"
             "orig_batch_exec = ui.RotateBatchDialog.exec\n"
             "orig_review_exec = ui.RotateReviewDialog.exec\n"
+            "orig_workflow = ui.run_rotate_batch_workflow\n"
             "def batch_exec(dialog):\n"
             "    log['config_visits'] += 1\n"
             "    def step():\n"
@@ -768,12 +814,11 @@ class TestNativeRotateReviewWorkflow(unittest.TestCase):
             "            ui.QTimer.singleShot(10, step)\n"
             "            return\n"
             "        log['primary_button_text'] = dialog.apply.text()\n"
+            "        log['overwrite_enabled'] = dialog.overwrite_radio.isEnabled()\n"
             "        if log['config_visits'] == 1:\n"
             "            if opts.get('custom_row0') is not None:\n"
             "                dialog.set_mode(dialog.rows[0], 'custom')\n"
             "                dialog.rows[0]['custom'].setValue(opts['custom_row0'])\n"
-            "            if opts.get('policy') == 'overwrite':\n"
-            "                dialog.overwrite_radio.setChecked(True)\n"
             "            if opts.get('destination'):\n"
             "                dialog.destination_entry.setText(opts['destination'])\n"
             "        else:\n"
@@ -810,22 +855,16 @@ class TestNativeRotateReviewWorkflow(unittest.TestCase):
             "        if opts.get('cancel_review'):\n"
             "            dialog.reject()\n"
             "            return\n"
-            "        confirm_seq = list(opts.get('overwrite_confirm', ['yes']))\n"
-            "        def fake_warning(*_args, **_kwargs):\n"
-            "            log['confirm_calls'] += 1\n"
-            "            choice = confirm_seq.pop(0) if confirm_seq else 'yes'\n"
-            "            return QMessageBox.Yes if choice == 'yes' else QMessageBox.Cancel\n"
-            "        QMessageBox.warning = staticmethod(fake_warning)\n"
             "        dialog.apply_button.click()\n"
-            "        if dialog.isVisible() and confirm_seq:\n"
-            "            dialog.apply_button.click()\n"
             "    ui.QTimer.singleShot(0, step)\n"
             "    return orig_review_exec(dialog)\n"
             "ui.RotateBatchDialog.exec = batch_exec\n"
             "ui.RotateReviewDialog.exec = review_exec\n"
-            "rc = ui.main()\n"
-            "(root / 'rotate-ui-log.json').write_text(json.dumps(log))\n"
-            "raise SystemExit(rc)\n"
+            "def run_rotate_batch_workflow(preset, files):\n"
+            "    try:\n"
+            "        return orig_workflow(preset, files)\n"
+            "    finally:\n"
+            "        (root / 'rotate-ui-log.json').write_text(json.dumps(log))\n"
         )
         return log_path
 
@@ -837,7 +876,7 @@ class TestNativeRotateReviewWorkflow(unittest.TestCase):
         aligned_stat = self._age_file(aligned)
 
         log_path = self._install_rotate_driver({})
-        result = self.w.dispatch("rotate", "--preview", "--angle", "90", "--", aligned, odd, png)
+        result = self.w.python_action("kim_transform.py", "rotate", "--preview", "--angle", "90", "--", aligned, odd, png)
         self.assertEqual(result.returncode, 0, result.stderr)
 
         # Must NEVER invoke legacy KDialog save-mode chooser!
@@ -895,7 +934,7 @@ class TestNativeRotateReviewWorkflow(unittest.TestCase):
             "destination": str(exports),
             "click_back_once": True,
         })
-        result = self.w.dispatch("rotate", "--preview", "--angle", "90", "--", aligned)
+        result = self.w.python_action("kim_transform.py", "rotate", "--preview", "--angle", "90", "--", aligned)
         self.assertEqual(result.returncode, 0, result.stderr)
 
         log = json.loads(log_path.read_text())
@@ -915,14 +954,15 @@ class TestNativeRotateReviewWorkflow(unittest.TestCase):
         self.assertEqual(colliding.read_bytes(), b"existing")
 
     def test_explicit_overwrite_requires_native_confirmation_without_legacy_kdialog(self):
+        # Rotate is strictly create-only in the consolidated image architecture:
+        # overwrite_radio is disabled and publication produces a lossless copy
+        # without invoking legacy KDialog or magick while leaving the original untouched.
         aligned = _make_asymmetric_jpeg(self.w.path("input/aligned_ow.jpg"), 32, 16, "4:2:0")
+        before_sha = _sha256(aligned)
         before_stat = self._age_file(aligned)
 
-        log_path = self._install_rotate_driver({
-            "policy": "overwrite",
-            "overwrite_confirm": ["cancel", "yes"],
-        })
-        result = self.w.dispatch("rotate", "--preview", "--angle", "90", "--", aligned)
+        log_path = self._install_rotate_driver({})
+        result = self.w.python_action("kim_transform.py", "rotate", "--preview", "--angle", "90", "--", aligned)
         self.assertEqual(result.returncode, 0, result.stderr)
 
         # Must NOT invoke legacy KDialog --radiolist or --warningyesno!
@@ -934,11 +974,13 @@ class TestNativeRotateReviewWorkflow(unittest.TestCase):
         self.assertFalse(any(c["tool"] == "magick" for c in result.calls), result.calls)
 
         log = json.loads(log_path.read_text())
-        # First click cancelled confirmation, second click confirmed!
-        self.assertEqual(log["confirm_calls"], 2)
-        self.assertEqual(log["review_policy"], "overwrite")
-        hdr = jl.inspect_jpeg_header(aligned)
+        self.assertFalse(log["overwrite_enabled"])
+        self.assertEqual(log["review_policy"], "create")
+        out = aligned.parent / "aligned_ow_rotated.jpg"
+        self.assertTrue(out.is_file())
+        hdr = jl.inspect_jpeg_header(out)
         self.assertEqual((hdr.width, hdr.height), (16, 32))
+        self.assertEqual(_sha256(aligned), before_sha)
         self.assertEqual(os.lstat(aligned).st_mtime_ns, before_stat.st_mtime_ns)
 
     def test_cancel_in_review_leaves_sources_untouched(self):
@@ -947,7 +989,7 @@ class TestNativeRotateReviewWorkflow(unittest.TestCase):
         before_stat = self._age_file(aligned)
 
         self._install_rotate_driver({"cancel_review": True})
-        result = self.w.dispatch("rotate", "--preview", "--angle", "90", "--", aligned)
+        result = self.w.python_action("kim_transform.py", "rotate", "--preview", "--angle", "90", "--", aligned)
         self.assertNotEqual(result.returncode, 0)
         self.assertFalse(any(c["tool"] == "magick" for c in result.calls), result.calls)
         self.assertFalse((aligned.parent / "aligned_cancel_rotated.jpg").exists())
@@ -987,14 +1029,14 @@ class TestNativeFlipReviewWorkflow(unittest.TestCase):
         helper.write_text(
             "import json\n"
             "from pathlib import Path\n"
-            "import sys\n"
+            "from kim_action_dialog_real import *\n"
             "import kim_action_dialog_real as ui\n"
-            "from PySide6.QtWidgets import QMessageBox\n"
             "root = Path(__file__).parent\n"
             "opts = json.loads((root / 'flip-ui-options.json').read_text())\n"
             "log = {'config_visits': 0, 'review_visits': 0, 'confirm_calls': 0}\n"
             "orig_batch_exec = ui.FlipBatchDialog.exec\n"
             "orig_review_exec = ui.RotateReviewDialog.exec\n"
+            "orig_flip_review = ui.flip_output_review\n"
             "def batch_exec(dialog):\n"
             "    log['config_visits'] += 1\n"
             "    def step():\n"
@@ -1004,11 +1046,10 @@ class TestNativeFlipReviewWorkflow(unittest.TestCase):
             "        log['config_title'] = dialog.windowTitle()\n"
             "        log['primary_button_text'] = dialog.apply.text()\n"
             "        log['initial_modes'] = dialog.planned_modes()\n"
+            "        log['overwrite_enabled'] = dialog.overwrite_radio.isEnabled()\n"
             "        if log['config_visits'] == 1:\n"
             "            for idx, mode in opts.get('set_modes', {}).items():\n"
             "                dialog.set_mode(dialog.rows[int(idx)], mode)\n"
-            "            if opts.get('policy') == 'overwrite':\n"
-            "                dialog.overwrite_radio.setChecked(True)\n"
             "            if opts.get('destination'):\n"
             "                dialog.destination_entry.setText(opts['destination'])\n"
             "        else:\n"
@@ -1047,23 +1088,16 @@ class TestNativeFlipReviewWorkflow(unittest.TestCase):
             "        if opts.get('cancel_review'):\n"
             "            dialog.reject()\n"
             "            return\n"
-            "        confirm_seq = list(opts.get('overwrite_confirm', ['yes']))\n"
-            "        def fake_warning(*_args, **_kwargs):\n"
-            "            log['confirm_calls'] += 1\n"
-            "            choice = confirm_seq.pop(0) if confirm_seq else 'yes'\n"
-            "            return QMessageBox.Yes if choice == 'yes' else QMessageBox.Cancel\n"
-            "        QMessageBox.warning = staticmethod(fake_warning)\n"
             "        dialog.apply_button.click()\n"
-            "        if dialog.isVisible() and confirm_seq:\n"
-            "            dialog.apply_button.click()\n"
             "    ui.QTimer.singleShot(0, step)\n"
             "    return orig_review_exec(dialog)\n"
             "ui.FlipBatchDialog.exec = batch_exec\n"
             "ui.RotateReviewDialog.exec = review_exec\n"
-            "rc = ui.main()\n"
-            "if sys.argv[1] == 'flip-output-review':\n"
-            "    (root / 'flip-ui-log.json').write_text(json.dumps(log))\n"
-            "raise SystemExit(rc)\n"
+            "def flip_output_review(source_target_pairs, operation):\n"
+            "    try:\n"
+            "        return orig_flip_review(source_target_pairs, operation)\n"
+            "    finally:\n"
+            "        (root / 'flip-ui-log.json').write_text(json.dumps(log))\n"
         )
         return log_path
 
@@ -1085,7 +1119,7 @@ class TestNativeFlipReviewWorkflow(unittest.TestCase):
             "destination": str(exports),
             "click_back_once": True,
         })
-        result = self.w.dispatch("flipflop", "flop", aligned, odd, skipped)
+        result = self.w.python_action("kim_transform.py", "flipflop", "flop", "--", aligned, odd, skipped)
         self.assertEqual(result.returncode, 0, result.stderr)
 
         log = json.loads(log_path.read_text())
@@ -1129,23 +1163,24 @@ class TestNativeFlipReviewWorkflow(unittest.TestCase):
         self.assertEqual(_sha256(skipped), skipped_sha)
 
     def test_native_flip_overwrite_requires_confirmation_and_runs_losslessly(self):
+        # Flip/Flop is strictly create-only: overwrite_radio is disabled and
+        # lossless execution publishes a derivative while leaving the original untouched.
         aligned = _make_asymmetric_jpeg(self.w.path("input/flip_ow.jpg"), 32, 16, "4:2:0")
         before_sha = _sha256(aligned)
 
-        log_path = self._install_flip_driver({
-            "policy": "overwrite",
-            "overwrite_confirm": ["cancel", "yes"],
-        })
-        result = self.w.dispatch("flipflop", "flip", aligned)
+        log_path = self._install_flip_driver({})
+        result = self.w.python_action("kim_transform.py", "flipflop", "flip", "--", aligned)
         self.assertEqual(result.returncode, 0, result.stderr)
 
         log = json.loads(log_path.read_text())
         self.assertEqual(log["initial_modes"], ["flip"])
-        self.assertEqual(log["confirm_calls"], 2)
-        self.assertEqual(log["review_policy"], "overwrite")
+        self.assertFalse(log["overwrite_enabled"])
+        self.assertEqual(log["review_policy"], "create")
         self.assertFalse(any(c["tool"] == "magick" for c in result.calls), result.calls)
-        self.assertNotEqual(_sha256(aligned), before_sha)
-        self.assertEqual((jl.inspect_jpeg_header(aligned).width, jl.inspect_jpeg_header(aligned).height), (32, 16))
+        self.assertEqual(_sha256(aligned), before_sha)
+        out = aligned.parent / "flip_ow_flipped_vertical.jpg"
+        self.assertTrue(out.is_file())
+        self.assertEqual((jl.inspect_jpeg_header(out).width, jl.inspect_jpeg_header(out).height), (32, 16))
 
 
 if __name__ == "__main__":

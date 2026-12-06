@@ -12,67 +12,67 @@ Actions=010ConvertJPEG;020ConvertPNG;030ConvertWebP;040ConvertAVIF;050ConvertTIF
 [Desktop Action 010ConvertJPEG]
 _Name=Convert to JPEG
 Icon=image-jpeg
-Exec=kim_all convert --preview --format jpg -- %F
+Exec=python3 kim_convert.py --preview --format jpg -- %F
 
 [Desktop Action 020ConvertPNG]
 _Name=Convert to PNG
 Icon=image-png
-Exec=kim_all convert --preview --format png -- %F
+Exec=python3 kim_convert.py --preview --format png -- %F
 
 [Desktop Action 030ConvertWebP]
 _Name=Convert to WebP
 Icon=image-x-generic
-Exec=kim_all convert --preview --format webp -- %F
+Exec=python3 kim_convert.py --preview --format webp -- %F
 
 [Desktop Action 040ConvertAVIF]
 _Name=Convert to AVIF
 Icon=image-x-generic
-Exec=kim_all convert --preview --format avif -- %F
+Exec=python3 kim_convert.py --preview --format avif -- %F
 
 [Desktop Action 050ConvertTIFF]
 _Name=Convert to TIFF
 Icon=image-tiff
-Exec=kim_all convert --preview --format tiff -- %F
+Exec=python3 kim_convert.py --preview --format tiff -- %F
 
 [Desktop Action 060ConvertGIF]
 _Name=Convert to GIF
 Icon=image-gif
-Exec=kim_all convert --preview --format gif -- %F
+Exec=python3 kim_convert.py --preview --format gif -- %F
 
 [Desktop Action 070ConvertHEIC]
 _Name=Convert to HEIC/HEIF
 Icon=image-x-generic
-Exec=kim_all convert --preview --format heic -- %F
+Exec=python3 kim_convert.py --preview --format heic -- %F
 
 [Desktop Action 080ConvertPDF]
 _Name=Convert to PDF
 Icon=application-pdf
-Exec=kim_all convert --preview --format pdf -- %F
+Exec=python3 kim_convert.py --preview --format pdf -- %F
 
 [Desktop Action 090ConvertJXL]
 _Name=Convert to JPEG XL
 Icon=image-x-generic
-Exec=kim_all convert --preview --format jxl -- %F
+Exec=python3 kim_convert.py --preview --format jxl -- %F
 
 [Desktop Action 100ConvertJP2Lossless]
 _Name=Convert to JPEG 2000 (lossless)
 Icon=image-x-generic
-Exec=kim_all convert --preview --format jp2 --jp2-mode lossless -- %F
+Exec=python3 kim_convert.py --preview --format jp2 --jp2-mode lossless -- %F
 
 [Desktop Action 110ConvertJP2Lossy]
 _Name=Convert to JPEG 2000 (lossy)
 Icon=image-x-generic
-Exec=kim_all convert --preview --format jp2 --jp2-mode lossy -- %F
+Exec=python3 kim_convert.py --preview --format jp2 --jp2-mode lossy -- %F
 
 [Desktop Action 120ConvertBMP]
 _Name=Convert to BMP
 Icon=image-bmp
-Exec=kim_all convert --preview --format bmp --bmp5 -- %F
+Exec=python3 kim_convert.py --preview --format bmp --bmp5 -- %F
 
 [Desktop Action 130ConvertCustom]
 _Name=Convert custom…
 Icon=image-x-generic
-Exec=kim_all convert --preview --custom-format -- %F
+Exec=python3 kim_convert.py --preview --custom-format -- %F
 
 [Desktop Action 140PDFPages]
 _Name=Convert PDF pages to images…

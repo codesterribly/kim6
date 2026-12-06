@@ -523,7 +523,7 @@ def filter_png(data: bytes, mode: str, remove_ai=False) -> tuple[bytes, int]:
     return bytes(result), discarded
 
 
-def icc_chunks(data):
+def selected_chunks(data, kinds):
     if not data.startswith(SIG):
         raise ValueError("not PNG")
 
@@ -548,8 +548,8 @@ def icc_chunks(data):
         if binascii.crc32(kind + payload) & 0xffffffff != crc:
             raise ValueError("invalid chunk CRC")
 
-        if kind == b"iCCP":
-            found.append(payload)
+        if kind in kinds:
+            found.append((kind, payload))
 
         pos = end
 
@@ -560,6 +560,11 @@ def icc_chunks(data):
     if not ended or pos != len(data):
         raise ValueError("invalid PNG termination")
 
+    return found
+
+
+def icc_chunks(data):
+    found = [payload for _, payload in selected_chunks(data, {b'iCCP'})]
     if len(found) > 1:
         raise ValueError("multiple ICC chunks")
 

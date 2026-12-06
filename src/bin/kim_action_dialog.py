@@ -53,8 +53,10 @@ def configure_resize_dimension_table(table, settings=False):
             item.setFont(item_font)
             item.setTextAlignment(Qt.AlignCenter)
 
+    centered_columns = (1, 2) if settings else (2, 3, 4)
+
     for row in range(table.rowCount()):
-        for column in (1, 2):
+        for column in centered_columns:
             item = table.item(row, column)
 
             if item is not None:
@@ -180,6 +182,7 @@ class SourceHeaders(QThread):
     """Inspect individual sources without losing a mixed selection."""
 
     compression_progress = Signal(int, int, str, object, str)
+    header_progress = Signal(int, int, str, object, str)
 
     def __init__(self, files, parent):
         super().__init__(parent)
@@ -217,7 +220,8 @@ class SourceHeaders(QThread):
             with inspection_context(
                 cancelled=self.isInterruptionRequested
             ):
-                for filename in self.files:
+                total = len(self.files)
+                for index, filename in enumerate(self.files, 1):
                     if self.isInterruptionRequested():
                         break
 
@@ -242,6 +246,10 @@ class SourceHeaders(QThread):
                             if preliminary is not None:
                                 self.headers[path] = preliminary
                                 self.stamps[path] = stamp(info)
+                                if not self.isInterruptionRequested():
+                                    self.header_progress.emit(
+                                        index, total, path, preliminary, ''
+                                    )
                                 continue
                         result = run_process([
                             'exiftool',
@@ -327,21 +335,25 @@ class SourceHeaders(QThread):
                                 'Source changed during inspection'
                             )
 
-                        if (
-                            getattr(self.parent(), 'kind', None) == 'resize'
-                            and len(sys.argv) >= 3
-                            and sys.argv[1] in ('resize', 'percent')
-                            and Path(sys.argv[2]).name == 'options'
-                        ):
-                            try:
-                                resize_frame_inspection(
-                                    path,
-                                    Path(sys.argv[2]).parent,
-                                )
-                            except Exception:
-                                # Final review retains its existing
-                                # fail-closed inspection handling.
-                                pass
+                        if getattr(self.parent(), 'kind', None) == 'resize':
+                            cache_dir = getattr(self.parent(), 'cache_dir', None)
+                            if (
+                                cache_dir is None
+                                and len(sys.argv) >= 3
+                                and sys.argv[1] in ('resize', 'percent')
+                                and Path(sys.argv[2]).name == 'options'
+                            ):
+                                cache_dir = Path(sys.argv[2]).parent
+                            if cache_dir is not None:
+                                try:
+                                    resize_frame_inspection(
+                                        path,
+                                        cache_dir,
+                                    )
+                                except Exception:
+                                    # Final review retains its existing
+                                    # fail-closed inspection handling.
+                                    pass
 
                         self.stamps[path] = stamp(after)
 
@@ -357,6 +369,15 @@ class SourceHeaders(QThread):
                             raise
 
                         self.problems[path] = str(exc)
+
+                    if not self.isInterruptionRequested():
+                        self.header_progress.emit(
+                            index,
+                            total,
+                            path,
+                            self.headers.get(path),
+                            self.problems.get(path, ''),
+                        )
 
         except Exception as exc:
             self.error = str(exc)
@@ -622,10 +643,11 @@ class GeometryPlan(QThread):
         started = time.monotonic()
 
         try:
-            workspace = None
+            workspace = getattr(self.parent(), 'cache_dir', None)
 
             if (
-                len(sys.argv) >= 3
+                workspace is None
+                and len(sys.argv) >= 3
                 and sys.argv[1] in ("resize", "percent")
                 and Path(sys.argv[2]).name == "options"
             ):
@@ -797,10 +819,11 @@ class ConvertSettingsInspection(QThread):
 
 class ActionDialog(QDialog):
     def __init__(self, kind, files=(), parent=None, policy='create', preset='custom',
-                 resume_options=None):
+                 resume_options=None, cache_dir=None):
         super().__init__(parent); self.policy=policy; self.kind=kind; self.files=list(files); self.values=[]; self.fields={}
         self.compression_preset=preset
         self._compression_resume_options=resume_options
+        self.cache_dir = Path(cache_dir) if cache_dir else None
         if kind == 'compress' and not self.files:
             raise ValueError(
                 'Compress received no selected files from Dolphin'
@@ -941,15 +964,24 @@ class ActionDialog(QDialog):
             self.resize_summary = QLabel()
             self.resize_summary.setWordWrap(True)
             self.layout.addWidget(self.resize_summary)
+            from PySide6.QtWidgets import QProgressBar
+            self.resize_progress = QProgressBar()
+            self.resize_progress.setRange(0, max(1, len(self.files)))
+            self.resize_progress.setValue(0)
+            self.resize_progress.setTextVisible(False)
+            self.resize_progress.setMaximumHeight(12)
+            self.layout.addWidget(self.resize_progress)
             self.preview.hide()
             self.resize_table.show()
 
+            file_count = len(self.files)
             self.resize_heading.setText(
-                f"Preview changes: {len(self.files)} selected images"
+                f"Preview changes: {file_count} image"
+                + ("s" if file_count != 1 else "")
             )
 
             self.resize_summary.setText(
-                "Inspecting selected images…"
+                f"Inspecting images: 0 of {file_count}"
             )
 
             self.resize_summary.setMinimumHeight(
@@ -1091,7 +1123,7 @@ class ActionDialog(QDialog):
             self.form.setVerticalSpacing(8)
             self.form.setHorizontalSpacing(12)
 
-            self.apply.setText('Review Changes')
+            self.apply.setText('Review Changes…')
             style_button_box(self.buttons, workflow_colors=True)
             self.choice('format','Output format',[(f.upper(),f) for f in ('jpeg','png','webp','avif','heic','bmp','gif','pdf','tiff','jp2','jxl')])
             self.configure_convert_formats()
@@ -1298,7 +1330,7 @@ class ActionDialog(QDialog):
             self.compression_stack.setFixedHeight(
                 self.compression_stack.currentWidget().sizeHint().height()
             )
-            self.apply.setText('Review Changes')
+            self.apply.setText('Review Changes…')
             style_button(self.apply, 'review', workflow_colors=True)
             style_button(self.buttons.button(QDialogButtonBox.Cancel), 'cancel', workflow_colors=True)
 
@@ -1319,7 +1351,7 @@ class ActionDialog(QDialog):
                 'KIMng - Set creator/copyright/usage'
             )
             self.resize(620, 230)
-            self.apply.setText('Review changes')
+            self.apply.setText('Review Changes…')
             self.apply.setIcon(QIcon.fromTheme(
                 'dialog-ok-apply',
                 self.style().standardIcon(
@@ -1381,7 +1413,7 @@ class ActionDialog(QDialog):
             )
             self.preview.hide()
         elif kind=='strip':
-            self.choice('mode','Remove',[('Descriptive Metadata (keep color and orientation)','all'),('GPS Location','gps'),('Recognized AI Metadata','ai')])
+            self.choice('mode','Metadata to remove',[('GPS location metadata','gps'),('AI metadata','ai'),('Descriptive metadata','all')])
             self.form.addRow('Full removal in Recipes',with_help(QLabel('Recipes also offers Remove All Metadata, including ICC.'),'strip'))
         elif kind=='rename':
             self.rename_policy_widget = QWidget(self)
@@ -1406,7 +1438,7 @@ class ActionDialog(QDialog):
                 'Save renamed images', self.rename_policy_widget
             )
             self.choice('method','Method',[(label,value) for label,value in [('Sequential numbering','sequential'),('Rename using Image Capture Date','exifdate'),('Lowercase','lowercase'),('Uppercase','uppercase'),('Spaces to dashes','spacestodash'),('Spaces to underscores','spacestounderscore'),('Underscores to spaces','underscorestospace'),('Dashes to spaces','dashestospace'),('Add prefix','addprefix'),('Add suffix','addsuffix'),('Replace text','overwrite')]])
-            for field,label,default in [('value','Base name','photo_'),('replacement','Replace with','')]:
+            for field,label,default in [('value','Base name','image_'),('replacement','Replace with','')]:
                 self.fields[field]=QLineEdit(default); self.form.addRow(label,self.fields[field])
             self.spin('start','Starting number',0,1000000000,1); self.spin('padding','Minimum digits',1,18,3)
             self.choice('date_format','Date format',[('YYYYMMDD_HHMMSS','compact'),('YYYY-MM-DD_HH-MM-SS','iso'),('YYYY-DD-MM_HH-MM-SS','day_first'),('IMG-YYYYMMDD_HHMMSS','camera')])
@@ -1417,62 +1449,80 @@ class ActionDialog(QDialog):
             self.rename_table=self.rename_view.table
             self.layout.insertWidget(self.layout.indexOf(self.preview),self.rename_view,1)
             self.resize(830,610)
-            self.apply.setText('Apply changes')
+            self.apply.setText('Review Changes…')
             self.rename_approved=None; self.rename_pending=False
             self.preview.setMaximumHeight(75)
             self.preview.hide()
             self.update_rename_controls()
-            self.fields['directory'] = QLineEdit()
-            self.fields['directory'].setPlaceholderText(
-                'Beside each source (leave empty)'
+            from kim_review_ui import DestinationControls, DestinationReviewLifecycle
+
+            from kim_destination import preferred_destination_from_settings
+
+            initial_directory = preferred_destination_from_settings(validate=False)
+            controls = DestinationControls(
+                initial_directory, str(Path(self.files[0]).parent),
+                'Rename destination', parent=self,
             )
-            self.fields['directory'].setAccessibleName(
-                'Shared destination directory'
+            self.fields['directory'] = controls.entry
+            self.layout.insertWidget(self.layout.indexOf(self.buttons), controls)
+            self.rename_destination = DestinationReviewLifecycle(
+                controls, self, invalidate=self.invalidate_rename,
+                replan=lambda _: self.refresh(), unchanged=self.refresh,
+            )
+            self.message.clear()
+            self.message.hide()
+
+            self.rename_view.setSizePolicy(
+                QSizePolicy.Expanding,
+                QSizePolicy.Expanding,
             )
 
-            self.rename_destination_label = QLabel(
-                'Destination: Beside each source'
+            rename_layout = self.rename_view.layout()
+            rename_layout.setContentsMargins(0, 0, 0, 0)
+            rename_layout.setSpacing(6)
+
+            self.rename_view.summary.setMinimumHeight(0)
+            self.rename_view.summary.setMaximumHeight(16777215)
+            self.rename_view.summary.setSizePolicy(
+                QSizePolicy.Preferred,
+                QSizePolicy.Maximum,
             )
-            destination_row = QHBoxLayout()
-            destination_row.addWidget(
-                self.fields['directory'], 1
+            self.rename_view.summary.setAlignment(
+                Qt.AlignLeft | Qt.AlignTop
             )
 
-            browse = QPushButton('Change destination…')
-            browse.clicked.connect(self.browse)
-            destination_row.addWidget(browse)
+            self.rename_table.setMinimumHeight(150)
+            self.rename_table.setMaximumHeight(16777215)
+            self.rename_table.setSizePolicy(
+                QSizePolicy.Expanding,
+                QSizePolicy.Expanding,
+            )
 
-            bottom = self.layout.indexOf(self.buttons)
-            self.layout.insertWidget(
-                bottom, self.rename_destination_label
+            rename_layout.setStretchFactor(
+                self.rename_table, 1
             )
-            self.layout.insertLayout(
-                bottom + 1, destination_row
+
+            self.layout.setStretchFactor(
+                self.rename_view, 1
             )
-            self.fields['directory'].textChanged.connect(
-                lambda value: self.rename_destination_label.setText(
-                    'Destination: ' + (
-                        value.strip() or 'Beside each source'
-                    )
-                )
-            )
-            self.message.setText(
-                'Review the proposed filenames below. '
-                'Creating copies preserves originals. '
-                'Renaming originals requires explicit confirmation.'
-            )
+
+            self.setWindowTitle('KIMng - Rename images')
         self.timer=QTimer(self); self.timer.setSingleShot(True); self.timer.setInterval(100); self.timer.timeout.connect(self.refresh)
         if kind == 'rename':
             self.rename_create.toggled.connect(
-                lambda checked: checked and self.timer.start()
+                lambda checked: checked and self.schedule_rename()
             )
             self.rename_overwrite.toggled.connect(
-                lambda checked: checked and self.timer.start()
+                lambda checked: checked and self.schedule_rename()
             )
 
         for widget in self.fields.values():
             signal=widget.textChanged if isinstance(widget,QLineEdit) else widget.currentIndexChanged if isinstance(widget,QComboBox) else widget.toggled if isinstance(widget,QCheckBox) else widget.valueChanged
-            signal.connect(lambda *_: self.timer.start())
+            if kind == 'rename':
+                if widget is not self.fields['directory']:
+                    signal.connect(self.schedule_rename)
+            else:
+                signal.connect(lambda *_: self.timer.start())
         if kind in ('resize','percent','compress') and self.files:
             self.worker = SourceHeaders(self.files, self)
             self.worker.finished.connect(self.headers_finished)
@@ -1484,6 +1534,10 @@ class ActionDialog(QDialog):
                     0, self.start_compression_inspection
                 )
             else:
+                if kind == 'resize':
+                    self.worker.header_progress.connect(
+                        self.update_resize_inspection
+                    )
                 self.worker.start()
         if kind == 'convert':
             self.populate_convert_inventory()
@@ -1547,12 +1601,79 @@ class ActionDialog(QDialog):
             self.layout.indexOf(self.buttons),
             self.compress_table,1
         )
-        self.compress_pending=[]
         from kim_image_cache import OriginalImageCache
+        from kim_review_ui import InventoryThumbnailScheduler
+        from kim_photo_selection import read_thumbnail
+        from kim_preview import review_icon
+        from kim_process import check_source
 
         self.compression_original_cache = OriginalImageCache()
-        self.compression_thumbnails_loaded = set()
 
+        def _settings_thumb_key(item):
+            key = item.data(Qt.UserRole)
+            if not key:
+                key = item.toolTip().splitlines()[0] if item.toolTip() else ""
+            return str(key) if key else None
+
+        def _settings_thumb_prepare(filename, _item):
+            expected = self.header_stamps.get(filename)
+            return (tuple(expected),) if expected is not None else (None,)
+
+        def _settings_thumb_render(filename, payload):
+            (expected,) = payload
+            if expected is not None:
+                check_source(Path(filename), expected)
+                image = self.compression_original_cache.thumbnail(
+                    filename, expected, QSize(84, 64)
+                )
+                check_source(Path(filename), expected)
+                return image, expected
+            image, _ = read_thumbnail(filename, QSize(84, 64))
+            return image, None
+
+        def _settings_thumb_apply(filename, item, value, error):
+            try:
+                image, expected = value if value is not None else (None, None)
+                if expected is not None:
+                    check_source(Path(filename), expected)
+                if image is not None and not image.isNull():
+                    item.setIcon(
+                        review_icon(
+                            image,
+                            self.kind == "compress"
+                            and filename not in self.compress_eligible,
+                        )
+                    )
+                elif error:
+                    item.setToolTip(
+                        item.toolTip()
+                        + "\nThumbnail unavailable: "
+                        + error
+                    )
+            except Exception as exc:
+                item.setToolTip(
+                    item.toolTip()
+                    + "\nThumbnail unavailable: "
+                    + str(exc)
+                )
+            return True
+
+        self._compression_thumbnail_scheduler = InventoryThumbnailScheduler(
+            self.compress_table,
+            self,
+            render_fn=_settings_thumb_render,
+            apply_fn=_settings_thumb_apply,
+            key_fn=_settings_thumb_key,
+            prepare_fn=_settings_thumb_prepare,
+            is_eligible_fn=lambda: (
+                not self.closing
+                and self.worker is None
+                and not getattr(self, "_thumbnail_shutdown", False)
+            ),
+            buffer=2,
+            fallback_rows=6,
+            interval_ms=20,
+        )
 
         self.compression_details = QPushButton('Show details')
         self.compression_details.setAutoDefault(False)
@@ -1577,17 +1698,6 @@ class ActionDialog(QDialog):
         self.layout.insertWidget(
             self.layout.indexOf(self.compress_table),
             self.compression_details_panel,
-        )
-
-        self.compression_thumbnail_timer = QTimer(self)
-        self.compression_thumbnail_timer.setSingleShot(True)
-        self.compression_thumbnail_timer.setInterval(20)
-        self.compression_thumbnail_timer.timeout.connect(
-            self.load_compression_thumbnail
-        )
-
-        self.compress_table.verticalScrollBar().valueChanged.connect(
-            self.schedule_compression_thumbnails
         )
 
         from PySide6.QtWidgets import QProgressBar
@@ -1910,7 +2020,7 @@ class ActionDialog(QDialog):
             74
         )
 
-        self.compression_thumbnails_loaded.clear()
+        self._compression_thumbnail_scheduler.invalidate()
 
         count = len(self.files)
         inspected = len(self.headers)
@@ -1931,11 +2041,10 @@ class ActionDialog(QDialog):
 
     def populate_compression_types(self):
         from collections import Counter
-        problems = getattr(self, 'header_errors', {})
         counts = Counter(
             record[2]
-            for path, record in self.headers.items()
-            if path not in problems
+            for record in self.headers.values()
+            if record and len(record) > 2 and record[2]
         )
         previous=self.compression_type.currentData()
         self.compression_type.blockSignals(True)
@@ -1948,8 +2057,7 @@ class ActionDialog(QDialog):
         for kind, label in (('JPEG', 'JPEG'), ('PNG', 'PNG'), ('WEBP', 'WebP'), ('AVIF', 'AVIF')):
             count = counts[kind]
             if count:
-                noun = 'image' if count == 1 else 'images'
-                self.compression_type.addItem(f'{label} ({count} {noun})', kind)
+                self.compression_type.addItem(f'{label} ({count})', kind)
         if previous is not None:
             index=self.compression_type.findData(previous)
             if index>=0: self.compression_type.setCurrentIndex(index)
@@ -1962,15 +2070,13 @@ class ActionDialog(QDialog):
             review_row_style,
         )
 
+        self._compression_thumbnail_scheduler.reset_inventory()
         self.compress_table.setUpdatesEnabled(False)
         self.compress_table.setSortingEnabled(False)
 
         self.compress_table.setRowCount(
             len(self.files)
         )
-
-        self.compress_pending = []
-        self.compression_thumbnails_loaded.clear()
 
         # Each item is rebound below to its actual source.
         # Never retain an icon belonging to a previous row.
@@ -2054,6 +2160,9 @@ class ActionDialog(QDialog):
                     path + '\\n' + explanation
                 )
 
+                if column == 0:
+                    self._compression_thumbnail_scheduler.bind_item(path, item)
+
             review_row_style(
                 self.compress_table,
                 index,
@@ -2084,45 +2193,30 @@ class ActionDialog(QDialog):
 
     def show_compression_inspection_details(self):
         """Expand inspection diagnostics inside Settings."""
-        from collections import Counter
-
         panel = self.compression_details_panel
         visible = not panel.isVisible()
 
         if visible:
             problems = getattr(self, 'header_errors', {})
-            counts = Counter(problems.values())
-
-            lines = [
-                f'{count} image(s): {reason}'
-                for reason, count in counts.most_common()
-            ]
-
-            if self.kind == 'convert':
-                lines.extend([
-                    '',
-                    'Conversion compatibility and metadata impacts '
-                    'are checked in Review Changes.',
-                ])
-            else:
-                lines.extend([
-                    '',
-                    'Eligible images retain their original format.',
-                    'EXIF and ICC profiles are preserved.',
-                ])
+            lines = []
 
             if problems:
-                lines.extend([
-                    '',
-                    'Individual inspection diagnostics:'
+                lines.append(
+                    f'Inspection issues ({len(problems)})'
                     if self.kind == 'convert'
-                    else 'Individual blocked images:',
-                ])
-
+                    else f'Blocked images ({len(problems)})'
+                )
                 lines.extend(
                     f'{Path(path).name}: {reason}'
                     for path, reason in problems.items()
                 )
+            elif self.kind == 'convert':
+                lines.append(
+                    'Conversion compatibility and metadata impacts '
+                    'are checked in Review Changes.'
+                )
+            else:
+                lines.append('No blocked images.')
 
             panel.setPlainText(chr(10).join(lines))
 
@@ -2173,179 +2267,30 @@ class ActionDialog(QDialog):
 
 
     def schedule_compression_thumbnails(self, *_):
-        from kim_review_ui import visible_inventory_rows
-        from PySide6.QtCore import Qt
+        self._compression_thumbnail_scheduler.schedule()
 
-        if (
-            self.closing
-            or self.worker is not None
-            or getattr(self, "_thumbnail_shutdown", False)
-        ):
+    def update_resize_inspection(self, completed, total, path, record, problem):
+        if self.closing or self.kind != 'resize':
             return
-
-        table = self.compress_table
-        pending = []
-        seen = set()
-
-        for row in visible_inventory_rows(
-            table,
-            buffer=2,
-            fallback_rows=6,
-        ):
-            if table.isRowHidden(row):
-                continue
-
-            item = table.item(row, 0)
-
-            if item is None:
-                continue
-
-            filename = item.data(Qt.UserRole)
-
-            if not filename:
-                filename = item.toolTip().splitlines()[0] if item.toolTip() else ""
-
-            filename = str(filename)
-
-            if not filename or filename in seen:
-                continue
-
-            seen.add(filename)
-
-            if filename in self.compression_thumbnails_loaded:
-                continue
-
-            pending.append(filename)
-
-        self.compress_pending = pending
-
-        if (
-            pending
-            and getattr(self, "_settings_thumbnail_active", None) is None
-        ):
-            self.compression_thumbnail_timer.start()
-
-
-    def load_compression_thumbnail(self):
-        from pathlib import Path
-        from PySide6.QtCore import QSize, Qt
-        from kim_review_ui import ReviewPreviewTask
-        from kim_photo_selection import read_thumbnail
-        from kim_process import check_source
-        from kim_preview import review_icon
-
-        if (
-            self.closing
-            or self.worker is not None
-            or getattr(self, "_thumbnail_shutdown", False)
-            or not self.compress_pending
-            or getattr(self, "_settings_thumbnail_active", None) is not None
-        ):
-            return
-
-        filename = str(self.compress_pending.pop(0))
-
-        if filename in self.compression_thumbnails_loaded:
-            if self.compress_pending:
-                self.compression_thumbnail_timer.start()
-            return
-
-        expected = self.header_stamps.get(filename)
-
-        if expected is not None:
-            expected = tuple(expected)
-
-        cache = self.compression_original_cache
-
-        def render():
-            if expected is not None:
-                check_source(Path(filename), expected)
-
-                image = cache.thumbnail(
-                    filename, expected, QSize(84, 64)
-                )
-
-                check_source(Path(filename), expected)
-                return image
-
-            image, _ = read_thumbnail(
-                filename, QSize(84, 64)
+        if hasattr(self, 'resize_progress'):
+            self.resize_progress.setRange(0, max(1, total))
+            self.resize_progress.setValue(completed)
+            self.resize_progress.show()
+        if hasattr(self, 'resize_summary'):
+            self.resize_summary.setText(
+                f"Inspecting images: {completed} of {total}"
             )
-
-            return image
-
-        def completed(task, image, error, cancelled):
-            if getattr(
-                self, "_settings_thumbnail_active", None
-            ) is not task:
-                return
-
-            self._settings_thumbnail_active = None
-
-            if (
-                self.closing
-                or getattr(self, "_thumbnail_shutdown", False)
-            ):
-                return
-
-            if not cancelled:
-                self.compression_thumbnails_loaded.add(filename)
-
-                table = self.compress_table
-
-                for row in range(table.rowCount()):
-                    item = table.item(row, 0)
-
-                    if item is None:
-                        continue
-
-                    current = item.data(Qt.UserRole)
-
-                    if not current:
-                        current = (
-                            item.toolTip().splitlines()[0]
-                            if item.toolTip() else ""
-                        )
-
-                    if str(current) != filename:
-                        continue
-
-                    try:
-                        if expected is not None:
-                            check_source(Path(filename), expected)
-
-                        if image is not None and not image.isNull():
-                            item.setIcon(
-                                review_icon(
-                                    image,
-                                    self.kind == "compress"
-                                    and filename not in self.compress_eligible,
-                                )
-                            )
-                        elif error:
-                            item.setToolTip(
-                                item.toolTip()
-                                + "\nThumbnail unavailable: "
-                                + error
-                            )
-
-                    except Exception as exc:
-                        item.setToolTip(
-                            item.toolTip()
-                            + "\nThumbnail unavailable: "
-                            + str(exc)
-                        )
-
-                    break
-
-            self.schedule_compression_thumbnails()
-
-        task = ReviewPreviewTask(
-            render, completed, self
-        )
-
-        self._settings_thumbnail_active = task
-        task.start()
+            self.resize_summary.show()
+        row = completed - 1
+        if hasattr(self, 'resize_table') and 0 <= row < self.resize_table.rowCount():
+            orig_item = self.resize_table.item(row, 1)
+            if orig_item is not None:
+                if record and record[0] and record[1]:
+                    orig_item.setText(f"{int(record[0])} × {int(record[1])}")
+                elif problem:
+                    orig_item.setText("Unavailable")
+                    orig_item.setToolTip(problem)
+                orig_item.setTextAlignment(Qt.AlignCenter)
 
     def headers_finished(self):
         worker, self.worker = self.worker, None
@@ -2363,6 +2308,9 @@ class ActionDialog(QDialog):
         if self.closing:
             super().reject()
             return
+
+        if self.kind == 'resize' and hasattr(self, 'resize_progress'):
+            self.resize_progress.hide()
 
         if self.kind != 'compress':
             self.refresh()
@@ -2388,7 +2336,7 @@ class ActionDialog(QDialog):
         )
         self.compression_inspection_progress.hide()
 
-        self.compression_thumbnails_loaded.clear()
+        self._compression_thumbnail_scheduler.invalidate()
         self.compression_details.setVisible(True)
         self.populate_compression_types()
         self.refresh()
@@ -2457,9 +2405,16 @@ class ActionDialog(QDialog):
 
     def reset_setting(self,key): self.fields[key].setText(copyright_settings()[key])
 
-    def browse(self):
-        directory=QFileDialog.getExistingDirectory(self,'Rename destination')
-        if directory: self.fields['directory'].setText(directory)
+    def invalidate_rename(self):
+        self.rename_approved = None
+        self.apply.setEnabled(False)
+        if self.worker:
+            self.rename_pending = True
+            self.worker.requestInterruption()
+
+    def schedule_rename(self, *_):
+        self.invalidate_rename()
+        self.timer.start()
 
     def update_resize_controls(self, *_):
         """Show only controls used by the selected sizing method."""
@@ -2523,6 +2478,12 @@ class ActionDialog(QDialog):
             if (w, h) == (new_w, new_h):
                 skipped.append(index)
 
+        if (
+            hasattr(self, "_resize_thumbnail_scheduler")
+            and self.resize_table.rowCount() != len(values)
+        ):
+            self._resize_thumbnail_scheduler.reset_inventory()
+
         update_review_table_values(
             self.resize_table,
             values,
@@ -2530,26 +2491,28 @@ class ActionDialog(QDialog):
         )
 
         for index, row in enumerate(rows):
-            self.resize_table.item(index, 0).setToolTip(
-                str(row[0])
-            )
+            item = self.resize_table.item(index, 0)
+            source_path = str(row[0])
+            item.setData(Qt.UserRole, source_path)
+            item.setToolTip(source_path)
+            if hasattr(self, "_resize_thumbnail_scheduler"):
+                self._resize_thumbnail_scheduler.bind_item(source_path, item)
 
         count = len(rows)
 
         self.resize_heading.setText(
-            f"Preview changes: {count} selected image"
+            f"Preview changes: {count} image"
             + ("s" if count != 1 else "")
         )
 
-        changing = count - len(skipped)
-        summary = f"{changing} proposed"
-
         if skipped:
-            summary += f"; {len(skipped)} unchanged"
-
-        self.resize_summary.setText(
-            summary + ". Eligibility checked in Review Changes."
-        )
+            self.resize_summary.setText(
+                f"{len(skipped)} unchanged (will be skipped in Review Changes)."
+            )
+            self.resize_summary.show()
+        else:
+            self.resize_summary.clear()
+            self.resize_summary.hide()
 
         configure_resize_dimension_table(
             self.resize_table,
@@ -2563,13 +2526,11 @@ class ActionDialog(QDialog):
 
     def schedule_resize_thumbnails(self):
         from pathlib import Path
-        from PySide6.QtCore import QSize, QTimer
-        from kim_photo_selection import read_thumbnail
+        from PySide6.QtCore import QSize
+        from PySide6.QtWidgets import QHeaderView
+        from kim_image_cache import OriginalImageCache
         from kim_preview import review_icon, fit_review_table
-        from kim_review_ui import (
-            ReviewPreviewTask,
-            visible_inventory_rows,
-        )
+        from kim_review_ui import InventoryThumbnailScheduler
         from kim_process import check_source
 
         if (
@@ -2581,148 +2542,74 @@ class ActionDialog(QDialog):
         table = self.resize_table
         table.setIconSize(QSize(84, 64))
 
-        if not hasattr(self, "_resize_thumbnail_cache"):
-            self._resize_thumbnail_cache = {}
+        if not hasattr(self, "_resize_original_cache"):
+            self._resize_original_cache = OriginalImageCache()
 
-        cache = self._resize_thumbnail_cache
+        if not hasattr(self, "_resize_thumbnail_scheduler"):
+            def _resize_key(item):
+                key = item.data(Qt.UserRole)
+                return str(key) if key else None
 
-        if not hasattr(self, "_resize_thumbnail_timer"):
-            timer = QTimer(self)
-            timer.setSingleShot(True)
-            timer.setInterval(20)
+            def _resize_prepare(filename, _item):
+                expected = self.header_stamps.get(filename)
+                if expected is None:
+                    # Header inspection has not arrived yet; skip without
+                    # marking failed or spinning a retry loop.
+                    return None
+                return tuple(expected)
 
-            timer.timeout.connect(
-                self.schedule_resize_thumbnails
-            )
+            def _resize_render(filename, expected):
+                check_source(Path(filename), expected)
+                image = self._resize_original_cache.thumbnail(
+                    filename, expected, QSize(84, 64)
+                )
+                check_source(Path(filename), expected)
+                return image, expected
 
-            self._resize_thumbnail_timer = timer
+            def _resize_apply(filename, item, value, error):
+                try:
+                    image, expected = value if value is not None else (None, None)
+                    if expected is not None:
+                        check_source(Path(filename), expected)
+                    if image is not None and not image.isNull():
+                        item.setIcon(review_icon(image, False))
+                    elif error:
+                        item.setToolTip(
+                            filename + "\nThumbnail unavailable: " + error
+                        )
+                except Exception as exc:
+                    item.setToolTip(
+                        filename + "\nThumbnail unavailable: " + str(exc)
+                    )
+                # Terminal success or failure: mark settled to avoid retry loops.
+                return True
 
-            def scroll_changed(*_):
-                if not getattr(
-                    self, "_thumbnail_shutdown", False
-                ):
-                    timer.start()
-
-            table.verticalScrollBar().valueChanged.connect(
-                scroll_changed
+            self._resize_thumbnail_scheduler = InventoryThumbnailScheduler(
+                table,
+                self,
+                render_fn=_resize_render,
+                apply_fn=_resize_apply,
+                key_fn=_resize_key,
+                prepare_fn=_resize_prepare,
+                is_eligible_fn=lambda: (
+                    not self.closing
+                    and not getattr(self, "_thumbnail_shutdown", False)
+                ),
+                buffer=2,
+                fallback_rows=6,
+                interval_ms=20,
             )
 
         if getattr(
             self, "_resize_thumbnail_row_count", None
         ) != table.rowCount():
             self._resize_thumbnail_row_count = table.rowCount()
-
-            table.verticalHeader().setDefaultSectionSize(74)
-
-            updates_enabled = table.updatesEnabled()
-            table.setUpdatesEnabled(False)
-
-            try:
-                for index in range(table.rowCount()):
-                    if table.rowHeight(index) != 74:
-                        table.setRowHeight(index, 74)
-            finally:
-                table.setUpdatesEnabled(updates_enabled)
-
+            vertical = table.verticalHeader()
+            vertical.setSectionResizeMode(QHeaderView.Fixed)
+            vertical.setDefaultSectionSize(74)
             fit_review_table(table, maximum_rows=3)
 
-        if getattr(self, "_resize_thumbnail_worker", None) is not None:
-            return
-
-        for index in visible_inventory_rows(
-            table,
-            buffer=2,
-            fallback_rows=6,
-            count=len(self.resize_rows),
-        ):
-            item = table.item(index, 0)
-
-            if item is None:
-                continue
-
-            filename = str(self.resize_rows[index][0])
-            expected = self.header_stamps.get(filename)
-
-            if expected is None:
-                continue
-
-            expected = tuple(expected)
-            key = filename, expected
-
-            if key in cache:
-                icon = cache[key]
-
-                if icon is not None:
-                    item.setIcon(icon)
-
-                continue
-
-            def render():
-                check_source(Path(filename), expected)
-
-                image, _ = read_thumbnail(
-                    filename, QSize(84, 64)
-                )
-
-                check_source(Path(filename), expected)
-
-                return image
-
-            def completed(task, image, error, cancelled):
-                if getattr(
-                    self, "_resize_thumbnail_worker", None
-                ) is not task:
-                    return
-
-                self._resize_thumbnail_worker = None
-
-                if (
-                    self.closing
-                    or getattr(self, "_thumbnail_shutdown", False)
-                ):
-                    return
-
-                if not cancelled:
-                    icon = None
-
-                    try:
-                        check_source(Path(filename), expected)
-
-                        if image is not None and not image.isNull():
-                            icon = review_icon(image, False)
-
-                    except Exception as exc:
-                        error = str(exc)
-
-                    cache[key] = icon
-
-                    for row, record in enumerate(self.resize_rows):
-                        if str(record[0]) != filename:
-                            continue
-
-                        target = table.item(row, 0)
-
-                        if target is not None:
-                            if icon is not None:
-                                target.setIcon(icon)
-                            elif error:
-                                target.setToolTip(
-                                    filename
-                                    + "\nThumbnail unavailable: "
-                                    + error
-                                )
-
-                        break
-
-                self._resize_thumbnail_timer.start()
-
-            task = ReviewPreviewTask(
-                render, completed, self
-            )
-
-            self._resize_thumbnail_worker = task
-            task.start()
-            return
+        self._resize_thumbnail_scheduler.schedule()
 
 
     def set_preview_text(self, text):
@@ -2744,7 +2631,7 @@ class ActionDialog(QDialog):
                 or "Planning" in text
             )
 
-            self.resize_summary.setText(
+            summary_text = (
                 "Updating planned dimensions…"
                 if loading and self.headers
                 and any(
@@ -2752,10 +2639,14 @@ class ActionDialog(QDialog):
                     and self.resize_table.item(row, 1).text() != "Pending"
                     for row in range(self.resize_table.rowCount())
                 )
-                else "Inspecting selected images…"
+                else f"Inspecting images: {self.resize_progress.value()} of {len(self.files)}"
+                if loading and hasattr(self, 'resize_progress')
+                else "Inspecting images…"
                 if loading
                 else text
             )
+            self.resize_summary.setText(summary_text)
+            self.resize_summary.setVisible(bool(summary_text))
 
             for row in range(self.resize_table.rowCount()):
                 item = self.resize_table.item(row, 2)
@@ -2983,37 +2874,37 @@ class ActionDialog(QDialog):
                     )
                     skipped_count = len(self.files) - blocked_count
 
-                    summary = f'0 eligible, {blocked_count} blocked.'
+                    parts = ['0 Ready']
                     if skipped_count:
-                        summary += f' {skipped_count} skipped.'
+                        parts.append(f'{skipped_count} skipped')
+                    if blocked_count:
+                        parts.append(f'{blocked_count} blocked')
+                    summary = '; '.join(parts) + '.'
 
                     if len(self.files) == 1 and problems:
                         summary += '\n' + next(iter(problems.values()))
                     elif problems:
-                        summary += '\nHover over an image for details.'
+                        summary += '\nSelect Show details for blocked image reasons.'
                     else:
                         summary += '\nNo supported images are eligible.'
 
                     raise ValueError(summary)
                 blocked_count = sum(1 for path in self.files if path in problems)
                 skipped_count = len(self.files) - len(self.compress_eligible) - blocked_count
+                parts = [f'{len(self.compress_eligible)} Ready']
+                if skipped_count:
+                    parts.append(f'{skipped_count} skipped')
                 if blocked_count:
-                    lines=[f'{len(self.compress_eligible)} eligible, '
-                           f'{blocked_count} blocked, {skipped_count} skipped. '
-                           '']
-                else:
-                    lines=[f'{len(self.compress_eligible)} eligible, '
-                           f'{skipped_count} skipped. '
-                           'Each file retains its original format; EXIF and ICC are preserved.']
+                    parts.append(f'{blocked_count} blocked')
+                lines = ['; '.join(parts) + '.']
             elif self.kind=='copyright':
                 self.values=[self.fields[k].text() for k in ('creator','notice','rights')]
                 if not any(self.values): raise ValueError('Enter at least one creator, copyright or usage-rights value, or reset from Settings.')
                 lines=['Values are resolved for each selected image in Preview changes. {YEAR} in Copyright Notice uses its capture year, or the current year when missing. Blank fields preserve existing values.']
             elif self.kind=='strip':
+                from kim_preview import STRIP_MODE_EXPLANATIONS
                 value=self.fields['mode'].currentData(); self.values=[value]
-                lines=[{'all':'Removes descriptive EXIF, IPTC, XMP and comments. Keeps ICC color profiles and orientation. File Modification Dates and encoded image data are preserved.',
-                        'gps':'Removes recognized GPS and location coordinates. Keeps other metadata, ICC, orientation and file dates.',
-                        'ai':'Removes recognized AI-generation fields. Unrecognized provenance and signed Content Credentials may remain. Keeps ICC, orientation and file dates.'}[value]]
+                lines=[STRIP_MODE_EXPLANATIONS[value]]
             if (
                 self.kind == 'resize'
                 and self.files
@@ -3042,20 +2933,27 @@ class ActionDialog(QDialog):
             self.apply.setEnabled(False)
 
 
-    def start_rename_plan(self):
-        self.apply.setEnabled(False)
-        if self.worker:
-            self.rename_pending=True; self.worker.requestInterruption(); return
-        self.rename_pending=False
-        method=self.fields['method'].currentData()
-        self.policy = (
+    def rename_request(self):
+        method = self.fields['method'].currentData()
+        policy = (
             'create' if self.rename_create.isChecked()
             else 'overwrite'
         )
         value=self.fields['date_format'].currentData() if method=='exifdate' else self.fields['value'].text()
         config=dict(method=method,value=value,replacement=self.fields['replacement'].text(),
-                    start=self.fields['start'].value(),padding=self.fields['padding'].value(),directory=self.fields['directory'].text())
-        self.values=[method,'--parameters',value,config['replacement'],str(config['start']),str(config['padding'])]
+                    start=self.fields['start'].value(),padding=self.fields['padding'].value(),directory=(self.fields['directory'].text() if policy == 'create' else ''))
+        return policy, config
+
+    def start_rename_plan(self):
+        if self.rename_create.isChecked() and self.rename_destination.dirty:
+            return
+        self.apply.setEnabled(False)
+        if self.worker:
+            self.rename_pending=True; self.worker.requestInterruption(); return
+        self.rename_pending=False
+        self.policy, config = self.rename_request()
+        value = config['value']
+        self.values=[config['method'],'--parameters',value,config['replacement'],str(config['start']),str(config['padding'])]
         if config['directory']: self.values+=['--output-dir',config['directory']]
         from kim_preview import qt_classes
         self.worker=qt_classes()[1]('rename',self.policy,self.files,config,None,self)
@@ -3066,23 +2964,84 @@ class ActionDialog(QDialog):
     def rename_finished(self):
         worker,self.worker=self.worker,None
         if self.closing: worker.deleteLater(); super().reject(); return
-        if self.rename_pending: worker.deleteLater(); self.start_rename_plan(); return
+        if self.rename_pending or (
+            self.rename_create.isChecked() and self.rename_destination.dirty
+        ):
+            worker.deleteLater()
+            self.start_rename_plan()
+            return
         if worker.error: self.set_preview_text(worker.error)
         else:
             self.rename_approved=worker.plan
-            self.apply.setEnabled(self.rename_view.show_plan(worker.plan))
-            self.resize(830,min(720,max(370,self.rename_table.height()+245)))
+            self.rename_view.show_plan(worker.plan)
+            try:
+                self.verify_rename_review()
+            except (ValueError, OSError) as exc:
+                self.apply.setToolTip(str(exc))
+            else:
+                self.apply.setEnabled(True)
+                self.apply.setToolTip('')
+            # Keep the user's chosen window dimensions.
+            self.rename_table.setMaximumHeight(16777215)
+            self.rename_table.setSizePolicy(
+                QSizePolicy.Expanding,
+                QSizePolicy.Expanding,
+            )
+            self.rename_view.layout().setStretchFactor(
+                self.rename_table, 1
+            )
+            self.rename_view.summary.setSizePolicy(
+                QSizePolicy.Preferred,
+                QSizePolicy.Maximum,
+            )
             self.set_preview_text('Preview changes: final paths are available in each row’s tooltip. Changed sources or destinations require a fresh review.')
         worker.deleteLater()
+
+    def verify_rename_review(self):
+        from kim_preview import approve_reviewed_subset
+
+        if self.rename_approved is None or (
+            self.rename_create.isChecked() and self.rename_destination.dirty
+        ):
+            raise ValueError('Review is incomplete.')
+        policy, config = self.rename_request()
+        return approve_reviewed_subset(self.rename_approved, 'rename', policy, config, self.files, ())
 
     def accept(self):
         if self.kind=='rename':
             if self.timer.isActive(): self.timer.stop(); self.start_rename_plan(); return
             if not self.apply.isEnabled(): return
-            from kim_preview import verify_plan
-            try: verify_plan(self.rename_approved)
+            try:
+                approved = self.verify_rename_review()
             except Exception as exc:
-                self.set_preview_text(str(exc)+' Review the updated plan before applying.'); self.start_rename_plan(); return
+                self.set_preview_text(
+                    str(exc) + ' Review the updated plan before applying.'
+                )
+                self.start_rename_plan()
+                return
+
+            from kim_preview import confirm_frozen_review, verify_plan
+
+            def revalidate():
+                current = self.verify_rename_review()
+
+                if current != approved:
+                    raise ValueError('The reviewed filenames changed.')
+
+                verify_plan(approved)
+
+            result = confirm_frozen_review(
+                self, approved, 'Rename images', revalidate
+            )
+
+            if result == 131:
+                return
+
+            if result != QDialog.Accepted:
+                return
+
+            self.rename_approved = approved
+
             if self.rename_approved['policy'] == 'overwrite':
                 from PySide6.QtWidgets import QMessageBox
                 decision = QMessageBox.warning(
@@ -3102,23 +3061,12 @@ class ActionDialog(QDialog):
         self._thumbnail_shutdown = True
 
         for name in (
-            "compression_thumbnail_timer",
-            "_resize_thumbnail_timer",
+            "_compression_thumbnail_scheduler",
+            "_resize_thumbnail_scheduler",
         ):
-            timer = getattr(self, name, None)
-
-            if timer is not None:
-                timer.stop()
-
-        for name in (
-            "_settings_thumbnail_active",
-            "_resize_thumbnail_worker",
-        ):
-            task = getattr(self, name, None)
-
-            if task is not None:
-                setattr(self, name, None)
-                task.discard(wait=True)
+            scheduler = getattr(self, name, None)
+            if scheduler is not None:
+                scheduler.shutdown()
 
         super().done(result)
 
@@ -3194,8 +3142,11 @@ class RotateBatchDialog(QDialog):
         ('Skip', 'SKIP', 'process-stop'),
     )
 
-    def __init__(self, files, preset):
+    def __init__(self, files, preset, *, destination='', naming=None):
         super().__init__()
+        from kim_transform import load_transform_affixes
+
+        self.naming = dict(load_transform_affixes() if naming is None else naming)
 
         self.setWindowTitle('KIMng - Rotate images')
         self.resize(970, 630)
@@ -3206,8 +3157,9 @@ class RotateBatchDialog(QDialog):
 
         outer = QVBoxLayout(self)
 
+        file_count = len(files)
         headline = QLabel(
-            f'{len(files)} selected image(s). '
+            f"{file_count} selected {'image' if file_count == 1 else 'images'}. "
             'Choose a rotation for each image.'
         )
         outer.addWidget(headline)
@@ -3273,6 +3225,7 @@ class RotateBatchDialog(QDialog):
         self.policy_group = QButtonGroup(self)
         self.create_radio = QRadioButton('Create new files (originals untouched)')
         self.overwrite_radio = QRadioButton('Overwrite originals (confirmation required)')
+        self.overwrite_radio.setEnabled(False)
         self.policy_group.addButton(self.create_radio)
         self.policy_group.addButton(self.overwrite_radio)
         self.create_radio.setChecked(True)
@@ -3289,7 +3242,7 @@ class RotateBatchDialog(QDialog):
 
         destination_row = QHBoxLayout()
         self.destination_entry = QLineEdit(self)
-        self.destination_entry.setPlaceholderText('Beside each source (leave empty)')
+        self.destination_entry.setText(destination)
         self.destination_entry.setAccessibleName('Shared destination directory')
         self.browse_button = QPushButton('Change Destination…')
         destination_row.addWidget(self.destination_entry, 1)
@@ -3310,7 +3263,7 @@ class RotateBatchDialog(QDialog):
             QDialogButtonBox.Ok | QDialogButtonBox.Cancel
         )
         self.apply = controls.button(QDialogButtonBox.Ok)
-        self.apply.setText('Review Changes')
+        self.apply.setText('Review Changes…')
         style_button_box(controls, workflow_colors=True)
         self.apply.setEnabled(False)
 
@@ -3476,6 +3429,7 @@ class RotateBatchDialog(QDialog):
             return
 
         row = self.pending.pop(0)
+        row['inspected'] = True
 
         try:
             from kim_photo_selection import read_thumbnail
@@ -3500,19 +3454,19 @@ class RotateBatchDialog(QDialog):
                 source
             )
 
-            self.update_result(row)
-
         except Exception as exc:
             row['error'] = str(exc)
+            row['orig_dims'] = self._read_image_dimensions(row['path'])
             row['original'].setText(
                 'Preview unavailable'
             )
             row['original'].setToolTip(str(exc))
             row['result'].setText(
-                'Cannot verify result'
+                'Preview unavailable'
             )
+            row['result'].setToolTip(str(exc))
 
-        self.update_state()
+        self.update_result(row)
 
         if self.pending:
             QTimer.singleShot(0, self.load_next)
@@ -3588,7 +3542,11 @@ class RotateBatchDialog(QDialog):
 
     @staticmethod
     def display_image(label, image):
+        if image is None or image.isNull():
+            return
         pixmap = QPixmap.fromImage(image)
+        if pixmap.isNull() or label.size().isEmpty():
+            return
 
         label.setPixmap(
             pixmap.scaled(
@@ -3599,68 +3557,68 @@ class RotateBatchDialog(QDialog):
         )
 
     def update_result(self, row):
-        if row['source'] is None:
-            self.update_state()
-            return
-
-        if row['error']:
+        if not row.get('inspected'):
             self.update_state()
             return
 
         row['result_error'] = None
+        mode = row['mode']
+        angle = self.selected_angle(row)
+        rotation_text = self._describe_rotation(mode, angle)
+        row['caption'].setText({
+            '90': '90° CW',
+            '270': '90° CCW',
+            '-90': '90° CCW',
+            '180': '180°',
+            'EXIF': 'EXIF',
+            'SKIP': 'Skip',
+        }.get(str(angle), rotation_text))
 
-        try:
-            mode = row['mode']
+        if row['source'] is not None and not row['error']:
+            try:
+                if mode == 'EXIF':
+                    if row['oriented'] is None:
+                        from kim_photo_selection import read_thumbnail
 
-            if mode == 'EXIF':
-                if row['oriented'] is None:
-                    from kim_photo_selection import read_thumbnail
-
-                    oriented, stamp = read_thumbnail(
-                        row['path'],
-                        QSize(150, 112),
-                        auto_orient=True
-                    )
-
-                    if stamp != row['stamp'] or oriented.isNull():
-                        raise ValueError(
-                            'Image changed or EXIF preview unavailable'
+                        oriented, stamp = read_thumbnail(
+                            row['path'],
+                            QSize(150, 112),
+                            auto_orient=True
                         )
 
-                    row['oriented'] = oriented
+                        if stamp != row['stamp'] or oriented.isNull():
+                            raise ValueError(
+                                'Image changed or EXIF preview unavailable'
+                            )
 
-                output = row['oriented']
+                        row['oriented'] = oriented
 
-            elif self.selected_angle(row) == 'SKIP':
-                output = row['source']
+                    output = row['oriented']
 
-            else:
-                angle = float(
-                    self.selected_angle(row)
+                elif angle == 'SKIP':
+                    output = row['source']
+
+                else:
+                    output = row['source'].transformed(
+                        QTransform().rotate(float(angle)),
+                        Qt.SmoothTransformation
+                    )
+
+                self.display_image(
+                    row['result'],
+                    output
                 )
+                row['output_image'] = output
+            except Exception as exc:
+                row['result_error'] = str(exc)
+                row['result'].clear()
+                row['result'].setText('Preview unavailable')
+                row['result'].setToolTip(str(exc))
 
-                output = row['source'].transformed(
-                    QTransform().rotate(angle),
-                    Qt.SmoothTransformation
-                )
-
-            self.display_image(
-                row['result'],
-                output
-            )
-            row['output_image'] = output
-
-            angle = self.selected_angle(row)
-            rotation_text = self._describe_rotation(mode, angle)
-            row['caption'].setText({
-                '90': '90° CW',
-                '270': '90° CCW',
-                '-90': '90° CCW',
-                '180': '180°',
-                'EXIF': 'EXIF',
-                'SKIP': 'Skip',
-            }.get(str(angle), rotation_text))
+        try:
             if angle == 'SKIP':
+                row['loss_plan'] = None
+                row['loss_plan_key'] = None
                 row['method'] = 'reencode'
                 row['method_summary'] = ''
                 row['method_reason'] = ''
@@ -3669,13 +3627,23 @@ class RotateBatchDialog(QDialog):
                 row['method_label'].hide()
                 row['result'].setToolTip('No change')
             else:
+                import os
                 from kim_jpeg_lossless import plan_lossless_transform
+                from kim_process import source_token
 
+                before_token = tuple(source_token(os.lstat(row['path'])))
                 plan = plan_lossless_transform(
                     row['path'],
                     '-auto-orient' if mode == 'EXIF' else '-rotate',
                     '' if mode == 'EXIF' else angle,
                 )
+                after_token = tuple(source_token(os.lstat(row['path'])))
+                if before_token == after_token:
+                    row['loss_plan'] = plan
+                    row['loss_plan_key'] = (after_token, angle)
+                else:
+                    row['loss_plan'] = None
+                    row['loss_plan_key'] = None
                 row['method'] = plan.method
                 row['method_summary'] = plan.summary
                 row['method_reason'] = plan.reason
@@ -3689,15 +3657,18 @@ class RotateBatchDialog(QDialog):
                 tip = f'{rotation_text} — {plan.summary}'
                 if plan.reason:
                     tip += f': {plan.reason}'
-                row['result'].setToolTip(tip)
+                if not row['result_error']:
+                    row['result'].setToolTip(tip)
 
         except Exception as exc:
-            row['result_error'] = str(exc)
-            row['result'].clear()
-            row['result'].setText(
-                'Preview unavailable'
-            )
-            row['result'].setToolTip(str(exc))
+            row['loss_plan'] = None
+            row['loss_plan_key'] = None
+            row['method'] = 'blocked'
+            row['method_summary'] = 'Blocked'
+            row['method_reason'] = str(exc)
+            row['method_label'].setText('Blocked')
+            row['method_label'].setVisible(True)
+            row['method_label'].setToolTip(str(exc))
 
         self.update_state()
 
@@ -3743,12 +3714,18 @@ class RotateBatchDialog(QDialog):
         reserved = set()
         seen = set()
         entries = []
+        excluded_entries = []
         review_rows = []
         errors = []
 
         for row in self.rows:
             angle = self.selected_angle(row)
             if angle == 'SKIP':
+                excluded_entries.append({
+                    'source': row['path'],
+                    'status': 'skip',
+                    'reason': 'Skipped by user',
+                })
                 continue
 
             source = row['path']
@@ -3765,11 +3742,18 @@ class RotateBatchDialog(QDialog):
                     raise ValueError('Repeated source identity')
                 seen.add(source_identity)
 
-                loss_plan = plan_lossless_transform(
-                    entry['source'],
-                    '-auto-orient' if angle == 'EXIF' else '-rotate',
-                    '' if angle == 'EXIF' else angle,
-                )
+                cached_plan = row.get('loss_plan')
+                if (
+                    cached_plan is not None
+                    and row.get('loss_plan_key') == (tuple(entry['identity'][:5]), angle)
+                ):
+                    loss_plan = cached_plan
+                else:
+                    loss_plan = plan_lossless_transform(
+                        entry['source'],
+                        '-auto-orient' if angle == 'EXIF' else '-rotate',
+                        '' if angle == 'EXIF' else angle,
+                    )
 
                 if loss_plan.method == 'blocked' or loss_plan.preservation_class == 'Blocked':
                     raise ValueError(loss_plan.blocked_reason or loss_plan.reason or 'Auxiliary content cannot be safely preserved')
@@ -3777,13 +3761,14 @@ class RotateBatchDialog(QDialog):
                 if policy == 'overwrite':
                     target = entry['source']
                 else:
-                    base = os.path.basename(entry['source'])
-                    stem, ext = os.path.splitext(base)
-                    if not stem:
-                        stem, ext = base, ''
-                    affix = 'auto_rotated' if angle == 'EXIF' else 'rotated'
+                    from kim_transform import transform_filename_seed
+
+                    action = 'EXIF' if angle == 'EXIF' else 'rotate'
                     dest_dir = directory or os.path.dirname(entry['source'])
-                    proposed = os.path.join(dest_dir, f'{stem}_{affix}{ext}')
+                    proposed = os.path.join(
+                        dest_dir,
+                        transform_filename_seed(entry['source'], action, self.naming),
+                    )
                     target, _ = allocate_derivative(
                         entry['source'],
                         os.path.basename(proposed),
@@ -3844,6 +3829,7 @@ class RotateBatchDialog(QDialog):
             'total': len(entries),
             'config': {'destination': directory or ''},
             'entries': entries,
+            'excluded_entries': excluded_entries,
         }
         try:
             verify_rotate_plan(plan)
@@ -3857,39 +3843,52 @@ class RotateBatchDialog(QDialog):
         if not hasattr(self, 'apply'):
             return
 
+        _resolved, dest_error = self.validate_destination()
+
+        if self.pending:
+            completed = len(self.rows) - len(self.pending)
+            self.apply.setEnabled(False)
+            self.status.setText(
+                f'Inspecting images: {completed} of {len(self.rows)}'
+                + (' — invalid destination' if dest_error else '')
+            )
+            return
+
         active = [
             row for row in self.rows
             if self.selected_angle(row) != 'SKIP'
         ]
-
-        blocked = [
+        skipped_count = len(self.rows) - len(active)
+        blocked_rows = [
             row for row in active
-            if row['error']
-            or row['result_error']
-            or row['source'] is None
+            if row.get('method') == 'blocked'
+        ]
+        ready_rows = [
+            row for row in active
+            if row.get('method') != 'blocked'
+        ]
+        preview_failed = [
+            row for row in ready_rows
+            if row['error'] or row['result_error']
         ]
 
-        _resolved, dest_error = self.validate_destination()
-
         self.apply.setEnabled(
-            bool(active)
-            and not blocked
-            and not self.pending
+            bool(ready_rows)
             and dest_error is None
         )
 
-        self.status.setText(
-            f'{len(active)} image(s) to rotate, '
-            f'{len(self.rows) - len(active)} skipped'
-            + (
-                f', {len(blocked)} preview(s) unavailable'
-                if blocked else ''
-            )
-            + (
-                ' — invalid destination'
-                if dest_error else ''
-            )
-        )
+        parts = [f'{len(ready_rows)} Ready']
+        if skipped_count:
+            parts.append(f'{skipped_count} Skipped')
+        if blocked_rows:
+            parts.append(f'{len(blocked_rows)} Blocked')
+        summary = '; '.join(parts) + '.'
+        if preview_failed:
+            noun = 'preview' if len(preview_failed) == 1 else 'previews'
+            summary += f' {len(preview_failed)} {noun} unavailable.'
+        if dest_error:
+            summary += ' Invalid destination.'
+        self.status.setText(summary)
 
     def accept(self):
         from kim_preview import identity
@@ -3956,9 +3955,9 @@ class RotateReviewDialog(QDialog):
         self.setWindowTitle(title)
 
         settings_name = (
-            'FlipReviewSharedV1'
+            'FlipReviewSharedV2'
             if 'flip' in title.lower()
-            else 'RotateReviewSharedV1'
+            else 'RotateReviewSharedV2'
         )
 
         outer = QVBoxLayout(self)
@@ -3985,16 +3984,16 @@ class RotateReviewDialog(QDialog):
         table = QTableWidget(count, 5)
 
         table.setHorizontalHeaderLabels([
-            'Image', 'Original', action_field_label,
-            'Output', 'Status',
+            'Original', 'Planned', action_field_label,
+            'Method', 'Status',
         ])
 
         configure_persistent_review(
             self,
             table,
             settings_name,
-            [290, 110, 125, 290, 95],
-            compact_columns=(1, 2, 4),
+            [280, 280, 125, 110, 95],
+            compact_columns=(2, 3, 4),
             default_size=(1050, 650),
         )
 
@@ -4007,14 +4006,14 @@ class RotateReviewDialog(QDialog):
         partial_count = 0
         blocked_count = 0
 
+        method_labels = {
+            'lossless': 'Lossless',
+            'preserved': 'Preserved',
+            'reencode': 'Re-encode',
+            'blocked': 'Blocked',
+        }
+
         for row, item in enumerate(self.review_rows):
-            dimensions = item.get('orig_dims')
-
-            original_dimensions = (
-                f'{dimensions[0]} × {dimensions[1]}'
-                if dimensions else 'Unavailable'
-            )
-
             error = item.get('error')
             item_warnings = list(item.get('warnings') or ())
             if error:
@@ -4027,15 +4026,21 @@ class RotateReviewDialog(QDialog):
                 status = FULL
                 ready_count += 1
 
+            raw_method = item.get('method', '')
+            method_display = method_labels.get(
+                raw_method,
+                item.get('method_summary') or raw_method or 'Unavailable',
+            )
+
             values = (
                 Path(item['source']).name,
-                original_dimensions,
-                item.get('rotation_label', ''),
                 (
                     Path(item['target']).name
                     if item.get('target') and not error
                     else 'No output'
                 ),
+                item.get('rotation_label', ''),
+                method_display,
                 status,
             )
 
@@ -4052,7 +4057,7 @@ class RotateReviewDialog(QDialog):
                 cell = QTableWidgetItem(value)
                 cell.setToolTip(tooltip)
 
-                if column in (1, 2, 4):
+                if column in (2, 3, 4):
                     cell.setTextAlignment(Qt.AlignCenter)
 
                 table.setItem(row, column, cell)
@@ -4253,39 +4258,88 @@ class RotateReviewDialog(QDialog):
         self.accept()
 
 
-def run_rotate_batch_workflow(output, preset, files):
+def _capture_transform_request(dialog, operation):
+    """Capture accepted settings independently of the review plan."""
+    from kim_preview import logical_absolute
+
+    directory, error = dialog.validate_destination()
+    if error:
+        raise ValueError(error)
+
+    if dialog.selected_policy() != 'create':
+        raise ValueError('Only create-only image transformations are authorized.')
+
+    selections = {}
+
+    for row in dialog.rows:
+        source = logical_absolute(row['path'])
+        action = (
+            dialog.selected_angle(row)
+            if operation == 'rotate-batch'
+            else row['mode']
+        )
+
+        if source in selections:
+            raise ValueError('Repeated transformation source.')
+
+        selections[source] = {
+            'action': action,
+            'method': None if action == 'SKIP' else row.get('method'),
+        }
+
+    config = {'destination': directory or ''}
+
+    if operation == 'transform':
+        config['flip'] = dialog.preset
+
+    return {
+        'operation': operation,
+        'policy': 'create',
+        'sources': list(selections),
+        'config': config,
+        'destination': directory or '',
+        'selections': selections,
+    }
+
+
+def _bind_transform_outputs(request, plan):
+    """Freeze the filenames displayed by the subsequent mandatory review."""
+    if plan is None:
+        return
+
+    from kim_preview import logical_absolute
+
+    request['reviewed_targets'] = {
+        logical_absolute(entry['source']): entry['target']
+        for entry in plan['entries']
+    }
+
+
+def run_rotate_batch_workflow(preset, files, *, destination='', naming=None):
     """Run native Rotate configuration -> mandatory Review Changes -> approved plan."""
     from kim_jpeg_lossless import verify_rotate_plan
-    from kim_preview import save_plan
 
-    dialog = RotateBatchDialog(files, preset)
+    dialog = RotateBatchDialog(
+        files, preset, destination=destination, naming=naming
+    )
     while True:
         if dialog.exec() != QDialog.Accepted:
-            return 130
+            return {'status': 'cancelled'}
 
+        request = _capture_transform_request(dialog, 'rotate-batch')
         plan, review_rows, errors = dialog.build_review_plan()
+        _bind_transform_outputs(request, plan)
         review = RotateReviewDialog(dialog, plan, review_rows, errors)
         review_rc = review.exec()
         if review_rc == 131:
             continue
         if review_rc != QDialog.Accepted:
-            return 130
+            return {'status': 'cancelled'}
 
         verify_rotate_plan(plan)
-        save_plan(Path(str(output) + '.plan'), plan)
-        Path(output).write_bytes(
-            b''.join(
-                value.encode('ascii') + b'\0'
-                for value in dialog.planned_angles()
-            )
-        )
-        Path(str(output) + '.methods').write_bytes(
-            b''.join(
-                value.encode('ascii') + b'\0'
-                for value in dialog.planned_methods()
-            )
-        )
-        return 0
+        from kim_image_encoding import verify_image_approval_against_request
+        verify_image_approval_against_request(plan, request)
+        return {'status': 'approved', 'plan': plan, 'request': request}
 
 
 class FlipBatchDialog(QDialog):
@@ -4297,8 +4351,11 @@ class FlipBatchDialog(QDialog):
         ('Skip', 'SKIP', 'process-stop', 'Skip this image'),
     )
 
-    def __init__(self, files, preset, candidates=None):
+    def __init__(self, files, preset, candidates=None, *, destination='', naming=None):
         super().__init__()
+        from kim_transform import load_transform_affixes
+
+        self.naming = dict(load_transform_affixes() if naming is None else naming)
         if preset not in ('flip', 'flop') or not files:
             raise ValueError('Invalid Flip and Flop configuration selection')
 
@@ -4313,8 +4370,10 @@ class FlipBatchDialog(QDialog):
 
         outer = QVBoxLayout(self)
 
+        file_count = len(files)
         headline = QLabel(
-            f'{len(files)} selected image(s). Choose a transformation for each image.'
+            f"{file_count} selected {'image' if file_count == 1 else 'images'}. "
+            'Choose a transformation for each image.'
         )
         outer.addWidget(headline)
 
@@ -4371,6 +4430,7 @@ class FlipBatchDialog(QDialog):
         self.policy_group = QButtonGroup(self)
         self.create_radio = QRadioButton('Create new files (originals untouched)')
         self.overwrite_radio = QRadioButton('Overwrite originals (confirmation required)')
+        self.overwrite_radio.setEnabled(False)
         self.policy_group.addButton(self.create_radio)
         self.policy_group.addButton(self.overwrite_radio)
         self.create_radio.setChecked(True)
@@ -4387,7 +4447,7 @@ class FlipBatchDialog(QDialog):
 
         destination_row = QHBoxLayout()
         self.destination_entry = QLineEdit(self)
-        self.destination_entry.setPlaceholderText('Beside each source (leave empty)')
+        self.destination_entry.setText(destination)
         self.destination_entry.setAccessibleName('Shared destination directory')
         self.browse_button = QPushButton('Change Destination…')
         destination_row.addWidget(self.destination_entry, 1)
@@ -4406,7 +4466,7 @@ class FlipBatchDialog(QDialog):
 
         controls = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         self.apply = controls.button(QDialogButtonBox.Ok)
-        self.apply.setText('Review Changes')
+        self.apply.setText('Review Changes…')
         style_button_box(controls, workflow_colors=True)
         self.apply.setEnabled(False)
 
@@ -4530,6 +4590,7 @@ class FlipBatchDialog(QDialog):
             return
 
         row = self.pending.pop(0)
+        row['inspected'] = True
         try:
             from kim_photo_selection import read_thumbnail
 
@@ -4545,40 +4606,51 @@ class FlipBatchDialog(QDialog):
             row['stamp'] = stamp
             row['orig_dims'] = RotateBatchDialog._read_image_dimensions(row['path'])
             RotateBatchDialog.display_image(row['original'], source)
-            self.update_result(row)
         except Exception as exc:
             row['error'] = str(exc)
+            row['orig_dims'] = RotateBatchDialog._read_image_dimensions(row['path'])
             row['original'].setText('Preview unavailable')
             row['original'].setToolTip(str(exc))
-            row['result'].setText('Cannot verify result')
+            row['result'].setText('Preview unavailable')
+            row['result'].setToolTip(str(exc))
 
-        self.update_state()
+        self.update_result(row)
         if self.pending:
             QTimer.singleShot(0, self.load_next)
 
     def update_result(self, row):
-        if row['source'] is None or row['error']:
+        if not row.get('inspected'):
             self.update_state()
             return
 
         row['result_error'] = None
+        mode = row['mode']
+        action_text = self._describe_flip(mode)
+        row['caption'].setText({
+            'flip': 'Flip',
+            'flop': 'Flop',
+            'SKIP': 'Skip',
+        }.get(mode, action_text))
+
+        if row['source'] is not None and not row['error']:
+            try:
+                if mode == 'SKIP':
+                    output = row['source']
+                else:
+                    output = row['source'].mirrored(mode == 'flop', mode == 'flip')
+
+                RotateBatchDialog.display_image(row['result'], output)
+                row['output_image'] = output
+            except Exception as exc:
+                row['result_error'] = str(exc)
+                row['result'].clear()
+                row['result'].setText('Preview unavailable')
+                row['result'].setToolTip(str(exc))
+
         try:
-            mode = row['mode']
             if mode == 'SKIP':
-                output = row['source']
-            else:
-                output = row['source'].mirrored(mode == 'flop', mode == 'flip')
-
-            RotateBatchDialog.display_image(row['result'], output)
-            row['output_image'] = output
-
-            action_text = self._describe_flip(mode)
-            row['caption'].setText({
-                'flip': 'Flip',
-                'flop': 'Flop',
-                'SKIP': 'Skip',
-            }.get(mode, action_text))
-            if mode == 'SKIP':
+                row['loss_plan'] = None
+                row['loss_plan_key'] = None
                 row['method'] = 'reencode'
                 row['method_summary'] = ''
                 row['method_reason'] = ''
@@ -4587,9 +4659,19 @@ class FlipBatchDialog(QDialog):
                 row['method_label'].hide()
                 row['result'].setToolTip('No change')
             else:
+                import os
                 from kim_jpeg_lossless import plan_lossless_transform
+                from kim_process import source_token
 
+                before_token = tuple(source_token(os.lstat(row['path'])))
                 plan = plan_lossless_transform(row['path'], '-' + mode)
+                after_token = tuple(source_token(os.lstat(row['path'])))
+                if before_token == after_token:
+                    row['loss_plan'] = plan
+                    row['loss_plan_key'] = (after_token, mode)
+                else:
+                    row['loss_plan'] = None
+                    row['loss_plan_key'] = None
                 row['method'] = plan.method
                 row['method_summary'] = plan.summary
                 row['method_reason'] = plan.reason
@@ -4603,12 +4685,17 @@ class FlipBatchDialog(QDialog):
                 tip = f'{action_text} — {plan.summary}'
                 if plan.reason:
                     tip += f': {plan.reason}'
-                row['result'].setToolTip(tip)
+                if not row['result_error']:
+                    row['result'].setToolTip(tip)
         except Exception as exc:
-            row['result_error'] = str(exc)
-            row['result'].clear()
-            row['result'].setText('Preview unavailable')
-            row['result'].setToolTip(str(exc))
+            row['loss_plan'] = None
+            row['loss_plan_key'] = None
+            row['method'] = 'blocked'
+            row['method_summary'] = 'Blocked'
+            row['method_reason'] = str(exc)
+            row['method_label'].setText('Blocked')
+            row['method_label'].setVisible(True)
+            row['method_label'].setToolTip(str(exc))
 
         self.update_state()
 
@@ -4654,12 +4741,18 @@ class FlipBatchDialog(QDialog):
         reserved = set()
         seen = set()
         entries = []
+        excluded_entries = []
         review_rows = []
         errors = []
 
         for row in self.rows:
             mode = row['mode']
             if mode == 'SKIP':
+                excluded_entries.append({
+                    'source': row['path'],
+                    'status': 'skip',
+                    'reason': 'Skipped by user',
+                })
                 continue
 
             source = row['path']
@@ -4676,7 +4769,14 @@ class FlipBatchDialog(QDialog):
                     raise ValueError('Repeated source identity')
                 seen.add(source_identity)
 
-                loss_plan = plan_lossless_transform(entry['source'], '-' + mode)
+                cached_plan = row.get('loss_plan')
+                if (
+                    cached_plan is not None
+                    and row.get('loss_plan_key') == (tuple(entry['identity'][:5]), mode)
+                ):
+                    loss_plan = cached_plan
+                else:
+                    loss_plan = plan_lossless_transform(entry['source'], '-' + mode)
 
                 if loss_plan.method == 'blocked' or loss_plan.preservation_class == 'Blocked':
                     raise ValueError(loss_plan.blocked_reason or loss_plan.reason or 'Auxiliary content cannot be safely preserved')
@@ -4692,13 +4792,13 @@ class FlipBatchDialog(QDialog):
                             else candidate
                         )
                     else:
-                        base = os.path.basename(entry['source'])
-                        stem, ext = os.path.splitext(base)
-                        if not stem:
-                            stem, ext = base, ''
-                        affix = 'flopped_horizontal' if mode == 'flop' else 'flipped_vertical'
+                        from kim_transform import transform_filename_seed
+
                         dest_dir = directory or os.path.dirname(entry['source'])
-                        proposed = os.path.join(dest_dir, f'{stem}_{affix}{ext}')
+                        proposed = os.path.join(
+                            dest_dir,
+                            transform_filename_seed(entry['source'], mode, self.naming),
+                        )
                     target, _ = allocate_derivative(
                         entry['source'],
                         os.path.basename(proposed),
@@ -4763,6 +4863,7 @@ class FlipBatchDialog(QDialog):
             'total': len(entries),
             'config': {'flip': self.preset, 'destination': directory or ''},
             'entries': entries,
+            'excluded_entries': excluded_entries,
         }
         try:
             verify_flip_plan(plan)
@@ -4776,26 +4877,49 @@ class FlipBatchDialog(QDialog):
         if not hasattr(self, 'apply'):
             return
 
-        active = [row for row in self.rows if row['mode'] != 'SKIP']
-        blocked = [
-            row for row in active
-            if row['error'] or row['result_error'] or row['source'] is None
-        ]
         _resolved, dest_error = self.validate_destination()
 
+        if self.pending:
+            completed = len(self.rows) - len(self.pending)
+            self.apply.setEnabled(False)
+            self.status.setText(
+                f'Inspecting images: {completed} of {len(self.rows)}'
+                + (' — invalid destination' if dest_error else '')
+            )
+            return
+
+        active = [row for row in self.rows if row['mode'] != 'SKIP']
+        skipped_count = len(self.rows) - len(active)
+        blocked_rows = [
+            row for row in active
+            if row.get('method') == 'blocked'
+        ]
+        ready_rows = [
+            row for row in active
+            if row.get('method') != 'blocked'
+        ]
+        preview_failed = [
+            row for row in ready_rows
+            if row['error'] or row['result_error']
+        ]
+
         self.apply.setEnabled(
-            bool(active)
-            and not blocked
-            and not self.pending
+            bool(ready_rows)
             and dest_error is None
         )
 
-        self.status.setText(
-            f'{len(active)} image(s) to transform, '
-            f'{len(self.rows) - len(active)} skipped'
-            + (f', {len(blocked)} preview(s) unavailable' if blocked else '')
-            + (' — invalid destination' if dest_error else '')
-        )
+        parts = [f'{len(ready_rows)} Ready']
+        if skipped_count:
+            parts.append(f'{skipped_count} Skipped')
+        if blocked_rows:
+            parts.append(f'{len(blocked_rows)} Blocked')
+        summary = '; '.join(parts) + '.'
+        if preview_failed:
+            noun = 'preview' if len(preview_failed) == 1 else 'previews'
+            summary += f' {len(preview_failed)} {noun} unavailable.'
+        if dest_error:
+            summary += ' Invalid destination.'
+        self.status.setText(summary)
 
     def accept(self):
         from kim_preview import identity
@@ -4992,7 +5116,11 @@ class FlipReviewDialog(QDialog):
                 (row['original'], image),
                 (row['result'], result),
             ):
+                if value is None or value.isNull():
+                    continue
                 pixmap = QPixmap.fromImage(value)
+                if pixmap.isNull() or label.size().isEmpty():
+                    continue
                 label.setPixmap(
                     pixmap.scaled(
                         label.size(),
@@ -5069,10 +5197,10 @@ class FlipReviewDialog(QDialog):
 
 
 def resize_output_review(
-    plan_path, request_path, destination, policy, geometry,
+    records, seeds, cache_dir, destination, geometry,
     resize_filter, auto_orient=False
 ):
-    """Review exact Resize output paths before publication."""
+    """Review exact Resize output paths in-process before publication."""
     import os
     import subprocess
     import time
@@ -5080,7 +5208,7 @@ def resize_output_review(
     review_started = time.monotonic()
     from kim_preview import (
         identity, inspection_path, logical_absolute,
-        target_snapshot, classified_approval_plan, save_plan,
+        target_snapshot, classified_approval_plan,
     )
     from kim_recipe_image import planned_geometry
     from kim_review_ui import (
@@ -5094,22 +5222,12 @@ def resize_output_review(
     )
     from PySide6.QtCore import QSettings
 
-    payload = plan_path.read_bytes()
-
-    if not payload.endswith(b"\0"):
-        raise ValueError("Incomplete Resize output plan")
-
-    parts = payload[:-1].split(b"\0")
-    if not parts or len(parts) % 4:
+    records = [list(rec) for rec in records]
+    if not records:
         raise ValueError("Invalid Resize output plan")
 
-    records = [
-        [os.fsdecode(value) for value in parts[i:i + 4]]
-        for i in range(0, len(parts), 4)
-    ]
-
-    if policy not in ("create", "overwrite"):
-        raise ValueError("Invalid Resize output policy")
+    policy = "create"
+    cache_dir = Path(cache_dir)
 
     filter_labels = {
         'auto': 'Automatic (ImageMagick default)',
@@ -5123,7 +5241,10 @@ def resize_output_review(
             "Invalid approved Resize resampling algorithm"
         )
 
-    app = QApplication.instance() or QApplication(sys.argv)
+    existing_app = QApplication.instance()
+    app = existing_app or QApplication(sys.argv)
+    owned_app = existing_app is None
+    approved_plan = None
     from PySide6.QtWidgets import (
         QRadioButton, QButtonGroup, QMessageBox
     )
@@ -5153,6 +5274,7 @@ def resize_output_review(
     overwrite_radio = QRadioButton(
         "Overwrite originals (confirmation required)"
     )
+    overwrite_radio.setEnabled(False)
 
     policy_group.addButton(create_radio)
     policy_group.addButton(overwrite_radio)
@@ -5183,17 +5305,17 @@ def resize_output_review(
 
     table = QTableWidget(len(records), 5)
     table.setHorizontalHeaderLabels([
-        "Image",
         "Original",
         "Planned",
-        "Output",
+        "Original dimensions",
+        "Planned dimensions",
         "Status",
     ])
     configure_image_review_table(
         table,
-        "ResizeReviewColumnsV3",
-        [360, 100, 100, 360, 80],
-        compact_columns=(1, 2, 4),
+        "ResizeReviewColumnsV4",
+        [290, 290, 125, 125, 85],
+        compact_columns=(2, 3, 4),
     )
 
     reviewed_identities = {}
@@ -5205,7 +5327,7 @@ def resize_output_review(
         # No source access-time changes. Use the established protected
         # stdin inspection method, rather than opening images normally.
         source_stamp, lines = resize_frame_inspection(
-            source, plan_path.parent
+            source, cache_dir
         )
 
         frames = []
@@ -5256,7 +5378,7 @@ def resize_output_review(
                     planned_width,
                     planned_height,
                     geometry,
-                    plan_path.parent,
+                    cache_dir,
                 )
 
             result_width, result_height = geometry_cache[key]
@@ -5397,9 +5519,9 @@ def resize_output_review(
 
         values = (
             os.path.basename(source),
+            os.path.basename(target) if target else "No output",
             original_size,
             planned_size,
-            os.path.basename(target) if target else "No output",
             display_status,
         )
 
@@ -5721,11 +5843,11 @@ def resize_output_review(
             filename, _, status, note = displayed_records[row]
 
             labels[0].setText(
-                "Original: " + table.item(row, 1).text()
+                "Original: " + table.item(row, 2).text()
             )
 
             labels[1].setText(
-                "Planned: " + table.item(row, 2).text()
+                "Planned: " + table.item(row, 3).text()
             )
 
             if status not in ("Ready", "Skipped"):
@@ -5749,7 +5871,7 @@ def resize_output_review(
 
             dimensions = re.match(
                 r"^(\d+)\s*×\s*(\d+)",
-                table.item(row, 2).text(),
+                table.item(row, 3).text(),
             )
 
             if dimensions is None:
@@ -5879,8 +6001,9 @@ def resize_output_review(
             if confirmation != QMessageBox.Yes:
                 return
 
+        nonlocal approved_plan
         try:
-            approved = classified_approval_plan(
+            approved_plan = classified_approval_plan(
                 'resize',
                 policy,
                 dict(
@@ -5891,10 +6014,6 @@ def resize_output_review(
                 displayed_records,
                 reviewed_identities,
                 reviewed_destinations,
-            )
-            save_plan(
-                plan_path.with_name('preview.approved'),
-                approved,
             )
         except Exception as exc:
             apply_button.setEnabled(False)
@@ -5921,44 +6040,6 @@ def resize_output_review(
     apply_button.setEnabled(can_apply())
     layout.addLayout(buttons)
 
-    def request_policy(next_policy):
-        if next_policy == policy:
-            return
-
-        try:
-            request_path.write_bytes(
-                ("policy:" + next_policy).encode("ascii") + b"\0"
-            )
-        except OSError as error:
-            QMessageBox.critical(
-                dialog,
-                "Cannot change output policy",
-                str(error),
-            )
-            return
-
-        dialog.done(132)
-
-    create_radio.toggled.connect(
-        lambda checked: checked and request_policy("create")
-    )
-    overwrite_radio.toggled.connect(
-        lambda checked: checked and request_policy("overwrite")
-    )
-
-    def request_destination(directory):
-        try:
-            request_path.write_bytes(
-                os.fsencode(directory) + b"\0"
-            )
-        except OSError as error:
-            from PySide6.QtWidgets import QMessageBox
-            QMessageBox.critical(
-                dialog, "Cannot change destination", str(error)
-            )
-            return
-        dialog.reject()
-
     def submit_destination(proposed):
         nonlocal destination
 
@@ -5970,38 +6051,6 @@ def resize_output_review(
         apply_button.setEnabled(False)
 
         try:
-            from kim_preview import physical_target_key
-
-            raw = plan_path.with_name(
-                "resize-output.seeds"
-            ).read_bytes()
-
-            if not raw.endswith(b"\0"):
-                raise ValueError("Incomplete Resize filename seeds")
-
-            fields = [
-                os.fsdecode(value)
-                for value in raw[:-1].split(b"\0")
-            ]
-
-            if len(fields) % 3:
-                raise ValueError("Invalid Resize filename seeds")
-
-            seeds = {}
-
-            for index in range(0, len(fields), 3):
-                source, seed, ext = fields[index:index + 3]
-                key = logical_absolute(source)
-
-                if (
-                    key in seeds
-                    or not seed
-                    or os.path.basename(seed) != seed
-                ):
-                    raise ValueError("Invalid Resize filename seed")
-
-                seeds[key] = (seed, ext)
-
             from kim_preview import replan_review_destinations
 
             updated, snapshots = replan_review_destinations(
@@ -6010,13 +6059,6 @@ def resize_output_review(
                 seeds,
                 proposed,
             )
-
-            # Preserve the destination across Back and
-            # output-policy changes without using this file
-            # as execution authorization.
-            plan_path.with_name(
-                "resize-output.current-destination"
-            ).write_bytes(os.fsencode(proposed) + b"\0")
 
         except Exception as exc:
             destination_controls.feedback.setText(str(exc))
@@ -6033,7 +6075,7 @@ def resize_output_review(
         messages = []
 
         for row, (source, target, status, note) in enumerate(updated):
-            item = table.item(row, 3)
+            item = table.item(row, 1)
             item.setText(
                 os.path.basename(target)
                 if target else "No output"
@@ -6106,7 +6148,7 @@ def resize_output_review(
     )
     dialog.finished.connect(
         lambda _: save_review_columns(
-            table, "ResizeReviewColumnsV3"
+            table, "ResizeReviewColumnsV4"
         )
     )
 
@@ -6122,18 +6164,26 @@ def resize_output_review(
 
         review_result = dialog.exec()
         if review_result == QDialog.Accepted:
-            return 0
+            return {
+                'status': 'approved',
+                'plan': approved_plan,
+                'destination': destination,
+            }
         if review_result == 131:
-            return 131
-        if review_result == 132:
-            return 132
-        return 130
+            return {
+                'status': 'back',
+                'destination': destination,
+            }
+        return {
+            'status': 'cancelled',
+            'destination': destination,
+        }
     finally:
         stop_resize_preview()
 
         shiboken6.delete(dialog)
         dialog = None
-        if QApplication.instance() is app:
+        if owned_app and QApplication.instance() is app:
             shiboken6.delete(app)
 
 
@@ -6145,7 +6195,7 @@ def resize_output_review(
 def verify_flip_plan(plan, entries=None):
     import os
     from kim_preview import verify_entry, verify_plan
-    if (plan.get('policy') not in ('create', 'overwrite') or
+    if (plan.get('policy') != 'create' or
             plan.get('config', {}).get('flip') not in ('flip', 'flop')):
         raise ValueError('Invalid Flip publication plan')
     if entries is None:
@@ -6165,81 +6215,29 @@ def verify_flip_plan(plan, entries=None):
             raise ValueError('Invalid Flip operation: ' + str(entry['flip']))
 
 
-def flip_source_read(plan_path, source, command):
-    """Delegate reads through inherited O_NOATIME stdin, never a reopened path."""
-    import json
-    import os
-    from kim_preview import absolute, approved_path, identity, inspection_path
-    from kim_process import run_process
-
-    plan = json.loads(plan_path.read_text())
-    candidates = set()
-    try:
-        candidates.add(approved_path(plan, source))
-    except Exception:
-        pass
-    try:
-        candidates.add(absolute(source))
-    except Exception:
-        pass
-    entry = next(entry for entry in plan['entries'] if entry['source'] in candidates)
-    source = entry['source']
-    verify_flip_plan(plan, [entry])
-    if not command or command[0] not in ('identify', 'magick', 'exiftool'):
-        raise ValueError('Unsupported Flip reader')
-    with inspection_path(source) as (_, descriptor):
-        info = os.fstat(descriptor)
-        stamp = [info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns,
-                 info.st_ctime_ns, info.st_mode, info.st_uid, info.st_gid]
-        if stamp != entry['identity'] or info.st_atime_ns != entry['atime_ns']:
-            raise ValueError('Source changed while opening Flip input')
-        workspace = plan_path.parent
-        if (workspace / 'job.ref').is_file():
-            # The existing monitor owns and reaps codec/delegate groups on
-            # cancellation. Its child inherits this same no-atime stdin.
-            command = [sys.executable, str(Path(__file__).with_name('kim_job_process.py')),
-                       str(workspace), *command]
-        result = run_process(command, stdin=descriptor)
-        after = os.fstat(descriptor)
-        if (after != info or after.st_atime_ns != info.st_atime_ns or
-                after.st_mtime_ns != info.st_mtime_ns or after.st_ctime_ns != info.st_ctime_ns):
-            raise ValueError('Source changed during Flip processing')
-    if identity(source) != entry['identity']:
-        raise ValueError('Source changed during Flip processing')
-    verify_flip_plan(plan, [entry])
-    sys.stdout.buffer.write(result.stdout)
-    sys.stderr.buffer.write(result.stderr)
-    return result.returncode
-
-
-def flip_output_review(inputs_path, approved_path, policy, operation):
+def flip_output_review(source_target_pairs, operation, *, destination='', naming=None):
     """Run native Flip configuration -> mandatory Review Changes -> approved plan."""
-    import os
-    from kim_preview import save_plan
+    if operation not in ('flip', 'flop'):
+        raise ValueError('Invalid Flip output operation')
 
-    if policy not in ('create', 'overwrite') or operation not in ('flip', 'flop'):
-        raise ValueError('Invalid Flip output policy')
-
-    raw = inputs_path.read_bytes().split(b'\0')
-    if not raw or raw[-1] != b'':
-        raise ValueError('Incomplete Flip output request')
-
-    values = [os.fsdecode(value) for value in raw[:-1]]
-    if not values or len(values) % 2 or any(not value for value in values):
+    pairs = list(source_target_pairs)
+    if not pairs or any(not src or not dst for src, dst in pairs):
         raise ValueError('Invalid Flip source and target pairs')
 
-    pairs = list(zip(values[::2], values[1::2]))
     sources = [source for source, _ in pairs]
     candidates = {source: candidate for source, candidate in pairs}
-    dialog = FlipBatchDialog(sources, operation, candidates=candidates)
-    if policy == 'overwrite':
-        dialog.overwrite_radio.setChecked(True)
+    dialog = FlipBatchDialog(
+        sources, operation, candidates=candidates,
+        destination=destination, naming=naming,
+    )
 
     while True:
         if dialog.exec() != QDialog.Accepted:
-            return 130
+            return {'status': 'cancelled'}
 
+        request = _capture_transform_request(dialog, 'transform')
         plan, review_rows, errors = dialog.build_review_plan()
+        _bind_transform_outputs(request, plan)
         review = RotateReviewDialog(
             dialog,
             plan,
@@ -6254,35 +6252,27 @@ def flip_output_review(inputs_path, approved_path, policy, operation):
         if review_rc == 131:
             continue
         if review_rc != QDialog.Accepted:
-            return 130
+            return {'status': 'cancelled'}
 
         verify_flip_plan(plan)
-        save_plan(approved_path, plan)
-        return 0
+        from kim_image_encoding import verify_image_approval_against_request
+        verify_image_approval_against_request(plan, request)
+        return {'status': 'approved', 'plan': plan, 'request': request}
 
 
 
-def run_convert_workflow(output, destination, files):
-    """Retain Convert Settings across mandatory review navigation."""
+def run_convert_workflow(destination, files):
+    """Retain Convert Settings across mandatory review navigation in-process."""
 
     import os
 
     from kim_preview import (
         qt_classes,
         logical_absolute,
-        save_plan,
         split_name,
     )
 
     from kim_process import check_source
-
-    output = Path(output)
-    approved_path = output.with_name('preview.approved')
-
-    if output.exists() or approved_path.exists():
-        raise ValueError(
-            'Convert workspace already contains an approval.'
-        )
 
     if not files:
         raise ValueError('No selected images were received.')
@@ -6305,6 +6295,8 @@ def run_convert_workflow(output, destination, files):
             )
 
     settings = ActionDialog('convert', files)
+    settings.apply.setText('Review Changes…')
+    settings.layout.setSpacing(6)
 
     inspection_cache = {}
 
@@ -6312,9 +6304,9 @@ def run_convert_workflow(output, destination, files):
 
     while True:
         if settings.exec() != QDialog.Accepted:
-            return 130
+            return {'status': 'cancelled'}
 
-        settings.compression_thumbnail_timer.stop()
+        settings._compression_thumbnail_scheduler.pause()
 
         if len(settings.values) != 6:
             raise ValueError(
@@ -6358,7 +6350,7 @@ def run_convert_workflow(output, destination, files):
                     Path(path).suffix.lower() == '.svg'
                     for path in files
                 )
-                or psd_selection_status(files) != 0
+                or psd_selection_status(files, require_all=True) != 0
             ):
                 raise ValueError(
                     'Metadata stripping is available only '
@@ -6387,6 +6379,7 @@ def run_convert_workflow(output, destination, files):
         }
 
         review = PreviewDialog(spec)
+        review._original_cache = settings.compression_original_cache
 
         # Existing cache keys include the complete source
         # identity and conversion-relevant settings.
@@ -6406,6 +6399,7 @@ def run_convert_workflow(output, destination, files):
                 )
 
             review.deleteLater()
+            settings._compression_thumbnail_scheduler.resume()
 
             # Do not reconstruct Settings or repeat valid
             # source inspection. Reinspect only when a
@@ -6423,7 +6417,7 @@ def run_convert_workflow(output, destination, files):
                 settings.headers.clear()
                 settings.header_stamps.clear()
                 settings.compression_original_cache.clear()
-                settings.compression_thumbnails_loaded.clear()
+                settings._compression_thumbnail_scheduler.invalidate()
                 settings.header_errors = {}
                 settings.populate_convert_inventory()
 
@@ -6453,98 +6447,34 @@ def run_convert_workflow(output, destination, files):
             continue
 
         if result != QDialog.Accepted:
-            return 125 if review.failure is not None else 130
+            if review.failure is not None:
+                err = str(review.failure)
+                review.deleteLater()
+                return {'status': 'failed', 'error': err}
+            review.deleteLater()
+            return {'status': 'cancelled'}
 
         if not review.plan:
+            review.deleteLater()
             raise ValueError(
                 'Convert did not return an approved plan.'
             )
 
-        # The existing verifier remains authoritative.
-        # No output image is created by this controller.
-        save_plan(approved_path, review.plan)
-
-        output.write_bytes(
-            b''.join(
-                os.fsencode(value) + bytes((0,))
-                for value in values
-            )
-        )
-
+        approved_plan = review.plan
+        final_dest = destination
+        if review.destination_controls is not None:
+            final_dest = review.destination_controls.entry.text().strip()
         review.deleteLater()
 
-        return 0
+        return {
+            'status': 'approved',
+            'plan': approved_plan,
+            'config': config,
+            'destination': final_dest,
+        }
 
 
 def main():
-    if len(sys.argv) >= 6 and sys.argv[1] == 'convert-workflow':
-        _, _, output, destination, *arguments = sys.argv
-
-        if arguments[:1] != ['--']:
-            raise ValueError(
-                'Missing Convert selection delimiter'
-            )
-
-        app = QApplication(sys.argv[:1])
-
-        return run_convert_workflow(
-            output, destination, arguments[1:]
-        )
-
-    if len(sys.argv) >= 6 and sys.argv[1] == 'flip-source-read':
-        return flip_source_read(Path(sys.argv[2]), sys.argv[3], sys.argv[4:])
-    if (
-        len(sys.argv) == 6
-        and sys.argv[1] == 'flip-output-review'
-    ):
-        app = QApplication(sys.argv[:1])
-        return flip_output_review(
-            Path(sys.argv[2]),
-            Path(sys.argv[3]),
-            sys.argv[4],
-            sys.argv[5],
-        )
-
-
-    if (
-        len(sys.argv) in (8, 9)
-        and sys.argv[1] == "resize-output-review"
-    ):
-        return resize_output_review(
-            Path(sys.argv[2]),
-            Path(sys.argv[3]),
-            sys.argv[4],
-            sys.argv[5],
-            sys.argv[6],
-            sys.argv[7],
-            len(sys.argv) == 9 and sys.argv[8] == "true",
-        )
-    if len(sys.argv) >= 4 and sys.argv[1] == 'flipreview':
-        _, _, operation, *files = sys.argv
-
-        if operation not in ('flip', 'flop') or not files:
-            raise ValueError('Invalid Flip review arguments')
-
-        app = QApplication(sys.argv[:1])
-        dialog = FlipReviewDialog(files, operation)
-
-        return 0 if dialog.exec() == QDialog.Accepted else 130
-
-    if len(sys.argv) >= 4 and sys.argv[1] == 'rotatebatch':
-        _, _, output, *arguments = sys.argv
-
-        if arguments[:1] != ['--preset'] or len(arguments) < 3:
-            raise ValueError(
-                'Rotation batch needs a preset and selected images'
-            )
-
-        preset, files = arguments[1], arguments[2:]
-
-        if preset not in ('90', '270', '180', 'custom', 'EXIF'):
-            raise ValueError('Unrecognized rotation preset')
-
-        app = QApplication(sys.argv[:1])
-        return run_rotate_batch_workflow(output, preset, files)
     kind,result,*files=sys.argv[1:]; initial=None; policy='create'; preset='custom'
 
 
@@ -6727,9 +6657,6 @@ def main():
 
         dialog.values.extend(approved)
 
-    if kind=='rename':
-        from kim_preview import save_plan
-        save_plan(result+'.approved',dialog.rename_approved)
     Path(result).write_bytes(b''.join(v.encode()+b'\0' for v in dialog.values)); return 0
 
 

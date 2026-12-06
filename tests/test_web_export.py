@@ -106,6 +106,7 @@ class WebExportTests(unittest.TestCase):
     def test_web_export_rejects_apng_when_image_magick_would_flatten_frames(self):
         self.w.use_real_conversion()
         self.w.use_real_video_tools()
+        self.w.use_headless_image_reviews()
         first = self.w.ppm('input/apng-first.ppm')
         second = self.w.ppm('input/apng-second.ppm')
         second.write_bytes(b'P6\n3 2\n255\n' + bytes.fromhex(
@@ -114,7 +115,7 @@ class WebExportTests(unittest.TestCase):
         subprocess.run([shutil.which('magick'), '-delay', '10', str(first),
                         '-delay', '20', str(second), str(source_gif)], check=True,
                        capture_output=True, timeout=15)
-        apng = self.w.dispatch('convert', 'apng', source_gif)
+        apng = self.w.python_action('kim_convert.py', '--format', 'apng', '--', source_gif)
         self.assertTrue(source_gif.with_suffix('.apng').is_file(), apng.events)
         source = source_gif.with_suffix('.apng')
         before = self.w.observe(source)

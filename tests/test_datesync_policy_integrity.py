@@ -9,27 +9,27 @@ import unittest
 from support import Workspace
 
 
-SCRIPT = Path(__file__).resolve().parents[1] / "src/bin/kim_all"
+DATE_EXECUTION = Path(__file__).resolve().parents[1] / "src/bin/kim_date_execution.py"
 
 
 class DateSyncPolicyIntegrityTests(unittest.TestCase):
 
     def test_direct_timestamp_write_has_identity_guard(self):
-        source = SCRIPT.read_text()
-        start = source.index("action_datesync() {")
-        end = source.index("\n}", start) + 2
+        source = DATE_EXECUTION.read_text(encoding="utf-8")
+        start = source.index("def _update_original_time(")
+        end = source.index("\ndef _execute_date_entry(", start)
         body = source[start:end]
 
-        self.assertIn("original_identities=()", body)
+        self.assertIn("verify_entry(entry)", body)
+        self.assertIn("source_token(current) != source_token(before)", body)
         self.assertIn(
-            "selected original changed before processing", body
+            "Source changed before updating its modification date.", body
         )
         self.assertIn(
-            "selected original changed before timestamp update", body
+            "Source path changed during the date update.", body
         )
-        self.assertIn(
-            'if [ "$policy" = overwrite ]; then', body
-        )
+        self.assertIn("modify_reviewed_original(", body)
+        self.assertIn("authorized=authorized", body)
 
     def setUp(self):
         if not shutil.which("exiftool") or not shutil.which("magick"):

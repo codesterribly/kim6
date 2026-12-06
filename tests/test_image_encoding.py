@@ -103,7 +103,7 @@ class EncodingDataTests(unittest.TestCase):
             unusable['permission denied'] = (original, 'cannot read')
         commands = (
             [sys.executable, '-B', '-c', 'from kim_image_encoding import format_class; format_class("JPE")'],
-            ['./kim_all', 'convert', '--format', 'jpg', '--'],
+            [sys.executable, '-B', 'kim_image_encoding.py', 'encoding-data'],
         )
         for label, (contents, message) in unusable.items():
             with self.subTest(label=label), tempfile.TemporaryDirectory() as directory:
@@ -196,8 +196,8 @@ class ConsumerIntegrationTests(unittest.TestCase):
             {'output_base64': bogus_output},
             {'output_base64': bogus_output},
         ])
-        result = work.dispatch('convert', '--format', 'jp2', '--jp2-mode', 'lossless',
-                               '--', first, second)
+        result = work.python_action('kim_convert.py', '--format', 'jp2', '--jp2-mode', 'lossless',
+                                    '--', first, second)
         magick = [call['argv'] for call in result.calls if call['tool'] == 'magick']
         self.assertEqual(magick.count(['-list', 'format']), 1)
         self.assertEqual(sum('jp2:rate=1' in argv for argv in magick), 2)

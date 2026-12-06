@@ -1090,66 +1090,6 @@ def encode_staged_conversion(
         )
 
 
-def staged_conversion_main(argv):
-    """Internal dispatcher entry for ordinary staged encoding."""
-    import argparse
-    import sys
-
-    parser = argparse.ArgumentParser(
-        prog="kim_image_encoding staged-convert"
-    )
-
-    parser.add_argument("source")
-    parser.add_argument("destination")
-    parser.add_argument("coder")
-    parser.add_argument(
-        "--background-white",
-        action="store_true",
-    )
-    parser.add_argument(
-        "--jpeg-scan",
-        choices=("", "Plane", "None"),
-        default="",
-    )
-    parser.add_argument(
-        "--jpeg-optimize",
-        action="store_true",
-    )
-
-    args = parser.parse_args(argv)
-
-    background = (
-        ("-background", "white", "-alpha", "remove", "-alpha", "off")
-        if args.background_white
-        else ()
-    )
-
-    flags = (
-        jpeg_options(
-            args.jpeg_scan,
-            optimize=args.jpeg_optimize,
-        )
-        if args.jpeg_scan or args.jpeg_optimize
-        else ()
-    )
-
-    try:
-        encode_staged_conversion(
-            args.source,
-            args.destination,
-            coder=args.coder,
-            jpeg_flags=flags,
-            background_flags=background,
-        )
-    except Exception as exc:
-        print(str(exc), file=sys.stderr)
-        return 1
-
-    return 0
-
-
-
-
 def verify_encoded_still_image(
     stage_path,
     expected_coder,
@@ -1739,6 +1679,8 @@ def encode_verified_conversion(
         format_class(input_format),
     )
 
+    check_source(source, expected_identity)
+
     source_profile = b""
 
     if coder in ICC_BEARING_ORDINARY_CODERS:
@@ -2042,6 +1984,1045 @@ def ordinary_conversion_admitted(plan):
     return True
 
 
+_CONVERT_OPAQUE_BACKGROUND_FORMATS = frozenset({
+    "jpeg", "jpg", "jpe", "jfif",
+    "bmp", "bmp2", "bmp3", "dib",
+    "pdf", "ppm", "pgm", "pbm", "pnm",
+})
+
+_CONVERT_ICC_BEARING_FORMATS = frozenset({
+    "jp2", "jxl", "avif", "heic", "heif",
+    "png", "webp", "gif", "gif87", "apng",
+    "jpg", "jpeg", "jpe", "jfif",
+    "tif", "tiff", "tiff64",
+})
+
+_CONVERT_MULTIFRAME_DOCUMENT_OUTPUTS = frozenset({
+    "tif", "tiff", "tiff64", "pdf", "ico", "cur",
+})
+
+_CONVERT_PNM_CLASSES = frozenset({
+    "PBM", "PGM", "PPM", "PAM",
+})
+
+_CONVERT_SPECIALIZED_STILL_OUTPUTS = (
+    ORDINARY_CONVERSION_OUTPUTS
+    | frozenset({
+        "pdf", "j2k", "jpc",
+        "bmp2", "bmp3", "gif87", "tiff64",
+        "png00", "png8", "png24", "png32", "png48", "png64",
+        "ppm", "pgm", "pbm", "pnm",
+        "tga", "ico", "cur",
+    })
+)
+
+_CONVERT_FORMAT_RE = re.compile(r"^[a-z0-9]+$")
+
+
+def _validate_conversion_config(config):
+    """Validate Convert configuration invariants before entry admission."""
+    if not isinstance(config, dict):
+        raise ValueError("Missing conversion configuration.")
+
+    fmt = str(config.get("format", "")).strip().lower()
+    if not fmt or not _CONVERT_FORMAT_RE.fullmatch(fmt):
+        raise ValueError("Invalid conversion output format.")
+    if fmt in ("psd", "psb"):
+        raise ValueError(
+            "Photoshop documents are read-only inputs; "
+            "choose JPEG, PNG, TIFF or PDF output."
+        )
+
+    bmp5 = config.get("bmp5") in ("true", True)
+    if bmp5 and fmt != "bmp":
+        raise ValueError("Convert: --bmp5 is valid only with BMP output.")
+
+    jpeg_scan = str(config.get("jpeg_scan", ""))
+    jpeg_optimize = config.get("jpeg_optimize") in ("true", True)
+    if jpeg_scan not in ("", "Plane", "None"):
+        raise ValueError("Invalid JPEG scan mode.")
+    if (jpeg_scan or jpeg_optimize) and fmt not in ("jpg", "jpeg", "jpe", "jfif"):
+        raise ValueError(
+            "JPEG scan and optimization options require JPEG output."
+        )
+
+    jp2_mode = str(config.get("jp2_mode", ""))
+    if jp2_mode not in ("", "lossless", "lossy"):
+        raise ValueError("JPEG 2000 mode must be lossless or lossy.")
+    if fmt in ("j2k", "jpc") and jp2_mode not in ("", "lossy"):
+        raise ValueError(
+            "JPEG 2000 mode options apply only to JP2 output."
+        )
+    if fmt in ("jp2", "j2k", "jpc"):
+        raw_quality = str(config.get("jp2_quality", "75")).strip()
+        if not raw_quality.isdigit() or not 1 <= int(raw_quality) <= 100:
+            raise ValueError(
+                "JPEG 2000 lossy quality must be between 1 and 100."
+            )
+
+    strip_metadata = config.get("strip_metadata") in ("true", True)
+    if strip_metadata and fmt != "pdf":
+        raise ValueError(
+            "Metadata stripping is available only for PSD to PDF conversion."
+        )
+
+    return fmt, bmp5, strip_metadata
+
+
+def classify_conversion_entry(entry, config):
+    """Explicitly classify one reviewed Convert entry into its qualified path.
+
+    Rejection by one execution category never grants admission to another.
+    """
+    from kim_preview import conversion_rules, split_name
+
+    fmt, _bmp5, strip_metadata = _validate_conversion_config(config)
+
+    if (
+        entry.get("status") != "change"
+        or entry.get("publication") != "create"
+        or entry.get("target") == entry.get("source")
+        or entry.get("destination", {}).get("entry") is not None
+    ):
+        raise ValueError("Conversion entry is not a qualified create-only change.")
+
+    facts = entry.get("preview_source")
+    if not isinstance(facts, dict):
+        raise ValueError("Conversion entry is missing inspected source facts.")
+
+    raw_source_format = str(facts.get("format", "")).strip()
+    frames = facts.get("frames")
+    width = facts.get("width")
+    height = facts.get("height")
+    animated = bool(facts.get("animated"))
+
+    if (
+        not raw_source_format
+        or type(frames) is not int or frames <= 0
+        or type(width) is not int or width <= 0
+        or type(height) is not int or height <= 0
+    ):
+        raise ValueError("Conversion entry has invalid inspected dimensions or frames.")
+
+    source_format = format_class(raw_source_format)
+    output_class = format_class(fmt)
+    is_psd = bool(entry.get("psd"))
+    is_svg_ext = Path(entry["source"]).suffix.lower() == ".svg"
+
+    if is_psd != (source_format == "PSD"):
+        raise ValueError("Conversion entry PSD classification mismatch.")
+    if source_format == "SVG" and (not is_svg_ext or is_psd):
+        raise ValueError("Conversion entry SVG classification mismatch.")
+    if strip_metadata and (fmt != "pdf" or not is_psd or is_svg_ext):
+        raise ValueError(
+            "Metadata stripping is available only for PSD to PDF conversion."
+        )
+
+    # JPEG XL is strictly isolated to qualified still-image execution.
+    if output_class == "JXL" or source_format == "JXL":
+        if (
+            frames == 1
+            and not animated
+            and not strip_metadata
+            and source_format in ORDINARY_CONVERSION_CODERS
+            and fmt in ORDINARY_CONVERSION_OUTPUTS
+        ):
+            return "ordinary_still"
+        raise ValueError(
+            "JPEG XL conversion requires qualified still-image execution."
+        )
+
+    _, ext = split_name(entry["source"])
+    rule_state = conversion_rules(
+        raw_source_format,
+        frames,
+        animated and source_format == "PNG",
+        animated and source_format == "WEBP",
+        config,
+        ext[1:] if ext.startswith(".") else ext,
+    )
+    if rule_state != "change":
+        raise ValueError("Conversion entry is not eligible for execution.")
+
+    # 1. Qualified ordinary still-image conversion.
+    if (
+        fmt in ORDINARY_CONVERSION_OUTPUTS
+        and not strip_metadata
+        and frames == 1
+        and not animated
+        and source_format in (ORDINARY_CONVERSION_CODERS | {"SVG", "PSD"})
+    ):
+        return "ordinary_still"
+
+    # 2. Qualified PSD to PDF conversion.
+    if fmt == "pdf" and is_psd and frames == 1 and not animated:
+        return "psd_pdf"
+
+    # 3. Qualified animated preservation paths.
+    if fmt == "apng":
+        if (source_format == "PNG" and animated) or (
+            source_format == "GIF" and frames > 1
+        ):
+            return "animated_apng"
+        raise ValueError(
+            "APNG output requires an animated PNG or animated GIF source."
+        )
+
+    if source_format == "GIF" and frames > 1 and fmt == "gif":
+        return "animated_gif"
+
+    if source_format == "WEBP" and (frames > 1 or animated) and fmt == "webp":
+        return "animated_webp"
+
+    # 4. Qualified multi-frame non-animated document conversion.
+    if (
+        frames > 1
+        and not animated
+        and source_format not in ("GIF", "WEBP", "AVIF", "HEIC", "JXL")
+        and fmt in _CONVERT_MULTIFRAME_DOCUMENT_OUTPUTS
+    ):
+        return "multiframe_document"
+
+    # 5. Qualified SVG specialized conversion (e.g. PDF, JP2 variants, PNM).
+    if (
+        source_format == "SVG"
+        and frames == 1
+        and not animated
+        and fmt in _CONVERT_SPECIALIZED_STILL_OUTPUTS
+    ):
+        return "svg_specialized"
+
+    # 6. Qualified specialized still-image conversion (HEIC/GIF/other sources,
+    #    or PDF / specialized still outputs).
+    if (
+        frames == 1
+        and not animated
+        and fmt in _CONVERT_SPECIALIZED_STILL_OUTPUTS
+    ):
+        return "specialized_still"
+
+    raise ValueError(
+        f"Unqualified conversion path: {source_format} to {fmt.upper()}."
+    )
+
+
+def admit_conversion_plan(plan):
+    """Validate a create-only Convert plan and return per-entry categories."""
+    if (
+        plan.get("operation") != "convert"
+        or plan.get("policy") != "create"
+        or not plan.get("entries")
+    ):
+        raise ValueError("Expected a reviewed create-only Convert plan.")
+
+    config = plan.get("config", {})
+    _validate_conversion_config(config)
+
+    categories = []
+    for entry in plan["entries"]:
+        categories.append(classify_conversion_entry(entry, config))
+    return categories
+
+
+def _verify_encoded_frames(
+    stage_path,
+    expected_format,
+    expected_dimensions,
+    *,
+    timeout=60,
+):
+    """Fully decode every frame of a staged output and verify format and geometry."""
+    from kim_process import checkpoint, run_process
+
+    checkpoint()
+    stage_path = Path(stage_path)
+
+    if not stage_path.is_file() or stage_path.stat().st_size <= 0:
+        raise ValueError("Encoder produced no output.")
+
+    with stage_path.open("rb") as stream:
+        completed = run_process(
+            [
+                "identify",
+                "-regard-warnings",
+                "+ping",
+                "-format",
+                "%m|%w|%h\\n",
+                "-",
+            ],
+            stdin=stream,
+            timeout=timeout,
+        )
+
+    if completed.returncode:
+        detail = completed.stderr.decode("utf-8", errors="replace").strip()
+        raise ValueError(detail or "Encoded output failed full-decode verification.")
+
+    records = parse_decoded_image_records(completed.stdout)
+    if len(records) != len(expected_dimensions):
+        raise ValueError(
+            f"Encoded frame count mismatch (expected {len(expected_dimensions)}, "
+            f"got {len(records)})."
+        )
+
+    expected_upper = expected_format.upper()
+    expected_class = format_class(expected_upper)
+
+    for (actual_fmt, width, height), (exp_w, exp_h) in zip(
+        records, expected_dimensions
+    ):
+        if (width, height) != (exp_w, exp_h):
+            raise ValueError(
+                f"Encoded frame dimensions mismatch (expected {exp_w}x{exp_h}, "
+                f"got {width}x{height})."
+            )
+        actual_class = format_class(actual_fmt)
+        if expected_upper == "PNM":
+            if actual_class not in _CONVERT_PNM_CLASSES:
+                raise ValueError(
+                    f"Encoded PNM output format mismatch (got {actual_fmt!r})."
+                )
+        elif actual_class != expected_class:
+            raise ValueError(
+                f"Encoded output format mismatch (expected {expected_class}, "
+                f"got {actual_fmt!r})."
+            )
+
+    checkpoint()
+
+
+def _verify_bmp5_header(stage_path):
+    """Verify BMP version 5 file signature and 124-byte BITMAPV5HEADER."""
+    with Path(stage_path).open("rb") as stream:
+        header = stream.read(18)
+    if (
+        len(header) != 18
+        or header[:2] != b"BM"
+        or int.from_bytes(header[14:18], "little") != 124
+    ):
+        raise ValueError("Encoded output is not a BMP version 5 image.")
+
+
+def _prepare_svg_raster(source, expected_identity, expected_dims, workspace_dir):
+    """Render an SVG source through protected fd inspection into workspace staging."""
+    import os
+    from kim_process import open_inspection_fd, source_token
+    from kim_svg import conversion_raster
+
+    fd = open_inspection_fd(source)
+    try:
+        if source_token(os.fstat(fd)) != expected_identity:
+            raise ValueError("SVG changed before rendering.")
+        width, height, payload = conversion_raster(source, fd)
+        if source_token(os.fstat(fd)) != expected_identity:
+            raise ValueError("SVG changed during rendering.")
+    finally:
+        os.close(fd)
+
+    if (width, height) != expected_dims:
+        raise ValueError("SVG raster dimensions changed after review.")
+
+    raster = Path(workspace_dir) / "source-raster.png"
+    with raster.open("xb") as stream:
+        stream.write(payload)
+    return raster, source_token(raster.lstat())
+
+
+def _prepare_psd_composite(source, expected_identity, workspace_dir):
+    """Normalize a verified PSD source to sRGB composite in workspace staging."""
+    import os
+    from kim_process import has_psd_signature, open_inspection_fd, source_token
+    from kim_psd_source import normalize
+
+    fd = open_inspection_fd(source)
+    try:
+        if source_token(os.fstat(fd)) != expected_identity:
+            raise ValueError("PSD changed before normalization.")
+        if not has_psd_signature(fd):
+            raise ValueError("Source does not have a valid Photoshop signature.")
+        pixels = Path(
+            normalize(
+                source,
+                Path(workspace_dir) / "photoshop",
+                rgb=True,
+                source_fd=fd,
+            )
+        )
+        if source_token(os.fstat(fd)) != expected_identity:
+            raise ValueError("PSD changed during normalization.")
+    finally:
+        os.close(fd)
+
+    if pixels == Path(source):
+        raise ValueError("Photoshop source was not normalized.")
+
+    return pixels, source_token(pixels.lstat())
+
+
+def _explicit_convert_coder(fmt):
+    """Return the exact ImageMagick coder prefix for a specialized output format."""
+    fmt_lower = fmt.lower()
+    if fmt_lower in ("dib", "jfif", "heif"):
+        return output_coder(fmt_lower)
+    if fmt_lower in (
+        "jp2", "j2k", "jpc", "bmp2", "bmp3", "gif87", "tiff64",
+        "png00", "png8", "png24", "png32", "png48", "png64",
+        "pdf", "ppm", "pgm", "pbm", "pnm", "tga", "ico", "cur",
+    ):
+        return fmt_lower.upper()
+    return format_class(fmt_lower)
+
+
+def _encode_psd_to_pdf(entry, destination, config, *, timeout=180):
+    """Encode a verified Photoshop source to a single-page 72 PPI sRGB PDF."""
+    from kim_process import check_source, checkpoint
+
+    source = Path(entry["source"])
+    destination = Path(destination)
+    expected = tuple(entry["identity"][:5])
+    facts = entry["preview_source"]
+    expected_dims = (facts["width"], facts["height"])
+
+    check_source(source, expected)
+    checkpoint()
+
+    pixels, pixel_identity = _prepare_psd_composite(
+        source, expected, destination.parent
+    )
+
+    checkpoint()
+    result = run_protected_image_encoder(
+        pixels,
+        pixel_identity,
+        [
+            "magick",
+            "-",
+            "-background", "white",
+            "-alpha", "remove",
+            "-alpha", "off",
+            "-units", "PixelsPerInch",
+            "-density", "72",
+            "-strip",
+            f"PDF:{destination}",
+        ],
+        timeout=timeout,
+    )
+    checkpoint()
+
+    if result.returncode:
+        detail = result.stderr.decode("utf-8", errors="replace").strip()
+        raise ValueError(detail or "PSD to PDF encoder failed.")
+
+    _verify_encoded_frames(destination, "PDF", [expected_dims], timeout=timeout)
+    check_source(source, expected)
+    checkpoint()
+
+
+def _encode_specialized_still(entry, destination, config, *, timeout=180):
+    """Encode and fully validate a specialized still-image conversion."""
+    from kim_process import check_source, checkpoint, source_token
+
+    source = Path(entry["source"])
+    destination = Path(destination)
+    expected = tuple(entry["identity"][:5])
+    facts = entry["preview_source"]
+    expected_dims = (facts["width"], facts["height"])
+    source_format = format_class(facts["format"])
+
+    fmt, bmp5, _strip_metadata = _validate_conversion_config(config)
+    output_class = format_class(fmt)
+
+    if output_class == "JXL" or source_format == "JXL":
+        raise ValueError("JPEG XL cannot enter specialized ImageMagick encoding.")
+
+    check_source(source, expected)
+    checkpoint()
+
+    if protected_jxl_signature(source, expected):
+        raise ValueError("JPEG XL source requires qualified still-image execution.")
+
+    pixels = source
+    pixel_identity = expected
+    is_svg = source_format == "SVG"
+    is_psd = bool(entry.get("psd"))
+
+    if is_svg:
+        pixels, pixel_identity = _prepare_svg_raster(
+            source, expected, expected_dims, destination.parent
+        )
+    elif is_psd:
+        pixels, pixel_identity = _prepare_psd_composite(
+            source, expected, destination.parent
+        )
+    else:
+        source_records = inspect_protected_image(
+            source, expected, timeout=timeout
+        )
+        if len(source_records) != 1:
+            raise ValueError("Specialized still conversion requires one source frame.")
+        actual_in_fmt, width, height = source_records[0]
+        actual_format = format_class(actual_in_fmt)
+
+        if actual_format != source_format:
+            raise ValueError("Source format differs from reviewed classification.")
+
+        if (width, height) != expected_dims:
+            raise ValueError("Source dimensions differ from inspected dimensions.")
+
+        verify_still_container(source, expected, actual_format)
+        check_source(source, expected)
+
+    source_profile = b""
+    if fmt in _CONVERT_ICC_BEARING_FORMATS and not is_svg and not is_psd:
+        source_profile = inspect_protected_icc(
+            pixels, pixel_identity, timeout=timeout
+        )
+
+    background = ()
+    if (is_svg or is_psd) and fmt in _CONVERT_OPAQUE_BACKGROUND_FORMATS:
+        background = (
+            "-background", "white",
+            "-alpha", "remove",
+            "-alpha", "off",
+        )
+
+    jpeg_scan = str(config.get("jpeg_scan", ""))
+    jpeg_optimize = config.get("jpeg_optimize") in ("true", True)
+    flags = jpeg_options(jpeg_scan, optimize=jpeg_optimize)
+
+    if bmp5:
+        flags.extend(("-define", "bmp:format=bmp5"))
+
+    if fmt == "jp2":
+        jp2_mode = str(config.get("jp2_mode", "")) or "lossy"
+        if jp2_mode == "lossless":
+            flags.extend(encoder_definition("jp2-lossless"))
+        else:
+            flags.extend(("-quality", str(int(config.get("jp2_quality", 75)))))
+
+    coder = _explicit_convert_coder(fmt)
+    checkpoint()
+    result = run_protected_image_encoder(
+        pixels,
+        pixel_identity,
+        [
+            "magick",
+            "-",
+            *background,
+            *flags,
+            f"{coder}:{destination}",
+        ],
+        timeout=timeout,
+    )
+    checkpoint()
+
+    if result.returncode:
+        detail = result.stderr.decode("utf-8", errors="replace").strip()
+        raise ValueError(detail or "Conversion encoder failed.")
+
+    if source_profile:
+        retain_exact_icc_profile(
+            destination,
+            source_profile,
+            allow_restore=(
+                fmt == "jp2" or output_class in ("JPEG", "PNG", "JP2")
+            ),
+            timeout=timeout,
+        )
+
+    _verify_encoded_frames(destination, fmt, [expected_dims], timeout=timeout)
+
+    if output_class in ("PNG", "WEBP"):
+        verify_still_container(
+            destination,
+            source_token(destination.lstat()),
+            output_class,
+        )
+
+    if bmp5:
+        _verify_bmp5_header(destination)
+
+    check_source(source, expected)
+    checkpoint()
+
+
+def _encode_animated_gif(entry, destination, config, *, timeout=180):
+    """Encode and validate animated GIF preservation (frames, timing, loops, ICC)."""
+    from kim_process import check_source, checkpoint, run_process
+
+    source = Path(entry["source"])
+    destination = Path(destination)
+    expected = tuple(entry["identity"][:5])
+
+    check_source(source, expected)
+    checkpoint()
+
+    source_records = inspect_protected_image(source, expected, timeout=timeout)
+    if len(source_records) <= 1 or any(
+        format_class(fmt) != "GIF" for fmt, _, _ in source_records
+    ):
+        raise ValueError("Animated GIF conversion requires a multi-frame GIF source.")
+    expected_dims = [(w, h) for _, w, h in source_records]
+
+    anim_before_res = run_protected_image_encoder(
+        source,
+        expected,
+        [
+            "identify", "-regard-warnings", "+ping",
+            "-format", "%T|%D|%W|%H|%X|%Y\\n", "-",
+        ],
+        timeout=timeout,
+    )
+    if anim_before_res.returncode:
+        raise ValueError("Cannot inspect source GIF animation timing.")
+    anim_before = anim_before_res.stdout.decode("ascii", errors="replace").strip()
+    if not anim_before:
+        raise ValueError("Missing source GIF animation metadata.")
+
+    loops_before_res = run_protected_image_encoder(
+        source,
+        expected,
+        ["exiftool", "-s3", "-AnimationIterations", "-"],
+        timeout=timeout,
+    )
+    if loops_before_res.returncode:
+        raise ValueError("Cannot inspect source GIF iteration count.")
+    loops_before = loops_before_res.stdout.decode("utf-8", errors="replace").strip()
+
+    source_profile = inspect_protected_icc(source, expected, timeout=timeout)
+
+    checkpoint()
+    enc = run_protected_image_encoder(
+        source,
+        expected,
+        ["magick", "-", f"GIF:{destination}"],
+        timeout=timeout,
+    )
+    checkpoint()
+    if enc.returncode:
+        detail = enc.stderr.decode("utf-8", errors="replace").strip()
+        raise ValueError(detail or "Animated GIF encoder failed.")
+
+    if source_profile:
+        retain_exact_icc_profile(
+            destination, source_profile, allow_restore=False, timeout=timeout
+        )
+
+    _verify_encoded_frames(destination, "GIF", expected_dims, timeout=timeout)
+
+    with destination.open("rb") as stream:
+        anim_after_res = run_process(
+            [
+                "identify", "-regard-warnings", "+ping",
+                "-format", "%T|%D|%W|%H|%X|%Y\\n", "-",
+            ],
+            stdin=stream,
+            timeout=timeout,
+        )
+    if anim_after_res.returncode:
+        raise ValueError("Cannot validate output GIF animation timing.")
+    anim_after = anim_after_res.stdout.decode("ascii", errors="replace").strip()
+    if anim_after != anim_before:
+        raise ValueError("Encoded GIF animation timing, disposal, or geometry changed.")
+
+    loops_after_res = run_process(
+        ["exiftool", "-s3", "-AnimationIterations", "--", str(destination)],
+        timeout=timeout,
+    )
+    if loops_after_res.returncode:
+        raise ValueError("Cannot validate output GIF iteration count.")
+    loops_after = loops_after_res.stdout.decode("utf-8", errors="replace").strip()
+    if loops_after != loops_before:
+        raise ValueError("Encoded GIF iteration count changed.")
+
+    check_source(source, expected)
+    checkpoint()
+
+
+def _encode_animated_webp(entry, destination, config, *, timeout=180):
+    """Encode and validate animated WebP preservation (VP8X, ANIM, ANMF, ICC)."""
+    import os
+    from kim_process import (
+        check_source,
+        checkpoint,
+        open_inspection_fd,
+        source_token,
+        webp_animation_signature,
+    )
+
+    source = Path(entry["source"])
+    destination = Path(destination)
+    expected = tuple(entry["identity"][:5])
+
+    check_source(source, expected)
+    checkpoint()
+
+    source_records = inspect_protected_image(source, expected, timeout=timeout)
+    if not source_records or any(
+        format_class(fmt) != "WEBP" for fmt, _, _ in source_records
+    ):
+        raise ValueError("Animated WebP conversion requires a WebP source.")
+    expected_dims = [(w, h) for _, w, h in source_records]
+
+    fd = open_inspection_fd(source)
+    try:
+        if source_token(os.fstat(fd)) != expected:
+            raise ValueError("WebP source changed before animation inspection.")
+        status_before, sig_before = webp_animation_signature(fd)
+    finally:
+        os.close(fd)
+
+    if status_before != 0 or not sig_before:
+        raise ValueError("Source is not a valid animated WebP container.")
+
+    source_profile = inspect_protected_icc(source, expected, timeout=timeout)
+
+    checkpoint()
+    enc = run_protected_image_encoder(
+        source,
+        expected,
+        ["magick", "-", f"WEBP:{destination}"],
+        timeout=timeout,
+    )
+    checkpoint()
+    if enc.returncode:
+        detail = enc.stderr.decode("utf-8", errors="replace").strip()
+        raise ValueError(detail or "Animated WebP encoder failed.")
+
+    if source_profile:
+        retain_exact_icc_profile(
+            destination, source_profile, allow_restore=False, timeout=timeout
+        )
+
+    _verify_encoded_frames(destination, "WEBP", expected_dims, timeout=timeout)
+
+    out_fd = open_inspection_fd(destination)
+    try:
+        status_after, sig_after = webp_animation_signature(out_fd)
+    finally:
+        os.close(out_fd)
+
+    if status_after != 0 or sig_after != sig_before:
+        raise ValueError(
+            "Encoded WebP animation container (VP8X/ANIM/ANMF) changed."
+        )
+
+    check_source(source, expected)
+    checkpoint()
+
+
+def _parse_ffprobe_kv(data):
+    values = {}
+    for line in data.decode("utf-8", errors="replace").splitlines():
+        if "=" in line:
+            key, val = line.split("=", 1)
+            values[key.strip()] = val.strip()
+    return values
+
+
+def _parse_packet_durations(data):
+    """Parse ffprobe csv packet pts_time,duration_time lines into ms list and final_delay."""
+    durations_ms = []
+    final_delay = ""
+    float_re = re.compile(r"^[0-9]+(?:\.[0-9]+)?$")
+    for raw in data.decode("ascii", errors="replace").splitlines():
+        line = raw.strip()
+        if not line:
+            continue
+        parts = line.split(",")
+        dur = parts[1].strip() if len(parts) >= 2 else parts[0].strip()
+        if not float_re.fullmatch(dur):
+            raise ValueError("Invalid or missing animation packet duration.")
+        durations_ms.append(round(float(dur) * 1000))
+        final_delay = dur
+    if len(durations_ms) < 2 or not final_delay:
+        raise ValueError("Insufficient animation packet timing records.")
+    return durations_ms, final_delay
+
+
+def _encode_animated_apng(entry, destination, config, *, timeout=180):
+    """Encode and validate APNG output from animated PNG or animated GIF."""
+    import os
+    import shutil
+    from kim_process import (
+        _apng_result,
+        check_source,
+        checkpoint,
+        open_inspection_fd,
+        run_process,
+        source_token,
+    )
+
+    if shutil.which("ffmpeg") is None or shutil.which("ffprobe") is None:
+        raise ValueError("APNG conversion requires ffmpeg and ffprobe.")
+
+    source = Path(entry["source"])
+    destination = Path(destination)
+    expected = tuple(entry["identity"][:5])
+    facts = entry["preview_source"]
+    source_format = format_class(facts["format"])
+
+    check_source(source, expected)
+    checkpoint()
+
+    apng_sig_before = None
+    packet_durations_before = None
+    apng_loop = 1
+
+    if source_format == "PNG":
+        demuxer = "apng"
+        fd = open_inspection_fd(source)
+        try:
+            if source_token(os.fstat(fd)) != expected:
+                raise ValueError("APNG source changed before inspection.")
+            plays = _apng_result(fd, "apng-plays")
+            apng_sig_before = _apng_result(fd, "apng-signature")
+        finally:
+            os.close(fd)
+
+        if plays is None or not apng_sig_before:
+            raise ValueError("APNG animation could not be safely inspected.")
+        apng_loop = int(plays)
+
+        probe_res = run_protected_image_encoder(
+            source,
+            expected,
+            [
+                "ffprobe", "-v", "error", "-f", "apng",
+                "-select_streams", "v:0", "-count_frames",
+                "-show_entries", "stream=codec_name,width,height,nb_read_frames",
+                "-of", "default=noprint_wrappers=1", "-i", "pipe:0",
+            ],
+            timeout=timeout,
+        )
+        if probe_res.returncode:
+            raise ValueError("APNG animation could not be safely inspected.")
+        stream_info = _parse_ffprobe_kv(probe_res.stdout)
+        if (
+            stream_info.get("codec_name") != "apng"
+            or not stream_info.get("width", "").isdigit()
+            or not stream_info.get("height", "").isdigit()
+            or not stream_info.get("nb_read_frames", "").isdigit()
+        ):
+            raise ValueError("APNG stream metadata is invalid.")
+        source_width = int(stream_info["width"])
+        source_height = int(stream_info["height"])
+        input_frames = int(stream_info["nb_read_frames"])
+        if source_width <= 0 or source_height <= 0 or input_frames <= 0:
+            raise ValueError("APNG dimensions or frame count are invalid.")
+
+        final_delay = "0.1"
+        if input_frames > 1:
+            pkt_res = run_protected_image_encoder(
+                source,
+                expected,
+                [
+                    "ffprobe", "-v", "error", "-f", "apng",
+                    "-select_streams", "v:0",
+                    "-show_entries", "packet=pts_time,duration_time",
+                    "-of", "csv=p=0", "-i", "pipe:0",
+                ],
+                timeout=timeout,
+            )
+            if pkt_res.returncode:
+                raise ValueError("Cannot inspect APNG packet durations.")
+            _, final_delay = _parse_packet_durations(pkt_res.stdout)
+
+    elif source_format == "GIF":
+        demuxer = "gif"
+        source_records = inspect_protected_image(source, expected, timeout=timeout)
+        if len(source_records) <= 1 or any(
+            format_class(fmt) != "GIF" for fmt, _, _ in source_records
+        ):
+            raise ValueError("GIF to APNG conversion requires a multi-frame GIF.")
+        source_width, source_height = source_records[0][1], source_records[0][2]
+        input_frames = len(source_records)
+
+        loops_res = run_protected_image_encoder(
+            source,
+            expected,
+            ["exiftool", "-s3", "-AnimationIterations", "-"],
+            timeout=timeout,
+        )
+        if loops_res.returncode == 0:
+            raw_loops = loops_res.stdout.decode("utf-8", errors="replace").strip().lower()
+            if raw_loops == "infinite":
+                apng_loop = 0
+            elif raw_loops.isdigit():
+                apng_loop = int(raw_loops)
+
+        pkt_res = run_protected_image_encoder(
+            source,
+            expected,
+            [
+                "ffprobe", "-v", "error", "-f", "gif",
+                "-select_streams", "v:0",
+                "-show_entries", "packet=pts_time,duration_time",
+                "-of", "csv=p=0", "-i", "pipe:0",
+            ],
+            timeout=timeout,
+        )
+        if pkt_res.returncode:
+            raise ValueError("Cannot inspect GIF packet durations for APNG.")
+        packet_durations_before, final_delay = _parse_packet_durations(pkt_res.stdout)
+    else:
+        raise ValueError("APNG output requires an animated PNG or animated GIF source.")
+
+    source_profile = inspect_protected_icc(source, expected, timeout=timeout)
+
+    checkpoint()
+    enc = run_protected_image_encoder(
+        source,
+        expected,
+        [
+            "ffmpeg", "-hide_banner", "-v", "error", "-nostdin", "-n",
+            "-f", demuxer, "-i", "pipe:0",
+            "-map", "0:v:0", "-an", "-sn", "-dn",
+            "-fps_mode", "passthrough",
+            "-c:v", "apng",
+            "-plays", str(apng_loop),
+            "-final_delay", final_delay,
+            "-f", "apng",
+            str(destination),
+        ],
+        timeout=timeout,
+    )
+    checkpoint()
+    if enc.returncode:
+        detail = enc.stderr.decode("utf-8", errors="replace").strip()
+        raise ValueError(detail or "APNG encoder failed.")
+
+    if source_profile:
+        retain_exact_icc_profile(
+            destination, source_profile, allow_restore=False, timeout=timeout
+        )
+
+    out_probe = run_process(
+        [
+            "ffprobe", "-v", "error", "-select_streams", "v:0", "-count_frames",
+            "-show_entries", "stream=codec_name,width,height,nb_read_frames",
+            "-of", "default=noprint_wrappers=1", "-i", str(destination),
+        ],
+        timeout=timeout,
+    )
+    if out_probe.returncode:
+        raise ValueError("Cannot validate encoded APNG stream.")
+    out_info = _parse_ffprobe_kv(out_probe.stdout)
+    if (
+        out_info.get("codec_name") != "apng"
+        or out_info.get("width") != str(source_width)
+        or out_info.get("height") != str(source_height)
+        or out_info.get("nb_read_frames") != str(input_frames)
+    ):
+        raise ValueError("Encoded APNG dimensions or frame count mismatch.")
+
+    decode_check = run_process(
+        [
+            "ffmpeg", "-hide_banner", "-v", "error", "-xerror", "-nostdin",
+            "-i", str(destination), "-map", "0:v:0", "-f", "null", "-",
+        ],
+        timeout=timeout,
+    )
+    if decode_check.returncode:
+        raise ValueError("Encoded APNG failed full-stream decode validation.")
+
+    out_fd = open_inspection_fd(destination)
+    try:
+        if source_format == "PNG":
+            apng_sig_after = _apng_result(out_fd, "apng-signature")
+            if apng_sig_after != apng_sig_before:
+                raise ValueError("Encoded APNG control chunks (acTL/fcTL) changed.")
+        else:
+            out_plays = _apng_result(out_fd, "apng-verified-plays")
+            if out_plays != apng_loop:
+                raise ValueError("Encoded APNG play count mismatch.")
+    finally:
+        os.close(out_fd)
+
+    if source_format == "GIF":
+        out_pkt = run_process(
+            [
+                "ffprobe", "-v", "error", "-select_streams", "v:0",
+                "-show_entries", "packet=pts_time,duration_time",
+                "-of", "csv=p=0", "-i", str(destination),
+            ],
+            timeout=timeout,
+        )
+        if out_pkt.returncode:
+            raise ValueError("Cannot validate encoded APNG packet durations.")
+        packet_durations_after, _ = _parse_packet_durations(out_pkt.stdout)
+        if packet_durations_after != packet_durations_before:
+            raise ValueError("Encoded APNG packet durations differ from source GIF.")
+
+    check_source(source, expected)
+    checkpoint()
+
+
+def _encode_multiframe_document(entry, destination, config, *, timeout=180):
+    """Encode and validate a non-animated multi-frame image conversion."""
+    from kim_process import check_source, checkpoint
+
+    source = Path(entry["source"])
+    destination = Path(destination)
+    expected = tuple(entry["identity"][:5])
+    fmt, _bmp5, _strip_metadata = _validate_conversion_config(config)
+
+    check_source(source, expected)
+    checkpoint()
+
+    source_records = inspect_protected_image(source, expected, timeout=timeout)
+    if len(source_records) <= 1:
+        raise ValueError("Multi-frame document conversion requires multiple frames.")
+    expected_dims = [(w, h) for _, w, h in source_records]
+
+    source_profile = b""
+    if fmt in _CONVERT_ICC_BEARING_FORMATS:
+        source_profile = inspect_protected_icc(source, expected, timeout=timeout)
+
+    coder = _explicit_convert_coder(fmt)
+    checkpoint()
+    enc = run_protected_image_encoder(
+        source,
+        expected,
+        ["magick", "-", f"{coder}:{destination}"],
+        timeout=timeout,
+    )
+    checkpoint()
+    if enc.returncode:
+        detail = enc.stderr.decode("utf-8", errors="replace").strip()
+        raise ValueError(detail or "Multi-frame conversion encoder failed.")
+
+    if source_profile:
+        retain_exact_icc_profile(
+            destination, source_profile, allow_restore=False, timeout=timeout
+        )
+
+    _verify_encoded_frames(destination, fmt, expected_dims, timeout=timeout)
+    check_source(source, expected)
+    checkpoint()
+
+
+def encode_reviewed_conversion_entry(entry, destination, config, *, category=None):
+    """Dispatch a single reviewed Convert entry to its explicitly admitted encoder."""
+    resolved = category or classify_conversion_entry(entry, config)
+    if resolved == "ordinary_still":
+        encode_reviewed_still_entry(entry, destination, config)
+    elif resolved == "psd_pdf":
+        _encode_psd_to_pdf(entry, destination, config)
+    elif resolved in ("svg_specialized", "specialized_still"):
+        _encode_specialized_still(entry, destination, config)
+    elif resolved == "animated_gif":
+        _encode_animated_gif(entry, destination, config)
+    elif resolved == "animated_webp":
+        _encode_animated_webp(entry, destination, config)
+    elif resolved == "animated_apng":
+        _encode_animated_apng(entry, destination, config)
+    elif resolved == "multiframe_document":
+        _encode_multiframe_document(entry, destination, config)
+    else:
+        raise ValueError(f"Unsupported conversion execution category: {resolved!r}")
+
+
 _RESIZE_ALIASES = {
     "ICB": "TGA", "VDA": "TGA", "VST": "TGA",
     "AI": "PDF", "EPDF": "PDF", "PDFA": "PDF",
@@ -2061,6 +3042,85 @@ def _decode_raster_frame_records(result):
     if not records:
         raise ValueError("Image decoder returned no frames")
     return records
+
+
+def inspect_conversion_auxiliary_warnings(source, source_format):
+    """Return specific Review Changes warnings for auxiliary content dropped on conversion.
+
+    Cross-format conversion and Web Export decode and convert the primary image
+    while leaving the original file untouched. Same-format transformations
+    (Compress, Resize, Rotate, Flip/Flop) continue to use
+    verify_raster_transform_input() to fail closed.
+    """
+    warnings = []
+    if source_format == "JPEG":
+        from kim_jpeg_gainmap import ISO, MPF, XMP, locate, payload, protected_read, scan
+
+        data = protected_read(str(source))
+        end, segments = scan(data)
+        trailing = data[end:] if end < len(data) else b""
+        xmp_seg = locate(data, segments, 0xe1, XMP)
+        pkt = payload(data, xmp_seg, XMP) if xmp_seg is not None else b""
+
+        has_iso = locate(data, segments, 0xe2, ISO) is not None
+        has_mpf = locate(data, segments, 0xe2, MPF) is not None
+        has_gainmap_xmp = b"hdrgm:Version" in pkt or b"GainMap" in pkt
+        has_motion = (
+            b"MicroVideo" in pkt
+            or b"MotionPhoto" in pkt
+            or (len(trailing) >= 8 and b"ftyp" in trailing[:64])
+        )
+        has_container_dir = b"Container:Directory" in pkt
+        has_sef = b"SEFT" in trailing
+
+        if has_iso or has_gainmap_xmp:
+            warnings.append(
+                "Ultra HDR gain map will not be retained in the converted derivative. "
+                "The original file is preserved."
+            )
+        if has_mpf:
+            warnings.append(
+                "MPF auxiliary JPEG images will not be retained in the converted derivative. "
+                "The original file is preserved."
+            )
+        if has_motion:
+            warnings.append(
+                "Motion Photo embedded video will not be retained in the converted derivative. "
+                "The original file is preserved."
+            )
+        if has_sef:
+            warnings.append(
+                "Samsung SEF auxiliary data will not be retained in the converted derivative. "
+                "The original file is preserved."
+            )
+        if not warnings and (has_container_dir or trailing):
+            warnings.append(
+                "Embedded auxiliary image data will not be retained in the converted derivative. "
+                "The original file is preserved."
+            )
+    elif source_format in ("HEIC", "AVIF"):
+        from kim_heic_native import inspect as inspect_heic
+
+        inventory = inspect_heic(source)
+        linked_images = any(kind in (b"auxl", b"thmb") for kind, _, _ in inventory.references)
+        hdr_properties = any(
+            kind in (b"clli", b"mdcv")
+            or (kind == b"colr" and value.startswith(b"nclx")
+                and value[6:8] in (b"\0\x10", b"\0\x12"))
+            for kind, value in inventory.properties
+        )
+        has_tmap = any(item.kind == b"tmap" for item in inventory.items)
+        if has_tmap or hdr_properties:
+            warnings.append(
+                "HDR gain map or tone-map metadata will not be retained in the converted derivative. "
+                "The original file is preserved."
+            )
+        if linked_images:
+            warnings.append(
+                "Linked auxiliary or thumbnail images will not be retained in the converted derivative. "
+                "The original file is preserved."
+            )
+    return warnings
 
 
 def verify_raster_transform_input(source, source_format):
@@ -2239,48 +3299,6 @@ def encode_resized_image(source, identity, destination, config):
         raise ValueError("The Resize output format, frame count or dimensions differ from the requested result")
 
 
-def staged_resize_main(argv):
-    """Encode a reviewed Resize replacement stage."""
-    import json
-    import os
-    import subprocess
-
-    from kim_preview import verify_entry
-    from kim_process import _SHELL_GROUP, source_token
-
-    try:
-        source, destination, plan_path, _geometry, reserved_argument = argv
-
-        if reserved_argument:
-            raise ValueError("Invalid replacement stage arguments")
-        source = Path(source)
-        destination = Path(destination)
-        token = _SHELL_GROUP.set(bool(os.environ.get("KIM_JOB_STAGE")))
-        try:
-            if plan_path:
-                plan = json.loads(Path(plan_path).read_text())
-                if plan["operation"] != "resize" or plan["policy"] != "overwrite":
-                    raise ValueError("Expected a reviewed Resize replacement")
-                entry = next(entry for entry in plan["entries"] if entry["source"] == str(source))
-                verify_entry(entry)
-                config = plan["config"]
-                identity = tuple(entry["identity"][:5])
-            else:
-                raise ValueError(
-                    "Resize replacement requires an approved plan"
-                )
-
-            encode_resized_image(
-                source, identity, destination, config,
-            )
-        finally:
-            _SHELL_GROUP.reset(token)
-    except (OSError, ValueError, KeyError, StopIteration, subprocess.TimeoutExpired) as error:
-        print(str(error), file=sys.stderr)
-        return 1
-    return 0
-
-
 def _transform_arguments(operation, entry):
     import re
 
@@ -2304,7 +3322,7 @@ def verify_reviewed_transform(plan, entries=None):
 
     operation = plan["operation"]
     policy = plan["policy"]
-    if operation not in ("transform", "rotate-batch") or policy not in ("create", "overwrite"):
+    if operation not in ("transform", "rotate-batch") or policy != "create":
         raise ValueError("Invalid reviewed transformation plan")
     if entries is None:
         verify_plan(plan)
@@ -2321,8 +3339,8 @@ def verify_reviewed_transform(plan, entries=None):
         if (
             entry["status"] != "change" or entry["publication"] != policy
             or source_key in sources or destination in destinations
-            or (policy == "overwrite" and entry["target"] != source)
-            or (policy == "create" and entry["destination"]["entry"] is not None)
+            or entry["target"] == source
+            or entry["destination"]["entry"] is not None
         ):
             raise ValueError("Invalid or repeated reviewed transformation entry")
         sources.add(source_key)
@@ -2431,16 +3449,205 @@ def _reviewed_resize_admitted(plan):
     return plan.get("policy") == "create" and bool(plan.get("entries"))
 
 
+def require_create_only_image_plan(plan, operation):
+    """Reject replacement authority before reviewed image execution."""
+    if (
+        operation not in (
+            "convert", "resize", "rotate-batch", "transform"
+        )
+        or plan.get("operation") != operation
+        or plan.get("policy") != "create"
+        or not plan.get("entries")
+    ):
+        raise ValueError("Expected a reviewed create-only image plan.")
+
+    for entry in plan["entries"]:
+        if (
+            entry.get("status") != "change"
+            or entry.get("publication") != "create"
+            or entry.get("target") == entry.get("source")
+            or entry.get("destination", {}).get("entry") is not None
+        ):
+            raise ValueError(
+                "Original replacement is disabled for image operations."
+            )
+
+
+def verify_image_approval_against_request(plan, expected_request):
+    """Independently verify an approved plan against the authoritative request.
+
+    Never reconstructs expected selection or configuration from the plan itself.
+    """
+    from collections import Counter
+    from kim_preview import (
+        classified_plan_inventory,
+        logical_absolute,
+        physical_target_key,
+        verify_plan,
+    )
+
+    if not isinstance(expected_request, dict):
+        raise ValueError("Missing authoritative image operation request.")
+
+    operation = expected_request.get("operation")
+    policy = expected_request.get("policy", "create")
+    if policy != "create":
+        raise ValueError("Only create-only image publication is authorized.")
+
+    require_create_only_image_plan(plan, operation)
+
+    expected_sources = expected_request.get("sources")
+    if not isinstance(expected_sources, (list, tuple)) or not expected_sources:
+        raise ValueError("Authoritative image selection is empty.")
+    expected_norm = [logical_absolute(s) for s in expected_sources]
+    if len(expected_norm) != len(set(expected_norm)):
+        raise ValueError("Repeated authoritative source selection.")
+
+    if "destination" not in expected_request:
+        raise ValueError("Missing authoritative destination policy.")
+
+    if "destination" in expected_request:
+        requested_directory = expected_request["destination"]
+
+        for entry in plan["entries"]:
+            expected_parent = (
+                Path(requested_directory).resolve(strict=True)
+                if requested_directory
+                else Path(entry["source"]).parent.resolve(strict=True)
+            )
+
+            actual_parent = Path(entry["target"]).parent.resolve(strict=True)
+
+            if actual_parent != expected_parent:
+                raise ValueError(
+                    "Approved target directory differs from requested destination."
+                )
+
+    if operation == "resize":
+        expected_config = expected_request.get("config")
+        if not isinstance(expected_config, dict):
+            raise ValueError("Authoritative Resize configuration is missing.")
+        classified_plan_inventory(
+            plan, "resize", "create", expected_config, expected_norm
+        )
+        verify_plan(plan)
+        return
+
+    entries = plan.get("entries", [])
+    excluded = plan.get("excluded_entries", [])
+    if not isinstance(excluded, list):
+        raise ValueError("Invalid excluded_entries in approved plan.")
+
+    active_sources = [logical_absolute(e["source"]) for e in entries]
+    excluded_sources = [logical_absolute(e["source"]) for e in excluded]
+    combined = active_sources + excluded_sources
+
+    if Counter(combined) != Counter(expected_norm):
+        raise ValueError(
+            "Approved plan sources do not match the authoritative selection."
+        )
+    if len(set(combined)) != len(combined):
+        raise ValueError("Approved plan contains duplicate sources.")
+    if set(active_sources) & set(excluded_sources):
+        raise ValueError("Source appears in both active and excluded entries.")
+
+    if operation == "convert":
+        expected_config = expected_request.get("config")
+        if not isinstance(expected_config, dict):
+            raise ValueError("Authoritative Convert configuration is missing.")
+        plan_config = plan.get("config", {})
+        for key in (
+            "format",
+            "jp2_mode",
+            "jp2_quality",
+            "jpeg_scan",
+            "jpeg_optimize",
+            "bmp5",
+            "strip_metadata",
+        ):
+            if key in expected_config and str(plan_config.get(key, "")) != str(
+                expected_config[key]
+            ):
+                raise ValueError(
+                    f"Approved Convert setting '{key}' differs from request."
+                )
+        admit_conversion_plan(plan)
+        verify_plan(plan)
+        return
+
+    if operation in ("rotate-batch", "transform"):
+        verify_reviewed_transform(plan)
+
+        expected_config = expected_request.get("config")
+        if plan.get("config") != expected_config:
+            raise ValueError("Transformation settings changed after review.")
+
+        selections = expected_request.get("selections")
+        reviewed_targets = expected_request.get("reviewed_targets")
+
+        if (
+            not isinstance(selections, dict)
+            or set(selections) != set(expected_norm)
+            or not isinstance(reviewed_targets, dict)
+            or set(reviewed_targets) != set(active_sources)
+        ):
+            raise ValueError("Incomplete independent transformation request.")
+
+        action_key = "angle" if operation == "rotate-batch" else "flip"
+
+        expected_skips = {
+            source
+            for source, settings in selections.items()
+            if settings["action"] == "SKIP"
+        }
+
+        if set(excluded_sources) != expected_skips:
+            raise ValueError("Transformation exclusions differ from selected Skip actions.")
+
+        if any(entry.get("status") != "skip" for entry in excluded):
+            raise ValueError("Unexpected transformation exclusion status.")
+
+        selected_keys = {
+            physical_target_key(source)
+            for source in expected_norm
+        }
+
+        for entry in entries:
+            source = logical_absolute(entry["source"])
+            settings = selections[source]
+
+            if (
+                entry.get(action_key) != settings["action"]
+                or entry.get("method") != settings["method"]
+            ):
+                raise ValueError(
+                    "Transformation action or preservation method changed: "
+                    + source
+                )
+
+            if entry["target"] != reviewed_targets[source]:
+                raise ValueError("Reviewed transformation filename changed.")
+
+            if physical_target_key(entry["target"]) in selected_keys:
+                raise ValueError("Transformation output aliases a selected source.")
+
+        verify_plan(plan)
+        return
+
+    raise ValueError(f"Unsupported image operation: {operation!r}")
+
+
 def execute_reviewed_image_batch(
     plan,
     *,
+    expected_request,
     progress=None,
     item_finished=None,
     cancelled=None,
 ):
     """Execute a qualified image batch using its reviewed publication paths.
 
-    All output filenames are binding. No source replacement,
+    All output filenames are binding. No unreviewed replacement,
     late renumbering or unreviewed publication is permitted.
     """
 
@@ -2459,26 +3666,21 @@ def execute_reviewed_image_batch(
     )
 
     operation = plan.get("operation")
+    require_create_only_image_plan(plan, operation)
     resize = operation == "resize"
     transform = operation in ("transform", "rotate-batch")
+    conversion_categories = None
     if transform:
         admitted = plan.get("policy") == "create"
     elif resize:
         admitted = _reviewed_resize_admitted(plan)
     else:
-        admitted = ordinary_conversion_admitted(plan)
+        conversion_categories = admit_conversion_plan(plan)
+        admitted = bool(conversion_categories)
     if not admitted:
         raise ValueError("Batch is outside qualified reviewed image execution")
 
-    if resize:
-        from kim_preview import classified_plan_inventory
-
-        sources = [entry["source"] for entry in plan["entries"] + plan["excluded_entries"]]
-        classified_plan_inventory(plan, "resize", "create", plan["config"], sources)
-    elif transform:
-        verify_reviewed_transform(plan)
-    else:
-        verify_plan(plan)
+    verify_image_approval_against_request(plan, expected_request)
 
     config = plan["config"]
     entries = plan["entries"]
@@ -2565,7 +3767,12 @@ def execute_reviewed_image_batch(
                     elif transform:
                         encode_reviewed_transform(plan, entry, stage_path)
                     else:
-                        encode_reviewed_still_entry(entry, stage_path, config)
+                        encode_reviewed_conversion_entry(
+                            entry,
+                            stage_path,
+                            config,
+                            category=conversion_categories[index - 1],
+                        )
 
                     checkpoint()
 
@@ -2613,217 +3820,157 @@ def execute_reviewed_image_batch(
     return results
 
 
-def reviewed_image_batch_main(argv, operation):
-    """Consume an approved image operation plan."""
+def run_reviewed_image_batch(
+    plan, operation, *, expected_request, executor=None
+):
+    """Run an already-verified reviewed image plan in-process with Qt progress.
 
-    import json
+    Returns 0 on full success, 130 on cancellation, 1 on failure.
+    """
     import os
 
-    from kim_preview import verify_plan
-    from kim_job import requires_actionable_result
+    require_create_only_image_plan(plan, operation)
+    verify_image_approval_against_request(plan, expected_request)
+    run_fn = execute_reviewed_image_batch if executor is None else executor
+    action = {
+        "resize": "Resize",
+        "convert": "Convert",
+        "rotate-batch": "Rotate",
+        "transform": "Flip and Flop",
+    }[operation]
+    initial = {
+        "resize": "Resizing",
+        "convert": "Converting",
+        "rotate-batch": "Rotating",
+        "transform": "Transforming",
+    }[operation]
 
-    if len(argv) < 1 or (operation == "convert" and len(argv) != 1):
-        return 2
+    graphical = bool(
+        os.environ.get("DISPLAY")
+        or os.environ.get("WAYLAND_DISPLAY")
+    )
 
-    try:
-        plan = json.loads(Path(argv[0]).read_text())
-        if plan.get("operation") != operation:
-            raise ValueError("Approved image operation does not match")
-        if operation == "resize":
-            from kim_preview import classified_plan_inventory
+    active = None
 
-            _, geometry, resize_filter, auto_orient, *sources = argv
-            config = dict(geometry=geometry, resize_filter=resize_filter, auto_orient=bool(auto_orient))
-            classified_plan_inventory(plan, operation, "create", config, sources)
-        elif operation in ("rotate-batch", "transform"):
-            verify_reviewed_transform(plan)
-        elif not ordinary_conversion_admitted(plan):
-            # Already-qualified specialized Convert paths own these batches.
-            return 78
-        verify_plan(plan)
-        action = {"resize": "Resize", "convert": "Convert", "rotate-batch": "Rotate",
-                  "transform": "Flip and Flop"}[operation]
-        initial = {"resize": "Resizing", "convert": "Converting", "rotate-batch": "Rotating",
-                   "transform": "Transforming"}[operation]
+    if not graphical:
+        app = None
 
-        graphical = bool(
-            os.environ.get("DISPLAY")
-            or os.environ.get("WAYLAND_DISPLAY")
-        )
-
-        if not graphical:
-            app = None
-
-            if operation == "convert" and any(
-                format_class(
-                    entry["preview_source"]["format"]
-                ) == "SVG"
-                for entry in plan["entries"]
-            ):
-                os.environ.setdefault(
-                    "QT_QPA_PLATFORM", "offscreen"
-                )
-                from PySide6.QtWidgets import QApplication
-
-                app = (
-                    QApplication.instance()
-                    or QApplication([])
-                )
-
-            results = execute_reviewed_image_batch(plan)
-
-        else:
-            from PySide6.QtCore import QThread, Signal
+        if operation == "convert" and any(
+            format_class(
+                entry.get("preview_source", {}).get("format", "")
+            ) == "SVG"
+            for entry in plan["entries"]
+        ):
+            os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
             from PySide6.QtWidgets import QApplication
-            from kim_job import (
-                create_job_progress_dialog,
-                BatchProgressController,
-            )
 
-            app = (
-                QApplication.instance()
-                or QApplication(sys.argv[:1])
-            )
+            app = QApplication.instance() or QApplication([])
 
-            total = len(plan["entries"])
+        results = run_fn(plan, expected_request=expected_request)
 
-            class Worker(QThread):
-                progressed = Signal(int, int, str, str)
-                item_done = Signal(object)
-
-                def __init__(self, parent):
-                    super().__init__(parent)
-                    self.results = None
-                    self.error = None
-
-                def run(self):
-                    try:
-                        self.results = (
-                            execute_reviewed_image_batch(
-                                plan,
-                                progress=self.progressed.emit,
-                                item_finished=self.item_done.emit,
-                                cancelled=self.isInterruptionRequested,
-                            )
-                        )
-                    except Exception as error:
-                        self.error = str(error)
-
-            dialog = create_job_progress_dialog(
-                f"{initial} selected images…",
-                "Cancel",
-                0,
-                total,
-            )
-
-            dialog.setWindowTitle(f"KIMng - {action}")
-
-            worker = Worker(dialog)
-
-            controller = BatchProgressController(
-                dialog,
-                f"{action} images",
-                total,
-            )
-
-            worker.progressed.connect(
-                controller.progressed
-            )
-
-            worker.item_done.connect(
-                controller.item_finished
-            )
-
-            controller.run(worker)
-
-            if worker.error is not None:
-                raise RuntimeError(worker.error)
-
-            if worker.results is None:
-                raise RuntimeError(
-                    f"{action} ended without execution results."
-                )
-
-            results = worker.results
-
+    else:
+        from PySide6.QtCore import QThread, Signal
+        from PySide6.QtWidgets import QApplication
         from kim_job import (
-            build_batch_result,
-            batch_result_dialog,
-            batch_result_details,
+            create_job_progress_dialog,
+            BatchProgressController,
         )
 
-        entries = (
-            list(plan["entries"])
-            + list(plan.get("excluded_entries", []))
+        app = QApplication.instance() or QApplication(sys.argv[:1])
+        total = len(plan["entries"])
+
+        class Worker(QThread):
+            progressed = Signal(int, int, str, str)
+            item_done = Signal(object)
+
+            def __init__(self, parent):
+                super().__init__(parent)
+                self.results = None
+                self.error = None
+
+            def run(self):
+                try:
+                    self.results = run_fn(
+                        plan,
+                        expected_request=expected_request,
+                        progress=self.progressed.emit,
+                        item_finished=self.item_done.emit,
+                        cancelled=self.isInterruptionRequested,
+                    )
+                except Exception as error:
+                    self.error = str(error)
+
+        dialog = create_job_progress_dialog(
+            f"{initial} selected images…",
+            "Cancel",
+            0,
+            total,
+        )
+        dialog.setWindowTitle(f"KIMng - {action}")
+
+        worker = Worker(dialog)
+        controller = BatchProgressController(
+            dialog,
+            f"{action} images",
+            total,
         )
 
-        stopped = (
-            len(results) < len(plan["entries"])
-            or any(
-                result.get("cancelled")
-                for result in results
+        worker.progressed.connect(controller.progressed)
+        worker.item_done.connect(controller.item_finished)
+        controller.run(worker)
+        active = dialog.completion_active
+
+        if worker.error is not None:
+            raise RuntimeError(worker.error)
+
+        if worker.results is None:
+            raise RuntimeError(
+                f"{action} ended without execution results."
             )
-        )
 
-        report = build_batch_result(
-            action,
-            entries,
-            [
-                entry["source"]
-                for entry in plan["entries"]
-            ],
-            results,
-            stopped=stopped,
-        )
+        results = worker.results
 
-        if requires_actionable_result(
-            failed=report["failed"],
-            diagnostics=report["groups"]["diagnostic"],
-        ):
-            if graphical:
-                batch_result_dialog(report).exec()
-            else:
-                from kim_job import batch_result_rows
+    from kim_job import (
+        build_batch_result,
+        present_batch_completion,
+        published_batch_outputs,
+    )
 
-                for label, count in batch_result_rows(report):
-                    print(f"{label}: {count}", file=sys.stderr)
-                print(batch_result_details(report), file=sys.stderr)
+    entries = (
+        list(plan["entries"])
+        + list(plan.get("excluded_entries", []))
+    )
 
-        if report["failed"]:
-            return 1
+    stopped = (
+        len(results) < len(plan["entries"])
+        or any(result.get("cancelled") for result in results)
+    )
 
-        if (
-            len(results) < len(plan["entries"])
-            or any(
-                result.get("cancelled")
-                for result in results
-            )
-        ):
-            return 130
+    report = build_batch_result(
+        action,
+        entries,
+        [entry["source"] for entry in plan["entries"]],
+        results,
+        stopped=stopped,
+    )
 
-        return 0
+    present_batch_completion(
+        report,
+        outputs=published_batch_outputs(plan["entries"], results),
+        graphical=graphical,
+        active=active,
+    )
 
-    except Exception as error:
-        print(str(error), file=sys.stderr)
+    if report["failed"]:
         return 1
+
+    if stopped:
+        return 130
+
+    return 0
 
 
 def main(argv):
-    if argv[:1] == ["ordinary-convert-batch"]:
-        return reviewed_image_batch_main(argv[1:], "convert")
-
-    if argv[:1] == ["reviewed-resize-batch"]:
-        return reviewed_image_batch_main(argv[1:], "resize")
-
-    if argv[:1] == ["reviewed-transform-batch"] and len(argv) == 3:
-        return reviewed_image_batch_main(argv[2:], argv[1])
-
-    if argv[:1] == ["staged-resize"]:
-        return staged_resize_main(argv[1:])
-
-    if argv[:1] == ["staged-convert"]:
-        return staged_conversion_main(argv[1:])
-
     match argv:
         case ["encoding-data"]:
             for kind, values in _encoding_data().items():

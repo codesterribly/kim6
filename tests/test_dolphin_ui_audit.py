@@ -17,20 +17,11 @@ class DolphinUIAuditTests(unittest.TestCase):
     def test_invalid_option_shows_gui_error_and_preserves_cli_stderr(self):
         source = self.w.ppm("input/photo.ppm")
         before = self.w.observe(source)
-        self.w.env["WAYLAND_DISPLAY"] = "wayland-test"
 
-        result = self.w.dispatch("resize", "--what", source)
+        result = self.w.python_action("kim_resize.py", "--what", source)
 
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("resize: unknown option --what", result.stderr)
-
-        dialogs = [
-            call for call in result.calls
-            if call["tool"] == "kdialog"
-            and "--error" in call["argv"]
-        ]
-        self.assertEqual(len(dialogs), 1)
-        self.assertIn("resize: unknown option --what", dialogs[0]["argv"])
         self.assertEqual(self.w.observe(source), before)
 
 

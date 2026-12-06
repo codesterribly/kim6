@@ -24,8 +24,8 @@ from kim_image_encoding import (
     reject_unqualified_jxl_metadata,
 )
 from kim_process import (PNG_SIGNATURE, checkpoint, inspection_context, is_psd_header,
-                         open_inspection_fd, png_review_features, psd_selection_status, run_process,
-                         selection_identity_status, webp_review_features)
+                         open_inspection_fd, png_review_features, run_process,
+                         webp_review_features)
 
 
 def identity(path):
@@ -105,12 +105,12 @@ def inspection_path(path):
 
 
 def read_metadata(path, tags):
-    with inspection_path(path) as (opened,fd):
-        with os.fdopen(os.dup(fd),'rb') as stream:
-            result=run_process(['exiftool','-json','-G1',*tags,'--','-'],text=True,stdin=stream)
-    if result.returncode: raise ValueError('Cannot inspect metadata: '+result.stderr.strip())
-    data=json.loads(result.stdout)[0]
-    if 'ExifTool:Error' in data: raise ValueError(str(data['ExifTool:Error']))
+    from kim_metadata_reader import embedded_fields
+
+    fields = embedded_fields(path, tags)
+    data = dict(fields)
+    if len(fields) != len(data):
+        raise ValueError('Repeated metadata fields cannot be represented by this planner.')
     return data
 
 
@@ -123,8 +123,11 @@ def text(value):
 def field(data, tag):
     group,name=tag.split(':',1) if ':' in tag else ('',tag)
     groups={'EXIF':('IFD0','ExifIFD','GPS','InteropIFD'),'IPTC':('IPTC',),'ICC_Profile':('ICC_Profile','ICC-header',)}.get(group,(group,))
-    return text(next((v for k,v in data.items() if k.split(':')[-1]==name and
-                      (not group or k.rsplit(':',1)[0] in groups)),''))
+    values = [value for key, value in data.items() if key.split(':')[-1] == name
+              and (not group or key.split(':')[0] in groups)]
+    if len(values) > 1:
+        raise ValueError('Ambiguous embedded metadata field: ' + tag)
+    return text(values[0]) if values else ''
 
 
 def split_name(path):
@@ -211,13 +214,20 @@ def base_entry(path, *, preserve_alias=False):
     return dict(source=source,identity=identity(source),status='change',warnings=[],rows=[],args=[])
 
 
+class IneligibleMetadata(ValueError):
+    """A recognized operation-level restriction on an intact source."""
+
+
 def rights_plan(entry, config):
     from kim_recipe_image import COPYRIGHT_TAGS, NO_LEGACY_IPTC
     tags=['-FileType','-DateTimeOriginal']+['-'+t for group in COPYRIGHT_TAGS.values() for t in group]
     data=read_metadata(entry['source'],tags); fmt=field(data,'FileType').lower()
+    if not fmt:
+        raise ValueError('Could not establish the embedded file type.')
     if fmt=='extended webp': fmt='webp'
+    entry['metadata_format'] = fmt
     if fmt not in ('jpeg','png','tiff','webp','avif','heic','heif','jp2','jxl','psd'):
-        raise ValueError('This format cannot safely store the requested rights fields: '+fmt.upper())
+        raise IneligibleMetadata('This format cannot safely store the requested rights fields: '+fmt.upper())
     year=config.get('year') or (re.match(r'^(\d{4}):',field(data,'DateTimeOriginal')) or [None,str(dt.datetime.now().year)])[1]
     changed=False
     for key,label in [('creator','Creator / Artist'),('notice','Copyright Notice'),('rights','Usage Rights')]:
@@ -240,29 +250,181 @@ def removal_plan(entry, config):
     from kim_recipe_image import GPS_TAGS, AI_TAGS
     mode=config['mode']; do_ai=mode=='ai' or config.get('remove_ai')=='true'
     tags=['-FileType','-EXIF:all','-IPTC:all','-XMP:all','-Comment','-ICC_Profile:ProfileDescription','-ICC_Profile:ProfileFileSignature']
-    data=read_metadata(entry['source'],tags)
-    if mode!='all' and Path(entry['source']).suffix.upper() in ('.DNG','.CR2','.CR3','.NEF','.ARW','.RAF','.ORF','.RW2','.PEF','.SRW','.3FR','.IIQ','.KDC','.X3F'):
-        raise ValueError('The existing selective metadata publisher does not edit camera RAW files.')
-    gps_names={t.split(':')[-1] for t in GPS_TAGS if '*' not in t and not t.endswith(':all')}
-    gps={k:v for k,v in data.items() if k.startswith('GPS:') or (k.startswith('XMP-') and k.split(':')[-1].startswith('GPS')) or (k.startswith('XMP-iptcExt:') and k.split(':')[-1] in gps_names)}
-    ai={k:v for k,v in data.items() if k.split(':')[-1] in {t.split(':')[-1] for t in AI_TAGS}}
-    digital=field(data,'XMP-iptcExt:DigitalSourceType')
-    if any(v in digital for v in ('trainedAlgorithmicMedia','compositeWithTrainedAlgorithmicMedia','algorithmicMedia')): ai['DigitalSourceType']=digital
-    descriptive={k:v for k,v in data.items() if (k.startswith(('IFD0:','ExifIFD:','IPTC:','XMP-')) or k.split(':')[-1]=='Comment') and k!='IFD0:Orientation' and k not in gps and k not in ai}
+    data = read_metadata(entry['source'], tags)
+    entry['metadata_format'] = next((
+        text(value).lower() for key, value in data.items() if key.split(':')[-1] == 'FileType'
+    ), '')
+    if not entry['metadata_format']:
+        raise ValueError('Could not establish the embedded file type.')
+    entry['metadata_format'] = {'extended webp': 'webp'}.get(entry['metadata_format'], entry['metadata_format'])
+    if mode not in ('all', 'gps', 'ai'):
+        raise ValueError('Choose a supported removal mode.')
+    if Path(entry['source']).suffix.upper() in ('.DNG','.CR2','.CR3','.NEF','.ARW','.RAF','.ORF','.RW2','.PEF','.SRW','.3FR','.IIQ','.KDC','.X3F'):
+        raise IneligibleMetadata('The existing metadata publisher does not edit camera RAW files.')
+    gps_names = {t.split(':')[-1] for t in GPS_TAGS if '*' not in t and not t.endswith(':all')}
+    ai_names = {t.split(':')[-1] for t in AI_TAGS}
+
+    def group(key):
+        return key.split(':', 1)[0]
+
+    def tag(key):
+        return key.split(':')[-1]
+
+    gps_exif = {key for key in data if group(key) == 'GPS'}
+    gps_xmp = {key for key in data if group(key).startswith('XMP-') and tag(key).startswith('GPS')}
+    gps_iptc = {key for key in data if group(key) == 'XMP-iptcExt' and tag(key) in gps_names}
+    gps = gps_exif | gps_xmp | gps_iptc
+    ai_iptc = {key for key in data if group(key) == 'XMP-iptcExt' and tag(key) in ai_names}
+    ai = set(ai_iptc)
+    source_types = {key: text(value) for key, value in data.items()
+                    if group(key) == 'XMP-iptcExt' and tag(key) == 'DigitalSourceType'}
+    digital_ai = {key for key, value in source_types.items() if any(marker in value for marker in (
+        'trainedAlgorithmicMedia', 'compositeWithTrainedAlgorithmicMedia', 'algorithmicMedia'
+    ))}
+    png_name = Path(entry['source']).suffix.lower() in ('.png', '.apng')
+    if mode != 'all' and do_ai and not png_name and digital_ai and len(digital_ai) != len(source_types):
+        raise ValueError('Mixed digital source classifications cannot be stripped safely.')
+    ai.update(digital_ai)
+    exif_groups = ('IFD0', 'ExifIFD', 'IFD1', 'InteropIFD')
+    descriptive = {key for key in data
+                   if (group(key) in (*exif_groups, 'IPTC') or group(key).startswith('XMP-')
+                       or tag(key) == 'Comment')
+                   and tag(key) != 'Orientation' and key not in gps and key not in ai}
+    known_non_makernote = {
+        'File', 'System', 'ExifTool', 'SourceFile', 'ICC_Profile', 'ICC-header',
+        'IFD0', 'ExifIFD', 'IFD1', 'InteropIFD', 'GPS', 'IPTC', 'Composite',
+    }
+    makernotes = {
+        key for key in data
+        if group(key) not in known_non_makernote
+        and not group(key).startswith('XMP-')
+        and tag(key) not in ('FileType', 'Comment')
+        and key not in gps and key not in ai
+    }
+
+    detected = []
+    if mode == 'gps':
+        if gps_exif:
+            detected.append('EXIF GPS')
+        if gps_xmp:
+            detected.append('XMP GPS')
+        if gps_iptc:
+            detected.append('IPTC location')
+    elif mode == 'ai':
+        if ai_iptc:
+            detected.append('IPTC AI fields')
+        if digital_ai:
+            detected.append('AI DigitalSourceType')
+    else:
+        if any(group(k) in exif_groups for k in descriptive):
+            detected.append('EXIF')
+        if makernotes:
+            detected.append('MakerNotes')
+        if any(group(k) == 'IPTC' for k in descriptive):
+            detected.append('IPTC')
+        if any(group(k).startswith('XMP-') for k in descriptive):
+            detected.append('XMP')
+        if gps:
+            detected.append('GPS')
+        if ai:
+            detected.append('AI')
+        if any(tag(k) == 'Comment' for k in descriptive):
+            detected.append('Comment')
+    entry['detected_categories'] = detected
+    has_icc = any(k.startswith(('ICC_Profile:', 'ICC-header:')) for k in data)
+    has_orientation = any(group(key) == 'IFD0' and tag(key) == 'Orientation' for key in data)
+    entry['retained_categories'] = [
+        label for label, present in (('ICC profile', has_icc), ('Orientation', has_orientation))
+        if present
+    ]
+
     for label,present,remove in [('Recognized GPS coordinates',bool(gps),mode in ('all','gps')),
                                  ('Recognized AI fields',bool(ai),mode=='all' or do_ai),
                                  ('Other descriptive metadata',bool(descriptive),mode=='all'),
                                  ('ICC profile',any(k.startswith(('ICC_Profile:','ICC-header:')) for k in data),False),
-                                 ('Orientation',bool(field(data,'IFD0:Orientation')),False)]:
+                                 ('Orientation',any(group(key) == 'IFD0' and tag(key) == 'Orientation' for key in data), False)]:
         entry['rows'].append([Path(entry['source']).name,label,'Present' if present else 'Not recognized / absent',
                               'Remove' if remove else 'Preserve','Requested removal' if remove else 'Unchanged'])
-    entry['warnings'].append('Unrecognized provenance and signed Content Credentials may remain. GPS removal covers recognized coordinates, not complete location anonymization.' if mode!='all' else
-                             'Removes descriptive EXIF, IPTC, XMP and comments, including image capture dates and rights. Keeps ICC and orientation. Signed Content Credentials may remain.')
-    if Path(entry['source']).suffix.lower() in ('.png','.apng'):
+    if png_name:
         inspect_png_removal(entry,mode,do_ai)
-    # The native PNG filter intentionally also handles container text/chunks.
-    if mode!='all' and Path(entry['source']).suffix.lower() not in ('.png','.apng') and not (gps if mode=='gps' else ai) and not (do_ai and ai):
-        entry['status']='skip'
+    elif mode == 'all':
+        inspect_native_descriptive_removal(entry)
+    else:
+        selected = list(GPS_TAGS) if mode == 'gps' and gps else []
+        if do_ai and ai:
+            selected.extend(AI_TAGS)
+            if digital_ai:
+                selected.append('XMP-iptcExt:DigitalSourceType')
+        entry['args'] = ['-' + tag + '=' for tag in selected]
+        if not entry['args']:
+            entry['status'] = 'skip'
+            entry['skip_reason'] = 'No matching recognized metadata.'
+
+
+
+def inspect_native_descriptive_removal(entry):
+    """Classify full removal using the same native container engine."""
+    fmt = entry['metadata_format']
+
+    if fmt not in ('jpeg', 'webp', 'gif'):
+        return
+
+    if fmt == 'jpeg':
+        from kim_jpeg_webp_metadata import jpeg as reconstruct
+    elif fmt == 'webp':
+        from kim_jpeg_webp_metadata import webp as reconstruct
+    else:
+        from kim_gif_metadata import reconstruct as reconstruct
+
+    with inspection_path(entry['source']) as (_, fd):
+        before = os.fstat(fd)
+
+        with os.fdopen(os.dup(fd), 'rb') as stream:
+            original = stream.read()
+
+        after = os.fstat(fd)
+
+        if (
+            before.st_dev, before.st_ino, before.st_size,
+            before.st_mtime_ns, before.st_ctime_ns,
+            before.st_atime_ns,
+        ) != (
+            after.st_dev, after.st_ino, after.st_size,
+            after.st_mtime_ns, after.st_ctime_ns,
+            after.st_atime_ns,
+        ):
+            raise ValueError('Image changed during metadata inspection.')
+
+    checkpoint()
+
+    reconstructed, removed = reconstruct(original)
+
+    checkpoint()
+
+    if not isinstance(removed, int) or removed < 0:
+        raise ValueError('Invalid native metadata inspection result.')
+
+    if not removed:
+        if reconstructed != original:
+            raise ValueError('Native removal reported an inconsistent result.')
+
+        entry['status'] = 'skip'
+        entry['skip_reason'] = 'No removable container metadata.'
+        entry['detected_categories'] = []
+        return
+
+    categories = entry.setdefault('detected_categories', [])
+
+    if not categories:
+        categories.append('Container metadata')
+
+    entry['rows'].append([
+        Path(entry['source']).name,
+        'Container metadata',
+        str(removed) + ' removable structures',
+        'Remove',
+        'Native container filtering',
+    ])
 
 
 def inspect_png_removal(entry,mode,remove_ai):
@@ -293,6 +455,12 @@ def inspect_png_removal(entry,mode,remove_ai):
     if matching==0 and other==0:
         entry['status']='skip'
         entry['skip_reason']='No matching removable PNG metadata.'
+    else:
+        cats = entry.setdefault('detected_categories', [])
+        if matching and 'PNG text/EXIF' not in cats:
+            cats.append('PNG text/EXIF')
+        if other and 'PNG ancillary chunks' not in cats:
+            cats.append('PNG ancillary chunks')
     entry['rows'].append([Path(entry['source']).name,'PNG container text / ancillary metadata',
                           f'{matching} matching text / EXIF blocks; {other} other removable chunks',
                           'Apply native '+mode+' filter','Container filter; image data, ICC and presentation chunks preserved'])
@@ -615,6 +783,15 @@ def conversion_plan(entry,config,registry):
     if entry['status']=='skip':
         entry['skip_reason']='Already '+format_class(input_format)+'; no conversion required.'
         return
+    from kim_image_encoding import inspect_conversion_auxiliary_warnings
+
+    entry['warnings'].extend(
+        inspect_conversion_auxiliary_warnings(
+            entry['source'],
+            format_class(input_format),
+        )
+    )
+
     if output == 'JXL' or input_format == 'JXL':
         if input_format in ('PSD', 'SVG'):
             raise ValueError(
@@ -1154,7 +1331,7 @@ def build_plan(operation,policy,files,config=None,seeds=None,progress=lambda *_:
                 progress(index,len(files),str(path)); entry=dict(source=str(path),status='error',warnings=[],rows=[],args=[])
                 try:
                     preserve_alias = (
-                        operation == 'convert' and policy == 'create'
+                        operation in ('strip', 'copyright') or (operation == 'convert' and policy == 'create')
                     )
                     entry = base_entry(
                         path, preserve_alias=preserve_alias
@@ -1173,8 +1350,13 @@ def build_plan(operation,policy,files,config=None,seeds=None,progress=lambda *_:
                                     with os.fdopen(os.dup(fd),'rb') as stream:
                                         stream.seek(0)
                                         result=run_process(['exiftool','-s3','-'+tag,'-d',DATE_FORMATS[config['value']],'--','-'],text=True,stdin=stream)
-                                    if result.returncode==0 and result.stdout.strip(): value=result.stdout.strip(); used=tag; break
-                            if not value or not re.fullmatch(r'(?:IMG-)?\d{8}_\d{6}|\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}',value):
+                                    if result.returncode or result.stderr.strip():
+                                        raise ValueError('Could not inspect the embedded date for Rename.')
+                                    if result.stdout.strip(): value=result.stdout.strip(); used=tag; break
+                            if not value:
+                                entry['rejection_reason'] = 'missing_embedded_date'
+                                raise ValueError('No embedded date for the filename.')
+                            if not re.fullmatch(r'(?:IMG-)?\d{8}_\d{6}|\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}',value):
                                 raise ValueError('No valid embedded date for the filename.')
                             name=value
                             if used!='DateTimeOriginal': entry['warnings'].append('No image capture date; existing rename behavior uses '+used+'.')
@@ -1205,8 +1387,20 @@ def build_plan(operation,policy,files,config=None,seeds=None,progress=lambda *_:
                         finish_entry(entry,target,'create' if target!=source else policy)
                         entry['rows']=[[Path(source).name,Path(target).name,str(Path(target).parent),{'sequential':'Sequential numbering','exifdate':'Embedded date filename','lowercase':'Lowercase','uppercase':'Uppercase','spacestodash':'Spaces to dashes','spacestounderscore':'Spaces to underscores','underscorestospace':'Underscores to spaces','dashestospace':'Dashes to spaces','addprefix':'Add prefix','addsuffix':'Add suffix','overwrite':'Replace text'}[method],'Unchanged' if target==source else ('Rename selected original' if policy=='overwrite' else 'Create renamed copy')]]
                     else:
-                        if operation=='copyright': rights_plan(entry,config)
-                        elif operation=='strip': removal_plan(entry,config)
+                        if operation in ('copyright', 'strip'):
+                            observation_config = {k: v for k, v in config.items() if k != 'directory'}
+                            key = (source, tuple(entry['identity']), operation,
+                                   json.dumps(observation_config, sort_keys=True))
+                            cached = (conversion_cache or {}).get(key)
+                            if cached is None:
+                                observe = rights_plan if operation == 'copyright' else removal_plan
+                                observe(entry, config)
+                                if identity(source) != entry['identity']:
+                                    raise ValueError('Source changed during metadata inspection.')
+                                if conversion_cache is not None:
+                                    conversion_cache[key] = copy.deepcopy(entry)
+                            else:
+                                entry = copy.deepcopy(cached)
                         elif operation=='date': date_plan(entry,config)
                         elif operation=='convert':
                             # Source inspection is independent of the
@@ -1246,7 +1440,8 @@ def build_plan(operation,policy,files,config=None,seeds=None,progress=lambda *_:
                             # Destination allocation and collision checks
                             # below run afresh for every plan.
                         else: raise ValueError('Unsupported preview operation')
-                        candidate=seeds[index] if seeds else source
+                        candidate = (source if operation in ('strip', 'copyright', 'date') and policy == 'overwrite'
+                                     else seeds[index] if seeds else source)
                         effective='create' if entry.get('psd') else policy
                         if entry['status']=='skip':
                             target=source
@@ -1287,6 +1482,8 @@ def build_plan(operation,policy,files,config=None,seeds=None,progress=lambda *_:
                             ]]
                     if identity(source)!=entry['identity']: raise ValueError('Source changed during inspection; review a fresh plan.')
                 except Exception as exc:
+                    if isinstance(exc, IneligibleMetadata):
+                        entry['rejection_reason'] = 'ineligible_metadata'
                     entry['status']='error'; entry['error']=str(exc)
                     entry['rows']=[[Path(path).name,'','','','Blocking error: '+str(exc)]]
                 entries.append(entry)
@@ -1754,32 +1951,74 @@ def classified_plan_inventory(plan, operation, policy, config, sources):
     return fields
 
 
-def date_approval_plan(plan):
-    """Exclude blocked date rows before verified publication.
+def reviewed_inventory(plan, operation, policy, config, sources):
+    """Match the full model to the current request before taking any subset."""
+    if (plan.get('operation'), plan.get('policy'), plan.get('config')) != (operation, policy, config):
+        raise ValueError('The reviewed settings changed.')
+    entries = plan['entries']
+    selected = list(map(str, sources))
+    if (plan.get('total') != len(selected) or len(selected) != len(set(selected))
+            or [entry['source'] for entry in entries] != selected):
+        raise ValueError('The reviewed selection changed.')
+    if any(entry['status'] not in ('change', 'skip', 'error') for entry in entries):
+        raise ValueError('The review contains an unresolved image.')
+    if not any(entry['status'] == 'change' for entry in entries):
+        raise ValueError('No actionable changes to approve.')
+    return [entry for entry in entries if entry['status'] == 'error']
 
-    Never convert a blocked row into an executable change or
-    fabricate its source identity or destination snapshot.
-    """
-    import copy
 
-    if plan.get('operation') != 'date':
-        raise ValueError('Expected a Set Dates plan.')
+def exclusion_eligible(operation, config, entry):
+    reason = entry.get('rejection_reason')
+    if operation == 'rename':
+        return config.get('method') == 'exifdate' and reason == 'missing_embedded_date'
+    return operation in ('strip', 'copyright', 'date') and reason == 'ineligible_metadata'
 
-    approved = copy.deepcopy(plan)
-    approved['entries'] = [
-        entry for entry in plan['entries']
-        if entry['status'] in ('change', 'skip')
-    ]
 
-    if not any(
-        entry['status'] == 'change'
-        for entry in approved['entries']
-    ):
-        raise ValueError('No eligible date changes to apply.')
-
+def approve_reviewed_subset(plan, operation, policy, config, sources, excluded, *, seeds=None):
+    blocked = reviewed_inventory(plan, operation, policy, dict(config, policy=policy), sources)
+    if set(excluded) != {entry['source'] for entry in blocked}:
+        raise ValueError('Review the blocked images before applying changes.')
+    for entry in blocked:
+        if (not exclusion_eligible(operation, config, entry)
+                or identity(entry['source']) != entry.get('identity')):
+            raise ValueError('An unresolved source or destination blocks this review.')
+    if operation in ('strip', 'copyright', 'date') and policy == 'create':
+        if seeds is None or len(seeds) != len(sources):
+            raise ValueError('The selected images and destination seeds do not match.')
+        reserved = set()
+        for entry, seed in zip(plan['entries'], seeds):
+            if entry['status'] == 'change':
+                target = allocate(entry['source'], seed, policy, reserved, '-',
+                                  preserve_alias=operation in ('strip', 'copyright'))
+                if target != entry['target']:
+                    raise ValueError('The reviewed filename or destination changed.')
+            elif entry['status'] == 'skip':
+                reserved.add(physical_target_key(entry['source']) if operation in ('strip', 'copyright')
+                             else entry['source'])
+    targets = set()
+    selected_keys = {physical_target_key(path) for path in sources}
+    for entry in plan['entries']:
+        if entry['status'] != 'change':
+            continue
+        source, target = entry['source'], entry['target']
+        key = physical_target_key(target)
+        if key in targets:
+            raise ValueError('Two images have the same approved output.')
+        targets.add(key)
+        if policy == 'overwrite' and operation != 'rename':
+            if target != source or entry['publication'] != 'overwrite':
+                raise ValueError('Original modification does not match the reviewed source.')
+        elif entry['publication'] != 'create' or entry['destination']['entry'] is not None or key in selected_keys:
+            raise ValueError('An approved output is already occupied.')
+        if operation in ('rename', 'strip', 'copyright'):
+            directory = config.get('directory') if policy == 'create' or operation == 'rename' else None
+            parent = Path(directory or Path(source).parent)
+            if Path(target).parent != parent:
+                raise ValueError('The output is outside the reviewed destination.')
+    approved = dict(plan, entries=[entry for entry in plan['entries'] if entry['status'] != 'error'],
+                    excluded_entries=blocked)
     verify_plan(approved)
     return approved
-
 
 
 def convert_approval_plan(plan):
@@ -1995,7 +2234,12 @@ def review_icon(image, skipped):
     from PySide6.QtGui import QIcon, QPixmap, QPainter
     from PySide6.QtCore import Qt
 
+    if image is None or image.isNull():
+        return QIcon()
+
     pixmap = QPixmap.fromImage(image)
+    if pixmap.isNull():
+        return QIcon()
 
     if not skipped:
         return QIcon(pixmap)
@@ -2004,9 +2248,11 @@ def review_icon(image, skipped):
     result.fill(Qt.transparent)
 
     painter = QPainter(result)
-    painter.setOpacity(0.45)
-    painter.drawPixmap(0, 0, pixmap)
-    painter.end()
+    try:
+        painter.setOpacity(0.45)
+        painter.drawPixmap(0, 0, pixmap)
+    finally:
+        painter.end()
 
     return QIcon(result)
 
@@ -2029,53 +2275,240 @@ def fit_review_table(table, maximum_rows=6):
     return table.height()
 
 
+STRIP_MODE_LABELS = {
+    'gps': 'GPS location metadata',
+    'ai': 'AI metadata',
+    'all': 'Descriptive metadata',
+}
+
+STRIP_MODE_EXPLANATIONS = {
+    'gps': (
+        'Removes supported embedded EXIF/XMP GPS coordinates and IPTC location fields. '
+        'Keeps other metadata, ICC profiles, EXIF orientation, sidecar files, and filesystem timestamps. '
+        'Unrecognized location fields may remain.'
+    ),
+    'ai': (
+        'Removes supported IPTC/XMP AI-generation tags and recognized AI DigitalSourceType values. '
+        'Keeps other metadata, ICC profiles, EXIF orientation, sidecar files, and filesystem timestamps. '
+        'Unrecognized provenance and signed Content Credentials may remain.'
+    ),
+    'all': (
+        'Removes descriptive EXIF, IPTC, XMP, and comment metadata, including capture dates and rights. '
+        'Keeps ICC profiles, EXIF orientation, sidecar files, and filesystem timestamps. '
+        'Signed Content Credentials may remain.'
+    ),
+}
+
+STRIP_MODE_SHORT_NOTES = {
+    'gps': 'Remove supported GPS and location metadata. Other metadata and originals are preserved.',
+    'ai': 'Remove supported AI-generation metadata. Unrecognized provenance may remain.',
+    'all': 'Remove descriptive metadata, including dates and rights. Preserve color profiles, orientation and filesystem timestamps.',
+}
+
+
 def format_plan_row(entry, mode):
-    """Summarize each inspected metadata operation."""
+    """Summarize each inspected metadata operation for Review Changes."""
     status = entry['status']
+    source_name = Path(entry['source']).name
 
     if status == 'error':
         return [
-            Path(entry['source']).name,
-            'Inspection failed',
-            entry.get('error', 'Cannot inspect'),
+            source_name,
+            'No output',
+            'Unavailable',
+            'No change',
             'Blocked',
         ]
 
-    category = {
-        'gps': 'Recognized GPS coordinates',
-        'ai': 'Recognized AI fields',
-    }.get(mode)
+    if status == 'skip':
+        return [
+            source_name,
+            'No output',
+            'None detected',
+            'No change',
+            'Skipped',
+        ]
 
-    matches = [
-        row for row in entry['rows']
-        if len(row) > 2 and row[1] == category
-    ]
-
-    evidence = (
-        matches[0][2]
-        if matches
-        else 'Descriptive / container metadata'
+    planned_name = (
+        Path(entry['target']).name
+        if entry.get('target')
+        else 'No output'
     )
 
-    if status == 'skip':
-        evidence = 'None requiring removal'
+    categories = list(entry.get('detected_categories') or ())
+    if categories:
+        metadata_found = ', '.join(categories)
+    elif mode == 'all':
+        retained = list(entry.get('retained_categories') or ())
+        metadata_found = (
+            'Only ' + ', '.join(retained) + ' (kept)'
+            if retained else 'No recognized tags'
+        )
+    else:
+        metadata_found = 'No recognized tags'
 
-    operation = {
-        'gps': 'recognized GPS coordinates',
-        'ai': 'recognized AI fields',
-        'all': 'descriptive metadata',
-    }[mode]
+    action = 'Remove'
 
     return [
-        Path(entry['source']).name,
-        evidence,
-        (
-            'Remove ' + operation
-            if status == 'change'
-            else entry.get('skip_reason', 'No change')
-        ),
-        'Ready' if status == 'change' else 'Skipped',
+        source_name,
+        planned_name,
+        metadata_found,
+        action,
+        'Ready',
     ]
+
+
+
+def confirm_frozen_review(parent, plan, action, revalidate):
+    """Require final approval of an existing, immutable reviewed plan."""
+    from PySide6.QtCore import Qt
+    from PySide6.QtWidgets import (
+        QDialog, QVBoxLayout, QHBoxLayout, QLabel,
+        QPlainTextEdit, QTableWidget, QTableWidgetItem,
+        QHeaderView, QAbstractItemView, QSizePolicy,
+    )
+    from kim_review_ui import review_buttons
+
+    dialog = QDialog(parent)
+    dialog.setWindowTitle('KIMng - ' + action + ' - Review Changes')
+    layout = QVBoxLayout(dialog)
+
+    entries = plan['entries']
+    ready = sum(e['status'] == 'change' for e in entries)
+    skipped = sum(e['status'] == 'skip' for e in entries)
+    blocked = sum(e['status'] == 'error' for e in entries)
+
+    summary = QLabel(
+        f'{ready} Ready; {skipped} Skipped; {blocked} Blocked.'
+    )
+    summary.setWordWrap(True)
+    layout.addWidget(summary)
+
+    policy = QLabel(
+        'Originals untouched.'
+        if plan['policy'] == 'create'
+        else 'Selected originals will be changed.'
+    )
+    layout.addWidget(policy)
+
+    table = QTableWidget(len(entries), 4, dialog)
+    table.setHorizontalHeaderLabels([
+        'Original', 'Planned', 'Destination', 'Status'
+    ])
+    table.verticalHeader().hide()
+    table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+    table.setSelectionBehavior(QAbstractItemView.SelectRows)
+    table.setWordWrap(False)
+    table.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+
+    header = table.horizontalHeader()
+    header.setSectionResizeMode(0, QHeaderView.Stretch)
+    header.setSectionResizeMode(1, QHeaderView.Stretch)
+    header.setSectionResizeMode(2, QHeaderView.Stretch)
+    header.setSectionResizeMode(3, QHeaderView.ResizeToContents)
+
+    status_names = {
+        'change': 'Ready',
+        'skip': 'Skipped',
+        'error': 'Blocked',
+    }
+
+    for row, entry in enumerate(entries):
+        target = (
+            entry.get('target')
+            if entry['status'] == 'change'
+            else None
+        )
+
+        values = (
+            Path(entry['source']).name,
+            Path(target).name if target else 'No output',
+            str(Path(target).parent) if target else '',
+            status_names.get(entry['status'], entry['status']),
+        )
+
+        tooltips = (
+            entry['source'],
+            target or 'No output',
+            str(Path(target).parent) if target else '',
+            values[3],
+        )
+
+        for column, value in enumerate(values):
+            item = QTableWidgetItem(str(value))
+            item.setToolTip(str(tooltips[column]))
+            table.setItem(row, column, item)
+
+    layout.addWidget(table, 1)
+
+    detail_lines = []
+
+    for entry in entries:
+        if entry.get('error'):
+            detail_lines.append(
+                entry['source'] + ': ' + entry['error']
+            )
+
+        for warning in entry.get('warnings') or ():
+            detail_lines.append(
+                entry['source'] + ': ' + str(warning)
+            )
+
+    details = QPlainTextEdit(dialog)
+    details.setReadOnly(True)
+    details.setPlainText(chr(10).join(detail_lines))
+    details.setMaximumHeight(120)
+    details.hide()
+
+    from PySide6.QtWidgets import QPushButton
+
+    details_button = QPushButton('Show details', dialog)
+    details_button.setAutoDefault(False)
+    details_button.setCheckable(True)
+    details_button.setEnabled(bool(detail_lines))
+
+    def toggle_details(visible):
+        details.setVisible(visible)
+        details_button.setText(
+            'Hide details' if visible else 'Show details'
+        )
+
+    details_button.toggled.connect(toggle_details)
+    layout.addWidget(details_button, 0, Qt.AlignLeft)
+    layout.addWidget(details)
+
+    error = QLabel()
+    error.setWordWrap(True)
+    error.hide()
+    layout.addWidget(error)
+
+    buttons = QHBoxLayout()
+
+    def approve():
+        try:
+            revalidate()
+        except Exception as exc:
+            apply.setEnabled(False)
+            error.setText(
+                str(exc) + '. Return and review the updated plan.'
+            )
+            error.show()
+            return
+
+        dialog.accept()
+
+    apply, _, _ = review_buttons(
+        buttons,
+        approve,
+        dialog.reject,
+        back=lambda: dialog.done(131),
+    )
+
+    apply.setEnabled(ready > 0 and blocked == 0)
+    layout.addLayout(buttons)
+
+    dialog.resize(980, 490)
+    return dialog.exec()
 
 
 def qt_classes():
@@ -2164,24 +2597,65 @@ def qt_classes():
 
             self._progressive_items = None
             self._progressive_context = None
-            self._thumbnail_jobs = []
-            self._thumbnail_worker = None
-            self._thumbnail_generation = 0
-            self._thumbnail_active = None
-            self._thumbnail_result = None
-            self._thumbnail_shutdown = False
-            self._thumbnail_timer = QTimer(self)
-            self._thumbnail_timer.setInterval(0)
-            self._thumbnail_timer.timeout.connect(
-                self.load_next_thumbnail
+
+            from kim_image_cache import OriginalImageCache
+            from kim_review_ui import InventoryThumbnailScheduler
+
+            self._original_cache = OriginalImageCache()
+            self._thumbnail_source_role = Qt.UserRole + 3
+
+            def _render_review_thumbnail(path, _payload):
+                if Path(path).suffix.lower() == '.svg':
+                    return svg_review_thumbnail(path, QSize(84, 64))
+                expected = tuple(identity(path))
+                image = self._original_cache.thumbnail(
+                    path, expected[:5], QSize(84, 64)
+                )
+                if tuple(identity(path)) != expected:
+                    raise ValueError('Image changed during preview')
+                return image, expected
+
+            def _apply_review_thumbnail(path, item, value, error):
+                if value is not None:
+                    image, stamp = value
+                    if image is not None and not image.isNull():
+                        try:
+                            if tuple(identity(path)) != tuple(stamp):
+                                raise ValueError('Image changed during preview')
+                            skipped = item.data(REVIEW_STATUS_ROLE) == 'skip'
+                            strip_review = bool(
+                                self.plan and self.plan.get('operation') == 'strip'
+                            )
+                            item.setIcon(
+                                review_icon(image, skipped and not strip_review)
+                            )
+                        except (OSError, ValueError) as exc:
+                            item.setToolTip(
+                                item.toolTip()
+                                + chr(10)
+                                + 'Preview unavailable: '
+                                + str(exc)
+                            )
+                elif error:
+                    item.setToolTip(
+                        item.toolTip()
+                        + chr(10)
+                        + 'Preview unavailable: '
+                        + error
+                    )
+                return True
+
+            self._thumbnail_scheduler = InventoryThumbnailScheduler(
+                self.table,
+                self,
+                render_fn=_render_review_thumbnail,
+                apply_fn=_apply_review_thumbnail,
+                key_fn=lambda item: item.data(self._thumbnail_source_role),
+                buffer=2,
+                fallback_rows=6,
+                interval_ms=20,
             )
 
-            self.table.itemSelectionChanged.connect(
-                self.resume_thumbnails
-            )
-            self.table.verticalScrollBar().valueChanged.connect(
-                self.resume_thumbnails
-            )
             self.table.horizontalHeader().sortIndicatorChanged.connect(
                 self.resume_thumbnails
             )
@@ -2199,7 +2673,35 @@ def qt_classes():
             self.impact_details_button.setText(
                 'Hide details' if expanded else 'Show details'
             )
-            self.show_conversion_impacts()
+            if self.plan and self.plan.get('operation') == 'strip':
+                self.show_strip_details()
+            else:
+                self.show_conversion_impacts()
+
+        def show_strip_details(self):
+            if not self.plan or self.plan.get('operation') != 'strip':
+                self.impact_details.clear()
+                self.impact_details.hide()
+                return
+
+            lines = []
+            for entry in self.plan.get('entries', ()):
+                name = Path(entry['source']).name
+                if entry.get('status') == 'error':
+                    reason = entry.get('error') or 'Cannot inspect this file.'
+                    lines.append(f'{name}: Blocked — {reason}')
+                for warning in entry.get('warnings') or ():
+                    lines.append(f'{name}: Warning — {warning}')
+
+            has_details = bool(lines)
+            self.impact_details_button.setVisible(True)
+            self.impact_details_button.setEnabled(has_details)
+            expanded = has_details and self.impact_details_button.isChecked()
+            self.impact_details.setVisible(expanded)
+            if has_details:
+                self.impact_details.setPlainText('\n'.join(lines))
+            else:
+                self.impact_details.clear()
 
         def show_conversion_impacts(self):
             if not self.plan or not self._conversion_rows:
@@ -2351,195 +2853,15 @@ def qt_classes():
 
 
         def cancel_thumbnails(self):
-            """Invalidate pending results before clearing table items."""
-            self._thumbnail_generation += 1
-            self._thumbnail_timer.stop()
-            self._thumbnail_jobs.clear()
-            self._thumbnail_active = None
-            self._thumbnail_result = None
-
-            if self._thumbnail_worker is not None:
-                self._thumbnail_worker.requestInterruption()
+            """Clear item index and invalidate pending results before clearing rows."""
+            self._thumbnail_scheduler.reset_inventory()
 
         def shutdown_thumbnails(self):
             """Finish the single active protected read before destruction."""
-            self._thumbnail_shutdown = True
-            self.cancel_thumbnails()
-
-            worker = self._thumbnail_worker
-
-            if worker is not None:
-                worker.wait()
-                self._thumbnail_worker = None
-                worker.deleteLater()
-
-        def load_next_thumbnail(self):
-            """Schedule one protected decode, prioritizing visible rows."""
-            self._thumbnail_timer.stop()
-
-            if (
-                self._thumbnail_shutdown
-                or self._thumbnail_worker is not None
-                or not self._thumbnail_jobs
-            ):
-                return
-
-            selected = self.table.item(self.table.currentRow(), 0)
-            from kim_review_ui import visible_inventory_rows
-
-            # Stable item identities survive visual sorting.
-            visible_items = {
-                id(item)
-                for row in visible_inventory_rows(
-                    self.table,
-                    require_visible=True,
-                )
-                if (item := self.table.item(row, 0)) is not None
-            }
-
-            chosen = None
-            best = 3
-
-            for index, (item, path, skipped) in enumerate(
-                self._thumbnail_jobs
-            ):
-                if item.tableWidget() is not self.table:
-                    continue
-
-                if self.table.isRowHidden(item.row()):
-                    continue
-
-                priority = (
-                    0 if item is selected
-                    else 1 if id(item) in visible_items
-                    else 2
-                )
-
-                if priority < best:
-                    chosen = index
-                    best = priority
-
-                if best == 0:
-                    break
-
-            if chosen is None:
-                # Preserve filtered-out jobs for later filter changes.
-                return
-
-            item, path, skipped = self._thumbnail_jobs.pop(chosen)
-
-            from kim_photo_selection import (
-                ThumbnailWorker,
-                start_thumbnail_worker,
-            )
-
-            worker = ThumbnailWorker(
-                [path],
-                QSize(84, 64),
-                self,
-                thumbnail_reader=(
-                    svg_review_thumbnail
-                    if Path(path).suffix.lower() == '.svg'
-                    else None
-                ),
-            )
-
-            self._thumbnail_worker = worker
-            self._thumbnail_active = (
-                self._thumbnail_generation,
-                item,
-                path,
-                skipped,
-            )
-            self._thumbnail_result = None
-
-            start_thumbnail_worker(
-                worker,
-                self.thumbnail_received,
-                self.thumbnail_finished,
-            )
-
-        def thumbnail_received(self, path, image, stamp):
-            """Receive a QImage on the GUI thread; never update stale rows."""
-            active = self._thumbnail_active
-
-            if (
-                active is None
-                or active[0] != self._thumbnail_generation
-                or active[2] != path
-                or self._thumbnail_shutdown
-            ):
-                return
-
-            self._thumbnail_result = (image, stamp)
-
-        def thumbnail_finished(self):
-            """Publish the result and schedule the next prioritized image."""
-            worker = self.sender()
-
-            if worker is not self._thumbnail_worker:
-                return
-
-            active = self._thumbnail_active
-            result = self._thumbnail_result
-
-            self._thumbnail_worker = None
-            self._thumbnail_active = None
-            self._thumbnail_result = None
-
-            try:
-                if (
-                    not self._thumbnail_shutdown
-                    and active is not None
-                    and active[0] == self._thumbnail_generation
-                ):
-                    _, item, path, skipped = active
-
-                    if item.tableWidget() is self.table:
-                        if result is not None and not result[0].isNull():
-                            try:
-                                if tuple(identity(path)) != tuple(result[1]):
-                                    raise ValueError(
-                                        'Image changed during preview'
-                                    )
-
-                                skipped = (
-                                    item.data(REVIEW_STATUS_ROLE) == 'skip'
-                                )
-
-                                item.setIcon(
-                                    review_icon(result[0], skipped)
-                                )
-
-                            except (OSError, ValueError) as exc:
-                                item.setToolTip(
-                                    item.toolTip()
-                                    + chr(10)
-                                    + 'Preview unavailable: '
-                                    + str(exc)
-                                )
-                        elif path in worker.errors:
-                            item.setToolTip(
-                                item.toolTip()
-                                + '\\nPreview unavailable: '
-                                + worker.errors[path]
-                            )
-            finally:
-                worker.deleteLater()
-
-            if (
-                self._thumbnail_jobs
-                and not self._thumbnail_shutdown
-            ):
-                self._thumbnail_timer.start()
+            self._thumbnail_scheduler.shutdown()
 
         def resume_thumbnails(self, *_):
-            if (
-                self._thumbnail_jobs
-                and self._thumbnail_worker is None
-                and not self._thumbnail_shutdown
-            ):
-                self._thumbnail_timer.start()
+            self._thumbnail_scheduler.schedule()
 
         def show_rights_issue(self):
             if (
@@ -2804,11 +3126,9 @@ def qt_classes():
                     self.table.setRowHeight(index, 76)
                     self._progressive_items.append(tuple(items))
 
-                    self._thumbnail_jobs.append((
-                        items[0],
-                        str(path),
-                        False,
-                    ))
+                    source_path = str(path)
+                    items[0].setData(self._thumbnail_source_role, source_path)
+                    self._thumbnail_scheduler.bind_item(source_path, items[0])
             finally:
                 self.table.setUpdatesEnabled(True)
 
@@ -2934,11 +3254,21 @@ def qt_classes():
                 return
 
             # Stable item references remain valid while sorting
-            # changes their displayed row positions.
-            self.table_controls.begin_population()
+            # changes their displayed row positions. Avoid toggling
+            # sort/filter state on every batch when unsorted & unfiltered.
+            needs_reconcile = (
+                self.table_controls.sort_column >= 0
+                or self.table_controls._has_hidden_rows
+                or bool(self.table_controls.status.currentData())
+            )
+            if needs_reconcile:
+                self.table_controls.begin_population()
             self.table.setUpdatesEnabled(False)
 
             try:
+                from PySide6.QtGui import QBrush
+                default_brush = QBrush()
+
                 for index, entry in updates:
                     if not 0 <= index < len(self._progressive_items):
                         raise ValueError('Invalid inspection record index')
@@ -2953,7 +3283,7 @@ def qt_classes():
                     items = self._progressive_items[index]
                     status = entry['status']
 
-                    tooltip = '\\n'.join(filter(None, [
+                    tooltip = '\n'.join(filter(None, [
                         entry['source'],
                         entry.get('error', ''),
                         entry.get('skip_reason', ''),
@@ -2963,22 +3293,21 @@ def qt_classes():
                     for item, value in zip(
                         items, self.progressive_entry_values(entry)
                     ):
-                        item.setText(value)
-                        item.setToolTip(tooltip)
-                        item.setData(REVIEW_STATUS_ROLE, status)
-
-                    # Native foreground and selection palette.
-                    # The Status column identifies skipped rows
-                    # without requiring low-contrast text.
-                    from PySide6.QtGui import QBrush
+                        if item.text() != value:
+                            item.setText(value)
+                        if item.toolTip() != tooltip:
+                            item.setToolTip(tooltip)
+                        if item.data(REVIEW_STATUS_ROLE) != status:
+                            item.setData(REVIEW_STATUS_ROLE, status)
 
                     for item in items:
-                        item.setForeground(QBrush())
-                        item.setBackground(QBrush())
+                        item.setForeground(default_brush)
+                        item.setBackground(default_brush)
 
             finally:
                 self.table.setUpdatesEnabled(True)
-                self.table_controls.finish_population()
+                if needs_reconcile:
+                    self.table_controls.finish_population()
 
             self.show_conversion_impacts()
             self.resume_thumbnails()
@@ -3019,12 +3348,19 @@ def qt_classes():
                 or plan.get('config', {}).get('recipe')
             )
 
-            progressive = (
-                plan['operation'] in ('convert', 'webexport')
-                and self._progressive_items is not None
-            )
+            progressive = plan['operation'] in ('convert', 'webexport')
 
             if progressive:
+                if (
+                    self._progressive_items is None
+                    or len(self._progressive_items) != len(plan['entries'])
+                ):
+                    self.begin_progressive_inspection(
+                        [entry['source'] for entry in plan['entries']],
+                        plan.get('config', {}),
+                        plan['policy'],
+                        plan['operation'],
+                    )
                 self.finish_progressive_inspection(plan)
             else:
                 self.plan = plan
@@ -3085,75 +3421,134 @@ def qt_classes():
                 }[plan['config']['kind']]
 
             elif operation == 'convert':
-                name = 'Convert to ' + plan['config']['format'].upper()
+                fmt = plan['config']['format'].lower()
+                display_format = {
+                    'webp': 'WebP',
+                    'heic': 'HEIC',
+                    'heif': 'HEIF',
+                    'avif': 'AVIF',
+                    'jpeg': 'JPEG',
+                    'jpg': 'JPEG',
+                    'tif': 'TIFF',
+                    'tiff': 'TIFF',
+                    'jp2': 'JPEG 2000',
+                    'jxl': 'JPEG XL',
+                }.get(fmt, fmt.upper())
+                name = 'Convert to ' + display_format
 
             elif operation == 'webexport':
                 name += ' - ' + plan['config']['format'].upper()
 
             elif operation == 'strip':
-                name += ' - ' + {
-                    'gps': 'Remove GPS Coordinates',
-                    'ai': 'Remove AI Metadata',
-                    'all': 'Remove Descriptive Metadata',
-                }[plan['config']['mode']]
+                name += ' - ' + STRIP_MODE_LABELS[plan['config']['mode']]
 
-            if plan['policy'] == 'create':
-                policy = (
-                    'Create renamed copies'
-                    if operation == 'rename'
-                    else 'Create new files (originals untouched)'
+            if operation == 'strip':
+                parts = [f'{ready} Ready']
+                if skipped:
+                    parts.append(f'{skipped} Skipped')
+                if warnings:
+                    parts.append(f'{warnings} Warning' + ('s' if warnings != 1 else ''))
+                if blocked:
+                    parts.append(f'{blocked} Blocked')
+                policy_note = (
+                    'Originals untouched.'
+                    if plan['policy'] == 'create'
+                    else 'Selected originals will be replaced.'
                 )
+                summary = '; '.join(parts) + '. ' + policy_note
             else:
-                policy = (
-                    'Rename selected originals'
-                    if operation == 'rename'
-                    else 'Explicitly approved replacement'
+                if plan['policy'] == 'create':
+                    policy = (
+                        'Create renamed copies'
+                        if operation == 'rename'
+                        else 'Create new files (originals untouched)'
+                    )
+                else:
+                    policy = (
+                        'Rename selected originals'
+                        if operation == 'rename'
+                        else 'Explicitly approved replacement'
+                    )
+
+                counts = [
+                    f'Selected: {plan["total"]}',
+                    f'Ready: {ready}',
+                ]
+
+                for label, count in (
+                    ('Skipped', skipped),
+                    ('Warnings', warnings),
+                    ('Blocked', blocked),
+                ):
+                    if count:
+                        counts.append(f'{label}: {count}')
+
+                summary = (
+                    (
+                        name
+                        if operation in ('convert', 'webexport')
+                        and plan['policy'] == 'create'
+                        else f'{name}: {policy}'
+                    )
+                    + '\n'
+                    + '   '.join(counts)
                 )
 
-            counts = [
-                f'Selected: {plan["total"]}',
-                f'Ready: {ready}',
-            ]
+                if not ready and not blocked:
+                    summary += (
+                        '\nNo selected files require this operation.'
+                    )
 
-            for label, count in (
-                ('Skipped', skipped),
-                ('Warnings', warnings),
-                ('Blocked', blocked),
-            ):
-                if count:
-                    counts.append(f'{label}: {count}')
-
-            summary = (
-                (
-                    name
-                    if operation in ('convert', 'webexport')
+                partial_convert = (
+                    operation in ('convert', 'webexport')
                     and plan['policy'] == 'create'
-                    else f'{name}: {policy}'
-                )
-                + '\n'
-                + '   '.join(counts)
-            )
-
-            if not ready and not blocked:
-                summary += (
-                    '\nNo selected files require this operation.'
                 )
 
-            partial_convert = (
-                operation in ('convert', 'webexport')
-                and plan['policy'] == 'create'
-            )
+                if partial_convert and (blocked or skipped):
+                    summary += '\nOnly ready images will be processed.'
 
-            if partial_convert and (blocked or skipped):
-                summary += '\nOnly ready images will be processed.'
+            if operation in ('rename', 'convert'):
+                parts = [f'{ready} Ready']
+
+                if skipped:
+                    parts.append(f'{skipped} Skipped')
+
+                if warnings:
+                    parts.append(
+                        f'{warnings} Warning'
+                        + ('s' if warnings != 1 else '')
+                    )
+
+                if blocked:
+                    parts.append(f'{blocked} Blocked')
+
+                policy_note = (
+                    'Originals untouched.'
+                    if plan['policy'] == 'create'
+                    else 'Selected originals will be changed.'
+                )
+
+                summary = '; '.join(parts) + '. ' + policy_note
+
+                if operation == 'convert':
+                    summary = name + chr(10) + summary
+
+                if operation == 'convert' and (blocked or skipped):
+                    summary += chr(10) + 'Only ready images will be processed.'
+
+                self.summary.setMinimumHeight(0)
+                self.summary.setMaximumHeight(16777215)
+                self.summary.setSizePolicy(
+                    QSizePolicy.Preferred,
+                    QSizePolicy.Maximum,
+                )
+                self.summary.setAlignment(Qt.AlignLeft | Qt.AlignTop)
 
             self.summary.setText(summary)
 
             if progressive:
                 self.show_conversion_impacts()
-                return ready > 0 and (
-                    not blocked or partial_convert
-                )
+                return
 
             if operation == 'rename':
                 headings = (
@@ -3174,9 +3569,10 @@ def qt_classes():
 
             elif operation == 'strip':
                 headings = (
-                    'Image / filename',
-                    'Recognized metadata',
-                    'Planned operation',
+                    'Original',
+                    'Planned',
+                    'Metadata found',
+                    'Action',
                     'Status',
                 )
 
@@ -3248,8 +3644,9 @@ def qt_classes():
                 self.table.setColumnWidth(2, 200)
                 self.table.setColumnWidth(3, 95)
             elif operation == 'strip':
-                self.table.setColumnWidth(1, 210)
-                self.table.setColumnWidth(2, 240)
+                self.table.setColumnWidth(1, 240)
+                self.table.setColumnWidth(2, 190)
+                self.table.setColumnWidth(3, 170)
             elif operation == 'copyright':
                 self.table.setColumnWidth(0, 245)
                 self.table.setColumnWidth(1, 280)
@@ -3275,7 +3672,7 @@ def qt_classes():
             ordinary_column_names = {
                 'rename': 'RenameReviewV2',
                 'date': 'DateReviewV2',
-                'strip': 'StripReviewV2',
+                'strip': 'StripReviewV3',
             }
 
             ordinary_column_name = ordinary_column_names.get(
@@ -3332,6 +3729,9 @@ def qt_classes():
                             for values in entry['rows']
                         ),
                     ]))
+
+                if operation in ('strip', 'copyright') and entry['status'] == 'change':
+                    tooltip += '\nOutput file: ' + entry['target']
 
                 if operation == 'strip':
                     rows = [
@@ -3474,7 +3874,7 @@ def qt_classes():
 
                     for column, value in enumerate(values):
                         item = QTableWidgetItem(str(value))
-                        item.setToolTip(tooltip)
+                        item.setToolTip(str(value) + chr(10) + tooltip)
                         item.setData(REVIEW_ENTRY_ROLE, entry_index)
                         item.setData(REVIEW_STATUS_ROLE, status)
 
@@ -3506,15 +3906,19 @@ def qt_classes():
                     review_row_style(
                         self.table,
                         row,
-                        status == 'skip',
+                        status == 'skip' and operation != 'strip',
                     )
 
                     if operation in ('strip', 'convert'):
-                        self._thumbnail_jobs.append((
-                            self.table.item(row, 0),
-                            entry['source'],
-                            status == 'skip',
-                        ))
+                        source_item = self.table.item(row, 0)
+                        if source_item is not None:
+                            source_item.setData(
+                                self._thumbnail_source_role,
+                                entry['source'],
+                            )
+                            self._thumbnail_scheduler.bind_item(
+                                entry['source'], source_item
+                            )
 
                     if operation == 'convert':
                         self._conversion_rows.append(entry)
@@ -3543,12 +3947,50 @@ def qt_classes():
 
             self.table_controls.finish_population()
 
-            if self._thumbnail_jobs:
-                self._thumbnail_timer.start()
+            if operation == 'strip':
+                distinct_statuses = {e['status'] for e in entries}
+                multiple_statuses = len(distinct_statuses) > 1
 
-            return ready > 0 and (
-                not blocked or partial_convert
-            )
+                if not multiple_statuses:
+                    self.table_controls.status.setCurrentIndex(0)
+
+                self.table_controls.setVisible(True)
+                self.table_controls.status.setEnabled(multiple_statuses)
+
+                self.impact_details_button.setChecked(False)
+                self.impact_details_button.setText('Show details')
+                self.show_strip_details()
+
+                self.table.setMinimumHeight(150)
+                self.table.setMaximumHeight(16777215)
+                self.table.setSizePolicy(
+                    QSizePolicy.Expanding,
+                    QSizePolicy.Expanding,
+                )
+
+                self.layout().setSpacing(6)
+
+                header = self.table.horizontalHeader()
+                header.setSectionResizeMode(QHeaderView.Interactive)
+
+                if self.table.columnCount() == 5:
+                    available = max(
+                        600,
+                        self.table.viewport().width(),
+                    )
+
+                    for column, fraction in enumerate(
+                        (0.32, 0.30, 0.19, 0.12, 0.07)
+                    ):
+                        header.resizeSection(
+                            column,
+                            max(64, int(available * fraction)),
+                        )
+
+            if operation in ('strip', 'convert'):
+                self.resume_thumbnails()
+
+
 
     class PlanWorker(QThread):
         progress=Signal(int,int,str)
@@ -3605,18 +4047,21 @@ def qt_classes():
         def __init__(self, spec, parent=None):
             super().__init__(parent)
 
-            self.spec = spec
+            self.spec = spec = copy.deepcopy(spec)
+            self.source_identities = {}
             self.plan = None
             self.failure = None
             self.worker = None
             self.closing = False
             self.pending = False
-            self.destination_dirty = False
+            self.destination_lifecycle = None
             self.destination_entry = None
             self.destination_controls = None
             self.back_button = None
+            self.metadata_exclusion = None
+            self.excluded_entries = []
 
-            if spec['operation'] == 'convert':
+            if spec['operation'] in ('convert', 'webexport') and spec.get('seeds'):
                 self.default_convert_seeds = [
                     str(Path(source).parent / Path(seed).name)
                     for source, seed in zip(
@@ -3631,7 +4076,7 @@ def qt_classes():
                 'convert': 'Convert',
                 'webexport': 'Web Export',
                 'copyright': 'Set creator/copyright/usage',
-                'strip': 'Strip Metadata',
+                'strip': 'Remove Metadata',
                 'date': 'Set dates',
             }
 
@@ -3650,20 +4095,12 @@ def qt_classes():
 
             if spec['operation'] == 'strip':
                 controls = QHBoxLayout()
-                controls.addWidget(QLabel('Remove'))
+                controls.addWidget(QLabel('Metadata to remove'))
 
                 self.mode_select = QComboBox()
 
-                for label, mode in (
-                    ('Recognized GPS coordinates', 'gps'),
-                    ('Recognized AI metadata', 'ai'),
-                    (
-                        'Descriptive metadata '
-                        '(keep ICC and orientation)',
-                        'all',
-                    ),
-                ):
-                    self.mode_select.addItem(label, mode)
+                for mode in ('gps', 'ai', 'all'):
+                    self.mode_select.addItem(STRIP_MODE_LABELS[mode], mode)
 
                 selected = self.mode_select.findData(
                     spec['config']['mode']
@@ -3671,21 +4108,22 @@ def qt_classes():
                 self.mode_select.setCurrentIndex(
                     max(0, selected)
                 )
+                self.mode_select.setEnabled(not spec.get('fixed_strip_mode', False))
 
                 controls.addWidget(
                     self.mode_select, 1
                 )
                 layout.addLayout(controls)
 
-                note = QLabel(
-                    'Removes recognized metadata only. '
-                    'Original pixels, ICC profiles, and '
-                    'orientation are preserved. '
-                    'Unrecognized location/provenance and '
-                    'signed credentials may remain.'
+                current_mode = self.mode_select.currentData() or 'all'
+                self.strip_mode_note = QLabel(
+                    STRIP_MODE_SHORT_NOTES.get(current_mode, '')
                 )
-                note.setWordWrap(True)
-                layout.addWidget(note)
+                self.strip_mode_note.setToolTip(
+                    STRIP_MODE_EXPLANATIONS.get(current_mode, '')
+                )
+                self.strip_mode_note.setWordWrap(True)
+                layout.addWidget(self.strip_mode_note)
 
             self.view = PreviewView()
             self.recipe_editor = None
@@ -3769,10 +4207,11 @@ def qt_classes():
             self.destination_status = None
 
             if (
-                spec['operation'] in ('convert', 'webexport')
-                and spec['policy'] == 'create'
+                spec['operation'] == 'rename'
+                or (spec['operation'] in ('convert', 'webexport', 'strip', 'copyright')
+                    and spec['policy'] == 'create')
             ):
-                seed_parents = {str(Path(seed).parent) for seed in spec['seeds']}
+                seed_parents = {str(Path(seed).parent) for seed in spec['seeds'] or ()}
                 initial = ''
                 if len(seed_parents) == 1 and any(
                     Path(seed).parent != Path(source).parent
@@ -3780,16 +4219,20 @@ def qt_classes():
                 ):
                     initial = next(iter(seed_parents))
 
-                if spec['operation'] == 'webexport':
+                if spec['operation'] in ('webexport', 'rename', 'strip', 'copyright'):
                     initial = spec['config'].get('directory', '')
 
                 self.destination_controls = DestinationControls(
                     initial,
                     str(Path(spec['files'][0]).parent),
-                    'Choose Web Export destination'
-                    if spec['operation'] == 'webexport'
-                    else 'Choose Convert destination',
-                    preserve_alias=True,
+                    {
+                        'webexport': 'Choose Web Export destination',
+                        'rename': 'Choose Rename destination',
+                        'convert': 'Choose Convert destination',
+                        'strip': 'Choose Remove Metadata destination',
+                        'copyright': 'Choose creator and copyright destination',
+                    }[spec['operation']],
+                    preserve_alias=spec['operation'] in ('convert', 'webexport', 'strip', 'copyright'),
                 )
                 self.destination_entry = self.destination_controls.entry
                 self.destination_status = self.destination_controls.feedback
@@ -3808,8 +4251,15 @@ def qt_classes():
                     )
                 )
 
+            if spec.get('allow_metadata_exclusion') or (spec['operation'] == 'rename' and spec['config']['method'] == 'exifdate'):
+                from PySide6.QtWidgets import QCheckBox
+                self.metadata_exclusion = QCheckBox('Apply changes to ready images and exclude blocked images')
+                self.metadata_exclusion.toggled.connect(self.refresh_approval)
+                self.metadata_exclusion.hide()
+                layout.addWidget(self.metadata_exclusion)
+
             button_row = QHBoxLayout()
-            can_return = (spec['operation'] == 'convert'
+            can_return = spec.get('metadata_settings', False) or (spec['operation'] == 'convert'
                           and spec['config'].get('return_to_settings') == 'true')
             self.apply, self.buttons, self.back_button = review_buttons(
                 button_row, self.accept, self.reject,
@@ -3818,6 +4268,13 @@ def qt_classes():
             self.apply.setEnabled(False)
 
             layout.addLayout(button_row)
+
+            if (
+                spec['operation'] == 'strip'
+                and not spec.get('fixed_strip_mode', False)
+            ):
+                self.apply.setText('Review Changes…')
+                self.setWindowTitle('KIMng - Remove Metadata')
 
             if self.mode_select is not None:
                 self.mode_select.currentIndexChanged.connect(
@@ -3854,7 +4311,7 @@ def qt_classes():
             ordinary_review_names = {
                 'rename': 'RenameReviewV2',
                 'date': 'DateReviewV2',
-                'strip': 'StripReviewV2',
+                'strip': 'StripReviewV3',
             }
 
             ordinary_settings_name = ordinary_review_names.get(
@@ -3894,7 +4351,7 @@ def qt_classes():
 
 
         def start_initial_plan(self):
-            if self.closing or not self.isVisible():
+            if self.closing or self.worker or not self.isVisible():
                 return
 
             if self.destination_entry is not None:
@@ -3902,34 +4359,37 @@ def qt_classes():
 
             self.start_plan()
 
+        @property
+        def destination_dirty(self):
+            return self.destination_lifecycle is not None and self.destination_lifecycle.dirty
+
         def invalidate_convert_destination(self, *_):
             if self.destination_entry is None:
                 return
 
-            self.destination_dirty = True
-            self.plan = None
             self.apply.setEnabled(False)
 
             self.destination_status.setText(
                 'Updating destination review…'
             )
         def restore_convert_destination(self):
-            self.apply_convert_destination(
-                self.destination_lifecycle.directory
-            )
+            if self.plan is None and self.worker is None:
+                self.start_plan()
+            else:
+                self.refresh_approval()
 
         def apply_convert_destination(self, directory):
             self.destination_controls.set_current(directory)
 
-            if self.spec['operation'] == 'webexport':
+            if self.spec['operation'] in ('webexport', 'rename', 'strip', 'copyright'):
                 self.spec['config']['directory'] = directory
 
-            self.spec['seeds'] = (
-                [str(Path(directory) / Path(seed).name) for seed in self.default_convert_seeds]
-                if directory else list(self.default_convert_seeds)
-            )
+            if self.spec['operation'] in ('convert', 'webexport'):
+                self.spec['seeds'] = (
+                    [str(Path(directory) / Path(seed).name) for seed in self.default_convert_seeds]
+                    if directory else list(self.default_convert_seeds)
+                )
 
-            self.destination_dirty = False
             self.plan = None
             self.apply.setEnabled(False)
 
@@ -3945,19 +4405,30 @@ def qt_classes():
 
             self.done(131)
 
-        def start_plan(self):
-
-            self.plan = None
-            self.failure = None
-            self.apply.setEnabled(False)
-
-            config = dict(self.spec['config'])
+        def requested_outputs(self):
+            config = copy.deepcopy(self.spec['config'])
             seeds = self.spec['seeds']
 
             if self.mode_select is not None:
                 mode = self.mode_select.currentData()
                 config['mode'] = mode
                 seeds = self.spec['strip_seeds'][mode]
+
+            if (
+                self.spec['operation'] in ('strip', 'copyright')
+                and self.spec['policy'] == 'create' and config.get('directory')
+            ):
+                seeds = [str(Path(config['directory']) / Path(seed).name) for seed in seeds]
+
+            return config, seeds
+
+        def start_plan(self):
+
+            self.plan = None
+            self.failure = None
+            self.apply.setEnabled(False)
+
+            config, seeds = self.requested_outputs()
 
             if self.spec['operation'] in ('convert', 'webexport'):
                 reuse_review_table = (
@@ -4054,6 +4525,15 @@ def qt_classes():
             self.apply.setEnabled(False)
             self.plan = None
 
+            if hasattr(self, 'strip_mode_note') and self.mode_select is not None:
+                mode = self.mode_select.currentData() or 'all'
+                self.strip_mode_note.setText(
+                    STRIP_MODE_SHORT_NOTES.get(mode, '')
+                )
+                self.strip_mode_note.setToolTip(
+                    STRIP_MODE_EXPLANATIONS.get(mode, '')
+                )
+
             self.view.cancel_thumbnails()
             self.view.table_controls.begin_population()
             self.view.table.setRowCount(0)
@@ -4115,6 +4595,10 @@ def qt_classes():
             worker, self.worker = self.worker, None
 
             try:
+                if self.spec['operation'] in ('strip', 'copyright'):
+                    # Keep only the latest completed observation per selected source.
+                    latest = {key[0]: (key, observed) for key, observed in worker.conversion_cache.items()}
+                    self.conversion_cache = dict(latest.values())
                 if (
                     self.spec['operation'] == 'webexport'
                     and not self.closing
@@ -4147,11 +4631,19 @@ def qt_classes():
                     self.pending = False
                     self.start_plan()
 
+                elif self.destination_dirty:
+                    return
+
                 elif worker.error:
                     self.show_failure(worker.error)
 
                 else:
                     self.plan = worker.plan
+
+                    for entry in self.plan['entries']:
+                        stamp = entry.get('identity')
+                        if stamp and self.source_identities.setdefault(entry['source'], tuple(stamp)) != tuple(stamp):
+                            raise ValueError('Source changed while the review was open: ' + entry['source'])
 
                     if self.plan['operation'] == 'convert':
                         # Retain only observations belonging to the
@@ -4172,16 +4664,20 @@ def qt_classes():
                             if key[:2] in identities
                         }
 
-                    self.apply.setEnabled(
-                        self.view.show_plan(self.plan)
-                        and not self.destination_dirty
-                    )
+                    self.view.show_plan(self.plan)
 
                     errors = [
                         entry['error']
                         for entry in self.plan['entries']
                         if entry['status'] == 'error'
                     ]
+
+                    if self.metadata_exclusion is not None:
+                        self.metadata_exclusion.setChecked(False)
+                        self.metadata_exclusion.setVisible(bool(errors) and all(
+                            self.excludable(entry) for entry in self.plan['entries'] if entry['status'] == 'error'
+                        ))
+                    self.refresh_approval()
 
                     if errors:
                         self.failure = '\n'.join(errors)
@@ -4196,7 +4692,7 @@ def qt_classes():
                     if self.spec['operation'] == 'copyright':
                         self.resize_rights_review()
                     elif self.spec['operation'] not in (
-                        'convert', 'webexport'
+                        'convert', 'webexport', 'strip'
                     ):
                         self.resize(
                             width,
@@ -4237,6 +4733,7 @@ def qt_classes():
 
 
         def show_failure(self, message):
+            self.plan = None
             self.failure = message
             self.apply.setEnabled(False)
 
@@ -4252,20 +4749,111 @@ def qt_classes():
                 file=sys.stderr,
             )
 
-        def accept(self):
-            if self.worker or not self.apply.isEnabled():
+        def excludable(self, entry):
+            return exclusion_eligible(self.spec['operation'], self.spec['config'], entry)
+
+        def approved_review(self):
+            if (not self.plan or self.worker or self.pending or self.closing or self.destination_dirty
+                    or self.recipe_editor is not None):
+                raise ValueError('Review is incomplete.')
+            op, policy = self.spec['operation'], self.spec['policy']
+            config, seeds = self.requested_outputs()
+            sources = self.spec['files']
+            if op in ('convert', 'webexport') and policy == 'create':
+                reviewed_inventory(self.plan, op, policy, dict(config, policy=policy), sources)
+                return convert_approval_plan(self.plan) if op == 'convert' else approve_recipe_review(dict(self.plan))
+            blocked = [entry for entry in self.plan['entries'] if entry['status'] == 'error']
+            excluded = ()
+            if self.metadata_exclusion is not None and self.metadata_exclusion.isChecked():
+                if not all(self.excludable(entry) for entry in blocked):
+                    raise ValueError('A blocked image requires a fresh review.')
+                excluded = [entry['source'] for entry in blocked]
+            return approve_reviewed_subset(self.plan, op, policy, config, sources, excluded, seeds=seeds)
+
+        def review_readiness(self):
+            if (
+                not self.plan
+                or self.worker
+                or self.pending
+                or self.closing
+                or self.destination_dirty
+                or self.recipe_editor is not None
+            ):
+                raise ValueError('Review is incomplete.')
+
+            operation = self.spec['operation']
+            policy = self.spec['policy']
+            config, _seeds = self.requested_outputs()
+
+            blocked = reviewed_inventory(
+                self.plan,
+                operation,
+                policy,
+                dict(config, policy=policy),
+                self.spec['files'],
+            )
+
+            if operation in ('convert', 'webexport') and policy == 'create':
+                expected_rows = len(self.plan['entries'])
+                if (
+                    self.view.plan is not self.plan
+                    or self.view.table.rowCount() != expected_rows
+                    or len(self.view._conversion_rows) != expected_rows
+                ):
+                    raise ValueError('Review inventory is incomplete.')
                 return
 
+            if blocked and (
+                self.metadata_exclusion is None
+                or not self.metadata_exclusion.isChecked()
+                or not all(self.excludable(entry) for entry in blocked)
+            ):
+                raise ValueError('Review the blocked images before applying changes.')
+
+        def refresh_approval(self, *_):
             try:
+                self.review_readiness()
+            except (KeyError, TypeError, ValueError) as exc:
+                self.apply.setEnabled(False)
+                self.apply.setToolTip(str(exc))
+            else:
+                self.apply.setEnabled(True)
+                self.apply.setToolTip('')
+
+        def accept(self):
+            try:
+                approved = self.approved_review()
+
                 if (
-                    self.plan['operation'] == 'convert'
-                    and self.plan['policy'] == 'create'
+                    self.spec['operation'] == 'strip'
+                    and not self.spec.get('fixed_strip_mode', False)
                 ):
-                    self.plan = convert_approval_plan(self.plan)
-                elif self.plan['operation'] == 'webexport':
-                    self.plan = approve_recipe_review(self.plan)
-                else:
-                    verify_plan(self.plan)
+                    def revalidate():
+                        current = self.approved_review()
+
+                        if current != approved:
+                            raise ValueError('The reviewed plan changed.')
+
+                        verify_plan(approved)
+
+                    action = (
+                        'Remove Metadata: '
+                        + STRIP_MODE_LABELS[approved['config']['mode']]
+                    )
+
+                    result = confirm_frozen_review(
+                        self, approved, action, revalidate
+                    )
+
+                    if result == 131:
+                        return
+
+                    if result != QDialog.Accepted:
+                        return
+
+                self.plan = approved
+                self.excluded_entries = self.plan.get('excluded_entries', [])
+
             except Exception as exc:
                 self.show_failure(str(exc))
                 return
@@ -4435,7 +5023,7 @@ def qt_classes():
                     answer = QMessageBox.question(
                         self,
                         'Use edited Recipe?',
-                        'Use the saved Recipe for these images?\\n\\n'
+                        'Use the saved Recipe for these images?\n\n'
                         'Review Changes will inspect the new outputs.',
                         QMessageBox.Yes | QMessageBox.No,
                         QMessageBox.Yes,
@@ -4470,13 +5058,12 @@ def qt_classes():
 
             if not changed and not self.closing:
                 if self.plan is not None:
-                    self.apply.setEnabled(
-                        self.view.show_plan(self.plan)
-                        and not self.destination_dirty
-                    )
+                    self.view.show_plan(self.plan)
+                    self.refresh_approval()
 
         def done(self, result):
 
+            self.closing = True
             self.view.shutdown_thumbnails()
             super().done(result)
 
@@ -4514,23 +5101,6 @@ def nul_fields(fields):
     if any(not isinstance(field, str) or '\0' in field for field in fields):
         raise ValueError('Invalid approved field.')
     sys.stdout.buffer.write(b''.join(os.fsencode(field) + b'\0' for field in fields))
-
-
-def approved_arguments(entry, operation):
-    if entry['status'] == 'skip' or operation not in ('copyright', 'date'):
-        return []
-    if operation == 'date' and 'epoch_ns' in entry['date_result']:
-        epoch = entry['date_result']['epoch_ns']
-        if type(epoch) is not int:
-            raise ValueError('Invalid approved timestamp.')
-        return [str(epoch)]
-    values = entry['args']
-    if not isinstance(values, list) or not values or not all(
-        isinstance(arg, str) and arg.startswith('-') and '=' in arg for arg in values
-    ):
-        raise ValueError('Invalid approved metadata arguments.')
-    return values
-
 
 
 def derivative_filename_seed(source, affix, position):
@@ -4617,18 +5187,13 @@ def write_nul_records(path, records):
     )
 
 
-def prepare_resize_destinations(
-    plan_path, seeds_path, policy, destination, affix, position
+def build_resize_records(
+    records, destination, affix, position
 ):
-    """Build the initial Resize inventory through shared allocation."""
-    if policy not in ('create', 'overwrite'):
-        raise ValueError('Invalid Resize policy.')
-
-    records = read_nul_records(plan_path, 4)
-
+    """Build create-only Resize review records and filename seeds in-process."""
     reserved = set()
     updated = []
-    seeds = []
+    seeds = {}
 
     for source, _, status, note in records:
         seed = derivative_filename_seed(
@@ -4636,33 +5201,44 @@ def prepare_resize_destinations(
         )
 
         _, extension = split_name(seed)
-
-        seeds.append((
-            source,
-            seed,
-            extension.lstrip('.'),
-        ))
+        key = logical_absolute(source)
+        seeds[key] = (seed, extension.lstrip('.'))
 
         target = ''
 
         if status == 'Ready':
             try:
-                if policy == 'overwrite':
-                    target = logical_absolute(source)
-                    note = 'Overwrite explicitly selected original.'
-                else:
-                    target, _ = allocate_derivative(
-                        source,
-                        seed,
-                        destination,
-                        reserved,
-                    )
+                target, _ = allocate_derivative(
+                    source,
+                    seed,
+                    destination,
+                    reserved,
+                )
             except (OSError, ValueError) as error:
                 status = 'Blocked'
                 note = str(error)
                 target = ''
 
         updated.append((source, target, status, note))
+
+    return updated, seeds
+
+
+def prepare_resize_destinations(
+    plan_path, seeds_path, policy, destination, affix, position
+):
+    """Build the initial Resize inventory through shared create-only allocation."""
+    if policy != 'create':
+        raise ValueError('Resize requires create-only output.')
+
+    records = read_nul_records(plan_path, 4)
+    updated, seeds_map = build_resize_records(
+        records, destination, affix, position
+    )
+    seeds = [
+        (source, seeds_map[logical_absolute(source)][0], seeds_map[logical_absolute(source)][1])
+        for source, _, _, _ in records
+    ]
 
     write_nul_records(plan_path, updated)
     write_nul_records(seeds_path, seeds)
@@ -4867,19 +5443,6 @@ def main():
             return 0
 
     command,path,*args=sys.argv[1:]
-    if command=='selection-identities':
-        status = selection_identity_status((path, *args))
-        if status == 1:
-            print('The same file was selected more than once. Nothing was changed.', file=sys.stderr)
-            return 2  # Historical preview command's duplicate status.
-        return status
-
-    if command=='any-psd':
-        sources = (source for source in (path, *args) if Path(source).suffix.lower() != '.svg')
-        status = psd_selection_status(sources)
-        return 2 if status == 125 else status  # historical preview batch error
-    if command=='is-psd':
-        return psd_selection_status([path])
     if command=='conversion-check':
         frames,apng,webp,fmt,policy,ext,scan,optimize,bmp=args
         print(conversion_rules(path,int(frames),apng=='true',webp=='true',
@@ -4890,14 +5453,6 @@ def main():
         values=Path(path+'.inputs').read_bytes().decode().split('\0')[:-1]
         spec=dict(operation=operation,policy=policy,files=values[::2],
                   seeds=values[1::2],config=dict(zip(pairs[::2],pairs[1::2])))
-        if operation=='strip':
-            spec['strip_seeds']={}
-            for mode in ('gps','ai','all'):
-                raw=Path(path+'.strip-'+mode+'.seeds').read_bytes().split(b'\0')[:-1]
-                values=[os.fsdecode(v) for v in raw]
-                if len(values)!=len(spec['files']):
-                    raise ValueError('Incomplete metadata output filenames')
-                spec['strip_seeds'][mode]=values
         Path(path).write_text(json.dumps(spec))
     elif command=='confirm':
         from PySide6.QtWidgets import QApplication,QDialog
@@ -4970,17 +5525,8 @@ def main():
             else:
                 entry = next(e for e in plan['entries'] if e.get('target') == target)
             verify_entry(entry)
-        elif command == 'rename-targets':
-            if plan['operation'] != 'rename':
-                raise ValueError('Expected an approved rename plan.')
-            index = {e['source']: e['target'] for e in plan['entries']}
-            if len(index) != len(plan['entries']):
-                raise ValueError('Duplicate approved source.')
-            if len(args) != len(index) or any(not os.path.isabs(target) for target in index.values()):
-                raise ValueError('Incomplete approved rename targets.')
-            nul_fields([index[absolute(source)] for source in args])
         elif command == 'sources':
-            if plan.get('operation') not in ('date', 'convert'):
+            if plan.get('operation') != 'convert':
                 raise ValueError('Unsupported approved source inventory.')
             if (
                 plan.get('operation') == 'convert'
@@ -5016,16 +5562,16 @@ def main():
                 operation = args[1]
                 if plan['operation'] != operation or entry['status'] not in ('change', 'skip'):
                     raise ValueError('Unexpected approved operation or entry state.')
-                values = approved_arguments(entry, operation)
-                fields.extend([str(len(values)), *values])
+                if operation != 'location':
+                    raise ValueError('Only Location uses the shell entry transport.')
+                fields.append('0')
             nul_fields(fields)
-        elif command in ('target','args','state','date'):
-            source=approved_path(plan, args[0]); entry=next(e for e in plan['entries'] if e['source']==source)
-            if command=='target': print(entry['target'])
-            elif command=='state': print(entry['status'])
-            else:
-                values=entry['args'] if command=='args' else ([str(entry['date_result']['epoch_ns'])] if 'epoch_ns' in entry['date_result'] else entry['args'])
-                sys.stdout.buffer.write(b''.join(v.encode()+b'\0' for v in values))
+        elif command in ('target', 'state'):
+            source = approved_path(plan, args[0])
+            entry = next(e for e in plan['entries'] if e['source'] == source)
+            print(entry['target'] if command == 'target' else entry['status'])
+        else:
+            raise ValueError('Unknown approved plan request.')
     return 0
 
 

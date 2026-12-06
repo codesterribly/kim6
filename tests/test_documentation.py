@@ -137,11 +137,10 @@ class DocumentationContractTests(unittest.TestCase):
                 entries.append((submenu.group(1), label, command))
 
         cases = (
-            ("Resize an image", "kim_all resize --size 1600x1600 -- %F", "lake_resized.jpg"),
+            ("Resize an image", "python3 kim_resize.py --size 1600x1600 -- %F", "lake_resized.jpg"),
             ("Compress a JPEG", "python3 kim_compress.py ", "lake_compressed.jpg"),
-            ("Convert PNG to JPEG", "kim_all convert --preview --format jpg -- %F", "garden.jpg"),
-            ("Remove GPS coordinates", "kim_all stripmeta --mode gps --interactive -- %F", "trip_gps.jpg"),
-            ("Resize several images", "kim_all resize --size 1280x1280 -- %F", "portrait_resized.jpg"),
+            ("Convert PNG to JPEG", "python3 kim_convert.py --preview --format jpg -- %F", "garden.jpg"),
+            ("Remove GPS coordinates", "python3 kim_metadata_workflow.py stripmeta --mode gps --interactive -- %F", "trip_gps.jpg"),
         )
         for task, command, output in cases:
             with self.subTest(task=task):
@@ -192,7 +191,7 @@ class DocumentationContractTests(unittest.TestCase):
                               for action_id, label, command in rows], menu.name)
             total += len(actual)
 
-        self.assertEqual(95, total)
+        self.assertEqual(94, total)
 
     def test_cli_reference_covers_every_dispatcher_route(self):
         dispatcher = (ROOT / "src/bin/kim_all").read_text(encoding="utf-8")

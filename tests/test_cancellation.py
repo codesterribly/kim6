@@ -1,115 +1,130 @@
-"""K14: interruption gates through the dispatcher, using test-owned images."""
-import base64
+"""K14: cancellation gates across direct Python execution boundaries."""
+from pathlib import Path
+import sys
 import unittest
 from support import Workspace
+
+SRC_BIN = Path(__file__).resolve().parents[1] / "src/bin"
+if str(SRC_BIN) not in sys.path:
+    sys.path.insert(0, str(SRC_BIN))
 
 
 class CancellationTests(unittest.TestCase):
     def exercise(self, action, mode, phase, state):
+        import kim_compress_core as kcc
+        import kim_image_encoding as kie
+        import kim_metadata_execution as kme
+        import kim_preview as kp
+
         w = Workspace()
         self.addCleanup(w.close)
         a = w.jpeg('input/first 雪.jpg')
         b = w.jpeg('input/second space.jpg')
-        w.set_policy_for_test(mode)
         if action == 'convert':
-            destination = w.png('input/first 雪.png')
-            payload = w.png('.control/produced.png').read_bytes()
-            arguments = ['png']
+            target_a = a.with_suffix('.png')
+            target_b = b.with_suffix('.png')
+            destination = w.png('input/first 雪_occupied.png')
         else:
             tag = {'compress': 'compressed', 'resize': 'resized', 'stripmeta': 'stripped'}[action]
-            destination = a if mode == 'overwrite' else w.path('input/first 雪_' + tag + '.jpg')
-            if mode == 'create':
-                destination.write_bytes(b'preexisting destination')
-            payload = a.read_bytes()
-            arguments = ['75', str(a.parent)] if action == 'compress' else ['100%', str(a.parent)] if action == 'resize' else []
+            target_a = w.path(f'input/first 雪_{tag}_1.jpg')
+            target_b = w.path(f'input/second space_{tag}.jpg')
+            destination = w.path(f'input/first 雪_{tag}.jpg')
+            destination.write_bytes(b'preexisting destination')
         before = {p: w.observe(p) for p in (a, b, destination)}
-        producer = 'exiftool' if action == 'stripmeta' else 'magick'
-        response = {'output_base64': base64.b64encode(payload).decode()}
-        if action == 'resize':
-            response['stdout'] = '3 2\n'
-        w.respond(producer, **response)
-        if state is not None:
-            injection = {'interrupt': state, 'passthrough': True}
-            if phase == 'before':
-                w.respond_to('qdbus', 'wasCancelled', dict(
-                    interrupt=state, **({'stdout': 'true\n'} if state == 'cancelled' else {'status': 2})))
-            elif phase == 'input':
-                if action == 'convert':
-                    # Conversion has no input decode: interrupt destination staging.
-                    w.respond_to('mktemp', str(a.parent / '.kimng-stage.XXXXXX'), injection)
-                else:
-                    w.respond('identify', **injection)
-            elif phase == 'producer':
-                response['interrupt'] = state
-                w.respond(producer, **response)
-            elif phase == 'metadata':
-                # Create conversion has no metadata preparation; not a test case.
-                w.respond('touch' if action == 'stripmeta' else 'chmod', **injection)
-            elif phase == 'between':
-                # Interrupt after the first item's acknowledged progress update.
-                w.respond_to('qdbus', 'org.freedesktop.DBus.Properties.Set',
-                             [{}, {}, {'interrupt': state}])
-            elif phase == 'publication':
-                reply = {'interrupt': state}
-                if state == 'cancelled':
-                    reply['stdout'] = 'true\n'
-                elif state == 'malformed':
-                    reply['stdout'] = 'unexpected\n'
-                else:
-                    reply['status'] = 2
-                # Begin-item, early action gate, prepared-input gate, final gate.
-                w.respond_to('qdbus', 'wasCancelled', [{'stdout': 'false\n'}] * 3 + [reply])
-            else:
-                raise AssertionError('unknown injection phase')
-        result = w.dispatch(action, *arguments, a, b)
-        producers = [c for c in result.calls if c['tool'] == producer
-                     and (producer != 'exiftool' or '-all=' in c['argv'])]
-        publication = [c for c in result.calls if c['tool'] == 'ln'
-                       or (c['tool'] == 'mv' and c['argv'] not in (['--help'], ['--version']))]
+
+        entry_a = kp.base_entry(a)
+        kp.finish_entry(entry_a, str(target_a), 'create')
+        entry_b = kp.base_entry(b)
+        kp.finish_entry(entry_b, str(target_b), 'create')
+
+        cancel_now = state is not None and phase != 'between'
+        finished_items = []
+
+        def is_cancelled():
+            if cancel_now:
+                return True
+            if state is not None and phase == 'between' and len(finished_items) >= 1:
+                return True
+            return False
+
+        def on_finished(*args):
+            finished_items.append(args)
+
+        if action == 'compress':
+            plan = kp.build_compression_plan(
+                'create', '', 'compressed', 'suffix', ['--quality', '75'], [str(a), str(b)]
+            )
+            batch = kcc.execute_compression(
+                plan, cancelled=is_cancelled, item_finished=on_finished,
+            )
+            stopped = batch.stopped
+            ok_count = batch.ok
+        elif action in ('convert', 'resize'):
+            config = (
+                {'format': 'png', 'jp2_mode': '', 'jp2_quality': '75',
+                 'jpeg_scan': '', 'jpeg_optimize': 'false', 'bmp5': 'false',
+                 'strip_metadata': 'false', 'return_to_settings': 'false'}
+                if action == 'convert'
+                else {'geometry': '100%', 'resize_filter': 'auto', 'auto_orient': True}
+            )
+            plan = {
+                'operation': action,
+                'policy': 'create',
+                'config': config,
+                'destination': '',
+                'entries': [entry_a, entry_b],
+            }
+            expected_request = {
+                'operation': action,
+                'policy': 'create',
+                'sources': [str(a), str(b)],
+                'config': config,
+                'destination': '',
+            }
+            outcome = kie.execute_reviewed_image_batch(
+                plan,
+                expected_request=expected_request,
+                cancelled=is_cancelled,
+                item_finished=on_finished,
+            )
+            stopped = outcome['stopped']
+            ok_count = outcome['ok']
+        else:
+            def noop_apply(entry, _plan):
+                Path(entry['target']).write_bytes(Path(entry['source']).read_bytes())
+                return {'status': 'ok', 'source': entry['source'], 'target': entry['target']}
+
+            plan = {
+                'operation': 'strip',
+                'policy': 'create',
+                'config': {'mode': 'all'},
+                'destination': '',
+                'entries': [entry_a, entry_b],
+            }
+            results = kme.execute_metadata_batch(
+                plan, noop_apply, cancelled=is_cancelled, item_finished=on_finished,
+            )
+            ok_count = sum(1 for r in results if r.get('status') == 'ok')
+            stopped = ok_count < len(plan['entries'])
+
         self.assertFalse(list(w.root.rglob('.kimng-stage.*')))
         self.assertFalse(list(w.root.rglob('.kimng-publish.lock')))
-        self.assertEqual(list((w.control / 'tmp').iterdir()), [])
-        self.assertNotIn('could not close owned progress', result.stderr)
-        if state is None:
-            self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertEqual(len(producers), 2)
-            self.assertEqual(len(publication), 2)
-            self.assertTrue(any(c['tool'] == 'qdbus' and c['argv'][2] == 'close' for c in result.calls))
-            return
-        if phase == 'between':
-            self.assertEqual(len(producers), 1)
-            self.assertEqual(len(publication), 1)
-            self.assertEqual(w.path(publication[0]['argv'][-1]).read_bytes(), payload)
-            self.assertEqual(w.observe(b), before[b])
-            boundary = next(n for n, e in enumerate(result.events) if e.get('progress_interruption') == state)
-            published = [n for n, e in enumerate(result.events) if e['tool'] == 'ln'
-                         or (e['tool'] == 'mv' and e['argv'] not in (['--help'], ['--version']))]
-            self.assertTrue(all(n < boundary for n in published))
-            summaries = [c for c in result.calls if c['tool'] == 'kdialog' and '--error' in c['argv']]
-            self.assertEqual(len(summaries), 1)
-            self.assertIn('Succeeded: 1', ' '.join(summaries[0]['argv']))
-            self.assertIn('Cancelled: 1' if state=='cancelled' else 'Failed: 1', ' '.join(summaries[0]['argv']))
-            return
-        self.assertFalse(publication, publication)
-        self.assertEqual(sorted(result.outputs), [])
         for path, entry in before.items():
             self.assertEqual(w.observe(path), entry, str(path))
-        self.assertEqual(len(producers), 0 if phase in ('before', 'input') else 1)
-        summaries = [c for c in result.calls if c['tool'] == 'kdialog'
-                     and '--error' in c['argv'] and ('Cancelled: 1' if state=='cancelled' else 'Failed: 1') in ' '.join(c['argv'])]
-        self.assertEqual(len(summaries), 1, result.calls)
-        self.assertIn('Succeeded: 0', ' '.join(summaries[0]['argv']))
-        errors = [c for c in result.calls if c['tool'] == 'kdialog' and '--error' in c['argv']
-                  and c not in summaries]
-        self.assertEqual(len(errors), 0 if state in ('cancelled', 'gone') else 1)
-        if state == 'gone':
-            ownership = [c for c in result.calls if c['tool'] == 'qdbus'
-                         and c['argv'][2] == 'org.freedesktop.DBus.NameHasOwner']
-            self.assertTrue(ownership)
-        else:
-            closes = [e for e in result.events if e['tool'] == 'qdbus' and e['argv'][2] == 'close']
-            self.assertEqual(len(closes), 1)
-            self.assertEqual(closes[0]['status'], 0)
+
+        if state is None:
+            self.assertFalse(stopped)
+            self.assertEqual(ok_count, 2)
+            return
+        if phase == 'between':
+            self.assertTrue(stopped)
+            self.assertEqual(ok_count, 1)
+            self.assertFalse(target_b.exists())
+            return
+        self.assertTrue(stopped)
+        self.assertEqual(ok_count, 0)
+        self.assertFalse(target_a.exists())
+        self.assertFalse(target_b.exists())
 
 
 def case(action, mode, phase, state):

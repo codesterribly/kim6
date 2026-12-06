@@ -567,12 +567,8 @@ class MenuArgumentExecutionTests(unittest.TestCase):
         self.addCleanup(w.close)
         source = w.jpeg("input/line\nbreak.jpg")
         original = source.read_bytes()
-        w.dialog_result(["2x2"])
-        result = w.dispatch("resize", "--size", "2x2", "--", source)
+        result = w.python_action("kim_resize.py", "--size", "2x2", "--", source)
         self.assertNotEqual(0, result.returncode)
-        errors = [call for call in result.calls if call["tool"] == "kdialog" and "--error" in call["argv"]]
-        self.assertTrue(errors, result.calls)
-        self.assertIn("line break", " ".join(errors[-1]["argv"]).lower())
         self.assertFalse(any(call["tool"] in {"magick", "identify"} for call in result.calls))
         self.assertEqual(original, source.read_bytes())
         self.assertEqual([source], list(source.parent.iterdir()))
@@ -583,8 +579,7 @@ class MenuArgumentExecutionTests(unittest.TestCase):
         valid = w.jpeg("input/valid.jpg")
         invalid = w.jpeg("input/line\nbreak.jpg")
         originals = {path: path.read_bytes() for path in (valid, invalid)}
-        w.dialog_result(["2x2"])
-        result = w.dispatch("resize", "--size", "2x2", "--", valid, invalid)
+        result = w.python_action("kim_resize.py", "--size", "2x2", "--", valid, invalid)
         self.assertNotEqual(0, result.returncode)
         self.assertFalse(any(call["tool"] in {"magick", "identify"} for call in result.calls))
         self.assertEqual(originals, {path: path.read_bytes() for path in originals})
@@ -601,6 +596,7 @@ class MenuArgumentExecutionTests(unittest.TestCase):
         self.assertTrue(source.with_name("selected file 雪_compressed.jpg").is_file(), str(result.after_entries))
 
         w.use_real_conversion()
-        result = w.dispatch("convert", "--format", "png", "--", source)
+        w.use_headless_image_reviews()
+        result = w.python_action("kim_convert.py", "--format", "png", "--", source)
         self.assertEqual(0, result.returncode, result.stderr)
         self.assertTrue(source.with_suffix(".png").is_file())

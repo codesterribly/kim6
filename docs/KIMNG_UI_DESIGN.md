@@ -1320,3 +1320,38 @@ source inventory and invalidate the previous approval.
 Reuse shared destination, review, table, preview,
 progress and completion components. Keep filenames
 readable and bind presentation rows to source identities.
+
+### Consolidated Python-first workflow presentation
+
+Convert (`kim_convert.py`), Resize (`kim_resize.py`),
+Rotate/Flip/Flop (`kim_transform.py`), Compression
+(`kim_compress.py`), Metadata (`kim_metadata_workflow.py`),
+Rename (`kim_rename.py`), and Dates (`kim_date_dialog.py`)
+launch through direct Python controllers and share image
+selection handling (`kim_selection.py`).
+
+Every image workflow presents mandatory Review Changes with
+exact reviewed destinations and filenames and a shared
+approval and destination lifecycle. Changing a destination
+retains the selected inventory and invalidates prior approval.
+
+Convert, Resize, Rotate, Flip/Flop, and Compression use
+create-only image derivative publication and bind an
+independent execution request before execution. Rotate and
+Flip/Flop capture per-image action selections and reviewed
+output names before approval. Compression retains its
+staged-artifact execution and comparison review presentation.
+
+Explicitly authorized original-modification workflows remain
+available and distinct for Rename, metadata (`stripmeta` and
+`copyright`), and date (`capturedate`, `timeshift`, and
+`datesync`) operations, requiring explicit user selection and
+separate confirmation before modifying originals.
+
+Metadata reviews and execution preserve duplicate-aware
+observations, narrow IPTC structural handling, and the
+distinction between calculated and embedded metadata digests.
+
+Focused operation qualification does not establish native
+Dolphin acceptance or exhaustive regression qualification,
+which remain separate verification activities.

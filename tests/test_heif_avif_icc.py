@@ -21,6 +21,7 @@ class HeifAvifICCConversionTests(unittest.TestCase):
         self.addCleanup(self.w.close)
         self.w.env["KIM_POLICY"] = "create"
         self.w.use_real_conversion()
+        self.w.use_headless_image_reviews()
 
         ppm = self.w.ppm("input/profile-source.ppm")
         self.source = self.w.path("input/profile-source.tif")
@@ -58,7 +59,7 @@ class HeifAvifICCConversionTests(unittest.TestCase):
 
         # Encode from profiled TIFF.
         encoded = self.source.with_suffix("." + extension)
-        result = self.w.dispatch("convert", extension, self.source)
+        result = self.w.python_action("kim_convert.py", "--format", extension, "--", self.source)
 
         self.assertEqual(result.returncode, 0, (result.stderr, result.events))
         self.assertTrue(encoded.is_file())
@@ -68,7 +69,7 @@ class HeifAvifICCConversionTests(unittest.TestCase):
         # Decode to PNG and verify the ICC survives the return trip.
         encoded_before = self.w.observe(encoded)
         decoded = encoded.with_suffix(".png")
-        result = self.w.dispatch("convert", "png", encoded)
+        result = self.w.python_action("kim_convert.py", "--format", "png", "--", encoded)
 
         self.assertEqual(result.returncode, 0, (result.stderr, result.events))
         self.assertTrue(decoded.is_file())

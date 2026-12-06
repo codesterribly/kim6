@@ -12,7 +12,6 @@ import shutil
 import subprocess
 import string
 import tempfile
-from kim_settings_file import read_settings
 from kim_image_ops import CROP_DEFAULTS, OVERLAY_DEFAULTS
 from kim_psd_source import prepared, prepared_read, PSDError, WARNING as PSD_WARNING, protected_header as psd_header
 from kim_image_encoding import FormatRegistry, canonical_file_type, encoder_definition, find_srgb_profile, jpeg_options
@@ -151,34 +150,172 @@ LABELS = {
 
 def literal_settings(defaults):
     """Read literal Settings values; never interpret shell syntax."""
-    values = dict(defaults)
-    path = config_path().with_name('settings.conf')
+    from kim_settings_file import read_setting_values
+
     try:
-        stored = read_settings(path)
+        return read_setting_values(
+            defaults,
+            path=config_path().with_name('settings.conf'),
+            normalize=text,
+        )
+    except RecipeError:
+        raise
     except ValueError as exc:
         raise RecipeError(str(exc)) from exc
-    for key, value in stored:
-        if key in values:
-            values[key] = text(value)
-    for key in values:
-        if key in os.environ:
-            values[key] = text(os.environ[key])
-    return values
+
+
+
+def profile_copyright_defaults(values):
+    """Load literal defaults from the active copyright profile."""
+
+    import json
+
+    profile_key = 'KIM_COPYRIGHT_PROFILES'
+    raw = values.get(profile_key, '')
+
+    effective = {
+        field: values[key]
+        for field, key in SETTING_KEYS.items()
+    }
+
+    if not raw:
+        return effective
+
+    if len(raw.encode('utf-8')) > 32768:
+        raise RecipeError(
+            'The copyright profile configuration is too large.'
+        )
+
+    def reject_duplicates(pairs):
+        result = {}
+
+        for key, value in pairs:
+            if key in result:
+                raise ValueError(
+                    'Duplicate copyright profile property.'
+                )
+
+            result[key] = value
+
+        return result
+
+    try:
+        document = json.loads(
+            raw,
+            object_pairs_hook=reject_duplicates,
+        )
+
+        if (
+            not isinstance(document, dict)
+            or set(document) != {
+                'schema', 'active', 'profiles'
+            }
+            or type(document['schema']) is not int
+            or document['schema'] != 1
+            or not isinstance(document['active'], str)
+            or not isinstance(document['profiles'], list)
+            or not 1 <= len(document['profiles']) <= 32
+        ):
+            raise ValueError(
+                'Invalid copyright profile inventory.'
+            )
+
+        names = set()
+        active = None
+
+        for profile in document['profiles']:
+            if (
+                not isinstance(profile, dict)
+                or set(profile) != {
+                    'name', 'creator', 'notice', 'rights'
+                }
+            ):
+                raise ValueError(
+                    'Invalid copyright profile.'
+                )
+
+            for key, value in profile.items():
+                maximum = 80 if key == 'name' else 500
+
+                if (
+                    not isinstance(value, str)
+                    or len(value) > maximum
+                    or any(
+                        char in value
+                        for char in ('\r', '\n', '\0')
+                    )
+                ):
+                    raise ValueError(
+                        'Invalid copyright profile field.'
+                    )
+
+            name = profile['name']
+
+            if (
+                not name.strip()
+                or name != name.strip()
+                or name.casefold() in names
+            ):
+                raise ValueError(
+                    'Invalid or duplicate copyright profile name.'
+                )
+
+            names.add(name.casefold())
+
+            if name == document['active']:
+                active = profile
+
+        if active is None:
+            raise ValueError(
+                'The active copyright profile is missing.'
+            )
+
+    except (ValueError, TypeError, RecursionError) as error:
+        raise RecipeError(
+            'Invalid copyright profiles in KIMng Settings: '
+            + str(error)
+        ) from error
+
+    for field, key in SETTING_KEYS.items():
+        # Existing explicit environment overrides remain
+        # authoritative, including explicitly empty values.
+        if key not in os.environ:
+            effective[field] = active[field]
+
+    for field, value in effective.items():
+        if (
+            len(value) > 500
+            or any(
+                char in value
+                for char in ('\r', '\n', '\0')
+            )
+        ):
+            raise RecipeError(
+                'Resolved copyright ' + field
+                + ' exceeds its supported limits.'
+            )
+
+    return effective
 
 
 def copyright_settings():
-    values = literal_settings(dict.fromkeys(SETTING_KEYS.values(), ''))
-    return {field: values[key] for field,key in SETTING_KEYS.items()}
+    defaults = dict.fromkeys(SETTING_KEYS.values(), '')
+    defaults['KIM_COPYRIGHT_PROFILES'] = ''
+
+    values = literal_settings(defaults)
+
+    return profile_copyright_defaults(values)
 
 
 def quality_setting(fmt):
     return {'jpeg':'KIM_WEB_QUALITY_JPEG','webp':'KIM_WEB_QUALITY_WEBP','avif':'KIM_WEB_QUALITY_AVIF'}.get(fmt)
 
 
-def inherited_quality(fmt):
+def inherited_quality(fmt, *, settings=None):
     key = quality_setting(fmt)
     if key is None: return 90  # Unused lossless controls, or an explicit-quality codec.
-    value = literal_settings({key:'95'})[key]
+    values = literal_settings({key:'95'}) if settings is None else settings
+    value = values[key]
     if not value.isascii() or not value.isdigit() or not 1 <= int(value) <= 100:
         raise RecipeError(key + ' in KIMng Settings must be 1–100. Correct Settings or enter a quality override.')
     return int(value)
@@ -525,6 +662,20 @@ _JPEG_AUXILIARY_XMP_GROUPS = (
     'XMP-GDepth',
     'XMP-GFocus',
 )
+
+
+def _recipe_auxiliary_warnings(source, info, encode, fmt, lossless_plan):
+    if not encode or (lossless_plan and (lossless_plan.get('remove_auxiliary') or lossless_plan.get('hdr'))):
+        return []
+    from kim_image_encoding import format_class, inspect_conversion_auxiliary_warnings
+
+    src_fmt = format_class(str(info.get('FileType') or ''))
+    warnings = inspect_conversion_auxiliary_warnings(source, src_fmt)
+    if not warnings and fmt == 'jpeg' and _jpeg_extended_xmp(source):
+        warnings = [
+            'This output is a still image. HDR gain maps, Motion Photo content and associated auxiliary metadata, if present, are not preserved.'
+        ]
+    return warnings
 
 
 def _jpeg_extended_xmp(source):
@@ -2781,9 +2932,7 @@ class ImageHandler:
                     [LOSSLESS_AUXILIARY_WARNING]
                     if lossless_plan and lossless_plan.get('remove_auxiliary')
                     else []
-                ) + (['This output is a still image. HDR gain maps, Motion Photo content and associated auxiliary metadata, if present, are not preserved.'] if encode and fmt == 'jpeg'
-                and not (lossless_plan and lossless_plan.get('remove_auxiliary'))
-                and _jpeg_extended_xmp(source) else []) + (
+                ) + _recipe_auxiliary_warnings(source, info, encode, fmt, lossless_plan) + (
                     [
                         'Signed C2PA Content Credentials will be removed '
                         'from the derivative because this image operation '

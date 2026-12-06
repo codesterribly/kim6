@@ -18,6 +18,7 @@ class PublicationTests(unittest.TestCase):
         self.source = self.workspace.ppm("input/photo.ppm")
         self.destination = self.workspace.jpeg("input/photo.jpg")
         self.workspace.approve_overwrite()
+        self.workspace.use_headless_image_reviews()
 
     def produce(self, payload=None, status=0, **options):
         payload = self.destination.read_bytes() if payload is None else payload
@@ -51,7 +52,7 @@ class PublicationTests(unittest.TestCase):
 
 
     def convert(self):
-        return self.workspace.dispatch("convert", "jpg", self.source)
+        return self.workspace.python_action("kim_convert.py", "--format", "jpg", "--", self.source)
 
     def protect(self, *paths):
         return {path: self.workspace.observe(path) for path in paths}

@@ -46,14 +46,21 @@ from kim_review_ui import (
 
 def _inventory_icon(image):
     """Fixed-size source thumbnail canvas for aligned filenames."""
-    canvas = QPixmap(72, 48)
-    canvas.fill(Qt.transparent)
+    if image is None or image.isNull():
+        return QIcon()
 
     scaled = image.scaled(
         QSize(72, 48),
         Qt.KeepAspectRatio,
         Qt.SmoothTransformation,
     )
+    if scaled.isNull():
+        return QIcon()
+
+    canvas = QPixmap(72, 48)
+    if canvas.isNull():
+        return QIcon()
+    canvas.fill(Qt.transparent)
 
     painter = QPainter(canvas)
     try:
@@ -151,6 +158,7 @@ class ReviewOutcome:
 def run_compression_review(
     plan: dict,
     *,
+    sources, affix, position, option_args,
     policy: str,
     destination: str,
     interactive: bool,
@@ -180,8 +188,28 @@ def run_compression_review(
     if CompressionOptions.from_args(*plan['config']['options']) != options:
         raise ValueError('Compression review settings do not match plan.')
 
+    selected = tuple(sources)
+
+    def verify_review(current, directory):
+        from kim_preview import allocate_derivative, derivative_filename_seed, reviewed_inventory
+
+        entries = current['entries']
+        if reviewed_inventory(current, 'compress', policy, {'options': list(option_args)}, selected):
+            raise ValueError('The compression review contains blocked images.')
+        verify_plan(current)
+        reserved = set()
+        for entry in entries:
+            source = entry['source']
+            seed = derivative_filename_seed(source, affix, position)
+            target, snapshot = allocate_derivative(source, seed, directory, reserved)
+            if (entry['status'] != 'change' or entry['publication'] != 'create'
+                    or target != entry['target'] or snapshot != entry['destination']):
+                raise ValueError('Compression output changed after review.')
+
     records = compression_review_records(plan)
 
+    if original_cache is None and preview_cache is not None:
+        original_cache = getattr(preview_cache, "original_cache", None)
     if original_cache is None:
         original_cache = OriginalImageCache()
     _app = QApplication.instance() or QApplication(sys.argv[:1])
@@ -254,12 +282,10 @@ def run_compression_review(
     fit_review_rows(table)
 
     # Shared row fitting may choose text-only row heights.
-    # Compression has original thumbnails in its inventory.
+    # Compression has original thumbnails in its inventory; QHeaderView.Fixed
+    # applies defaultSectionSize(56) to all rows without an O(N) Python loop.
     vertical.setMinimumSectionSize(56)
     vertical.setDefaultSectionSize(56)
-
-    for index in range(table.rowCount()):
-        table.setRowHeight(index, 56)
 
     # The inventory must remain scrollable when the comparison
     # panes and other controls consume the available height.
@@ -288,199 +314,88 @@ def run_compression_review(
     layout.addWidget(review_splitter, 1)
 
 
-    thumbnail_rows = set()
-    thumbnail_pending = []
-    thumbnail_task = None
-    thumbnail_closed = False
+    from kim_review_ui import InventoryThumbnailScheduler
 
-    thumbnail_timer = QTimer(dialog)
-    thumbnail_timer.setSingleShot(True)
-    thumbnail_timer.setInterval(20)
+    record_index_by_source = {
+        record[0]: idx for idx, record in enumerate(records)
+    }
 
-    def thumbnail_completed(
-        task, value, error, cancelled
-    ):
-        nonlocal thumbnail_task
+    def _thumb_is_busy(source, _item):
+        idx = record_index_by_source.get(source)
+        if idx is None:
+            return False
+        _, _, status, _, expected = records[idx]
+        if status != "Ready" or not expected:
+            return False
+        expected_tuple = tuple(expected)
+        if original_cache.decoding(source, expected_tuple):
+            try:
+                check_source(Path(source), expected_tuple)
+            except (OSError, ValueError):
+                thumbnail_scheduler.mark_loaded(source)
+                return False
+            return True
+        return False
 
-        if thumbnail_task is not task:
-            return
+    def _thumb_prepare(source, _item):
+        idx = record_index_by_source.get(source)
+        if idx is None:
+            return None
+        _, _, status, _, expected = records[idx]
+        if status != "Ready" or not expected:
+            thumbnail_scheduler.mark_loaded(source)
+            return None
+        return tuple(expected)
 
-        thumbnail_task = None
-
-        if (
-            thumbnail_closed
-            or dialog.pending_result is not None
-        ):
-            return
-
-        if not cancelled and value is not None:
-            index, source, expected, image = value
-
-            current = records[index]
-
-            if (
-                current[0] == source
-                and current[2] == "Ready"
-                and tuple(current[4] or ())
-                    == tuple(expected)
-            ):
-                try:
-                    check_source(
-                        Path(source), expected
-                    )
-
-                    if not image.isNull():
-                        table.item(index, 0).setIcon(
-                            _inventory_icon(image)
-                        )
-
-                    thumbnail_rows.add(index)
-
-                except (OSError, ValueError):
-                    pass
-
-        elif not cancelled:
-            index, source, expected = task.inventory
-
-            current = records[index]
-
-            if (
-                current[0] == source
-                and tuple(current[4] or ())
-                    == tuple(expected)
-            ):
-                # A failed thumbnail is advisory. It
-                # must not change approval eligibility.
-                thumbnail_rows.add(index)
-
-        if thumbnail_pending:
-            thumbnail_timer.start()
-
-    def load_visible_thumbnail():
-        nonlocal thumbnail_task
-
-        if (
-            thumbnail_closed
-            or dialog.pending_result is not None
-            or thumbnail_task is not None
-        ):
-            return
-
-        while thumbnail_pending:
-            index = thumbnail_pending.pop(0)
-
-            if index in thumbnail_rows:
-                continue
-
-            source, _, status, _, expected = records[index]
-
-            if status != "Ready" or not expected:
-                thumbnail_rows.add(index)
-                continue
-
-            expected = tuple(expected)
-
-            # Avoid contending with the selected-image
-            # preview for an already active source decode.
-            if original_cache.decoding(source, expected):
-                try:
-                    check_source(Path(source), expected)
-                except (OSError, ValueError):
-                    thumbnail_rows.add(index)
-                    continue
-
-                thumbnail_pending.append(index)
-                # Do not repeatedly wake the GUI at the
-                # normal thumbnail dispatch frequency
-                # while a selected-image decode is active.
-                thumbnail_timer.start(100)
-                return
-
-            def render(
-                index=index,
-                source=source,
-                expected=expected,
-            ):
-                image = original_cache.thumbnail(
-                    source,
-                    expected,
-                    QSize(72, 54),
-                )
-
-                return (
-                    index, source, expected, image
-                )
-
-            task = ReviewPreviewTask(
-                render,
-                thumbnail_completed,
-                dialog,
-            )
-
-            task.inventory = (
-                index, source, expected
-            )
-
-            thumbnail_task = task
-            task.start()
-            return
-
-    def schedule_visible_thumbnails(*_):
-        if (
-            thumbnail_closed
-            or dialog.pending_result is not None
-        ):
-            return
-
-        from kim_review_ui import visible_inventory_rows
-
-        active_index = (
-            thumbnail_task.inventory[0]
-            if thumbnail_task is not None
-            else None
+    def _thumb_render(source, expected_tuple):
+        image = original_cache.thumbnail(
+            source,
+            expected_tuple,
+            QSize(72, 54),
         )
+        return (expected_tuple, image)
 
-        thumbnail_pending[:] = [
-            index for index in visible_inventory_rows(
-                table,
-                buffer=1,
-                fallback_rows=6,
-                count=len(records),
-            )
-            if index not in thumbnail_rows
-            and index != active_index
-        ]
+    def _thumb_apply(source, item, value, error):
+        if value is not None:
+            expected, image = value
+            idx = record_index_by_source.get(source)
+            if idx is not None:
+                current = records[idx]
+                if (
+                    current[0] == source
+                    and current[2] == "Ready"
+                    and tuple(current[4] or ()) == tuple(expected)
+                ):
+                    try:
+                        check_source(Path(source), expected)
+                        if image is not None and not image.isNull():
+                            item.setIcon(_inventory_icon(image))
+                    except (OSError, ValueError):
+                        pass
+        return True
 
-        if (
-            thumbnail_pending
-            and thumbnail_task is None
-        ):
-            thumbnail_timer.start()
-
-    def stop_inventory_thumbnails(*_):
-        nonlocal thumbnail_closed, thumbnail_task
-
-        thumbnail_closed = True
-        thumbnail_timer.stop()
-        thumbnail_pending.clear()
-
-        if thumbnail_task is not None:
-            task = thumbnail_task
-            thumbnail_task = None
-
-            task.discard(wait=True)
-
-    thumbnail_timer.timeout.connect(
-        load_visible_thumbnail
+    thumbnail_scheduler = InventoryThumbnailScheduler(
+        table,
+        dialog,
+        render_fn=_thumb_render,
+        apply_fn=_thumb_apply,
+        key_fn=lambda item: item.data(Qt.UserRole),
+        prepare_fn=_thumb_prepare,
+        is_eligible_fn=lambda: dialog.pending_result is None,
+        is_busy_fn=_thumb_is_busy,
+        buffer=1,
+        fallback_rows=6,
+        interval_ms=20,
+        busy_interval_ms=100,
     )
+    for index, record in enumerate(records):
+        col0 = table.item(index, 0)
+        if col0 is not None:
+            col0.setData(Qt.UserRole, record[0])
+            thumbnail_scheduler.bind_item(record[0], col0)
 
-    table.verticalScrollBar().valueChanged.connect(
-        schedule_visible_thumbnails
-    )
-
-    dialog.finished.connect(
-        stop_inventory_thumbnails
-    )
+    schedule_visible_thumbnails = thumbnail_scheduler.schedule
+    stop_inventory_thumbnails = thumbnail_scheduler.shutdown
 
     dialog.finished.connect(
         lambda _: save_review_columns(
@@ -574,7 +489,7 @@ def run_compression_review(
 
     plan_error = None
     try:
-        verify_plan(plan)
+        verify_review(plan, destination)
     except (OSError, ValueError) as error:
         plan_error = str(error)
 
@@ -722,7 +637,7 @@ def run_compression_review(
             table.item(index, 0).setIcon(
                 _inventory_icon(thumbnail)
             )
-            thumbnail_rows.add(index)
+            thumbnail_scheduler.mark_loaded(records[index][0])
 
         if table.currentRow() == index:
             originals.clear()
@@ -821,7 +736,7 @@ def run_compression_review(
                     "Source order changed during replanning."
                 )
 
-            verify_plan(updated_plan)
+            verify_review(updated_plan, selected)
 
         except (OSError, ValueError) as error:
             plan_error = str(error)
@@ -864,19 +779,14 @@ def run_compression_review(
                 receive_preview
             )
 
-        if (
-            thumbnail_task is not None
-            and thumbnail_task.inventory[0] in changed
-        ):
-            thumbnail_task.requestInterruption()
+        if changed:
+            thumbnail_scheduler.invalidate([records[i][0] for i in changed])
 
         for index in changed:
             results.pop(index, None)
             unavailable.pop(index, None)
             originals.pop(index, None)
             errors.pop(index, None)
-
-            thumbnail_rows.discard(index)
 
             table.item(index, 0).setIcon(QIcon())
 
@@ -892,7 +802,7 @@ def run_compression_review(
         plan_error = None
 
         # Preserve actual QTableWidgetItems and their
-        # thumbnails instead of clearing the table.
+        # thumbnails instead of clearing the table; update only changed cells.
         table.setUpdatesEnabled(False)
 
         try:
@@ -905,24 +815,26 @@ def run_compression_review(
                     status,
                 )):
                     item = table.item(index, column)
-
-                    item.setText(
+                    text = (
                         "Blocked"
                         if column == 2 and index in errors
                         else value
                     )
+                    if item.text() != text:
+                        item.setText(text)
 
                     full_path = (
                         source, target, ""
                     )[column]
 
                     diagnostic = errors.get(index, note)
-
-                    item.setToolTip(
+                    tip = (
                         full_path + chr(10) + diagnostic
                         if full_path
                         else diagnostic
                     )
+                    if item.toolTip() != tip:
+                        item.setToolTip(tip)
         finally:
             table.setUpdatesEnabled(True)
 
@@ -951,11 +863,15 @@ def run_compression_review(
         unchanged=restore_destination,
     )
 
+    destination_controls.chooser_opened.connect(thumbnail_scheduler.pause)
+    destination_controls.chooser_closed.connect(thumbnail_scheduler.resume)
+
     destination_controls.entry.editingFinished.connect(
         destination_lifecycle.submit
     )
 
     def approve():
+        nonlocal plan_error
         if not apply.isEnabled():
             return
         for index, (source, _, _, _, source_identity) in enumerate(records):
@@ -967,9 +883,10 @@ def run_compression_review(
         if not apply.isEnabled():
             return
         try:
-            verify_plan(plan)
+            verify_review(plan, destination)
         except (OSError, ValueError) as error:
-            apply.setEnabled(False)
+            plan_error = str(error)
+            update_summary()
             QMessageBox.critical(
                 dialog,
                 'Compression approval is no longer valid',

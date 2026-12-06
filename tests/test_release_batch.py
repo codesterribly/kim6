@@ -281,8 +281,9 @@ class FlipFunctionalTests(unittest.TestCase):
         self.original_hash = sha256(self.source)
 
     def invoke(self, operation):
-        result = self.w.dispatch(
-            "flipflop", operation, "--", self.source,
+        self.w.use_headless_image_reviews()
+        result = self.w.python_action(
+            "kim_transform.py", "flipflop", operation, "--", self.source,
         )
 
         self.assertEqual(
@@ -422,9 +423,10 @@ class RotateReleaseTests(unittest.TestCase):
 
     def rotate(self, angle):
         before = set(self.directory.glob("*.png"))
+        self.w.use_headless_image_reviews()
 
-        result = self.w.dispatch(
-            "rotate", "--angle", str(angle), "--", self.source,
+        result = self.w.python_action(
+            "kim_transform.py", "rotate", "--angle", str(angle), "--", self.source,
         )
 
         self.assertEqual(

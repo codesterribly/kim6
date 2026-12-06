@@ -1,18 +1,24 @@
 """Regression checks for batch preflight, duplicate sources and metadata isolation.
 
-Only disposable files are modified. The Bash helper definitions are taken
-verbatim from the dispatcher; the Dolphin/KDialog progress interface is stubbed.
+Only disposable files are modified. Direct Python controllers and planners are
+exercised alongside remaining Bash dispatcher helpers.
 """
 from pathlib import Path
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
-SOURCE = ROOT / "src/bin/kim_all"
+SRC_BIN = ROOT / "src/bin"
+SOURCE = SRC_BIN / "kim_all"
 ENTRYPOINT = '\nmain "$@"\n'
+
+if str(SRC_BIN) not in sys.path:
+    sys.path.insert(0, str(SRC_BIN))
 
 
 class FunctionalAuditTests(unittest.TestCase):
@@ -51,28 +57,44 @@ mk_workdir
         )
         return result
 
+    def run_controller(self, module, *args, policy='create', extra_env=None):
+        env = {
+            **os.environ,
+            "QT_QPA_PLATFORM": "offscreen",
+            "KIM_POLICY": policy,
+            "DISPLAY": "",
+            "WAYLAND_DISPLAY": "",
+            **(extra_env or {}),
+        }
+        return subprocess.run(
+            [sys.executable, "-B", str(SRC_BIN / module), *map(str, args)],
+            cwd=self.root,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+
     def test_newline_selection_rejected_before_any_batch_progress(self):
         good = self.root / 'ordinary.jpg'
         bad = self.root / 'bad\nfilename.jpg'
         good.write_bytes(b'not a picture')
         bad.write_bytes(b'not a picture')
         invocations = (
-            'action_compress --quality 70 -- "$1" "$2"',
-            'action_convert --format png -- "$1" "$2"',
-            'action_resize --percent 50 -- "$1" "$2"',
-            'action_rotate --angle 90 -- "$1" "$2"',
-            'action_flipflop flip -- "$1" "$2"',
-            'action_stripmeta --mode all -- "$1" "$2"',
-            'action_stripmeta --mode gps -- "$1" "$2"',
-            'action_copyright --creator Photographer -- "$1" "$2"',
-            'action_timeshift --offset +01:00:00 -- "$1" "$2"',
+            ("kim_compress.py", "--quality", "70", "--", good, bad),
+            ("kim_convert.py", "--format", "png", "--", good, bad),
+            ("kim_resize.py", "--percent", "50", "--", good, bad),
+            ("kim_transform.py", "rotate", "--angle", "90", "--", good, bad),
+            ("kim_transform.py", "flipflop", "flip", "--", good, bad),
+            ("kim_metadata_workflow.py", "stripmeta", "--mode", "all", "--", good, bad),
+            ("kim_metadata_workflow.py", "stripmeta", "--mode", "gps", "--", good, bad),
+            ("kim_metadata_workflow.py", "copyright", "--creator", "Photographer", "--", good, bad),
+            ("kim_date_dialog.py", "timeshift", "--offset", "+01:00:00", "--", good, bad),
         )
-        for invocation in invocations:
-            with self.subTest(action=invocation):
-                result = self.run_action(invocation, good, bad)
-                self.assertNotEqual(result.returncode, 0, (invocation, result.stdout, result.stderr))
-                self.assertNotIn('summary ok=', result.stdout,
-                                 'An invalid selection must not enter the batch loop')
+        for module, *args in invocations:
+            with self.subTest(controller=module, args=args[:2]):
+                result = self.run_controller(module, *args)
+                self.assertNotEqual(result.returncode, 0, (module, result.stdout, result.stderr))
                 self.assertEqual(good.read_bytes(), b'not a picture')
 
     def test_duplicate_preflight_policy_is_action_specific(self):
@@ -98,10 +120,11 @@ mk_workdir
         source = self.root / 'photo.png'
         subprocess.run([shutil.which('magick'), '-size', '100x100', 'xc:skyblue', str(source)],
                        check=True, capture_output=True)
-        result = self.run_action('action_resize --percent 50 -- "$1" "$1"', source,
-                                 policy='overwrite')
+        result = self.run_controller(
+            'kim_resize.py', '--percent', '50', '--', source, source,
+            policy='overwrite',
+        )
         self.assertNotEqual(result.returncode, 0, result.stderr + result.stdout)
-        self.assertNotIn('summary ok=', result.stdout)
         output = subprocess.run([shutil.which('identify'), '-format', '%wx%h', str(source)],
                                 check=True, capture_output=True, text=True).stdout
         self.assertEqual(output, '100x100')
@@ -110,39 +133,56 @@ mk_workdir
         corrupt = self.root / 'corrupt.jpg'
         corrupt.write_bytes(b'not an actual image')
         invocations = (
-            'action_compress --quality 70 -- "$1"',
-            'action_convert --format png -- "$1"',
-            'action_resize --percent 50 -- "$1"',
-            'action_rotate --angle 90 -- "$1"',
-            'action_flipflop flip -- "$1"',
-            'action_stripmeta --mode all -- "$1"',
+            ("kim_compress.py", "--quality", "70", "--", corrupt),
+            ("kim_convert.py", "--format", "png", "--", corrupt),
+            ("kim_resize.py", "--percent", "50", "--", corrupt),
+            ("kim_transform.py", "rotate", "--angle", "90", "--", corrupt),
+            ("kim_transform.py", "flipflop", "flip", "--", corrupt),
+            ("kim_metadata_workflow.py", "stripmeta", "--mode", "all", "--", corrupt),
         )
-        for invocation in invocations:
-            with self.subTest(action=invocation):
-                result = self.run_action(invocation, corrupt)
-                self.assertNotEqual(result.returncode, 0, (invocation, result.stdout, result.stderr))
-                if invocation.startswith(('action_rotate', 'action_flipflop')):
-                    # Create policy refuses in-place work before progress starts.
-                    self.assertNotIn('summary ok=', result.stdout)
-                else:
-                    self.assertIn('summary ok=0 fail=1', result.stdout)
+        for module, *args in invocations:
+            with self.subTest(controller=module, args=args[:2]):
+                result = self.run_controller(module, *args)
+                self.assertNotEqual(result.returncode, 0, (module, result.stdout, result.stderr))
                 self.assertEqual(corrupt.read_bytes(), b'not an actual image')
 
     @unittest.skipUnless(shutil.which('magick') and shutil.which('identify'),
                          'ImageMagick 7 is required for the mixed-batch fixture')
     def test_mixed_batch_keeps_successful_output_but_returns_failure(self):
+        import kim_image_encoding as kie
+        from kim_preview import base_entry, finish_entry
+
         corrupt = self.root / 'bad.png'
         correct = self.root / 'good.png'
         corrupt.write_bytes(b'not a picture')
         subprocess.run([shutil.which('magick'), '-size', '100x100', 'xc:skyblue',
                         str(correct)], check=True, capture_output=True)
         before = correct.read_bytes()
-        result = self.run_action('action_resize --percent 50 -- "$1" "$2"',
-                                 corrupt, correct)
-        self.assertNotEqual(result.returncode, 0, result.stderr + result.stdout)
-        self.assertIn('summary ok=1 fail=1', result.stdout)
+
+        bad_entry = base_entry(corrupt)
+        finish_entry(bad_entry, str(self.root / 'bad_resized.png'), 'create')
+        good_entry = base_entry(correct)
+        finish_entry(good_entry, str(self.root / 'good_resized.png'), 'create')
+        config = {'geometry': '50%', 'resize_filter': 'auto', 'auto_orient': True}
+        plan = {
+            'operation': 'resize',
+            'policy': 'create',
+            'config': config,
+            'destination': '',
+            'entries': [bad_entry, good_entry],
+        }
+        expected_request = {
+            'operation': 'resize',
+            'policy': 'create',
+            'sources': [str(corrupt), str(correct)],
+            'config': config,
+            'destination': '',
+        }
+        outcome = kie.execute_reviewed_image_batch(plan, expected_request=expected_request)
+        self.assertEqual(outcome['ok'], 1)
+        self.assertEqual(outcome['failed'], 1)
         output = self.root / 'good_resized.png'
-        self.assertTrue(output.is_file(), result.stderr)
+        self.assertTrue(output.is_file(), outcome)
         self.assertEqual(correct.read_bytes(), before)
         dimensions = subprocess.run([shutil.which('identify'), '-format', '%wx%h',
                                      str(output)], check=True, capture_output=True,
@@ -150,37 +190,30 @@ mk_workdir
         self.assertEqual(dimensions, '50x50')
 
     def test_gps_ai_batch_does_not_delete_non_ai_digital_source_type(self):
+        import kim_preview
+
         first = self.root / 'first.jpg'
         second = self.root / 'second.jpg'
-        first.touch()
-        second.touch()
-        fake_tool = self.root / 'exiftool'
-        fake_tool.write_text('#!/bin/sh\nexit 0\n')
-        fake_tool.chmod(0o700)
-        extra = r'''
-PATH="${KIM_TEST_TOOL_DIR:-$PWD}:$PATH"
-metadata_query(){
-  local file="$1"; shift
-  case "$*" in
-    *-XMP-iptcExt:DigitalSourceType*)
-      case "$file" in *first.jpg) printf trainedAlgorithmicMedia ;; *) printf negativeFilm ;; esac ;;
-    *-GPS:all*) printf 'gps-data' ;;
-  esac
-}
-metadata_publish_one(){
-  local file="$1" arg matched=false
-  shift 5
-  for arg in "$@"; do
-    [ "$arg" != '-XMP-iptcExt:DigitalSourceType=' ] || matched=true
-  done
-  printf '%s deleted_digital_source_type=%s\n' "${file##*/}" "$matched"
-  return 0
-}
-'''
-        # Fake ExifTool is only a presence probe; publishing is instrumented.
-        result = self.run_action('action_stripmeta_selective gps true "$1" "$2"',
-                                 first, second, extra=extra, policy='prompt',
-                                 extra_env={'KIM_TEST_TOOL_DIR': str(self.root)})
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn('first.jpg deleted_digital_source_type=true', result.stdout)
-        self.assertIn('second.jpg deleted_digital_source_type=false', result.stdout)
+        first.write_bytes(b'placeholder')
+        second.write_bytes(b'placeholder')
+
+        def fake_read(path, _tags):
+            base = {
+                'File:FileType': 'JPEG',
+                'GPS:GPSLatitude': '40.0',
+                'XMP-iptcExt:AIGenerativePrompt': 'sunset',
+            }
+            if Path(path).name == 'first.jpg':
+                base['XMP-iptcExt:DigitalSourceType'] = 'trainedAlgorithmicMedia'
+            else:
+                base['XMP-iptcExt:DigitalSourceType'] = 'negativeFilm'
+            return base
+
+        entry1 = {'source': str(first), 'status': 'ready', 'warnings': []}
+        entry2 = {'source': str(second), 'status': 'ready', 'warnings': []}
+        with patch.object(kim_preview, 'read_metadata', side_effect=fake_read):
+            kim_preview.removal_plan(entry1, {'mode': 'gps', 'remove_ai': 'true'})
+            kim_preview.removal_plan(entry2, {'mode': 'gps', 'remove_ai': 'true'})
+
+        self.assertIn('-XMP-iptcExt:DigitalSourceType=', entry1['args'])
+        self.assertNotIn('-XMP-iptcExt:DigitalSourceType=', entry2['args'])

@@ -269,6 +269,7 @@ class ReviewTableControls(QWidget):
         self.populating = False
         self.sort_column = -1
         self.sort_order = Qt.AscendingOrder
+        self._has_hidden_rows = False
 
         layout = QHBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -331,23 +332,38 @@ class ReviewTableControls(QWidget):
 
         wanted = self.status.currentData()
         table = self.table
+        total = table.rowCount()
+
+        # Fast-path O(1): when unfiltered and no rows were hidden, avoid
+        # scanning the full table on every progressive update batch.
+        if not wanted and not self._has_hidden_rows:
+            if table.currentRow() < 0 and total > 0:
+                table.setCurrentCell(0, 0)
+                table.selectRow(0)
+            return
 
         current = table.currentRow()
         first_visible = -1
+        any_hidden = False
 
         table.setUpdatesEnabled(False)
         try:
-            for row in range(table.rowCount()):
+            for row in range(total):
                 item = table.item(row, 0)
                 visible = item is not None and (
                     not wanted or
                     item.data(REVIEW_STATUS_ROLE) == wanted
                 )
-                table.setRowHidden(row, not visible)
+                hide = not visible
+                if hide:
+                    any_hidden = True
+                if table.isRowHidden(row) != hide:
+                    table.setRowHidden(row, hide)
 
                 if visible and first_visible < 0:
                     first_visible = row
         finally:
+            self._has_hidden_rows = any_hidden
             table.setUpdatesEnabled(True)
 
         if current < 0 or table.isRowHidden(current):
@@ -365,6 +381,9 @@ class DestinationControls(QWidget):
 
     edited = Signal()
     submitted = Signal(str)
+    validation_failed = Signal(str)
+    chooser_opened = Signal()
+    chooser_closed = Signal()
 
     def __init__(
         self, directory, initial_folder, chooser_title, *,
@@ -437,25 +456,37 @@ class DestinationControls(QWidget):
     def choose_directory(self):
         value = self.entry.text().strip()
         initial = value if value and Path(value).is_dir() else self.initial_folder
-        if self.preserve_alias:
-            selected = QFileDialog.getExistingDirectory(
-                self, self.chooser_title, initial,
-                QFileDialog.ShowDirsOnly
-                | QFileDialog.DontResolveSymlinks
-                | QFileDialog.DontUseNativeDialog
-                | QFileDialog.DontUseCustomDirectoryIcons,
-            )
-        else:
-            selected = QFileDialog.getExistingDirectory(
-                self,
-                self.chooser_title,
-                initial,
-                QFileDialog.ShowDirsOnly
-                | QFileDialog.DontUseNativeDialog
-                | QFileDialog.DontUseCustomDirectoryIcons,
-            )
+        self.chooser_opened.emit()
+        try:
+            if self.preserve_alias:
+                selected = QFileDialog.getExistingDirectory(
+                    self, self.chooser_title, initial,
+                    QFileDialog.ShowDirsOnly
+                    | QFileDialog.DontResolveSymlinks
+                    | QFileDialog.DontUseNativeDialog
+                    | QFileDialog.DontUseCustomDirectoryIcons,
+                )
+            else:
+                selected = QFileDialog.getExistingDirectory(
+                    self,
+                    self.chooser_title,
+                    initial,
+                    QFileDialog.ShowDirsOnly
+                    | QFileDialog.DontUseNativeDialog
+                    | QFileDialog.DontUseCustomDirectoryIcons,
+                )
+        finally:
+            self.chooser_closed.emit()
         if selected:
-            self.entry.setText(selected)
+            if selected != self.entry.text():
+                blocked = self.entry.blockSignals(True)
+                try:
+                    set_exact(self.entry, selected)
+                finally:
+                    self.entry.blockSignals(blocked)
+                self.beside.setVisible(bool(selected))
+                # Always invalidate prior approval before validation/submit.
+                self.edited.emit()
             self.submit()
 
     def reset_directory(self):
@@ -473,6 +504,7 @@ class DestinationControls(QWidget):
                 )
         except ValueError as error:
             self.feedback.setText(str(error))
+            self.validation_failed.emit(str(error))
         else:
             self.submitted.emit(directory)
 
@@ -513,8 +545,18 @@ class DestinationReviewLifecycle:
 
         controls.edited.connect(self.edited)
         controls.submitted.connect(self.submitted)
+        controls.validation_failed.connect(self._validation_failed)
 
         parent.finished.connect(self.close)
+
+    def _validation_failed(self, message):
+        # Stop the debounce timer so an invalid directory is not re-submitted
+        # in a loop, while keeping dirty=True so Apply Changes stays disabled.
+        self.timer.stop()
+        if not self.closed:
+            self.dirty = True
+            self.invalidate()
+            self.controls.feedback.setText(message)
 
     def edited(self, *_):
         if self.closed:
@@ -889,16 +931,24 @@ class AdaptiveReviewColumns(QObject):
 
             if column in self.compact_columns:
                 cell_metrics = self.table.fontMetrics()
+                seen_texts = set()
 
                 for row in range(self.table.rowCount()):
                     cell = self.table.item(row, column)
-                    if cell is not None:
-                        width = max(
-                            width,
-                            cell_metrics.horizontalAdvance(
-                                cell.text()
-                            ) + padding,
-                        )
+                    if cell is None:
+                        continue
+                    cell_text = cell.text()
+                    if cell_text in seen_texts:
+                        continue
+                    seen_texts.add(cell_text)
+                    width = max(
+                        width,
+                        cell_metrics.horizontalAdvance(
+                            cell_text
+                        ) + padding,
+                    )
+                    if len(seen_texts) >= 64:
+                        break
 
             elif text == 'Original':
                 width = max(
@@ -1925,3 +1975,291 @@ def visible_inventory_rows(
                     break
 
     return tuple(result)
+
+
+class InventoryThumbnailScheduler:
+    """Shared bounded visible-row thumbnail scheduler backed by ReviewPreviewTask.
+
+    Ownership & lifecycle:
+    - Every started ReviewPreviewTask remains tracked (either as _active_task
+      or in _retiring_tasks) until its Qt finished signal fires.
+    - Scheduling is strictly bounded: no new task starts while an active or
+      retiring task is still unwinding.
+    - Background render_fn receives only immutable GUI-extracted payloads from
+      prepare_fn (never QTableWidgetItem objects).
+    - Delivers results via O(1) stable key->item associations verified with
+      shiboken6 validity checks; survives sorting, filtering, and row moves.
+    - shutdown() waits on all active and retiring workers before destruction.
+    """
+
+    def __init__(
+        self,
+        table,
+        parent,
+        *,
+        render_fn,
+        apply_fn,
+        key_fn=None,
+        prepare_fn=None,
+        is_eligible_fn=None,
+        is_busy_fn=None,
+        buffer=2,
+        fallback_rows=6,
+        interval_ms=20,
+        busy_interval_ms=100,
+    ):
+        from PySide6.QtCore import Qt, QTimer
+
+        self.table = table
+        self.parent = parent
+        self.render_fn = render_fn
+        self.apply_fn = apply_fn
+        self.key_fn = key_fn or (lambda item: item.data(Qt.UserRole))
+        self.prepare_fn = prepare_fn
+        self.is_eligible_fn = is_eligible_fn
+        self.is_busy_fn = is_busy_fn
+        self.buffer = buffer
+        self.fallback_rows = fallback_rows
+        self.interval_ms = interval_ms
+        self.busy_interval_ms = busy_interval_ms
+
+        self._generation = 0
+        self._loaded = set()
+        self._items_by_key = {}
+        self._pending = []
+        self._active_task = None
+        self._active_key = None
+        self._retiring_tasks = set()
+        self._paused = False
+        self._closed = False
+
+        self._timer = QTimer(parent)
+        self._timer.setSingleShot(True)
+        self._timer.setInterval(interval_ms)
+        self._timer.timeout.connect(self._load_next)
+
+        table.verticalScrollBar().valueChanged.connect(self.schedule)
+        table.itemSelectionChanged.connect(self.schedule)
+        if hasattr(parent, 'finished'):
+            parent.finished.connect(self.shutdown)
+
+    @staticmethod
+    def _is_qt_valid(obj):
+        if obj is None:
+            return False
+        try:
+            import shiboken6
+            return bool(shiboken6.isValid(obj))
+        except ImportError:
+            return True
+
+    def bind_item(self, key, item):
+        """Register an O(1) stable association from source key to column-0 item."""
+        if key is not None and item is not None:
+            self._items_by_key[key] = item
+
+    def reindex(self):
+        """Rebuild the O(1) key-to-item index from live column-0 items."""
+        self._items_by_key.clear()
+        if not self._is_qt_valid(self.table):
+            return
+        for row in range(self.table.rowCount()):
+            item = self.table.item(row, 0)
+            if not self._is_qt_valid(item):
+                continue
+            key = self.key_fn(item)
+            if key is not None:
+                self._items_by_key[key] = item
+
+    def mark_loaded(self, key):
+        self._loaded.add(key)
+
+    def is_loaded(self, key):
+        return key in self._loaded
+
+    def _retire_active(self):
+        task = self._active_task
+        self._active_task = None
+        self._active_key = None
+        if task is None:
+            return
+        self._retiring_tasks.add(task)
+        task.finished.connect(
+            lambda t=task: self._on_retiring_finished(t),
+            Qt.ConnectionType.QueuedConnection,
+        )
+        task.discard(wait=False)
+        if not task.isRunning():
+            self._retiring_tasks.discard(task)
+
+    def _on_retiring_finished(self, task):
+        self._retiring_tasks.discard(task)
+        if not self._closed and not self._paused:
+            self.schedule()
+
+    def reset_inventory(self):
+        """Clear item references and invalidate generation before replacing rows."""
+        self._generation += 1
+        self._timer.stop()
+        self._loaded.clear()
+        self._pending.clear()
+        self._items_by_key.clear()
+        self._retire_active()
+
+    def invalidate(self, keys=None):
+        """Invalidate all or specific keys and safely retire matching active work."""
+        if keys is None:
+            self.reset_inventory()
+            return
+
+        targets = set(keys)
+        self._loaded.difference_update(targets)
+        self._pending = [k for k in self._pending if k not in targets]
+        if self._active_task is not None and self._active_key in targets:
+            self._retire_active()
+
+    def pause(self):
+        self._paused = True
+        self._timer.stop()
+
+    def resume(self):
+        self._paused = False
+        if not self._closed:
+            self.schedule()
+
+    def stop(self):
+        """Stop scheduling and retire any active task without blocking GUI."""
+        self._closed = True
+        self._timer.stop()
+        self._pending.clear()
+        self._items_by_key.clear()
+        self._retire_active()
+
+    def shutdown(self, *_):
+        """Wait for all active and retiring workers to terminate cleanly."""
+        self._closed = True
+        self._timer.stop()
+        self._pending.clear()
+        self._items_by_key.clear()
+        if self._active_task is not None:
+            task = self._active_task
+            self._active_task = None
+            self._active_key = None
+            task.discard(wait=False)
+            self._retiring_tasks.add(task)
+        for task in list(self._retiring_tasks):
+            task.discard(wait=True)
+            self._retiring_tasks.discard(task)
+
+    def _resolve_item(self, key):
+        if not self._is_qt_valid(self.table):
+            return None
+        item = self._items_by_key.get(key)
+        if self._is_qt_valid(item):
+            try:
+                if item.tableWidget() is self.table and self.key_fn(item) == key:
+                    return item
+            except RuntimeError:
+                pass
+        self._items_by_key.pop(key, None)
+        return None
+
+    def schedule(self, *_):
+        if self._closed or self._paused or not self._is_qt_valid(self.table):
+            return
+        if self.is_eligible_fn is not None and not self.is_eligible_fn():
+            return
+
+        table = self.table
+        candidates = []
+        seen = set()
+
+        def _consider_row(row):
+            if row < 0 or row >= table.rowCount() or table.isRowHidden(row):
+                return
+            item = table.item(row, 0)
+            if not self._is_qt_valid(item):
+                return
+            key = self.key_fn(item)
+            if key is None or key in seen or key in self._loaded or key == self._active_key:
+                return
+            seen.add(key)
+            self._items_by_key[key] = item
+            candidates.append(key)
+
+        # Always prioritize the currently selected row first.
+        _consider_row(table.currentRow())
+
+        for row in visible_inventory_rows(
+            table,
+            buffer=self.buffer,
+            fallback_rows=self.fallback_rows,
+        ):
+            _consider_row(row)
+
+        self._pending = candidates
+        if self._pending and self._active_task is None and not self._retiring_tasks:
+            self._timer.start(self.interval_ms)
+
+    def _load_next(self):
+        if self._closed or self._paused or self._active_task is not None:
+            return
+        if self._retiring_tasks:
+            self._timer.start(self.busy_interval_ms)
+            return
+        if self.is_eligible_fn is not None and not self.is_eligible_fn():
+            return
+
+        while self._pending:
+            key = self._pending.pop(0)
+            if key in self._loaded:
+                continue
+            item = self._resolve_item(key)
+            if item is None:
+                continue
+
+            if self.is_busy_fn is not None and self.is_busy_fn(key, item):
+                self._pending.append(key)
+                self._timer.start(self.busy_interval_ms)
+                return
+
+            payload = None
+            if self.prepare_fn is not None:
+                payload = self.prepare_fn(key, item)
+                if payload is None:
+                    # Source is not yet ready (e.g. header inspection pending);
+                    # do not spin in a retry loop or permanently mark failed.
+                    continue
+
+            generation = self._generation
+
+            def _render(key=key, payload=payload):
+                return self.render_fn(key, payload)
+
+            def _completed(task, value, error, cancelled, key=key, generation=generation):
+                if self._active_task is not task:
+                    self._retiring_tasks.discard(task)
+                    return
+                self._active_task = None
+                self._active_key = None
+
+                if self._closed or generation != self._generation:
+                    return
+
+                if not cancelled:
+                    target_item = self._resolve_item(key)
+                    if target_item is not None:
+                        settled = self.apply_fn(key, target_item, value, error)
+                        if settled is not False:
+                            self._loaded.add(key)
+                    else:
+                        self._loaded.add(key)
+
+                if not self._paused:
+                    self.schedule()
+
+            task = ReviewPreviewTask(_render, _completed, self.parent)
+            self._active_task = task
+            self._active_key = key
+            task.start()
+            return

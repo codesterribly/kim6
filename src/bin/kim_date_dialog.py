@@ -1,12 +1,15 @@
 #!/usr/bin/env python3
-"""One standalone date confirmation; collect data only, never write sources."""
-import json
+"""Own the review and execution of standalone date workflows."""
+import argparse
+import re
+import shutil
 import sys
 from pathlib import Path
+from PySide6.QtCore import Qt
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import (QApplication, QDialog, QVBoxLayout, QHBoxLayout, QFormLayout,
     QLabel, QComboBox, QLineEdit, QPushButton, QStyle,
-    QCheckBox, QTableWidgetItem)
+    QCheckBox, QInputDialog, QMessageBox, QTableWidgetItem)
 from kim_ui import CaptureDateInput, CaptureAdjustment, CaptureDateOptions
 
 TITLES = {'set':'Set Image Capture Date', 'shift':'Adjust Image Capture Date',
@@ -14,9 +17,11 @@ TITLES = {'set':'Set Image Capture Date', 'shift':'Adjust Image Capture Date',
 
 
 class PhotoDateDialog(QDialog):
-    def __init__(self, kind, files, policy, seeds, parent=None):
+    def __init__(self, kind, files, policy, seeds, parent=None, *, preset=None):
         super().__init__(parent); self.kind, self.files = kind,list(files); self.worker=None; self.pending=False; self.closing=False
         self.policy,self.seeds,self.plan=policy,seeds,None
+        self.preset = preset
+        self.approved_plan = None
         self.form=None
         self.setWindowTitle('KIMng - ' + TITLES[kind]); self.resize(1050,620)
         layout=QVBoxLayout(self); form=QFormLayout(); self.form=form; layout.addLayout(form)
@@ -47,7 +52,13 @@ class PhotoDateDialog(QDialog):
         self.explanation=QLabel(explanation + (f' The same entered date will apply to all {len(files)} selected files.' if kind=='set' and len(files)>1 else f' {len(files)} selected file(s); each source is calculated separately.'))
         self.explanation.setWordWrap(True); layout.addWidget(self.explanation)
         from kim_preview import qt_classes
-        self.details=qt_classes()[0](self); layout.addWidget(QLabel('Preview changes')); layout.addWidget(self.details)
+        self.details=qt_classes()[0](self); layout.addWidget(QLabel('Review Changes')); layout.addWidget(self.details)
+        self.review_destination = QLabel()
+        self.review_destination.setTextFormat(Qt.PlainText)
+        self.review_destination.setWordWrap(True)
+        self.review_destination.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        layout.addWidget(self.review_destination)
+        self.details.table.currentCellChanged.connect(self.show_review_destination)
         self.metadata_toggle = QCheckBox('Show metadata details')
         self.metadata_toggle.setChecked(False)
         self.metadata_toggle.toggled.connect(
@@ -56,6 +67,20 @@ class PhotoDateDialog(QDialog):
         layout.addWidget(self.metadata_toggle)
 
         self.fix=QPushButton('Set Image Capture Date…'); self.fix.clicked.connect(self.use_set); layout.addWidget(self.fix); self.fix.setVisible(kind!='set')
+        self.exclude = QCheckBox('Apply changes to ready images and exclude blocked images')
+        self.exclude.hide()
+        self.exclude.toggled.connect(self.update_apply)
+        layout.addWidget(self.exclude)
+        if preset is not None:
+            for control in (self.capture, self.adjust, self.advanced, self.source_choice):
+                if control is not None:
+                    form.setRowVisible(control, False)
+            self.fix.hide()
+            self.explanation.setText(
+                'Review the preset date changes before updating the selected originals.'
+                if policy == 'overwrite' else
+                'Review the preset date changes before creating dated copies.'
+            )
         button_row = QHBoxLayout()
         button_row.addStretch(1)
 
@@ -147,10 +172,10 @@ class PhotoDateDialog(QDialog):
                 .replace('Set Photo Capture Date', 'Set Image Capture Date')
                 .replace('Adjust Photo Capture Date', 'Adjust Image Capture Date')
             )
+            self.show_review_destination()
             return
 
-        # Build the technical view first so its existing summary and
-        # approval calculation remain authoritative.
+        # Reuse the technical summary before presenting the date-specific columns.
         self.details.show_plan(self.plan)
         summary = self.details.summary.text()
 
@@ -168,6 +193,8 @@ class PhotoDateDialog(QDialog):
 
         table = self.details.table
 
+        sorting = table.isSortingEnabled()
+        table.setSortingEnabled(False)
         table.setColumnCount(4)
         table.setHorizontalHeaderLabels([
             'Image',
@@ -183,11 +210,12 @@ class PhotoDateDialog(QDialog):
             result = entry.get('date_result') or {}
             current_tags = result.get('current') or {}
 
+            rows = entry.get('rows') or []
             current = (
                 current_tags.get('ExifIFD:DateTimeOriginal')
                 or current_tags.get('XMP-exif:DateTimeOriginal')
                 or current_tags.get('XMP-photoshop:DateCreated')
-                or ''
+                or (rows[0][2] if rows else '')
             )
 
             proposed = result.get('preview') or ''
@@ -229,13 +257,28 @@ class PhotoDateDialog(QDialog):
             for column, value in enumerate(values):
                 item = QTableWidgetItem(str(value))
                 item.setToolTip(tooltips[column])
+                if column == 0 and status == 'change':
+                    item.setData(Qt.UserRole, entry['target'])
                 table.setItem(index, column, item)
 
         # The compact Status column needs only enough room for
         # Ready, Unchanged or Blocked, not the old review width.
         table.resizeColumnToContents(3)
+        table.setSortingEnabled(sorting)
+        if entries and table.currentRow() < 0:
+            table.setCurrentCell(0, 0)
+        self.show_review_destination()
+
+    def show_review_destination(self, *_):
+        table = self.details.table
+        image = table.item(table.currentRow(), 0) if table.currentRow() >= 0 else None
+        target = image.data(Qt.UserRole) if image and not self.metadata_toggle.isChecked() else None
+        self.review_destination.setText(f'Output file\n{target}' if target else '')
+        self.review_destination.setVisible(bool(target))
 
     def config(self):
+        if self.preset is not None:
+            return self.preset
         zone=self.offset.text() if self.zone.currentData()=='custom' else self.zone.currentData()
         return {'kind':self.kind,'datetime':self.capture.value(),'timezone':zone,'seconds':self.adjust.value(),'fields':self.fields.currentData()}
 
@@ -250,17 +293,20 @@ class PhotoDateDialog(QDialog):
         self.refresh()
 
     def refresh(self,*_):
+        self.plan = None
         self.apply.setEnabled(False)
+        self.review_destination.hide()
         if self.worker:
             self.pending=True; self.worker.requestInterruption(); return
         self.pending=False
 
         # An empty capture-date form is incomplete, not an error.
-        if self.kind == 'set' and not self.capture.value():
+        if self.preset is None and self.kind == 'set' and not self.capture.value():
             self.plan = None
             self.details.summary.setText(
                 'Choose an image capture date and time to preview the changes.'
             )
+            self.details.cancel_thumbnails()
             self.details.table.setRowCount(0)
             self.apply.setEnabled(False)
             return
@@ -278,17 +324,48 @@ class PhotoDateDialog(QDialog):
         if worker.error: self.details.summary.setText(worker.error)
         else:
             self.plan=worker.plan
-            permitted=self.details.show_plan(worker.plan)
             self.render_date_preview()
-            self.apply.setEnabled(permitted)
+            self.exclude.setChecked(False)
+            self.exclude.setVisible(
+                self.preset is not None
+                and any(entry['status'] == 'error' for entry in self.plan['entries'])
+            )
+            self.update_apply()
         worker.deleteLater()
 
+    def update_apply(self, *_):
+        try:
+            self.approval()
+        except (ValueError, OSError, KeyError) as exc:
+            self.apply.setEnabled(False)
+            self.apply.setToolTip(str(exc))
+        else:
+            self.apply.setEnabled(True)
+            self.apply.setToolTip('')
+
+    def approval(self):
+        from kim_preview import approve_reviewed_subset
+
+        if not self.plan or self.worker or self.pending or self.closing:
+            raise ValueError('Review is incomplete.')
+        excluded = [entry['source'] for entry in self.plan['entries']
+                    if entry['status'] == 'error' and self.preset is not None and self.exclude.isChecked()]
+        return approve_reviewed_subset(self.plan, 'date', self.policy, self.config(), self.files, excluded, seeds=self.seeds)
+
     def accept(self):
-        if not self.apply.isEnabled() or self.worker: return
-        from kim_preview import verify_plan
-        try: verify_plan(self.plan)
-        except Exception as exc:
-            self.details.summary.setText(str(exc)+' Review a fresh plan.'); self.apply.setEnabled(False); return
+        try:
+            approved = self.approval()
+        except (ValueError, OSError, KeyError) as exc:
+            self.details.summary.setText(str(exc) + ' Review a fresh plan.')
+            self.apply.setEnabled(False)
+            return
+        if approved['policy'] == 'overwrite' and QMessageBox.warning(
+            self, 'Confirm updating originals',
+            'Apply the reviewed date changes to the selected original files?',
+            QMessageBox.Yes | QMessageBox.Cancel, QMessageBox.Cancel,
+        ) != QMessageBox.Yes:
+            return
+        self.approved_plan = approved
         super().accept()
 
     def reject(self):
@@ -301,51 +378,152 @@ class PhotoDateDialog(QDialog):
         else: event.accept()
 
 
-def main():
-    kind,result,policy,seeds_path,*files=sys.argv[1:]
-    seeds=Path(seeds_path).read_bytes().decode().split("\0")[:-1]
-    # Destroy the dialog and all its Qt children before destroying
-    # QApplication. Leaving both alive until interpreter shutdown
-    # can crash PySide6 while its binding manager deletes QObjects.
+def parse_arguments(argv):
+    command, *arguments = argv or ['--help']
+    parser = argparse.ArgumentParser(prog=f'kim_all {command}' if command in (
+        'capturedate', 'timeshift', 'datesync'
+    ) else 'kim_date_dialog.py', description='Review and apply image date changes.')
+    parser.add_argument('--interactive', action='store_true')
+    parser.add_argument('--fields', choices=('capture', 'all'),
+                        default='all' if command == 'timeshift' else 'capture')
+    if command == 'capturedate':
+        parser.add_argument('--mode', '--direction', default='set',
+                            choices=('unified', *TITLES))
+        parser.add_argument('--datetime', default='')
+        parser.add_argument('--timezone')
+        parser.add_argument('--seconds', default=0, type=int)
+    elif command == 'timeshift':
+        parser.add_argument('--offset', help='Signed HH:MM:SS')
+    elif command == 'datesync':
+        parser.add_argument('--direction', choices=('exif-to-file', 'file-to-exif'))
+    elif command in ('--help', '-h'):
+        parser.description = 'Choose capturedate, timeshift or datesync.'
+        parser.print_help()
+        return None
+    else:
+        parser.error('Choose capturedate, timeshift or datesync.')
+
+    parser.add_argument('files', nargs='*')
+    boundary = arguments.index('--') if '--' in arguments else len(arguments)
+    options = arguments[:boundary]
+    for key in ('--offset', '--timezone'):
+        if key not in options:
+            continue
+        index = options.index(key)
+        if index + 1 < len(options) and re.fullmatch(r'[+-][0-9:]+', options[index + 1]):
+            options[index:index + 2] = [key + '=' + options[index + 1]]
+    args = parser.parse_intermixed_args(options)
+    args.files.extend(arguments[boundary + 1:])
+    if not args.files:
+        parser.error('Select one or more image files.')
+    args.command = command
+    return args
+
+
+def date_request(args):
+    fields = args.fields
+    if args.command == 'capturedate':
+        kind = args.mode
+        default_zone = 'embedded' if kind in ('shift', 'exif-to-file') else 'unknown'
+        return kind, 'dated', None if args.interactive or kind == 'unified' else dict(
+            kind=kind, datetime=args.datetime, timezone=args.timezone or default_zone,
+            seconds=args.seconds, fields=fields,
+        )
+    if args.command == 'timeshift':
+        if args.interactive or args.offset is None:
+            return 'shift', 'dated', None
+        match = re.fullmatch(r'([+-])([0-9]{2,4}):([0-5][0-9]):([0-5][0-9])', args.offset)
+        if not match:
+            raise ValueError('Enter a signed HH:MM:SS adjustment.')
+        sign, hours, minutes, seconds = match.groups()
+        interval = int(hours) * 3600 + int(minutes) * 60 + int(seconds)
+        return 'shift', 'timeshift', dict(kind='shift', fields=fields, legacy_cli=True,
+                                         seconds=interval if sign == '+' else -interval)
+    if args.interactive or args.direction is None:
+        return args.direction or 'exif-to-file', 'dated', None
+    return args.direction, 'datesync', dict(kind=args.direction, fields=fields, legacy_cli=True)
+
+
+def execute_review(plan: dict, reviewed_entries: list[dict], *, original_update_authorized: bool) -> int:
+    from kim_date_execution import execute_dates
+    from kim_metadata_workflow import run_metadata_progress
+
+    excluded = [entry for entry in reviewed_entries if entry['status'] == 'error']
+    return run_metadata_progress(
+        'Set dates', plan, excluded,
+        lambda **callbacks: execute_dates(
+            plan, original_update_authorized=original_update_authorized, **callbacks
+        ),
+    )
+
+
+def main(argv=None):
+    args = parse_arguments(list(sys.argv[1:] if argv is None else argv))
+    if args is None:
+        return 0
+
     import shiboken6
+
+    from kim_preview import absolute, derivative_filename_seed, identity, verify_plan
+    from kim_recipe_image import literal_settings
 
     app = QApplication(sys.argv[:1])
     dialog = None
-
     try:
+        from kim_selection import selected_images
+        args.files = selected_images(args.files)
+        if not args.files:
+            return 0
+        if shutil.which('exiftool') is None:
+            raise ValueError('ExifTool is required to inspect image dates.')
+        kind, affix, preset = date_request(args)
+        selected = {}
+        for path in args.files:
+            source = absolute(path)
+            selected.setdefault(tuple(identity(source)[:2]), source)
+        files = list(selected.values())
+        key = 'KIM_AFFIX_' + affix.upper()
+        settings = literal_settings({
+            'KIM_POLICY': 'prompt', 'KIM_NAME_AFFIX_POSITION': 'suffix',
+            'KIM_AFFIX_TIMESHIFT': 'timeshift', 'KIM_AFFIX_DATESYNC': 'datesync',
+        })
+        from kim_settings_file import validated_affix, affix_position
+
+        affix = validated_affix(settings.get(key), affix)
+        position = affix_position(settings['KIM_NAME_AFFIX_POSITION'])
+        seeds = [str(Path(source).with_name(derivative_filename_seed(source, affix, position)))
+                 for source in files]
+
+        policy = 'create'
+        if preset is not None and settings['KIM_POLICY'] != 'create':
+            choices = ('Create dated copies', 'Update selected originals')
+            value, accepted = QInputDialog.getItem(
+                None, 'KIMng - Set dates', 'Save date changes', choices, editable=False,
+            )
+            if not accepted:
+                return 130
+            if value == choices[1]:
+                policy = 'overwrite'
         if kind == 'unified':
             from kim_dates_unified import SetDatesDialog
+
             dialog = SetDatesDialog(files, policy, seeds)
         else:
-            dialog = PhotoDateDialog(kind, files, policy, seeds)
+            dialog = PhotoDateDialog(kind, files, policy, seeds, preset=preset)
 
         if dialog.exec() != QDialog.Accepted:
             return 130
-
-        from kim_preview import save_plan
-
-        approved = (
-            dialog.approved_plan
-            if kind == 'unified'
-            else dialog.plan
-        )
-        if approved is None:
-            raise ValueError('No approved date changes.')
-        save_plan(result + '.approved', approved)
-        Path(result).write_text(json.dumps(dialog.config()))
-        return 0
-
+        plan = dialog.approved_plan
+        verify_plan(plan)
+        return execute_review(plan, dialog.plan['entries'], original_update_authorized=dialog.policy == 'overwrite')
+    except (OSError, ValueError) as exc:
+        QMessageBox.critical(None, 'KIMng - Set dates', str(exc))
+        return 1
     finally:
         if dialog is not None:
-            # No worker may remain active after dialog acceptance.
-            # The dialog's rejection path already defers closure
-            # until its workers finish.
             shiboken6.delete(dialog)
-            dialog = None
-
-        # QApplication must outlive every widget.
         shiboken6.delete(app)
-        app = None
 
 
-if __name__=='__main__': raise SystemExit(main())
+if __name__ == '__main__':
+    raise SystemExit(main())

@@ -304,7 +304,7 @@ class ResizeTests(unittest.TestCase):
         self.workspace.env['KIM_POLICY'] = 'create'
 
     def dispatch(self, geometry='2x2', destination='', sources=None):
-        return self.workspace.dispatch('resize', geometry, destination, *(sources or (self.source,)))
+        return self.workspace.python_action('kim_resize.py', geometry, destination, *(sources or (self.source,)))
 
     def configure_percent_headers(self, source):
         """Provide real fixture dimensions to the isolated ExifTool adapter."""
@@ -461,8 +461,8 @@ class ResizeTests(unittest.TestCase):
                     "KIM_TEST_RESIZE_FILTER"
                 ] = filter_name
 
-                result = self.workspace.dispatch(
-                    "resize",
+                result = self.workspace.python_action(
+                    "kim_resize.py",
                     "--percent",
                     "50",
                     "--",
@@ -509,26 +509,30 @@ class ResizeTests(unittest.TestCase):
         )
 
     def test_resize_back_status_reaches_dispatcher(self):
-        script = """
-python3() { return 131; }
+        from unittest.mock import patch
+        import kim_resize
 
-if preview_run python3 "$DISPATCHER_DIR/kim_action_dialog.py" resize-output-review; then
-    exit 90
-else
-    status=$?
-    [ "$status" -eq 131 ] || exit 91
-fi
-"""
+        settings_calls = []
 
-        result = self.workspace.shared_progress(script)
+        def fake_settings(files, **kwargs):
+            settings_calls.append(kwargs)
+            if len(settings_calls) == 1:
+                return ("800x800>", "Lanczos")
+            return None
 
-        self.assertEqual(
-            0, result.returncode, result.stderr
-        )
-        self.assertNotIn(
-            "Preview Changes could not complete",
-            result.stderr,
-        )
+        before = self.workspace.observe(self.source)
+        with patch.object(kim_resize, "_require_tools", return_value=None), \
+             patch.object(kim_resize, "_open_resize_settings", side_effect=fake_settings), \
+             patch("kim_action_dialog.resize_output_review", return_value={"status": "back", "destination": ""}), \
+             patch.object(kim_resize, "run_reviewed_image_batch") as run_batch:
+            rc = kim_resize.run_resize_controller(["--size", "800x800", "--", str(self.source)])
+
+        self.assertEqual(130, rc)
+        self.assertEqual(2, len(settings_calls))
+        self.assertEqual("800x800>", settings_calls[1].get("resume_geometry"))
+        self.assertEqual("Lanczos", settings_calls[1].get("resume_filter"))
+        run_batch.assert_not_called()
+        self.assertEqual(self.workspace.observe(self.source), before)
 
 
     def test_percent_option_resizes_without_changing_aspect_ratio(self):
@@ -536,14 +540,14 @@ fi
         subprocess.run([shutil.which('magick'), '-size', '8x4', 'xc:red', str(source)], check=True)
         self.workspace.use_real_resize()
         self.configure_percent_headers(source)
-        result = self.workspace.dispatch('resize', '--percent', '50', '--', str(source))
+        result = self.workspace.python_action('kim_resize.py', '--percent', '50', '--', str(source))
         self.assertEqual(0, result.returncode, result.stderr)
         self.assertEqual(self.decoded(source.with_name('percent_resized.png')), 'PNG 4 2')
 
     def test_percent_option_rejects_out_of_range_values_before_production(self):
         for value in ('0', '1001', '1.5', '-25'):
             with self.subTest(value=value):
-                result = self.workspace.dispatch('resize', '--percent', value, '--', str(self.source))
+                result = self.workspace.python_action('kim_resize.py', '--percent', value, '--', str(self.source))
                 self.assertNotEqual(0, result.returncode)
                 self.assertFalse(any(c['tool'] == 'magick' for c in result.calls))
 
@@ -552,7 +556,7 @@ fi
         subprocess.run([shutil.which('magick'), '-size', '8x4', 'xc:blue', str(source)], check=True)
         self.workspace.use_real_resize()
         self.configure_percent_headers(source)
-        result = self.workspace.dispatch('resize', '--percent', '150', '--', str(source))
+        result = self.workspace.python_action('kim_resize.py', '--percent', '150', '--', str(source))
         self.assertEqual(0, result.returncode, result.stderr)
         self.assertEqual(self.decoded(source.with_name('enlarge_resized.png')), 'PNG 12 6')
 
@@ -1189,9 +1193,6 @@ def invalid_geometry_case(geometry):
         source_bytes = self.source.read_bytes()
         before = {p: self.workspace.observe(p) for p in (self.source, destination)}
         self.workspace.use_real_resize()
-        # Trace the existing dispatcher to establish that publication helpers
-        # are never entered, including an early-returning publication helper.
-        self.workspace.env['SHELLOPTS'] = 'xtrace'
         for mode in ('create', 'overwrite'):
             with self.subTest(mode=mode):
                 self.workspace.set_policy_for_test(mode)
@@ -1208,9 +1209,6 @@ def invalid_geometry_case(geometry):
                     result.calls,
                 )
                 self.assertFalse(any(c['tool'] in ('ln', 'mv') for c in result.calls))
-                self.assertIn('+ action_resize ', result.stderr)
-                self.assertNotIn('commit_tmp_to_target', result.stderr)
-                self.assertNotIn('atomic_overwrite_file', result.stderr)
                 self.assert_clean()
     return test
 

@@ -3640,6 +3640,16 @@ class RunRecipeDialog(QDialog):
                             self.settings_page.set_has_remembered(bool(updated))
                     except (OSError, RecipeError):
                         pass
+        from kim_job import (
+            completion_application_active,
+            completion_decision,
+            completion_preferences_or_default,
+            perform_completion_actions,
+        )
+
+        completion_active = completion_application_active()
+        completion_preferences = completion_preferences_or_default()
+
         self.progress.complete(); self.progress.deleteLater()
         skipped=[]
         for offset, result in enumerate(worker.results):
@@ -3678,6 +3688,33 @@ class RunRecipeDialog(QDialog):
             if result.get('ok')
             and result.get('warning')
         ]
+        published_outputs = tuple(dict.fromkeys(
+            str(result['output'])
+            for result in worker.results
+            if result.get('ok') and result.get('output')
+        ))
+
+        completion = completion_decision(
+            completion_preferences,
+            succeeded=int(ok),
+            failed=max(int(failed), int(bool(worker.error))),
+            cancelled=max(int(cancelled), int(bool(worker.cancelled))),
+            skipped=int(skipped_count) + len(self.excluded_review),
+            warnings=bool(metadata_warnings),
+            outputs=published_outputs,
+            active=completion_active is not False,
+        )
+
+        perform_completion_actions(
+            self.operation_title or 'Run recipe',
+            completion,
+            message=(
+                f'{ok} succeeded; {failed} failed; '
+                f'{cancelled} cancelled; {skipped_count} skipped.'
+                + (' Execution error.' if worker.error else '')
+            ),
+        )
+
         if not self.operation_title:
             self._execution_completed = True
             self._update_window_title()
@@ -3775,7 +3812,10 @@ class RunRecipeDialog(QDialog):
                 detail_lines.append(f'Error: {worker.error}')
             self.diagnostics.setPlainText('\n'.join(detail_lines))
             self.diagnostics.setMaximumHeight(160)
-            self.technical_details_button.setChecked(False)
+            self.technical_details_button.setChecked(
+                completion_preferences.expand_details
+                and bool(detail_lines)
+            )
             self.sync_diagnostics()
         else:
             self.summary.setText(self.job_status.label().split('\n')[-1] + ('; cancelled before remaining files' if worker.cancelled else '') + ('; execution error' if worker.error else ''))

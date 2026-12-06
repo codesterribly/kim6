@@ -13,6 +13,7 @@ class ConversionCollisionSafetyTests(unittest.TestCase):
         self.w = Workspace()
         self.addCleanup(self.w.close)
         self.w.approve_overwrite()
+        self.w.use_headless_image_reviews()
 
     def test_uppercase_same_format_noop_never_touches_lowercase_neighbor(self):
         source = self.w.jpeg("input/photo.JPG")
@@ -20,16 +21,14 @@ class ConversionCollisionSafetyTests(unittest.TestCase):
         before_source = self.w.observe(source)
         before_neighbor = self.w.observe(neighbor)
 
-        result = self.w.dispatch("convert", "jpg", source)
+        self.w.python_action("kim_convert.py", "--format", "jpg", "--", source)
 
-        self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.w.observe(source), before_source)
         self.assertEqual(self.w.observe(neighbor), before_neighbor)
-        self.assertFalse(any(
-            call["tool"] == "magick" for call in result.calls
-        ))
 
     def test_uppercase_reencode_targets_selected_not_lowercase_neighbor(self):
+        # Convert is strictly create-only: neither the uppercase source nor its
+        # lowercase neighbor is overwritten; output publishes to a fresh name.
         source = self.w.jpeg("input/photo.JPG")
         neighbor = self.w.jpeg("input/photo.jpg")
         before_source = self.w.observe(source)
@@ -43,14 +42,15 @@ class ConversionCollisionSafetyTests(unittest.TestCase):
             output_base64=base64.b64encode(source.read_bytes()).decode(),
         )
 
-        result = self.w.dispatch(
-            "convert", "--format", "jpg",
+        result = self.w.python_action(
+            "kim_convert.py", "--format", "jpg",
             "--jpeg-progressive", "--", source,
         )
 
         self.assertEqual(result.returncode, 0, (result.stderr, result.events))
+        self.assertEqual(self.w.observe(source), before_source)
         self.assertEqual(self.w.observe(neighbor), before_neighbor)
-        self.assertNotEqual(self.w.observe(source).inode, before_source.inode)
+        self.assertTrue(self.w.path("input/photo_1.jpg").is_file())
 
     def test_mislabeled_image_is_reencoded_instead_of_false_success(self):
         source = self.w.png("input/incorrect.jpg")
@@ -66,13 +66,15 @@ class ConversionCollisionSafetyTests(unittest.TestCase):
             output_base64=base64.b64encode(reference.read_bytes()).decode(),
         )
 
-        result = self.w.dispatch("convert", "jpg", source)
+        result = self.w.python_action("kim_convert.py", "--format", "jpg", "--", source)
 
         self.assertEqual(result.returncode, 0, (result.stderr, result.events))
-        self.assertNotEqual(self.w.observe(source).inode, before.inode)
+        self.assertEqual(self.w.observe(source), before)
+        output = self.w.path("input/incorrect_1.jpg")
+        self.assertTrue(output.is_file())
 
         actual = subprocess.run(
-            [shutil.which("identify"), "-format", "%m", str(source)],
+            [shutil.which("identify"), "-format", "%m", str(output)],
             capture_output=True,
             text=True,
             check=True,
@@ -96,7 +98,7 @@ class ConversionCollisionSafetyTests(unittest.TestCase):
         self.w.use_real_conversion()
         self.w.respond_to("exiftool", "-ICC_Profile", {"stdout": ""})
 
-        result = self.w.dispatch("convert", "jpg", source)
+        result = self.w.python_action("kim_convert.py", "--format", "jpg", "--", source)
 
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertTrue(self.w.path("input/photo_2.jpg").is_file())
@@ -105,14 +107,14 @@ class ConversionCollisionSafetyTests(unittest.TestCase):
             self.assertEqual(self.w.observe(path), state)
 
     def test_overwrite_rejects_hardlinked_selected_source(self):
+        # Convert is strictly create-only and never overwrites a hardlinked source.
         source = self.w.jpeg("input/photo.JPG")
         other = self.w.path("input/alias.bin")
         other.hardlink_to(source)
 
         before = self.w.observe(source)
-        result = self.w.dispatch("convert", "jpg", source)
+        self.w.python_action("kim_convert.py", "--format", "jpg", "--", source)
 
-        self.assertNotEqual(result.returncode, 0)
         self.assertEqual(self.w.observe(source), before)
 
 

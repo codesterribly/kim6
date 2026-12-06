@@ -51,11 +51,17 @@ src/bin/kim_annotations.py|bin/kim_annotations.py|0644
 src/bin/kim_extensions_dialog.py|bin/kim_extensions_dialog.py|0644
 src/bin/kim_file_copy.py|bin/kim_file_copy.py|0644
 src/bin/kim_filename_execution.py|bin/kim_filename_execution.py|0644
+src/bin/kim_rename.py|bin/kim_rename.py|0644
 src/bin/kim_preview.py|bin/kim_preview.py|0644
 src/bin/kim_filename.py|bin/kim_filename.py|0644
 src/bin/kim_ui.py|bin/kim_ui.py|0644
 src/bin/kim_date_tools.py|bin/kim_date_tools.py|0644
 src/bin/kim_date_dialog.py|bin/kim_date_dialog.py|0644
+src/bin/kim_date_execution.py|bin/kim_date_execution.py|0644
+src/bin/kim_metadata_publication.py|bin/kim_metadata_publication.py|0644
+src/bin/kim_metadata_execution.py|bin/kim_metadata_execution.py|0644
+src/bin/kim_selection.py|bin/kim_selection.py|0644
+src/bin/kim_metadata_workflow.py|bin/kim_metadata_workflow.py|0644
 src/bin/kim_dates_unified.py|bin/kim_dates_unified.py|0644
 src/bin/kim_location.py|bin/kim_location.py|0644
 src/bin/kim_location_dialog.py|bin/kim_location_dialog.py|0644
@@ -113,6 +119,8 @@ src/bin/kim_heic_native.py|bin/kim_heic_native.py|0644
 src/gallery/index.part1|gallery/index.part1|0644
 src/gallery/index.part2|gallery/index.part2|0644
 ABOUT|ABOUT|0644
+CHANGELOG.md|CHANGELOG.md|0644
+docs/images/kimng-icon.svg|docs/images/kimng-icon.svg|0644
 LICENSE.md|LICENSE.md|0644
 src/bin/kim_collage_dialog.py|bin/kim_collage_dialog.py|0644
 src/bin/kim_contactsheet_dialog.py|bin/kim_contactsheet_dialog.py|0644
@@ -120,6 +128,7 @@ src/bin/kim_video_dialog.py|bin/kim_video_dialog.py|0644
 src/bin/kim_video_contactsheet.py|bin/kim_video_contactsheet.py|0644
 src/bin/kim_album_dialog.py|bin/kim_album_dialog.py|0644
 src/bin/kim_settings_dialog.py|bin/kim_settings_dialog.py|0644
+src/bin/kim_dependencies.sh|bin/kim_dependencies.sh|0644
 src/bin/kim_manual_viewer.py|bin/kim_manual_viewer.py|0644
 src/bin/kim_create_dialog.py|bin/kim_create_dialog.py|0644
 INSTALL.md|INSTALL.md|0644
@@ -176,6 +185,9 @@ src/bin/kim_story_publish.py|bin/kim_story_publish.py|0644
 src/bin/kim_video_review.py|bin/kim_video_review.py|0644
 src/bin/kim_pdf_pages.py|bin/kim_pdf_pages.py|0644
 src/bin/kim_pdf_extract.py|bin/kim_pdf_extract.py|0644
+src/bin/kim_convert.py|bin/kim_convert.py|0644
+src/bin/kim_resize.py|bin/kim_resize.py|0644
+src/bin/kim_transform.py|bin/kim_transform.py|0644
 KIMNG_RUNTIME_FILES
 
 # Retired runtime artifacts from earlier KIMng installations.
@@ -245,6 +257,24 @@ try:
         "python3 " + recipe,
         "python3 " + exec_argument(
             str(runtime / "bin/kim_compress.py")
+        ),
+        "python3 " + exec_argument(
+            str(runtime / "bin/kim_convert.py")
+        ),
+        "python3 " + exec_argument(
+            str(runtime / "bin/kim_resize.py")
+        ),
+        "python3 " + exec_argument(
+            str(runtime / "bin/kim_transform.py")
+        ),
+        "python3 " + exec_argument(
+            str(runtime / "bin/kim_metadata_workflow.py")
+        ),
+        "python3 " + exec_argument(
+            str(runtime / "bin/kim_rename.py")
+        ),
+        "python3 " + exec_argument(
+            str(runtime / "bin/kim_date_dialog.py")
         ),
     )
 

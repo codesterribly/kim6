@@ -28,8 +28,3 @@ METHODS={'addprefix':'prefix','addsuffix':'suffix','overwrite':'replace','spaces
 
 def standalone(name,method,value,replacement,start,padding):
     return transform(name,dict(method=METHODS.get(method,method),value=value,replacement=replacement,start=int(start),padding=int(padding)))
-
-
-if __name__=='__main__':
-    import sys
-    print(standalone(*sys.argv[1:]))

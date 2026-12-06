@@ -25,24 +25,24 @@ Icon=document-edit
 Exec=kim_all metadata-edit -- %F
 
 [Desktop Action 040StripMetadata]
-_Name=Strip metadata…
+_Name=Remove metadata…
 Icon=edit-clear
-Exec=kim_all stripmeta --interactive -- %F
+Exec=python3 kim_metadata_workflow.py stripmeta --interactive -- %F
 
 [Desktop Action 050SetCopyright]
 _Name=Set creator/copyright/usage…
 Icon=document-edit
-Exec=kim_all copyright --interactive -- %F
+Exec=python3 kim_metadata_workflow.py copyright --interactive -- %F
 
 [Desktop Action 060Rename]
 _Name=Rename images…
 Icon=edit-rename
-Exec=kim_all rename interactive -- %F
+Exec=python3 kim_rename.py interactive -- %F
 
 [Desktop Action 070SetDates]
 _Name=Set dates…
 Icon=view-calendar-day
-Exec=kim_all capturedate --mode unified --interactive -- %F
+Exec=python3 kim_date_dialog.py capturedate --mode unified --interactive -- %F
 
 [Desktop Action 080CheckExtensions]
 _Name=Check extensions…

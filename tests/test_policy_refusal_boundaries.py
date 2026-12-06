@@ -18,8 +18,32 @@ class PolicyRefusalBoundaryTests(unittest.TestCase):
             for path in (self.first, self.second)
         }
 
-    def assert_refused(self, command, *args):
-        result = self.w.dispatch(command, *args)
+    def _reject_reviews(self):
+        self.w.use_headless_image_reviews()
+        (self.w.control / "kim_preview.py").write_text(
+            "from kim_preview_real import *\n"
+            "import kim_preview_real as _real\n"
+            "from PySide6.QtWidgets import QDialog\n"
+            "_orig_qt = _real.qt_classes\n"
+            "def qt_classes():\n"
+            "    a, b, c = _orig_qt()\n"
+            "    c.exec = lambda self: QDialog.Rejected\n"
+            "    return a, b, c\n"
+            "_real.qt_classes = qt_classes\n",
+            encoding="utf-8",
+        )
+        (self.w.control / "kim_action_dialog.py").write_text(
+            "from PySide6.QtWidgets import QDialog\n"
+            "from kim_action_dialog_real import *\n"
+            "import kim_action_dialog_real as _ui\n"
+            "_ui.ActionDialog.exec = lambda self: QDialog.Rejected\n"
+            "_ui.RotateBatchDialog.exec = lambda self: QDialog.Rejected\n"
+            "_ui.FlipBatchDialog.exec = lambda self: QDialog.Rejected\n",
+            encoding="utf-8",
+        )
+
+    def assert_refused(self, module, *args):
+        result = self.w.python_action(module, *args)
 
         self.assertNotEqual(
             result.returncode, 0, result.events
@@ -40,160 +64,64 @@ class PolicyRefusalBoundaryTests(unittest.TestCase):
 
         return result
 
-    @staticmethod
-    def dialogs(result, option):
-        return [
-            call for call in result.calls
-            if call["tool"] == "kdialog"
-            and option in call["argv"]
-        ]
-
     def test_env_legacy_overwrite_and_missing_gui_never_convert(self):
         self.w.env["KIM_POLICY"] = "overwrite"
-
-        self.w.respond_to(
-            "kdialog", "--radiolist", {"status": 127}
-        )
-
-        result = self.assert_refused(
-            "convert", "jpg", self.first
-        )
-
-        self.assertEqual(
-            len(self.dialogs(result, "--radiolist")), 1
-        )
-        self.assertEqual(
-            len(self.dialogs(result, "--warningyesno")), 0
-        )
+        self._reject_reviews()
+        self.assert_refused("kim_convert.py", "--format", "jpg", "--", self.first)
 
     def test_kconfig_legacy_overwrite_and_missing_gui_never_edit_metadata(self):
         self.w.configure("KIM_POLICY", "overwrite")
-
-        self.w.respond_to(
-            "kdialog", "--radiolist", {"status": 127}
-        )
-
-        result = self.assert_refused(
-            "copyright",
+        self._reject_reviews()
+        self.assert_refused(
+            "kim_metadata_workflow.py", "copyright",
             "--creator", "Example",
             "--", self.first,
         )
 
-        self.assertEqual(
-            len(self.dialogs(result, "--radiolist")), 1
-        )
-        self.assertEqual(
-            len(self.dialogs(result, "--warningyesno")), 0
-        )
-
     def test_closed_first_dialog_does_not_resize(self):
         self.w.env["KIM_POLICY"] = "prompt"
-
-        self.w.respond_to(
-            "kdialog", "--radiolist", {"status": 1}
-        )
-
-        result = self.assert_refused(
-            "resize",
+        self._reject_reviews()
+        self.assert_refused(
+            "kim_resize.py",
             "--size", "100x100",
             "--", self.first,
         )
 
-        self.assertEqual(
-            len(self.dialogs(result, "--radiolist")), 1
-        )
-        self.assertEqual(
-            len(self.dialogs(result, "--warningyesno")), 0
-        )
-
     def test_unexpected_choice_does_not_strip_metadata(self):
         self.w.env["KIM_POLICY"] = "prompt"
-
-        self.w.respond_to(
-            "kdialog", "--radiolist",
-            {"stdout": "overwrite\n"},
-        )
-
-        result = self.assert_refused(
-            "stripmeta",
+        self._reject_reviews()
+        self.assert_refused(
+            "kim_metadata_workflow.py", "stripmeta",
             "--mode", "all",
             "--", self.first,
         )
 
-        self.assertEqual(
-            len(self.dialogs(result, "--radiolist")), 1
-        )
-        self.assertEqual(
-            len(self.dialogs(result, "--warningyesno")), 0
-        )
-
     def test_declined_warning_does_not_rename_originals(self):
         self.w.env["KIM_POLICY"] = "prompt"
-
-        self.w.respond_to(
-            "kdialog", "--radiolist",
-            {"stdout": "review\n"},
-        )
-
-        self.w.respond_to(
-            "kdialog", "--warningyesno",
-            {"status": 1},
-        )
-
-        result = self.assert_refused(
-            "rename",
+        self._reject_reviews()
+        self.assert_refused(
+            "kim_rename.py",
             "lowercase",
             "--",
             self.first, self.second,
         )
 
-        self.assertEqual(
-            len(self.dialogs(result, "--radiolist")), 1
-        )
-        self.assertEqual(
-            len(self.dialogs(result, "--warningyesno")), 1
-        )
-
     def test_unavailable_warning_does_not_rotate_originals(self):
         self.w.env["KIM_POLICY"] = "overwrite"
-
-        self.w.respond_to(
-            "kdialog", "--radiolist",
-            {"stdout": "review\n"},
-        )
-
-        self.w.respond_to(
-            "kdialog", "--warningyesno",
-            {"status": 127},
-        )
-
-        result = self.assert_refused(
-            "rotate",
+        self._reject_reviews()
+        self.assert_refused(
+            "kim_transform.py", "rotate",
             "--angle", "90",
             "--", self.first,
         )
 
-        self.assertEqual(
-            len(self.dialogs(result, "--radiolist")), 1
-        )
-        self.assertEqual(
-            len(self.dialogs(result, "--warningyesno")), 1
-        )
-
     def test_create_policy_never_authorizes_inplace_flip(self):
         self.w.env["KIM_POLICY"] = "create"
-
-        result = self.assert_refused(
-            "flipflop",
+        self._reject_reviews()
+        self.assert_refused(
+            "kim_transform.py", "flipflop",
             "flip",
             "--", self.first,
-        )
-
-        self.assertEqual(
-            len(self.dialogs(result, "--radiolist")), 0
-        )
-        self.assertEqual(
-            len(self.dialogs(result, "--warningyesno")), 0
         )
 
 

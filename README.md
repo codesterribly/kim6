@@ -43,7 +43,7 @@ Select one or more images in Dolphin, right-click, and choose a KIMng action. To
 | Run a built-in Recipe | KIMng - Recipes → Run a recipe… → Web Export | `lake_web.jpg` beside `lake.jpg` |
 | Create client proofs | KIMng - Recipes → Run a recipe… → Create Client Proofs | `lake_proof.jpg` in `Proofs/Project/` (with optional watermark) |
 | Organize by capture date | KIMng - Recipes → Run a recipe… → Organize by Capture Date | `lake.jpg` copied into `By Date/YYYY/YYYY-MM-DD/` |
-| Resize an image | KIMng - Resize/Crop/Rotate → Resize to fit 1600 × 1600 | `lake_resized.jpg` |
+| Resize an image | KIMng - Crop/Resize/Rotate → Resize to fit 1600 × 1600 | `lake_resized.jpg` |
 | Compress a JPEG | KIMng - Convert/Compress → Compress recommended | `lake_compressed.jpg` |
 | Convert PNG to JPEG | KIMng - Convert/Compress → Convert to JPEG | `garden.jpg` |
 | Remove GPS coordinates | KIMng - Location/GPS → Remove GPS metadata… | `trip_gps.jpg` |
@@ -191,9 +191,9 @@ KIMng adds image and video tools to Dolphin's right-click menu. Select a photo o
 
 KIMng can create new files while leaving your originals untouched, or ask how you want to proceed when an action supports replacing them. You can choose the default behavior under **Actions → KIMng - Settings/About → Settings**. Replacing original files requires an additional confirmation, so KIMng won't silently overwrite them.
 
-Resizing, compression, conversion, and rotation follow these settings where supported. Horizontal and vertical Flip operations are always create-only: they open Review Changes and publish separate transformed images without overwriting the originals. Renaming and dedicated metadata-writing actions have their own safeguards, including warnings before original files are replaced or renamed. The general Metadata Editor remains a read-only change planner. Other operations, such as web export, email preparation, slideshows, and extracting video frames or audio, create separate results. Recipes always create separate derivatives and never overwrite their source images. Video transcoding can also replace an original, but only with explicit confirmation.
+Image transformation workflows (Convert, Resize, Rotate, Flip/Flop, and Compression) are create-only: they open Review Changes and publish separate derivative images without overwriting selected originals. Renaming and dedicated metadata, date, and GPS actions have their own safeguards, including explicit confirmation before original files are modified or renamed. The general Metadata Editor remains a read-only change planner. Other operations, such as web export, email preparation, slideshows, and extracting video frames or audio, create separate results. Recipes always create separate derivatives and never overwrite their source images. Video transcoding can also replace an original, but only with explicit confirmation.
 
-Some interactive Review Changes dialogs have their own Create/Overwrite controls rather than using the saved `KIM_POLICY` value to decide which choices to display. Resize, Compress, and Convert video can expose an explicit Overwrite choice, while Flip and other create-only operations do not. Choosing Overwrite is not automatic authorization to replace files; the operation still requires its applicable confirmation and safety checks.
+Some interactive Review Changes dialogs have their own policy controls rather than using the saved `KIM_POLICY` value to decide which choices to display. Supported metadata, date, Rename, GPS, and video workflows can expose an explicit original-modification choice, while Convert, Resize, Rotate, Flip/Flop, Compression, Recipes, and other create-only workflows do not. Choosing an original-modification option is not automatic authorization to replace files; the operation still requires its applicable confirmation and safety checks.
 
 **Filenames and batch processing**
 

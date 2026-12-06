@@ -688,7 +688,7 @@ def publish_completed_file(stage, directory_fd, name, *, error_type=ProcessError
 
 
 @contextlib.contextmanager
-def private_stage_workspace(parent):
+def private_stage_workspace(parent, *, report_cleanup=False):
     """Own and clean a destination-local private staging directory."""
     import shutil
     import tempfile
@@ -726,8 +726,11 @@ def private_stage_workspace(parent):
                     named = os.stat(name, dir_fd=parent_fd, follow_symlinks=False)
                     if (named.st_dev, named.st_ino) == (opened.st_dev, opened.st_ino):
                         os.rmdir(name, dir_fd=parent_fd)
+                    elif report_cleanup:
+                        raise OSError("The stage directory was replaced. The new entry was retained.")
                 except FileNotFoundError:
-                    pass
+                    if report_cleanup:
+                        raise OSError("The owned stage directory disappeared during cleanup.") from None
         finally:
             os.close(fd)
     finally:

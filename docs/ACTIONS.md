@@ -1,7 +1,7 @@
 # KIMng Dolphin Menu Actions
 
 KIMng integrates image and video operations into KDE Dolphin.
-Its 13 service-menu definitions expose **95 executable static actions** across eight image-related submenu categories and four video-related categories. 5 additional desktop action blocks are visual separators, not executable menu actions. 8 menu-entry references point to separator blocks.
+Its 12 service-menu definitions expose **94 executable static actions** across eight image-related submenu categories and four video-related categories. 5 additional desktop action blocks are visual separators, not executable menu actions. 8 menu-entry references point to separator blocks.
 
 The action inventory below is derived directly from the current `.desktop.in` files in `src/`. These are the actual static Dolphin menu labels and dispatcher commands, not historical descriptions.
 
@@ -13,21 +13,21 @@ Saved recipes assigned to Root may also appear dynamically in the Recipes submen
 
 [View submenu screenshot](images/screenshots/02-convert-compress.png)
 
-| Menu action | Dispatcher command |
+| Menu action | Command |
 |---|---|
-| Convert to JPEG | `kim_all convert --preview --format jpg -- %F` |
-| Convert to PNG | `kim_all convert --preview --format png -- %F` |
-| Convert to WebP | `kim_all convert --preview --format webp -- %F` |
-| Convert to AVIF | `kim_all convert --preview --format avif -- %F` |
-| Convert to TIFF | `kim_all convert --preview --format tiff -- %F` |
-| Convert to GIF | `kim_all convert --preview --format gif -- %F` |
-| Convert to HEIC/HEIF | `kim_all convert --preview --format heic -- %F` |
-| Convert to PDF | `kim_all convert --preview --format pdf -- %F` |
-| Convert to JPEG XL | `kim_all convert --preview --format jxl -- %F` |
-| Convert to JPEG 2000 (lossless) | `kim_all convert --preview --format jp2 --jp2-mode lossless -- %F` |
-| Convert to JPEG 2000 (lossy) | `kim_all convert --preview --format jp2 --jp2-mode lossy -- %F` |
-| Convert to BMP | `kim_all convert --preview --format bmp --bmp5 -- %F` |
-| Convert custom… | `kim_all convert --preview --custom-format -- %F` |
+| Convert to JPEG | `python3 kim_convert.py --preview --format jpg -- %F` |
+| Convert to PNG | `python3 kim_convert.py --preview --format png -- %F` |
+| Convert to WebP | `python3 kim_convert.py --preview --format webp -- %F` |
+| Convert to AVIF | `python3 kim_convert.py --preview --format avif -- %F` |
+| Convert to TIFF | `python3 kim_convert.py --preview --format tiff -- %F` |
+| Convert to GIF | `python3 kim_convert.py --preview --format gif -- %F` |
+| Convert to HEIC/HEIF | `python3 kim_convert.py --preview --format heic -- %F` |
+| Convert to PDF | `python3 kim_convert.py --preview --format pdf -- %F` |
+| Convert to JPEG XL | `python3 kim_convert.py --preview --format jxl -- %F` |
+| Convert to JPEG 2000 (lossless) | `python3 kim_convert.py --preview --format jp2 --jp2-mode lossless -- %F` |
+| Convert to JPEG 2000 (lossy) | `python3 kim_convert.py --preview --format jp2 --jp2-mode lossy -- %F` |
+| Convert to BMP | `python3 kim_convert.py --preview --format bmp --bmp5 -- %F` |
+| Convert custom… | `python3 kim_convert.py --preview --custom-format -- %F` |
 | Convert PDF pages to images… | `kim_all pdf-pages -- %F` |
 | Extract embedded images from PDF… | `kim_all pdf-extract -- %F` |
 | Compress recommended | `python3 kim_compress.py --recommended --interactive -- %F` |
@@ -58,16 +58,17 @@ increase or decrease depending on the source and selected settings.
 | Create a video slideshow… | `kim_all slideshow --interactive -- %F` |
 | Create an animated image… | `kim_all animate -- %F` |
 | Create a multi-page TIFF… | `kim_all tiffjoin -- %F` |
+| Create an icon set… | `kim_all icons -- %F` |
 
 ### KIMng - Location/GPS
 
 [View submenu screenshot](images/screenshots/04-location-gps.png)
 
-| Menu action | Dispatcher command |
+| Menu action | Command |
 |---|---|
 | View GPS metadata | `kim_all location-report -- %F` |
 | Edit GPS metadata… | `kim_all location-apply -- %F` |
-| Remove GPS metadata… | `kim_all stripmeta --mode gps --interactive -- %F` |
+| Remove GPS metadata… | `python3 kim_metadata_workflow.py stripmeta --mode gps --interactive -- %F` |
 | Reduce exact GPS location… | `kim_all location-reduce -- %F` |
 
 
@@ -87,15 +88,15 @@ See the [GPS editing walkthrough](index.html#gps-workflow).
 
 [View submenu screenshot](images/screenshots/05-organize-metadata.png)
 
-| Menu action | Dispatcher command |
+| Menu action | Command |
 |---|---|
 | View metadata | `kim_all metadata-view -- %F` |
 | Compare metadata | `kim_all metadata-compare -- %F` |
 | Edit metadata… | `kim_all metadata-edit -- %F` |
-| Strip metadata… | `kim_all stripmeta --interactive -- %F` |
-| Set creator/copyright/usage… | `kim_all copyright --interactive -- %F` |
-| Rename images… | `kim_all rename interactive -- %F` |
-| Set dates… | `kim_all capturedate --mode unified --interactive -- %F` |
+| Strip metadata… | `python3 kim_metadata_workflow.py stripmeta --interactive -- %F` |
+| Set creator/copyright/usage… | `python3 kim_metadata_workflow.py copyright --interactive -- %F` |
+| Rename images… | `python3 kim_rename.py interactive -- %F` |
+| Set dates… | `python3 kim_date_dialog.py capturedate --mode unified --interactive -- %F` |
 | Check extensions… | `kim_all checkextensions -- %F` |
 | Add watermark… | `kim_all overlay -- %F` |
 
@@ -110,24 +111,24 @@ View metadata opens the existing read-only Metadata Browser with all selected im
 | Run a recipe… | `python3 kim_recipe_core.py --choose -- %F` |
 | Recipe editor… | `python3 kim_recipe_core.py --editor -- %F` |
 
-### KIMng - Resize/Crop/Rotate
+### KIMng - Crop/Resize/Rotate
 
 [View submenu screenshot](images/screenshots/07-resize-crop-rotate.png)
 
-| Menu action | Dispatcher command |
+| Menu action | Command |
 |---|---|
-| Resize to fit 1600 × 1600 | `kim_all resize --size 1600x1600 -- %F` |
-| Resize to fit 1280 × 1280 | `kim_all resize --size 1280x1280 -- %F` |
-| Resize to fit 1024 × 1024 | `kim_all resize --size 1024x1024 -- %F` |
-| Resize custom… | `kim_all resize --custom -- %F` |
+| Resize to fit 1600 × 1600 | `python3 kim_resize.py --size 1600x1600 -- %F` |
+| Resize to fit 1280 × 1280 | `python3 kim_resize.py --size 1280x1280 -- %F` |
+| Resize to fit 1024 × 1024 | `python3 kim_resize.py --size 1024x1024 -- %F` |
+| Resize custom… | `python3 kim_resize.py --custom -- %F` |
 | Crop image… | `kim_all crop -- %F` |
-| Auto-rotate using EXIF | `kim_all rotate --preview --exif -- %F` |
-| Rotate 90° clockwise | `kim_all rotate --preview --angle 90 -- %F` |
-| Rotate 90° counterclockwise | `kim_all rotate --preview --angle 270 -- %F` |
-| Rotate 180° | `kim_all rotate --preview --angle 180 -- %F` |
-| Rotate custom… | `kim_all rotate --custom -- %F` |
-| Flip horizontally | `kim_all flipflop flop -- %F` |
-| Flip vertically | `kim_all flipflop flip -- %F` |
+| Auto-rotate using EXIF | `python3 kim_transform.py rotate --preview --exif -- %F` |
+| Rotate 90° clockwise | `python3 kim_transform.py rotate --preview --angle 90 -- %F` |
+| Rotate 90° counterclockwise | `python3 kim_transform.py rotate --preview --angle 270 -- %F` |
+| Rotate 180° | `python3 kim_transform.py rotate --preview --angle 180 -- %F` |
+| Rotate custom… | `python3 kim_transform.py rotate --custom -- %F` |
+| Flop horizontally | `python3 kim_transform.py flipflop flop -- %F` |
+| Flip vertically | `python3 kim_transform.py flipflop flip -- %F` |
 
 
 Resize settings display source thumbnails and original and planned
@@ -249,19 +250,19 @@ labels and dispatcher commands.
 
 | Action ID | Label | Exec |
 |---|---|---|
-| `010ConvertJPEG` | Convert to JPEG | `kim_all convert --preview --format jpg -- %F` |
-| `020ConvertPNG` | Convert to PNG | `kim_all convert --preview --format png -- %F` |
-| `030ConvertWebP` | Convert to WebP | `kim_all convert --preview --format webp -- %F` |
-| `040ConvertAVIF` | Convert to AVIF | `kim_all convert --preview --format avif -- %F` |
-| `050ConvertTIFF` | Convert to TIFF | `kim_all convert --preview --format tiff -- %F` |
-| `060ConvertGIF` | Convert to GIF | `kim_all convert --preview --format gif -- %F` |
-| `070ConvertHEIC` | Convert to HEIC/HEIF | `kim_all convert --preview --format heic -- %F` |
-| `080ConvertPDF` | Convert to PDF | `kim_all convert --preview --format pdf -- %F` |
-| `090ConvertJXL` | Convert to JPEG XL | `kim_all convert --preview --format jxl -- %F` |
-| `100ConvertJP2Lossless` | Convert to JPEG 2000 (lossless) | `kim_all convert --preview --format jp2 --jp2-mode lossless -- %F` |
-| `110ConvertJP2Lossy` | Convert to JPEG 2000 (lossy) | `kim_all convert --preview --format jp2 --jp2-mode lossy -- %F` |
-| `120ConvertBMP` | Convert to BMP | `kim_all convert --preview --format bmp --bmp5 -- %F` |
-| `130ConvertCustom` | Convert custom… | `kim_all convert --preview --custom-format -- %F` |
+| `010ConvertJPEG` | Convert to JPEG | `python3 kim_convert.py --preview --format jpg -- %F` |
+| `020ConvertPNG` | Convert to PNG | `python3 kim_convert.py --preview --format png -- %F` |
+| `030ConvertWebP` | Convert to WebP | `python3 kim_convert.py --preview --format webp -- %F` |
+| `040ConvertAVIF` | Convert to AVIF | `python3 kim_convert.py --preview --format avif -- %F` |
+| `050ConvertTIFF` | Convert to TIFF | `python3 kim_convert.py --preview --format tiff -- %F` |
+| `060ConvertGIF` | Convert to GIF | `python3 kim_convert.py --preview --format gif -- %F` |
+| `070ConvertHEIC` | Convert to HEIC/HEIF | `python3 kim_convert.py --preview --format heic -- %F` |
+| `080ConvertPDF` | Convert to PDF | `python3 kim_convert.py --preview --format pdf -- %F` |
+| `090ConvertJXL` | Convert to JPEG XL | `python3 kim_convert.py --preview --format jxl -- %F` |
+| `100ConvertJP2Lossless` | Convert to JPEG 2000 (lossless) | `python3 kim_convert.py --preview --format jp2 --jp2-mode lossless -- %F` |
+| `110ConvertJP2Lossy` | Convert to JPEG 2000 (lossy) | `python3 kim_convert.py --preview --format jp2 --jp2-mode lossy -- %F` |
+| `120ConvertBMP` | Convert to BMP | `python3 kim_convert.py --preview --format bmp --bmp5 -- %F` |
+| `130ConvertCustom` | Convert custom… | `python3 kim_convert.py --preview --custom-format -- %F` |
 | `140PDFPages` | Convert PDF pages to images… | `kim_all pdf-pages -- %F` |
 | `150PDFExtract` | Extract embedded images from PDF… | `kim_all pdf-extract -- %F` |
 | `160CompressRecommended` | Compress recommended | `python3 kim_compress.py --recommended --interactive -- %F` |
@@ -286,18 +287,18 @@ labels and dispatcher commands.
 
 | Action ID | Label | Exec |
 |---|---|---|
-| `010Resize1600` | Resize to fit 1600 × 1600 | `kim_all resize --size 1600x1600 -- %F` |
-| `020Resize1280` | Resize to fit 1280 × 1280 | `kim_all resize --size 1280x1280 -- %F` |
-| `030Resize1024` | Resize to fit 1024 × 1024 | `kim_all resize --size 1024x1024 -- %F` |
-| `040ResizeCustom` | Resize custom… | `kim_all resize --custom -- %F` |
+| `010Resize1600` | Resize to fit 1600 × 1600 | `python3 kim_resize.py --size 1600x1600 -- %F` |
+| `020Resize1280` | Resize to fit 1280 × 1280 | `python3 kim_resize.py --size 1280x1280 -- %F` |
+| `030Resize1024` | Resize to fit 1024 × 1024 | `python3 kim_resize.py --size 1024x1024 -- %F` |
+| `040ResizeCustom` | Resize custom… | `python3 kim_resize.py --custom -- %F` |
 | `050Crop` | Crop image… | `kim_all crop -- %F` |
-| `060RotateExif` | Auto-rotate using EXIF | `kim_all rotate --preview --exif -- %F` |
-| `070Rotate90` | Rotate 90° clockwise | `kim_all rotate --preview --angle 90 -- %F` |
-| `080Rotate270` | Rotate 90° counterclockwise | `kim_all rotate --preview --angle 270 -- %F` |
-| `090Rotate180` | Rotate 180° | `kim_all rotate --preview --angle 180 -- %F` |
-| `100RotateCustom` | Rotate custom… | `kim_all rotate --custom -- %F` |
-| `110FlopHorizontal` | Flop horizontally | `kim_all flipflop flop -- %F` |
-| `120FlipVertical` | Flip vertically | `kim_all flipflop flip -- %F` |
+| `060RotateExif` | Auto-rotate using EXIF | `python3 kim_transform.py rotate --preview --exif -- %F` |
+| `070Rotate90` | Rotate 90° clockwise | `python3 kim_transform.py rotate --preview --angle 90 -- %F` |
+| `080Rotate270` | Rotate 90° counterclockwise | `python3 kim_transform.py rotate --preview --angle 270 -- %F` |
+| `090Rotate180` | Rotate 180° | `python3 kim_transform.py rotate --preview --angle 180 -- %F` |
+| `100RotateCustom` | Rotate custom… | `python3 kim_transform.py rotate --custom -- %F` |
+| `110FlopHorizontal` | Flop horizontally | `python3 kim_transform.py flipflop flop -- %F` |
+| `120FlipVertical` | Flip vertically | `python3 kim_transform.py flipflop flip -- %F` |
 
 ### `kim_locationgps.desktop.in`
 
@@ -305,7 +306,7 @@ labels and dispatcher commands.
 |---|---|---|
 | `010ViewGPS` | View GPS metadata | `kim_all location-report -- %F` |
 | `020EditGPS` | Edit GPS metadata… | `kim_all location-apply -- %F` |
-| `030RemoveGPS` | Remove GPS metadata… | `kim_all stripmeta --mode gps --interactive -- %F` |
+| `030RemoveGPS` | Remove GPS metadata… | `python3 kim_metadata_workflow.py stripmeta --mode gps --interactive -- %F` |
 | `040ReduceGPS` | Reduce exact GPS location… | `kim_all location-reduce -- %F` |
 
 ### `kim_metadataorganize.desktop.in`
@@ -315,10 +316,10 @@ labels and dispatcher commands.
 | `010ViewMetadata` | View metadata | `kim_all metadata-view -- %F` |
 | `020CompareMetadata` | Compare metadata | `kim_all metadata-compare -- %F` |
 | `030EditMetadata` | Edit metadata… | `kim_all metadata-edit -- %F` |
-| `040StripMetadata` | Strip metadata… | `kim_all stripmeta --interactive -- %F` |
-| `050SetCopyright` | Set creator/copyright/usage… | `kim_all copyright --interactive -- %F` |
-| `060Rename` | Rename images… | `kim_all rename interactive -- %F` |
-| `070SetDates` | Set dates… | `kim_all capturedate --mode unified --interactive -- %F` |
+| `040StripMetadata` | Strip metadata… | `python3 kim_metadata_workflow.py stripmeta --interactive -- %F` |
+| `050SetCopyright` | Set creator/copyright/usage… | `python3 kim_metadata_workflow.py copyright --interactive -- %F` |
+| `060Rename` | Rename images… | `python3 kim_rename.py interactive -- %F` |
+| `070SetDates` | Set dates… | `python3 kim_date_dialog.py capturedate --mode unified --interactive -- %F` |
 | `080CheckExtensions` | Check extensions… | `kim_all checkextensions -- %F` |
 | `090Overlay` | Add watermark… | `kim_all overlay -- %F` |
 

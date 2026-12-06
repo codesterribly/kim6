@@ -1,0 +1,123 @@
+"""Protected, order-preserving selection inspection for image-only actions."""
+import os
+import shutil
+import subprocess
+import sys
+
+from kim_process import checkpoint, open_inspection_fd, run_process
+
+
+def pdf_descriptor(fd):
+    return os.pread(fd, 5, 0) == b'%PDF-'
+
+
+def notify_selection(message, *, modal=False):
+    print(message, file=sys.stderr)
+    if shutil.which('kdialog') and (os.environ.get('DISPLAY') or os.environ.get('WAYLAND_DISPLAY')):
+        options = ['--sorry', message] if modal else ['--passivepopup', message, '7']
+        try:
+            run_process(['kdialog', '--title', 'KIMng - PDF selection', *options],
+                        timeout=float("inf") if modal else 10)
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+
+
+def partition_images(paths, *, allow_directories=False):
+    """Return original non-PDF operands and excluded count. Inspection errors propagate."""
+    def stamp(st):
+        return st.st_dev, st.st_ino, st.st_size, st.st_ctime_ns, st.st_mtime_ns, st.st_atime_ns
+
+    kept = []
+    count = 0
+    for path in paths:
+        checkpoint()
+        if allow_directories and os.path.isdir(path) and not os.path.islink(path):
+            kept.append(path)
+            continue
+        with os.fdopen(open_inspection_fd(path), 'rb') as stream:
+            info = os.fstat(stream.fileno())
+            pdf = pdf_descriptor(stream.fileno())
+            if stamp(info) != stamp(os.lstat(path)):
+                raise ValueError(f'Source changed during selection inspection: {path}')
+        if pdf:
+            count += 1
+        else:
+            kept.append(path)
+    return kept, count
+
+
+def filter_image_selection(paths):
+    kept, count = partition_images(paths)
+    if kept and count:
+        notify_selection(f'Skipping {count} selected PDF document(s). '
+                         'The selected images will continue through the normal review.')
+    return kept, count
+
+
+def selected_images(paths):
+    kept, count = filter_image_selection(paths)
+    if count and not kept:
+        notify_selection('No supported image files remain in the selection. '
+                         'PDF documents are not supported as image inputs for this action.', modal=True)
+    return kept
+
+
+def dispatcher_arguments(command, arguments):
+    # Preserve legacy optional terminators. Forward option values verbatim, including paths.
+    valued = {
+        'animate': 'format canvas-mode output delay loop',
+        'checkextensions': 'directory',
+        'collage': 'size tile overlap background border rotation random-rotation seed output layout canvas fit gap frame',
+        'contactsheet': 'paper orientation grid labels fit background dpi title output font-size label-placement',
+        'slideshow': 'seconds-per-photo size fps background output',
+        'tiffjoin': 'output',
+    }
+    value_options = {'--' + name for name in valued.get(command, '').split()}
+    positions = []
+    operands = False
+    index = 0
+    while index < len(arguments):
+        arg = arguments[index]
+        if not operands and arg == '--':
+            operands = True
+        elif not operands and arg in value_options:
+            index += 1
+        elif not operands and (arg.startswith('--') or
+                index == 0 and command in ('album', 'gallery', 'print')):
+            pass
+        else:
+            positions.append(index)
+        index += 1
+
+    if '--' in arguments:
+        terminator = arguments.index('--')
+        positions = list(range(terminator + 1, len(arguments)))
+
+    paths = [arguments[i] for i in positions]
+    kept, count = partition_images(paths, allow_directories=command == 'checkextensions')
+    if not count:
+        return 'ok', arguments
+    if command == 'metadata-compare' and len(kept) != 2:
+        notify_selection('Select exactly two images to compare their metadata. PDF documents are excluded.', modal=True)
+        return 'error', []
+    if not kept:
+        notify_selection('No supported image files remain after excluding PDF documents.', modal=True)
+        return 'empty', []
+    if command in ('metadata-edit', 'metadata-compare'):
+        print(f'KIMng: Excluded {count} PDF document(s); opening {len(kept)} image(s).', file=sys.stderr)
+    else:
+        notify_selection(f'Skipping {count} selected PDF document(s). '
+                         'The selected images will continue through the normal review.')
+    removed = set(paths) - set(kept)
+    remove_indices = {i for i in positions if arguments[i] in removed}
+    return 'ok', [arg for i, arg in enumerate(arguments) if i not in remove_indices]
+
+
+if __name__ == '__main__':
+    try:
+        status, arguments = dispatcher_arguments(sys.argv[1], sys.argv[2:])
+        for argument in [*arguments, status]:
+            sys.stdout.buffer.write(os.fsencode(argument) + b'\0')
+    except (ValueError, OSError) as exc:
+        print(str(exc), file=sys.stderr)
+        sys.exit(1)

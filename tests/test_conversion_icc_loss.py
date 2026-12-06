@@ -22,6 +22,7 @@ class ConversionICCLossTests(unittest.TestCase):
         self.addCleanup(self.w.close)
         self.w.env["KIM_POLICY"] = "create"
         self.w.use_real_conversion()
+        self.w.use_headless_image_reviews()
 
         self.ppm = self.w.ppm("input/colors.ppm")
         self.source = self.w.path("input/colors.tif")
@@ -66,7 +67,7 @@ class ConversionICCLossTests(unittest.TestCase):
             {"output_base64": base64.b64encode(fake_output.read_bytes()).decode("ascii")},
         )
         destination = self.source.with_suffix(f".{extension}")
-        result = self.w.dispatch("convert", extension, self.source)
+        result = self.w.python_action("kim_convert.py", "--format", extension, "--", self.source)
 
         self.assertNotEqual(result.returncode, 0, "silent ICC loss must fail conversion")
         self.assertFalse(destination.exists(), "ICC-less conversion must not be published")

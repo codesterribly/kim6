@@ -802,18 +802,32 @@ def resolve_web_export_preset(
 ):
     """Resolve a Dolphin preset using the shared Recipe settings."""
     from kim_recipe_image import literal_settings, inherited_quality
+    from kim_settings_file import validated_affix, affix_position as normalize_position
 
     settings = literal_settings({
         'KIM_AFFIX_WEB': 'web',
         'KIM_NAME_AFFIX_POSITION': 'suffix',
         'KIM_WEB_COLOR_MODE': 'srgb',
+        'KIM_WEB_QUALITY_JPEG': '95',
+        'KIM_WEB_QUALITY_WEBP': '95',
+        'KIM_WEB_QUALITY_AVIF': '95',
     })
+
+    if format_name == 'jpg':
+        format_name = 'jpeg'
 
     if quality is None:
         quality = (
             100 if format_name == 'png'
-            else inherited_quality(format_name)
+            else inherited_quality(format_name, settings=settings)
         )
+
+    from kim_destination import initial_derivative_destination
+
+    try:
+        destination = initial_derivative_destination(destination)
+    except (OSError, ValueError) as exc:
+        raise RecipeError(str(exc)) from exc
 
     return web_export_recipe(
         format_name,
@@ -822,10 +836,10 @@ def resolve_web_export_preset(
         color=color if color is not None
             else settings['KIM_WEB_COLOR_MODE'],
         affix=affix if affix is not None
-            else settings['KIM_AFFIX_WEB'],
+            else validated_affix(settings['KIM_AFFIX_WEB'], 'web'),
         affix_position=affix_position if affix_position is not None
-            else settings['KIM_NAME_AFFIX_POSITION'],
-        destination=destination,
+            else normalize_position(settings['KIM_NAME_AFFIX_POSITION']),
+        destination=destination or None,
         jpeg_progressive=jpeg_progressive,
         jpeg_optimize=jpeg_optimize,
     )
@@ -2109,15 +2123,11 @@ def launch_web_export(recipe, files):
 
 def recipe_image_selection(files):
     """Preserve image selection order while excluding PDFs."""
-    retained = [
-        filename for filename in files
-        if not (
-            os.path.isfile(filename)
-            and filename.lower().endswith('.pdf')
-        )
-    ]
-
-    removed = len(files) - len(retained)
+    from kim_selection import partition_images
+    try:
+        retained, removed = partition_images(files)
+    except (OSError, ValueError) as exc:
+        raise RecipeError(str(exc)) from exc
 
     if not removed:
         return retained

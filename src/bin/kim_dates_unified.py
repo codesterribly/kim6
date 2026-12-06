@@ -37,7 +37,7 @@ from kim_ui import (
     CaptureDateInput,
     CaptureDateOptions,
 )
-from kim_preview import qt_classes, verify_plan, date_approval_plan
+from kim_preview import qt_classes, verify_plan, approve_reviewed_subset
 
 
 TARGETS = (
@@ -157,7 +157,6 @@ class ReadDates(QThread):
                 value, fraction, _, _ = source_date(
                     path,
                     ignore_invalid=True,
-                    preview=True,
                     allow_animation=True,
                 )
 
@@ -393,52 +392,19 @@ class SetDatesDialog(QDialog):
         )
         main.addLayout(save_policy_row)
 
-        self.destination_mode = QComboBox()
-        self.destination_mode.addItem(
-            'Beside originals', 'beside'
-        )
-        self.destination_mode.addItem(
-            'Different directory', 'directory'
-        )
+        from kim_review_ui import DestinationControls, DestinationReviewLifecycle
+        from kim_destination import preferred_destination_from_settings
 
-        self.destination_label = QLabel('Save copies:')
+        initial_directory = preferred_destination_from_settings(validate=False)
 
-        self.destination_summary = QLabel(
-            'Destination: Beside each source'
+        self.destination_controls = DestinationControls(
+            initial_directory, str(Path(self.files[0]).parent) if self.files else str(Path.home()),
+            'Choose output directory', validator=self.validate_directory, parent=self,
         )
-        self.destination_summary.setWordWrap(True)
-
-        self.directory_field = QLineEdit()
-        self.directory_field.setPlaceholderText(
-            'Beside each source (leave empty)'
-        )
-        self.directory_field.setAccessibleName(
-            'Output directory'
-        )
-
-        self.browse_directory = QPushButton('Change destination…')
-        self.browse_directory.clicked.connect(
-            self.choose_output_directory
-        )
-
-        self.directory_row = QHBoxLayout()
-        self.directory_row.addWidget(
-            self.directory_field, 1
-        )
-        self.directory_row.addWidget(
-            self.browse_directory
-        )
-
-        # Keep the existing mode widget as an internal state
-        # selector. The visible editor uses an empty directory to
-        # mean Beside each source.
-        self.destination_label.hide()
-        self.destination_mode.hide()
-        self.directory_field.setVisible(
-            self.policy == 'create'
-        )
-        self.browse_directory.setVisible(
-            self.policy == 'create'
+        self.destination_controls.setVisible(self.policy == 'create')
+        self.destination_lifecycle = DestinationReviewLifecycle(
+            self.destination_controls, self, invalidate=self.invalidate,
+            replan=lambda _: self.invalidate(), unchanged=self.invalidate,
         )
 
         buttons = QHBoxLayout()
@@ -458,8 +424,7 @@ class SetDatesDialog(QDialog):
         cancel.clicked.connect(self.reject)
 
         buttons.addWidget(cancel)
-        main.addWidget(self.destination_summary)
-        main.addLayout(self.directory_row)
+        main.addWidget(self.destination_controls)
         main.addLayout(buttons)
 
         self.timer = QTimer(self)
@@ -493,13 +458,6 @@ class SetDatesDialog(QDialog):
         self.policy_overwrite.toggled.connect(
             lambda checked: checked and self.change_output_policy()
         )
-        self.destination_mode.currentIndexChanged.connect(
-            self.output_destination_changed
-        )
-        self.directory_field.textChanged.connect(
-            self.sync_destination_field
-        )
-
         self.target_buttons['capture'].setChecked(True)
         self.choose_target(0)
 
@@ -528,113 +486,29 @@ class SetDatesDialog(QDialog):
             if selected == 'create'
             else 'Original files will be replaced only after final confirmation'
         )
-        self.destination_summary.setText(
-            'Destination: Replace selected originals'
-            if selected == 'overwrite'
-            else 'Destination: ' + (
-                self.directory_field.text().strip()
-                or 'Beside each source'
-            )
-        )
-        self.directory_field.setVisible(selected == 'create')
-        self.browse_directory.setVisible(selected == 'create')
-        if selected == 'create':
-            self.output_destination_changed()
-        else:
-            self.invalidate()
-
-    def choose_output_directory(self):
-        if self.policy != 'create':
-            return
-
-        initial = self.directory_field.text().strip()
-
-        if not initial or not Path(initial).is_dir():
-            initial = (
-                str(Path(self.files[0]).parent)
-                if self.files
-                else str(Path.home())
-            )
-
-        chosen = QFileDialog.getExistingDirectory(
-            self,
-            'Choose output directory',
-            initial,
-        )
-
-        if chosen:
-            self.directory_field.setText(chosen)
-
-    def sync_destination_field(self, *_):
-        directory = self.directory_field.text().strip()
-        wanted = 'directory' if directory else 'beside'
-        index = self.destination_mode.findData(wanted)
-        if index >= 0 and self.destination_mode.currentIndex() != index:
-            self.destination_mode.setCurrentIndex(index)
-        else:
-            self.invalidate()
-
-        self.destination_summary.setText(
-            'Destination: ' + (
-                directory or 'Beside each source'
-            )
-        )
-
-    def output_destination_changed(self, *_):
-        self.directory_field.setVisible(
-            self.policy == 'create'
-        )
-        self.browse_directory.setVisible(
-            self.policy == 'create'
-        )
+        self.destination_controls.setVisible(selected == 'create')
+        if selected == 'create' and self.destination_lifecycle.dirty:
+            self.destination_lifecycle.submit()
         self.invalidate()
 
-    def destination_seeds(self):
-        """Build candidate paths using existing date-output names.
-
-        The shared planner handles collision numbering, reserved names,
-        source alias checks, and destination snapshots.
-        """
-        if self.policy != 'create':
-            # Overwrite plans must target the actual source,
-            # never an earlier derivative filename seed.
-            return list(self.files)
-
-        if self.destination_mode.currentData() != 'directory':
-            return list(self.original_seeds)
-
-        text = self.directory_field.text().strip()
-
+    @staticmethod
+    def validate_directory(text):
         if not text:
-            raise ValueError(
-                'Choose an output directory to continue.'
-            )
+            return ''
+        from kim_destination import validate_shared_directory
+        if Path(text).is_symlink():
+            raise ValueError('Choose a writable directory that is not a symbolic link.')
+        return validate_shared_directory(text)
 
-        if (
-            '\n' in text
-            or '\r' in text
-            or not Path(text).is_absolute()
-        ):
-            raise ValueError(
-                'Choose an absolute directory path '
-                'without line breaks.'
-            )
-
-        directory = Path(text)
-
-        if (
-            not directory.is_dir()
-            or directory.is_symlink()
-            or not os.access(
-                directory, os.W_OK | os.X_OK
-            )
-        ):
-            raise ValueError(
-                'Output directory must exist, must not be '
-                'a symbolic link, and must be writable.'
-            )
-
-        directory = directory.resolve(strict=True)
+    def destination_seeds(self):
+        if self.policy != 'create':
+            return list(self.files)
+        if self.destination_lifecycle.dirty:
+            raise ValueError('Review the output directory.')
+        directory = self.validate_directory(self.destination_controls.entry.text())
+        if not directory:
+            return list(self.original_seeds)
+        directory = Path(directory)
 
         if len(self.original_seeds) != len(self.files):
             raise ValueError(
@@ -1020,7 +894,7 @@ class SetDatesDialog(QDialog):
     def plan_changes(self):
         self.timer.stop()
 
-        if self.closing:
+        if self.closing or (self.policy == 'create' and self.destination_lifecycle.dirty):
             return
 
         if self.worker:
@@ -1469,7 +1343,8 @@ class SetDatesDialog(QDialog):
                 for entry in self.plan['entries']
             )
             if eligible:
-                date_approval_plan(self.plan)
+                approve_reviewed_subset(self.plan, 'date', self.policy, self.config(), self.files,
+                                        [entry['source'] for entry in self.plan['entries'] if entry['status'] == 'error'], seeds=self.seeds)
         except Exception as exc:
             self.apply.setEnabled(False)
             self.summary.setText(
@@ -1530,17 +1405,8 @@ class SetDatesDialog(QDialog):
         if self.policy == 'create':
             location = (
                 'Beside originals'
-                if self.destination_mode.currentData()
-                == 'beside'
-                else (
-                    'Different directory: '
-                    + str(
-                        Path(
-                            self.directory_field.text()
-                            .strip()
-                        ).resolve()
-                    )
-                )
+                if not self.destination_lifecycle.directory
+                else 'Different directory: ' + self.destination_lifecycle.directory
             )
 
             layout.addWidget(
@@ -1672,10 +1538,6 @@ class SetDatesDialog(QDialog):
         confirm = action_buttons.button(QDialogButtonBox.Ok)
         confirm.setText('Apply changes')
         confirm.setIcon(confirm.style().standardIcon(QStyle.SP_DialogApplyButton))
-        confirm.setEnabled(
-            (created + replaced) > 0
-            and not excluded
-        )
         review_cancel = action_buttons.button(
             QDialogButtonBox.Cancel
         )
@@ -1687,27 +1549,29 @@ class SetDatesDialog(QDialog):
         action_buttons.rejected.connect(review.reject)
         button_row.addWidget(action_buttons)
 
-        if excluded:
-            exclusion_confirm.toggled.connect(
-                lambda checked: confirm.setEnabled(
-                    checked and (created + replaced) > 0
-                )
-            )
+        def reviewed_date_selection():
+            if self.destination_seeds() != self.seeds:
+                raise ValueError('Output directory changed. Review a fresh plan.')
+            selected = [entry['source'] for entry in excluded] if exclusion_confirm.isChecked() else ()
+            return approve_reviewed_subset(self.plan, 'date', self.policy, self.config(),
+                                           self.files, selected, seeds=self.seeds)
+
+        def update_confirmation(*_):
+            try:
+                reviewed_date_selection()
+            except (OSError, ValueError) as exc:
+                confirm.setEnabled(False)
+                confirm.setToolTip(str(exc))
+            else:
+                confirm.setEnabled(True)
+                confirm.setToolTip('')
+
+        exclusion_confirm.toggled.connect(update_confirmation)
+        update_confirmation()
 
         def confirm_changes():
             try:
-                if self.destination_seeds() != self.seeds:
-                    raise ValueError(
-                        'Output directory changed. '
-                        'Review a fresh plan.'
-                    )
-
-                if excluded and not exclusion_confirm.isChecked():
-                    raise ValueError(
-                        'Confirm exclusion of blocked images.'
-                    )
-
-                approved = date_approval_plan(self.plan)
+                approved = reviewed_date_selection()
 
                 # Reject a plan whose publication details changed
                 # while the final review was open.
@@ -1742,8 +1606,7 @@ class SetDatesDialog(QDialog):
         layout.addLayout(button_row)
 
         if review.exec() == QDialog.Accepted:
-            # The original acceptance path verifies the plan again
-            # before the launcher saves it for publication.
+            # Verify the approved plan again before passing it to execution.
             self.accept()
 
 

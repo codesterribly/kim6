@@ -571,10 +571,118 @@ atomic_overwrite_file "$1" "$scratch"
                 self.path(argument)
         return self._run([str(self.dispatcher), *map(str, args)])
 
+    def use_headless_image_reviews(self):
+        """Auto-approve real Qt Review Changes dialogs in isolated test workspaces.
+
+        Planning, eligibility checks, request binding, verification, encoding,
+        and publication remain completely real; only the modal Apply click is
+        driven offscreen when Apply is enabled (otherwise the dialog rejects).
+        """
+        self.env.setdefault("QT_QPA_PLATFORM", "offscreen")
+        preview = self.control / "kim_preview.py"
+        preview_real = self.control / "kim_preview_real.py"
+        if not preview_real.exists():
+            shutil.copyfile(preview, preview_real)
+            preview.write_text(
+                "from kim_preview_real import *\n"
+                "import kim_preview_real as _real\n"
+                "_orig_qt_classes = _real.qt_classes\n"
+                "def qt_classes():\n"
+                "    app_cls, worker_cls, dialog_cls = _orig_qt_classes()\n"
+                "    if not getattr(dialog_cls, '_kimng_headless_wrapped', False):\n"
+                "        from PySide6.QtCore import QTimer\n"
+                "        orig_exec = dialog_cls.exec\n"
+                "        def _exec(self):\n"
+                "            def _step():\n"
+                "                if getattr(self, 'worker', None) is not None:\n"
+                "                    QTimer.singleShot(15, _step)\n"
+                "                    return\n"
+                "                if self.apply.isEnabled():\n"
+                "                    self.apply.click()\n"
+                "                if self.isVisible():\n"
+                "                    self.reject()\n"
+                "            QTimer.singleShot(15, _step)\n"
+                "            QTimer.singleShot(15000, self.reject)\n"
+                "            return orig_exec(self)\n"
+                "        dialog_cls.exec = _exec\n"
+                "        dialog_cls._kimng_headless_wrapped = True\n"
+                "    return app_cls, worker_cls, dialog_cls\n"
+                "_real.qt_classes = qt_classes\n",
+                encoding="utf-8",
+            )
+
+        action_dialog = self.control / "kim_action_dialog.py"
+        action_real = self.control / "kim_action_dialog_real.py"
+        if not action_real.exists():
+            shutil.copyfile(action_dialog, action_real)
+            action_dialog.write_text(
+                "from PySide6.QtCore import QTimer\n"
+                "from PySide6.QtWidgets import QDialog, QPushButton\n"
+                "from kim_action_dialog_real import *\n"
+                "import kim_action_dialog_real as _ui\n"
+                "_orig_action_exec = _ui.ActionDialog.exec\n"
+                "_orig_rot_exec = _ui.RotateBatchDialog.exec\n"
+                "_orig_flip_exec = _ui.FlipBatchDialog.exec\n"
+                "_orig_rev_exec = _ui.RotateReviewDialog.exec\n"
+                "def _action_exec(self):\n"
+                "    def _step():\n"
+                "        if getattr(self, 'worker', None) is not None:\n"
+                "            QTimer.singleShot(15, _step)\n"
+                "            return\n"
+                "        btn = getattr(self, 'apply', None) or getattr(self, 'ok_button', None)\n"
+                "        if btn is None:\n"
+                "            for cand in self.findChildren(QPushButton):\n"
+                "                label = cand.text().replace('&', '').casefold().rstrip('….')\n"
+                "                if label in ('review changes', 'apply changes', 'ok') and cand.isVisible():\n"
+                "                    btn = cand\n"
+                "                    break\n"
+                "        if btn is not None and btn.isEnabled():\n"
+                "            btn.click()\n"
+                "        if self.isVisible():\n"
+                "            self.reject()\n"
+                "    QTimer.singleShot(15, _step)\n"
+                "    QTimer.singleShot(15000, self.reject)\n"
+                "    return _orig_action_exec(self)\n"
+                "def _batch_exec(orig):\n"
+                "    def _exec(self):\n"
+                "        def _step():\n"
+                "            if getattr(self, 'pending', None):\n"
+                "                QTimer.singleShot(15, _step)\n"
+                "                return\n"
+                "            if self.apply.isEnabled():\n"
+                "                self.apply.click()\n"
+                "            if self.isVisible():\n"
+                "                self.reject()\n"
+                "        QTimer.singleShot(15, _step)\n"
+                "        QTimer.singleShot(15000, self.reject)\n"
+                "        return orig(self)\n"
+                "    return _exec\n"
+                "def _rev_exec(self):\n"
+                "    def _step():\n"
+                "        if self.apply_button.isEnabled():\n"
+                "            self.apply_button.click()\n"
+                "        if self.isVisible():\n"
+                "            self.reject()\n"
+                "    QTimer.singleShot(15, _step)\n"
+                "    QTimer.singleShot(15000, self.reject)\n"
+                "    return _orig_rev_exec(self)\n"
+                "_ui.ActionDialog.exec = _action_exec\n"
+                "_ui.RotateBatchDialog.exec = _batch_exec(_orig_rot_exec)\n"
+                "_ui.FlipBatchDialog.exec = _batch_exec(_orig_flip_exec)\n"
+                "_ui.RotateReviewDialog.exec = _rev_exec\n",
+                encoding="utf-8",
+            )
+
     def python_action(self, module, *args):
         allowed = {
             "kim_compress.py",
+            "kim_convert.py",
+            "kim_date_dialog.py",
+            "kim_metadata_workflow.py",
             "kim_recipe_core.py",
+            "kim_rename.py",
+            "kim_resize.py",
+            "kim_transform.py",
         }
 
         if module not in allowed:
@@ -584,6 +692,7 @@ atomic_overwrite_file "$1" "$scratch"
             if str(argument).startswith("/"):
                 self.path(argument)
 
+        self.env.setdefault("QT_QPA_PLATFORM", "offscreen")
         return self._run([
             str(self.bin / "python3"),
             str(self.control / module),

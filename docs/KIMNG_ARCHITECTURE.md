@@ -358,6 +358,16 @@ Do not remove final safety checks merely to improve speed.
 - A04A-010 MUST use a shared classification contract across
   derivative-producing workflows, not incompatible definitions
   implemented independently by dialogs.
+- A04A-011 MUST distinguish cross-format conversion and Web Export
+  from same-format transformations. When Convert or Web Export creates
+  a derivative of a decodable primary image (leaving the original
+  untouched), recognized auxiliary representations (Ultra HDR gain
+  maps, MPF auxiliary JPEGs, Motion Photo embedded video, Samsung SEF,
+  or ISO BMFF linked/HDR items) produce specific Review Changes
+  warnings rather than blocking primary-image conversion. Same-format
+  transformations (Compress, Resize, Rotate, Flip/Flop) and metadata
+  modifications retain their strict fail-closed preservation contracts.
+  Actual animated image contracts (GIF, WebP, APNG) remain fail-closed.
 - A04A-011 MUST retain explicit Review Changes approval for
   partial preservation and must never treat warnings as permission
   to ignore corruption, inconsistent references or unsafe output.
@@ -2340,9 +2350,10 @@ per-image verified-convert command-line bridge.
 The redundant shell identity subprocess and verified-convert
 transport have been removed.
 
-The remaining shell controller retains its existing
-staged-convert encoder, specialized verification and
-publication policy for operations outside Python admission.
+The former shell Convert controller and its staged-convert
+bridge have since been retired. Convert now executes through
+the direct Python controller (`kim_convert.py`) and the
+verified Python encoder infrastructure (`kim_image_encoding.py`).
 
 Single-frame output capability is distinguished from
 qualified source-container handling.
@@ -2524,3 +2535,103 @@ Recipe Editor context-menu shortcut toggle.
 The acceptance inventory contains 94 actions. Historical regression
 reconciliation remains a separate maintenance activity. No full
 regression campaign was repeated for ARCH-15.
+
+
+### DEV-A Rename and date workflow migration
+
+The implementation candidate moves Rename planning and approval into
+`kim_rename.py` and executes the reviewed filename plan through the same
+Python service as Extension Correction. The date controller in
+`kim_date_dialog.py` passes the reviewed plan directly to the headless
+executor in `kim_date_execution.py`. Unified Set Dates retains its existing
+Qt settings, reference, destination and review flow. Date presets resolve
+through `kim_date_tools.py` and reuse the shared review, identity, staging,
+process cancellation and derivative publisher.
+
+The public `kim_all` routes keep thin Python dispatch entries for command
+invocations and the existing Dolphin mixed-PDF selection filter.
+Service-menu identifiers, order and MIME declarations are unchanged.
+The former Bash Rename and date execution bodies and private on-disk plan
+handoffs are removed. The location workflow retains its shared source
+selection helper. This candidate requires subsequent native qualification
+before the installed architecture status is updated.
+
+
+### DEV-D existing metadata actions
+
+The implementation candidate routes Strip Metadata and Set creator/copyright/usage
+through the in-process metadata workflow. The existing review planners freeze
+the removal mode or field assignments, source and destination. Date writes
+reuse protected copying, stage verification and publication. The original-file
+replacement operation and derivative no-replace publisher remain separate.
+
+The specialized PNG, JPEG, WebP and GIF metadata engines retain their existing
+format responsibilities. Dedicated GPS writing keeps its current workflow.
+The Metadata Editor continues to produce read-only proposals. The public shell
+entry points preserve mixed-PDF selection behavior and the existing Dolphin
+templates. Native qualification is pending.
+
+## Consolidated reviewed image execution
+
+Convert (`kim_convert.py`), Resize (`kim_resize.py`), and
+Rotate/Flip/Flop (`kim_transform.py`) use direct Python
+controllers rather than retired Bash execution routes.
+Metadata (`kim_metadata_workflow.py`), Rename (`kim_rename.py`),
+and Dates (`kim_date_dialog.py`) also run through direct Python
+controllers, and all approved desktop controller routes are
+validated by both `tools/render_desktop_menus.py` and
+`tools/install_inventory.sh`.
+
+Controllers share image selection normalization and PDF
+filtering through `kim_selection.py`. All reviewed image
+transformation workflows require mandatory Review Changes,
+exact reviewed destinations and filenames, and a shared
+approval and destination lifecycle. Approved derivative plans
+are consumed by the shared image execution infrastructure
+(`kim_image_encoding.py`).
+
+Image execution requires an independent execution request
+containing the selected sources, operation, create-only
+publication policy, and accepted operation configuration.
+Destination, filename, and transformation selections are
+verified against the reviewed plan before execution.
+
+Rotate and Flip/Flop additionally capture the selected
+per-image actions and preservation methods. Their reviewed
+output names and destinations are bound before execution.
+
+Compression (`kim_compress.py`, `kim_compress_core.py`,
+`kim_compress_review.py`) retains its staged-artifact execution
+path and create-only publication boundary. Shared review and
+selection infrastructure is reused where the operation
+contracts permit it.
+
+Image transformation publication (Convert, Resize, Rotate,
+Flip/Flop, and Compression) is strictly create-only and never
+overwrites selected originals. Original-modification authority
+remains separate and explicitly authorized for Rename
+(`kim_rename.py`), metadata (`kim_metadata_workflow.py` and
+`kim_metadata_execution.py`), and date (`kim_date_dialog.py`
+and `kim_date_execution.py`) workflows when the user
+explicitly selects and confirms an original update.
+
+Metadata transactions retain protected source inspection,
+duplicate-aware observations, targeted assignment
+verification, encoded-content checks, and publication
+safety. Narrow IPTC structural handling permits explicitly
+authorized IPTC creation to introduce its application record
+version. Calculated versus embedded metadata digests remain
+distinct: ExifTool's calculated current IPTC digest is not an
+independently authored metadata field. Observation instance
+numbering is distinct from actual duplicate assignment targets.
+
+Focused qualification has exercised ordinary and selected
+specialized image conversion, Resize, individual Rotate and
+Flip/Flop, JPEG and PNG Compression, original and derivative
+Rename, file modification dates, capture dates, Rights,
+and complete and selective metadata removal.
+
+Interactive Dolphin acceptance, mixed transformation
+selection, large-batch behavior, exhaustive regression
+qualification, and formats outside the focused qualification
+cases require separate verification.

@@ -60,13 +60,13 @@ KIMng uses different file-handling rules depending on the operation.
 - **Create new:** Generates a separate file, normally using an action-specific filename suffix. Existing filenames are handled without silently replacing them.
 - **Overwrite:** Replaces an existing file only when the operation supports it and replacement is authorized.
 - **Derived output:** Always creates a separate result, regardless of `KIM_POLICY`.
-- **In-place operation:** Replaces a selected original after explicit authorization, but only when the action supports replacement. Rotation can offer this option. Horizontal and vertical Flip do not: they always create reviewed copies.
+- **In-place operation:** Replaces or renames a selected original after explicit authorization, only for operations that support original modification (such as Rename, metadata, date, GPS, and video actions where supported). Image transformation workflows (Convert, Resize, Rotate, Flip/Flop, and Compression) are create-only and publish reviewed derivative copies without overwriting selected originals.
 
 The output-policy prompt defaults to **Create new files (originals untouched)**. Selecting **Overwrite originals (confirmation required)** requires a second, action-specific warning identifying the selected-file count. Canceling either dialog or losing access to KDialog refuses replacement. Authorization applies to the selected batch.
 
 Some metadata and timestamp operations have additional rules. Each command section describes its applicable behavior.
 
-**Interactive Review Changes policies:** Compress, Resize, and Convert video can show their own Create/Overwrite controls, initially selecting Create. Their available choices are not necessarily restricted by `KIM_POLICY`. Interactive Rename has its own copy-versus-rename controls. Conversion with `--preview`, interactive metadata stripping and copyright actions, and horizontal or vertical Flip have create-only reviewed workflows. Web Export, PDF page conversion, PDF embedded-image extraction, and Photo story publication also create separate outputs. Do not interpret `KIM_POLICY=create` as a universal prohibition enforced by every interactive dialog; inspect that operation's controls and approved review plan. No saved preference alone authorizes original-file replacement.
+**Interactive Review Changes policies:** Image transformation workflows (Convert, Resize, Rotate, Flip/Flop, and Compression) use create-only reviewed derivative publication. Web Export, PDF page conversion, PDF embedded-image extraction, and Photo story publication also create separate outputs. Interactive Rename has its own copy-versus-rename controls, and explicitly authorized original updates remain available for supported metadata, date, GPS, and video workflows. Do not interpret `KIM_POLICY=create` as a universal prohibition enforced by every interactive dialog; inspect that operation's controls and approved review plan. No saved preference alone authorizes original-file replacement.
 
 See [File preservation details](#file-preservation-details) below for operation-specific preservation and overwrite protections.
 
@@ -81,7 +81,7 @@ the source and destination before writing.
 
 ### File preservation details
 
-Compression, conversion, resizing, and metadata changes support Create or explicitly authorized Overwrite behavior according to the action. Rotation and EXIF auto-orientation can publish separate copies or replace originals after confirmation where supported. Flipping and flopping always publish separate reviewed copies and never replace selected originals. Rename preflights conflicts before moving or copying files. Exports, email preparations, extracted video media, slideshows, galleries, and other derived publications preserve selected sources. Video transcoding can replace a selected original after explicit confirmation.
+Convert, Resize, Rotate, Flip/Flop, and Compression publish reviewed derivative copies without overwriting selected originals. Metadata, date, GPS, and Rename workflows support Create or explicitly authorized original updates according to the action. Rename preflights conflicts before moving or copying files. Exports, email preparations, extracted video media, slideshows, galleries, and other derived publications preserve selected sources. Video transcoding can replace a selected original after explicit confirmation.
 
 Metadata-only edits do not recompress image pixels. Rotation preserves source modification time, while flipping gives the changed file a fresh modification time. EXIF-to-filesystem date synchronization deliberately changes filesystem modification time; file-to-EXIF synchronization edits embedded timestamps instead. There is no global promise to preserve every metadata field or filesystem timestamp.
 
@@ -185,7 +185,7 @@ KIM_COPYRIGHT_USAGE_RIGHTS=
 For a temporary command-line filename-prefix override:
 
 ~~~sh
-KIM_NAME_AFFIX_POSITION=prefix ./src/bin/kim_all resize --size 1600x1600 -- photo.jpg
+KIM_NAME_AFFIX_POSITION=prefix python3 ./src/bin/kim_resize.py --size 1600x1600 -- photo.jpg
 ~~~
 
 See [copyright](#copyright), [webexport](#webexport), and the earlier [file-preservation rules](#output-and-file-handling) for action-specific behavior.
@@ -239,16 +239,17 @@ Creates animated image derivatives using the supported settings and backend for 
 ### `capturedate`
 
 ```sh
-kim_all capturedate --mode unified --interactive -- FILE...
-kim_all capturedate --interactive -- FILE...
-kim_all capturedate --datetime 'YYYY-MM-DD HH:MM:SS' --timezone unknown|UTC|+HH:MM -- FILE...
-kim_all capturedate --mode exif-to-file|file-to-exif|shift [--timezone UTC|+HH:MM] [--seconds INTEGER] [--fields capture|all] -- FILE...
+python3 kim_date_dialog.py capturedate --mode unified --interactive -- FILE...
+python3 kim_date_dialog.py capturedate --interactive -- FILE...
+python3 kim_date_dialog.py capturedate --datetime 'YYYY-MM-DD HH:MM:SS' --timezone unknown|UTC|+HH:MM -- FILE...
+python3 kim_date_dialog.py capturedate --mode exif-to-file|file-to-exif|shift [--timezone UTC|+HH:MM] [--seconds INTEGER] [--fields capture|all] -- FILE...
 ```
 
-The Dolphin **Set dates…** action edits camera capture-date metadata. `capturedate --mode unified` opens the unified photo-date workflow. The related photo-date actions
-can adjust an existing capture date, derive a capture date from the file modification time, or synchronize
-the file modification time with the recorded photo capture date. Unknown camera time zones are not assumed
-to be UTC or the computer local time.
+The Dolphin **Set dates…** action invokes `kim_date_dialog.py` directly to open the unified Qt date editor (`kim_all capturedate` delegates to the same controller).
+Choose an entered date, a date from each image, or a reference image.
+Select the destination and review the exact output paths before applying.
+An explicit CLI date or adjustment presets a review and still requires approval.
+A camera clock requires a known offset before it can set a file modification date.
 
 See also [`datesync`](#datesync) and [`timeshift`](#timeshift).
 ### `checkextensions`
@@ -336,7 +337,7 @@ JPEG-specific controls include progressive or baseline scans and optional Huffma
 
 The interactive workflow provides compression settings and a mandatory Review Changes step showing planned results and destinations.
 
-Create mode publishes separate images with the configured compression filename label. When the dialog supports authorized replacement, overwriting requires explicit approval. Existing destinations and late collisions cannot silently replace files or change approved output filenames.
+Create mode publishes separate images with the configured compression filename label. Compression is create-only and does not overwrite selected originals. Existing destinations and late collisions cannot silently replace files or change approved output filenames.
 
 ### `contactsheet`
 
@@ -349,39 +350,51 @@ Creates a validated multi-page PDF contact sheet from selected single-frame imag
 ### `convert`
 
 ```sh
-kim_all convert --format FORMAT [--preview] [--output-dir DIR] [--bmp5] [--jp2-mode lossless|lossy] [--jp2-quality 1..100] [--jpeg-progressive|--jpeg-baseline] [--jpeg-optimize] -- FILE...
-kim_all convert --format pdf --strip-metadata -- DOCUMENT.psd
-kim_all convert --preview --custom-format -- FILE...
+python3 kim_convert.py --format FORMAT [--preview] [--output-dir DIR] [--bmp5] [--jp2-mode lossless|lossy] [--jp2-quality 1..100] [--jpeg-progressive|--jpeg-baseline] [--jpeg-optimize] -- FILE...
+python3 kim_convert.py --format pdf --strip-metadata -- DOCUMENT.psd
+python3 kim_convert.py --preview --custom-format -- FILE...
 ```
 
-Dedicated menu formats include JPEG, PNG, GIF, BMP5, TIFF, PDF, WebP, AVIF, HEIC/HEIF, JPEG XL and JPEG 2000. Output depends on the installed coder/delegate; missing encoders fail rather than changing format. APNG has a dedicated FFmpeg-based conversion path with operation-specific capability and validation requirements. The existence of this backend does not guarantee that APNG is available in the interactive format selector. Animated APNG files are deliberately refused by Resize and Web Export because some ImageMagick decoders expose only the first animation frame. Nonanimated PNG files remain supported; failed APNG operations leave the original unchanged. Animated sources are not silently flattened by a conversion that cannot preserve frames. `--bmp5` is valid only with BMP output. JP2 defaults to lossy; `--jp2-mode lossless` uses the installed JPEG 2000 delegate’s lossless rate setting. `--jp2-quality` is JPEG-2000-specific, not equivalent to JPEG quality. JPEG scan/optimization flags apply only to JPEG output. Create or overwrite follows the output policy; source bytes remain protected.
+Dedicated menu formats include JPEG, PNG, GIF, BMP5, TIFF, PDF, WebP, AVIF, HEIC/HEIF, JPEG XL and JPEG 2000. Output depends on the installed coder/delegate; missing encoders fail rather than changing format. APNG has a dedicated FFmpeg-based conversion path with operation-specific capability and validation requirements. The existence of this backend does not guarantee that APNG is available in the interactive format selector. Animated APNG files are deliberately refused by Resize and Web Export because some ImageMagick decoders expose only the first animation frame. Nonanimated PNG files remain supported; failed APNG operations leave the original unchanged. Animated sources are not silently flattened by a conversion that cannot preserve frames. `--bmp5` is valid only with BMP output. JP2 defaults to lossy; `--jp2-mode lossless` uses the installed JPEG 2000 delegate’s lossless rate setting. `--jp2-quality` is JPEG-2000-specific, not equivalent to JPEG quality. JPEG scan/optimization flags apply only to JPEG output. Conversion is create-only: it publishes reviewed derivative files and leaves source bytes untouched.
 
 The `--preview` option opens the interactive conversion workflow, including settings and review of the planned results before publication. Dolphin's dedicated conversion actions and **Convert custom…** use this option. The `--output-dir DIR` option specifies a destination directory for supported command-line conversion. The `--strip-metadata` option is restricted to **PSD-to-PDF conversion**. It is rejected for other output formats or non-PSD inputs. For general metadata removal, use `stripmeta` or the corresponding Dolphin metadata actions. This option does not bypass output validation.
 
 ### `copyright`
 
 ```sh
-kim_all copyright [--creator TEXT] [--notice TEXT] [--usage-rights TEXT] [--year YYYY] -- FILE...
-kim_all copyright --interactive -- FILE...
+python3 kim_metadata_workflow.py copyright [--creator TEXT] [--copyright TEXT] [--usage-rights TEXT] [--year YYYY] -- FILE...
+python3 kim_metadata_workflow.py copyright --interactive -- FILE...
 ```
 
-Updates only supplied nonempty fields. With no values or with `--interactive`, shows a form. `{YEAR}` in a notice expands to the capture year when available, otherwise the current year; `--year` supplies a fixed year. Writes the defined EXIF/IPTC/XMP fields without recompressing pixels. No-op updates do not publish a copy.
+The Dolphin action invokes `kim_metadata_workflow.py` directly (`kim_all copyright` delegates to the same controller). Updates only supplied nonempty fields. With no values or with `--interactive`, shows a form. `{YEAR}` in a notice expands to the capture year when available, otherwise the current year; `--year` supplies a fixed year. Writes the defined EXIF/IPTC/XMP fields without recompressing pixels. Review Changes shows the intended assignments and destination before any write.
+Interactive use creates copies. Named presets can update originals only after separate confirmation.
+No-op updates do not publish a copy.
 
 ### `datesync`
 
 ```sh
-kim_all datesync --direction exif-to-file -- FILE...
-kim_all datesync --direction file-to-exif [--fields capture|all] -- FILE...
-kim_all datesync --interactive -- FILE...
+python3 kim_date_dialog.py datesync --direction exif-to-file -- FILE...
+python3 kim_date_dialog.py datesync --direction file-to-exif [--fields capture|all] -- FILE...
+python3 kim_date_dialog.py datesync --interactive -- FILE...
 ```
 
-`exif-to-file` sets filesystem modification time from `DateTimeOriginal` only when a valid time and explicit timezone can be established; unknown camera timezones are not silently interpreted as the computer's local time or UTC. `file-to-exif` writes capture time from filesystem mtime using an established camera timezone. An unknown camera timezone blocks the operation; `capture` writes `DateTimeOriginal`, while `all` also writes `CreateDate` and `ModifyDate`. The interactive command delegates to the unified Qt photo-date workflow rather than using the legacy direction prompt; it reviews planned changes before execution. Writing EXIF dates preserves image pixels without recompression and retains filesystem modification time. Filesystem creation time is not changed.
+`kim_all datesync` delegates to `kim_date_dialog.py`. The EXIF-to-file preset sets the modification time from `DateTimeOriginal`,
+its subsecond field, and its recorded offset. The file-to-EXIF preset uses
+each image’s modification time and the offset already recorded for each
+target field. `capture` writes `DateTimeOriginal` and its subsecond field.
+`all` also writes `CreateDate`, `ModifyDate`, and their subsecond fields.
+Missing or invalid required offsets block the affected image. Use
+`--interactive` to choose a camera timezone in the date dialog.
+All presets require review. Updating originals requires separate confirmation.
+Metadata edits preserve the file modification time. Setting the original file
+modification time changes filesystem ctime.
+
 
 ### `flipflop`
 
 ```sh
-kim_all flipflop flip -- FILE...
-kim_all flipflop flop -- FILE...
+python3 kim_transform.py flipflop flip -- FILE...
+python3 kim_transform.py flipflop flop -- FILE...
 ```
 
 `flip` mirrors vertically; `flop` mirrors horizontally. Both operations are strictly create-only. They open Review Changes to show the source, transformed preview, planned output filename, and destination before publishing separate images. Selected originals are never overwritten, regardless of the configured output policy. Existing destination collisions block publication rather than silently changing an approved filename.
@@ -715,11 +728,11 @@ Prompts for one of seven print layouts and an output PDF. Layouts specify paper 
 ### `rename`
 
 ```sh
-kim_all rename MODE [--output-dir DIR] -- FILE...
-kim_all rename interactive -- FILE...
+python3 kim_rename.py MODE [--parameters VALUE REPLACEMENT START WIDTH] [--output-dir DIR] -- FILE...
+python3 kim_rename.py interactive -- FILE...
 ```
 
-The following rename modes are available:
+The Dolphin **Rename images…** action invokes `kim_rename.py` directly (`kim_all rename` delegates to the same controller). The following rename modes are available:
 
 | Mode | Description |
 |---|---|
@@ -740,46 +753,52 @@ The following rename modes are available:
 
 EXIF-date formats include `YYYYMMDD_HHMMSS`, `YYYY-MM-DD_HH-MM-SS`, `YYYY-DD-MM_HH-MM-SS`, and `IMG-YYYYMMDD_HHMMSS`.
 
-Sequential mode prompts for a base name, starting number, and minimum number width (1–18). Supported modes allow a separate output directory.
+Sequential mode prompts for a base name, starting number, and minimum number width (1–18).
+Named modes accept presets and show Review Changes before processing.
+Use `--output-dir` to choose a separate destination for a named mode.
+Without a destination, each output defaults to the corresponding source directory.
+Use `--` before paths that begin with a hyphen.
 
 KIMng checks the complete batch for naming conflicts before making changes. Occupied paths are not overwritten. Cross-device moves copy and validate the bytes and metadata before publishing without clobbering and removing the unchanged source.
 
 ### `resize`
 
 ```sh
-kim_all resize --size GEOMETRY [--output-dir DIR] -- IMAGE...
-kim_all resize --percent PERCENT [--output-dir DIR] -- IMAGE...
-kim_all resize --custom -- IMAGE...
-kim_all resize --custom-percent -- IMAGE...
+python3 kim_resize.py --size GEOMETRY [--output-dir DIR] -- IMAGE...
+python3 kim_resize.py --percent PERCENT [--output-dir DIR] -- IMAGE...
+python3 kim_resize.py --custom -- IMAGE...
+python3 kim_resize.py --custom-percent -- IMAGE...
 ```
 
-Geometry uses ImageMagick’s supported resize grammar and preserves aspect ratio for the menu presets. Percentage is an integer 1–1000; 100% keeps dimensions, values above 100% explicitly enlarge. ImageMagick rounding is used, with dimensions clamped to at least one pixel. Existing presets are maximum width/height bounds, not forced exact dimensions. Allow enlargement is off by default, so preset resizing does not upscale smaller images unless you explicitly enable that option. Percentage values above 100% request enlargement. Create mode uses `_resized`; authorized overwrite replaces only after validation. Animated APNG input is refused without changing the original, rather than risking silent frame loss; ordinary PNG is supported.
+Geometry uses ImageMagick’s supported resize grammar and preserves aspect ratio for the menu presets. Percentage is an integer 1–1000; 100% keeps dimensions, values above 100% explicitly enlarge. ImageMagick rounding is used, with dimensions clamped to at least one pixel. Existing presets are maximum width/height bounds, not forced exact dimensions. Allow enlargement is off by default, so preset resizing does not upscale smaller images unless you explicitly enable that option. Percentage values above 100% request enlargement. Resize is create-only and uses `_resized` (or the configured resize affix) for reviewed derivative outputs without overwriting selected originals. Animated APNG input is refused without changing the original, rather than risking silent frame loss; ordinary PNG is supported.
 
 ### `rotate`
 
 ```sh
-kim_all rotate --angle DEGREES [--preview] -- IMAGE...
-kim_all rotate --exif [--preview] -- IMAGE...
-kim_all rotate --custom [--preview] -- IMAGE...
+python3 kim_transform.py rotate --angle DEGREES [--preview] -- IMAGE...
+python3 kim_transform.py rotate --exif [--preview] -- IMAGE...
+python3 kim_transform.py rotate --custom [--preview] -- IMAGE...
 ```
 
-Rotates by a supported signed decimal angle, auto-orients using EXIF, or prompts for a custom angle. Create mode publishes transformed copies. Overwrite mode replaces selected originals only after two-stage confirmation and output validation. Rotation preserves modification timestamps, including nanoseconds where supported, and validates image profiles and frame content. With `--preview`, rotation opens the interactive Qt planning workflow for the selected images before publication.
+Rotates by a supported preset (`90`, `270`, `180`), auto-orients using EXIF, or opens custom per-image rotation controls. Rotation is create-only: it opens the interactive Qt planning and Review Changes workflow and publishes separate transformed copies without overwriting selected originals. Rotation validates image profiles and frame content before publication.
 
 ### `rotatewithexif`
 
 ```sh
-kim_all rotatewithexif IMAGE...
+python3 kim_transform.py rotatewithexif -- IMAGE...
 ```
 
-Retained dispatcher alias for EXIF-based orientation. The Dolphin menu uses `rotate --exif`.
+Direct controller shorthand for EXIF-based auto-rotation (`python3 kim_transform.py rotate --preview --exif -- IMAGE...`). It is no longer a `kim_all` dispatcher route.
 
 ### `stripmeta`
 
 ```sh
-kim_all stripmeta [--mode all|gps|ai] [--remove-ai] [--interactive] -- IMAGE...
+python3 kim_metadata_workflow.py stripmeta [--mode all|gps|ai] [--remove-ai] [--interactive] -- IMAGE...
 ```
 
-Default mode `all` removes ordinary metadata fields while deliberately preserving embedded ICC color profiles and EXIF Orientation. It is not a byte-level removal of every metadata field. KIMng validates the resulting image and retained profile information before publication. `gps` removes recognized coordinate fields; `ai` removes recognized AI-generation fields, including IPTC AI prompts, prompt-writer name, AI system and AI system version. The DigitalSourceType field is removed only when it contains a recognized AI classification, not an unrelated classification. `--remove-ai` combines recognized AI-field removal with `all` or `gps`. Interactive mode selects a mode. GPS removal targets recognized coordinate fields; other metadata and visible scene details may still reveal a location. AI removal targets recognized AI-generation metadata, not every possible generator indicator. Unrecognized generator-specific fields and signed C2PA / Content Credentials may remain. ExifTool cannot guarantee their complete removal.
+The Dolphin actions invoke `kim_metadata_workflow.py` directly (`kim_all stripmeta` delegates to the same controller). Default mode `all` removes ordinary metadata fields while deliberately preserving embedded ICC color profiles and EXIF Orientation. It is not a byte-level removal of every metadata field. KIMng validates the resulting image and retained profile information before publication. `gps` removes recognized coordinate fields; `ai` removes recognized AI-generation fields, including IPTC AI prompts, prompt-writer name, AI system and AI system version. The DigitalSourceType field is removed only when it contains a recognized AI classification, not an unrelated classification. `--remove-ai` combines recognized AI-field removal with `all` or `gps`. Interactive mode selects a mode and creates copies.
+Each mode requires Review Changes. Outputs default beside each source, with an optional shared
+destination for copies. A named preset can update originals only after separate confirmation. GPS removal targets recognized coordinate fields; other metadata and visible scene details may still reveal a location. AI removal targets recognized AI-generation metadata, not every possible generator indicator. Unrecognized generator-specific fields and signed C2PA / Content Credentials may remain. ExifTool cannot guarantee their complete removal.
 
 ### `tiffjoin`
 
@@ -792,11 +811,19 @@ Joins selected images/frames in selection order into a multi-page TIFF. Prompts 
 ### `timeshift`
 
 ```sh
-kim_all timeshift --offset [+|-]HH:MM:SS [--fields all|capture] -- IMAGE...
-kim_all timeshift --interactive -- IMAGE...
+python3 kim_date_dialog.py timeshift --offset [+|-]HH:MM:SS [--fields all|capture] -- IMAGE...
+python3 kim_date_dialog.py timeshift --interactive -- IMAGE...
 ```
 
-Adds or subtracts the fixed offset from camera date tags. `all` (default) shifts `DateTimeOriginal`, `CreateDate`, and `ModifyDate`; `capture` shifts only `DateTimeOriginal`. Subsecond and timezone-offset tags remain unchanged, as do GPS timestamps and filesystem modification time. This shifts a camera’s wall-clock values; it does not convert time zones or reinterpret local time as UTC. With `--interactive`, the unified Qt date dialog handles the selected images. Date-action output labels such as `_dated` and `_location` are not controlled by the general Output Filenames affix settings.
+`kim_all timeshift` delegates to `kim_date_dialog.py`. Adds or subtracts a fixed wall-clock offset from existing EXIF clocks.
+`all` (the default) includes `DateTimeOriginal`, `CreateDate`, and
+`ModifyDate`. `capture` includes only `DateTimeOriginal`. Subseconds,
+camera offsets, GPS timestamps, and file modification times are preserved.
+The named preset opens Review Changes. `--interactive` opens the Qt
+capture-date adjustment controls. Explicit `timeshift` and `datesync`
+presets use their configured affix labels. The interactive date editor
+uses the fixed `dated` label.
+
 
 ### `webexport`
 
