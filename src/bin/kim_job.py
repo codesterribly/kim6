@@ -283,8 +283,7 @@ def completion_decision(
         show_report = False
     else:
         show_report = (
-            actionable
-            or preferences.report_mode == 'always'
+            preferences.report_mode == 'always'
             or (
                 preferences.report_mode == 'issues'
                 and issues
@@ -641,7 +640,7 @@ def create_job_progress_dialog(
     Keep Qt imports local so headless job accounting and
     execution do not acquire a mandatory GUI dependency.
     """
-    from PySide6.QtCore import Qt, Signal
+    from PySide6.QtCore import Qt, Signal, QTimer
     from PySide6.QtWidgets import (
         QDialog, QLabel, QProgressBar, QVBoxLayout,
         QHBoxLayout, QGridLayout, QPushButton,
@@ -677,6 +676,10 @@ def create_job_progress_dialog(
             self.source_directory = QLabel('')
             self.source_directory.setTextFormat(Qt.PlainText)
             self.source_directory.setWordWrap(True)
+            self.source_directory.setSizePolicy(
+                QSizePolicy.Preferred,
+                QSizePolicy.Minimum,
+            )
             self.source_directory.setTextInteractionFlags(
                 Qt.TextSelectableByMouse
                 | Qt.TextSelectableByKeyboard
@@ -749,15 +752,42 @@ def create_job_progress_dialog(
 
         def _fit_visible_progress(self):
             layout = self.layout()
+
+            if self.source_directory.isVisible():
+                margins = layout.contentsMargins()
+
+                available = max(
+                    1,
+                    self.width() - margins.left() - margins.right(),
+                )
+
+                required = self.source_directory.heightForWidth(
+                    available
+                )
+
+                self.source_directory.setMinimumHeight(
+                    max(
+                        self.source_directory.fontMetrics().height(),
+                        required,
+                    )
+                )
+
             layout.invalidate()
             layout.activate()
 
             minimum = layout.minimumSize()
+            height = minimum.height()
 
-            self.setMinimumHeight(minimum.height())
+            if layout.hasHeightForWidth():
+                height = max(
+                    height,
+                    layout.heightForWidth(self.width()),
+                )
 
-            if self.height() < minimum.height():
-                self.resize(self.width(), minimum.height())
+            self.setMinimumHeight(height)
+
+            if self.height() < height:
+                self.resize(self.width(), height)
         def setLabelText(self,text): self.label.setText(text)
         def setStatusText(self, text):
             self.status_label.setText(text)
@@ -807,6 +837,26 @@ def create_job_progress_dialog(
 
             self.accounting.show()
             self._fit_visible_progress()
+
+            if not getattr(self, '_initial_progress_fit', False):
+                self._initial_progress_fit = True
+                QTimer.singleShot(0, self._fit_visible_progress)
+
+        def resizeEvent(self, event):
+            super().resizeEvent(event)
+
+            if hasattr(self, 'source_directory'):
+                self.source_directory.setMinimumHeight(0)
+
+                if not getattr(self, '_progress_refit_pending', False):
+                    self._progress_refit_pending = True
+
+                    def refit():
+                        self._progress_refit_pending = False
+                        if self.isVisible():
+                            self._fit_visible_progress()
+
+                    QTimer.singleShot(0, refit)
 
         def cancel(self):
             if self.finished_job or self.cancelling:
@@ -1359,14 +1409,28 @@ def present_batch_completion(
     # A zero per-file failure count does not prove that
     # execution itself completed without errors.
     if force_report or failed or diagnostics:
-        from dataclasses import replace
+        if preferences.report_mode != 'never':
+            from dataclasses import replace
 
-        decision = replace(
-            decision,
-            show_report=True,
-            show_destinations=preferences.show_destinations,
-            expand_details=preferences.expand_details,
-        )
+            decision = replace(
+                decision,
+                show_report=True,
+                show_destinations=preferences.show_destinations,
+                expand_details=preferences.expand_details,
+            )
+        else:
+            print(
+                batch_result_heading(report),
+                file=sys.stderr,
+            )
+
+            for label, count in batch_result_rows(report):
+                print(f'{label}: {count}', file=sys.stderr)
+
+            details = batch_result_details(report)
+
+            if details:
+                print(details, file=sys.stderr)
 
     message = batch_result_heading(report) + '. '
     message += '; '.join(

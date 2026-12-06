@@ -1513,7 +1513,10 @@ def build_plan(operation,policy,files,config=None,seeds=None,progress=lambda *_:
                                 Path(source).name,
                                 '(no output)' if skipped else Path(target).name,
                                 '' if skipped else str(Path(target).parent),
-                                entry.get('skip_reason',entry['input_format']+' → '+config['format'].upper()) if skipped else entry['input_format']+' → '+config['format'].upper(),
+                                conversion_action_text(
+                                    entry['input_format'],
+                                    config['format'],
+                                ),
                                 'Skipped' if skipped else ('Replace file' if entry['publication']=='overwrite' else 'Create file')
                             ]]
                     if identity(source)!=entry['identity']: raise ValueError('Source changed during inspection; review a fresh plan.')
@@ -2358,6 +2361,29 @@ STRIP_MODE_SHORT_NOTES = {
 }
 
 
+def conversion_display_format(value):
+    """Display image format names independently of filename suffixes."""
+    name = str(value or 'Image').upper()
+
+    return {
+        'JPG': 'JPEG',
+        'JPE': 'JPEG',
+        'JFIF': 'JPEG',
+        'TIF': 'TIFF',
+        'JP2': 'JPEG 2000',
+    }.get(name, name)
+
+
+def conversion_action_text(input_format, output_format):
+    original = conversion_display_format(input_format)
+    planned = conversion_display_format(output_format)
+
+    if original == planned:
+        return 'Already ' + planned
+
+    return original + ' → ' + planned
+
+
 def format_plan_row(entry, mode):
     """Summarize each inspected metadata operation for Review Changes."""
     status = entry['status']
@@ -3061,26 +3087,30 @@ def qt_classes():
                 parent.resize_rights_review()
 
         def prepare_progressive_table(self, operation='convert'):
-            if operation not in ('convert', 'webexport'):
+            if operation not in ('convert', 'webexport', 'strip'):
                 raise ValueError('Unsupported progressive review operation')
 
             self.table.setColumnCount(5)
             self.table.setHorizontalHeaderLabels((
                 'Original',
                 'Planned',
-                'Destination',
+                'Metadata found' if operation == 'strip' else 'Destination',
                 'Action',
                 'Status',
             ))
 
             if self._review_column_operation != operation:
-                settings_name = (
-                    'WebExportReview'
-                    if operation == 'webexport'
-                    else 'ConvertReview'
-                )
+                settings_name = {
+                    'webexport': 'WebExportReview',
+                    'convert': 'ConvertReview',
+                    'strip': 'StripReviewV3',
+                }[operation]
 
-                defaults = [300, 230, 200, 120, 88]
+                defaults = (
+                    [280, 240, 190, 170, 88]
+                    if operation == 'strip'
+                    else [300, 230, 200, 120, 88]
+                )
 
                 configure_review_columns(
                     self.table, settings_name, defaults,
@@ -3089,7 +3119,9 @@ def qt_classes():
 
                 self._review_column_operation = operation
 
-            self.table.setColumnHidden(2, True)
+            self.table.setColumnHidden(
+                2, operation != 'strip'
+            )
             self.table.verticalHeader().hide()
 
             header = self.table.horizontalHeader()
@@ -3267,6 +3299,11 @@ def qt_classes():
             operation = context['operation']
             config = context['config']
 
+            if operation == 'strip':
+                return tuple(
+                    format_plan_row(entry, config['mode'])
+                )
+
             if status == 'change':
                 planned = Path(entry['target']).name
                 destination = str(Path(entry['target']).parent)
@@ -3281,10 +3318,9 @@ def qt_classes():
 
             if status != 'error':
                 if operation == 'convert':
-                    action = (
-                        str(entry.get('input_format') or 'Image').upper()
-                        + ' → '
-                        + config['format'].upper()
+                    action = conversion_action_text(
+                        entry.get('input_format'),
+                        config['format'],
                     )
                 elif operation == 'webexport':
                     action = entry.get('action_text', '')
@@ -3400,7 +3436,9 @@ def qt_classes():
                 or plan.get('config', {}).get('recipe')
             )
 
-            progressive = plan['operation'] in ('convert', 'webexport')
+            progressive = plan['operation'] in (
+                'convert', 'webexport', 'strip'
+            )
 
             if progressive:
                 if (
@@ -3426,9 +3464,12 @@ def qt_classes():
             self.rights_issue.clear()
             self.rights_issue.hide()
 
-            self._conversion_rows = entries if progressive else []
+            self._conversion_rows = (
+                entries if plan['operation'] in ('convert', 'webexport')
+                else []
+            )
             self.impact_details.setVisible(
-                progressive
+                plan['operation'] in ('convert', 'webexport')
                 and self.impact_details_button.isChecked()
             )
 
@@ -4076,7 +4117,7 @@ def qt_classes():
                     flush()
 
             progressive = self.arguments[0] in (
-                'convert', 'webexport'
+                'convert', 'webexport', 'strip'
             )
 
             try:
@@ -4491,7 +4532,7 @@ def qt_classes():
 
             config, seeds = self.requested_outputs()
 
-            if self.spec['operation'] in ('convert', 'webexport'):
+            if self.spec['operation'] in ('convert', 'webexport', 'strip'):
                 reuse_review_table = (
                     bool(self.conversion_cache)
                     and self.view.resume_progressive_review(

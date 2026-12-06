@@ -3243,6 +3243,12 @@ class RotateBatchDialog(QDialog):
 
         self.naming = dict(load_transform_affixes() if naming is None else naming)
 
+        from kim_settings_file import read_workflow_planning_preferences
+
+        self.collision_policy = (
+            read_workflow_planning_preferences()["collision_policy"]
+        )
+
         self.setWindowTitle('KIMng - Rotate images')
         self.resize(970, 630)
         self.setMinimumWidth(790)
@@ -3799,6 +3805,7 @@ class RotateBatchDialog(QDialog):
         import os
         from kim_jpeg_lossless import plan_lossless_transform, verify_rotate_plan
         from kim_preview import absolute, allocate_derivative, base_entry, finish_entry
+        from kim_destination import CollisionSkippedError, CollisionBlockedError
 
         policy = self.selected_policy()
         directory, dest_error = self.validate_destination()
@@ -3812,6 +3819,7 @@ class RotateBatchDialog(QDialog):
         excluded_entries = []
         review_rows = []
         errors = []
+        collision_blocked = False
 
         for row in self.rows:
             angle = self.selected_angle(row)
@@ -3828,6 +3836,7 @@ class RotateBatchDialog(QDialog):
             loss_plan = None
             target = None
             row_error = None
+            collision_skip = None
 
             try:
                 entry = base_entry(source, preserve_alias=(policy == 'create'))
@@ -3869,6 +3878,7 @@ class RotateBatchDialog(QDialog):
                         os.path.basename(proposed),
                         os.path.dirname(proposed),
                         reserved,
+                        collision_policy=self.collision_policy,
                     )
                     if absolute(target) in selected:
                         raise ValueError('Output aliases a selected source')
@@ -3885,6 +3895,23 @@ class RotateBatchDialog(QDialog):
                     entry['preservation'] = loss_plan.preservation
                 finish_entry(entry, target, policy)
                 entries.append(entry)
+            except CollisionSkippedError as exc:
+                collision_skip = str(exc)
+                target = None
+
+                excluded_entries.append({
+                    'source': entry['source'],
+                    'identity': entry['identity'],
+                    'status': 'skip',
+                    'reason': collision_skip,
+                    'collision_skip': True,
+                })
+
+            except CollisionBlockedError as exc:
+                collision_blocked = True
+                row_error = str(exc)
+                errors.append(f'{os.path.basename(source)}: {exc}')
+
             except Exception as exc:
                 row_error = str(exc)
                 errors.append(f'{os.path.basename(source)}: {exc}')
@@ -3897,7 +3924,9 @@ class RotateBatchDialog(QDialog):
             review_rows.append({
                 'source': source,
                 'original': row.get('source'),
-                'result': row.get('output_image'),
+                'result': (
+                    None if collision_skip else row.get('output_image')
+                ),
                 'orig_dims': orig_dims,
                 'result_dims': result_dims,
                 'angle': angle,
@@ -3913,9 +3942,10 @@ class RotateBatchDialog(QDialog):
                 'target': target,
                 'policy': policy,
                 'error': row_error,
+                'collision_skip': collision_skip,
             })
 
-        if not entries:
+        if not entries or collision_blocked:
             return None, review_rows, errors
 
         plan = {
@@ -4043,8 +4073,17 @@ class RotateReviewDialog(QDialog):
 
         self.destination = (
             plan.get('config', {}).get('destination', '')
-            if plan else ''
+            if plan
+            else (
+                parent.selected_destination()
+                if parent is not None
+                and hasattr(parent, 'selected_destination')
+                else ''
+            )
         )
+
+        self.requested_destination = None
+        self.destination_dirty = False
 
         title = window_title or review_title('Rotate')
         self.setWindowTitle(title)
@@ -4100,6 +4139,7 @@ class RotateReviewDialog(QDialog):
         ready_count = 0
         partial_count = 0
         blocked_count = 0
+        skipped_count = 0
 
         method_labels = {
             'lossless': 'Lossless',
@@ -4114,6 +4154,9 @@ class RotateReviewDialog(QDialog):
             if error:
                 status = BLOCKED
                 blocked_count += 1
+            elif item.get('collision_skip'):
+                status = 'Skipped'
+                skipped_count += 1
             elif item.get('preservation_class') == PARTIAL or item_warnings:
                 status = PARTIAL
                 partial_count += 1
@@ -4122,9 +4165,13 @@ class RotateReviewDialog(QDialog):
                 ready_count += 1
 
             raw_method = item.get('method', '')
-            method_display = method_labels.get(
-                raw_method,
-                item.get('method_summary') or raw_method or 'Unavailable',
+            method_display = (
+                'Not applied'
+                if item.get('collision_skip')
+                else method_labels.get(
+                    raw_method,
+                    item.get('method_summary') or raw_method or 'Unavailable',
+                )
             )
 
             values = (
@@ -4145,6 +4192,7 @@ class RotateReviewDialog(QDialog):
                 item.get('method_summary', ''),
                 item.get('method_reason', ''),
                 *item_warnings,
+                item.get('collision_skip') or '',
                 error or '',
             )))
 
@@ -4171,13 +4219,15 @@ class RotateReviewDialog(QDialog):
             parts.append(f'{ready_count} Ready')
         if partial_count:
             parts.append(f'{partial_count} Partial')
+        if skipped_count:
+            parts.append(f'{skipped_count} Skipped')
         if blocked_count:
             parts.append(f'{blocked_count} Blocked')
         if not parts:
             parts.append('0 Ready')
 
         summary_line = '; '.join(parts) + '.'
-        if blocked_count and actionable_count:
+        if blocked_count and actionable_count and self.plan is not None:
             summary_line += ' Only Ready and Partial images will be processed.'
 
         counts = QLabel(summary_line)
@@ -4237,7 +4287,10 @@ class RotateReviewDialog(QDialog):
 
             item = self.review_rows[row]
 
-            self.review_preview.request(item)
+            if item.get('collision_skip'):
+                self.review_preview.clear()
+            else:
+                self.review_preview.request(item)
 
             item_warnings = list(item.get('warnings') or ())
             detail_lines = [
@@ -4250,11 +4303,17 @@ class RotateReviewDialog(QDialog):
                 'Action: ' + item.get('rotation_label', ''),
                 'Status: ' + (
                     BLOCKED if item.get('error')
+                    else 'Skipped' if item.get('collision_skip')
                     else (PARTIAL if (item.get('preservation_class') == PARTIAL or item_warnings) else FULL)
                 ),
-                'Method: ' + item.get('method_summary', ''),
+                'Method: ' + (
+                    'Not applied' if item.get('collision_skip')
+                    else item.get('method_summary', '')
+                ),
             ]
-            if item_warnings:
+            if item.get('collision_skip'):
+                detail_lines.append(item['collision_skip'])
+            elif item_warnings:
                 detail_lines.extend('Notice: ' + w for w in item_warnings)
             elif item.get('method_reason'):
                 detail_lines.append(item['method_reason'])
@@ -4286,7 +4345,37 @@ class RotateReviewDialog(QDialog):
             Qt.TextSelectableByMouse
         )
 
-        outer.addWidget(self.destination_label)
+        if self.policy == 'create':
+            from kim_review_ui import DestinationControls
+
+            initial_folder = (
+                str(Path(self.review_rows[0]['source']).parent)
+                if self.review_rows else str(Path.home())
+            )
+
+            self.destination_controls = DestinationControls(
+                self.destination,
+                initial_folder,
+                'Choose output destination',
+                parent=self,
+            )
+
+            self.destination_controls.edited.connect(
+                self.invalidate_destination
+            )
+
+            self.destination_controls.submitted.connect(
+                self.submit_destination
+            )
+
+            self.destination_controls.entry.editingFinished.connect(
+                self.destination_controls.submit
+            )
+
+            outer.addWidget(self.destination_controls)
+        else:
+            self.destination_controls = None
+            outer.addWidget(self.destination_label)
 
         # Keep the established verifier's diagnostic target.
         self.summary = QLabel()
@@ -4320,9 +4409,41 @@ class RotateReviewDialog(QDialog):
         outer.addLayout(buttons)
 
 
+    def invalidate_destination(self):
+        self.destination_dirty = True
+
+        if hasattr(self, 'apply_button'):
+            self.apply_button.setEnabled(False)
+
+    def submit_destination(self, directory):
+        if self.requested_destination is not None:
+            return
+
+        if directory == self.destination:
+            self.destination_dirty = False
+            self.destination_controls.set_current(directory)
+
+            self.apply_button.setEnabled(
+                self.plan is not None
+                and bool(self.plan.get('entries'))
+            )
+            return
+
+        self.destination_dirty = True
+        self.apply_button.setEnabled(False)
+        self.requested_destination = directory
+
+        # End this review before constructing its replacement.
+        # Its old plan and preview worker cannot authorize output.
+        self.done(132)
+
     def approve_changes(self):
         from PySide6.QtWidgets import QMessageBox
         from kim_jpeg_lossless import verify_rotate_plan
+
+        if self.destination_dirty:
+            self.apply_button.setEnabled(False)
+            return
 
         if self.plan is None:
             self.apply_button.setEnabled(False)
@@ -4394,6 +4515,7 @@ def _capture_transform_request(dialog, operation):
         'config': config,
         'destination': directory or '',
         'selections': selections,
+        'collision_policy': dialog.collision_policy,
     }
 
 
@@ -4409,6 +4531,77 @@ def _bind_transform_outputs(request, plan):
         for entry in plan['entries']
     }
 
+    request['reviewed_collision_skips'] = {
+        logical_absolute(entry['source']): entry['identity']
+        for entry in plan.get('excluded_entries', ())
+        if entry.get('collision_skip') is True
+    }
+
+
+def _review_transform_configuration(
+    dialog, operation, *, verifier, review_options=None
+):
+    """Review an accepted transformation configuration.
+
+    Destination changes invalidate the old plan and rebuild
+    both the authoritative request and the displayed review.
+    """
+    from kim_image_encoding import verify_image_approval_against_request
+
+    options = dict(review_options or {})
+
+    while True:
+        request = _capture_transform_request(
+            dialog, operation
+        )
+
+        plan, review_rows, errors = dialog.build_review_plan()
+
+        _bind_transform_outputs(request, plan)
+
+        review = RotateReviewDialog(
+            dialog,
+            plan,
+            review_rows,
+            errors,
+            **options,
+        )
+
+        review_rc = review.exec()
+
+        if review_rc == 132:
+            selected = review.requested_destination
+
+            if selected is None:
+                raise ValueError(
+                    'Missing requested transformation destination.'
+                )
+
+            dialog.destination_entry.setText(selected)
+            dialog.update_output_controls()
+
+            # The next iteration produces a new plan.
+            # No approval from the previous review survives.
+            continue
+
+        if review_rc == 131:
+            return None
+
+        if review_rc != QDialog.Accepted:
+            return {'status': 'cancelled'}
+
+        verifier(plan)
+
+        verify_image_approval_against_request(
+            plan, request
+        )
+
+        return {
+            'status': 'approved',
+            'plan': plan,
+            'request': request,
+        }
+
 
 def run_rotate_batch_workflow(preset, files, *, destination='', naming=None):
     """Run native Rotate configuration -> mandatory Review Changes -> approved plan."""
@@ -4421,20 +4614,16 @@ def run_rotate_batch_workflow(preset, files, *, destination='', naming=None):
         if dialog.exec() != QDialog.Accepted:
             return {'status': 'cancelled'}
 
-        request = _capture_transform_request(dialog, 'rotate-batch')
-        plan, review_rows, errors = dialog.build_review_plan()
-        _bind_transform_outputs(request, plan)
-        review = RotateReviewDialog(dialog, plan, review_rows, errors)
-        review_rc = review.exec()
-        if review_rc == 131:
-            continue
-        if review_rc != QDialog.Accepted:
-            return {'status': 'cancelled'}
+        outcome = _review_transform_configuration(
+            dialog,
+            'rotate-batch',
+            verifier=verify_rotate_plan,
+        )
 
-        verify_rotate_plan(plan)
-        from kim_image_encoding import verify_image_approval_against_request
-        verify_image_approval_against_request(plan, request)
-        return {'status': 'approved', 'plan': plan, 'request': request}
+        if outcome is None:
+            continue
+
+        return outcome
 
 
 class FlipBatchDialog(QDialog):
@@ -4451,6 +4640,12 @@ class FlipBatchDialog(QDialog):
         from kim_transform import load_transform_affixes
 
         self.naming = dict(load_transform_affixes() if naming is None else naming)
+
+        from kim_settings_file import read_workflow_planning_preferences
+
+        self.collision_policy = (
+            read_workflow_planning_preferences()["collision_policy"]
+        )
         if preset not in ('flip', 'flop') or not files:
             raise ValueError('Invalid Flip and Flop configuration selection')
 
@@ -4826,6 +5021,7 @@ class FlipBatchDialog(QDialog):
         import os
         from kim_jpeg_lossless import plan_lossless_transform
         from kim_preview import absolute, allocate_derivative, base_entry, finish_entry
+        from kim_destination import CollisionSkippedError, CollisionBlockedError
 
         policy = self.selected_policy()
         directory, dest_error = self.validate_destination()
@@ -4839,6 +5035,7 @@ class FlipBatchDialog(QDialog):
         excluded_entries = []
         review_rows = []
         errors = []
+        collision_blocked = False
 
         for row in self.rows:
             mode = row['mode']
@@ -4855,6 +5052,7 @@ class FlipBatchDialog(QDialog):
             loss_plan = None
             target = None
             row_error = None
+            collision_skip = None
 
             try:
                 entry = base_entry(source, preserve_alias=(policy == 'create'))
@@ -4899,6 +5097,7 @@ class FlipBatchDialog(QDialog):
                         os.path.basename(proposed),
                         os.path.dirname(proposed),
                         reserved,
+                        collision_policy=self.collision_policy,
                     )
                     if absolute(target) in selected:
                         raise ValueError('Output aliases a selected source')
@@ -4915,6 +5114,23 @@ class FlipBatchDialog(QDialog):
                     entry['preservation'] = loss_plan.preservation
                 finish_entry(entry, target, policy)
                 entries.append(entry)
+            except CollisionSkippedError as exc:
+                collision_skip = str(exc)
+                target = None
+
+                excluded_entries.append({
+                    'source': entry['source'],
+                    'identity': entry['identity'],
+                    'status': 'skip',
+                    'reason': collision_skip,
+                    'collision_skip': True,
+                })
+
+            except CollisionBlockedError as exc:
+                collision_blocked = True
+                row_error = str(exc)
+                errors.append(f'{os.path.basename(source)}: {exc}')
+
             except Exception as exc:
                 row_error = str(exc)
                 errors.append(f'{os.path.basename(source)}: {exc}')
@@ -4931,7 +5147,9 @@ class FlipBatchDialog(QDialog):
             review_rows.append({
                 'source': source,
                 'original': row.get('source'),
-                'result': row.get('output_image'),
+                'result': (
+                    None if collision_skip else row.get('output_image')
+                ),
                 'orig_dims': orig_dims,
                 'result_dims': result_dims,
                 'mode': mode,
@@ -4947,9 +5165,10 @@ class FlipBatchDialog(QDialog):
                 'target': target,
                 'policy': policy,
                 'error': row_error,
+                'collision_skip': collision_skip,
             })
 
-        if not entries:
+        if not entries or collision_blocked:
             return None, review_rows, errors
 
         plan = {
@@ -5323,6 +5542,12 @@ def resize_output_review(
 
     policy = "create"
     cache_dir = Path(cache_dir)
+
+    from kim_settings_file import read_workflow_planning_preferences
+
+    collision_policy = (
+        read_workflow_planning_preferences()["collision_policy"]
+    )
 
     filter_labels = {
         'auto': 'Automatic (ImageMagick default)',
@@ -6147,11 +6372,6 @@ def resize_output_review(
 
         try:
             from kim_preview import replan_review_destinations
-            from kim_settings_file import read_workflow_planning_preferences
-
-            collision_policy = (
-                read_workflow_planning_preferences()["collision_policy"]
-            )
 
             updated, snapshots = replan_review_destinations(
                 displayed_records,
@@ -6336,29 +6556,22 @@ def flip_output_review(source_target_pairs, operation, *, destination='', naming
         if dialog.exec() != QDialog.Accepted:
             return {'status': 'cancelled'}
 
-        request = _capture_transform_request(dialog, 'transform')
-        plan, review_rows, errors = dialog.build_review_plan()
-        _bind_transform_outputs(request, plan)
-        review = RotateReviewDialog(
+        outcome = _review_transform_configuration(
             dialog,
-            plan,
-            review_rows,
-            errors,
-            window_title=review_title('Flip and Flop'),
-            heading_verb='to transform',
-            action_field_label='Action',
-            plan_verifier=verify_flip_plan,
+            'transform',
+            verifier=verify_flip_plan,
+            review_options={
+                'window_title': review_title('Flip and Flop'),
+                'heading_verb': 'to transform',
+                'action_field_label': 'Action',
+                'plan_verifier': verify_flip_plan,
+            },
         )
-        review_rc = review.exec()
-        if review_rc == 131:
-            continue
-        if review_rc != QDialog.Accepted:
-            return {'status': 'cancelled'}
 
-        verify_flip_plan(plan)
-        from kim_image_encoding import verify_image_approval_against_request
-        verify_image_approval_against_request(plan, request)
-        return {'status': 'approved', 'plan': plan, 'request': request}
+        if outcome is None:
+            continue
+
+        return outcome
 
 
 

@@ -3568,11 +3568,59 @@ def verify_image_approval_against_request(plan, expected_request):
             if settings["action"] == "SKIP"
         }
 
-        if set(excluded_sources) != expected_skips:
-            raise ValueError("Transformation exclusions differ from selected Skip actions.")
+        from kim_preview import identity
 
-        if any(entry.get("status") != "skip" for entry in excluded):
-            raise ValueError("Unexpected transformation exclusion status.")
+        collision_policy = expected_request.get(
+            "collision_policy", "number"
+        )
+
+        if collision_policy not in ("number", "skip", "block"):
+            raise ValueError("Invalid transformation collision preference.")
+
+        collision_skips = expected_request.get(
+            "reviewed_collision_skips", {}
+        )
+
+        if not isinstance(collision_skips, dict):
+            raise ValueError("Invalid reviewed collision exclusions.")
+
+        if collision_skips and collision_policy != "skip":
+            raise ValueError("Collision skips were not authorized.")
+
+        if (
+            set(collision_skips) - set(expected_norm)
+            or set(collision_skips) & expected_skips
+        ):
+            raise ValueError("Unexpected collision exclusion inventory.")
+
+        expected_skips |= set(collision_skips)
+
+        if set(excluded_sources) != expected_skips:
+            raise ValueError(
+                "Transformation exclusions differ from reviewed Skip actions."
+            )
+
+        for entry in excluded:
+            if entry.get("status") != "skip":
+                raise ValueError("Unexpected transformation exclusion status.")
+
+            source = logical_absolute(entry["source"])
+
+            if source in collision_skips:
+                if (
+                    entry.get("collision_skip") is not True
+                    or entry.get("target")
+                    or "publication" in entry
+                    or "destination" in entry
+                    or not entry.get("reason")
+                    or entry.get("identity") != collision_skips[source]
+                    or identity(source) != collision_skips[source]
+                ):
+                    raise ValueError(
+                        "Invalid reviewed collision skip: " + source
+                    )
+            elif entry.get("collision_skip"):
+                raise ValueError("Unexpected automatic collision skip.")
 
         selected_keys = {
             physical_target_key(source)

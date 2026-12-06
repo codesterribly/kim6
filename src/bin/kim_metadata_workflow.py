@@ -350,6 +350,8 @@ def run(args):
         'KIM_AFFIX_AI': 'ai', 'KIM_AFFIX_COPYRIGHT': 'copyright',
     })
     privacy_profile = None
+    effective_remove_ai = args.remove_ai
+
     if is_strip:
         effective_mode = args.mode
         if effective_mode is None:
@@ -366,6 +368,11 @@ def run(args):
                         effective_mode = 'gps'
                     elif strategy == 'selected' and fields == ('ai',):
                         effective_mode = 'ai'
+                    elif strategy == 'selected' and set(fields) == {'gps', 'ai'}:
+                        effective_mode = 'gps'
+                        effective_remove_ai = True
+                    elif strategy == 'except' and not fields:
+                        effective_mode = 'all'
 
                 if (
                     privacy_profile is not None
@@ -399,7 +406,10 @@ def run(args):
 
             if effective_mode is None:
                 effective_mode = 'all'
-        config = {'mode': effective_mode, 'remove_ai': 'true' if args.remove_ai else 'false'}
+        config = {
+            'mode': effective_mode,
+            'remove_ai': 'true' if effective_remove_ai else 'false',
+        }
         if privacy_profile is not None:
             config['privacy_profile_name'] = privacy_profile['name']
         open_settings = False
@@ -442,7 +452,10 @@ def run(args):
             operation=operation, policy=policy, files=files, config=config,
             fixed_strip_mode=is_strip and not args.interactive,
             allow_metadata_exclusion=True, metadata_settings=open_settings,
-            **output_seeds(operation, files, settings, is_strip and args.remove_ai),
+            **output_seeds(
+                operation, files, settings,
+                is_strip and effective_remove_ai,
+            ),
         ))
         outcome = review.exec()
         if outcome != 131:

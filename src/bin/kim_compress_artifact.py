@@ -34,7 +34,7 @@ class CompressionOptions:
     def from_args(cls, jpeg, webp, avif, png, scan, optimize):
         values = tuple(int(value) for value in (jpeg, webp, avif, png))
         if (not all(1 <= value <= 100 for value in values[:3]) or not 0 <= values[3] <= 9
-                or scan not in ('Plane', 'None') or optimize not in ('true', 'false')):
+                or scan not in ('', 'Plane', 'None') or optimize not in ('true', 'false')):
             raise ValueError('Invalid compression preview settings')
         return cls(*values, scan, optimize == 'true')
 
