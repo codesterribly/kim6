@@ -190,21 +190,60 @@ def run_compression_review(
 
     selected = tuple(sources)
 
+    collision_policy = plan['config']['collision_policy']
+
+    if collision_policy not in ('number', 'skip', 'block'):
+        raise ValueError('Invalid Compression collision policy.')
+
+    review_config = {
+        'options': list(option_args),
+        'collision_policy': collision_policy,
+    }
+
     def verify_review(current, directory):
-        from kim_preview import allocate_derivative, derivative_filename_seed, reviewed_inventory
+        from kim_destination import CollisionSkippedError
+        from kim_preview import (
+            allocate_derivative,
+            derivative_filename_seed,
+            reviewed_inventory,
+        )
 
         entries = current['entries']
-        if reviewed_inventory(current, 'compress', policy, {'options': list(option_args)}, selected):
+
+        if reviewed_inventory(
+            current, 'compress', policy, review_config, selected
+        ):
             raise ValueError('The compression review contains blocked images.')
+
         verify_plan(current)
+
         reserved = set()
+
         for entry in entries:
             source = entry['source']
             seed = derivative_filename_seed(source, affix, position)
-            target, snapshot = allocate_derivative(source, seed, directory, reserved)
-            if (entry['status'] != 'change' or entry['publication'] != 'create'
-                    or target != entry['target'] or snapshot != entry['destination']):
-                raise ValueError('Compression output changed after review.')
+
+            try:
+                target, snapshot = allocate_derivative(
+                    source, seed, directory, reserved,
+                    collision_policy=collision_policy,
+                )
+            except CollisionSkippedError:
+                if entry['status'] != 'skip' or entry.get('target'):
+                    raise ValueError(
+                        'Compression collision changed after review.'
+                    )
+                continue
+
+            if (
+                entry['status'] != 'change'
+                or entry.get('publication') != 'create'
+                or target != entry.get('target')
+                or snapshot != entry.get('destination')
+            ):
+                raise ValueError(
+                    'Compression output changed after review.'
+                )
 
     records = compression_review_records(plan)
 
@@ -480,7 +519,7 @@ def run_compression_review(
     preview_note.setWordWrap(True)
     layout.addWidget(preview_note)
 
-    blocked = sum(record[2] != "Ready" for record in records)
+    blocked = sum(record[2] == "Blocked" for record in records)
     results = {}
     unavailable = {}
     originals = {}
@@ -598,9 +637,19 @@ def run_compression_review(
 
     def update_summary():
         blocked_total = blocked + len(errors)
-        ready = len(records) - blocked_total
+        skipped = sum(
+            record[2] == "Skipped" and index not in errors
+            for index, record in enumerate(records)
+        )
+        ready = sum(
+            record[2] == "Ready" and index not in errors
+            for index, record in enumerate(records)
+        )
 
         message = f"{ready} Ready"
+
+        if skipped:
+            message += f"; {skipped} Skipped"
 
         if blocked_total:
             message += f"; {blocked_total} Blocked"
@@ -616,7 +665,7 @@ def run_compression_review(
         summary.setText(message)
 
         apply.setEnabled(
-            bool(records)
+            ready > 0
             and not blocked
             and not errors
             and not destination_dirty
@@ -624,7 +673,10 @@ def run_compression_review(
         )
 
     def receive_original(index, image):
-        if dialog.pending_result is not None:
+        if (
+            dialog.pending_result is not None
+            or records[index][2] != "Ready"
+        ):
             return
 
         if not image.isNull():
@@ -645,7 +697,10 @@ def run_compression_review(
             update_details()
 
     def receive_unavailable(index, message):
-        if dialog.pending_result is not None:
+        if (
+            dialog.pending_result is not None
+            or records[index][2] != "Ready"
+        ):
             return
 
         unavailable[index] = message
@@ -659,7 +714,10 @@ def run_compression_review(
         update_summary()
 
     def receive_preview(index, pair, error):
-        if dialog.pending_result is not None:
+        if (
+            dialog.pending_result is not None
+            or records[index][2] != "Ready"
+        ):
             return
         unavailable.pop(index, None)
         originals.pop(index, None)
@@ -795,7 +853,7 @@ def run_compression_review(
         destination = selected
 
         blocked = sum(
-            record[2] != "Ready"
+            record[2] == "Blocked"
             for record in records
         )
 
@@ -879,7 +937,12 @@ def run_compression_review(
                 check_source(Path(source), source_identity)
             except (OSError, ValueError) as error:
                 results.pop(index, None)
-                receive_preview(index, None, str(error))
+                errors[index] = str(error)
+                table.item(index, 2).setText("Blocked")
+                table.item(index, 2).setToolTip(str(error))
+
+        update_summary()
+
         if not apply.isEnabled():
             return
         try:

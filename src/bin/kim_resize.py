@@ -286,8 +286,15 @@ def run_resize_controller(argv: list[str]) -> int:
 
     _app = QApplication.instance() or QApplication(sys.argv[:1])
 
+    from kim_settings_file import read_processing_preferences
+
+    try:
+        default_filter = read_processing_preferences()["resize_filter"]
+    except (OSError, ValueError):
+        default_filter = "auto"
+
     geometry = req["scale"]
-    resize_filter = "auto"
+    resize_filter = default_filter
     auto_orient = bool(req["percent"])
 
     approved_plan: dict | None = None

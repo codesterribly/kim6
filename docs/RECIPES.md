@@ -1,5 +1,12 @@
 # Recipes: Reusable Image Workflows
 
+**Do it once. Save the Recipe. Never do it manually again.**
+
+You have 400 images to resize, convert, watermark, and organize.
+You could repeat those operations manually. Or you could save the
+whole workflow as a Recipe and let KIMng handle the repetition.
+
+
 Recipes let you combine image operations into a saved workflow and run them directly from **Dolphin's KIMng - Recipes menu**. A Recipe can process one image or an entire batch. KIMng previews every planned output before processing, and **Recipes never modify or overwrite your original images**.
 
 ## Start in Dolphin
@@ -15,6 +22,22 @@ Recipes let you combine image operations into a saved workflow and run them dire
 Generated images are saved in the reviewed destination folder (for example, a `Web/`, `Proofs/Project/`, or `By Date/YYYY/YYYY-MM-DD/` subfolder beside your originals, or a custom directory chosen in the Runner). Your original files remain untouched.
 
 ![KIMng recipe selection and runner](images/screenshots/11-run-recipe.png)
+
+## Finding and organizing Recipes
+
+Use Recipe Editor to browse the built-in and saved Recipe library.
+Search using Recipe names, descriptions and folder organization.
+
+Built-in Recipes can be duplicated when you need an editable version.
+Saved Recipes can be organized in folders and configured for eligible
+Dolphin shortcuts.
+
+Run a saved Recipe through Dolphin or the Recipe Editor. Review the
+selected source images, Recipe settings and exact planned outputs
+before processing.
+
+Changing run-time answers does not alter the saved Recipe. All Recipe
+processing remains derivative-only.
 
 ## Fixed Recipes and Recipes that ask questions
 

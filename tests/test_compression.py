@@ -63,7 +63,7 @@ def _install_compression_test_seam():
                     return
                 dialog.fields["jpeg_quality"].setValue(85)
                 dialog.fields["png"].setValue(6)
-                dialog.fields["progressive"].setChecked(True)
+                dialog.fields["progressive"].setCurrentIndex(dialog.fields["progressive"].findData("Plane"))
                 dialog.fields["optimize"].setChecked(True)
                 review.click()
 

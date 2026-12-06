@@ -158,7 +158,7 @@ class ConsumerIntegrationTests(unittest.TestCase):
         combo.model.return_value.item.side_effect = items.__getitem__
         settings = SimpleNamespace(fields={'format': combo}, apply=Mock(), message=Mock())
         listing = 'JPEG* rw- JPEG\nJXL* JXL r-- JPEG XL\nPNG PNG bad invalid entry\n'
-        with patch('shutil.which', return_value='/test/identify'), patch(
+        with patch('shutil.which', side_effect={'identify': '/test/identify'}.get), patch(
                 'subprocess.run', return_value=CompletedProcess([], 0, listing, '')) as probe:
             self.assertTrue(ActionDialog.configure_convert_formats(settings))
         self.assertEqual(probe.call_args.args[0], ['/test/identify', '-list', 'format'])
@@ -172,28 +172,41 @@ class ConsumerIntegrationTests(unittest.TestCase):
         with self.assertRaises(FileNotFoundError):
             conversion_plan(entry, {'format': 'jpeg'}, listing)
         for fmt in ('jxl', 'png'):
-            with self.assertRaisesRegex(ValueError, 'Requested encoder is unavailable'):
+            with patch('kim_image_encoding.reference_jxl_available', return_value=False), \
+                    self.assertRaisesRegex(ValueError, 'Requested encoder is unavailable'):
                 conversion_plan(entry, {'format': fmt}, listing)
 
-    def test_optional_encoder_registry_probe_is_once_per_dispatcher_batch(self):
-        import base64
-        from support import Workspace
+    def test_optional_encoder_registry_probe_is_once_per_reviewed_batch(self):
+        import subprocess
+        from unittest.mock import patch
+        import kim_convert
+        import kim_image_encoding as encoding
+        import kim_preview as preview
 
-        work = Workspace()
-        self.addCleanup(work.close)
-        work.env['KIM_POLICY'] = 'create'
-        first = work.ppm('input/first.ppm')
-        second = work.ppm('input/second.ppm')
-        bogus_output = base64.b64encode(first.read_bytes()).decode('ascii')
-        work.sequence('magick', [
-            {'stdout': 'JP2* JP2 rw+ JPEG 2000\n'},
-            {'output_base64': bogus_output},
-            {'output_base64': bogus_output},
-        ])
-        result = work.python_action('kim_convert.py', '--format', 'jp2', '--jp2-mode', 'lossless',
-                                    '--', first, second)
-        magick = [call['argv'] for call in result.calls if call['tool'] == 'magick']
-        self.assertEqual(magick.count(['-list', 'format']), 1)
-        self.assertEqual(sum('jp2:rate=1' in argv for argv in magick), 2)
-        self.assertFalse(first.with_suffix('.jp2').exists())
-        self.assertFalse(second.with_suffix('.jp2').exists())
+        with tempfile.TemporaryDirectory() as folder:
+            sources = [Path(folder) / name for name in ('first.png', 'second.png')]
+            for source in sources:
+                subprocess.run(['magick', '-size', '32x32', 'xc:red', str(source)], check=True)
+            files = list(map(str, sources))
+            args = ['--format', 'jp2', '--jp2-mode', 'lossless', '--', *files]
+            config = kim_convert._build_convert_config('jp2', kim_convert.parse_convert_args(args))
+            seeds = [str(source.with_suffix('.jp2')) for source in sources]
+            with patch.object(preview, 'run_process', wraps=preview.run_process) as probe:
+                plan = preview.build_plan('convert', 'create', files, config, seeds)
+            self.assertEqual(sum(call.args[0] == ['magick', '-list', 'format']
+                                 for call in probe.call_args_list), 1)
+            approved = preview.convert_approval_plan(plan)
+            expected = dict(operation='convert', policy='create', sources=files,
+                            config=config, destination='')
+
+            def invalid(source, destination, **options):
+                destination.write_bytes(source.read_bytes())
+
+            with patch.object(encoding, 'encode_staged_conversion', side_effect=invalid) as encode:
+                result = encoding.execute_reviewed_image_batch(approved, expected_request=expected)
+            self.assertEqual([row['ok'] for row in result], [False, False], result)
+            self.assertEqual(encode.call_count, 2)
+            for call in encode.call_args_list:
+                self.assertIn('jp2:rate=1', call.kwargs['jpeg_flags'])
+            for target in seeds:
+                self.assertFalse(Path(target).exists())

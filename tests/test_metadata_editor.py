@@ -329,7 +329,7 @@ class MetadataEditorPlannerTests(unittest.TestCase):
     def test_registry_contains_only_the_six_canonical_fields(self):
         self.assertEqual(
             ["Title", "Description", "Keywords", "Creator",
-             "Copyright notice", "Usage terms"],
+             "Copyright", "Usage terms"],
             [spec.label for spec in FIELD_SPECS],
         )
         self.assertEqual(64, FIELD_SPECS[0].iim_limit)
@@ -781,63 +781,40 @@ class MetadataEditorQtTests(unittest.TestCase):
         self.assertFalse(any("Apply changes" in button.text() for button in editor.findChildren(QPushButton)))
         self.close_editor(editor)
 
-    def test_horizontal_and_vertical_splitters_resize_persist_and_restore(self):
-        from PySide6.QtCore import QEventLoop, QTimer, Qt
-        temp = tempfile.TemporaryDirectory(prefix="kimng-editor-splitters-")
-        settings_path = Path(temp.name) / "editor.ini"
-        preferences = self.settings_preferences(settings_path)
-        editor = self.make_editor(["complete.jpg"], preferences)
-        editor.resize(1400, 900)
+    def assert_sidebar_layout(self, editor):
+        from PySide6.QtCore import Qt
+
         self.app.processEvents()
-        self.assertEqual(Qt.Horizontal, editor.splitter.orientation())
-        self.assertEqual(Qt.Vertical, editor.image_splitter.orientation())
-        self.assertEqual(2, editor.splitter.count())
-        self.assertEqual(2, editor.image_splitter.count())
-        self.assertIs(editor.image_splitter.widget(0), editor.preview_panel)
-        self.assertIs(editor.image_splitter.widget(1), editor.image_list_panel)
+        self.app.processEvents()
+        self.assertEqual(editor.splitter.orientation(), Qt.Horizontal)
+        self.assertEqual(editor.splitter.count(), 2)
+        self.assertIs(editor.splitter.widget(0), editor.left_panel)
+        self.assertIs(editor.splitter.widget(1), editor.tabs)
         self.assertGreater(editor.splitter.handleWidth(), 0)
-        self.assertGreater(editor.image_splitter.handleWidth(), 0)
+        left, right = editor.splitter.sizes()
+        self.assertAlmostEqual(left, min(round((left + right) * 0.30), left + right - 480), delta=1)
+        self.assertGreaterEqual(right, 480)
+        self.assertTrue(editor.preview.isVisibleTo(editor))
+        self.assertTrue(editor.image_list_panel.isVisibleTo(editor))
+        self.assertLess(editor.preview.geometry().bottom(), editor.image_list_panel.geometry().top())
+        self.assertGreaterEqual(editor.image_list_panel.height(), 120)
+        self.assert_preview_fits_cached_image(editor)
 
-        app = self.app
-        app.processEvents()
-        horizontal_before = editor.splitter.sizes()
-        vertical_before = editor.image_splitter.sizes()
-        self.assert_preview_fits_cached_image(editor)
-        total_width = sum(horizontal_before)
-        total_height = sum(vertical_before)
-        editor.splitter.moveSplitter(min(total_width - 390, horizontal_before[0] + 80), 1)
-        app.processEvents()
-        self.assert_preview_fits_cached_image(editor)
-        editor.image_splitter.moveSplitter(min(total_height - 165, vertical_before[0] + 55), 1)
-        app.processEvents()
-        self.assertNotEqual(horizontal_before, editor.splitter.sizes())
-        self.assertNotEqual(vertical_before, editor.image_splitter.sizes())
-        self.assert_preview_fits_cached_image(editor)
-        moved_horizontal = editor.splitter.sizes()
-        moved_vertical = editor.image_splitter.sizes()
-        wait = QEventLoop()
-        QTimer.singleShot(300, wait.quit)
-        wait.exec()
-        stored = self.settings_preferences(settings_path).settings
-        self.assertEqual(moved_horizontal, [int(x) for x in stored.value(editor.HORIZONTAL_SPLITTER_KEY)])
-        self.assertEqual(moved_vertical, [int(x) for x in stored.value(f'{editor.IMAGE_SPLITTER_KEY}/preview-first')])
-        self.close_editor(editor)
-
-        reopened = self.make_editor(["complete.jpg"], self.settings_preferences(settings_path))
-        for saved, restored in ((moved_horizontal, reopened.splitter.sizes()),
-                                (moved_vertical, reopened.image_splitter.sizes())):
-            self.assertAlmostEqual(saved[0] / sum(saved), restored[0] / sum(restored),
-                                   delta=1 / sum(restored))
-        self.assert_preview_fits_cached_image(reopened)
-        reopened.resize(1400, 900)
-        app.processEvents()
-        for saved, restored in ((moved_horizontal, reopened.splitter.sizes()),
-                                (moved_vertical, reopened.image_splitter.sizes())):
-            for expected, actual in zip(saved, restored):
-                self.assertAlmostEqual(expected, actual, delta=1)
-        self.assert_preview_fits_cached_image(reopened)
-        self.close_editor(reopened)
-        temp.cleanup()
+    def test_responsive_sidebar_recomputes_on_resize_and_reopen(self):
+        with tempfile.TemporaryDirectory(prefix="kimng-editor-sidebar-") as directory:
+            settings_path = Path(directory) / "editor.ini"
+            widths = []
+            for _ in range(2):
+                editor = self.make_editor(["complete.jpg"], self.settings_preferences(settings_path))
+                try:
+                    for width in (1000, 1400):
+                        editor.resize(width, 900)
+                        self.assert_sidebar_layout(editor)
+                        widths.append(editor.left_panel.width())
+                finally:
+                    self.close_editor(editor)
+            self.assertLess(widths[0], widths[1])
+            self.assertEqual(widths[:2], widths[2:])
 
     def test_invalid_saved_splitter_sizes_fall_back_to_visible_panes(self):
         temp = tempfile.TemporaryDirectory(prefix="kimng-editor-invalid-splitter-")
@@ -848,12 +825,7 @@ class MetadataEditorQtTests(unittest.TestCase):
         preferences.settings.sync()
         editor = self.make_editor(["complete.jpg"], self.settings_preferences(settings_path))
         self.app.processEvents()
-        horizontal = editor.splitter.sizes()
-        vertical = editor.image_splitter.sizes()
-        self.assertGreaterEqual(horizontal[0], 220)
-        self.assertGreaterEqual(horizontal[1], 640)
-        self.assertGreaterEqual(vertical[0], 120)
-        self.assertGreaterEqual(vertical[1], 155)
+        self.assert_sidebar_layout(editor)
         self.close_editor(editor)
         temp.cleanup()
 
@@ -869,51 +841,16 @@ class MetadataEditorQtTests(unittest.TestCase):
                         editor.resize(*dimensions)
                         self.assert_preview_fits_cached_image(editor)
 
-                    # A tall preview makes width the limiting dimension.
-                    max_preview = editor.image_splitter.getRange(1)[1]
-                    editor.image_splitter.moveSplitter(max_preview, 1)
-                    editor.splitter.moveSplitter(220, 1)
-                    self.app.processEvents()
-                    before = self.assert_preview_fits_cached_image(editor)
-
-                    for position in (320, 220):
+                    sizes = []
+                    for width, height in ((1000, 1100), (1400, 1100), (1800, 700), (1800, 900)):
+                        editor.resize(width, height)
+                        self.assert_sidebar_layout(editor)
+                        sizes.append(self.assert_preview_fits_cached_image(editor))
+                    self.assertNotEqual(sizes[0], sizes[1])
+                    self.assertNotEqual(sizes[2], sizes[3])
+                    for position in (0, 10000):
                         editor.splitter.moveSplitter(position, 1)
-                        self.app.processEvents()
-                        after = self.assert_preview_fits_cached_image(editor)
-                        self.assertNotEqual(before, after)
-                        before = after
-
-                    # A short preview makes height the limiting dimension.
-                    editor.splitter.moveSplitter(600, 1)
-                    min_preview = editor.image_splitter.getRange(1)[0]
-                    editor.image_splitter.moveSplitter(min_preview, 1)
-                    self.app.processEvents()
-                    before = self.assert_preview_fits_cached_image(editor)
-
-                    for position in (min_preview + 80, min_preview):
-                        editor.image_splitter.moveSplitter(position, 1)
-                        self.app.processEvents()
-                        after = self.assert_preview_fits_cached_image(editor)
-                        self.assertNotEqual(before, after)
-                        before = after
-
-                    # With height limiting, additional width changes
-                    # must not change the rendered image dimensions.
-                    editor.splitter.moveSplitter(700, 1)
-                    self.app.processEvents()
-                    self.assertEqual(
-                        before,
-                        self.assert_preview_fits_cached_image(editor)
-                    )
-
-                    for splitter in (editor.splitter, editor.image_splitter):
-                        for position in (0, 10000):
-                            splitter.moveSplitter(position, 1)
-                            self.assert_preview_fits_cached_image(editor)
-                            self.assertGreaterEqual(editor.splitter.sizes()[0], 220)
-                            self.assertGreaterEqual(editor.splitter.sizes()[1], 640)
-                            self.assertGreaterEqual(editor.image_splitter.sizes()[0], 155)
-                            self.assertGreaterEqual(editor.image_splitter.sizes()[1], 120)
+                        self.assert_sidebar_layout(editor)
                     read.assert_not_called()
                     self.assertIs(cached, editor.previews[editor.paths[0]])
                     self.assertEqual(cache_key, cached.cacheKey())
@@ -932,7 +869,8 @@ class MetadataEditorQtTests(unittest.TestCase):
         editor = self.make_editor(["conflicting_sidecar.jpg", "complete.jpg"])
         editor.resize(1000, 700)
         editor.splitter.moveSplitter(editor.splitter.sizes()[0] + 40, 1)
-        editor.image_splitter.moveSplitter(editor.image_splitter.sizes()[0] + 30, 1)
+        editor.resize(1400, 900)
+        self.assert_sidebar_layout(editor)
         editor.navigate(1)
         editor.navigate(-1)
         self.app.processEvents()
@@ -1156,7 +1094,7 @@ class MetadataEditorQtTests(unittest.TestCase):
         plan = build_plan(editor.paths, editor.records, editor.drafts, "Combined", editor.batch_sessions)
         title_rows = [row for row in plan if row["field"] == "Title"]
         caption_rows = [row for row in plan if row["field"] == "Description"]
-        copyright_rows = [row for row in plan if row["field"] == "Copyright notice"]
+        copyright_rows = [row for row in plan if row["field"] == "Copyright"]
         self.assertEqual(["valid", "valid"], [row["status"] for row in title_rows])
         self.assertEqual({"valid", "noop"}, {row["status"] for row in caption_rows})
         self.assertTrue(any(row["field"] == "Image eligibility" and row["status"] == "blocked"

@@ -52,17 +52,24 @@ class AcceptanceInventoryTests(unittest.TestCase):
                 self.assertEqual(submenu, case["submenu"])
                 self.assertEqual(submenu, case["menu_title"])
                 if command[0] == "python3":
-                    self.assertEqual(
-                        ["python3", "kim_recipe_core.py"],
-                        command[:2],
-                    )
-                    self.assertEqual("recipe-webexport", case["launcher"])
-                    self.assertEqual("webexport", case["route"])
-                    self.assertEqual(command[2:], case["args"])
-                    self.assertEqual(
-                        ["webexport", *command[2:]],
-                        case["dispatcher"],
-                    )
+                    module = command[1]
+                    self.assertTrue((ROOT / "src/bin" / module).is_file())
+                    if module == "kim_recipe_core.py":
+                        web = command[2] == "--web-export"
+                        launcher = "recipe-webexport" if web else "python-recipe"
+                        route = "webexport" if web else "recipe"
+                        args = command[2:]
+                    else:
+                        name = Path(module).stem.removeprefix("kim_")
+                        launcher = "python-" + name
+                        if name in {"transform", "metadata_workflow", "date_dialog"}:
+                            route, *args = command[2:]
+                        else:
+                            route, args = name, command[2:]
+                    self.assertEqual(launcher, case["launcher"])
+                    self.assertEqual(route, case["route"])
+                    self.assertEqual(args, case["args"])
+                    self.assertEqual([route, *args], case["dispatcher"])
                 else:
                     self.assertEqual("kim_all", case["launcher"])
                     self.assertEqual(["kim_all", *case["dispatcher"]], command)
@@ -153,8 +160,8 @@ class AcceptanceInventoryTests(unittest.TestCase):
         self.assertNotIn("KIMng → JPEG compression →", text)
         rotate = next(case for case in acceptance.load_cases(ROOT) if case["action_id"] == "070Rotate90")
         rotate_text = acceptance._instructions(rotate, Path("/qa/generated/cases/rotate"))
-        self.assertIn("validate --policy in-place", rotate_text)
-        self.assertIn("pass --mode gui --policy in-place", rotate_text)
+        self.assertIn("validate --policy derived", rotate_text)
+        self.assertIn("pass --mode gui --policy derived", rotate_text)
         convert = next(case for case in acceptance.load_cases(ROOT) if case["action_id"] == "030ConvertWebP")
         self.assertEqual(["photo.jpg"], convert["fixtures"])
         self.assertIn("WEBP", acceptance._case_guidance(convert)[1])
@@ -162,7 +169,7 @@ class AcceptanceInventoryTests(unittest.TestCase):
         self.assertIn("--custom", custom["dispatcher"])
         self.assertIn("custom size", acceptance._case_guidance(custom)[0])
         self.assertIn("correctly sized image", acceptance._case_guidance(custom)[1])
-        av1 = next(case for case in acceptance.load_cases(ROOT) if case["action_id"] == "050Video720Balanced")
+        av1 = next(case for case in acceptance.load_cases(ROOT) if case["action_id"] == "050Video720Balanced" and "av1" in case["args"])
         self.assertIn("AV1 balanced quality", acceptance._case_guidance(av1)[0])
         self.assertNotIn("CRF ", acceptance._case_guidance(av1)[0])
         self.assertNotIn("custom AV1", " ".join(acceptance._interactive_choices("video", ["--codec", "libx264", "--crf", "23"], "Transcode 720 medium H.264" )).lower())
@@ -212,7 +219,7 @@ class AcceptanceInventoryTests(unittest.TestCase):
             root = Path(tmp)
             first_state = acceptance._owned_tree(root / "first-state", ".kimng-acceptance-state-owner", acceptance.OWNER_TEXT)
             second_state = acceptance._owned_tree(root / "second-state", ".kimng-acceptance-state-owner", acceptance.OWNER_TEXT)
-            case_id = "kim_convertcompress.desktop:2001CompressRecommended"
+            case_id = "kim_convertcompress.desktop:160CompressRecommended"
             acceptance._save_result(first_state / "progress.json", case_id, "passed", "gui", "visual check done")
             bundle = root / "transfer.json"
             exported = acceptance.run_cli(["--state-dir", str(first_state), "export", "--output", str(bundle)])
@@ -310,20 +317,19 @@ Name=Separator
     def test_current_dispatcher_options_select_disposable_fixture_and_source_policy(self):
         cases = {case["action_id"]: case for case in acceptance.load_cases(ROOT)}
         expected = {
-            "010ConvertJPEG": (["orientation-6.jpg"], "authorized_overwrite"),
-            "020ConvertPNG": (["transparent.png"], "authorized_overwrite"),
-            "060ConvertGIF": (["animated.gif"], "authorized_overwrite"),
-            "040ConvertAVIF": (["profile-wide.jpg"], "authorized_overwrite"),
-            "070ConvertHEIC": (["profile-wide.jpg"], "authorized_overwrite"),
-            "090ConvertJXL": (["profile-wide.jpg"], "authorized_overwrite"),
-            "100ConvertJP2Lossless": (["profile-wide.jpg"], "authorized_overwrite"),
-            "110ConvertJP2Lossy": (["profile-wide.jpg"], "authorized_overwrite"),
-            "080ConvertPDF": (["photo.tif"], "authorized_overwrite"),
-            "060RotateExif": (["orientation-6.jpg"], "in_place"),
-            "040ResizeCustom": (["large.jpg"], "authorized_overwrite"),
-            "180CompressCustom": (["-leading ü [1].jpg"], "authorized_overwrite"),
-            "050Video720Balanced": (["video-silent.mp4"], "authorized_overwrite"),
-            "040Video720High": (["video-silent.mp4"], "authorized_overwrite"),
+            "010ConvertJPEG": (["orientation-6.jpg"], "derived"),
+            "020ConvertPNG": (["transparent.png"], "derived"),
+            "060ConvertGIF": (["animated.gif"], "derived"),
+            "040ConvertAVIF": (["profile-wide.jpg"], "derived"),
+            "070ConvertHEIC": (["profile-wide.jpg"], "derived"),
+            "090ConvertJXL": (["profile-wide.jpg"], "derived"),
+            "100ConvertJP2Lossless": (["profile-wide.jpg"], "derived"),
+            "110ConvertJP2Lossy": (["profile-wide.jpg"], "derived"),
+            "080ConvertPDF": (["photo.tif"], "derived"),
+            "060RotateExif": (["orientation-6.jpg"], "derived"),
+            "040ResizeCustom": (["large.jpg"], "derived"),
+            "180CompressCustom": (["-leading ü [1].jpg"], "derived"),
+
             "010ExtractVideoAudio": (["video-multiaudio.mkv"], "derived"),
             "040RemoveVideoAudio": (["video-multiaudio.mkv"], "derived"),
             "050Crop": (["wide.jpg"], "derived"),
@@ -337,6 +343,13 @@ Name=Separator
             "999RecipeEditor": (["photo.jpg"], "none"),
             "010Settings": (["photo.jpg"], "none"),
         }
+        # The three codec menus reuse action IDs. Check each actual preset.
+        for case in acceptance.load_cases(ROOT):
+            if case["action_id"] in {"050Video720Balanced", "040Video720High"}:
+                silent = ("libx264" in case["args"] and "17" in case["args"]
+                          or "av1" in case["args"] and "balanced" in case["args"])
+                self.assertEqual(case["fixtures"], ["video-silent.mp4" if silent else "video-audio.mp4"])
+                self.assertEqual(case["source_behavior"], "authorized_overwrite")
         for action_id, (fixtures, behavior) in expected.items():
             with self.subTest(action=action_id):
                 case = cases[action_id]
@@ -364,7 +377,7 @@ Name=Separator
     def test_case_plan_is_derived_from_templates_and_has_correct_fixture_classes(self):
         cases = acceptance.load_cases(ROOT)
         image = next(case for case in cases if case["action_id"] == "160CompressRecommended")
-        video = next(case for case in cases if case["action_id"].startswith("Videohd"))
+        video = next(case for case in cases if case["route"] == "video")
         manual = next(case for case in cases if case["action_id"] == "040Manual")
         self.assertTrue(any(name.endswith(".jpg") for name in image["fixtures"]))
         self.assertTrue(any("video" in name for name in video["fixtures"]))
@@ -484,7 +497,7 @@ class AcceptanceStateAndSafetyTests(unittest.TestCase):
             root = Path(tmp)
             generated = acceptance.claim_workspace(root / "generated")
             acceptance._owned_tree(generated / "cases", ".kimng-acceptance-owner", acceptance.OWNER_TEXT)
-            case_id = "kim_video_utilities.desktop:A01ExtractVideoAudio"
+            case_id = "kim_video_utilities.desktop:010ExtractVideoAudio"
             case_dir = acceptance.create_owned_case_dir(generated, case_id)
             (case_dir / "video-audio.mp4").write_bytes(b"old recorded fixture")
             (case_dir / "case.json").write_text(json.dumps({"id": case_id, "fixtures": ["video-audio.mp4"]}))
@@ -572,7 +585,7 @@ class AcceptanceStateAndSafetyTests(unittest.TestCase):
             root = Path(tmp)
             generated = acceptance.claim_workspace(root / "generated")
             acceptance._owned_tree(generated / "cases", ".kimng-acceptance-owner", acceptance.OWNER_TEXT)
-            case_id = "kim_convertcompress.desktop:2001CompressRecommended"
+            case_id = "kim_convertcompress.desktop:160CompressRecommended"
             case_dir = acceptance.create_owned_case_dir(generated, case_id)
             (case_dir / "case.json").write_text(json.dumps({"id": case_id, "fixtures": ["photo.jpg"],
                                                              "unavailable_fixtures": []}))
@@ -620,10 +633,12 @@ class AcceptanceStateAndSafetyTests(unittest.TestCase):
             for template in (ROOT / "src").glob("kim_*.desktop.in"):
                 target = prefix / template.name.removesuffix(".in")
                 installed_text = template.read_text().replace("Exec=kim_all", f'Exec="{runtime}"')
-                installed_text = installed_text.replace(
-                    "Exec=python3 kim_recipe_core.py",
-                    f'Exec=python3 "{recipe_runtime}"',
-                )
+                for module in set(re.findall(r"^Exec=python3 (kim_\w+\.py) ", installed_text, re.M)):
+                    executable = runtime.with_name(module)
+                    shutil.copy2(ROOT / "src/bin" / module, executable)
+                    installed_text = installed_text.replace(
+                        f"Exec=python3 {module} ", f'Exec=python3 "{executable}" ',
+                    )
                 installed_text = installed_text.replace("_Name=", "Name=").replace("_X-KDE-Submenu=", "X-KDE-Submenu=")
                 target.write_text(installed_text, encoding="utf-8")
                 target.chmod(0o755)

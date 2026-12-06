@@ -15,7 +15,7 @@ sys.path[:0] = [str(Path(__file__).resolve().parents[1] / 'src/bin')]
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 from PySide6.QtCore import QDate, QTime, QTimer, Qt, QEvent
 from PySide6.QtGui import QKeyEvent
-from PySide6.QtWidgets import QApplication, QFileDialog, QLineEdit, QCalendarWidget
+from PySide6.QtWidgets import QApplication, QLineEdit, QCalendarWidget
 import kim_recipe_core as core
 import kim_recipe_image as image
 import kim_recipe_run as run
@@ -50,6 +50,65 @@ class AcceptanceTests(unittest.TestCase):
         os.utime(self.source,ns=(1700000000000000001,1700000000123456789))
         self.original = (self.source.read_bytes(),self.source.stat().st_mtime_ns)
 
+    def test_named_convert_preset_review_navigation_and_failure(self):
+        import kim_convert
+        from PySide6.QtWidgets import QDialog
+
+        args = ['--preview', '--format', 'jpg', '--jpeg-progressive',
+                '--jpeg-optimize', '--', str(self.source)]
+        for choice in ('back', 'cancel', 'failure'):
+            with self.subTest(choice=choice):
+                settings = []
+                reviews = []
+
+                def interact(dialog):
+                    dialog.show()
+                    self.app.processEvents()
+                    wait(self.app, lambda: dialog.worker is None and (
+                        isinstance(dialog, ActionDialog) or dialog.plan is not None or dialog.failure is not None
+                    ))
+                    if isinstance(dialog, ActionDialog):
+                        settings.append(dialog)
+                        self.assertEqual(dialog.apply.text(), 'Review Changes…')
+                        self.assertEqual(dialog.fields['format'].currentData(), 'jpeg')
+                        self.assertEqual(dialog.fields['progressive'].currentData(), 'Plane')
+                        self.assertTrue(dialog.fields['optimize'].isChecked())
+                        if len(settings) == 1:
+                            self.assertTrue(dialog.apply.isEnabled())
+                            dialog.apply.click()
+                        else:
+                            dialog.reject()
+                    else:
+                        reviews.append(dialog.spec['config'])
+                        self.assertEqual(dialog.apply.text(), 'Apply Changes')
+                        if choice == 'back':
+                            dialog.back_button.click()
+                        else:
+                            if choice == 'failure':
+                                dialog.failure = ValueError('review failed')
+                            dialog.reject()
+                    return dialog.result()
+
+                with patch.object(QDialog, 'exec', interact), patch.object(
+                    kim_convert, '_show_error'
+                ) as error, patch.object(kim_convert, 'run_reviewed_image_batch') as execute:
+                    result = kim_convert.run_convert_controller(args)
+                self.assertEqual(len(reviews), 1)
+                self.assertEqual(reviews[0]['format'], 'jpg')
+                self.assertEqual(reviews[0]['jpeg_scan'], 'Plane')
+                self.assertEqual(reviews[0]['jpeg_optimize'], 'true')
+                if choice == 'failure':
+                    self.assertEqual(result, 125)
+                    error.assert_called_once()
+                    self.assertEqual(len(settings), 1)
+                else:
+                    self.assertEqual(result, 130)
+                    self.assertEqual(len(settings), 2)
+                    self.assertIs(settings[0], settings[1])
+                execute.assert_not_called()
+                self.assertFalse(list(self.root.glob('*.jpg')))
+                self.assertEqual((self.source.read_bytes(), self.source.stat().st_mtime_ns), self.original)
+
     def test_resize_resampling_options_are_serialized(self):
         dialog = ActionDialog('resize', [])
         try:
@@ -83,14 +142,18 @@ class AcceptanceTests(unittest.TestCase):
                     )
                     self.assertIn(
                         label,
-                        dialog.preview.toPlainText(),
+                        dialog.fields['resize_filter'].currentText(),
                     )
         finally:
             dialog.reject()
             dialog.deleteLater()
 
     def test_calendar_selection_enables_apply_without_touching_time(self):
-        d=PhotoDateDialog('set',[self.source,self.source]); d.show()
+        second = self.root / 'second.png'
+        second.write_bytes(self.original[0])
+        files = [str(self.source), str(second)]
+        d = PhotoDateDialog('set', files, 'overwrite', files)
+        d.show()
         wait(self.app,lambda:d.worker is None)
         self.assertFalse(d.apply.isEnabled()); self.assertEqual(d.capture.value(),'')
         self.assertEqual(d.config()['timezone'],'unknown'); self.assertFalse(d.advanced.content.isVisible())
@@ -105,7 +168,7 @@ class AcceptanceTests(unittest.TestCase):
         QApplication.sendEvent(calendar.focusProxy(),QKeyEvent(QEvent.KeyPress,Qt.Key_Return,Qt.NoModifier))
         wait(self.app,lambda:d.worker is None)
         self.assertEqual(d.capture.value(),'2024-02-29 00:00:00')
-        self.assertTrue(d.apply.isEnabled()); self.assertIn('00:00:00',d.details.toPlainText())
+        self.assertTrue(d.apply.isEnabled()); self.assertIn('00:00:00',' '.join(item.text() for item in d.details.table.findItems('', Qt.MatchContains)))
         self.assertFalse(hasattr(d.capture,'fraction')); self.assertFalse(hasattr(d.capture,'time_supplied'))
         d.capture.date.clear(); wait(self.app,lambda:d.worker is None)
         self.assertFalse(d.apply.isEnabled()); d.reject()
@@ -157,8 +220,11 @@ class AcceptanceTests(unittest.TestCase):
         self.assertEqual(Path(output['output']).stat().st_mtime_ns,before[1])
         self.assertEqual((self.source.read_bytes(),self.source.stat().st_mtime_ns),before)
 
+    def settle_rename(self, dialog):
+        wait(self.app, lambda: dialog.worker is None and not dialog.timer.isActive())
+
     def rename_dialog(self):
-        d=ActionDialog('rename',[self.source]); d.show(); wait(self.app,lambda:d.worker is None)
+        d=ActionDialog('rename',[self.source]); d.show(); self.settle_rename(d)
         return d
 
     def test_all_rename_methods_expose_only_applicable_fields(self):
@@ -169,10 +235,15 @@ class AcceptanceTests(unittest.TestCase):
             'underscorestospace':set(),'dashestospace':set()}
         for method,visible in expected.items():
             with self.subTest(method=method):
-                d.fields['method'].setCurrentIndex(d.fields['method'].findData(method)); self.app.processEvents()
+                d.fields['method'].setCurrentIndex(d.fields['method'].findData(method)); self.settle_rename(d)
                 for key in ('value','replacement','start','padding','date_format'):
                     self.assertEqual(d.fields[key].isVisible(),key in visible,(method,key))
-                if method=='exifdate': self.assertIn('Set Photo Capture Date first',d.preview.toPlainText())
+                if method == 'exifdate':
+                    self.assertEqual(d.rename_approved['entries'][0]['status'], 'change')
+                    self.assertRegex(d.rename_table.item(0, 1).text(), r'^\d{8}_\d{6}\.png$')
+                elif method in ('lowercase', 'spacestodash', 'spacestounderscore', 'underscorestospace', 'dashestospace'):
+                    self.assertEqual(d.rename_approved['entries'][0]['status'], 'skip')
+                    self.assertFalse(d.apply.isEnabled())
                 elif method=='overwrite': self.assertFalse(d.apply.isEnabled())
                 else: self.assertTrue(d.apply.isEnabled(),d.preview.toPlainText())
         d.reject()
@@ -181,13 +252,16 @@ class AcceptanceTests(unittest.TestCase):
         d=self.rename_dialog()
         for method,target in (('addprefix','photo_picture.png'),('addsuffix','picture_photo.png')):
             d.fields['method'].setCurrentIndex(d.fields['method'].findData(method))
+            self.settle_rename(d)
             self.assertEqual(d.rename_table.item(0,1).text(),target)
         d.fields['value'].setText('CUSTOM'); d.refresh()
+        self.settle_rename(d)
         self.assertEqual(d.rename_table.item(0,1).text(),'pictureCUSTOM.png')
         d.fields['method'].setCurrentIndex(d.fields['method'].findData('addprefix')); d.fields['value'].setText('MY')
         d.fields['method'].setCurrentIndex(d.fields['method'].findData('addsuffix'))
         self.assertEqual(d.fields['value'].text(),'CUSTOM')
         (self.root/'pictureCUSTOM.png').write_bytes(b'occupied'); d.refresh()
+        self.settle_rename(d)
         self.assertEqual(d.rename_table.item(0,0).text(),'picture.png')
         self.assertEqual(d.rename_table.item(0,1).text(),'pictureCUSTOM_1.png')
         self.assertEqual(d.rename_table.item(0,2).text(),str(self.root)); self.assertFalse(d.rename_table.wordWrap())
@@ -199,6 +273,7 @@ class AcceptanceTests(unittest.TestCase):
         for value,target in [('compact','20240229_123456.png'),('iso','2024-02-29_12-34-56.png'),
                              ('day_first','2024-29-02_12-34-56.png'),('camera','IMG-20240229_123456.png')]:
             d.fields['date_format'].setCurrentIndex(d.fields['date_format'].findData(value)); d.refresh()
+            self.settle_rename(d)
             self.assertEqual(d.rename_table.item(0,1).text(),target); self.assertEqual(d.values[2],value)
         d.fields['method'].setCurrentIndex(d.fields['method'].findData('uppercase'))
         d.fields['method'].setCurrentIndex(d.fields['method'].findData('exifdate'))
@@ -232,19 +307,31 @@ class AcceptanceTests(unittest.TestCase):
             path=self.root/('alternate.'+ext); shutil.copyfile(jpeg,path)
             self.assertEqual(image.inspect(path)[1],'jpeg')
 
-    def test_real_qfiledialog_filter_switch_preserves_recipe_queue(self):
-        with patch('kim_recipe_run.preview',return_value=[core.PreviewRow(str(self.source))]):
-            d=run.RunRecipeDialog(recipe(),[str(self.source)]); wait(self.app,lambda:d.preflight_worker is None)
-            filters=image.input_name_filters(); calls=[]
-            def choose(parent,title,start,filter_text,selected):
-                picker=QFileDialog(parent,title,start); picker.setOption(QFileDialog.DontUseNativeDialog)
-                picker.setFileMode(QFileDialog.ExistingFiles); picker.setNameFilters(filter_text.split(';;')); picker.selectNameFilter(selected)
-                self.assertEqual(picker.nameFilters(),filters); self.assertEqual(picker.selectedNameFilter(),filters[0])
-                for f in filters: picker.selectNameFilter(f); self.assertEqual(d.files,[str(self.source)])
-                self.assertEqual(picker.fileMode(),QFileDialog.ExistingFiles)
-                calls.append(1); picker.reject(); return [],picker.selectedNameFilter()
-            with patch.object(QFileDialog,'getOpenFileNames',side_effect=choose): d.pick_files()
-            self.assertEqual(calls,[1]); self.assertEqual(d.files,[str(self.source)]); d.reject()
+    def test_image_picker_filter_switch_preserves_recipe_queue(self):
+        from kim_photo_selection import ImagePicker
+
+        dialog = run.RunRecipeDialog(recipe(), [str(self.source)])
+        wait(self.app, lambda: dialog.preflight_worker is None)
+        dialog._input_filters = image.input_name_filters()
+
+        filters_seen = []
+
+        def choose(picker):
+            filters_seen.append(picker.filter.count())
+            self.assertTrue(picker.multiple)
+            self.assertEqual(picker.filter.currentText(), 'All supported images')
+            self.assertGreater(picker.filter.count(), 1)
+            for index in range(picker.filter.count()):
+                picker.filter.setCurrentIndex(index)
+                self.assertEqual(dialog.files, [str(self.source)])
+            picker.reject()
+            return picker.result()
+
+        with patch.object(ImagePicker, 'exec', choose):
+            dialog.pick_files()
+        self.assertTrue(filters_seen)
+        self.assertEqual(dialog.files, [str(self.source)])
+        dialog.reject()
 
     def test_all_files_filter_does_not_admit_unsupported_content(self):
         unsupported=self.root/'pretend.jpg'; unsupported.write_text('Not an image')
@@ -252,68 +339,82 @@ class AcceptanceTests(unittest.TestCase):
         self.assertEqual(worker.accepted,[]); self.assertEqual(len(worker.rejected),1)
 
     def test_preflight_stages_indices_states_and_responsive_event_loop(self):
-        sources=[str(self.source),str(self.root/'large.psd'),str(self.root/'last.png')]; seen=[]; ticks=[]
-        def preview(r,files,chosen,start_index):
+        sources = [str(self.source), str(self.root / 'large.png'), str(self.root / 'last.png')]
+        for source in sources[1:]:
+            Path(source).write_bytes(self.original[0])
+        seen = []
+        ticks = []
+        original_inspect = core.inspect_review_source
+        def inspect(r, source, chosen, *, index, previous):
             for label in ('Reading Photoshop document','Preparing Photoshop composite','Planning output filename'):
                 stage(label); run_process([sys.executable,'-c','import time; time.sleep(.07)'])
-            return [core.PreviewRow(files[0],str(self.root/(str(start_index)+'.jpg')))]
-        with patch('kim_recipe_run.preview',side_effect=preview):
+            return original_inspect(r, source, chosen, index=index, previous=previous)
+        with patch.object(core, 'review_worker_count', return_value=1), patch.object(core, 'inspect_review_source', side_effect=inspect):
             d=run.RunRecipeDialog(recipe(),sources); d.show()
             timer=QTimer(); timer.setInterval(10)
             def tick():
-                ticks.append(1); seen.append((d.summary.text(),[d.inputs.topLevelItem(i).text(1) for i in range(3)]))
+                ticks.append(1); seen.append((d.summary.toolTip(), [d.inputs.source_item(i).text(1) for i in range(3)]))
             timer.timeout.connect(tick); timer.start()
             wait(self.app,lambda:d.preflight_worker is None); timer.stop()
             self.assertGreater(len(ticks),20)
-            self.assertTrue(any('Inspecting 2 of 3: large.psd' in text and 'Preparing Photoshop composite' in text for text,_ in seen))
-            self.assertTrue(any(states[0]=='Ready' and states[1].startswith('Inspecting') and states[2]=='Queued' for _,states in seen))
-            self.assertEqual([d.inputs.topLevelItem(i).text(1) for i in range(3)],['Ready']*3)
+            self.assertTrue(any('large.png' in text and 'Preparing Photoshop composite' in text for text,_ in seen))
+            self.assertTrue(any(states[0]=='Ready' and states[1].startswith('Inspecting') and states[2]=='Pending' for _,states in seen))
+            self.assertEqual([d.inputs.source_item(i).text(1) for i in range(3)],['Ready']*3)
             self.assertTrue(d.run_button.isEnabled()); self.assertFalse(d.preflight_busy.isVisible()); d.reject()
 
     def test_cancel_stops_owned_process_and_remaining_queue_without_publication(self):
         started=threading.Event(); calls=[]; pidfile=self.root/'pid'
-        def preview(r,files,chosen,start_index):
-            calls.append(files[0]); stage('Preparing Photoshop composite'); started.set()
+        def inspect(r, source, chosen, *, index, previous):
+            calls.append(str(source)); stage('Preparing Photoshop composite'); started.set()
             run_process([sys.executable,'-c',f'import os,time; open({str(pidfile)!r},"w").write(str(os.getpid())); time.sleep(20)'])
-            return [core.PreviewRow(files[0])]
-        with patch('kim_recipe_run.preview',side_effect=preview), patch('kim_recipe_run.execute') as execute:
+            return core.PreviewRow(str(source)), False
+        with patch.object(core, 'review_worker_count', return_value=1), patch.object(core, 'inspect_review_source', side_effect=inspect), patch('kim_recipe_run.execute') as execute:
             d=run.RunRecipeDialog(recipe(),['large.psd','queued.png']); d.show()
             wait(self.app,lambda:started.is_set() and pidfile.exists() and bool(pidfile.read_text()))
             pid=int(pidfile.read_text()); d.cancel_button.click()
-            self.assertFalse(d.run_button.isEnabled()); self.assertIn('Cancelling',d.summary.text())
+            self.assertFalse(d.run_button.isEnabled()); self.assertEqual(d.runner_phase, 'empty')
             wait(self.app,lambda:d.preflight_worker is None)
             self.assertEqual(calls,['large.psd']); execute.assert_not_called()
-            self.assertEqual(d.inputs.topLevelItem(0).text(1),'Cancelled'); self.assertEqual(d.inputs.topLevelItem(1).text(1),'Skipped')
+            self.assertEqual(d.files, ['large.psd', 'queued.png'])
+            self.assertIsNone(d.approved_plan)
             with self.assertRaises(ProcessLookupError): os.kill(pid,0)
             self.assertEqual((self.source.read_bytes(),self.source.stat().st_mtime_ns),self.original)
             d.close()
 
     def test_stale_stages_and_results_do_not_enable_new_preflight(self):
         entered=threading.Event(); release=threading.Event(); calls=[]
-        def preview(r,files,chosen,start_index):
-            calls.append(files[0])
+        original_inspect = core.inspect_review_source
+        new = self.root / 'new.png'
+        new.write_bytes(self.original[0])
+        def inspect(r, source, chosen, *, index, previous):
+            calls.append(str(source))
             if len(calls)==1:
                 entered.set(); release.wait(5)
                 # Bypass checkpoint deliberately to simulate already queued stale events.
                 worker=d.preflight_worker
                 worker.stage_changed.emit('OLD STALE STAGE')
-            return [core.PreviewRow(files[0],'/tmp/planned.jpg')]
-        with patch('kim_recipe_run.preview',side_effect=preview):
+            return original_inspect(r, source, chosen, index=index, previous=previous)
+        with patch.object(core, 'review_worker_count', return_value=1), patch.object(core, 'inspect_review_source', side_effect=inspect):
             d=run.RunRecipeDialog(recipe(),['old.psd']); wait(self.app,entered.is_set)
-            d.replace_files(['new.png']); self.assertFalse(d.run_button.isEnabled()); release.set()
+            d.replace_files([str(new)]); self.assertFalse(d.run_button.isEnabled()); release.set()
             wait(self.app,lambda:d.preflight_worker is None)
-            self.assertEqual(d.files,['new.png']); self.assertEqual(d.rows[0].source,'new.png')
+            self.assertEqual(d.files, [str(new)]); self.assertEqual(d.rows[0].source, str(new))
             self.assertNotIn('OLD STALE',d.summary.text()); self.assertTrue(d.run_button.isEnabled()); d.reject()
 
     def test_exact_recommended_encoder_precedence_and_restoration(self):
         r=recipe([step('image.convert',format='jpeg',quality=90),step('image.compress',preset='recommended'),step('image.rotate',degrees=90)])
         calls=[]; original=image.run
         def trace(args,**kwargs):
-            if args[0]=='magick' and args[-1].startswith('JPEG:'): calls.append(args)
+            if args[0] == 'magick' and args[1] != 'identify' and args[-1].startswith('JPEG:'):
+                calls.append(args)
             return original(args,**kwargs)
         for enabled,quality in ((True,85),(False,90)):
             r['steps'][1]['enabled']=enabled; calls.clear()
-            with patch.object(image,'run',side_effect=trace): result=core.execute(r,[self.source])[0]
+            source = self.root / f'quality-{quality}.png'
+            source.write_bytes(self.original[0])
+            with patch.object(image, 'run', side_effect=trace):
+                result = core.execute(r, [source])[0]
+            self.assertEqual(source.read_bytes(), self.original[0])
             self.assertTrue(result['ok'],result); self.assertEqual(len(calls),1)
             self.assertEqual(subprocess.check_output(['magick','identify','-format','%w %h %[quality]',result['output']]),f'8 12 {quality}'.encode())
         self.assertEqual((self.source.read_bytes(),self.source.stat().st_mtime_ns),self.original)

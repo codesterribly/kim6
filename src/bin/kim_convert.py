@@ -62,6 +62,10 @@ def parse_convert_args(argv: list[str]) -> dict:
     jp2_quality = "75"
     jpeg_scan = ""
     jpeg_optimize = False
+    explicit_jp2_mode = False
+    explicit_jp2_quality = False
+    explicit_jpeg_scan = False
+    explicit_jpeg_optimize = False
     bmp5 = False
     strip_metadata = False
     output_dir = None
@@ -86,24 +90,29 @@ def parse_convert_args(argv: list[str]) -> dict:
                 if i + 1 >= len(args):
                     raise ValueError("convert: --jp2-mode needs a value")
                 jp2_mode = args[i + 1].strip().lower()
+                explicit_jp2_mode = True
                 i += 2
             elif tok == "--jp2-quality":
                 if i + 1 >= len(args):
                     raise ValueError("convert: --jp2-quality needs a value")
                 jp2_quality = args[i + 1].strip()
+                explicit_jp2_quality = True
                 i += 2
             elif tok == "--jpeg-progressive":
                 if jpeg_scan:
                     raise ValueError("convert: conflicting JPEG scan options")
                 jpeg_scan = "Plane"
+                explicit_jpeg_scan = True
                 i += 1
             elif tok == "--jpeg-baseline":
                 if jpeg_scan:
                     raise ValueError("convert: conflicting JPEG scan options")
                 jpeg_scan = "None"
+                explicit_jpeg_scan = True
                 i += 1
             elif tok == "--jpeg-optimize":
                 jpeg_optimize = True
+                explicit_jpeg_optimize = True
                 i += 1
             elif tok == "--bmp5":
                 bmp5 = True
@@ -171,6 +180,10 @@ def parse_convert_args(argv: list[str]) -> dict:
         "jp2_quality": jp2_quality,
         "jpeg_scan": jpeg_scan,
         "jpeg_optimize": jpeg_optimize,
+        "explicit_jp2_mode": explicit_jp2_mode,
+        "explicit_jp2_quality": explicit_jp2_quality,
+        "explicit_jpeg_scan": explicit_jpeg_scan,
+        "explicit_jpeg_optimize": explicit_jpeg_optimize,
         "bmp5": bmp5,
         "strip_metadata": strip_metadata,
         "output_dir": output_dir,
@@ -179,16 +192,59 @@ def parse_convert_args(argv: list[str]) -> dict:
 
 
 def _build_convert_config(fmt: str, req: dict, *, return_to_settings: bool = False) -> dict:
+    from kim_settings_file import read_processing_preferences
+
+    try:
+        proc = read_processing_preferences()
+    except (OSError, ValueError):
+        proc = {
+            "jpeg_scan": "auto",
+            "jpeg_optimize": False,
+            "jp2_mode": "lossy",
+            "jp2_quality": 95,
+            "background": "#FFFFFF",
+        }
+
+    scan_map = {"progressive": "Plane", "baseline": "None", "auto": ""}
+    if req.get("explicit_jpeg_scan"):
+        eff_scan = req["jpeg_scan"]
+    else:
+        eff_scan = scan_map.get(proc["jpeg_scan"], "")
+
+    eff_optimize = (
+        req["jpeg_optimize"]
+        if req.get("explicit_jpeg_optimize")
+        else bool(proc["jpeg_optimize"])
+    )
+    eff_jp2_mode = (
+        req["jp2_mode"]
+        if req.get("explicit_jp2_mode")
+        else proc["jp2_mode"]
+    )
+    if fmt in ("j2k", "jpc") and eff_jp2_mode != "lossy":
+        if req.get("explicit_jp2_mode"):
+            raise ValueError(
+                "JPEG 2000 mode options apply only to JP2 output."
+            )
+        eff_jp2_mode = "lossy"
+
+    eff_jp2_quality = (
+        req["jp2_quality"]
+        if req.get("explicit_jp2_quality")
+        else str(proc["jp2_quality"])
+    )
+
     return {
         "format": fmt,
-        "jp2_mode": req["jp2_mode"] if fmt in ("jp2", "j2k", "jpc") else "",
-        "jp2_quality": req["jp2_quality"] if fmt in ("jp2", "j2k", "jpc") else "75",
-        "jpeg_scan": req["jpeg_scan"] if fmt in ("jpeg", "jpg", "jpe", "jfif") else "",
+        "jp2_mode": eff_jp2_mode if fmt in ("jp2", "j2k", "jpc") else "",
+        "jp2_quality": eff_jp2_quality if fmt in ("jp2", "j2k", "jpc") else "75",
+        "jpeg_scan": eff_scan if fmt in ("jpeg", "jpg", "jpe", "jfif") else "",
         "jpeg_optimize": (
-            "true" if req["jpeg_optimize"] else "false"
+            "true" if eff_optimize else "false"
         ) if fmt in ("jpeg", "jpg", "jpe", "jfif") else "false",
         "bmp5": "true" if req["bmp5"] and fmt == "bmp" else "false",
         "strip_metadata": "true" if req["strip_metadata"] else "false",
+        "background": proc["background"],
         "return_to_settings": "true" if return_to_settings else "false",
     }
 

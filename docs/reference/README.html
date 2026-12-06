@@ -40,8 +40,9 @@
 
 <p><strong>Image tools, right where you need them.</strong></p>
 <p>Image and video workflows for KDE Plasma 6 and Dolphin.</p>
-<p>KIMng adds image and video tools directly to KDE Dolphin's right-click menus. Resize images, convert file formats, compress images, remove metadata, create galleries, build reusable photo Recipes, and process videos without opening a separate editing application.</p>
-<p>Select one file or an entire group of files, right-click, and choose what you want to do.</p>
+<p>Sometimes you just want to resize 600 images without opening 600 images.</p>
+<p>KIMng puts powerful image-processing, metadata, conversion, compression, and publishing tools directly into KDE Dolphin's right-click menus. Resize images, convert formats, remove metadata, create galleries, build reusable Recipes, and process videos without opening a separate editing application.</p>
+<p>Select your files, right-click, and get on with your day.</p>
 <p>KIMng is a modernized rewrite of the KDE Image Menu project, bringing its familiar tools to KDE Plasma 6 while adding new capabilities and improving how files are handled.</p>
 <p>
   <a href="../images/screenshots/06-recipes.png"><img src="../images/screenshots/06-recipes.png" alt="KIMng Recipes menu with a saved recipe shortcut" width="760"></a>
@@ -114,6 +115,8 @@
 <p><strong>KIMng</strong> takes its name from KDE Image Menu Next Generation.</p>
 <p>Video selections expose three video conversion submenus (AV1, H.264, and H.265) plus Video Utilities. See the <a href="../index.html#video">illustrated video workflows</a> for the presets and extraction tools.</p>
 <h3 id="recipes-reusable-image-workflows">Recipes: reusable image workflows</h3>
+<p><strong>Do it once. Save the Recipe. Never do it manually again.</strong></p>
+<p>Resize, convert, remove metadata, add copyright information, apply a watermark, and organize the results into folders. Save the sequence as a Recipe and reuse it directly from Dolphin.</p>
 <p>
   <a href="../images/screenshots/12-recipe-editor.png"><img src="../images/screenshots/12-recipe-editor.png" alt="KIMng Recipe Editor" width="760"></a>
 </p>
@@ -159,7 +162,7 @@
 <li><strong>Edit GPS locations independently:</strong> Use <strong>Edit GPS metadata…</strong> and <strong>Point on Map</strong> to assign different locations to different selected images. Untouched images remain unchanged. Optional, collapsed <strong>Advanced GPS settings</strong> provide altitude and image direction relative to true or magnetic north. Review Changes compares Current and Proposed maps and identifies additional GPS metadata changes before publication.</li>
 <li><strong>Copy or derive GPS locations:</strong> Select Another Image, Manual Coordinates or GPX Track as appropriate. These are explicit location-source workflows, separate from independent map drafts.</li>
 <li><strong>Reduce location precision:</strong> Use <strong>Reduce exact GPS location…</strong> to approximate recorded coordinates. This is distinct from relocating an image or removing its GPS metadata.</li>
-<li><strong>Manage privacy and metadata:</strong> Use <strong>Remove GPS metadata…</strong> to remove recognized coordinates, <strong>Strip metadata…</strong> to remove selected categories of metadata, including recognized AI-generation fields. GPS-only cleanup does not guarantee location anonymization. AI-only cleanup cannot guarantee removal of every generator-specific field or signed C2PA / Content Credentials.</li>
+<li><strong>Manage privacy and metadata:</strong> Use <strong>Remove GPS metadata…</strong> to remove recognized coordinates, <strong>Remove metadata…</strong> to remove selected categories of metadata, including recognized AI-generation fields. GPS-only cleanup does not guarantee location anonymization. AI-only cleanup cannot guarantee removal of every generator-specific field or signed C2PA / Content Credentials.</li>
 <li><strong>Manage photo dates:</strong> Rename images using EXIF dates, shift camera wall-clock timestamps, and synchronize EXIF and filesystem dates in either direction. Time shifts are not automatic timezone conversions; subsecond and offset behavior depends on the action.</li>
 <li><strong>Update copyright information:</strong> Add or modify copyright metadata across multiple images.</li>
 <li><strong>Control what gets preserved:</strong> Choose appropriate metadata and output behavior for different operations.</li>
@@ -171,7 +174,6 @@
 <p>Standalone GPS inspection and Create-mode GPS publication use protected source access. The GPS regression tests check source SHA-256, size, access time, modification time and change time without restoring timestamps to conceal reads.</p>
 <h3 id="create-and-share">Create and share</h3>
 <ul>
-<li><strong>Email images:</strong> Send original images or create smaller copies suitable for email attachments.</li>
 <li><strong>Publish galleries and photo stories:</strong> Choose <strong>Create a gallery…</strong> in Dolphin. <strong>Image gallery</strong> opens the classic gallery creator with image ordering, captions, themes, resolution, and preview controls. <strong>Photo story</strong> opens the three-panel story editor with headings, paragraphs, sections, layouts, and single-page or multiple-page websites. Photo stories support folder or ZIP publication with a mandatory Review Changes step. See the <a href="../index.html#gallery-publishing">Gallery Publishing walkthrough</a>.</li>
 <li><strong>Create collages:</strong> Arrange multiple images using grid, mosaic, hero, filmstrip, or scattered-photo layouts. Adjust canvas, background, spacing, frames, and shadows where supported.</li>
 <li><strong>Create PDF albums and print layouts:</strong> Prepare images for viewing or printing, including printable contact-sheet layouts.</li>
@@ -199,8 +201,9 @@
 <h2 id="how-kimng-works">How KIMng works</h2>
 <p>KIMng adds image and video tools to Dolphin's right-click menu. Select a photo or video, right-click it, and choose what you want to do. You can also select multiple files to process them together.</p>
 <p><strong>Keeping your originals safe</strong></p>
+<p>Your originals are not guinea pigs.</p>
 <p>KIMng can create new files while leaving your originals untouched, or ask how you want to proceed when an action supports replacing them. You can choose the default behavior under <strong>Actions → KIMng - Settings/About → Settings</strong>. Replacing original files requires an additional confirmation, so KIMng won't silently overwrite them.</p>
-<p>Image transformation workflows (Convert, Resize, Rotate, Flip/Flop, and Compression) are create-only: they open Review Changes and publish separate derivative images without overwriting selected originals. Renaming and dedicated metadata, date, and GPS actions have their own safeguards, including explicit confirmation before original files are modified or renamed. The general Metadata Editor remains a read-only change planner. Other operations, such as web export, email preparation, slideshows, and extracting video frames or audio, create separate results. Recipes always create separate derivatives and never overwrite their source images. Video transcoding can also replace an original, but only with explicit confirmation.</p>
+<p>Image transformation workflows (Convert, Resize, Rotate, Flip/Flop, and Compression) are create-only: they open Review Changes and publish separate derivative images without overwriting selected originals. Renaming and dedicated metadata, date, and GPS actions have their own safeguards, including explicit confirmation before original files are modified or renamed. The general Metadata Editor remains a read-only change planner. Other operations, such as web export, slideshows, and extracting video frames or audio, create separate results. Recipes always create separate derivatives and never overwrite their source images. Video transcoding can also replace an original, but only with explicit confirmation.</p>
 <p>Some interactive Review Changes dialogs have their own policy controls rather than using the saved <code>KIM_POLICY</code> value to decide which choices to display. Supported metadata, date, Rename, GPS, and video workflows can expose an explicit original-modification choice, while Convert, Resize, Rotate, Flip/Flop, Compression, Recipes, and other create-only workflows do not. Choosing an original-modification option is not automatic authorization to replace files; the operation still requires its applicable confirmation and safety checks.</p>
 <p><strong>Filenames and batch processing</strong></p>
 <p>Legacy actions avoid overwriting an existing file by adding a number to the output filename when necessary. Standalone Crop and GUI Recipe workflows resolve known occupied filenames and duplicate batch targets by numbering outputs during planning where safe. The resulting filenames appear in Review Changes and become binding when approved. If a target becomes occupied after approval, publication blocks that output instead of renumbering or overwriting it. Noninteractive Recipe CLI execution follows a different rule: occupied and duplicate targets are blocked without automatic numbering. Open <strong>Settings → Output Filenames</strong> to customize descriptive labels, such as changing <code>photo_compressed.jpg</code> to <code>photo_com.jpg</code>. You can put labels before or after the original name and preview the result. Existing labels remain the defaults. Filenames you enter yourself in creation dialogs are unchanged. Recipe output patterns can use <code>{filename}</code> to represent the original filename without its extension. For example, <code>{filename}_recipe</code> produces <code>vacation_recipe.jpg</code> from <code>vacation.jpg</code> when the output format is JPEG. The Recipe Editor previews the resulting names.</p>
@@ -216,7 +219,43 @@ cd kim6
 ./install.sh</code></pre>
 <p>The <code>recovery/kim-all</code> branch contains the current rewrite. It is development source, not an announcement of a completed stable release.</p>
 <p>Restart Dolphin after installing, then right-click a supported image or video to find the KIMng menus.</p>
-<p>To uninstall KIMng, run <code>./uninstall.sh</code> from the source directory. See <a href="INSTALL.html">Installation Instructions</a> for dependencies, upgrades, system-wide installation, custom directories, and uninstall options.</p>
+<p>Rerun the installer whenever you update your source checkout. Incremental installation preserves unchanged managed files.</p>
+<p>Useful installation commands:</p>
+<table>
+<thead>
+<tr>
+<th>Command</th>
+<th>Purpose</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>./install.sh --help</code></td>
+<td>Complete installer options and examples</td>
+</tr>
+<tr>
+<td><code>./install.sh --dry-run</code></td>
+<td>Preview installation or update changes</td>
+</tr>
+<tr>
+<td><code>./install.sh --check-dependencies</code></td>
+<td>Check available software dependencies</td>
+</tr>
+<tr>
+<td><code>./install.sh --doctor</code></td>
+<td>Diagnose an existing installation</td>
+</tr>
+<tr>
+<td><code>./uninstall.sh --dry-run</code></td>
+<td>Preview removal</td>
+</tr>
+<tr>
+<td><code>./uninstall.sh</code></td>
+<td>Remove KIMng while preserving user data</td>
+</tr>
+</tbody>
+</table>
+<p>See <a href="INSTALL.html">Installation Instructions</a> for dependencies, upgrades, troubleshooting, system-wide installation and custom directories.</p>
 <h2 id="documentation">Documentation</h2>
 <ul>
 <li><a href="#quick-start">Getting Started</a> - Common tasks and examples.</li>

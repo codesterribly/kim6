@@ -122,10 +122,15 @@ def drive_compression_dialogs():
                     if not screens:
                         for widget, value in zip(fields[:4], scenario['settings'][:4]):
                             widget.setValue(value)
-                        for widget, value in zip(fields[4:], scenario['settings'][4:]):
-                            widget.setChecked(value)
+                        scan = 'Plane' if scenario['settings'][4] else 'None'
+                        scan_index = fields[4].findData(scan)
+                        assert scan_index >= 0, scan
+                        fields[4].setCurrentIndex(scan_index)
+                        fields[5].setChecked(scenario['settings'][5])
                     values = [widget.value() for widget in fields[:4]]
-                    values += [widget.isChecked() for widget in fields[4:]]
+                    scan = fields[4].currentData()
+                    assert scan in ('Plane', 'None'), scan
+                    values += [scan == 'Plane', fields[5].isChecked()]
                     review, cancel = button('review changes'), button('cancel')
                     record({
                         'step': step, 'files': [row[0] for row in rows], 'values': values,

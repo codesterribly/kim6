@@ -62,7 +62,7 @@ class CompressionRequest:
     interactive: bool
     quality: int | None
     png_level: int
-    jpeg_scan: str  # 'Plane' or 'None'
+    jpeg_scan: str  # Automatic, Baseline or Progressive
     jpeg_optimize: bool
     output_dir: str | None
     raw_files: tuple[str, ...]
@@ -111,7 +111,10 @@ class CompressionBatchResult:
             for r in self.results if r.status == "failed"
         ]
         cancelled_items = [r.source for r in self.results if r.status == "cancelled"]
-        skipped_items = [r.source for r in self.results if r.status == "skipped"]
+        skipped_items = [
+            f"{r.source}: {r.error}" if r.error else r.source
+            for r in self.results if r.status == "skipped"
+        ]
         if failed_items:
             lines.append(tr("Failed files (first 10):"))
             lines.extend(failed_items[:10])
@@ -576,11 +579,15 @@ def _format_settings_summary(
 
     for fmt in formats_used:
         if fmt == "JPEG":
-            prog = tr("No") if options.jpeg_scan == "None" else tr("Yes")
+            scan_mode = {
+                "": tr("Automatic"),
+                "None": tr("Baseline"),
+                "Plane": tr("Progressive"),
+            }[options.jpeg_scan]
             opt = tr("Yes") if options.jpeg_optimize else tr("No")
             sections.append(
                 f"{tr('JPEG quality:')} {options.jpeg_quality}\n"
-                f"{tr('Progressive JPEG:')} {prog}\n"
+                f"{tr('JPEG encoding mode:')} {scan_mode}\n"
                 f"{tr('JPEG Huffman optimization:')} {opt}"
             )
         elif fmt == "PNG":
@@ -684,6 +691,17 @@ def execute_compression(
 
         if progress is not None:
             progress(index, total, source_str, "Inspecting source")
+
+        if entry.get("status") == "skip":
+            _record(
+                CompressionItemResult(
+                    source=source_str,
+                    target="",
+                    status="skipped",
+                    error=entry.get("skip_reason", ""),
+                )
+            )
+            continue
 
         if entry.get("status") != "change" or not target_str:
             _record(

@@ -682,7 +682,7 @@ class Py01CorrectiveReviewTests(unittest.TestCase):
                         return
                     captured["jpeg"] = dialog.fields["jpeg_quality"].value()
                     captured["png"] = dialog.fields["png"].value()
-                    captured["prog"] = dialog.fields["progressive"].isChecked()
+                    captured["prog"] = dialog.fields["progressive"].currentData()
                     captured["opt"] = dialog.fields["optimize"].isChecked()
                     btn.click()
                 QTimer.singleShot(0, _click)
@@ -694,7 +694,7 @@ class Py01CorrectiveReviewTests(unittest.TestCase):
             finally:
                 QDialog.exec = original_exec
             self.assertIsNone(cancelled)
-            self.assertEqual(captured, {"jpeg": 55, "png": 3, "prog": False, "opt": True})
+            self.assertEqual(captured, {"jpeg": 55, "png": 3, "prog": "None", "opt": True})
 
     def test_r11_r13_post_publication_durability_warning_and_pre_publication_size(self):
         from unittest import mock

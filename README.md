@@ -11,9 +11,15 @@
 
 Image and video workflows for KDE Plasma 6 and Dolphin.
 
-KIMng adds image and video tools directly to KDE Dolphin's right-click menus. Resize images, convert file formats, compress images, remove metadata, create galleries, build reusable photo Recipes, and process videos without opening a separate editing application.
+Sometimes you just want to resize 600 images without opening 600 images.
 
-Select one file or an entire group of files, right-click, and choose what you want to do.
+KIMng puts powerful image-processing, metadata, conversion, compression,
+and publishing tools directly into KDE Dolphin's right-click menus.
+Resize images, convert formats, remove metadata, create galleries,
+build reusable Recipes, and process videos without opening a separate
+editing application.
+
+Select your files, right-click, and get on with your day.
 
 KIMng is a modernized rewrite of the KDE Image Menu project, bringing its familiar tools to KDE Plasma 6 while adding new capabilities and improving how files are handled.
 
@@ -62,6 +68,13 @@ Video selections expose three video conversion submenus (AV1, H.264, and H.265) 
 
 
 ### Recipes: reusable image workflows
+
+**Do it once. Save the Recipe. Never do it manually again.**
+
+Resize, convert, remove metadata, add copyright information, apply a
+watermark, and organize the results into folders. Save the sequence as
+a Recipe and reuse it directly from Dolphin.
+
 
 <p>
   <a href="docs/images/screenshots/12-recipe-editor.png"><img src="docs/images/screenshots/12-recipe-editor.png" alt="KIMng Recipe Editor" width="760"></a>
@@ -113,7 +126,7 @@ See the [Detailed Recipes Reference](docs/RECIPES.md) for all eight built-in Rec
 - **Edit GPS locations independently:** Use **Edit GPS metadata…** and **Point on Map** to assign different locations to different selected images. Untouched images remain unchanged. Optional, collapsed **Advanced GPS settings** provide altitude and image direction relative to true or magnetic north. Review Changes compares Current and Proposed maps and identifies additional GPS metadata changes before publication.
 - **Copy or derive GPS locations:** Select Another Image, Manual Coordinates or GPX Track as appropriate. These are explicit location-source workflows, separate from independent map drafts.
 - **Reduce location precision:** Use **Reduce exact GPS location…** to approximate recorded coordinates. This is distinct from relocating an image or removing its GPS metadata.
-- **Manage privacy and metadata:** Use **Remove GPS metadata…** to remove recognized coordinates, **Strip metadata…** to remove selected categories of metadata, including recognized AI-generation fields. GPS-only cleanup does not guarantee location anonymization. AI-only cleanup cannot guarantee removal of every generator-specific field or signed C2PA / Content Credentials.
+- **Manage privacy and metadata:** Use **Remove GPS metadata…** to remove recognized coordinates, **Remove metadata…** to remove selected categories of metadata, including recognized AI-generation fields. GPS-only cleanup does not guarantee location anonymization. AI-only cleanup cannot guarantee removal of every generator-specific field or signed C2PA / Content Credentials.
 - **Manage photo dates:** Rename images using EXIF dates, shift camera wall-clock timestamps, and synchronize EXIF and filesystem dates in either direction. Time shifts are not automatic timezone conversions; subsecond and offset behavior depends on the action.
 - **Update copyright information:** Add or modify copyright metadata across multiple images.
 - **Control what gets preserved:** Choose appropriate metadata and output behavior for different operations.
@@ -141,7 +154,6 @@ change time without restoring timestamps to conceal reads.
 
 ### Create and share
 
-- **Email images:** Send original images or create smaller copies suitable for email attachments.
 - **Publish galleries and photo stories:** Choose **Create a gallery…** in Dolphin. **Image gallery** opens the classic gallery creator with image ordering, captions, themes, resolution, and preview controls. **Photo story** opens the three-panel story editor with headings, paragraphs, sections, layouts, and single-page or multiple-page websites. Photo stories support folder or ZIP publication with a mandatory Review Changes step. See the [Gallery Publishing walkthrough](docs/index.html#gallery-publishing).
 - **Create collages:** Arrange multiple images using grid, mosaic, hero, filmstrip, or scattered-photo layouts. Adjust canvas, background, spacing, frames, and shadows where supported.
 - **Create PDF albums and print layouts:** Prepare images for viewing or printing, including printable contact-sheet layouts.
@@ -189,9 +201,12 @@ KIMng adds image and video tools to Dolphin's right-click menu. Select a photo o
 
 **Keeping your originals safe**
 
+Your originals are not guinea pigs.
+
+
 KIMng can create new files while leaving your originals untouched, or ask how you want to proceed when an action supports replacing them. You can choose the default behavior under **Actions → KIMng - Settings/About → Settings**. Replacing original files requires an additional confirmation, so KIMng won't silently overwrite them.
 
-Image transformation workflows (Convert, Resize, Rotate, Flip/Flop, and Compression) are create-only: they open Review Changes and publish separate derivative images without overwriting selected originals. Renaming and dedicated metadata, date, and GPS actions have their own safeguards, including explicit confirmation before original files are modified or renamed. The general Metadata Editor remains a read-only change planner. Other operations, such as web export, email preparation, slideshows, and extracting video frames or audio, create separate results. Recipes always create separate derivatives and never overwrite their source images. Video transcoding can also replace an original, but only with explicit confirmation.
+Image transformation workflows (Convert, Resize, Rotate, Flip/Flop, and Compression) are create-only: they open Review Changes and publish separate derivative images without overwriting selected originals. Renaming and dedicated metadata, date, and GPS actions have their own safeguards, including explicit confirmation before original files are modified or renamed. The general Metadata Editor remains a read-only change planner. Other operations, such as web export, slideshows, and extracting video frames or audio, create separate results. Recipes always create separate derivatives and never overwrite their source images. Video transcoding can also replace an original, but only with explicit confirmation.
 
 Some interactive Review Changes dialogs have their own policy controls rather than using the saved `KIM_POLICY` value to decide which choices to display. Supported metadata, date, Rename, GPS, and video workflows can expose an explicit original-modification choice, while Convert, Resize, Rotate, Flip/Flop, Compression, Recipes, and other create-only workflows do not. Choosing an original-modification option is not automatic authorization to replace files; the operation still requires its applicable confirmation and safety checks.
 
@@ -223,7 +238,22 @@ The `recovery/kim-all` branch contains the current rewrite. It is development so
 
 Restart Dolphin after installing, then right-click a supported image or video to find the KIMng menus.
 
-To uninstall KIMng, run `./uninstall.sh` from the source directory. See [Installation Instructions](INSTALL.md) for dependencies, upgrades, system-wide installation, custom directories, and uninstall options.
+Rerun the installer whenever you update your source checkout.
+Incremental installation preserves unchanged managed files.
+
+Useful installation commands:
+
+| Command | Purpose |
+|---|---|
+| `./install.sh --help` | Complete installer options and examples |
+| `./install.sh --dry-run` | Preview installation or update changes |
+| `./install.sh --check-dependencies` | Check available software dependencies |
+| `./install.sh --doctor` | Diagnose an existing installation |
+| `./uninstall.sh --dry-run` | Preview removal |
+| `./uninstall.sh` | Remove KIMng while preserving user data |
+
+See [Installation Instructions](INSTALL.md) for dependencies, upgrades,
+troubleshooting, system-wide installation and custom directories.
 
 ## Documentation
 

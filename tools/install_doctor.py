@@ -523,10 +523,11 @@ def main():
 
     marker = runtime / ".kimng-owned"
 
-    if (
-        not regular_file(marker)
-        or marker.read_text(encoding="utf-8").strip() != "KIMng runtime"
-    ):
+    try:
+        owned = regular_file(marker) and marker.read_text(encoding="utf-8").strip() == "KIMng runtime"
+    except (OSError, UnicodeError):
+        owned = False
+    if not owned:
         report.fail("Runtime ownership could not be verified")
         return report.finish()
 

@@ -66,14 +66,45 @@ mk_workdir
             "WAYLAND_DISPLAY": "",
             **(extra_env or {}),
         }
-        return subprocess.run(
-            [sys.executable, "-B", str(SRC_BIN / module), *map(str, args)],
+        # Drive the same controller entry point. Offscreen Qt still runs modal
+        # event loops, so dismiss diagnostics and explicitly reject any review.
+        driver = """
+import importlib, sys
+from PySide6.QtCore import QTimer
+from PySide6.QtWidgets import QApplication, QDialog, QMessageBox
+app = QApplication([])
+def dismiss():
+    dialog = QApplication.activeModalWidget()
+    if isinstance(dialog, QMessageBox):
+        print(dialog.text(), file=sys.stderr, flush=True)
+        dialog.reject()
+    elif isinstance(dialog, QDialog) and getattr(dialog, 'worker', None) is None:
+        button = getattr(dialog, 'apply', None)
+        if button is not None and button.isEnabled() and "Apply Changes" in button.text():
+            print('unexpected approval available', file=sys.stderr, flush=True)
+        dialog.reject()
+timer = QTimer()
+timer.timeout.connect(dismiss)
+timer.start(100)
+sys.path.insert(0, sys.argv[1])
+controller = importlib.import_module(sys.argv[2])
+if sys.argv[2] == "kim_date_dialog":
+    controller.QApplication = lambda argv: app
+sys.exit(controller.main(sys.argv[3:]))
+"""
+        result = subprocess.run(
+            [sys.executable, "-B", "-c", driver, str(SRC_BIN), Path(module).stem, *map(str, args)],
             cwd=self.root,
             env=env,
             capture_output=True,
             text=True,
             timeout=30,
         )
+
+        self.assertNotIn("Traceback", result.stderr)
+        self.assertNotIn("unexpected approval available", result.stderr)
+        self.assertGreaterEqual(result.returncode, 0, result.stderr)
+        return result
 
     def test_newline_selection_rejected_before_any_batch_progress(self):
         good = self.root / 'ordinary.jpg'
@@ -208,6 +239,8 @@ mk_workdir
             'config': config,
             'destination': '',
             'entries': [bad_entry, good_entry],
+            'excluded_entries': [],
+            'total': 2,
         }
         expected_request = {
             'operation': 'resize',
@@ -217,8 +250,7 @@ mk_workdir
             'destination': '',
         }
         outcome = kie.execute_reviewed_image_batch(plan, expected_request=expected_request)
-        self.assertEqual(outcome['ok'], 1)
-        self.assertEqual(outcome['failed'], 1)
+        self.assertEqual([row['ok'] for row in outcome], [False, True], outcome)
         output = self.root / 'good_resized.png'
         self.assertTrue(output.is_file(), outcome)
         self.assertEqual(correct.read_bytes(), before)
@@ -247,8 +279,8 @@ mk_workdir
                 base['XMP-iptcExt:DigitalSourceType'] = 'negativeFilm'
             return base
 
-        entry1 = {'source': str(first), 'status': 'ready', 'warnings': []}
-        entry2 = {'source': str(second), 'status': 'ready', 'warnings': []}
+        entry1 = kim_preview.base_entry(first)
+        entry2 = kim_preview.base_entry(second)
         with patch.object(kim_preview, 'read_metadata', side_effect=fake_read):
             kim_preview.removal_plan(entry1, {'mode': 'gps', 'remove_ai': 'true'})
             kim_preview.removal_plan(entry2, {'mode': 'gps', 'remove_ai': 'true'})

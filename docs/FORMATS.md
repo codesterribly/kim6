@@ -9,18 +9,18 @@ KIMng uses the installed ImageMagick 7 build, ExifTool, FFmpeg, and ffprobe. A r
 |---|---|---|---|
 | JPEG/JPG/JFIF | ImageMagick JPEG decoder | JPEG encoder; compression and conversion menus | Lossy compression. Progressive/baseline scans and Huffman optimization are JPEG-specific. JFIF is a JPEG variant. |
 | PNG | ImageMagick PNG decoder | PNG encoder | Standard PNG conversion does not imply APNG animation support. Embedded ICC profiles are handled where supported. |
-| APNG | PNG animation control detection and FFmpeg/ffprobe inspection | FFmpeg APNG conversion and animation creation | The dedicated backend paths validate frames, timing, and looping. APNG availability is operation-specific; do not treat the presence of these paths as blanket support in the graphical interface. The creator requires 2–360 single-frame images and normalizes them to a transparent canvas. **Animated APNG input is refused by Resize, Web Export and resized email preparation** because an ImageMagick decoder may expose only the first frame. Normal still PNG remains supported. |
+| APNG | PNG animation control detection and FFmpeg/ffprobe inspection | FFmpeg APNG conversion and animation creation | The dedicated backend paths validate frames, timing, and looping. APNG availability is operation-specific; do not treat the presence of these paths as blanket support in the graphical interface. The creator requires 2–360 single-frame images and normalizes them to a transparent canvas. **Animated APNG input is refused by Resize and Web Export** because an ImageMagick decoder may expose only the first frame. Normal still PNG remains supported. |
 | GIF | ImageMagick GIF decoder | GIF encoder; `animate` creates GIF animations | Indexed color; frame count, delays, and looping are validated for animation operations. |
 | TIFF/TIF | ImageMagick TIFF decoder | TIFF encoder; `tiffjoin` creates multi-page files | Multiple pages are supported where the selected operation permits them. |
 | BMP/DIB | ImageMagick BMP decoder | BMP encoder; menu selects BMP5 | Normally single-frame. DIB is treated as a BMP alias; no general ICC guarantee. |
 | WebP | ImageMagick WebP decoder when installed | Runtime-probed WebP encoder | May contain animation; frame and ICC handling depend on the coder and operation. |
 | AVIF | ImageMagick AVIF coder/delegate when installed | Runtime-probed AVIF encoder | Support depends on the installed AV1 delegate. Multi-frame and ICC handling are checked where applicable. |
 | HEIC/HEIF | ImageMagick HEIC/HEIF decoder when installed | Runtime-probed HEIC encoder | May contain multiple images. No silent substitution with AVIF or JPEG. |
-| JPEG XL (JXL) | Optional JXL decoder | Optional JXL encoder | Reading and writing require separately available codec support. KIMng checks encoder availability at runtime and rejects unsupported conversions without publishing an output. |
+| JPEG XL (JXL) | Reference `djxl` decoder for supported conversions | Reference `cjxl` encoder for supported conversions | The reference codec path also requires `jxlinfo`. Codec tools are optional for general installation. Unsupported inputs and invalid outputs are rejected. |
 | JPEG 2000 (JP2/J2K/JPC/J2C) | ImageMagick JPEG 2000 coder/delegate | Runtime-probed JPEG 2000 encoder | JP2 offers lossless/lossy modes; lossless uses delegate `rate=1`. Lossy quality is codec-specific, not equivalent to JPEG quality. |
 | ICO/CUR | ImageMagick icon decoder when installed | Custom conversion if writing is supported | Files may contain several icon sizes or images. Do not assume a lossless single-image round trip. |
 | PNM family (PBM/PGM/PPM/PAM/PNM) | ImageMagick decoder | Available PNM coders | Typically still images with limited profile and metadata support. |
-| SVG/SVGZ | Rasterized through the installed SVG delegate and security policy | Coder-dependent; conversion is primarily raster-oriented | Rasterization loses vector structure. Do not weaken delegate security restrictions for untrusted files. |
+| SVG/SVGZ | Rasterized through isolated resvg rendering | Coder-dependent; conversion is primarily raster-oriented | Rasterization loses vector structure. SVG processing requires the qualified renderer and its isolation safeguards. |
 | PDF | ImageMagick PDF delegate when local policy allows | Validated PDF output; `album` and `print` generate PDFs | Page count and layout are checked. Untrusted PDF input remains subject to local delegate/security policy. |
 | PSD | KIMng Photoshop source preparation for supported photo workflows | No PSD output | Supported 8- or 16-bit RGB, grayscale, or profiled CMYK PSD input, subject to canvas and decoding limits. Layers are rendered, not retained as an editable document. Recipes require a supported output format. |
 | PSB | Rejected | Not supported | Large Photoshop Document (PSB) files are explicitly refused; do not assume they are interchangeable with PSD. |
@@ -47,11 +47,32 @@ KIMng distinguishes still images, animations, and multi-page documents. Conversi
 
 Operations that preserve frames validate expected input and output frame counts. A format's ability to contain multiple frames does not guarantee that every KIMng operation supports them.
 
-**Animation-specific boundaries:** Animated GIF conversion checks frame delays and looping. APNG conversion has a dedicated FFmpeg path and checks animation control information. Animated WebP and other multi-frame formats require suitable installed coders and action-specific validation; do not assume that an ordinary resize or web export preserves every animation property. **Resize, Web Export and resized email attachments refuse animated APNG rather than publish a flattened still image. Full-size email preparation copies the original bytes.** This applies even when the file is named `.png` rather than `.apng`. Nonanimated PNGs work normally. Failed or unsupported operations leave existing source files untouched.
+**Animation-specific boundaries:** Animated GIF conversion checks frame delays and looping. APNG conversion has a dedicated FFmpeg path and checks animation control information. Animated WebP and other multi-frame formats require suitable installed coders and action-specific validation; do not assume that an ordinary resize or web export preserves every animation property. **Resize and Web Export refuse animated APNG rather than publish a flattened still image.** This applies even when the file is named `.png` rather than `.apng`. Nonanimated PNGs work normally. Failed or unsupported operations leave existing source files untouched.
 
 Direct conversion refuses multi-image AVIF/HEIC inputs and animated WebP conversion to non-WebP output rather than risking unsupported frame handling.
 
 Multi-page TIFF and PDF inputs are documents rather than timed animations. Converting a multi-page or animated source to a single-image format is refused where frames would otherwise be discarded.
+
+## HDR and Motion Photos
+
+HDR gain maps, embedded Motion Photo video and auxiliary image
+representations require operation-specific handling.
+
+Supported preservation workflows inspect auxiliary content before
+processing. Review Changes identifies whether a requested operation
+can preserve the relevant components, requires an explicitly disclosed
+partial-preservation method, or must be blocked.
+
+Support depends on the actual container structure, not simply the
+camera manufacturer or filename extension. A supported JPEG decoder
+does not establish support for every HDR or Motion Photo representation.
+
+When creating a derivative in another format, auxiliary components may
+not be transferable. Inspect the warnings before approving conversion.
+
+Unsupported or corrupt representations are not silently treated as
+ordinary still images when the requested operation requires preserving
+their auxiliary content.
 
 ## Color Profiles and Metadata
 

@@ -93,14 +93,25 @@ See the [GPS editing walkthrough](index.html#gps-workflow).
 | View metadata | `kim_all metadata-view -- %F` |
 | Compare metadata | `kim_all metadata-compare -- %F` |
 | Edit metadata… | `kim_all metadata-edit -- %F` |
-| Strip metadata… | `python3 kim_metadata_workflow.py stripmeta --interactive -- %F` |
+| Remove metadata… | `python3 kim_metadata_workflow.py stripmeta --interactive -- %F` |
 | Set creator/copyright/usage… | `python3 kim_metadata_workflow.py copyright --interactive -- %F` |
 | Rename images… | `python3 kim_rename.py interactive -- %F` |
 | Set dates… | `python3 kim_date_dialog.py capturedate --mode unified --interactive -- %F` |
 | Check extensions… | `kim_all checkextensions -- %F` |
 | Add watermark… | `kim_all overlay -- %F` |
 
-View metadata opens the existing read-only Metadata Browser with all selected images in one window. Select exactly two images inside Browser to use its Compare view. Edit metadata opens the existing Metadata Editor with the complete selection; it retains drafts while navigating and only plans changes. Neither action writes image metadata or XMP sidecars.
+View metadata opens the read-only Metadata Browser with all selected
+images in one window. Inspect available metadata representations and use
+the Compare view for two selected images. Where GPS coordinates are
+available, the Browser provides access to the shared map viewer.
+
+Edit metadata opens the Metadata Editor with the complete selection.
+The Editor retains drafts while navigating and supports GPS location
+proposals. It remains a change planner: neither the Browser nor the
+general Metadata Editor writes image metadata or XMP sidecars.
+
+Dedicated metadata and GPS actions have their own separately reviewed
+execution workflows.
 
 ### KIMng - Recipes
 
@@ -224,7 +235,7 @@ Image format and codec support are checked at runtime. A visible menu action doe
 
 **Edit GPS metadata…** is the main GPS-editing action. Copying coordinates from a reference image and GPX-based geotagging are workflow options rather than separate Dolphin submenu entries.
 
-**Strip metadata…** is the unified metadata-removal action. There is no separate Strip AI metadata menu action.
+**Remove metadata…** is the unified metadata-removal action. There is no separate Strip AI metadata menu action.
 
 Removing GPS or AI-related metadata does not guarantee complete anonymity. Other metadata, signed credentials, or visible content may still disclose information.
 
@@ -316,7 +327,7 @@ labels and dispatcher commands.
 | `010ViewMetadata` | View metadata | `kim_all metadata-view -- %F` |
 | `020CompareMetadata` | Compare metadata | `kim_all metadata-compare -- %F` |
 | `030EditMetadata` | Edit metadata… | `kim_all metadata-edit -- %F` |
-| `040StripMetadata` | Strip metadata… | `python3 kim_metadata_workflow.py stripmeta --interactive -- %F` |
+| `040StripMetadata` | Remove metadata… | `python3 kim_metadata_workflow.py stripmeta --interactive -- %F` |
 | `050SetCopyright` | Set creator/copyright/usage… | `python3 kim_metadata_workflow.py copyright --interactive -- %F` |
 | `060Rename` | Rename images… | `python3 kim_rename.py interactive -- %F` |
 | `070SetDates` | Set dates… | `python3 kim_date_dialog.py capturedate --mode unified --interactive -- %F` |

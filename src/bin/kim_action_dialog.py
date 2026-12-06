@@ -1074,6 +1074,14 @@ class ActionDialog(QDialog):
                 ('Bicubic', 'Cubic'),
                 ('Nearest-neighbor', 'Point'),
             ])
+            try:
+                from kim_settings_file import read_processing_preferences
+                default_filter = read_processing_preferences()['resize_filter']
+            except (OSError, ValueError):
+                default_filter = 'auto'
+            filter_idx = self.fields['resize_filter'].findData(default_filter)
+            if filter_idx >= 0:
+                self.fields['resize_filter'].setCurrentIndex(filter_idx)
             sizes = [
                 300, 600, 800, 1024, 1280, 1400,
                 1600, 1920, 2048, 2560, 3440, 3840
@@ -1127,12 +1135,49 @@ class ActionDialog(QDialog):
             style_button_box(self.buttons, workflow_colors=True)
             self.choice('format','Output format',[(f.upper(),f) for f in ('jpeg','png','webp','avif','heic','bmp','gif','pdf','tiff','jp2','jxl')])
             self.configure_convert_formats()
-            self.choice('jp2_mode','JPEG 2000',[('Lossless','lossless'),('Lossy','lossy')]); self.spin('jp2_quality','JPEG 2000 lossy quality',1,100,75)
-            self.fields['progressive'] = QCheckBox(
-                'Progressive JPEG'
+            try:
+                from kim_settings_file import read_processing_preferences
+                proc_defaults = read_processing_preferences()
+            except (OSError, ValueError):
+                proc_defaults = {
+                    'jpeg_scan': 'auto',
+                    'jpeg_optimize': False,
+                    'jp2_mode': 'lossy',
+                    'jp2_quality': 95,
+                    'background': '#FFFFFF',
+                }
+            self.choice('jp2_mode','JPEG 2000',[('Lossless','lossless'),('Lossy','lossy')])
+            jp2_idx = self.fields['jp2_mode'].findData(proc_defaults['jp2_mode'])
+            if jp2_idx >= 0:
+                self.fields['jp2_mode'].setCurrentIndex(jp2_idx)
+            self.spin('jp2_quality','JPEG 2000 lossy quality',1,100,int(proc_defaults['jp2_quality']))
+            self.fields['progressive'] = QComboBox()
+
+            for label, value in (
+                ('Automatic', ''),
+                ('Baseline', 'None'),
+                ('Progressive', 'Plane'),
+            ):
+                self.fields['progressive'].addItem(label, value)
+
+            self.fields['progressive'].setAccessibleName(
+                'JPEG encoding mode'
+            )
+
+            scan_value = {
+                'auto': '',
+                'baseline': 'None',
+                'progressive': 'Plane',
+            }[proc_defaults['jpeg_scan']]
+
+            self.fields['progressive'].setCurrentIndex(
+                self.fields['progressive'].findData(scan_value)
             )
             self.fields['optimize'] = QCheckBox(
                 'Optimize JPEG Huffman coding'
+            )
+            self.fields['optimize'].setChecked(
+                bool(proc_defaults['jpeg_optimize'])
             )
 
             self.jpeg_help_rows = {
@@ -1140,8 +1185,13 @@ class ActionDialog(QDialog):
                 for key in ('progressive', 'optimize')
             }
 
-            for row in self.jpeg_help_rows.values():
-                self.form.addRow(row)
+            self.form.addRow(
+                'JPEG encoding mode',
+                self.jpeg_help_rows['progressive'],
+            )
+            self.form.addRow(
+                self.jpeg_help_rows['optimize']
+            )
             self.fields['strip']=QCheckBox()
             self.format_profile_note = QLabel()
             self.format_profile_note.setWordWrap(True)
@@ -1293,22 +1343,60 @@ class ActionDialog(QDialog):
                 page_layout.addRow(title, control)
 
                 if codec == 'JPEG':
-                    self.fields['progressive'] = QCheckBox(
-                        'Progressive JPEG'
-                    )
-                    self.fields['progressive'].setChecked(True)
+                    self.fields['progressive'] = QComboBox()
 
+                    for label, value in (
+                        ('Automatic', ''),
+                        ('Baseline', 'None'),
+                        ('Progressive', 'Plane'),
+                    ):
+                        self.fields['progressive'].addItem(
+                            label, value
+                        )
+
+                    self.fields['progressive'].setAccessibleName(
+                        'JPEG encoding mode'
+                    )
                     self.fields['optimize'] = QCheckBox(
                         'Optimize JPEG Huffman coding'
                     )
+                    if preset == 'custom':
+                        try:
+                            from kim_settings_file import read_processing_preferences
+                            proc_defaults = read_processing_preferences()
+                        except (OSError, ValueError):
+                            proc_defaults = {'jpeg_scan': 'auto', 'jpeg_optimize': False}
+                        scan_value = {
+                            'auto': '',
+                            'baseline': 'None',
+                            'progressive': 'Plane',
+                        }[proc_defaults['jpeg_scan']]
+
+                        self.fields['progressive'].setCurrentIndex(
+                            self.fields['progressive'].findData(
+                                scan_value
+                            )
+                        )
+                        self.fields['optimize'].setChecked(
+                            bool(proc_defaults['jpeg_optimize'])
+                        )
+                    else:
+                        self.fields['progressive'].setCurrentIndex(
+                            self.fields['progressive'].findData('Plane')
+                        )
 
                     self.jpeg_help_rows = {
                         key: with_help(self.fields[key], key)
                         for key in ('progressive', 'optimize')
                     }
 
-                    for row in self.jpeg_help_rows.values():
-                        page_layout.addRow(row)
+                    page_layout.addRow(
+                        'JPEG encoding mode',
+                        self.jpeg_help_rows['progressive'],
+                    )
+                    page_layout.addRow(
+                        self.jpeg_help_rows['optimize']
+                    )
 
                 elif codec == 'PNG':
                     explanation = QLabel(
@@ -1341,7 +1429,14 @@ class ActionDialog(QDialog):
                 self.fields['webp_quality'].setValue(int(resume_opts.webp_quality))
                 self.fields['avif_quality'].setValue(int(resume_opts.avif_quality))
                 self.fields['png'].setValue(int(resume_opts.png_level))
-                self.fields['progressive'].setChecked(resume_opts.jpeg_scan == 'Plane')
+                scan_index = self.fields['progressive'].findData(
+                    resume_opts.jpeg_scan
+                )
+
+                if scan_index >= 0:
+                    self.fields['progressive'].setCurrentIndex(
+                        scan_index
+                    )
                 self.fields['optimize'].setChecked(bool(resume_opts.jpeg_optimize))
             self.message.hide()
 
@@ -2805,7 +2900,7 @@ class ActionDialog(QDialog):
 
                 self.message.setText('')
 
-                self.values=[fmt,self.fields['jp2_mode'].currentData(),str(self.fields['jp2_quality'].value()),'Plane' if self.fields['progressive'].isChecked() else 'None','true' if self.fields['optimize'].isChecked() else 'false','true' if self.fields['strip'].isChecked() else 'false']
+                self.values=[fmt,self.fields['jp2_mode'].currentData(),str(self.fields['jp2_quality'].value()),self.fields['progressive'].currentData(),'true' if self.fields['optimize'].isChecked() else 'false','true' if self.fields['strip'].isChecked() else 'false']
                 lines = []
             elif self.kind=='compress':
                 if not self.files:
@@ -2860,11 +2955,11 @@ class ActionDialog(QDialog):
                     for kind,key in (('JPEG','jpeg_quality'),('WEBP','webp_quality'),
                                      ('AVIF','avif_quality')))
                     or counts['PNG'] and self.fields['png'].value()!=baseline_png
-                    or counts['JPEG'] and (not self.fields['progressive'].isChecked()
+                    or counts['JPEG'] and (self.fields['progressive'].currentData() != 'Plane'
                         or self.fields['optimize'].isChecked()))
                 self.values=[str(self.fields[key].value()) for key in
                     ('jpeg_quality','webp_quality','avif_quality','png')]
-                self.values += ['Plane' if self.fields['progressive'].isChecked() else 'None',
+                self.values += [self.fields['progressive'].currentData(),
                     'true' if self.fields['optimize'].isChecked() else 'false',
                     'true' if adjusted else 'false']
                 self.message.clear()
@@ -6052,12 +6147,18 @@ def resize_output_review(
 
         try:
             from kim_preview import replan_review_destinations
+            from kim_settings_file import read_workflow_planning_preferences
+
+            collision_policy = (
+                read_workflow_planning_preferences()["collision_policy"]
+            )
 
             updated, snapshots = replan_review_destinations(
                 displayed_records,
                 reviewed_identities,
                 seeds,
                 proposed,
+                collision_policy=collision_policy,
             )
 
         except Exception as exc:
@@ -6333,35 +6434,42 @@ def run_convert_workflow(destination, files, *, preset_request=None):
         combo.setCurrentIndex(index)
 
         if preset_format == 'jp2':
-            mode = settings.fields['jp2_mode']
-            mode.setCurrentIndex(
-                mode.findData(
-                    preset_request['jp2_mode'] or 'lossy'
+            if preset_request.get('explicit_jp2_mode'):
+                mode = settings.fields['jp2_mode']
+                idx = mode.findData(preset_request['jp2_mode'] or 'lossy')
+                if idx >= 0:
+                    mode.setCurrentIndex(idx)
+            if preset_request.get('explicit_jp2_quality'):
+                settings.fields['jp2_quality'].setValue(
+                    int(preset_request['jp2_quality'])
                 )
-            )
-            settings.fields['jp2_quality'].setValue(
-                int(preset_request['jp2_quality'])
+
+        if preset_request.get('explicit_jpeg_scan'):
+            scan_index = settings.fields['progressive'].findData(
+                preset_request['jpeg_scan']
             )
 
-        settings.fields['progressive'].setChecked(
-            preset_request['jpeg_scan'] == 'Plane'
-        )
-        settings.fields['optimize'].setChecked(
-            bool(preset_request['jpeg_optimize'])
-        )
+            if scan_index >= 0:
+                settings.fields['progressive'].setCurrentIndex(
+                    scan_index
+                )
+        if preset_request.get('explicit_jpeg_optimize'):
+            settings.fields['optimize'].setChecked(
+                bool(preset_request['jpeg_optimize'])
+            )
         settings.fields['strip'].setChecked(
             bool(preset_request['strip_metadata'])
         )
 
         preset_initial_values = {
-            'scan': (
-                'Plane'
-                if settings.fields['progressive'].isChecked()
-                else 'None'
-            ),
+            'scan': settings.fields['progressive'].currentData(),
         }
 
         settings.refresh()
+
+    from kim_settings_file import read_processing_preferences
+
+    eff_background = read_processing_preferences()['background']
 
     inspection_cache = {}
 
@@ -6385,6 +6493,7 @@ def run_convert_workflow(destination, files, *, preset_request=None):
             scan, optimize, strip,
         ) = values
 
+
         # Review uses the same effective parameters as
         # the existing production conversion executor.
         config = {
@@ -6403,6 +6512,7 @@ def run_convert_workflow(destination, files, *, preset_request=None):
             ),
             'bmp5': 'false',
             'strip_metadata': strip,
+            'background': eff_background,
             'return_to_settings': 'true',
         }
 
@@ -6420,6 +6530,7 @@ def run_convert_workflow(destination, files, *, preset_request=None):
 
             if (
                 fmt == 'jpeg'
+                and preset_request.get('explicit_jpeg_scan')
                 and scan == preset_initial_values['scan']
             ):
                 config['jpeg_scan'] = (

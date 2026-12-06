@@ -147,7 +147,8 @@ def target_snapshot(target):
 
 
 def allocate(source, candidate, policy, reserved, separator='_',
-             sequential=None, rename=False, *, preserve_alias=False):
+             sequential=None, rename=False, *, preserve_alias=False,
+             collision_policy="number"):
     normalize = logical_absolute if preserve_alias else absolute
     key = physical_target_key if preserve_alias else lambda path: path
     candidate=normalize(candidate); stem,ext=split_name(candidate); n=1
@@ -178,6 +179,7 @@ def allocate(source, candidate, policy, reserved, separator='_',
             candidate_for,
             key,
             reserved,
+            collision_policy=collision_policy,
         )
 
         return target
@@ -566,16 +568,26 @@ def conversion_impact_warnings(
     warnings = []
 
     if source_alpha:
-        if output == 'JPEG':
+        from kim_image_encoding import (
+            _CONVERT_OPAQUE_BACKGROUND_FORMATS,
+            _resolved_opaque_background,
+        )
+
+        fmt = str(config.get('format', '')).lower()
+
+        if (
+            fmt in _CONVERT_OPAQUE_BACKGROUND_FORMATS
+            or output in ('JPEG', 'BMP', 'PDF')
+        ):
+            background = _resolved_opaque_background(config)
+
             warnings.append(
-                'Transparency: the source contains transparency '
-                'information. JPEG cannot preserve it.'
+                'Transparency: transparent areas are composited '
+                'onto the reviewed background '
+                + background
+                + '.'
             )
-        elif output in ('BMP', 'PDF'):
-            warnings.append(
-                'Transparency: the source contains transparency. '
-                'Preservation depends on the destination encoder.'
-            )
+
         elif output == 'GIF':
             warnings.append(
                 'Transparency: GIF cannot preserve partial-alpha precision.'
@@ -652,6 +664,11 @@ def conversion_impact_warnings(
 
 def conversion_plan(entry,config,registry):
     fmt=config['format']; output=format_class(fmt)
+
+    from kim_image_encoding import _resolved_opaque_background
+
+    _resolved_opaque_background(config)
+
     coder = output_coder(fmt)
     capabilities = FormatRegistry.parse(registry) if isinstance(registry, str) else registry
     if not conversion_coder_supported(
@@ -836,9 +853,11 @@ def conversion_plan(entry,config,registry):
     )
 
     if psd and output in ('JPEG', 'BMP', 'PDF'):
+        bg = str(config.get('background') or '#FFFFFF').upper()
+        bg_label = 'white' if bg == '#FFFFFF' else bg
         entry['warnings'].append(
-            'Photoshop composite: the existing source adapter '
-            'uses an opaque white background for this output.'
+            f'Photoshop composite: uses an opaque {bg_label} background '
+            'for this output.'
         )
 
     if frames>1 or animated:
@@ -1254,6 +1273,14 @@ class ConversionInspectionPool:
 
 
 def build_plan(operation,policy,files,config=None,seeds=None,progress=lambda *_:None,cancelled=lambda:False,conversion_cache=None,entry_ready=None):
+    from kim_settings_file import read_workflow_planning_preferences
+
+    collision_policy = (
+        read_workflow_planning_preferences()["collision_policy"]
+        if operation == "convert" and policy == "create"
+        else "number"
+    )
+
     config=dict(config or {},policy=policy); reserved=set(); identities=set(); entries=[]
     if operation == 'webexport':
         from kim_recipe_image import checked_input_headers
@@ -1451,15 +1478,24 @@ def build_plan(operation,policy,files,config=None,seeds=None,progress=lambda *_:
                             )
                             planned_parent = None
                         else:
+                            from kim_destination import CollisionSkippedError
+
                             planned_parent = (
                                 physical_target_key(candidate)[:2]
                                 if preserve_alias else None
                             )
-                            target=allocate(
-                                source, candidate, effective, reserved,
-                                '_' if operation=='convert' else '-',
-                                preserve_alias=preserve_alias,
-                            )
+                            try:
+                                target=allocate(
+                                    source, candidate, effective, reserved,
+                                    '_' if operation=='convert' else '-',
+                                    preserve_alias=preserve_alias,
+                                    collision_policy=collision_policy,
+                                )
+                            except CollisionSkippedError as exc:
+                                entry['status'] = 'skip'
+                                entry['skip_reason'] = str(exc)
+                                target = source
+                                planned_parent = None
                         finish_entry(entry,target,effective)
                         if (
                             planned_parent is not None
@@ -1554,7 +1590,23 @@ def verify_dependencies(plan):
 def verify_plan(plan):
     if not plan['entries']: raise ValueError('No selected images.')
     verify_dependencies(plan)
-    for entry in plan['entries']: verify_entry(entry)
+    for entry in plan['entries']:
+        if (
+            plan.get('operation') == 'compress'
+            and entry.get('status') == 'skip'
+        ):
+            if (
+                plan.get('config', {}).get('collision_policy') != 'skip'
+                or entry.get('target')
+                or 'publication' in entry
+                or 'destination' in entry
+                or not entry.get('skip_reason')
+                or identity(entry['source']) != entry.get('identity')
+            ):
+                raise ValueError('Invalid skipped Compression entry.')
+            continue
+
+        verify_entry(entry)
 
 
 def cached_frame_inspection(source, workspace):
@@ -4125,6 +4177,15 @@ def qt_classes():
                 self.strip_mode_note.setWordWrap(True)
                 layout.addWidget(self.strip_mode_note)
 
+                profile_name = spec.get('config', {}).get('privacy_profile_name', '')
+                if profile_name and profile_name != 'Preserve metadata':
+                    self.privacy_profile_note = QLabel(
+                        f'Initial removal mode proposed by: {profile_name}. '
+                        'The selected removal mode determines what is removed.'
+                    )
+                    self.privacy_profile_note.setWordWrap(True)
+                    layout.addWidget(self.privacy_profile_note)
+
             self.view = PreviewView()
             self.recipe_editor = None
 
@@ -5122,7 +5183,10 @@ def derivative_filename_seed(source, affix, position):
     return name + extension
 
 
-def allocate_derivative(source, seed, destination, reserved):
+def allocate_derivative(
+    source, seed, destination, reserved, *,
+    collision_policy="number",
+):
     """Allocate an unused name using the existing physical allocator."""
     if not seed or Path(seed).name != seed:
         raise ValueError('Invalid derivative filename seed.')
@@ -5145,6 +5209,7 @@ def allocate_derivative(source, seed, destination, reserved):
         'create',
         reserved,
         preserve_alias=True,
+        collision_policy=collision_policy,
     )
 
     snapshot = target_snapshot(target)
@@ -5195,6 +5260,12 @@ def build_resize_records(
     updated = []
     seeds = {}
 
+    from kim_settings_file import read_workflow_planning_preferences
+
+    collision_policy = (
+        read_workflow_planning_preferences()["collision_policy"]
+    )
+
     for source, _, status, note in records:
         seed = derivative_filename_seed(
             source, affix, position
@@ -5207,13 +5278,20 @@ def build_resize_records(
         target = ''
 
         if status == 'Ready':
+            from kim_destination import CollisionSkippedError
+
             try:
                 target, _ = allocate_derivative(
                     source,
                     seed,
                     destination,
                     reserved,
+                    collision_policy=collision_policy,
                 )
+            except CollisionSkippedError as error:
+                status = 'Skipped'
+                note = str(error)
+                target = ''
             except (OSError, ValueError) as error:
                 status = 'Blocked'
                 note = str(error)
@@ -5248,6 +5326,7 @@ def build_compression_plan(
     policy, destination, affix, position, settings, sources, *,
     expected_identities=None, previous_plan=None,
     inspected_formats=None, check_eligibility=True,
+    collision_policy="number",
 ):
     """Construct one authoritative compression review plan in-process.
 
@@ -5257,6 +5336,10 @@ def build_compression_plan(
     """
     from kim_compress_artifact import CompressionOptions
     from kim_compress_core import check_compression_eligibility
+    from kim_destination import CollisionSkippedError
+
+    if collision_policy not in ("number", "skip", "block"):
+        raise ValueError("Invalid Compression collision policy.")
 
     if policy == 'overwrite':
         raise ValueError(
@@ -5365,7 +5448,7 @@ def build_compression_plan(
                     coder, width, height = inspected[source]
                 elif (
                     prev_entry
-                    and prev_entry.get('status') == 'change'
+                    and prev_entry.get('status') in ('change', 'skip')
                     and prev_entry.get('format')
                     and prev_entry.get('dimensions')
                 ):
@@ -5388,6 +5471,7 @@ def build_compression_plan(
                 seed,
                 destination,
                 reserved,
+                collision_policy=collision_policy,
             )
 
             note = 'Will create a compressed copy.'
@@ -5400,6 +5484,14 @@ def build_compression_plan(
                 note=note,
             )
 
+        except CollisionSkippedError as error:
+            entry.update(
+                status='skip',
+                target='',
+                note=str(error),
+                skip_reason=str(error),
+            )
+
         except (OSError, ValueError) as error:
             entry['error'] = str(error)
             entry['note'] = str(error)
@@ -5409,7 +5501,10 @@ def build_compression_plan(
     return dict(
         operation='compress',
         policy=policy,
-        config={'options': list(settings)},
+        config={
+            'options': list(settings),
+            'collision_policy': collision_policy,
+        },
         total=len(entries),
         entries=entries,
         excluded_entries=[],
@@ -5422,7 +5517,11 @@ def compression_review_records(plan):
         (
             entry['source'],
             entry.get('target', ''),
-            'Ready' if entry['status'] == 'change' else 'Blocked',
+            {
+                'change': 'Ready',
+                'skip': 'Skipped',
+                'error': 'Blocked',
+            }[entry['status']],
             entry.get('note', ''),
             tuple(entry.get('identity', ())[:5]),
         )
@@ -5576,8 +5675,15 @@ def main():
 
 
 
-def replan_review_destinations(records, identities, seeds, destination):
-    """Reallocate reviewed names without reinspecting image pixels."""
+def replan_review_destinations(
+    records, identities, seeds, destination, *,
+    collision_policy="number",
+):
+    """Reallocate reviewed names without reinspecting image pixels.
+
+    Reject destination edits that cannot preserve the reviewed
+    inventory under the selected collision policy.
+    """
     reserved = set()
     updated = []
     snapshots = {}
@@ -5604,7 +5710,8 @@ def replan_review_destinations(records, identities, seeds, destination):
             raise ValueError('Invalid derivative filename extension.')
 
         target, snapshot = allocate_derivative(
-            source_key, seed, destination, reserved
+            source_key, seed, destination, reserved,
+            collision_policy=collision_policy,
         )
 
         snapshots[source_key] = snapshot

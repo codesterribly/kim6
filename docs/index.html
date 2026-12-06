@@ -96,12 +96,12 @@
     <main id="main" class="main-content">
       <section id="start" class="content-section" aria-labelledby="start-title">
         <p class="section-eyebrow"><span class="section-index">01</span> FIRST STEPS</p>
-        <h2 id="start-title">Start with a single photo.</h2>
-        <p class="section-intro">No new application to learn. KIMng adds actions to the context menu you already use in Dolphin.</p>
+        <h2 id="start-title">Start with a single image. Or six hundred.</h2>
+        <p class="section-intro">Sometimes you just want to resize 600 images without opening 600 images. KIMng adds powerful tools to the context menu you already use in Dolphin.</p>
         <div class="steps" role="group" aria-label="Three steps to use KIMng">
           <div class="step"><span class="step-number">1</span><div><h3>Select</h3><p>Choose one or more local photos or videos in Dolphin.</p></div></div>
           <div class="step"><span class="step-number">2</span><div><h3>Right-click</h3><p>Open a KIMng submenu and choose the task you want.</p></div></div>
-          <div class="step"><span class="step-number">3</span><div><h3>Save</h3><p>For actions that offer a choice, select <strong>Create new</strong> to keep the original file.</p></div></div>
+          <div class="step"><span class="step-number">3</span><div><h3>Review and apply</h3><p>For image-producing actions, inspect Review Changes, confirm the planned files and destinations, and apply the approved operation.</p></div></div>
         </div>
         <div class="notice notice-info">
           <span class="notice-symbol" aria-hidden="true">i</span>
@@ -112,8 +112,8 @@
 
       <section id="recipes" class="content-section" aria-labelledby="recipes-title">
         <p class="section-eyebrow"><span class="section-index">02</span> REUSABLE PHOTO WORKFLOWS</p>
-        <h2 id="recipes-title">Your photo workflow, one recipe.</h2>
-        <p class="section-intro">KIMng now has a dedicated <strong>KIMng - Recipes</strong> menu in Dolphin. Instead of repeating several operations on the same images, combine them into a reusable recipe and run the entire workflow from the right-click menu.</p>
+        <h2 id="recipes-title">Do it once. Save the Recipe.</h2>
+        <p class="section-intro">Never do it manually again. Resize, convert, watermark, remove metadata, and organize your images into folders. Combine the operations into a reusable Recipe and run the entire workflow directly from the <strong>KIMng - Recipes</strong> menu in Dolphin.</p>
 
 <div class="kimng-doc-feature">
 <h3>Choose and run a recipe</h3>
@@ -242,7 +242,7 @@ and JSON details.</p>
 </section>
 <section id="photos" class="content-section" aria-labelledby="photos-title">
         <p class="section-eyebrow"><span class="section-index">03</span> EVERYDAY EDITS</p>
-        <h2 id="photos-title">Your most useful photo actions.</h2>
+        <h2 id="photos-title">A little less work. A lot fewer clicks.</h2>
         <p class="section-intro">These examples show common KIMng actions and the filenames they produce using the default settings. Your originals remain untouched when <strong>Create new</strong> is selected.</p>
         <div class="task-grid">
           <article class="task-card">
@@ -250,7 +250,7 @@ and JSON details.</p>
             <h3>Resize an image</h3>
             <p>Resize an image to fit within a chosen width and height while keeping its proportions. Use a preset size, enter your own dimensions, or resize by percentage. Presets do not enlarge smaller images unless Allow enlargement is enabled.</p>
             <p class="menu-label">MENU PATH</p>
-            <div class="menu-path">Resize/Crop/Rotate <span aria-hidden="true">›</span> <strong>Resize to fit 1600 × 1600</strong></div>
+            <div class="menu-path">Crop/Resize/Rotate <span aria-hidden="true">›</span> <strong>Resize to fit 1600 × 1600</strong></div>
             <div class="output"><span>lake.jpg</span><span class="output-arrow" aria-hidden="true">→</span><strong>lake_resized.jpg</strong></div>
           </article>
           <article class="task-card">
@@ -274,11 +274,11 @@ and JSON details.</p>
             <h3>Process several files</h3>
             <p>Select several photos and apply the same action. Finished outputs remain available if a later item fails.</p>
             <p class="menu-label">MENU PATH</p>
-            <div class="menu-path">Resize/Crop/Rotate <span aria-hidden="true">›</span> <strong>Resize to fit 1280 × 1280</strong></div>
+            <div class="menu-path">Crop/Resize/Rotate <span aria-hidden="true">›</span> <strong>Resize to fit 1280 × 1280</strong></div>
             <div class="output"><span>3 selected photos</span><span class="output-arrow" aria-hidden="true">→</span><strong>3 resized files</strong></div>
           </article>
         </div>
-        <p class="section-footnote">KIMng adds a number when an output filename already exists, rather than replacing that file. <a href="#filenames">See how to customize your output filenames <span aria-hidden="true">↓</span></a>.</p>
+        <p class="section-footnote">Where supported, KIMng allocates an available numbered filename during planning. Once you approve a reviewed output, a newly occupied target cannot silently change that filename. <a href="#filenames">See how to customize your output filenames <span aria-hidden="true">↓</span></a>.</p>
 
 <div class="kimng-doc-feature">
 <h3>Resize, crop, rotate, and flip images</h3>
@@ -297,12 +297,11 @@ aspect ratio, exact pixel dimensions, or a manual crop area.
 Position the selection on the image preview and continue to
 Review Changes to inspect the planned output.</p>
 
-<p><strong>Rotate and flip:</strong> Rotate by a custom angle
-or apply EXIF auto-orientation, choosing separate copies or
-authorized replacement where supported. Horizontal and
-vertical Flip always open Review Changes and create separate
-images. Flip never overwrites the originals, regardless of
-the configured output policy.</p>
+<p><strong>Rotate, Flip and Flop:</strong> Rotate by a preset
+or custom angle, or apply EXIF auto-orientation. Flip mirrors
+an image vertically; Flop mirrors it horizontally. Inspect the
+planned transformation, preservation warnings and output files
+in Review Changes.</p>
 
 <h3>Convert or compress?</h3>
 
@@ -332,13 +331,13 @@ color precision, embedded profiles, and metadata.</p>
 </figure>
 
 <figure class="kimng-doc-shot" id="shot-07">
-  <a href="images/screenshots/07-resize-crop-rotate.png" title="View full-size Resize/Crop/Rotate menu screenshot">
+  <a href="images/screenshots/07-resize-crop-rotate.png" title="View full-size Crop/Resize/Rotate menu screenshot">
     <img src="images/screenshots/07-resize-crop-rotate.png"
-         alt="KIMng Resize/Crop/Rotate menu"
+         alt="KIMng Crop/Resize/Rotate menu"
          width="658" height="687"
          loading="lazy" decoding="async">
   </a>
-  <figcaption><strong>Resize/Crop/Rotate menu.</strong> Choose resize presets, cropping, rotation, or flipping.</figcaption>
+  <figcaption><strong>Crop/Resize/Rotate menu.</strong> Choose resize presets, cropping, rotation, or flipping.</figcaption>
 </figure>
 
 <figure class="kimng-doc-shot" id="shot-17">
@@ -351,6 +350,83 @@ color precision, embedded profiles, and metadata.</p>
   <figcaption><strong>Crop image.</strong> Choose crop dimensions, inspect the preview, and review output.</figcaption>
 </figure>
 </div>
+      <div class="kimng-doc-feature" id="everyday-workflows">
+        <h3>Real problems. Fewer clicks.</h3>
+        <p class="section-intro">A few practical reasons to keep KIMng within right-clicking distance.</p>
+        <div class="task-grid">
+          <article class="task-card">
+            <div class="task-card-top"><span class="task-icon" aria-hidden="true">▦</span><span class="task-type">BATCH RESIZE AND COMPRESSION</span></div>
+            <h3>My camera has no concept of restraint.</h3>
+            <p>Select the entire batch in Dolphin. Use Resize to fit or Compress recommended to reduce dimensions or storage requirements. Review the planned copies before processing.</p>
+            <p><em>600 originals. One selection. Considerably fewer clicks.</em></p>
+            <p><a href="#photos">Resize and compression <span aria-hidden="true">↗</span></a></p>
+          </article>
+          <article class="task-card">
+            <div class="task-card-top"><span class="task-icon" aria-hidden="true">▦</span><span class="task-type">WEB EXPORT</span></div>
+            <h3>Nobody needs a 48-megapixel social media image.</h3>
+            <p>Choose a Web Export format and maximum image size. The Web Export workflow prepares smaller derivatives for sharing while leaving your original images intact.</p>
+            <p><em>Keep the full-resolution originals for yourself.</em></p>
+            <p><a href="#sharing">Web Export <span aria-hidden="true">↗</span></a></p>
+          </article>
+          <article class="task-card">
+            <div class="task-card-top"><span class="task-icon" aria-hidden="true">▦</span><span class="task-type">METADATA AND GPS</span></div>
+            <h3>Where exactly was that taken?</h3>
+            <p>Open View metadata to inspect available capture information and GPS coordinates. Use the shared map viewer when location information is available.</p>
+            <p><em>Useful when the filename is IMG_8472.jpg.</em></p>
+            <p><a href="#metadata">Metadata and location <span aria-hidden="true">↗</span></a></p>
+          </article>
+          <article class="task-card">
+            <div class="task-card-top"><span class="task-icon" aria-hidden="true">▦</span><span class="task-type">LOCATION PRIVACY</span></div>
+            <h3>Not everyone needs to know where I live.</h3>
+            <p>Use Remove GPS metadata or Reduce exact GPS location to prepare images for sharing. Inspect the proposed metadata changes before applying them.</p>
+            <p><em>Remember that landmarks, captions and filenames can still reveal a location.</em></p>
+            <p><a href="#metadata">Location privacy <span aria-hidden="true">↗</span></a></p>
+          </article>
+          <article class="task-card">
+            <div class="task-card-top"><span class="task-icon" aria-hidden="true">▦</span><span class="task-type">CAPTURE DATES</span></div>
+            <h3>The camera clock was wrong. Again.</h3>
+            <p>Open Set dates to inspect and correct supported image timestamps. Choose the appropriate date fields and review the proposed changes.</p>
+            <p><em>A wonderful trip deserves a reasonably accurate chronology.</em></p>
+            <p><a href="#metadata">Metadata and dates <span aria-hidden="true">↗</span></a></p>
+          </article>
+          <article class="task-card">
+            <div class="task-card-top"><span class="task-icon" aria-hidden="true">▦</span><span class="task-type">BATCH RENAMING</span></div>
+            <h3>IMG_8472.jpg tells me absolutely nothing.</h3>
+            <p>Use Rename images to assign meaningful filenames to a batch. Inspect the current and proposed names and resolve conflicts before applying changes.</p>
+            <p><em>Vacation_2026 is more useful than another four-digit mystery.</em></p>
+            <p><a href="#metadata">Organizing images <span aria-hidden="true">↗</span></a></p>
+          </article>
+          <article class="task-card">
+            <div class="task-card-top"><span class="task-icon" aria-hidden="true">▦</span><span class="task-type">RECIPES</span></div>
+            <h3>I am not doing that 400 times.</h3>
+            <p>Combine resize, conversion, metadata handling, watermarking and output naming into a saved Recipe. Run the entire sequence from Dolphin.</p>
+            <p><em>Do the thinking once. Reuse the workflow.</em></p>
+            <p><a href="#recipes">Reusable Recipes <span aria-hidden="true">↗</span></a></p>
+          </article>
+          <article class="task-card">
+            <div class="task-card-top"><span class="task-icon" aria-hidden="true">▦</span><span class="task-type">CLIENT PROOFS</span></div>
+            <h3>The client wants proofs by noon.</h3>
+            <p>Choose the built-in Create Client Proofs Recipe. Set the applicable project, image-size and watermark options, then review and run the Recipe.</p>
+            <p><em>Your deadline does not need to become a repetitive strain injury.</em></p>
+            <p><a href="#recipes">Client proof Recipes <span aria-hidden="true">↗</span></a></p>
+          </article>
+          <article class="task-card">
+            <div class="task-card-top"><span class="task-icon" aria-hidden="true">▦</span><span class="task-type">FORMAT CONVERSION</span></div>
+            <h3>JPEG, PNG, WebP, whatever.</h3>
+            <p>Select images in Dolphin and choose the required output format in Convert/Compress. Inspect any transparency, metadata, color or format-preservation warnings.</p>
+            <p><em>Changing a filename extension is not format conversion.</em></p>
+            <p><a href="#photos">Image conversion <span aria-hidden="true">↗</span></a></p>
+          </article>
+          <article class="task-card">
+            <div class="task-card-top"><span class="task-icon" aria-hidden="true">▦</span><span class="task-type">ROTATION AND ORIENTATION</span></div>
+            <h3>The image is upside down. The world is not.</h3>
+            <p>Use the rotation presets or Auto-rotate using EXIF when the image contains suitable orientation information. Use Flip or Flop when you actually want a mirrored image.</p>
+            <p><em>Gravity is not a configurable setting.</em></p>
+            <p><a href="#photos">Rotation and orientation <span aria-hidden="true">↗</span></a></p>
+          </article>
+        </div>
+      </div>
+
 </section>
 
       <section id="filenames" class="content-section" aria-labelledby="filenames-title">
@@ -382,7 +458,7 @@ color precision, embedded profiles, and metadata.</p>
           </article>
         </div>
 
-        <p class="section-footnote">Open <strong>Actions → KIMng - Settings/About → Settings → Output Filenames</strong> in Dolphin to customize all 21 labels or restore their defaults. Your originals remain protected, and filenames you explicitly choose yourself are unaffected. KIMng also adds a number when necessary to avoid overwriting an existing file. <a href="#shot-10">View the Settings screenshot</a>. <a href="reference/commandconfig.html#custom-output-filename-labels">See all available labels and settings <span aria-hidden="true">↗</span></a></p>
+        <p class="section-footnote">Open <strong>Actions → KIMng - Settings/About → Settings → Output Filenames</strong> in Dolphin to customize all 21 labels or restore their defaults. Your originals remain protected, and filenames you explicitly choose yourself are unaffected. Where supported, numbered filenames are allocated before approval to avoid conflicts. Check the exact proposed filename in Review Changes. <a href="#shot-10">View the Settings screenshot</a>. <a href="reference/commandconfig.html#custom-output-filename-labels">See all available labels and settings <span aria-hidden="true">↗</span></a></p>
       </section>
 
       <section id="sharing" class="content-section" aria-labelledby="sharing-title">
@@ -391,7 +467,7 @@ color precision, embedded profiles, and metadata.</p>
         <p class="section-intro">Prepare smaller files for the web or email while leaving the selected images intact. Direct Web Export offers JPEG, PNG, WebP and AVIF at three maximum sizes, with separately configurable quality settings for the lossy formats. The built-in Web Export recipe and direct presets share the same Recipe processing engine.</p>
         <div class="feature-pair">
           <article class="feature-block"><div class="feature-symbol" aria-hidden="true">↗</div><h3>Web export</h3><p>Prepare images for websites or sharing. Choose JPEG, PNG, WebP, or AVIF, select the output size, and save the results in a folder of your choice without changing your originals.</p></article>
-          <article class="feature-block"><div class="feature-symbol" aria-hidden="true">✉</div><h3>Email preparation</h3><p>Prepare photos for email at their original size or resize them to make sharing easier. KIMng prepares the attachments for your email application without changing your original images.</p></article>
+          <article class="feature-block"><div class="feature-symbol" aria-hidden="true">✉</div><h3>Images for sharing</h3><p>Use Resize, Compress, Convert or a suitable Recipe to prepare separate images for sharing through your preferred email or messaging application.</p></article>
         </div>
 
 <div class="kimng-doc-feature">
@@ -862,20 +938,25 @@ Keep the directory structure intact.</p>
 
       <section id="file-handling" class="content-section" aria-labelledby="handling-title">
         <p class="section-eyebrow"><span class="section-index">09</span> BEFORE YOU CLICK</p>
-        <h2 id="handling-title">Your originals stay protected.</h2>
+        <h2 id="handling-title">Your originals are not guinea pigs.</h2>
         <p class="section-intro">KIMng protects your original files by default. When an action could replace an original, you must explicitly approve the change. Nothing is silently overwritten.</p>
         <div class="policy-grid">
           <article class="policy policy-create"><span class="policy-mark" aria-hidden="true">+</span><h3>Create new</h3><p>KIMng creates a separate file and leaves your original unchanged. When you are asked to choose, this is the default selection.</p></article>
           <article class="policy policy-replace"><span class="policy-mark" aria-hidden="true">↻</span><h3>Overwrite protection</h3><p>Replacing an original requires deliberately choosing Overwrite and approving a separate confirmation warning. You can cancel without changing the file.</p></article>
-          <article class="policy policy-inplace"><span class="policy-mark" aria-hidden="true">!</span><h3>Rotate and flip safely</h3><p>Rotation and automatic EXIF orientation can offer authorized replacement. Horizontal and vertical Flip always create separate reviewed images and never overwrite the originals.</p></article>
+          <article class="policy policy-inplace"><span class="policy-mark" aria-hidden="true">!</span><h3>Review transformations</h3><p>Inspect planned rotation, EXIF auto-orientation, vertical Flip and horizontal Flop results before processing. Check preservation warnings and the exact output filenames.</p></article>
         </div>
-        <p><strong>Output policy depends on the operation.</strong> Some interactive Review Changes dialogs, including Resize, Compress, and Convert video, provide their own Create and Overwrite choices. A saved output-policy preference does not automatically determine every dialog's available choices. Flip and other create-only operations never offer replacement of selected originals. Where replacement is supported, it requires explicit approval.</p>
+        <p><strong>Output policy depends on the operation.</strong> The available output choices depend on the action and its current capabilities. A saved output-policy preference does not automatically determine every dialog's available choices. Recipes always create separate derivatives. Where replacement is supported, it requires explicit approval.</p>
 <p><strong>Choose your defaults in Settings.</strong> In Dolphin, right-click a supported image or video and open <strong>Actions → KIMng - Settings/About → Settings</strong>. Choose whether supported operations should create separate files automatically or ask how to proceed. Save your preferences to use them for subsequent operations.</p>
-<p><strong>Actions that create separate files.</strong> Web export, email preparation, galleries, albums, slideshows, and video frame, audio, and GIF tools leave your originals untouched. Video transcoding can also replace an original, but only after explicit confirmation.</p>
-<p><strong>Existing filenames and processing failures.</strong> KIMng avoids silently overwriting existing results. Where supported, it adds a number to resolve filename conflicts. It checks generated output before publishing it, and successfully completed results remain available if a later item in the batch fails. See <a href="reference/commandconfig.html#output-and-file-handling">file-handling and configuration details</a>.</p>
+<p><strong>Actions that create separate files.</strong> Web export, galleries, albums, slideshows, and video frame, audio, and GIF tools leave your originals untouched. Video transcoding can also replace an original, but only after explicit confirmation.</p>
+<p><strong>Existing filenames and processing failures.</strong> KIMng avoids silently overwriting existing results. Where supported, it allocates numbered filenames during planning. A late collision in a reviewed operation blocks publication rather than silently renaming the approved output. KIMng checks generated output before publishing it, and successfully completed results remain available if a later item in the batch fails. See <a href="reference/commandconfig.html#output-and-file-handling">file-handling and configuration details</a>.</p>
 
 <div class="kimng-doc-feature">
-<h3>Understand Review Changes</h3>
+<h3>Measure twice. Process once.</h3>
+
+<p>Review Changes is where you inspect the operation before
+authorizing processing. The preview is useful, but the exact
+planned filenames, destinations, settings, and warnings are
+just as important.</p>
 
 <p>Before applying a supported operation, inspect the
 original and proposed result, exact output filename,
@@ -944,13 +1025,21 @@ draft proposals but does not yet execute metadata writes.</p>
 
       <section id="troubleshooting" class="content-section" aria-labelledby="troubleshooting-title">
         <p class="section-eyebrow"><span class="section-index">10</span> WHEN SOMETHING GOES WRONG</p>
-        <h2 id="troubleshooting-title">Troubleshooting common problems.</h2>
+        <h2 id="troubleshooting-title">When things refuse to cooperate.</h2>
         <p class="section-intro">If a menu is missing or an action fails, these common checks can help you identify and resolve the problem.</p>
+        <div class="kimng-doc-feature">
+<h3>Meet the installation crew.</h3>
+<p>Picard installs it. Crusher checks its vital signs. Worf reluctantly explains the options. Data handles removal with android precision.</p>
+<p><a href="reference/INSTALL.html#meet-the-crew">Meet the crew and see their original terminal artwork <span aria-hidden="true">↗</span></a>.</p>
+</div>
         <div class="faq-list">
-          <details><summary>My KIMng menus are missing.<span class="faq-plus" aria-hidden="true"></span></summary><div class="faq-answer"><p>Restart Dolphin and verify the service menus were installed to a directory that Dolphin recognizes. A KDE Frameworks/KIO 6.29 regression affected submenu display; the fix is available in later Frameworks releases. Do not flatten KIMng submenus as a workaround.</p><p><a href="reference/INSTALL.html">Installation and troubleshooting guide <span aria-hidden="true">↗</span></a></p></div></details>
-          <details><summary>A format or encoder is unavailable.<span class="faq-plus" aria-hidden="true"></span></summary><div class="faq-answer"><p>ImageMagick and FFmpeg support varies with the installed build and its delegates. KIMng reports unavailable codecs rather than silently switching to a different output format. APNG processing depends on the selected operation and its validation requirements. Resize and Web Export deliberately refuse animated APNG to avoid losing frames. Check the format reference for inspection commands.</p><p><a href="reference/FORMATS.html">Supported formats and encoders <span aria-hidden="true">↗</span></a></p></div></details>
+          <details><summary>Dolphin is pretending KIMng doesn't exist.<span class="faq-plus" aria-hidden="true"></span></summary><div class="faq-answer"><p>Restart Dolphin and verify the service menus were installed to a directory that Dolphin recognizes. A KDE Frameworks/KIO 6.29 regression affected submenu display; the fix is available in later Frameworks releases. Do not flatten KIMng submenus as a workaround.</p><p><a href="reference/INSTALL.html">Installation and troubleshooting guide <span aria-hidden="true">↗</span></a></p></div></details>
+          <details><summary>Why won't KIMng touch this image?<span class="faq-plus" aria-hidden="true"></span></summary><div class="faq-answer"><p>ImageMagick and FFmpeg support varies with the installed build and its delegates. KIMng reports unavailable codecs rather than silently switching to a different output format. APNG processing depends on the selected operation and its validation requirements. Resize and Web Export deliberately refuse animated APNG to avoid losing frames. Check the format reference for inspection commands.</p><p><a href="reference/FORMATS.html">Supported formats and encoders <span aria-hidden="true">↗</span></a></p></div></details>
           <details><summary>An action failed partway through a batch.<span class="faq-plus" aria-hidden="true"></span></summary><div class="faq-answer"><p>Read the final error report, confirm the source is readable and the destination is writable, and check that the requested encoder is available. Successfully completed outputs remain in place. Test uncertain inputs using copies.</p><p><a href="reference/commandconfig.html">Command reference and troubleshooting <span aria-hidden="true">↗</span></a></p></div></details>
-          <details><summary>Where are my files, and what if a filename already exists?<span class="faq-plus" aria-hidden="true"></span></summary><div class="faq-answer"><p>Many Create new actions save a derivative beside the input and add a number when the requested filename is occupied. Other actions prompt for a destination, use a configured output folder, or place email attachments in a persistent directory. Read the action's result dialog for the exact location.</p><p><a href="reference/commandconfig.html">Output policies and naming <span aria-hidden="true">↗</span></a></p></div></details>
+          <details><summary>Is the Doctor going to change anything?<span class="faq-plus" aria-hidden="true"></span></summary><div class="faq-answer"><p>Open a terminal in the KIMng source directory and run <code>./install.sh --doctor</code>. Doctor mode checks the installed files, menus, dependencies and configuration without automatically repairing anything.</p><p>Use <code>./install.sh --dry-run</code> to preview installation changes, or <code>./uninstall.sh --dry-run</code> to preview removal.</p><p><a href="reference/INSTALL.html">Installation and troubleshooting <span aria-hidden="true">↗</span></a></p></div></details>
+          <details><summary>Where did all my files go?<span class="faq-plus" aria-hidden="true"></span></summary><div class="faq-answer"><p>Independent image derivatives normally default to beside each source. Some workflows use a selected destination or Recipe subfolder. Inspect the exact planned directory and filename before applying. Where supported, numbering resolves conflicts during planning; a newly occupied approved target must not silently rename the output. Check the operation's completion report for the results.</p><p><a href="reference/commandconfig.html">Output policies and naming <span aria-hidden="true">↗</span></a></p></div></details>
+          <details><summary>Why is my compressed image bigger?<span class="faq-plus" aria-hidden="true"></span></summary><div class="faq-answer"><p>An image may already be efficiently encoded. Different quality settings, metadata, color profiles and encoder choices can increase its size. Compression is not magic. Compare the original and proposed size where available, and choose settings appropriate for the format.</p><p><a href="reference/FORMATS.html">Format and encoding information <span aria-hidden="true">↗</span></a></p></div></details>
+          <details><summary>Can I make KIMng less chatty?<span class="faq-plus" aria-hidden="true"></span></summary><div class="faq-answer"><p>Open Settings and inspect the After Report preferences for applicable completion behavior. For terminal commands, omit --verbose for compact reporting and use NO_COLOR=1 to suppress colors and ANSI artwork. The uninstaller also provides --no_message for quiet removal.</p><p><a href="reference/INSTALL.html">Terminal options and installation <span aria-hidden="true">↗</span></a></p></div></details>
         </div>
       </section>
 

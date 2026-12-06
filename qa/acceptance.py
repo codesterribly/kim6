@@ -85,12 +85,24 @@ def parse_menu(path: Path) -> list[dict[str, Any]]:
             launcher = "kim_all"
             dispatcher = words[1:]
         elif (
-            len(words) >= 4
-            and words[:2] == ["python3", "kim_compress.py"]
+            len(words) >= 4 and words[0] == "python3"
+            and words[1] in {"kim_compress.py", "kim_convert.py", "kim_resize.py", "kim_rename.py"}
             and words[-2:] == ["--", "%F"]
         ):
-            launcher = "python-compress"
-            dispatcher = ["compress", *words[2:]]
+            route = Path(words[1]).stem.removeprefix("kim_")
+            launcher = "python-" + route
+            dispatcher = [route, *words[2:]]
+        elif (
+            len(words) >= 5 and words[0] == "python3"
+            and words[2] in {
+                "kim_transform.py": {"rotate", "flipflop"},
+                "kim_metadata_workflow.py": {"stripmeta", "copyright"},
+                "kim_date_dialog.py": {"capturedate"},
+            }.get(words[1], set())
+            and words[-2:] == ["--", "%F"]
+        ):
+            launcher = "python-" + Path(words[1]).stem.removeprefix("kim_")
+            dispatcher = words[2:]
         elif (
             len(words) >= 4
             and words[:2] == ["python3", "kim_recipe_core.py"]
@@ -228,8 +240,8 @@ def _source_behavior(route: str, args: list[str] | None = None) -> str:
         return "derived"
     if route in {"about", "license", "manual", "settings", "location-report", "metadata-view", "metadata-edit"} or (route == "recipe" and "--editor" in (args or [])):
         return "none"
-    if route in {"rotate", "rotatewithexif", "flipflop"}:
-        return "in_place"
+    if route in {"convert", "resize", "compress", "rotate", "rotatewithexif", "flipflop"}:
+        return "derived"
     if route == "rename":
         return "rename"
     if route in {"webexport", "videoframes", "videoaudio", "videogif", "slideshow",
@@ -278,12 +290,12 @@ def _expected(route: str, args: list[str]) -> str:
         "checkextensions": "A correctly named PNG copy with identical bytes; the mismatched source remains unchanged.",
         "recipe": "The built-in Web Export recipe creates a JPEG beside the source; source remains unchanged.",
         "compress": "A validated JPEG beside the selected image, tagged _compressed (or configured prefix), collision numbered.",
-        "convert": "A validated output in the selected target format, in the case directory; choose it in the save dialog.",
+        "convert": "A validated output in the selected target format, in the reviewed case directory.",
         "resize": "A validated resized image beside the source, tagged _resized; percentage/preset geometry is visible in dimensions.",
         "webexport": "A distinct validated derivative in the selected export directory; never the original.",
-        "rotate": "The selected disposable copy is transformed in place after validation.",
-        "rotatewithexif": "The selected orientation-tagged disposable copy is auto-oriented in place.",
-        "flipflop": "The selected disposable copy is flipped/flopped in place after validation.",
+        "rotate": "A separate rotated image is created after review.",
+        "rotatewithexif": "A separate auto-oriented image is created after review.",
+        "flipflop": "A separate reflected image is created after review.",
         "stripmeta": "A validated stripped derivative or authorized replacement; use the requested metadata scope.",
         "copyright": "A validated image with selected rights fields, or a numbered derivative.",
         "timeshift": "A validated image with shifted camera date tags, or a numbered derivative.",
@@ -435,14 +447,14 @@ def _interactive_choices(route: str, args: list[str], label: str) -> list[str]:
         "overlay": ["Use a text watermark and save a separate image in the case folder."],
         "checkextensions": ["Inspect the mismatched extension, review the plan and create a correctly named copy in the case folder."],
         "recipe": ["Choose the built-in Web Export recipe and review its plan; for the editor, inspect and close without saving."],
-        "compress": ["Custom quality when the menu entry is custom.", "Create or overwrite policy when not fixed by KIM_POLICY."],
-        "resize": ["Custom geometry or percentage where requested.", "Create or overwrite policy when not fixed by KIM_POLICY."],
+        "compress": ["Custom quality when the menu entry is custom.", "Review the destination and new filename."],
+        "resize": ["Custom geometry or percentage where requested.", "Review the destination and new filename."],
         "webexport": [
             "Review the fixed format and size preset, destination and planned filenames.",
             "Apply only after reviewing the ready images; selected sources are never overwritten.",
         ],
-        "convert": ["Custom format for the custom entry; destination and create/overwrite prompts as provided by the action."],
-        "rotate": ["Custom angle for the custom entry; output policy follows the in-place action dialog."],
+        "convert": ["Check the prefilled format and encoding options, then review the new destination."],
+        "rotate": ["Check the angle and review the separate output."],
         "flipflop": ["Confirm the horizontal/vertical direction shown in the visible label."],
         "stripmeta": ["Metadata scope, and create/overwrite policy when supported by the selected mode."],
         "copyright": ["Choose creator, notice and/or usage-rights fields; blank fields are left unchanged."],
@@ -2507,23 +2519,9 @@ def _check_isolated_install(generated: Path) -> int:
                 print(f"Missing Exec for {entry['action_id']}", file=sys.stderr); return 1
             try: words = shlex.split(exec_value)
             except ValueError: return 1
-            if entry["launcher"] == "python-compress":
-                expected_words = [
-                    "python3",
-                    str(runtime.parent / "kim_compress.py"),
-                    *entry["dispatcher"][1:],
-                ]
-            elif entry["launcher"] == "python-recipe":
-                expected_words = [
-                    "python3",
-                    str(recipe_runtime),
-                    *entry["dispatcher"][1:],
-                ]
-            elif entry["launcher"] == "recipe-webexport":
-                expected_words = [
-                    "python3", str(recipe_runtime),
-                    *entry["dispatcher"][1:],
-                ]
+            if entry["launcher"].startswith("python-") or entry["launcher"] == "recipe-webexport":
+                command = shlex.split(entry["exec"])
+                expected_words = ["python3", str(runtime.parent / command[1]), *command[2:]]
             else:
                 expected_words = [
                     str(runtime), *entry["dispatcher"],

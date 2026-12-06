@@ -417,6 +417,64 @@ def main():
             return result.returncode
         return subprocess.run([executable, *args], timeout=10,
                               env=dict(os.environ, PATH=os.defpath)).returncode
+    # Protected Convert and Compression image inspection.
+    # Accept only the canonical stdin command. Preserve explicit
+    # decoder fault injection and reject unrelated invocations.
+    if (
+        tool == "identify"
+        and response is None
+        and len(args) == 5
+        and args[0] == "-regard-warnings"
+        and args[1] in ("-ping", "+ping")
+        and args[2] == "-format"
+        and args[3] in ("%m|%w|%h\n", "%m|%w|%h\\n")
+        and args[4] == "-"
+    ):
+        fixture = owned(os.readlink("/proc/self/fd/0"))
+
+        if not fixture.is_file():
+            raise ValueError(
+                "Image inspection requires an owned regular fixture"
+            )
+
+        limit = 8 * 1024**2
+
+        if fixture.stat().st_size > limit:
+            raise ValueError(
+                "Image inspection fixture exceeds test bound"
+            )
+
+        payload = sys.stdin.buffer.read(limit + 1)
+
+        if not payload or len(payload) > limit:
+            raise ValueError(
+                "Empty or oversized image inspection fixture"
+            )
+
+        executable = shutil.which("identify", path=os.defpath)
+
+        if not executable:
+            raise ValueError(
+                "Installed ImageMagick identify is unavailable"
+            )
+
+        completed = subprocess.run(
+            [executable, *args],
+            input=payload,
+            capture_output=True,
+            timeout=10,
+            env=dict(
+                os.environ,
+                PATH=os.defpath,
+                MAGICK_THREAD_LIMIT="1",
+            ),
+        )
+
+        sys.stdout.buffer.write(completed.stdout)
+        sys.stderr.buffer.write(completed.stderr)
+
+        return completed.returncode
+
     if tool == "identify" and response is None:
         executable = shutil.which("identify", path=os.defpath)
         if executable and args and "--" in args and args[-1] != "-":

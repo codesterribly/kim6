@@ -616,7 +616,7 @@ class TestLosslessWorkflows(unittest.TestCase):
         self.assertIn("src/bin/kim_jpeg_lossless.py|bin/kim_jpeg_lossless.py|0644", inv)
         self.assertIn(
             "optional|jpegtran|jpegtran|Lossless JPEG transforms",
-            inst.splitlines(),
+            (repo / "src/bin/kim_dependencies.sh").read_text().splitlines(),
         )
         self.assertIn("apt:jpegtran) echo libjpeg-turbo-progs ;;", inst)
         self.assertIn("dnf:jpegtran) echo libjpeg-turbo-utils ;;", inst)
@@ -636,7 +636,7 @@ class TestInstallerJpegtranProvisioning(unittest.TestCase):
 
         # Populate fake_bin with real system tools EXCEPT jpegtran, sudo, apt-get, dnf, pacman, kbuildsycoca6.
         for tool in (
-            "bash", "sh", "python3", "id", "hostname", "mkdir", "rm", "mv", "cp",
+            "bash", "sh", "python3", "id", "hostname", "mkdir", "rm", "mv", "cp", "cat", "sed", "stat", "cmp",
             "chmod", "install", "mktemp", "grep", "find", "dirname", "pwd",
             "magick", "identify", "exiftool", "kdialog", "qdbus", "qdbus6",
             "ffmpeg", "ffprobe", "xdg-open", "pdftoppm",
@@ -706,6 +706,18 @@ class TestInstallerJpegtranProvisioning(unittest.TestCase):
             text=True,
             timeout=60,
         )
+
+    def test_failed_dependency_inventory_stops_before_installation(self):
+        (self.fake_bin / "cat").unlink()
+        self.prefix.mkdir(parents=True)
+        unrelated = self.prefix / "other.desktop"
+        unrelated.write_bytes(b"unrelated")
+        result = self._run_install("ID=customlinux\n", {"KIMNG_AUTO_INSTALL_DEPS": "0"})
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("dependency inventory", result.stderr)
+        self.assertNotIn("0/0", result.stdout)
+        self.assertEqual(list(self.prefix.iterdir()), [unrelated])
+        self.assertEqual(unrelated.read_bytes(), b"unrelated")
 
     def test_ubuntu_provisions_libjpeg_turbo_progs_when_missing(self):
         self._write_pkg_stub("apt-get", succeed=True, create_jpegtran=True)

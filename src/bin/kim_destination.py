@@ -30,6 +30,14 @@ def validate_shared_directory(value, *, preserve_alias=False):
     raise ValueError('Choose an existing writable directory.')
 
 
+class CollisionSkippedError(ValueError):
+    """Raised during planning when collision policy skips an occupied target."""
+
+
+class CollisionBlockedError(ValueError):
+    """Raised during planning when collision policy blocks an occupied target."""
+
+
 def reserve_numbered_destination(
     candidate_for,
     key_for,
@@ -37,8 +45,9 @@ def reserve_numbered_destination(
     *,
     start=0,
     maximum=None,
+    collision_policy="number",
 ):
-    """Reserve the first available destination candidate.
+    """Reserve an available destination candidate according to collision policy.
 
     The caller supplies naming and directory identity
     semantics. Reservation is private to the current plan.
@@ -46,10 +55,23 @@ def reserve_numbered_destination(
     Filesystem entries, including dangling symlinks, and
     already reserved physical destinations are occupied.
 
+    Supported collision_policy values:
+      - 'number': append incrementing numeric suffixes (default).
+      - 'skip': raise CollisionSkippedError when the initial candidate is occupied.
+      - 'block': raise CollisionBlockedError when the initial candidate is occupied.
+
     This function never creates directories or files.
     """
     import os
     from kim_process import checkpoint
+
+    if collision_policy not in ("number", "skip", "block"):
+        raise ValueError("Invalid destination collision policy.")
+
+    if collision_policy != "number" and start != 0:
+        raise ValueError(
+            "Skip and block require an unnumbered candidate."
+        )
 
     number = start
 
@@ -65,6 +87,18 @@ def reserve_numbered_destination(
         ):
             reserved.add(key)
             return candidate, number
+
+        if number == start:
+            if collision_policy == "skip":
+                raise CollisionSkippedError(
+                    "Output filename already exists (skipped by collision policy): "
+                    + Path(candidate).name
+                )
+            if collision_policy == "block":
+                raise CollisionBlockedError(
+                    "Output filename already exists (blocked by collision policy): "
+                    + Path(candidate).name
+                )
 
         number += 1
 

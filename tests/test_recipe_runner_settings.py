@@ -29,7 +29,7 @@ if HAS_PYSIDE6:
     from PySide6.QtWidgets import QApplication, QCheckBox, QComboBox, QLineEdit, QSpinBox
     from kim_recipe_param_ui import ParameterFormWidget, RecipeSettingsPage
     from kim_recipe_run import RunRecipeDialog
-    from demo_parameterized_runner import DEMO_RECIPE
+    from recipe_fixtures import DEMO_RECIPE
 
 
 def settle(dialog, timeout=15.0):
@@ -223,10 +223,42 @@ class RunnerContextualSettingsTests(unittest.TestCase):
 
         self.assertEqual(dialog.runner_phase, 'review')
         self.assertEqual(dialog.review_stack.currentIndex(), 1)
-        self.assertFalse(dialog.settings_back_button.isVisibleTo(dialog))
+        self.assertTrue(dialog.settings_back_button.isVisibleTo(dialog))
         self.assertFalse(dialog.review_button.isVisibleTo(dialog))
         self.assertTrue(dialog.run_button.isVisibleTo(dialog))
         self.assertTrue(dialog.run_button.isEnabled())
+
+    @unittest.skipUnless(HAS_MEDIA_TOOLS, 'ImageMagick and ExifTool required')
+    def test_review_navigation_preserves_selection_and_invalidates_approval(self):
+        img = self.base / 'sample.jpg'
+        make_test_jpeg(img)
+        for action in ('leave_recipe_review', 'cancel_or_close', 'reject'):
+            with self.subTest(action=action):
+                dialog = RunRecipeDialog(core.builtins()[0], [str(img)])
+                self.addCleanup(dialog.close)
+                settle(dialog)
+                self.assertEqual(dialog.runner_phase, 'review')
+                getattr(dialog, action)()
+                self.assertEqual(dialog.runner_phase, 'empty')
+                self.assertEqual(dialog.files, [str(img)])
+                self.assertIsNone(dialog.approved_plan)
+                self.assertFalse(dialog.run_button.isEnabled())
+
+    def test_active_execution_cancel_interrupts_worker_without_leaving_review(self):
+        from unittest.mock import Mock
+
+        img = self.base / 'executing.jpg'
+        make_test_jpeg(img)
+        dialog = RunRecipeDialog(core.builtins()[0], [str(img)])
+        self.addCleanup(dialog.close)
+        settle(dialog)
+        worker = Mock()
+        with patch.object(dialog, 'worker', worker), patch.object(dialog, 'job_status', Mock(), create=True), \
+                patch.object(dialog, '_update_progress_dialog'):
+            dialog.cancel_or_close()
+            worker.requestInterruption.assert_called_once()
+            self.assertEqual(dialog.runner_phase, 'review')
+            self.assertEqual(dialog.files, [str(img)])
 
     # 2, 7, 8, 9, 10, 11, 14, 15, 16: Full Settings -> Review -> Settings -> Review & destination override & cancel.
     @unittest.skipUnless(HAS_MEDIA_TOOLS, 'ImageMagick and ExifTool required')
@@ -300,15 +332,14 @@ class RunnerContextualSettingsTests(unittest.TestCase):
 
         # Destination override after parameter resolution uses latest resolved snapshot.
         gen_before = dialog.generation
-        idx_beside = dialog.destination_choice.findData('beside')
-        dialog.destination_choice.setCurrentIndex(idx_beside)
+        dialog.use_beside_source_destination()
         settle(dialog)
         self.assertGreater(dialog.generation, gen_before)
         self.assertEqual(dialog.execution_recipe['destination'], {'mode': 'beside'})
         self.assertEqual(dialog.execution_recipe['steps'][1]['max_width'], 1200)
         self.assertTrue(dialog.run_button.isEnabled())
         # Restore default destination.
-        dialog.destination_choice.setCurrentIndex(dialog.destination_choice.findData('default'))
+        dialog.restore_recipe_destination()
         settle(dialog)
         self.assertEqual(dialog.execution_recipe['destination'], {'mode': 'subfolder', 'folder': 'ClientAlpha'})
 
@@ -335,6 +366,9 @@ class RunnerContextualSettingsTests(unittest.TestCase):
 
         # Cancel without executing creates zero outputs and leaves DEMO_RECIPE unchanged.
         dialog.reject()
+        self.assertEqual(dialog.runner_phase, 'settings')
+        self.assertEqual(dialog.files, [str(img1), str(img2)])
+        self.assertIsNone(dialog.approved_plan)
         self.assertFalse((self.base / 'ClientAlpha').exists())
         self.assertEqual(DEMO_RECIPE, demo_before)
 
@@ -360,6 +394,9 @@ class RunnerContextualSettingsTests(unittest.TestCase):
 
         # Simulate a stale worker emitting inspected/finished while in settings mode.
         class FakeStaleWorker:
+            binding_error = None
+            omit_overlay_metadata = False
+            completed_rows = {}
             generation = old_gen
             cancelled = False
             checked_inputs = {}
@@ -444,6 +481,7 @@ class RunnerContextualSettingsTests(unittest.TestCase):
         dialog.start_execution()
         settle(dialog)
         self.assertTrue(dialog.execution_succeeded, dialog.results)
+        self.assertFalse(dialog.leave_recipe_review())
         self.assertTrue(expected_out.is_file())
 
         # Verify output dimensions resized 400x200 -> 300x150, GPS stripped, Artist preserved.
@@ -698,7 +736,7 @@ class RunnerContextualSettingsTests(unittest.TestCase):
         self.addCleanup(ordinary.close)
         settle(ordinary)
         self.assertEqual(ordinary.windowTitle(), 'KIMng - Run a Recipe - Review Changes')
-        self.assertIn('Web subfolder beside each source', ordinary.destination_label.text())
+        self.assertEqual(ordinary.destination_description(), 'Beside each source')
         ordinary.close()
 
         # Parameterized Recipe opens in Settings with exact title, buttons, blank statuses, and focus.
@@ -737,7 +775,7 @@ class RunnerContextualSettingsTests(unittest.TestCase):
         self.assertEqual(dialog.windowTitle(), 'KIMng - Run a Recipe - Review Changes')
         self.assertEqual(dialog.inputs.topLevelItem(0).text(1), 'Ready')
         self.assertEqual(dialog.inputs.topLevelItem(1).text(1), 'Ready')
-        self.assertEqual(dialog.destination_label.text(), 'Subfolder beside each source: Marathon')
+        self.assertEqual(dialog.destination_description(), 'Subfolder beside each source: Marathon')
 
         # Check Output properties scroll starts at top.
         vbar = dialog.properties.verticalScrollBar()
@@ -810,6 +848,9 @@ class RunnerContextualSettingsTests(unittest.TestCase):
         self.addCleanup(runner.close)
         settle(runner)
         self.assertTrue(runner.run_button.isEnabled())
+        completion = patch('kim_job.completion_decision', wraps=__import__('kim_job').completion_decision)
+        decision = completion.start()
+        self.addCleanup(completion.stop)
         runner.start_execution()
         deadline = time.monotonic() + 30.0
         while runner.worker is not None and time.monotonic() < deadline:
@@ -822,12 +863,15 @@ class RunnerContextualSettingsTests(unittest.TestCase):
         self.assertEqual(runner.summary.text(), '1 image successfully processed.')
         self.assertFalse(runner.technical_details_button.isChecked())
         self.assertFalse(runner.diagnostics.isVisible())
-        self.assertTrue(runner.open_output_button.isVisibleTo(runner))
-        self.assertEqual(runner._selected_output_directory(), self.base / 'Web')
+        decision.assert_called_once()
+        output, = decision.call_args.kwargs['outputs']
+        self.assertEqual(Path(output).parent, self.base)
+        self.assertTrue(Path(output).is_file())
+        self.assertFalse(runner.leave_recipe_review())
         self.assertIn('Elapsed time:', runner.diagnostics.toPlainText())
 
     def test_10_blocked_review_keeps_technical_details_collapsed_until_requested(self):
-        # Preflight duplicate-output block must keep Technical details collapsed by default
+        # Invalid inputs must keep Technical details collapsed by default
         # so Recipe operations and Output properties stay visible, while preserving full diagnostics.
         img1 = self.base / 'dup_a.jpg'
         img2 = self.base / 'dup_b.jpg'
@@ -847,17 +891,28 @@ class RunnerContextualSettingsTests(unittest.TestCase):
             ],
             'destination': {'mode': 'beside'},
         }
+        numbered = RunRecipeDialog(dup_recipe, [str(img1), str(img2)])
+        self.addCleanup(numbered.close)
+        settle(numbered)
+        self.assertTrue(numbered.run_button.isEnabled())
+        self.assertEqual(len({row.output for row in numbered.rows.values()}), 2)
+        img1.write_bytes(b'invalid JPEG')
+        img2.write_bytes(b'invalid JPEG')
         runner = RunRecipeDialog(dup_recipe, [str(img1), str(img2)])
         self.addCleanup(runner.close)
         settle(runner)
         self.assertFalse(runner.run_button.isEnabled())
         self.assertEqual(runner.problem_count, 2)
-        self.assertTrue(runner.blocking_summary.isVisibleTo(runner))
-        self.assertIn('conflicting output filenames', runner.blocking_summary.text())
-        self.assertTrue(runner.technical_details_button.isVisibleTo(runner))
-        self.assertFalse(runner.technical_details_button.isChecked())
-        self.assertFalse(runner.diagnostics.isVisibleTo(runner))
-        self.assertTrue(bool(runner.diagnostics.toPlainText().strip()))
+        self.assertIn('2 Blocked', runner.summary.text())
+        self.assertTrue(all(row.problems for row in runner.rows.values()))
+        view = runner.warning_view
+        self.assertTrue(view.expand.isEnabled())
+        self.assertFalse(view.expand.isChecked())
+        self.assertFalse(view.details.isVisibleTo(runner))
+        view.expand.click()
+        self.assertTrue(view.details.isVisibleTo(runner))
+        for source in (img1, img2):
+            self.assertIn(source.name, view.details.toPlainText())
 
         # Calling editor_finished when no editor is active must not raise.
         runner.editor_finished(0)

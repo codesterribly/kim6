@@ -253,7 +253,7 @@ def parse_arguments(argv):
     parser = argparse.ArgumentParser(prog='kim_all ' + command)
     parser.add_argument('--interactive', action='store_true')
     if command == 'stripmeta':
-        parser.add_argument('--mode', choices=('all', 'gps', 'ai'), default='all')
+        parser.add_argument('--mode', choices=('all', 'gps', 'ai'), default=None)
         parser.add_argument('--remove-ai', action='store_true')
     elif command == 'copyright':
         parser.add_argument('--creator')
@@ -349,8 +349,59 @@ def run(args):
         'KIM_AFFIX_STRIPPED': 'stripped', 'KIM_AFFIX_GPS': 'gps',
         'KIM_AFFIX_AI': 'ai', 'KIM_AFFIX_COPYRIGHT': 'copyright',
     })
+    privacy_profile = None
     if is_strip:
-        config = {'mode': args.mode, 'remove_ai': 'true' if args.remove_ai else 'false'}
+        effective_mode = args.mode
+        if effective_mode is None:
+            if args.interactive:
+                try:
+                    from kim_settings_file import read_active_privacy_profile
+                    privacy_profile = read_active_privacy_profile()
+                except (OSError, ValueError):
+                    privacy_profile = None
+                if privacy_profile and not privacy_profile.get('additional_fields'):
+                    strategy = privacy_profile['strategy']
+                    fields = privacy_profile['fields']
+                    if strategy == 'selected' and fields == ('gps',):
+                        effective_mode = 'gps'
+                    elif strategy == 'selected' and fields == ('ai',):
+                        effective_mode = 'ai'
+
+                if (
+                    privacy_profile is not None
+                    and effective_mode is None
+                    and privacy_profile['name'] != 'Preserve metadata'
+                ):
+                    choices = (
+                        'Remove GPS metadata',
+                        'Remove AI metadata',
+                        'Remove all metadata',
+                    )
+
+                    choice, accepted = QInputDialog.getItem(
+                        None,
+                        'KIMng - Remove Metadata',
+                        'The active privacy profile cannot yet be '
+                        'applied in full. Choose a removal mode:',
+                        choices,
+                        0,
+                        False,
+                    )
+
+                    if not accepted:
+                        return 130
+
+                    effective_mode = dict(zip(
+                        choices, ('gps', 'ai', 'all')
+                    ))[choice]
+
+                    privacy_profile = None
+
+            if effective_mode is None:
+                effective_mode = 'all'
+        config = {'mode': effective_mode, 'remove_ai': 'true' if args.remove_ai else 'false'}
+        if privacy_profile is not None:
+            config['privacy_profile_name'] = privacy_profile['name']
         open_settings = False
         create_only = args.interactive
     else:

@@ -28,7 +28,7 @@ It is not a stable release announcement or a version designation.
 - Added reusable, derivative-only image-processing workflows.
 - Added a Recipe Editor, Runner, built-in Web Export recipe,
   descriptions, search and folder organization.
-- Added schema 3 recipe import and export, including library bundles.
+- Added schema 4 recipe import and export, including library bundles.
 - Added planned-output inspection, destination overrides and
   preflight collision handling.
 - Added direct Dolphin shortcuts for eligible saved user recipes.
@@ -41,6 +41,8 @@ It is not a stable release announcement or a version designation.
   display priorities.
 - Integrated shared GPS map viewing and metadata proposal controls.
 - Improved dedicated metadata, copyright, date and GPS workflows.
+- Expanded Settings with format-specific defaults, resize resampling,
+  transparency background preferences and metadata privacy profiles.
 
 General Metadata Editor writing, transactional batch updates and
 CSV-driven metadata writing remain outside the current implemented
@@ -61,12 +63,21 @@ Editor scope.
 - Established a shared installation inventory.
 - Added independent packaging completeness and dependency-closure checks.
 - Hardened installation recovery and ownership verification.
-- Added installer progress, terminal-aware colors, compact summaries
-  and verbose output.
+- Added incremental installation that preserves unchanged managed files.
+- Added installation and removal dry-run planning.
+- Added installed build manifests with runtime checksums and revision information.
+- Added read-only Doctor mode for installation diagnostics.
+- Expanded installer and uninstaller help and troubleshooting guidance.
+- Added terminal-aware colors, progress reporting, ANSI artwork, compact
+  summaries and verbose output.
+- Improved removal statistics and reporting of preserved user data.
 - Verified installation, reinstallation and uninstallation while
   preserving unrelated files.
 - Expanded the User Guide, CLI reference, format documentation
   and development instructions.
+- Expanded practical User Guide examples, Recipes guidance,
+  installation diagnostics and troubleshooting.
+- Added Star Trek-inspired installer crew introductions.
 - Preserved historical project attribution and GPL licensing.
 
 ### Known limitations

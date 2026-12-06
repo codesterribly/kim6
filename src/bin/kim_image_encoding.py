@@ -1887,12 +1887,10 @@ def encode_reviewed_still_entry(entry, destination, config):
 
         pixel_identity = source_token(pixels.lstat())
 
-    if (
-        source_format == "SVG"
-        or entry.get("psd")
-    ) and coder in ("JPEG", "BMP"):
+    opaque_bg = _resolved_opaque_background(config)
+    if coder in ("JPEG", "BMP"):
         background = (
-            "-background", "white",
+            "-background", opaque_bg,
             "-alpha", "remove",
             "-alpha", "off",
         )
@@ -1920,6 +1918,20 @@ def encode_reviewed_still_entry(entry, destination, config):
     checkpoint()
 
 
+
+
+def _resolved_opaque_background(config=None):
+    """Resolve only the reviewed value or a fixed legacy default."""
+    import re
+
+    raw = (config or {}).get("background", "#FFFFFF")
+
+    if not isinstance(raw, str) or not re.fullmatch(
+        r"#[0-9A-Fa-f]{6}", raw
+    ):
+        raise ValueError("Invalid reviewed transparency background.")
+
+    return raw.upper()
 
 
 _CONVERT_OPAQUE_BACKGROUND_FORMATS = frozenset({
@@ -2328,6 +2340,7 @@ def _encode_psd_to_pdf(entry, destination, config, *, timeout=180):
         source, expected, destination.parent
     )
 
+    opaque_bg = _resolved_opaque_background(config)
     checkpoint()
     result = run_protected_image_encoder(
         pixels,
@@ -2335,7 +2348,7 @@ def _encode_psd_to_pdf(entry, destination, config, *, timeout=180):
         [
             "magick",
             "-",
-            "-background", "white",
+            "-background", opaque_bg,
             "-alpha", "remove",
             "-alpha", "off",
             "-units", "PixelsPerInch",
@@ -2417,9 +2430,10 @@ def _encode_specialized_still(entry, destination, config, *, timeout=180):
         )
 
     background = ()
-    if (is_svg or is_psd) and fmt in _CONVERT_OPAQUE_BACKGROUND_FORMATS:
+    opaque_bg = _resolved_opaque_background(config)
+    if fmt in _CONVERT_OPAQUE_BACKGROUND_FORMATS:
         background = (
-            "-background", "white",
+            "-background", opaque_bg,
             "-alpha", "remove",
             "-alpha", "off",
         )
@@ -2918,11 +2932,25 @@ def _encode_multiframe_document(entry, destination, config, *, timeout=180):
         source_profile = inspect_protected_icc(source, expected, timeout=timeout)
 
     coder = _explicit_convert_coder(fmt)
+
+    background_flags = ()
+
+    if fmt == "pdf":
+        background_flags = (
+            "-background", _resolved_opaque_background(config),
+            "-alpha", "remove",
+            "-alpha", "off",
+        )
+
     checkpoint()
     enc = run_protected_image_encoder(
         source,
         expected,
-        ["magick", "-", f"{coder}:{destination}"],
+        [
+            "magick", "-",
+            *background_flags,
+            f"{coder}:{destination}",
+        ],
         timeout=timeout,
     )
     checkpoint()
@@ -3502,6 +3530,7 @@ def verify_image_approval_against_request(plan, expected_request):
             "jpeg_optimize",
             "bmp5",
             "strip_metadata",
+            "background",
         ):
             if key in expected_config and str(plan_config.get(key, "")) != str(
                 expected_config[key]

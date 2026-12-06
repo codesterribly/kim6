@@ -436,6 +436,12 @@ kimng_report_dependencies() {
 
   stage '01  Checking dependencies'
 
+  local inventory
+  if ! inventory="$(kimng_dependency_inventory)" || [ -z "$inventory" ]; then
+    echo 'install.sh: could not read dependency inventory.' >&2
+    return 1
+  fi
+
   while IFS='|' read -r group tool label purpose; do
     [ -n "$tool" ] || continue
 
@@ -478,7 +484,7 @@ kimng_report_dependencies() {
     else
       optional_rows+=("$label|$purpose|$status")
     fi
-  done < <(kimng_dependency_inventory)
+  done <<< "$inventory"
 
   if [ "$verbose" = true ] ||
      [ "$check_dependencies_only" = true ] ||

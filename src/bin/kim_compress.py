@@ -336,9 +336,13 @@ def run_compression_workflow(argv: list[str] | tuple[str, ...]) -> int:
 
     policy = "create"
     from kim_destination import initial_derivative_destination
+    from kim_settings_file import read_workflow_planning_preferences
 
     try:
         output_dir = initial_derivative_destination(request.output_dir)
+        collision_policy = (
+            read_workflow_planning_preferences()["collision_policy"]
+        )
     except (OSError, ValueError) as exc:
         _show_error(tr("KIMng - Compress"), str(exc))
         return 1
@@ -421,6 +425,7 @@ def run_compression_workflow(argv: list[str] | tuple[str, ...]) -> int:
                     previous_plan=previous_plan,
                     inspected_formats=inspected_formats,
                     check_eligibility=True,
+                    collision_policy=collision_policy,
                 )
                 previous_plan = plan
             except (OSError, ValueError) as exc:
@@ -477,6 +482,7 @@ def run_compression_workflow(argv: list[str] | tuple[str, ...]) -> int:
                     previous_plan=current_plan,
                     inspected_formats=inspected_formats,
                     check_eligibility=True,
+                    collision_policy=collision_policy,
                 )
 
             outcome = run_compression_review(

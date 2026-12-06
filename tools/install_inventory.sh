@@ -141,6 +141,10 @@ docs/commandconfig.md|docs/commandconfig.md|0644
 docs/index.html|docs/index.html|0644
 docs/images/kimng-brand-icon.png|docs/images/kimng-brand-icon.png|0644
 docs/images/kimng-guide-icon.png|docs/images/kimng-guide-icon.png|0644
+docs/images/crew-picard.png|docs/images/crew-picard.png|0644
+docs/images/crew-crusher.png|docs/images/crew-crusher.png|0644
+docs/images/crew-worf.png|docs/images/crew-worf.png|0644
+docs/images/crew-data.png|docs/images/crew-data.png|0644
 docs/work.css|docs/work.css|0644
 docs/reference/ABOUT.html|docs/reference/ABOUT.html|0644
 docs/reference/ACTIONS.html|docs/reference/ACTIONS.html|0644

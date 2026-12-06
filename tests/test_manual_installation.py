@@ -6,6 +6,7 @@ manual packaging, not translation or a user's Dolphin environment.
 """
 
 import os
+import shlex
 from pathlib import Path
 import subprocess
 import tempfile
@@ -14,6 +15,10 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 MANUAL_FILES = (
+    "docs/images/crew-picard.png",
+    "docs/images/crew-crusher.png",
+    "docs/images/crew-worf.png",
+    "docs/images/crew-data.png",
     'docs/index.html',
     'docs/work.css',
     'docs/images/kimng-brand-icon.png',
@@ -103,12 +108,26 @@ class ManualInstallationTests(unittest.TestCase):
             "XDG_CACHE_HOME": str(self.base / "cache"),
             "XDG_STATE_HOME": str(self.base / "state"),
             "KIMNG_INSTALL_PREFIX": str(self.prefix),
+            "KIMNG_AUTO_INSTALL_DEPS": "0",
             "PYTHONDONTWRITEBYTECODE": "1",
             "QT_QPA_PLATFORM": "offscreen",
         })
         for name in ("HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME"):
             Path(self.env[name]).mkdir(exist_ok=True)
         self.env["PATH"] = str(fake_bin) + os.pathsep + self.env.get("PATH", "")
+
+    def test_doctor_reports_unreadable_ownership_without_traceback(self):
+        self.runtime.mkdir(parents=True)
+        marker = self.runtime / ".kimng-owned"
+        marker.write_bytes(b"\xff")
+        result = subprocess.run(
+            ["bash", str(ROOT / "install.sh"), "--prefix", str(self.prefix), "--doctor"],
+            env=self.env, stdin=subprocess.DEVNULL, capture_output=True, timeout=30,
+        )
+        self.assertEqual(result.returncode, 1)
+        self.assertIn(b"Runtime ownership could not be verified", result.stdout)
+        self.assertNotIn(b"Traceback", result.stderr)
+        self.assertEqual(marker.read_bytes(), b"\xff")
 
     def run_installer(self, script, *, succeeds=True):
         result = subprocess.run(
@@ -156,7 +175,8 @@ class ManualInstallationTests(unittest.TestCase):
                          (ROOT / 'src/bin/kim_psd_source.py').read_bytes())
         for name in ('kim_convertcompress.desktop', 'kim_createpublish.desktop', 'kim_webexport.desktop', 'kim_recipes.desktop'):
             menu = (self.prefix / name).read_text()
-            self.assertIn('image/vnd.adobe.photoshop;', menu)
+            self.assertIn('image/*', next(line for line in menu.splitlines()
+                                               if line.startswith('MimeType=')).split('=')[1].split(';'))
             self.assertIn('application/x-photoshop;', menu)
         engine = self.runtime / "bin/kim_png_metadata.py"
         self.assertEqual(engine.read_bytes(),
@@ -306,11 +326,15 @@ class ManualInstallationTests(unittest.TestCase):
                 self.assertGreater(expected, 0)
                 self.assertEqual(expected, len(commands))
 
-                for command in commands:
-                    self.assertTrue(
-                        command.startswith(f'Exec="{dispatcher}" '),
-                        command,
-                    )
+                sources = [line.removeprefix("Exec=") for line in template.splitlines()
+                           if line.startswith("Exec=")]
+                for source, installed_command in zip(sources, commands, strict=True):
+                    words = shlex.split(source)
+                    index = 1 if words[0] == "python3" else 0
+                    executable = dispatcher.parent / words[index]
+                    self.assertTrue(executable.is_file())
+                    words[index] = str(executable)
+                    self.assertEqual(shlex.split(installed_command.removeprefix("Exec=")), words)
 
     def test_installed_recipe_manual_and_referenced_screenshots_are_packaged(self):
         self.run_installer('install.sh')

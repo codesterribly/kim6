@@ -353,7 +353,7 @@ class FlipReviewContractTests(unittest.TestCase):
             while window.pending:
                 window.load_next()
             self.assertTrue(window.apply.isEnabled())
-            self.assertEqual('Review Changes', window.apply.text())
+            self.assertEqual('Review Changes…', window.apply.text())
             directory = window.findChild(self.ui.QLineEdit)
             self.assertEqual('', directory.text())
             plan, _rows, errors = window.build_review_plan()

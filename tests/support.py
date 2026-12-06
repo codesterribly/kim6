@@ -355,22 +355,6 @@ class Workspace:
         plan.update(options)
         self.plan.write_text(json.dumps(plan))
 
-    def atomic_overwrite(self, destination):
-        """Exercise unmodified K12 helpers independently of action migration."""
-        source = self.dispatcher.read_text()
-        entrypoint = '\nmain "$@"\n'
-        if source.count(entrypoint) != 1:
-            raise ValueError("dispatcher entrypoint changed")
-        harness = self.control / "atomic-helper"
-        harness.write_text(source.replace(entrypoint, "\n") + '''
-mk_workdir
-scratch="$(mktemp "$KIMDIR/atomic_XXXXXX.${1##*.}")"
-rm -f -- "$scratch"
-exiftool -all= -tagsfromfile "$1" -icc_profile -Orientation -o "$scratch" -- "$1" || exit "$?"
-atomic_overwrite_file "$1" "$scratch"
-''')
-        return self._run(["/bin/bash", str(harness), str(destination)])
-
     def use_real_resize(self):
         """Enable only bounded synthetic fixture resizing with installed ImageMagick."""
         executable = shutil.which("magick")

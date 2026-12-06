@@ -34,7 +34,7 @@ if HAS_PYSIDE6:
     from kim_recipe_dialog import RecipeWidget, make_editor_dialog
     from kim_recipe_param_ui import ParameterFormWidget, PreviewSettingsDialog
     from kim_recipe_run import RunRecipeDialog, verify_editor_handoff
-    from demo_parameterized_runner import DEMO_RECIPE, build_new_draft
+    from recipe_fixtures import DEMO_RECIPE, build_new_draft
 
 
 def close_editor(dialog):
@@ -1099,9 +1099,9 @@ class RecipeEditorAuthoringTests(unittest.TestCase):
         from kim_recipe_author_ui import PARAMETER_TYPE_DISPLAY
         from kim_recipe_params import parameter_references
 
-        # 1. All 30 registered operations have descriptions and appear in OperationPicker.
+        # 1. All registered operations have descriptions and appear in OperationPicker.
         defs = core.handler('image').operation_definitions()
-        self.assertEqual(len(defs), 30)
+        self.assertEqual(len(defs), 31)
         self.assertIn('metadata.reduce_gps', defs)
         self.assertIn('metadata.set_description', defs)
         self.assertIn('metadata.set_keywords', defs)

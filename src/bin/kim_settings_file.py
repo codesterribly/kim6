@@ -113,3 +113,138 @@ def read_affix_preferences(defaults, *, env=None):
     )
 
     return result
+
+
+PROCESSING_DEFAULTS = {
+    "KIM_PROCESSING_JPEG_SCAN": "auto",
+    "KIM_PROCESSING_JPEG_OPTIMIZE": "no",
+    "KIM_PROCESSING_JP2_MODE": "lossy",
+    "KIM_PROCESSING_JP2_QUALITY": "95",
+    "KIM_PROCESSING_RESIZE_FILTER": "auto",
+    "KIM_PROCESSING_BACKGROUND": "#FFFFFF",
+}
+
+WORKFLOW_PLANNING_DEFAULTS = {
+    "KIM_DESTINATION_SUBFOLDER_MODE": "none",
+    "KIM_DESTINATION_SUBFOLDER_NAME": "Edited",
+    "KIM_FILENAME_COLLISION_POLICY": "number",
+}
+
+
+def read_processing_preferences(*, env=None):
+    """Read validated processing defaults without importing Qt."""
+    import re
+
+    values = read_setting_values(PROCESSING_DEFAULTS, env=env)
+
+    scan = values.get("KIM_PROCESSING_JPEG_SCAN", "auto")
+    if scan not in ("auto", "baseline", "progressive"):
+        scan = "auto"
+
+    optimize = values.get("KIM_PROCESSING_JPEG_OPTIMIZE", "no") == "yes"
+
+    jp2_mode = values.get("KIM_PROCESSING_JP2_MODE", "lossy")
+    if jp2_mode not in ("lossless", "lossy"):
+        jp2_mode = "lossy"
+
+    raw_jp2_q = values.get("KIM_PROCESSING_JP2_QUALITY", "95")
+    if (
+        isinstance(raw_jp2_q, str)
+        and raw_jp2_q.isascii()
+        and raw_jp2_q.isdecimal()
+        and len(raw_jp2_q) <= 3
+        and 1 <= int(raw_jp2_q) <= 100
+    ):
+        jp2_quality = int(raw_jp2_q)
+    else:
+        jp2_quality = 95
+
+    resize_filter = values.get("KIM_PROCESSING_RESIZE_FILTER", "auto")
+    if resize_filter not in ("auto", "Lanczos", "Cubic", "Point"):
+        resize_filter = "auto"
+
+    raw_bg = values.get("KIM_PROCESSING_BACKGROUND", "#FFFFFF")
+    if isinstance(raw_bg, str) and re.fullmatch(r"#[0-9A-Fa-f]{6}", raw_bg):
+        background = raw_bg.upper()
+    else:
+        background = "#FFFFFF"
+
+    return {
+        "jpeg_scan": scan,
+        "jpeg_optimize": optimize,
+        "jp2_mode": jp2_mode,
+        "jp2_quality": jp2_quality,
+        "resize_filter": resize_filter,
+        "background": background,
+    }
+
+
+def read_workflow_planning_preferences(*, env=None):
+    """Read validated destination-subfolder and collision preferences without Qt."""
+    values = read_setting_values(WORKFLOW_PLANNING_DEFAULTS, env=env)
+
+    subfolder_mode = values.get("KIM_DESTINATION_SUBFOLDER_MODE", "none")
+    if subfolder_mode not in ("none", "named", "operation"):
+        subfolder_mode = "none"
+
+    raw_name = values.get("KIM_DESTINATION_SUBFOLDER_NAME", "Edited")
+    if (
+        isinstance(raw_name, str)
+        and 1 <= len(raw_name) <= 64
+        and raw_name == raw_name.strip()
+        and raw_name not in (".", "..")
+        and not any(ch in raw_name for ch in "/\\")
+        and all(ch.isprintable() for ch in raw_name)
+    ):
+        subfolder_name = raw_name
+    else:
+        subfolder_name = "Edited"
+
+    collision_policy = values.get("KIM_FILENAME_COLLISION_POLICY", "number")
+    if collision_policy not in ("number", "skip", "block"):
+        collision_policy = "number"
+
+    return {
+        "subfolder_mode": subfolder_mode,
+        "subfolder_name": subfolder_name,
+        "collision_policy": collision_policy,
+    }
+
+
+def read_active_privacy_profile(*, env=None):
+    """Resolve built-in and custom profiles through canonical validation."""
+    from kim_settings_dialog import (
+        decode_privacy_profiles,
+        privacy_profile_policy,
+    )
+
+    values = read_setting_values(
+        {"KIM_METADATA_PRIVACY_PROFILES": ""},
+        env=env,
+    )
+
+    try:
+        document = decode_privacy_profiles(
+            values["KIM_METADATA_PRIVACY_PROFILES"]
+        )
+        active = document["active"]
+        strategy, fields = privacy_profile_policy(
+            document, active
+        )
+        additional = next(
+            (
+                tuple(item.get("additional_fields", ()))
+                for item in document["profiles"]
+                if item["name"] == active
+            ),
+            (),
+        )
+    except (ValueError, TypeError, KeyError, RecursionError):
+        return None
+
+    return {
+        "name": active,
+        "strategy": strategy,
+        "fields": tuple(fields),
+        "additional_fields": additional,
+    }

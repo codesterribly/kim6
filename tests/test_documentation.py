@@ -1,6 +1,7 @@
 """Documentation contracts against the dispatcher and Dolphin templates."""
 from html.parser import HTMLParser
 from pathlib import Path
+import ast
 import re
 import subprocess
 import unittest
@@ -54,7 +55,7 @@ class DocumentationContractTests(unittest.TestCase):
         self.assertEqual(0, result.returncode, result.stdout + result.stderr)
         catalog = (ROOT / "po/kimng.pot").read_text(encoding="utf-8")
         for message in ('About KIMng', 'KIMng - Compression results',
-                        'KIMng - Resize/Crop/Rotate', 'Camera Timezone'):
+                        'KIMng - Crop/Resize/Rotate', 'Camera Timezone'):
             self.assertIn('msgid "' + message + '"', catalog)
         self.assertNotIn('/tmp/', catalog)
         self.assertNotIn('KIM6', catalog)
@@ -100,7 +101,13 @@ class DocumentationContractTests(unittest.TestCase):
 
         self.assertIn("may still offer an earlier version", install)
         self.assertNotIn(".kim6-owned", install)
-        self.assertNotIn("manifest", install.lower())
+        for phrase in (
+            "build manifest",
+            "--dry-run",
+            "--doctor",
+            "--check-dependencies",
+        ):
+            self.assertIn(phrase, install.lower())
 
         self.assertIn('id="file-handling"', manual)
         self.assertNotIn("Illustration of an output example, not a Dolphin screenshot.", manual)
@@ -205,8 +212,25 @@ class DocumentationContractTests(unittest.TestCase):
     def test_recipe_cli_arguments_and_create_only_publications_are_documented(self):
         cli = (ROOT / 'docs/commandconfig.md').read_text()
         section = cli.split('### `recipe`', 1)[1].split('## Still-image actions', 1)[0]
-        source = (ROOT / 'src/bin/kim_recipe_core.py').read_text().split('def main():', 1)[1]
-        accepted = set(re.findall(r"parser.add_argument\('(--[^']+)'", source))
+        source = (ROOT / 'src/bin/kim_recipe_core.py').read_text()
+        tree = ast.parse(source)
+        main = next(
+            node for node in tree.body
+            if isinstance(node, ast.FunctionDef) and node.name == 'main'
+        )
+        accepted = {
+            argument.value
+            for node in ast.walk(main)
+            if isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr == 'add_argument'
+            and isinstance(node.func.value, ast.Name)
+            and node.func.value.id == 'parser'
+            for argument in node.args
+            if isinstance(argument, ast.Constant)
+            and isinstance(argument.value, str)
+            and argument.value.startswith('--')
+        }
         web_section = cli.split('### `webexport`', 1)[1].split('## Video actions', 1)[0]
         documented = set(re.findall(r'--[a-z][a-z-]*', section + web_section)) - {'--help'}
         self.assertEqual(accepted, documented)

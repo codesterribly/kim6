@@ -10,7 +10,7 @@ if str(SRC_BIN) not in sys.path:
 
 
 class CancellationTests(unittest.TestCase):
-    def exercise(self, action, mode, phase, state):
+    def exercise(self, action, phase):
         import kim_compress_core as kcc
         import kim_image_encoding as kie
         import kim_metadata_execution as kme
@@ -37,25 +37,34 @@ class CancellationTests(unittest.TestCase):
         entry_b = kp.base_entry(b)
         kp.finish_entry(entry_b, str(target_b), 'create')
 
-        cancel_now = state is not None and phase != 'between'
         finished_items = []
+        cancelled = phase == 'before'
+        gates = {
+            'compress': ('Inspecting source', 'Verifying output', 'Writing / publishing output'),
+            'resize': ('Validating reviewed source', 'Encoding and verifying output', 'Publishing approved output'),
+            'convert': ('Validating reviewed source', 'Encoding and verifying output', 'Publishing approved output'),
+            'stripmeta': ('Checking approved metadata change', 'Preparing protected copy',
+                          'Publishing approved metadata update'),
+        }
+        trigger = dict(zip(('input', 'producer', 'publication'), gates[action])).get(phase)
+
+        def progress(index, total, source, label):
+            nonlocal cancelled
+            if label == trigger:
+                cancelled = True
 
         def is_cancelled():
-            if cancel_now:
-                return True
-            if state is not None and phase == 'between' and len(finished_items) >= 1:
-                return True
-            return False
+            return cancelled or (phase == 'between' and bool(finished_items))
 
         def on_finished(*args):
             finished_items.append(args)
 
         if action == 'compress':
             plan = kp.build_compression_plan(
-                'create', '', 'compressed', 'suffix', ['--quality', '75'], [str(a), str(b)]
+                'create', '', 'compressed', 'suffix', ['75', '75', '75', '6', 'None', 'false'], [str(a), str(b)]
             )
             batch = kcc.execute_compression(
-                plan, cancelled=is_cancelled, item_finished=on_finished,
+                plan, cancelled=is_cancelled, on_item_done=on_finished, progress=progress,
             )
             stopped = batch.stopped
             ok_count = batch.ok
@@ -65,7 +74,7 @@ class CancellationTests(unittest.TestCase):
                  'jpeg_scan': '', 'jpeg_optimize': 'false', 'bmp5': 'false',
                  'strip_metadata': 'false', 'return_to_settings': 'false'}
                 if action == 'convert'
-                else {'geometry': '100%', 'resize_filter': 'auto', 'auto_orient': True}
+                else {'geometry': '50%', 'resize_filter': 'auto', 'auto_orient': True}
             )
             plan = {
                 'operation': action,
@@ -73,7 +82,13 @@ class CancellationTests(unittest.TestCase):
                 'config': config,
                 'destination': '',
                 'entries': [entry_a, entry_b],
+                'total': 2,
+                'excluded_entries': [],
             }
+            if action == 'convert':
+                reviewed = kp.build_plan('convert', 'create', [str(a), str(b)], config,
+                                         [str(target_a), str(target_b)])
+                plan = kp.convert_approval_plan(reviewed)
             expected_request = {
                 'operation': action,
                 'policy': 'create',
@@ -85,34 +100,30 @@ class CancellationTests(unittest.TestCase):
                 plan,
                 expected_request=expected_request,
                 cancelled=is_cancelled,
-                item_finished=on_finished,
+                item_finished=on_finished, progress=progress,
             )
-            stopped = outcome['stopped']
-            ok_count = outcome['ok']
+            ok_count = sum(row['ok'] for row in outcome)
+            stopped = len(outcome) < 2 or any(row.get('cancelled') for row in outcome)
         else:
-            def noop_apply(entry, _plan):
-                Path(entry['target']).write_bytes(Path(entry['source']).read_bytes())
-                return {'status': 'ok', 'source': entry['source'], 'target': entry['target']}
-
-            plan = {
-                'operation': 'strip',
-                'policy': 'create',
-                'config': {'mode': 'all'},
-                'destination': '',
-                'entries': [entry_a, entry_b],
-            }
+            plan = dict(operation='strip', policy='create', config={'mode': 'all'},
+                        destination='', entries=[entry_a, entry_b])
             results = kme.execute_metadata_batch(
-                plan, noop_apply, cancelled=is_cancelled, item_finished=on_finished,
+                plan, lambda entry: kme.execute_staged_metadata(entry, None),
+                cancelled=is_cancelled, progress=progress, finished=on_finished,
             )
-            ok_count = sum(1 for r in results if r.get('status') == 'ok')
-            stopped = ok_count < len(plan['entries'])
+            ok_count = sum(row['ok'] for row in results)
+            stopped = len(results) < 2 or any(row.get('cancelled') for row in results)
 
+        if trigger:
+            self.assertTrue(cancelled, f'Execution never reached {trigger}')
+        self.assertEqual(target_a.exists(), phase in ('healthy', 'between'))
+        self.assertEqual(target_b.exists(), phase == 'healthy')
         self.assertFalse(list(w.root.rglob('.kimng-stage.*')))
         self.assertFalse(list(w.root.rglob('.kimng-publish.lock')))
         for path, entry in before.items():
             self.assertEqual(w.observe(path), entry, str(path))
 
-        if state is None:
+        if phase == 'healthy':
             self.assertFalse(stopped)
             self.assertEqual(ok_count, 2)
             return
@@ -127,25 +138,22 @@ class CancellationTests(unittest.TestCase):
         self.assertFalse(target_b.exists())
 
 
-def case(action, mode, phase, state):
-    def test(self):
-        self.exercise(action, mode, phase, state)
-    return test
+    def test_cancellation_at_reviewed_batch_boundaries(self):
+        # Python executors receive a single cancellation predicate. Exercise
+        # each real progress boundary instead of duplicating shell bus states.
+        for action in ('compress', 'convert', 'resize', 'stripmeta'):
+            for phase in ('healthy', 'before', 'input', 'producer', 'publication', 'between'):
+                with self.subTest(action=action, phase=phase):
+                    self.exercise(action, phase)
 
+    def test_image_executors_refuse_overwrite_before_processing(self):
+        import kim_compress_core as compression
+        import kim_image_encoding as encoding
 
-for _action in ('compress', 'convert', 'resize', 'stripmeta'):
-    for _mode in ('create', 'overwrite'):
-        setattr(CancellationTests, f'test_{_action}_{_mode}_confirmed_false_batch',
-                case(_action, _mode, 'healthy', None))
-        for _state in ('cancelled', 'gone'):
-            setattr(CancellationTests, f'test_{_action}_{_mode}_between_items_{_state}',
-                    case(_action, _mode, 'between', _state))
-        for _state in ('cancelled', 'gone', 'query_failed', 'owner_failed', 'malformed'):
-            setattr(CancellationTests, f'test_{_action}_{_mode}_publication_{_state}',
-                    case(_action, _mode, 'publication', _state))
-        for _phase in ('before', 'input', 'producer', 'metadata'):
-            if _action == 'convert' and _mode == 'create' and _phase == 'metadata':
-                continue  # This action/mode intentionally performs no metadata preparation.
-            for _state in ('cancelled', 'gone'):
-                setattr(CancellationTests, f'test_{_action}_{_mode}_{_phase}_{_state}',
-                        case(_action, _mode, _phase, _state))
+        for action in ('compress', 'convert', 'resize'):
+            plan = dict(operation=action, policy='overwrite', entries=[])
+            with self.subTest(action=action), self.assertRaises(ValueError):
+                if action == 'compress':
+                    compression.execute_compression(plan)
+                else:
+                    encoding.execute_reviewed_image_batch(plan, expected_request=plan)

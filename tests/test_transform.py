@@ -20,6 +20,39 @@ def _rotated_output(source, tag="rotated"):
     return source.with_name(f"{source.name}_{tag}")
 
 
+def reviewed_transform(sources, action, argument, **callbacks):
+    from kim_image_encoding import execute_reviewed_image_batch
+    from kim_jpeg_lossless import plan_lossless_transform
+    from kim_preview import base_entry, finish_entry
+
+    rotate = action == 'rotate'
+    operation = 'rotate-batch' if rotate else 'transform'
+    key = 'angle' if rotate else 'flip'
+    entries = []
+    selections = {}
+    targets = {}
+    for source in sources:
+        entry = base_entry(source)
+        entry['atime_ns'] = source.stat().st_atime_ns
+        command = ('-auto-orient' if argument == 'EXIF' else '-rotate') if rotate else '-' + argument
+        method = plan_lossless_transform(source, command, argument if command == '-rotate' else '')
+        entry[key] = argument
+        entry.update(method=method.method, preservation_class=method.preservation_class,
+                     exif_orientation=method.exif_orientation)
+        if method.preservation is not None:
+            entry['preservation'] = method.preservation
+        target = str(_rotated_output(source))
+        finish_entry(entry, target, 'create')
+        entries.append(entry)
+        selections[str(source)] = {'action': argument, 'method': method.method}
+        targets[str(source)] = target
+    plan = dict(operation=operation, policy='create', config={'destination': ''}, total=len(entries),
+                entries=entries, excluded_entries=[], destination='')
+    request = dict(operation=operation, policy='create', config={'destination': ''}, destination='',
+                   sources=list(map(str, sources)), selections=selections, reviewed_targets=targets)
+    return execute_reviewed_image_batch(plan, expected_request=request, **callbacks)
+
+
 class TransformTests(unittest.TestCase):
     def setUp(self):
         self.w = Workspace()
@@ -236,34 +269,18 @@ def real_transform_case(action, argument, pixels, dimensions):
         os.utime(self.source, ns=(1600000000000000000, 1600000001123456789))
         before = self.w.observe(self.source)
         if action == 'rotate' and argument not in ('90', '180', '270', 'EXIF'):
-            # Custom/signed angles are executed through the reviewed image batch.
-            import kim_image_encoding as kie
-            import kim_preview as kp
-            output = _rotated_output(self.source)
-            entry = kp.base_entry(self.source)
-            entry['rotation'] = argument
-            kp.finish_entry(entry, str(output), 'create')
-            plan = {
-                'operation': 'transform',
-                'policy': 'create',
-                'config': {'rotation': argument},
-                'destination': '',
-                'entries': [entry],
-            }
-            expected_request = {
-                'operation': 'transform',
-                'policy': 'create',
-                'sources': [str(self.source)],
-                'config': {'rotation': argument},
-                'destination': '',
-                'entry_actions': {str(self.source): {'rotation': argument, 'target': str(output)}},
-            }
-            outcome = kie.execute_reviewed_image_batch(plan, expected_request=expected_request)
-            self.assertEqual(outcome['failed'], 0, outcome)
+            if float(argument) % 360 == 0:
+                from kim_action_dialog import RotateBatchDialog
+                self.assertEqual(RotateBatchDialog.selected_angle(None, {'mode': argument}), 'SKIP')
+                self.assertFalse(_rotated_output(self.source).exists())
+                output = self.source
+            else:
+                outcome = reviewed_transform([self.source], action, argument)
+                self.assertEqual([item['ok'] for item in outcome], [True], outcome)
+                output = _rotated_output(self.source)
             self.assertEqual(self.w.observe(self.source), before)
-            if output.is_file():
-                self.assertEqual(self.pixels(output), pixels)
-                self.assertEqual(self.dimensions(output), 'PNG ' + dimensions)
+            self.assertEqual(self.pixels(output), pixels)
+            self.assertEqual(self.dimensions(output), 'PNG ' + dimensions)
             self.clean()
             return
         result = self.w.python_action('kim_transform.py', action, argument, '--', self.source)
@@ -328,45 +345,25 @@ for kind in ('nonzero', 'partial', 'corrupt', 'truncated', 'wrong_encoding',
 
 def interruption_case(action, argument, phase, state):
     def test(self):
-        import kim_image_encoding as kie
-        import kim_preview as kp
-
         second = self.w.png('input/next.png')
         before = {p: self.w.observe(p) for p in (self.source, second)}
-        entries = []
-        entry_actions = {}
-        for src in (self.source, second):
-            target = _rotated_output(src)
-            entry = kp.base_entry(src)
-            if action == 'flipflop':
-                entry['flip'] = argument
-                entry_actions[str(src)] = {'flip': argument, 'target': str(target)}
-            else:
-                entry['rotation'] = argument
-                entry_actions[str(src)] = {'rotation': argument, 'target': str(target)}
-            kp.finish_entry(entry, str(target), 'create')
-            entries.append(entry)
-        config = {'flip': argument} if action == 'flipflop' else {'rotation': argument}
-        plan = {
-            'operation': 'transform',
-            'policy': 'create',
-            'config': config,
-            'destination': '',
-            'entries': entries,
-        }
-        expected_request = {
-            'operation': 'transform',
-            'policy': 'create',
-            'sources': [str(self.source), str(second)],
-            'config': config,
-            'destination': '',
-            'entry_actions': entry_actions,
-        }
-        outcome = kie.execute_reviewed_image_batch(
-            plan, expected_request=expected_request, cancelled=lambda: True,
-        )
-        self.assertTrue(outcome['stopped'])
-        self.assertEqual(outcome['ok'], 0)
+        cancelled = phase == 'before'
+        stages = {'input': 'Validating reviewed source', 'production': 'Encoding and verifying output',
+                  'metadata': 'Publishing approved output'}
+
+        def progress(index, total, source, label):
+            nonlocal cancelled
+            if label == stages.get(phase):
+                cancelled = True
+
+        outcome = reviewed_transform([self.source, second], action, argument,
+                                     cancelled=lambda: cancelled, progress=progress)
+        self.assertTrue(cancelled, (action, phase, state, outcome))
+        if phase == 'before':
+            self.assertEqual(outcome, [])
+        else:
+            self.assertEqual(len(outcome), 1, outcome)
+            self.assertTrue(outcome[0].get('cancelled'), outcome)
         for path, orig in before.items():
             self.assertEqual(self.w.observe(path), orig)
         self.assertFalse(_rotated_output(self.source).exists())
@@ -414,34 +411,17 @@ for extension in ('jpg', 'png', 'gif', 'tiff', 'bmp', 'webp', 'ppm', 'tga'):
 
 def angle_case(angle, dimensions):
     def test(self):
-        import kim_image_encoding as kie
-        import kim_preview as kp
-
         before = self.w.observe(self.source)
         output = _rotated_output(self.source)
-        entry = kp.base_entry(self.source)
-        entry['rotation'] = angle
-        kp.finish_entry(entry, str(output), 'create')
-        plan = {
-            'operation': 'transform',
-            'policy': 'create',
-            'config': {'rotation': angle},
-            'destination': '',
-            'entries': [entry],
-        }
-        expected_request = {
-            'operation': 'transform',
-            'policy': 'create',
-            'sources': [str(self.source)],
-            'config': {'rotation': angle},
-            'destination': '',
-            'entry_actions': {str(self.source): {'rotation': angle, 'target': str(output)}},
-        }
-        outcome = kie.execute_reviewed_image_batch(plan, expected_request=expected_request)
-        self.assertEqual(outcome['failed'], 0, outcome)
-        self.assertEqual(self.w.observe(self.source), before)
-        if output.is_file():
+        if angle.endswith(('<', '>')):
+            with self.assertRaisesRegex(ValueError, 'Invalid reviewed Rotate angle'):
+                reviewed_transform([self.source], 'rotate', angle)
+            self.assertFalse(output.exists())
+        else:
+            outcome = reviewed_transform([self.source], 'rotate', angle)
+            self.assertEqual([item['ok'] for item in outcome], [True], outcome)
             self.assertEqual(self.dimensions(output), 'PNG ' + dimensions)
+        self.assertEqual(self.w.observe(self.source), before)
         self.clean()
     return test
 
@@ -536,45 +516,16 @@ TransformTests.test_real_optimized_gif_preserves_composited_pixels = test_real_o
 
 
 def test_interruption_between_items_keeps_completed_replacement(self):
-    import kim_image_encoding as kie
-    import kim_preview as kp
-
     second = self.w.png('input/second.png')
     before_first = self.w.observe(self.source)
     before_second = self.w.observe(second)
-    entries = []
-    entry_actions = {}
-    for src in (self.source, second):
-        target = _rotated_output(src)
-        entry = kp.base_entry(src)
-        entry['rotation'] = '90'
-        kp.finish_entry(entry, str(target), 'create')
-        entries.append(entry)
-        entry_actions[str(src)] = {'rotation': '90', 'target': str(target)}
-    plan = {
-        'operation': 'transform',
-        'policy': 'create',
-        'config': {'rotation': '90'},
-        'destination': '',
-        'entries': entries,
-    }
-    expected_request = {
-        'operation': 'transform',
-        'policy': 'create',
-        'sources': [str(self.source), str(second)],
-        'config': {'rotation': '90'},
-        'destination': '',
-        'entry_actions': entry_actions,
-    }
     completed = []
-    outcome = kie.execute_reviewed_image_batch(
-        plan,
-        expected_request=expected_request,
-        item_finished=lambda *a: completed.append(a),
-        cancelled=lambda: len(completed) >= 1,
+    outcome = reviewed_transform(
+        [self.source, second], 'rotate', '90',
+        item_finished=completed.append, cancelled=lambda: bool(completed),
     )
-    self.assertTrue(outcome['stopped'])
-    self.assertEqual(outcome['ok'], 1)
+    self.assertEqual(outcome, completed)
+    self.assertEqual([item['ok'] for item in outcome], [True], outcome)
     self.assertEqual(self.pixels(_rotated_output(self.source)), [3, 0, 4, 1, 5, 2])
     self.assertEqual(self.w.observe(self.source), before_first)
     self.assertEqual(self.w.observe(second), before_second)

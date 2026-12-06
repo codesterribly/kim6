@@ -9,7 +9,7 @@ Dolphin can install service menus from its online catalog. Open **Settings → C
 
 The KIMng rewrite may not yet be available through that catalog. The KDE Store may still offer an earlier version; check the release information if you specifically want this rewrite.
 
-## Embedded HTML User Guide prerequisite
+## Optional embedded User Guide support
 
 KIMng includes an illustrated HTML User Guide in the
 **Settings/About > User Guide** tab. Rendering that guide
@@ -69,6 +69,56 @@ The installer adds KIMng's program files and service-menu definitions to your us
 
 The `kim_all` program is installed with the menus and does not need to be added to your shell's `PATH`.
 
+
+## Meet the crew
+
+Installing software does not have to be entirely humorless.
+
+KIMng's interactive terminal commands feature a familiar crew of
+Star Trek-inspired ANSI characters.
+
+### Captain Picard
+
+Makes it so. Installs, updates, and verifies KIMng.
+
+    ./install.sh
+
+![Captain Picard: original KIMng terminal artwork](docs/images/crew-picard.png)
+
+### Doctor Crusher
+
+Checks your installation's vital signs. No unnecessary surgery.
+
+    ./install.sh --doctor
+
+![Doctor Crusher: original KIMng terminal artwork](docs/images/crew-crusher.png)
+
+### Lieutenant Worf
+
+Klingons don't ask for help. Fortunately, you can.
+
+    ./install.sh --help
+
+![Lieutenant Worf: original KIMng terminal artwork](docs/images/crew-worf.png)
+
+### Lieutenant Commander Data
+
+Removes KIMng with android precision while preserving your personal data.
+
+    ./uninstall.sh
+
+![Lieutenant Commander Data: original KIMng terminal artwork](docs/images/crew-data.png)
+
+
+The artwork is presentation only. The installer, diagnostic checks,
+and uninstaller retain their normal safety checks and exit statuses.
+
+Prefer a less theatrical installation?
+
+    NO_COLOR=1 ./install.sh
+
+Redirected output is also suitable for ordinary terminal logs.
+No starship required.
 
 ## Dependency packages by distribution
 
@@ -168,8 +218,8 @@ files in a `kimng` directory beneath the selected service-menu directory.
 The installed components include:
 
 - The image and video command dispatcher.
-- A complete inventory of 147 runtime files, including program modules, resources and offline documentation.
-- 94 installed Python controller, dialog, processing, and application helper modules, as enumerated in `tools/install_inventory.sh`.
+- A verified inventory of runtime files, including program modules, resources and offline documentation.
+- Python controller, dialog, processing, and application helper modules, as enumerated in `tools/install_inventory.sh`.
 - Metadata processing and format-verification helpers.
 - Gallery generation resources.
 - 12 Dolphin service-menu definitions, including the Recipes submenu.
@@ -180,16 +230,20 @@ The installer renders the English values of the menu templates using its own Pyt
 
 ### Safe file replacement
 
-Each installed file is written to a temporary file beside its destination
-and then moved into place. This prevents an interrupted copy from leaving
-that individual destination file partially written.
+New and changed files are written to a temporary file beside their
+destination and then moved into place. Files with matching content and
+permissions are left untouched.
+
+This prevents an interrupted copy from leaving an individual destination
+file partially written and avoids unnecessarily replacing unchanged files.
 
 Installation is not a whole-tree transaction. An interruption can leave
 different installed files at different revision levels. Rerunning
 `./install.sh` completes or repairs the installation.
 
-The installer replaces recognized existing program and menu files. Save any
-personal modifications to those files before upgrading.
+The installer updates recognized program and menu files when their
+contents or permissions differ from the intended installation. Save any
+personal modifications to managed files before upgrading.
 
 ### Post-installation verification
 
@@ -197,7 +251,7 @@ After copying files, the installer:
 
 - Confirms that all 12 installed Dolphin menus exist, carry KIMng's
   identification marker, and reference the installed dispatcher or approved Python controllers.
-- Confirms that all 94 installed Python modules are present,
+- Confirms that all required installed Python modules are present,
   are not symbolic links, and have valid Python syntax.
 - Refreshes the KDE service cache with `kbuildsycoca6` when available.
 - Prints verified menu and helper counts, installation paths,
@@ -209,8 +263,8 @@ present and structurally valid. It does not guarantee that every optional
 media encoder or format delegate is available, or that Dolphin is free
 of KDE menu-display problems.
 
-For additional implementation details, see
-[Installer safety and recovery](docs/DEVELOPMENT.md#installer-safety-and-recovery).
+For development and verification procedures, see the
+[Development Guide](docs/DEVELOPMENT.md).
 
 
 To check the installed program without opening Dolphin:
@@ -225,11 +279,66 @@ If the menus do not appear, restart Dolphin and verify that KIMng was installed 
 
 KIMng retains its normal submenu structure; you do not need to modify the service-menu files to work around this issue.
 
+## Preview installation changes
+
+Run the installer in dry-run mode to see what an installation or update
+would change:
+
+    ./install.sh --dry-run
+
+The installation plan reports new, updated and unchanged runtime files
+and service menus, together with retired managed files and other planned
+installation activities.
+
+For individual file classifications:
+
+    ./install.sh --dry-run --verbose
+
+Dry run does not install application files, create the installation
+directory, regenerate the User Guide or refresh the KDE service cache.
+
+## Check installation health
+
+Doctor mode examines an existing KIMng installation:
+
+    ./install.sh --doctor
+
+For additional diagnostic details:
+
+    ./install.sh --doctor --verbose
+
+Doctor mode checks the installed build manifest, managed runtime files,
+file permissions, Python syntax, Dolphin menu ownership, dependencies,
+settings readability and Recipe configuration.
+
+The installed build manifest records the source revision, installation
+time, runtime inventory, file checksums, sizes and permissions. It helps
+identify missing, changed or damaged installed files.
+
+Doctor mode reports errors and warnings without automatically repairing
+or reinstalling anything. Warnings alone do not cause a failing exit
+status. A healthy report does not guarantee that every possible image
+format or graphical workflow will operate successfully.
+
+When reporting an installation problem, include the diagnostic output:
+
+    NO_COLOR=1 ./install.sh --doctor --verbose
+
+Review the report for personal filesystem paths before posting it
+publicly.
+
 ## Upgrade or reinstall
 
 Use the newer source checkout and run `./install.sh` again. Installation is performed one file at a time. If it is interrupted, run the installer again to finish.
 
-Known KIMng files are replaced. Explicitly retired documentation files from earlier KIMng installations are removed from verified KIMng runtime directories. Unrelated files are left alone. If you modified a KIMng menu or program file yourself, save a copy before upgrading because the installer replaces it. Installation updates are per-file, not a whole-tree transaction; rerun the installer after an interruption. The new output-policy confirmation applies to KIMng image/video actions, not to the installer's replacement of its own known program files.
+KIMng uses incremental installation. Missing files are installed,
+changed managed files are updated, and identical files are preserved.
+Explicitly retired managed files are removed from verified KIMng
+installations. Unrelated files are left alone.
+
+Save personal modifications to managed program or menu files before
+upgrading. Installation updates are per-file rather than a whole-tree
+transaction; rerun the installer after an interruption.
 
 ## Uninstall
 
@@ -239,7 +348,32 @@ From the source directory, run:
 ./uninstall.sh
 ```
 
-The uninstaller removes the 12 recognized KIMng menus and the known KIMng program files. It leaves unrelated files in place. Use `--prefix DIR` for a specific service-menu directory, `--no_message` to suppress normal completion output, `--verbose` for individual removed-file details, or `-h`/`--help` for usage. Restart Dolphin after removal.
+The uninstaller removes verified KIMng service menus, managed runtime
+files, recognized generated Python bytecode and installation records
+when the managed runtime is empty.
+
+Your settings, saved Recipes, personal files, unrelated service menus
+and system dependency packages are preserved.
+
+Preview removal without changing your installation:
+
+    ./uninstall.sh --dry-run
+    ./uninstall.sh --dry-run --verbose
+
+Use `--prefix DIR` to select a custom installation directory,
+`--verbose` for individual file details, or `--no_message` to suppress
+normal output while retaining safety diagnostics.
+
+Both installation and removal commands provide detailed help:
+
+    ./install.sh --help
+    ./uninstall.sh --help
+
+Repeated uninstallation is harmless. If unknown runtime content remains,
+the uninstaller preserves it and reports that managed cleanup has
+completed.
+
+Restart Dolphin if removed menus remain visible.
 
 ## Advanced installation locations
 
@@ -271,6 +405,15 @@ The installer creates the chosen folder if needed. It does not install system pa
 
 ## Installation and Removal Troubleshooting
 
+Start by checking the existing installation:
+
+    ./install.sh --doctor
+
+Use `--check-dependencies` when you only want to inspect required and
+optional software dependencies. Use `--dry-run` to preview an update.
+
+These diagnostic commands do not perform an installation or repair.
+
 ### Dolphin does not show an action
 
 First verify that all 12 KIMng service-menu files were installed to a KDE service-menu directory and that the installed menu files contain the expected installed `kim_all` or Python controller commands. Confirm that the action’s MIME filter matches the selected local file. KDE may require a logout/login or menu-cache refresh. KDE Frameworks 6.29 can prevent Dolphin service submenus from appearing. KIMng keeps its normal submenu structure rather than modifying the menu files to work around this issue. Installation can be verified without relying on submenu display; see the installation instructions above.
@@ -287,12 +430,12 @@ Installation and removal operate one file at a time, not as a single
 transaction. If installation is interrupted, rerun `./install.sh`.
 There is no automatic rollback.
 
-Upgrades replace known KIMng program and menu files. Save any customizations
+Upgrades update missing or changed managed KIMng program and menu files. Save any customizations
 before upgrading. Unknown files are preserved and may prevent their
 containing directory from being removed. The message `unknown runtime content preserved` indicates that the uninstaller retained content outside its managed inventory. Do not delete that content merely to make the directory disappear. A recognized owned runtime can be reinstalled while retaining those unrelated files.
 
-For installer safeguards and recovery procedures, see
-[Installer safety and recovery](docs/DEVELOPMENT.md#installer-safety-and-recovery).
+For development and verification procedures, see the
+[Development Guide](docs/DEVELOPMENT.md).
 
 ## Offline User Guide and documentation updates
 
@@ -328,9 +471,11 @@ Use `--verbose` to list individual installed or removed runtime files.
     bash install.sh --verbose
     bash uninstall.sh --verbose
 
-Interactive terminals display colored dependency statuses and installation
-progress. Redirected output uses plain text. Set `NO_COLOR=1` to disable
-terminal colors and animated progress.
+Interactive terminals display colored statuses, installation progress
+and Star Trek-inspired ANSI artwork. Redirected output uses plain text.
+
+Set `NO_COLOR=1` to disable terminal colors, artwork and interactive
+progress indicators.
 
     NO_COLOR=1 bash install.sh
 
@@ -339,8 +484,12 @@ requirements, ownership checks, overwrite protections or removal behavior.
 
 ### Optional JPEG XL tools
 
-KIMng detects the JPEG XL reference encoder (`cjxl`) and
-decoder (`djxl`) as an optional dependency.
+KIMng supports JPEG XL through its reference codec integration.
+The relevant utilities are `cjxl` for encoding, `djxl` for decoding,
+and `jxlinfo` for image inspection.
+
+JPEG XL tools are optional for general KIMng installation, but the
+reference JPEG XL processing path requires all three utilities.
 
 Install the appropriate package using your distribution's
 normal package manager:
@@ -359,10 +508,12 @@ failure.
 No compiler, development headers, custom repository or
 ImageMagick rebuild is required.
 
-JPEG XL conversion through the reference codec backend
-requires the corresponding KIMng runtime integration.
-The presence of these tools alone does not establish
-conversion support.
+KIMng includes the reference codec integration for supported JPEG XL
+conversion workflows. The installer tests basic encoding and decoding
+with `cjxl` and `djxl`; the runtime additionally requires `jxlinfo`.
+
+Individual images and conversion requests remain subject to
+operation-specific format, metadata, color, and output validation.
 
 ### Optional dependency recommendations
 

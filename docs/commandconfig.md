@@ -81,11 +81,11 @@ the source and destination before writing.
 
 ### File preservation details
 
-Convert, Resize, Rotate, Flip/Flop, and Compression publish reviewed derivative copies without overwriting selected originals. Metadata, date, GPS, and Rename workflows support Create or explicitly authorized original updates according to the action. Rename preflights conflicts before moving or copying files. Exports, email preparations, extracted video media, slideshows, galleries, and other derived publications preserve selected sources. Video transcoding can replace a selected original after explicit confirmation.
+Convert, Resize, Rotate, Flip/Flop, and Compression publish reviewed derivative copies without overwriting selected originals. Metadata, date, GPS, and Rename workflows support Create or explicitly authorized original updates according to the action. Rename preflights conflicts before moving or copying files. Exports, extracted video media, slideshows, galleries, and other derived publications preserve selected sources. Video transcoding can replace a selected original after explicit confirmation.
 
 Metadata-only edits do not recompress image pixels. Rotation preserves source modification time, while flipping gives the changed file a fresh modification time. EXIF-to-filesystem date synchronization deliberately changes filesystem modification time; file-to-EXIF synchronization edits embedded timestamps instead. There is no global promise to preserve every metadata field or filesystem timestamp.
 
-Existing destinations are protected by staged validation and publication checks. For symlink, hardlink, cancellation, atomic-replacement and race-condition limitations, see [File publication and cancellation](DEVELOPMENT.md#file-publication-and-cancellation).
+Existing destinations are protected by staged validation and publication checks. Source and destination identities are checked before publication. Cancellation preserves previously completed outputs; a batch is not necessarily a single atomic transaction.
 
 For compression, conversion, resizing, metadata stripping and copyright editing, duplicate file identities (including aliases to the same file) cause the entire selection to be rejected before processing. Rotation and flipping instead report a repeated source as a failed item without transforming it again; camera-time shifting skips repeated paths and canonical-parent aliases after a successful update. All these actions reject filenames containing line breaks before processing. A processing failure returns a nonzero exit status even when other files in that batch were completed successfully; already published outputs are retained.
 
@@ -111,7 +111,50 @@ The graphical Settings dialog writes `${XDG_CONFIG_HOME:-$HOME/.config}/kimng/se
 
 **Location settings:** The Settings dialog also saves `KIM_LOCATION_UNITS` (default `system`, with Imperial and Metric choices) and `KIM_LOCATION_ONLINE_MAPS` (default `no`, allow online map loading when enabled). These are normal Settings choices; do not assume they can be overridden by manually setting shell environment variables.
 
-**Metadata settings:** The Settings dialog also has a Metadata tab for metadata-source priority and display preferences. These Qt-specific preferences use `QSettings("KIMng", "MetadataTools")`, separate from the dispatcher's `settings.conf` file. Do not treat these preferences as shell environment overrides.
+**Metadata settings:** The Metadata tab includes metadata-source
+priority, display preferences and metadata privacy profiles.
+
+Metadata Browser and Editor preferences use their appropriate application
+configuration stores. Do not assume that every graphical preference
+has a corresponding shell environment override.
+
+### Image processing defaults
+
+The **Image processing** tab provides configurable format-specific
+defaults, resize resampling preferences and a transparency background
+color.
+
+These preferences are separate from the operation settings presented
+when processing an individual selection.
+
+| Preference | Description |
+|---|---|
+| Format-specific defaults | Configure supported encoder and output-format preferences. |
+| JPEG 2000 lossy quality | Defaults to 95 on its own codec-specific quality scale. |
+| Resampling algorithm | Select the preferred resize interpolation method. |
+| Transparency background color | Select the preferred background for flattening transparency. The default is white. |
+
+Some preferences are available for configuration before all workflows
+consume them. Inspect the actual settings and Review Changes for the
+operation you are running.
+
+### Metadata privacy profiles
+
+Open **Settings → Metadata** to configure metadata privacy profiles.
+
+Profiles describe preferred metadata removal and preservation policies,
+including selective removal and removal with explicitly retained fields.
+
+Use **Add fields…** to extend a profile's field selection.
+
+Saving a profile does not modify images. Profile availability in
+Settings does not establish that every metadata operation consumes the
+profile. Review the actual metadata operation and its proposed changes
+before applying it.
+
+Metadata removal cannot guarantee anonymity. Filenames, visible scene
+details, unrecognized metadata fields and signed content credentials
+may still reveal information.
 
 ### Custom output filename labels
 
@@ -124,7 +167,7 @@ In **Settings → Output Filenames**, customize the descriptive labels KIMng add
 | Web export | `KIM_AFFIX_WEB` | `web` |
 | Rotate | `KIM_AFFIX_ROTATED` | `rotated` |
 | Auto-rotate | `KIM_AFFIX_AUTO_ROTATED` | `auto_rotated` |
-| Flip horizontally | `KIM_AFFIX_FLIPPED_HORIZONTAL` | `flipped_horizontal` |
+| Flop horizontally | `KIM_AFFIX_FLIPPED_HORIZONTAL` | `flipped_horizontal` |
 | Flip vertically | `KIM_AFFIX_FLIPPED_VERTICAL` | `flipped_vertical` |
 | Remove all metadata | `KIM_AFFIX_STRIPPED` | `stripped` |
 | Remove GPS metadata | `KIM_AFFIX_GPS` | `gps` |
@@ -215,7 +258,7 @@ python3 kim_recipe_core.py --sync-menu
 
 `--list` prints built-in and saved user Recipe definitions as JSON. `--editor` opens Recipe Editor; omitting `--recipe` also opens the editor. `--choose` opens Run a Recipe with no Recipe selected. `--run-id` opens the Runner for a saved Recipe ID without executing automatically. These graphical forms accept an optional initial file selection.
 
-`--recipe` selects a fixed schema-4 built-in or saved user Recipe by ID, or reads one from a JSON file, and requires at least one input file. Parameterized Recipes that ask questions require the interactive GUI Runner (`--run-id` or `--choose`) and are rejected in noninteractive `--recipe` CLI mode. `--preview` prints planned outputs and problems as JSON without publishing files. `--destination` supplies or overrides the directory for a Recipe with a directory destination; beside-source and subfolder destinations use the Recipe definition. Preflight problems or execution failures return a nonzero status. `--sync-menu` rebuilds installed Root shortcuts from the saved library. `--help` shows the accepted arguments. Recipes always create derivatives; CLI execution binds one complete plan before publication and blocks occupied or duplicate targets without numbering.
+`--recipe` selects a fixed schema-4 built-in or saved user Recipe by ID, or reads one from a JSON file, and requires at least one input file. Parameterized Recipes that ask questions require the interactive GUI Runner (`--run-id` or `--choose`) and are rejected in noninteractive `--recipe` CLI mode. `--preview` prints planned outputs and problems as JSON without publishing files. `--destination` supplies or overrides the directory for a Recipe with a directory destination; beside-source and subfolder destinations use the Recipe definition. Preflight problems or execution failures return a nonzero status. `--sync-menu` rebuilds installed Root shortcuts from the saved library. The optional `--no-cache-refresh` argument suppresses the KDE service-cache refresh during shortcut synchronization, primarily for installer use. `--help` shows the accepted arguments. Recipes always create derivatives; CLI execution binds one complete plan before publication and blocks occupied or duplicate targets without numbering.
 
 ## Still-image actions
 

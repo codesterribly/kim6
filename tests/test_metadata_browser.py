@@ -1155,7 +1155,7 @@ print(json.dumps([doc]))
         self.assertEqual(str(self.paths[1]), window._current_path())
         self.assertTrue(window.edit_metadata_button.isEnabled())
 
-        for name in ('_pump_load', '_pump_thumbnails', '_ensure_preview', '_persist_splitter_sizes', '_restore_splitter_sizes'):
+        for name in ('_pump_load', '_pump_thumbnails', '_ensure_preview', '_restore_splitter_sizes'):
             patcher = patch.object(MetadataEditor, name, lambda self, *args, **kwargs: None)
             patcher.start()
             self.addCleanup(patcher.stop)
@@ -1176,7 +1176,7 @@ print(json.dumps([doc]))
         pdf = self.paths[0].with_name('brochure.pdf')
         pdf.write_bytes(b'%PDF-1.4\n%%EOF\n')
 
-        for name in ('_pump_load', '_pump_thumbnails', '_ensure_preview', '_persist_splitter_sizes', '_restore_splitter_sizes'):
+        for name in ('_pump_load', '_pump_thumbnails', '_ensure_preview', '_restore_splitter_sizes'):
             patcher = patch.object(MetadataEditor, name, lambda self, *args, **kwargs: None)
             patcher.start()
             self.addCleanup(patcher.stop)
@@ -1292,7 +1292,7 @@ print(json.dumps([doc]))
         window.show()
         self.wait_for(lambda: window._overview_record(str(self.paths[0])) is not None)
 
-        for name in ('_pump_load', '_pump_thumbnails', '_ensure_preview', '_persist_splitter_sizes', '_restore_splitter_sizes'):
+        for name in ('_pump_load', '_pump_thumbnails', '_ensure_preview', '_restore_splitter_sizes'):
             patcher = patch.object(MetadataEditor, name, lambda self, *args, **kwargs: None)
             patcher.start()
             self.addCleanup(patcher.stop)

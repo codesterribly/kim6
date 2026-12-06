@@ -24,7 +24,7 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QColorDialog, QComboBox,
 
 from kim_image_ops import (ANCHORS, ASPECTS, CROP_DEFAULTS, KINDS, OVERLAY_DEFAULTS,
     PLACEMENTS, TEXT_FIELDS, CAMERA_FIELDS, camera_fields, crop_plan, crop_ratio, watermark_fields)
-from kim_recipe_core import RecipeError, validate
+from kim_recipe_core import RECIPE_SCHEMA, RecipeError, validate
 from kim_image_ops import linked_dimensions
 
 
@@ -1167,7 +1167,7 @@ class ImageOperationDialog(QDialog):
         if mode == 'subfolder': dest['folder'] = self.folder.text()
         elif mode == 'directory': dest.update(path=self.directory.text(), ask=False)
         return validate(dict(
-            schema=3,
+            schema=RECIPE_SCHEMA,
             id='standalone-crop' if self.crop else 'standalone-overlay',
             name=self.windowTitle(),
             description='',
