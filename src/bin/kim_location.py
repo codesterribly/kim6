@@ -21,7 +21,6 @@ import re
 import struct
 import subprocess
 import time
-import sys
 import xml.etree.ElementTree as ET
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -108,7 +107,6 @@ def location_process(args, *, stdin=None, limit=MAX_METADATA, timeout=120):
     try:
         result = run_bounded_process(
             args, stdin=stdin, limit=limit, timeout=timeout,
-            own_group=not os.environ.get('KIM_LOCATION_JOB'),
         )
     except subprocess.TimeoutExpired as exc:
         raise ValueError(
@@ -122,62 +120,102 @@ def location_process(args, *, stdin=None, limit=MAX_METADATA, timeout=120):
     )
 
 
-def read_many(paths, *, complete=True):
-    """Inspect each protected descriptor through ExifTool's supported stdin.
+def inspect_location_metadata(path, *, complete):
+    """Read one source through protected bounded stdin."""
+    checkpoint()
+    try:
+        before = identity(path)
+        with inspection_path(path) as (_, fd):
+            if descriptor_identity(fd) != before:
+                raise ValueError('Source changed while opening metadata inspection')
+            atime = os.fstat(fd).st_atime_ns
+            args = ['exiftool', '-q', '-json', '-G1:2:3:4:5', '-a', '-n', '-struct',
+                    *(READ_TAGS if complete else REPORT_TAGS), '--', '-']
+            response = location_process(args, stdin=fd)
+            if (descriptor_identity(fd) != before or identity(path) != before or
+                    os.fstat(fd).st_atime_ns != atime):
+                raise ValueError('Source changed during metadata inspection')
+        if response.returncode not in (0, 1):
+            return inspection_problem(response.stderr.splitlines(), response.returncode)
+        try:
+            records = json.loads(response.stdout, object_pairs_hook=unique_object)
+        except (ValueError, TypeError):
+            return inspection_problem(
+                ['ExifTool returned ambiguous or unreadable metadata', *response.stderr.splitlines()],
+                response.returncode, names=('-',))
+        if (not isinstance(records, list) or len(records) != 1 or
+                not isinstance(records[0], dict) or records[0].get('SourceFile') != '-'):
+            raise ValueError('ExifTool returned unexpected or incomplete source records')
+        record = records[0]
+        size = len(json.dumps(record))
+        if size > MAX_METADATA:
+            return {'error': 'Metadata exceeds the per-image inspection limit.'}
+        problems = [key.split(':')[-1] + ': ' + str(value) for key, value in record.items()
+                    if key.split(':')[-1] in ('Warning', 'Error')]
+        problems.extend(line for line in response.stderr.splitlines() if line.strip() and not processing_summary(line))
+        advisories = []
+        if not complete and response.returncode == 0:
+            advisories = [
+                line for line in problems
+                if diagnostic_text(line, ('-',)) == '[minor] Unrecognized MakerNotes'
+                and line.startswith('Warning:')
+            ]
+            problems = [
+                line for line in problems
+                if line not in advisories
+            ]
+        if problems or response.returncode:
+            return inspection_problem(problems, response.returncode, names=('-',))
+        else:
+            return {
+                'raw': record, 'identity': before,
+                'complete': complete,
+                'inspection_warnings': list(dict.fromkeys(advisories)),
+            }
+    except (OSError, ValueError) as exc:
+        checkpoint()
+        return {'error': str(exc)}
 
-    Reopening /proc/self/fd loses O_NOATIME. A seekable inherited stdin keeps
-    the original open-file description, as in the shared Metadata Reader.
-    GPS's numeric values and group families remain unchanged.
-    """
+
+def read_many(paths, *, complete=True):
+    """Inspect protected sources with bounded ordered concurrency."""
+    from functools import partial
+    from kim_process import (
+        inspection_worker_count,
+        ordered_inspections,
+    )
+
     if not isinstance(complete, bool):
         raise ValueError('Choose complete or GPS-only inspection')
-    results = {}; total_bytes = 0
-    for path in paths:
-        checkpoint()
-        try:
-            before = identity(path)
-            with inspection_path(path) as (_, fd):
-                if descriptor_identity(fd) != before:
-                    raise ValueError('Source changed while opening metadata inspection')
-                atime = os.fstat(fd).st_atime_ns
-                args = ['exiftool', '-q', '-json', '-G1:2:3:4:5', '-a', '-n', '-struct',
-                        *(READ_TAGS if complete else REPORT_TAGS), '--', '-']
-                response = location_process(args, stdin=fd)
-                if (descriptor_identity(fd) != before or identity(path) != before or
-                        os.fstat(fd).st_atime_ns != atime):
-                    raise ValueError('Source changed during metadata inspection')
-            if response.returncode not in (0, 1):
-                results[path] = inspection_problem(response.stderr.splitlines(), response.returncode)
-                continue
-            try:
-                records = json.loads(response.stdout, object_pairs_hook=unique_object)
-            except (ValueError, TypeError):
-                results[path] = inspection_problem(
-                    ['ExifTool returned ambiguous or unreadable metadata', *response.stderr.splitlines()],
-                    response.returncode, names=('-',))
-                continue
-            if (not isinstance(records, list) or len(records) != 1 or
-                    not isinstance(records[0], dict) or records[0].get('SourceFile') != '-'):
-                raise ValueError('ExifTool returned unexpected or incomplete source records')
-            record = records[0]
-            size = len(json.dumps(record)); total_bytes += size
-            if total_bytes > MAX_BATCH_METADATA:
-                raise ValueError('Batch metadata exceeds 64 MiB; select fewer images')
-            if size > MAX_METADATA:
-                results[path] = {'error': 'Metadata exceeds the per-image inspection limit.'}
-                continue
-            problems = [key.split(':')[-1] + ': ' + str(value) for key, value in record.items()
-                        if key.split(':')[-1] in ('Warning', 'Error')]
-            problems.extend(line for line in response.stderr.splitlines() if line.strip() and not processing_summary(line))
-            if problems or response.returncode:
-                results[path] = inspection_problem(problems, response.returncode, names=('-',))
-            else:
-                results[path] = {'raw': record, 'identity': before, 'complete': complete}
-        except (OSError, ValueError) as exc:
+
+    paths = list(dict.fromkeys(paths))
+    results = {}
+    total_bytes = 0
+
+    inspect = partial(
+        inspect_location_metadata,
+        complete=complete,
+    )
+
+    with ordered_inspections(
+        inspect,
+        paths,
+        workers=inspection_worker_count(len(paths)),
+    ) as records:
+        for path, record in zip(paths, records):
             checkpoint()
-            if total_bytes > MAX_BATCH_METADATA:
-                raise
-            results[path] = {'error': str(exc)}
+
+            if 'raw' in record:
+                total_bytes += len(json.dumps(record['raw']))
+
+                if total_bytes > MAX_BATCH_METADATA:
+                    raise ValueError(
+                        'Batch metadata exceeds 64 MiB; '
+                        'select fewer images'
+                    )
+
+            results[path] = record
+
     return results
 
 
@@ -284,6 +322,13 @@ def coordinate_scope(key, prefix):
     return category, category if category in ('camera', 'destination') else record_context(key) + ':' + prefix
 
 
+def empty_gps_value(value):
+    return value is None or (
+        isinstance(value, str)
+        and value.strip().casefold() in ('', 'undef')
+    )
+
+
 def summarize(raw):
     fields = {k: v for k, v in raw.items() if location_kind(k)}
     gps = {}; places = {}; issues = []; records = {}; details = {}
@@ -318,6 +363,12 @@ def summarize(raw):
     positions = []; cohorts = {}
     for source, stored in records.items():
         values = stored['values']; category = stored['category']
+        if all(
+            empty_gps_value(value)
+            for items in values.values()
+            for value in items
+        ):
+            continue
         record = {component: items[0] for component, items in values.items()}
         categories[category]['duplicate_records'] += max(len(items) for items in values.values()) - 1
         result = dict(source=source, category=category, tags=stored['tags'], position=None,
@@ -350,7 +401,7 @@ def summarize(raw):
         values = {}
         for key in flattened:
             match = re.search(r'(?:^|[:.])' + name + r'$', key)
-            if not match: continue
+            if not match or empty_gps_value(flattened[key]): continue
             category, scope = coordinate_scope(key, key[:-len(name)])
             try: values.setdefault((category, scope), []).append((key, gps_detail(flattened, key, name, low, high)))
             except ValueError as exc: issue(category, key + ': ' + str(exc), optional=True)
@@ -360,6 +411,9 @@ def summarize(raw):
     for key, value in flattened.items():
         name = tag_parts(key)[1]
         if name.endswith(('GPSAltitudeRef', 'GPSImgDirectionRef')):
+            siblings = sibling_values(flattened, key, name[:-3])
+            if siblings and all(empty_gps_value(v) for v in siblings):
+                continue
             valid = ('0', '1', '2', '3') if name.endswith('GPSAltitudeRef') else ('T', 'M')
             if str(value) not in valid:
                 issue(coordinate_category(key), key + ': unknown reference ' + str(value), optional=True)
@@ -427,6 +481,7 @@ def optional_gps_record(raw, name, low=None, high=None):
     for key, value in flattened.items():
         if coordinate_category(key) != 'camera': continue
         if not re.search(r'(?:^|[:.])' + re.escape(name) + r'$', key): continue
+        if empty_gps_value(value): continue
         values.append(gps_detail(flattened, key, name, low, high))
     if values and any(abs(v[0] - values[0][0]) > 1e-6 or v[1] != values[0][1] for v in values): raise ValueError('Conflicting camera ' + name)
     return values[0] if values else (None, None)
@@ -1002,6 +1057,12 @@ def build_plan(kind, policy, files, config, seeds=None, progress=lambda *_: None
                 if data.get('error'): raise ValueError(data['error'])
                 if entry['identity'] != data['identity']: raise ValueError('Source changed during inspection')
                 raw = data['raw']; info = summarize(raw); entry['location_before'] = info
+                for warning in data.get('inspection_warnings', []):
+                    entry['warnings'].append(warning)
+                    entry['rows'].append([
+                        Path(path).name, 'Inspection advisory',
+                        warning, '', 'Read-only metadata inspection',
+                    ])
                 if kind != 'report': entry['metadata_digest'] = metadata_digest(raw)
                 if kind == 'report' or config.get('inspect_only'):
                     entry['status'] = 'skip'; entry['rows'] = report_rows(path, info)
@@ -1282,27 +1343,12 @@ def png_core(path):
     return kept
 
 
-def approved_entry(plan, source):
-    verify_dependencies(plan)
-    source = absolute(source)
-    entry = next(e for e in plan['entries'] if e['source'] == source)
+
+
+
+def verify_output(plan, source, output, *, entry):
+    verify_dependencies(plan, integrity=False)
     verify_entry(entry)
-    if entry['status'] != 'change': raise ValueError('Image has no approved modification')
-    # Recheck the saved numeric configuration against the saved assignments.
-    approved = entry['approved_location']
-    if approved.get('category') != 'camera': raise ValueError('Approved GPS must describe a camera position')
-    wanted = assignments(approved['position'], approved['altitude'], approved['direction'], approved['direction_ref'], approved.get('altitude_ref'))
-    if entry['args'][-len(wanted):] != wanted: raise ValueError('Approved configuration / assignments changed')
-    return entry
-
-
-def verify_output(plan, source, output, *, entry=None):
-    if entry is None: entry = approved_entry(plan, source)
-    else:
-        # The same parsed plan was integrity-checked before writing. Only that
-        # immutable computation is reused; all live authorizations run again.
-        verify_dependencies(plan, integrity=False)
-        verify_entry(entry)
     records = read_many([source, output])
     if any(r.get('error') for r in records.values()): raise ValueError('Staged location output cannot be inspected reliably')
     raw = records[output]['raw']; info = summarize(raw)
@@ -1324,60 +1370,143 @@ def verify_output(plan, source, output, *, entry=None):
     if Path(source).suffix.lower() == '.png' and png_core(source) != png_core(output): raise ValueError('PNG encoded pixels, ICC or presentation data changed')
 
 
-def copy_source_snapshot(source, output, expected):
-    """Copy one approved source into an unused private working file."""
-    created = False
-    try:
-        with inspection_path(source) as (_, fd):
-            atime = os.fstat(fd).st_atime_ns
-            if descriptor_identity(fd) != expected:
-                raise ValueError('Source changed before protected copying')
-            with open(output, 'xb') as stream:
-                created = True
-                copied = 0
-                while True:
-                    checkpoint()
-                    block = os.read(fd, 1024 * 1024)
-                    if not block:
-                        break
-                    stream.write(block)
-                    copied += len(block)
-            if (copied != expected[2] or descriptor_identity(fd) != expected or
-                    identity(source) != expected or os.fstat(fd).st_atime_ns != atime):
-                raise ValueError('Source changed while making a protected working copy')
-    except BaseException:
-        if created:
-            Path(output).unlink(missing_ok=True)
-        raise
 
 
-def main():
-    command, plan_path, source, *rest = sys.argv[1:]
-    plan = json.loads(Path(plan_path).read_text())
-    if command in ('write', 'stage'):
-        entry = approved_entry(plan, source)
-        # Only an exclusively created staging copy is writable. ExifTool may
-        # reopen or replace that private copy, never the selected source.
-        copy_source_snapshot(source, rest[0], entry['identity'])
-        try:
-            result = location_process(['exiftool', '-overwrite_original', *entry['args'], '--', rest[0]],
-                                      limit=1024*1024, timeout=150)
-            from kim_process import metadata_diagnostics
-            diagnostic = metadata_diagnostics(['exiftool'], result.returncode, result.stderr)
+
+def execute_location(
+    plan, *, cancelled, progress, finished,
+    original_update_authorized=False,
+):
+    """Execute only the frozen GPS plan using shared metadata ownership."""
+    from kim_file_copy import stage_verified_copy
+    from kim_metadata_execution import (
+        color_profiles, execute_metadata_batch,
+        execute_staged_metadata, image_fingerprint,
+        verify_preservation,
+    )
+    from kim_process import (
+        metadata_diagnostics, source_token, stage,
+    )
+    import stat
+
+    if plan.get('operation') != 'location':
+        raise ValueError('Expected an approved GPS plan.')
+
+    verify_dependencies(plan)
+
+    overwrite = plan['policy'] == 'overwrite'
+
+    if overwrite and not original_update_authorized:
+        raise ValueError(
+            'Original GPS changes require explicit authorization.'
+        )
+
+    def apply(entry):
+        source = entry['source']
+
+        if (entry['publication'] == 'overwrite') != overwrite:
+            raise ValueError(
+                'GPS publication no longer matches the reviewed policy.'
+            )
+
+        approved = entry['approved_location']
+
+        if approved.get('category') != 'camera':
+            raise ValueError(
+                'Approved GPS must describe a camera position.'
+            )
+
+        wanted = assignments(
+            approved['position'], approved['altitude'],
+            approved['direction'], approved['direction_ref'],
+            approved.get('altitude_ref'),
+        )
+
+        if entry['args'][-len(wanted):] != wanted:
+            raise ValueError(
+                'Approved configuration / assignments changed'
+            )
+
+        extension = Path(source).suffix.lower()
+
+        formats = [
+            coder for coder, extensions in FORMATS.items()
+            if extension in extensions
+        ]
+
+        if not formats:
+            raise ValueError(
+                'Unsupported GPS publication format.'
+            )
+
+        def revalidate():
+            verify_dependencies(plan, integrity=False)
+            verify_entry(entry)
+
+        def prepare(snapshot, output):
+            stage('Inspecting original image and color')
+            pixels = image_fingerprint(snapshot)
+            profiles = color_profiles(snapshot)
+            coder = pixels.split(None, 1)[0].decode('ascii')
+
+            if coder not in formats:
+                if not (
+                    coder in ('HEIC', 'HEIF')
+                    and any(f in ('HEIC', 'HEIF') for f in formats)
+                ):
+                    raise ValueError(
+                        'GPS image format differs from the approved container.'
+                    )
+
+            stage_verified_copy(
+                snapshot, output, source_token(snapshot.lstat())
+            )
+
+            os.chmod(
+                output,
+                stat.S_IMODE(output.stat().st_mode) | stat.S_IWUSR,
+            )
+
+            stage('Writing approved GPS metadata')
+
+            result = location_process(
+                ['exiftool', '-overwrite_original',
+                 *entry['args'], '--', str(output)],
+                limit=1024 * 1024, timeout=150,
+            )
+
+            diagnostic = metadata_diagnostics(
+                ['exiftool'], result.returncode, result.stderr
+            )
+
             if result.returncode or diagnostic:
-                raise ValueError('ExifTool GPS staging failed: ' + diagnostic.strip())
-            if command == 'stage': verify_output(plan, source, rest[0], entry=entry)
-        except BaseException:
-            Path(rest[0]).unlink(missing_ok=True)
-            raise
-    elif command == 'snapshot':
-        entry = approved_entry(plan, source)
-        copy_source_snapshot(source, rest[0], entry['identity'])
-    elif command == 'verify': verify_output(plan, source, rest[0])
-    else: raise ValueError('Unknown location engine command')
-    return 0
+                raise ValueError(
+                    'ExifTool GPS staging failed: ' + diagnostic.strip()
+                )
 
+            stage('Verifying approved GPS assignments')
 
-if __name__ == '__main__':
-    try: raise SystemExit(main())
-    except Exception as exc: print('Image location: ' + str(exc), file=sys.stderr); raise SystemExit(1)
+            verify_output(
+                plan, source, str(output), entry=entry,
+            )
+
+            verify_preservation(
+                snapshot, output, pixels, profiles,
+                encoded_format=coder,
+            )
+
+            return True
+
+        return execute_staged_metadata(
+            entry, prepare,
+            original_update_authorized=original_update_authorized,
+            revalidate=revalidate,
+        )
+
+    return execute_metadata_batch(
+        plan, apply,
+        cancelled=cancelled,
+        progress=progress,
+        finished=finished,
+        stop_on_failure=True,
+    )

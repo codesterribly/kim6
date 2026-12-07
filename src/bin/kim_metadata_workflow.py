@@ -194,11 +194,10 @@ def execute_metadata(plan, *, cancelled, progress, finished, original_update_aut
     return execute_metadata_batch(plan, apply, cancelled=cancelled, progress=progress, finished=finished)
 
 
-def run_metadata_progress(title, plan, excluded, work):
+def run_metadata_worker(title, plan, work):
     from PySide6.QtCore import QThread, Signal
     from kim_job import (
-        BatchProgressController, build_batch_result, create_job_progress_dialog,
-        present_batch_completion, published_batch_outputs,
+        BatchProgressController, create_job_progress_dialog,
     )
 
     class Worker(QThread):
@@ -229,19 +228,27 @@ def run_metadata_progress(title, plan, excluded, work):
     worker.progress.connect(controller.progressed)
     worker.completed.connect(controller.item_finished)
     controller.run(worker)
-    active = dialog.completion_active
+    return worker.results, worker.error, dialog.completion_active
+
+
+def run_metadata_progress(title, plan, excluded, work):
+    from kim_job import (
+        build_batch_result, present_batch_completion,
+        published_batch_outputs,
+    )
+    results, error, active = run_metadata_worker(title, plan, work)
     scheduled = [entry['source'] for entry in plan['entries'] if entry['status'] == 'change']
-    observed = {row['source'] for row in worker.results}
+    observed = {row['source'] for row in results}
     summary = build_batch_result(
-        title, excluded, scheduled, worker.results,
-        stopped=not worker.error and any(source not in observed for source in scheduled),
-        error=worker.error,
+        title, excluded, scheduled, results,
+        stopped=not error and any(source not in observed for source in scheduled),
+        error=error,
     )
     present_batch_completion(
         summary,
-        outputs=published_batch_outputs(plan['entries'], worker.results),
+        outputs=published_batch_outputs(plan['entries'], results),
         active=active,
-        force_report=bool(worker.error),
+        force_report=bool(error),
     )
     if summary['stopped']:
         return 130

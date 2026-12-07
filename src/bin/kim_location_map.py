@@ -550,14 +550,18 @@ class LocationMap(QWidget):
         credit = QLabel('© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>')
         credit.setOpenExternalLinks(True); layout.addWidget(credit)
         row = QHBoxLayout()
+        self.zoom_buttons = []
+
         for label, delta, accessible in (('+', 1, 'Zoom In'), ('−', -1, 'Zoom Out')):
             button = QToolButton(); button.setText(label); button.setAccessibleName(accessible); button.setToolTip(accessible)
             button.setFocusPolicy(Qt.StrongFocus)
             button.clicked.connect(lambda checked=False, d=delta: self.canvas.zoom_by(d)); row.addWidget(button)
+            self.zoom_buttons.append(button)
         centre = QPushButton(QIcon.fromTheme('mark-location'), 'Center'); centre.setAutoDefault(False)
         centre.clicked.connect(self.recenter); row.addWidget(centre)
         retry = QPushButton('Retry'); retry.setAutoDefault(False); retry.clicked.connect(self.store.retry); row.addWidget(retry)
         self.retry_button = retry
+        self.center_button = centre
 
         if self.compact:
             centre.hide()
@@ -603,7 +607,22 @@ class LocationMap(QWidget):
         elif has_failure: text = MAP_FAILURE_TEXT
         elif self.store.active: text = 'Loading geographic imagery…'
         else: text = 'Drag or use arrow keys to pan.'
+        for button in self.zoom_buttons:
+            button.setEnabled(has_position)
+
+        self.center_button.setEnabled(
+            self.canvas.selected is not None
+        )
+
+        self.retry_button.setEnabled(has_failure)
+
+        # The empty canvas already explains the missing GPS
+        # position. Do not repeat that explanation below it.
+        if not has_position:
+            text = ''
+
         self.status.setText(text); self.status.setToolTip(text)
+        self.status.setVisible(bool(text))
 
         if self.compact:
             self.status.setVisible(has_failure)

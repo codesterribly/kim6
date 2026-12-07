@@ -47,11 +47,6 @@ class GPSSourceIOTests(unittest.TestCase):
         self.folder = Path(self.temp.name)
         self.control = self.folder / 'control'
         self.control.mkdir()
-        dispatcher = (ROOT / 'src/bin/kim_all').read_text()
-        marker = '\nmain "$@"\n'
-        self.assertEqual(1, dispatcher.count(marker))
-        self.bash = self.control / 'dispatcher-functions'
-        self.bash.write_text(dispatcher.replace(marker, '\n'))
 
     def fixture(self, name='雪 photo.jpg', *, gps=True):
         prepared = self.control / ('prepared' + Path(name).suffix)
@@ -84,24 +79,44 @@ class GPSSourceIOTests(unittest.TestCase):
         save_plan(path, plan)
         return path, target, plan
 
-    def shell(self, body, *args):
-        script = 'source "$1"\nDISPATCHER_DIR="$2"\nshift 2\n' + body
-        return subprocess.run(['bash', '-c', script, 'bash', str(self.bash), str(ROOT/'src/bin'), *map(str,args)],
-                              capture_output=True, text=True, timeout=30)
+
 
     def publish(self, source, output, *, mode='create', cancel=False):
-        return self.shell('''
-KIMDIR="$1"
-cmd=location-apply
-location_plan="$KIMDIR/preview.approved"
-cancel_requested="$5"
-progress_cancelled() { [ "$cancel_requested" = true ]; }
-expected=()
-status=0
-metadata_publish_one "$2" "$3" "$4" '' expected || status=$?
-cleanup_stages
-exit "$status"
-''', self.control, source, output, mode, 'true' if cancel else 'false')
+        from kim_location import execute_location
+
+        plan = json.loads(
+            (self.control / 'preview.approved').read_text()
+        )
+
+        self.assertEqual(mode, plan['policy'])
+        self.assertEqual(1, len(plan['entries']))
+        self.assertEqual(str(source), plan['entries'][0]['source'])
+        self.assertEqual(str(output), plan['entries'][0]['target'])
+
+        try:
+            results = execute_location(
+                plan,
+                cancelled=lambda: cancel,
+                progress=lambda *_: None,
+                finished=lambda *_: None,
+                original_update_authorized=mode == 'overwrite',
+            )
+        except Exception as exc:
+            return subprocess.CompletedProcess(
+                [], 1, '', str(exc)
+            )
+
+        success = bool(results) and all(
+            row.get('ok') or row.get('skipped')
+            for row in results
+        )
+        errors = '\n'.join(
+            row.get('error', '') for row in results
+        )
+
+        return subprocess.CompletedProcess(
+            [], 0 if success else 1, '', errors,
+        )
 
     def test_independent_map_drafts_preserve_untouched_images(self):
         fixtures = [
@@ -238,11 +253,8 @@ exit "$status"
     def test_stage_preserves_exact_signature_and_expected_gps(self):
         source, data = self.fixture()
         plan_path, output, _ = self.plan(source, data)
-        output = self.control / ('staged' + source.suffix)
         before = signature(source)
-        result = subprocess.run([sys.executable, '-B', str(ROOT/'src/bin/kim_location.py'),
-                                 'stage', str(plan_path), str(source), str(output)],
-                                capture_output=True, text=True, timeout=30)
+        result = self.publish(source, output)
         self.assertEqual(0, result.returncode, result.stderr)
         self.assertEqual(before, signature(source))
         info = read_many([str(output)])[str(output)]
@@ -267,13 +279,7 @@ exit "$status"
             with self.subTest(format=suffix):
                 source, data = self.fixture('source' + suffix)
                 plan_path, _output, _plan = self.plan(source, data)
-                stage = self.control / ('stage' + suffix)
                 before = signature(source)
-                result = subprocess.run([sys.executable, '-B', str(ROOT/'src/bin/kim_location.py'),
-                                         'stage', str(plan_path), str(source), str(stage)],
-                                        capture_output=True, text=True, timeout=30)
-                self.assertEqual(0, result.returncode, result.stderr)
-                self.assertEqual(before, signature(source))
                 published = self.publish(source, self.folder / ('approved-result' + suffix))
                 self.assertEqual(0, published.returncode, published.stderr)
                 self.assertEqual(before, signature(source))
@@ -331,11 +337,9 @@ exit "$status"
     def test_tiff_preexisting_offset_rejection_preserves_source(self):
         source, data = self.fixture('source.tiff')
         plan_path, _target, _plan = self.plan(source, data)
-        stage = self.control / 'stage.tiff'
+        stage = _target
         before = signature(source)
-        result = subprocess.run([sys.executable, '-B', str(ROOT/'src/bin/kim_location.py'),
-                                 'stage', str(plan_path), str(source), str(stage)],
-                                capture_output=True, text=True, timeout=30)
+        result = self.publish(source, stage)
         # Confirmed against the pre-task implementation: TIFF StripOffsets move
         # under ExifTool and the existing metadata guard rejects that change.
         self.assertNotEqual(0, result.returncode)
@@ -349,9 +353,7 @@ exit "$status"
         with source.open('ab') as stream:
             stream.write(b'External source change')
         changed = signature(source)
-        result = subprocess.run([sys.executable, '-B', str(ROOT/'src/bin/kim_location.py'),
-                                 'stage', str(plan_path), str(source), str(output)],
-                                capture_output=True, text=True, timeout=30)
+        result = self.publish(source, output)
         self.assertNotEqual(0, result.returncode)
         self.assertFalse(output.exists())
         self.assertEqual(changed, signature(source))
@@ -480,60 +482,7 @@ exit "$status"
                 # Automate native user choices in the real Qt dialogs. Reading,
                 # planning, review validation, staging and publication are real.
                 driver = workspace.control/'gps-user.py'
-                driver.write_text('''import sys,os,json,time
-from pathlib import Path
-sys.path.insert(0,str(Path(__file__).parent))
-from PySide6.QtWidgets import QApplication,QDialog
-from PySide6.QtCore import QTimer
-from kim_location_dialog import LocationDialog,show_location_result
-from kim_preview import save_plan
-app=QApplication([])
-app.setQuitOnLastWindowClosed(False)
-def log(record):
-    with Path(os.environ['GPS_TEST_TRACE']).open('a') as stream:
-        stream.write(json.dumps(record)+'\\n')
-args=sys.argv[1:]
-if args[0]=='--result':
-    fields=Path(args[1]).read_bytes().decode().split('\\0')[:-1]
-    count=int(fields[5]); ok=int(fields[0])
-    log(dict(phase='result',ok=ok,saved=fields[6+count:6+count+ok]))
-    timer=QTimer()
-    timer.timeout.connect(lambda: app.activeModalWidget().reject() if app.activeModalWidget() else None)
-    timer.start(10)
-    show_location_result(args[1],args[2])
-    sys.exit(0)
-kind,result,policy,seeds_path,*files=args
-seeds=Path(seeds_path).read_bytes().decode().split('\\0')[:-1] if seeds_path!='-' else None
-initial=dict(method='manual',latitude='40.25',longitude='-71.5',altitude='50') if kind=='apply' else None
-dialog=LocationDialog(kind,files,policy,seeds,initial)
-started=time.monotonic(); attempted=False
-def choose():
-    global attempted
-    if time.monotonic()-started>12:
-        print('GPS user driver timed out: '+dialog.summary.text(),file=sys.stderr)
-        dialog.reject();return
-    if attempted or dialog.worker or dialog.timer.isActive() or not dialog.plan:return
-    if dialog.apply_button is None or not dialog.apply_button.isEnabled():
-        print('GPS review blocked: '+repr(dialog.plan),file=sys.stderr)
-        dialog.reject();return
-    attempted=True
-    targets=[entry.get('target') for entry in dialog.plan['entries'] if entry['status']=='change']
-    assert all(not Path(target).exists() for target in targets)
-    log(dict(phase=policy,files=dialog.files,targets=targets,button=dialog.apply_button.text(),
-             approved=[entry.get('approved_location') for entry in dialog.plan['entries']]))
-    if policy!='select' and os.environ.get('GPS_TEST_CANCEL')=='yes':dialog.cancel_button.click()
-    else:dialog.apply_button.click()
-timer=QTimer();timer.timeout.connect(choose);timer.start(10)
-status=dialog.exec()
-if status!=QDialog.Accepted:sys.exit(130)
-if policy=='select':
-    Path(result).write_text(json.dumps(dict(
-        dialog.config(),
-        files=dialog.files,
-        output_policy='create',
-    )))
-else:save_plan(result,dialog.plan)
-''')
+                driver.write_text("import sys,os,json,time\nfrom pathlib import Path\nfrom PySide6.QtWidgets import QApplication,QDialog\nfrom PySide6.QtCore import QTimer\nimport kim_location_dialog as gps\n\napp=QApplication([])\napp.setQuitOnLastWindowClosed(False)\n\ndef log(record):\n    with Path(os.environ['GPS_TEST_TRACE']).open('a') as stream:\n        stream.write(json.dumps(record)+'\\n')\n\noriginal_exec = gps.LocationDialog.exec\noriginal_review_exec = gps.GPSReviewDialog.exec\n\ndef drive(dialog, owner, execute):\n    started=time.monotonic()\n    attempted=False\n\n    def choose():\n        nonlocal attempted\n\n        if time.monotonic()-started>12:\n            print('GPS user driver timed out',file=sys.stderr)\n            dialog.reject()\n            return\n\n        if attempted or owner.worker or owner.timer.isActive() or not owner.plan:\n            return\n\n        button = owner.apply_button\n\n        if dialog is not owner:\n            from PySide6.QtWidgets import QPushButton\n            button = next(\n                (item for item in dialog.findChildren(QPushButton)\n                 if item.text().replace('&','').casefold()\n                 == 'apply changes'),\n                None,\n            )\n\n        if button is None or not button.isEnabled():\n            return\n\n        attempted=True\n\n        targets=[\n            entry.get('target')\n            for entry in owner.plan['entries']\n            if entry['status']=='change'\n        ]\n\n        assert all(not Path(target).exists() for target in targets)\n\n        policy='select' if owner.selection_only else owner.policy\n\n        log(dict(\n            phase=policy,\n            files=owner.files,\n            targets=targets,\n            button=button.text().replace('&',''),\n            approved=[\n                entry.get('approved_location')\n                for entry in owner.plan['entries']\n            ],\n        ))\n\n        if policy!='select' and os.environ.get('GPS_TEST_CANCEL')=='yes':\n            dialog.reject()\n        else:\n            button.click()\n\n    timer=QTimer()\n    timer.timeout.connect(choose)\n    timer.start(10)\n\n    try:\n        return execute(dialog)\n    finally:\n        timer.stop()\n\ndef location_exec(dialog):\n    if getattr(dialog,'dedicated_review',False):\n        return original_exec(dialog)\n    return drive(dialog,dialog,original_exec)\n\ngps.LocationDialog.exec=location_exec\n\ndef review_exec(dialog):\n    owner=dialog.parent()\n    if not isinstance(owner,gps.LocationDialog):\n        candidates=[\n            widget for widget in app.topLevelWidgets()\n            if isinstance(widget,gps.LocationDialog)\n            and getattr(widget,'dedicated_review',False)\n        ]\n        owner=candidates[-1]\n    return drive(dialog,owner,original_review_exec)\n\ngps.GPSReviewDialog.exec=review_exec\n\noriginal_result=gps.show_location_result\n\ndef result(fields,plan):\n    count=int(fields[5])\n    ok=int(fields[0])\n\n    log(dict(\n        phase='result',\n        ok=ok,\n        saved=fields[6+count:6+count+ok],\n    ))\n\n    timer=QTimer()\n    timer.timeout.connect(\n        lambda: app.activeModalWidget().reject()\n        if app.activeModalWidget() else None\n    )\n    timer.start(10)\n\n    try:\n        original_result(fields,plan)\n    finally:\n        timer.stop()\n\ngps.show_location_result=result\n\nkind,*arguments=sys.argv[1:]\n\ninitial=dict(\n    method='manual',\n    latitude='40.25',\n    longitude='-71.5',\n    altitude='50',\n) if kind=='apply' else None\n\nsys.exit(gps.run_location(kind,arguments,initial=initial))\n")
                 python = workspace.bin/'python3'
                 python.unlink()
                 python.write_text('#!' + sys.executable + '\n' + '''import os,sys
@@ -559,7 +508,7 @@ os.execv(sys.executable,[sys.executable,*args])
                 )
                 review = next(event for event in events if event['phase']=='create')
                 self.assertEqual([str(source)], review['files'])
-                self.assertEqual('Apply changes', review['button'])
+                self.assertEqual('apply changes', review['button'].casefold())
                 if cancel:
                     self.assertNotEqual(0, result.returncode)
                     self.assertFalse(any(event['phase']=='result' for event in events))
@@ -600,8 +549,8 @@ os.execv(sys.executable,[sys.executable,*args])
         self.assertEqual(before, signature(source))
 
     def test_cancellation_during_protected_copy_removes_only_its_own_output(self):
-        from kim_location import copy_source_snapshot
-        from kim_process import inspection_context, ProcessError
+        from kim_file_copy import stage_verified_copy
+        from kim_process import inspection_context, ProcessError, source_token
         source, _data = self.fixture()
         before = signature(source)
         output = self.control/'partial.jpg'
@@ -611,12 +560,12 @@ os.execv(sys.executable,[sys.executable,*args])
             return len(calls) > 1
         with inspection_context(cancelled=cancelled):
             with self.assertRaises(ProcessError):
-                copy_source_snapshot(str(source), output, identity(source))
+                stage_verified_copy(str(source), output, source_token(source.lstat()))
         self.assertFalse(output.exists())
         self.assertEqual(before, signature(source))
         output.write_bytes(b'Existing output')
         with self.assertRaises(FileExistsError):
-            copy_source_snapshot(str(source), output, identity(source))
+            stage_verified_copy(str(source), output, source_token(source.lstat()))
         self.assertEqual(b'Existing output', output.read_bytes())
         self.assertEqual(before, signature(source))
 
@@ -657,17 +606,16 @@ os.execv(sys.executable,[sys.executable,*args])
     def test_atomic_publication_failure_keeps_original_and_removes_staging(self):
         source, data = self.fixture()
         _plan_path, output, _plan = self.plan(source, data)
-        tools = self.control/'late-failure-bin'
-        tools.mkdir()
-        marker = self.control/'publication-attempted'
-        link = tools/'ln'
-        link.write_text("#!/bin/sh\nprintf called > '" + str(marker) + "'\nexit 1\n")
-        link.chmod(0o700)
         before = signature(source)
-        with patch.dict(os.environ, PATH=str(tools) + os.pathsep + os.environ['PATH']):
+        with patch(
+            'kim_process.os.link',
+            side_effect=OSError('Injected publication failure'),
+        ) as publication:
             result = self.publish(source, output)
+
         self.assertNotEqual(0, result.returncode)
-        self.assertTrue(marker.is_file(), 'Failure must occur at publication after verification')
+        publication.assert_called_once()
+        self.assertIn('Injected publication failure', result.stderr)
         self.assertFalse(output.exists())
         self.assertEqual(before, signature(source))
         self.assertFalse(list(self.folder.rglob('.kimng-stage.*')))

@@ -739,82 +739,417 @@ class PhotoPreview(QWidget):
         if self.worker: self.worker.requestInterruption()
 
 
-class ImageList(QWidget):
-    """Thumbnail, filename and status travel together, keyed by source path."""
-    path_changed = Signal(str)
 
-    def __init__(self, parent=None):
+class ImageList(QWidget):
+    """Shared two-column GPS image inventory, keyed by source path."""
+
+    path_changed = Signal(str)
+    selection_changed = Signal()
+    activated = Signal(str)
+
+    def __init__(self, parent=None, *, multiple=False):
         super().__init__(parent)
-        from PySide6.QtWidgets import QAbstractItemView, QComboBox, QLineEdit, QListWidget
-        layout = QVBoxLayout(self); layout.setContentsMargins(0, 0, 0, 0)
-        self.search = QLineEdit(); self.search.setPlaceholderText('Find an image…'); self.search.setClearButtonEnabled(True)
-        self.search.setAccessibleName('Find an image by filename or status'); layout.addWidget(self.search)
-        self.sort = QComboBox(); self.sort.addItem('Selection order', False); self.sort.addItem('Filename order', True)
-        self.sort.setAccessibleName('Image order'); layout.addWidget(self.sort)
-        self.list = QListWidget(); self.list.setIconSize(QSize(72, 54))
-        self.list.setWordWrap(False)
-        self.list.setSelectionMode(QAbstractItemView.SingleSelection); self.list.setTextElideMode(Qt.ElideMiddle)
-        self.list.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff); self.list.setMinimumWidth(0)
-        self.list.setUniformItemSizes(True); self.list.setAccessibleName('Images, camera location and proposed changes')
-        layout.addWidget(self.list, 1)
-        self.items = {}; self.order = []
-        self.search.textChanged.connect(self.filter_items)
-        self.sort.currentIndexChanged.connect(self.sort_items)
-        self.list.currentItemChanged.connect(self.selection_changed)
+
+        from PySide6.QtCore import QSettings
+        from PySide6.QtWidgets import QTableWidget, QHeaderView
+        from kim_review_ui import (
+            ReviewTableControls, InventoryThumbnailScheduler,
+        )
+
+        self.multiple = multiple
+        self.items = {}
+        self.rows = {}
+        self.populating = False
+
+        self.settings = QSettings(
+            'KIMng',
+            'GPSViewerInventory' if multiple else 'GPSOperationInventory',
+        )
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+
+        self.search = QLineEdit()
+        self.search.setPlaceholderText('Find an image…')
+        self.search.setClearButtonEnabled(True)
+        self.search.setAccessibleName('Find an image by filename')
+        layout.addWidget(self.search)
+
+        self.table = QTableWidget(0, 2)
+        self.table.setHorizontalHeaderLabels(
+            ['Filename', 'GPS state' if multiple else 'State']
+        )
+
+        self.table.setAccessibleName('Images and GPS state')
+        self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.table.setSelectionMode(
+            QAbstractItemView.ExtendedSelection
+            if multiple else QAbstractItemView.SingleSelection
+        )
+
+        self.table.setIconSize(QSize(48, 36))
+        self.table.setTextElideMode(Qt.ElideMiddle)
+        self.table.setWordWrap(False)
+        self.table.setShowGrid(False)
+        self.table.setMinimumWidth(0)
+        self.table.setAlternatingRowColors(True)
+        self.table.verticalHeader().hide()
+        self.table.verticalHeader().setDefaultSectionSize(44)
+
+        header = self.table.horizontalHeader()
+        header.setMinimumSectionSize(60)
+        header.setSectionResizeMode(0, QHeaderView.Stretch)
+        header.setSectionResizeMode(1, QHeaderView.Interactive)
+
+        default_width = (
+            self.fontMetrics().horizontalAdvance('GPS data exists') + 24
+        )
+
+        try:
+            width = int(
+                self.settings.value('stateWidth', default_width)
+            )
+        except (TypeError, ValueError):
+            width = default_width
+
+        self.table.setColumnWidth(
+            1, max(100, min(280, width))
+        )
+
+        self.controls = ReviewTableControls(
+            self.table,
+            self,
+            categories=[('All images', '')],
+            search=self.search,
+            explicit_selection=multiple,
+            filter_label='GPS state:' if multiple else 'State:',
+        )
+
+        self.controls.sort_column = 0
+
+        layout.addWidget(self.controls)
+        layout.addWidget(self.table, 1)
+
+        self.count_label = QLabel()
+        layout.addWidget(self.count_label)
+
+        self.scheduler = InventoryThumbnailScheduler(
+            self.table,
+            self,
+            render_fn=self.render_thumbnail,
+            apply_fn=self.apply_thumbnail,
+            is_eligible_fn=lambda: self.isVisible(),
+        )
+
+        self.table.currentItemChanged.connect(
+            self.current_changed
+        )
+
+        self.table.itemSelectionChanged.connect(
+            self.selection_updated
+        )
+
+        self.table.itemClicked.connect(self.activate_item)
+        self.table.itemActivated.connect(self.activate_item)
+        self.controls.filtered.connect(self.filter_changed)
+
+        if hasattr(parent, 'finished'):
+            parent.finished.connect(self.finish)
+
+    @staticmethod
+    def render_thumbnail(path, _payload):
+        return read_thumbnail(
+            path, QSize(96, 72), allow_upscale=False
+        )
+
+    def apply_thumbnail(self, path, item, value, error):
+        from PySide6.QtGui import QIcon, QPixmap
+
+        if error or not value:
+            return True
+
+        image, stamp = value
+
+        try:
+            valid = stamp is not None and identity(path) == stamp
+        except (ValueError, OSError):
+            valid = False
+
+        if not valid or image.isNull():
+            return True
+
+        item.setIcon(QIcon(QPixmap.fromImage(image)))
+        item.setData(Qt.UserRole + 1, stamp)
+
+        return True
 
     def current_path(self):
-        item = self.list.currentItem()
+        row = self.table.currentRow()
+
+        if row < 0 or self.table.isRowHidden(row):
+            return ''
+
+        item = self.table.item(row, 0)
         return item.data(Qt.UserRole) if item else ''
 
-    def set_entries(self, rows):
-        from PySide6.QtGui import QIcon
-        from PySide6.QtWidgets import QListWidgetItem
-        selected = self.current_path(); paths = {row['source'] for row in rows}
-        self.list.blockSignals(True); self.list.setSortingEnabled(False)
-        for path in list(self.items):
-            if path not in paths:
-                item = self.items.pop(path); self.list.takeItem(self.list.row(item))
-        self.order = [row['source'] for row in rows]
-        line_count = min(4, max([3, *[2 + row['caption'].count('\n') for row in rows]]))
-        for row in rows:
-            path = row['source']; item = self.items.get(path)
-            if item is None:
-                item = QListWidgetItem(QIcon.fromTheme('image-x-generic'), '', self.list)
-                item.setData(Qt.UserRole, path); self.items[path] = item
-            item.setText(Path(path).name + '\n' + row['caption'])
-            # Preserve enabled/selectable flags: blocked images remain inspectable.
-            item.setForeground(QBrush())
-            item.setBackground(self.palette().brush(QPalette.AlternateBase) if row.get('blocked') else QBrush())
-            item.setToolTip(path + '\n' + row.get('details', row['caption']))
-            item.setSizeHint(QSize(0, max(62, self.fontMetrics().lineSpacing()*line_count + 10)))
-        self.list.blockSignals(False)
-        self.sort_items(); self.filter_items()
-        item = self.items.get(selected)
-        if item is None or item.isHidden(): item = next((self.list.item(i) for i in range(self.list.count()) if not self.list.item(i).isHidden()), None)
-        self.list.setCurrentItem(item)
+    def selected_paths(self):
+        result = []
+
+        for index in self.table.selectionModel().selectedRows(0):
+            row = index.row()
+
+            if self.table.isRowHidden(row):
+                continue
+
+            item = self.table.item(row, 0)
+
+            if item is not None:
+                result.append(item.data(Qt.UserRole))
+
+        return result
+
+    def current_changed(self, *_):
+        if not self.populating:
+            self.path_changed.emit(self.current_path())
+
+    def selection_updated(self, *_):
+        if not self.populating:
+            self.update_count()
+            self.selection_changed.emit()
+
+    def activate_item(self, item):
+        source = self.table.item(item.row(), 0)
+
+        if source is not None:
+            self.activated.emit(source.data(Qt.UserRole))
+
+    def filter_changed(self):
+        if self.populating:
+            return
+
+        self.update_count()
+        self.scheduler.schedule()
         self.path_changed.emit(self.current_path())
+        self.selection_changed.emit()
 
-    def sort_items(self, *_):
-        if self.sort.currentData(): self.list.sortItems(Qt.AscendingOrder)
-        else:
-            if [self.list.item(i).data(Qt.UserRole) for i in range(self.list.count())] == self.order: return
-            current = self.current_path(); self.list.blockSignals(True)
-            for path in self.order:
-                item = self.items[path]; self.list.takeItem(self.list.row(item)); self.list.addItem(item)
-            self.list.setCurrentItem(self.items.get(current)); self.list.blockSignals(False)
+    def update_count(self):
+        visible = sum(
+            not self.table.isRowHidden(row)
+            for row in range(self.table.rowCount())
+        )
 
-    def filter_items(self, *_):
-        term = self.search.text().casefold()
-        for item in self.items.values(): item.setHidden(term not in item.text().casefold())
-        current = self.list.currentItem()
-        if current and current.isHidden():
-            self.list.setCurrentItem(next((self.list.item(i) for i in range(self.list.count()) if not self.list.item(i).isHidden()), None))
+        total = self.table.rowCount()
 
-    def selection_changed(self, current, previous):
-        self.path_changed.emit(current.data(Qt.UserRole) if current else '')
+        self.count_label.setText(
+            f'{visible:,} of {total:,} images'
+            + (
+                f' · {len(self.selected_paths()):,} selected'
+                if self.multiple else ''
+            )
+        )
+
+    def set_entries(self, rows):
+        from PySide6.QtCore import QItemSelectionModel
+        from PySide6.QtGui import QIcon
+        from PySide6.QtWidgets import QTableWidgetItem
+        from kim_review_ui import REVIEW_STATUS_ROLE
+
+        table = self.table
+        current = self.current_path()
+        selected = set(self.selected_paths())
+        initial = not self.items
+        scroll = table.verticalScrollBar().value()
+        wanted = self.controls.status.currentData() or ''
+
+        self.populating = True
+        table.blockSignals(True)
+        table.setUpdatesEnabled(False)
+
+        self.controls.begin_population()
+        self.scheduler.reset_inventory()
+
+        old_icons = {
+            path: (
+                item.icon(),
+                item.data(Qt.UserRole + 1),
+            )
+            for path, item in self.items.items()
+        }
+
+        try:
+            table.clearContents()
+            table.setRowCount(len(rows))
+
+            self.items = {}
+            self.rows = {}
+
+            counts = Counter()
+            placeholder = QIcon.fromTheme('image-x-generic')
+
+            for index, row in enumerate(rows):
+                path = row['source']
+                caption = row['caption']
+                state = row.get('state', caption.split('\n', 1)[0])
+                counts[state] += 1
+
+                filename = QTableWidgetItem(Path(path).name)
+                filename.setData(Qt.UserRole, path)
+                filename.setData(REVIEW_STATUS_ROLE, state)
+
+                icon, stamp = old_icons.get(
+                    path, (placeholder, None)
+                )
+
+                filename.setIcon(icon)
+                filename.setData(Qt.UserRole + 1, stamp)
+
+                details = list(dict.fromkeys(
+                    line for line in
+                    row.get('details', caption).splitlines()
+                    if line.strip()
+                ))
+
+                tooltip = '\n'.join([path, *details])
+
+                filename.setToolTip(tooltip)
+
+                status = QTableWidgetItem(state)
+                status.setToolTip(tooltip)
+
+                if row.get('blocked'):
+                    status.setBackground(
+                        self.palette().brush(
+                            QPalette.AlternateBase
+                        )
+                    )
+
+                table.setItem(index, 0, filename)
+                table.setItem(index, 1, status)
+
+                self.items[path] = filename
+                self.rows[path] = row
+
+                self.scheduler.bind_item(path, filename)
+
+                if stamp is not None:
+                    self.scheduler.mark_loaded(path)
+
+            if self.multiple:
+                categories = [
+                    'GPS data exists',
+                    'No GPS data',
+                    'Needs review',
+                    'Unreadable',
+                    'Inspecting',
+                ]
+                categories.extend(
+                    sorted(set(counts) - set(categories))
+                )
+            else:
+                categories = sorted(counts)
+
+            choice = self.controls.status
+            choice.blockSignals(True)
+            choice.clear()
+            choice.addItem(
+                f'All images ({len(rows):,})', ''
+            )
+
+            for state in categories:
+                choice.addItem(
+                    f'{state} ({counts[state]:,})', state
+                )
+
+            choice.setCurrentIndex(
+                max(0, choice.findData(wanted))
+            )
+
+            choice.blockSignals(False)
+
+            self.controls.finish_population()
+
+            selection = table.selectionModel()
+            selection.clearSelection()
+
+            for path in selected:
+                item = self.items.get(path)
+
+                if item is not None and not table.isRowHidden(item.row()):
+                    selection.select(
+                        table.model().index(item.row(), 0),
+                        QItemSelectionModel.Select
+                        | QItemSelectionModel.Rows,
+                    )
+
+            item = self.items.get(current)
+
+            if item is None or table.isRowHidden(item.row()):
+                item = next(
+                    (
+                        table.item(row, 0)
+                        for row in range(table.rowCount())
+                        if not table.isRowHidden(row)
+                    ),
+                    None,
+                )
+
+            if item is not None:
+                selection.setCurrentIndex(
+                    table.model().index(item.row(), 0),
+                    QItemSelectionModel.NoUpdate,
+                )
+
+                if initial or not self.multiple:
+                    selection.select(
+                        table.model().index(item.row(), 0),
+                        QItemSelectionModel.Select
+                        | QItemSelectionModel.Rows,
+                    )
+
+            table.verticalScrollBar().setValue(scroll)
+
+        finally:
+            self.populating = False
+            table.setUpdatesEnabled(True)
+            table.blockSignals(False)
+
+        self.update_count()
+        self.scheduler.schedule()
+        self.path_changed.emit(self.current_path())
+        self.selection_changed.emit()
 
     def set_thumbnail(self, path, icon):
-        if path in self.items: self.items[path].setIcon(icon)
+        item = self.items.get(path)
+
+        if item is not None:
+            item.setIcon(icon)
+
+    def invalidate_thumbnail(self, path):
+        from PySide6.QtGui import QIcon
+
+        item = self.items.get(path)
+
+        if item is not None:
+            item.setIcon(QIcon.fromTheme('image-x-generic'))
+            item.setData(Qt.UserRole + 1, None)
+
+        self.scheduler.invalidate([path])
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self.scheduler.schedule()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if hasattr(self, 'scheduler'):
+            self.scheduler.schedule()
+
+    def finish(self, *_):
+        self.scheduler.shutdown()
+        self.settings.setValue(
+            'stateWidth', self.table.columnWidth(1)
+        )
 
 
 def main():

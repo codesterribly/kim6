@@ -76,6 +76,109 @@ def stage(message):
     elif os.environ.get('KIM_JOB_STAGE'): Path(os.environ['KIM_JOB_STAGE']).write_text(message)
 
 
+def inspection_worker_count(count):
+    """Conservative CPU-aware limit for protected metadata inspection."""
+    try:
+        cpus = len(os.sched_getaffinity(0))
+    except (AttributeError, OSError):
+        cpus = os.cpu_count() or 1
+
+    return max(1, min(count, 8, max(1, cpus // 2)))
+
+
+@contextlib.contextmanager
+def ordered_inspections(inspect, inputs, *, workers):
+    """Yield ordered results with bounded admission and owned cancellation.
+
+    Each task receives the caller's context. Closing the result iterator
+    cancels outstanding work and waits for owned subprocess cleanup.
+    """
+    from concurrent.futures import ThreadPoolExecutor
+    from collections import deque
+    from threading import Event
+
+    parent_cancelled = _CANCELLED.get()
+    stopped = Event()
+
+    def is_cancelled():
+        return stopped.is_set() or bool(
+            parent_cancelled and parent_cancelled()
+        )
+
+    def task(item):
+        token = _CANCELLED.set(is_cancelled)
+        try:
+            checkpoint()
+            result = inspect(item)
+            checkpoint()
+            return result
+        finally:
+            _CANCELLED.reset(token)
+
+    source = iter(inputs)
+    pending = deque()
+    workers = max(1, int(workers))
+
+    if workers == 1:
+        def serial():
+            for item in source:
+                yield task(item)
+
+        results = serial()
+        try:
+            yield results
+        finally:
+            stopped.set()
+            results.close()
+        return
+
+    executor = ThreadPoolExecutor(
+        max_workers=workers,
+        thread_name_prefix='kimng-metadata-inspect',
+    )
+
+    def admit():
+        checkpoint()
+
+        try:
+            item = next(source)
+        except StopIteration:
+            return
+
+        context = contextvars.copy_context()
+        pending.append(
+            executor.submit(context.run, task, item)
+        )
+
+    def ordered():
+        for _ in range(workers):
+            admit()
+
+        while pending:
+            checkpoint()
+            future = pending.popleft()
+            result = future.result()
+            checkpoint()
+            yield result
+            admit()
+
+    results = ordered()
+
+    try:
+        yield results
+    finally:
+        stopped.set()
+        results.close()
+
+        for future in pending:
+            future.cancel()
+
+        executor.shutdown(
+            wait=True,
+            cancel_futures=True,
+        )
+
+
 def owned_exit(process):
     """Observe an owned leader without freeing its PID before group cleanup."""
     return os.waitid(os.P_PID, process.pid, os.WEXITED | os.WNOWAIT | os.WNOHANG)

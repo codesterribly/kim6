@@ -146,7 +146,9 @@ class LocationDialog(QDialog):
         heading_font = self.images_heading.font(); heading_font.setBold(True); self.images_heading.setFont(heading_font)
         side_layout.addWidget(self.images_heading)
         if kind != 'report': side_layout.addWidget(self.summary)
-        self.image_list = ImageList(self)
+        self.image_list = ImageList(
+            self, multiple=kind == 'report'
+        )
         self.inspector = LocationInspector('Location Information' if kind == 'report' else 'Selected destination', self)
         if kind == 'report':
             side_layout.addWidget(self.image_list, 1)
@@ -183,9 +185,9 @@ class LocationDialog(QDialog):
         self.report_map.setEnabled(False); self.report_map.clicked.connect(self.map_selected_coordinates); action_row.addWidget(self.report_map)
 
         self.report_edit_handler = None
-        self.report_edit_process = None
         self.report_edit_busy = False
         self.report_edit = None
+        self.report_reduce = None
 
         if kind == 'report':
             from kim_metadata_gps_actions import configure_gps_location_button
@@ -194,9 +196,31 @@ class LocationDialog(QDialog):
             configure_gps_location_button(self.report_edit, False)
             self.report_edit.setEnabled(False)
             self.report_edit.clicked.connect(self.edit_report_location)
-            action_row.addWidget(self.report_edit)
+            self.report_reduce = QPushButton(
+                QIcon.fromTheme('mark-location'),
+                'Reduce GPS accuracy…',
+            )
+            self.report_reduce.setObjectName(
+                'reportReduceGpsAccuracy'
+            )
+            self.report_reduce.setEnabled(False)
+            self.report_reduce.clicked.connect(
+                self.reduce_report_location
+            )
 
-        photo_layout.addLayout(action_row)
+            # Fixed two-row arrangement.
+            grid = QGridLayout()
+            action_row.removeWidget(self.report_copy)
+            action_row.removeWidget(self.report_map)
+            grid.addWidget(self.report_map, 0, 0)
+            grid.addWidget(self.report_edit, 0, 1)
+            grid.addWidget(self.report_copy, 1, 0)
+            grid.addWidget(self.report_reduce, 1, 1)
+            grid.setColumnStretch(0, 1)
+            grid.setColumnStretch(1, 1)
+            photo_layout.addLayout(grid)
+        else:
+            photo_layout.addLayout(action_row)
         self.reference_options = QWidget(); options = QVBoxLayout(self.reference_options); options.setContentsMargins(0, 0, 0, 0)
         self.copy_altitude = QCheckBox('Copy altitude'); self.copy_altitude.setChecked(False)
         self.copy_direction = QCheckBox('Copy recorded image direction')
@@ -252,10 +276,14 @@ class LocationDialog(QDialog):
         self.inspector.metadata_button.clicked.connect(self.show_selected_metadata)
         layout.addWidget(visual_region, 1)
         self.image_list.path_changed.connect(self.show_selected_details)
-        self.image_list.list.itemClicked.connect(self.choose_reference_from_list)
-        self.image_list.list.itemActivated.connect(self.choose_reference_from_list)
+        self.image_list.activated.connect(
+            self.choose_reference_from_list
+        )
+        self.image_list.selection_changed.connect(
+            self.refresh_report_edit_action
+        )
         self.photo_preview.idle.connect(self.visual_idle)
-        self.image_list.set_entries([dict(source=p, caption='Reading GPS location…') for p in self.files])
+        self.image_list.set_entries([dict(source=p, caption='Inspecting') for p in self.files])
         if self.selection_only:
             self.output_policy_group = QButtonGroup(self)
             self.output_create = QRadioButton(
@@ -317,15 +345,70 @@ class LocationDialog(QDialog):
         layout.addLayout(buttons_row)
         for button in self.findChildren(QPushButton): button.setAutoDefault(False)
         if kind == 'report': self.buttons.button(QDialogButtonBox.Close).setDefault(True)
-        self.setTabOrder(self.image_list.search, self.image_list.sort); self.setTabOrder(self.image_list.sort, self.image_list.list)
-        self.setTabOrder(self.image_list.list, self.report_copy); self.setTabOrder(self.report_copy, self.report_map)
+        self.setTabOrder(
+            self.image_list.search,
+            self.image_list.controls.status,
+        )
+        self.setTabOrder(
+            self.image_list.controls.status,
+            self.image_list.table,
+        )
+        self.setTabOrder(
+            self.image_list.table, self.report_map
+        )
         if self.report_edit is not None:
             self.setTabOrder(self.report_map, self.report_edit)
-            self.setTabOrder(self.report_edit, self.location_map.online)
+            self.setTabOrder(self.report_edit, self.report_copy)
+            self.setTabOrder(self.report_copy, self.report_reduce)
+            self.setTabOrder(
+                self.report_reduce, self.location_map.online
+            )
         else:
-            self.setTabOrder(self.report_map, self.location_map.online)
+            self.setTabOrder(self.report_map, self.report_copy)
+            self.setTabOrder(
+                self.report_copy, self.location_map.online
+            )
         self.setTabOrder(self.location_map.online, self.location_map.canvas)
         self.unit_choice.currentIndexChanged.connect(self.change_units)
+
+        if kind == 'report':
+            from PySide6.QtCore import QSettings
+            from kim_review_ui import (
+                restore_splitter, remember_dialog_size,
+            )
+
+            self.viewer_settings = QSettings(
+                'KIMng', 'GPSViewerLayout'
+            )
+
+            remember_dialog_size(
+                self, 'GPSViewerLayout', self.size()
+            )
+
+            restore_splitter(
+                self.main_splitter,
+                self.viewer_settings,
+                'mainSplitter',
+                [230, 770],
+            )
+
+            restore_splitter(
+                self.visual_splitter,
+                self.viewer_settings,
+                'visualSplitter',
+                [370, 400],
+            )
+
+            self.finished.connect(
+                self.save_viewer_layout
+            )
+            self.inspector.metadata_button.setSizePolicy(
+                QSizePolicy.Fixed, QSizePolicy.Fixed
+            )
+            self.inspector.metadata_button.parentWidget().layout().setAlignment(
+                self.inspector.metadata_button,
+                Qt.AlignLeft,
+            )
         # PNG cannot scale during Qt decoding. Allow ordinary camera-sized
         # images (e.g. 3840 × 2560 RGB32 needs 37.5 MiB), retaining a finite cap.
         QImageReader.setAllocationLimit(64)
@@ -352,7 +435,7 @@ class LocationDialog(QDialog):
                 )
         self.schedule_plan()
 
-        self.thumbnail_queue = list(dict.fromkeys([*self.files, *self.candidate_items]))
+        self.thumbnail_queue = []
         QTimer.singleShot(0, self.start_thumbnails)
 
     @staticmethod
@@ -697,12 +780,11 @@ class LocationDialog(QDialog):
         if hasattr(self, 'image_list'): self.render_image_list()
         self.update_reference_preview()
 
-    def choose_reference_from_list(self, item):
+    def choose_reference_from_list(self, path):
         # Only explicit mouse / keyboard activation can fill an empty reference.
         # Programmatic refresh, sorting, and selection changes never choose one.
-        if not self.uses_reference() or self.reference or not item: return
+        if not self.uses_reference() or self.reference or not path: return
         self.initial_reference_checked = True
-        path = item.data(Qt.UserRole)
         if self.worker or self.timer.isActive():
             self.pending_reference_choice = path; return
         self.apply_reference_choice(path)
@@ -727,8 +809,21 @@ class LocationDialog(QDialog):
 
     def start_thumbnails(self):
         if self.closing or self.thumbnail_worker or not self.thumbnail_queue: return
-        paths, self.thumbnail_queue = self.thumbnail_queue, []
-        self.thumbnail_worker = ThumbnailWorker(paths, QSize(120, 90), self)
+        paths, self.thumbnail_queue = (
+            [
+                path for path in self.thumbnail_queue
+                if path in self.candidate_items
+                and path == self.reference
+            ],
+            [],
+        )
+
+        if not paths:
+            return
+
+        self.thumbnail_worker = ThumbnailWorker(
+            paths, QSize(120, 90), self
+        )
         start_thumbnail_worker(self.thumbnail_worker, self.receive_thumbnail, self.thumbnails_finished)
 
     def receive_thumbnail(self, path, image, stamp):
@@ -1046,6 +1141,7 @@ class LocationDialog(QDialog):
         if hasattr(self, 'report_copy'):
             self.report_copy.setEnabled(False); self.report_map.setEnabled(False)
             self.location_map.set_position(None, 'Refreshing GPS location…')
+            self.refresh_report_edit_action()
         if self.apply_button: self.apply_button.setEnabled(False)
         if self.worker: self.pending = True; self.worker.requestInterruption()
         self.timer.start()
@@ -1137,9 +1233,25 @@ class LocationDialog(QDialog):
             self.display_entries.append(display)
         errors = sum(e['status'] == 'error' for e in entries); changes = sum(e['status'] == 'change' for e in entries)
         if self.kind == 'report':
-            gps = sum(bool(e.get('location_before') and e['location_before']['position'] is not None) for e in entries)
-            review = sum(bool(e.get('location_before') and e['location_before']['categories']['camera']['issues']) for e in entries)
-            self.summary.setText(f'{len(entries)} selected · GPS locations: {gps} · Needs review: {review} · Unreadable: {errors}')
+            from collections import Counter
+
+            counts = Counter(
+                self.report_state(entry) for entry in entries
+            )
+
+            parts = [
+                f'{len(entries):,} images',
+                f"{counts['GPS data exists']:,} with GPS",
+                f"{counts['No GPS data']:,} without GPS",
+            ]
+
+            for state in ('Needs review', 'Unreadable'):
+                if counts[state]:
+                    parts.append(
+                        f'{counts[state]:,} {state.lower()}'
+                    )
+
+            self.summary.setText(' · '.join(parts))
         self.summary.setToolTip(self.plan['privacy_summary'])
         self.render_image_list()
         if self.engine_kind() == 'gpx' and self.track_cache.get('track'):
@@ -1297,158 +1409,235 @@ class LocationDialog(QDialog):
 
         return path, position, ''
 
+
+    @staticmethod
+    def report_state(entry):
+        if entry.get('error'):
+            return 'Unreadable'
+
+        info = entry.get('location_before')
+
+        if not info:
+            return 'Inspecting'
+
+        camera = info.get('categories', {}).get('camera', {})
+
+        if camera.get('issues'):
+            return 'Needs review'
+
+        if info.get('position') is not None:
+            return 'GPS data exists'
+
+        return 'No GPS data'
+
+    def save_viewer_layout(self, *_):
+        self.viewer_settings.setValue(
+            'mainSplitter', self.main_splitter.sizes()
+        )
+
+        if not self.visual_tab_mode:
+            self.viewer_settings.setValue(
+                'visualSplitter', self.visual_splitter.sizes()
+            )
+
+    def report_selected_targets(self):
+        if self.report_edit_handler is not None:
+            path = self.image_list.current_path()
+            return [path] if path else []
+
+        return self.image_list.selected_paths()
+
+    def report_action_targets(self, *, reduce=False):
+        if (
+            self.kind != 'report'
+            or self.closing
+            or self.report_edit_busy
+            or not self.plan
+            or self.worker
+            or self.timer.isActive()
+        ):
+            return [], 'Wait for GPS inspection.'
+
+        if reduce and self.report_edit_handler is not None:
+            return [], (
+                'GPS reduction is available in the standalone viewer.'
+            )
+
+        paths = self.report_selected_targets()
+
+        if not paths:
+            return [], 'Select one or more images.'
+
+        entries = {
+            entry['source']: entry
+            for entry in self.display_entries
+        }
+
+        valid = []
+
+        for path in paths:
+            entry = entries.get(path)
+
+            if not entry:
+                continue
+
+            state = self.report_state(entry)
+
+            if state not in (
+                'GPS data exists', 'No GPS data'
+            ):
+                continue
+
+            if reduce and state != 'GPS data exists':
+                continue
+
+            valid.append(path)
+
+        if not valid:
+            return [], (
+                'Select images with valid GPS coordinates.'
+                if reduce else
+                'No selected images are eligible for GPS editing.'
+            )
+
+        # Pass the complete explicit selection into the existing
+        # planner. Its format and write-safety checks remain
+        # authoritative, and review exposes any blocked images.
+        return paths, ''
+
+    def reduce_report_location(self):
+        paths, reason = self.report_action_targets(
+            reduce=True
+        )
+
+        if not paths or reason:
+            self.refresh_report_edit_action()
+            return
+
+        self.run_report_operation('reduce', paths)
+
+    def run_report_operation(self, kind, paths):
+        self.report_edit_busy = True
+        self.refresh_report_edit_action()
+        self.image_list.scheduler.pause()
+
+        try:
+            initial = (
+                dict(
+                    method='map',
+                    image_drafts={},
+                    launched_from_report=True,
+                    open_map_on_start=False,
+                )
+                if kind == 'apply' else None
+            )
+
+            run_location(
+                kind, ['--', *paths], initial=initial
+            )
+
+        except Exception as exc:
+            QMessageBox.warning(
+                self, 'GPS location tools', str(exc)
+            )
+
+        finally:
+            self.report_edit_busy = False
+
+            if not self.closing:
+                self.image_list.scheduler.resume()
+                self.refresh_report_sources()
+                self.refresh_report_edit_action()
+
+
     def refresh_report_edit_action(self):
         if self.report_edit is None:
             return
 
-        from kim_metadata_gps_actions import configure_gps_location_button
+        from kim_metadata_gps_actions import (
+            configure_gps_location_button,
+        )
 
         path, position, reason = self.report_edit_target()
-        editing = position is not None
+        targets, batch_reason = self.report_action_targets()
 
-        label = (
-            'Edit GPS location…' if editing
-            else 'Add GPS location…'
-        )
-
-        if self.report_edit.text() != label:
+        if self.report_edit_handler is not None:
+            enabled = (
+                bool(path) and not reason
+                and not self.report_edit_busy
+            )
             configure_gps_location_button(
-                self.report_edit, editing
+                self.report_edit, position is not None
+            )
+            self.report_edit.setToolTip(
+                reason or 'Propose a GPS location change.'
+            )
+        else:
+            enabled = bool(targets) and not batch_reason
+
+            configure_gps_location_button(
+                self.report_edit, position is not None
             )
 
-        self.report_edit.setEnabled(
-            bool(path) and not reason and not self.report_edit_busy
-        )
+            if len(targets) > 1:
+                self.report_edit.setText(
+                    'Add/Edit GPS locations…'
+                )
 
-        self.report_edit.setToolTip(
-            reason or (
-                'Edit the GPS location of the selected image.'
-                if editing else
-                'Add a GPS location to the selected image.'
+            self.report_edit.setToolTip(
+                batch_reason or
+                f'Add or edit GPS for {len(targets)} selected image(s).'
             )
-        )
+
+        self.report_edit.setEnabled(enabled)
+
+        if self.report_reduce is not None:
+            targets, reason = self.report_action_targets(
+                reduce=True
+            )
+
+            self.report_reduce.setEnabled(
+                bool(targets) and not reason
+            )
+
+            self.report_reduce.setToolTip(
+                reason or
+                'Reduce the GPS accuracy of selected images '
+                'using Review Changes.'
+            )
+
 
     def edit_report_location(self):
         if self.kind != 'report' or self.report_edit_busy:
             return
 
-        path, position, reason = self.report_edit_target()
-
-        if not path or reason:
-            self.refresh_report_edit_action()
-            return
-
-        self.report_edit_busy = True
-        self.refresh_report_edit_action()
-
         if self.report_edit_handler is not None:
+            path, position, reason = self.report_edit_target()
+
+            if not path or reason:
+                self.refresh_report_edit_action()
+                return
+
+            self.report_edit_busy = True
+            self.refresh_report_edit_action()
+
             try:
                 self.report_edit_handler(path, position)
             finally:
                 self.report_edit_busy = False
                 self.refresh_report_edit_action()
+
             return
 
-        # Standalone GPS reports use the normal KIMng
-        # GPS editing entry point, including its existing
-        # review and publication protections.
-        from PySide6.QtCore import QProcess
-        from PySide6.QtWidgets import QApplication
+        paths, reason = self.report_action_targets()
 
-        dispatcher = Path(__file__).resolve().with_name('kim_all')
-
-        if not dispatcher.is_file():
-            self.report_edit_busy = False
+        if not paths or reason:
             self.refresh_report_edit_action()
-            QMessageBox.warning(
-                self, 'Edit GPS location',
-                'The KIMng GPS editing dispatcher is unavailable.'
-            )
             return
 
-        # Keep the process independent of the report's
-        # window lifetime. Closing a report must not kill
-        # an active GPS review or publication operation.
-        process = None
-        config_directory = None
-        try:
-            process = QProcess(QApplication.instance())
-            self.report_edit_process = process
-            process.setProgram(str(dispatcher))
-            process.setArguments([
-                'location-apply', '--', *self.files
-            ])
+        self.run_report_operation('apply', paths)
 
-            # Editing the report's selected image must not treat
-            # that image as an unchanged GPS reference.
-            import tempfile
-            from PySide6.QtCore import QProcessEnvironment
 
-            initial = dict(
-                method='map',
-                image_drafts={},
-                launched_from_report=True,
-                open_map_on_start=False,
-            )
-
-            config_directory = tempfile.TemporaryDirectory(
-                prefix='kimng-gps-edit-'
-            )
-            config_path = Path(config_directory.name) / 'initial.json'
-            config_path.write_text(json.dumps(initial), encoding='utf-8')
-
-            environment = QProcessEnvironment.systemEnvironment()
-            environment.insert('KIM_LOCATION_CONFIG', str(config_path))
-            process.setProcessEnvironment(environment)
-
-            # The configuration belongs to the launched process,
-            # including when the original report closes first.
-            process._kimng_config_directory = config_directory
-            process.finished.connect(
-                lambda *_: config_directory.cleanup()
-            )
-            process.destroyed.connect(
-                lambda *_: config_directory.cleanup()
-            )
-
-            process.finished.connect(self.report_edit_finished)
-            process.finished.connect(process.deleteLater)
-            process.errorOccurred.connect(self.report_edit_error)
-
-            process.start()
-        except Exception as exc:
-            self.report_edit_process = None
-            self.report_edit_busy = False
-
-            if process is not None:
-                process.deleteLater()
-
-            if config_directory is not None:
-                config_directory.cleanup()
-
-            self.refresh_report_edit_action()
-            QMessageBox.warning(
-                self,
-                'Edit GPS location',
-                'Could not open the GPS editing workflow:\n'
-                + str(exc)
-            )
-
-    def report_edit_finished(self, *_):
-        self.report_edit_process = None
-        self.report_edit_busy = False
-
-        if self.closing:
-            return
-
-        # The standalone editor may have replaced an original
-        # or published a separate derivative. Reinspect only
-        # the existing report selection; never silently switch
-        # the report to a newly created output.
-        #
-        # Refresh even after a nonzero exit because a partially
-        # completed operation may have changed an original.
-        self.refresh_report_sources()
 
     def refresh_report_sources(self):
         if self.kind != 'report' or self.closing:
@@ -1456,11 +1645,9 @@ class LocationDialog(QDialog):
 
         self.completed_report = False
 
-        # Do not mutate a cache while an inspection worker
-        # may still be using it. Replace the cache object
-        # and let the existing cancellation lifecycle retire
-        # any previous inspection.
-        self.cache = {}
+        # Retain a separate snapshot of completed inspections.
+        # The planner revalidates each source identity before reuse.
+        self.cache = self.cache.copy()
 
         self.display_entries = [
             dict(source=path, status='pending')
@@ -1476,25 +1663,7 @@ class LocationDialog(QDialog):
         self.details_browser.setEnabled(False)
         self.refresh_report_edit_action()
 
-    def report_edit_error(self, error):
-        from PySide6.QtCore import QProcess
 
-        if error != QProcess.FailedToStart:
-            return
-
-        process = self.report_edit_process
-        self.report_edit_process = None
-        self.report_edit_busy = False
-
-        if process is not None:
-            process.deleteLater()
-
-        if not self.closing:
-            self.refresh_report_edit_action()
-            QMessageBox.warning(
-                self, 'Edit GPS location',
-                'Could not open the KIMng GPS editing workflow.'
-            )
 
     def copy_selected_coordinates(self):
         if self.visual_source: self.copy_camera_coordinates(self.visual_source)
@@ -1656,6 +1825,7 @@ class LocationDialog(QDialog):
             self.finish_close_when_idle()
             return
         self.closing = True; self.accept_after_thumbnails = False; self.timer.stop(); self.thumbnail_queue.clear()
+        self.image_list.scheduler.stop()
         self.location_map.stop_requests(); self.photo_preview.stop()
         if self.apply_button: self.apply_button.setEnabled(False)
         if self.worker: self.worker.requestInterruption()
@@ -1698,7 +1868,7 @@ class LocationDialog(QDialog):
             if self.uses_reference() and entry['source'] == self.reference: continue
             info = entry.get('location_before'); blocked = False
             if self.kind == 'report':
-                caption = camera_status(info)
+                caption = self.report_state(entry)
             else:
                 approved = entry.get('approved_location') if self.plan else None
                 blocked = not refreshing and bool(blocked_destination(entry, inspecting))
@@ -1712,7 +1882,7 @@ class LocationDialog(QDialog):
                     entry,
                     approved['position'] if approved else row_proposed,
                     inspecting,
-                ) if self.plan or blocked else 'Reading GPS location…'
+                ) if self.plan or blocked else 'Inspecting'
 
                 if (
                     self.selection_only
@@ -1727,7 +1897,9 @@ class LocationDialog(QDialog):
                 elif entry['status'] == 'skip': matching += 1
                 if self.plan and not inspecting and not blocked and entry['status'] == 'change' and entry.get('target'):
                     caption += '\n' + ('New: ' if self.policy == 'create' else 'Original: ') + Path(entry['target']).name
-            details = [caption, camera_status(info), *gps_summary_changes(entry)]
+            details = list(dict.fromkeys(
+                [caption, camera_status(info), *gps_summary_changes(entry)]
+            ))
             if entry.get('error'): details.append(entry['error'])
             rows.append(dict(source=entry['source'], caption=caption, details='\n'.join(details), blocked=blocked))
         self.image_list.set_entries(rows)
@@ -1759,6 +1931,20 @@ class LocationDialog(QDialog):
         self.start_thumbnails()
 
     def validate_thumbnail(self, path):
+        item = self.image_list.items.get(path)
+
+        if item is not None:
+            stamp = item.data(Qt.UserRole + 1)
+
+            if stamp is not None:
+                try:
+                    valid = identity(path) == stamp
+                except (OSError, ValueError):
+                    valid = False
+
+                if not valid:
+                    self.image_list.invalidate_thumbnail(path)
+
         if path not in self.thumbnail_stamps: return
         try: valid = identity(path) == self.thumbnail_stamps[path]
         except (OSError, ValueError): valid = False
@@ -2161,8 +2347,9 @@ class LocationDialog(QDialog):
         )
         self.report_copy.setEnabled(recorded_available)
         self.report_map.setEnabled(recorded_available)
-        self.report_copy.setVisible(proposed_position is None)
-        self.report_map.setVisible(proposed_position is None)
+        if self.kind != 'report':
+            self.report_copy.setVisible(proposed_position is None)
+            self.report_map.setVisible(proposed_position is None)
         self.report_copy.setToolTip('Copy exact signed camera latitude and longitude' if position is not None else 'Requires valid, unambiguous camera coordinates.')
         self.report_map.setToolTip('Open the camera coordinates in your browser. This explicitly shares the position with OpenStreetMap.' if position is not None else 'Requires valid, unambiguous camera coordinates.')
         has_proposed = proposed_position is not None
@@ -2210,13 +2397,23 @@ class LocationDialog(QDialog):
             while self.visual_tabs.count(): self.visual_tabs.removeTab(0)
             self.visual_splitter.addWidget(self.photo_panel); self.visual_splitter.addWidget(self.map_panel)
             self.photo_panel.show(); self.map_panel.show()
-            self.visual_tabs.hide(); self.visual_splitter.show(); self.visual_splitter.setSizes([420, 420])
+            self.visual_tabs.hide(); self.visual_splitter.show()
+
+            if hasattr(self, 'viewer_settings'):
+                from kim_review_ui import restore_splitter
+
+                restore_splitter(
+                    self.visual_splitter,
+                    self.viewer_settings,
+                    'visualSplitter',
+                    [370, 400],
+                )
+            else:
+                self.visual_splitter.setSizes([420, 420])
 
 
-def show_location_result(result_path, plan_path):
-    fields = Path(result_path).read_bytes().decode('utf-8').split('\0')[:-1]
+def show_location_result(fields, plan):
     ok, failed, cancelled, skipped, interrupted, count = map(int, fields[:6])
-    plan = json.loads(Path(plan_path).read_text())
     message, incomplete = location_result_message(plan, ok, failed, cancelled, skipped,
                                                  interrupted, fields[6:6 + count])
     dialog = QMessageBox()
@@ -2636,19 +2833,90 @@ class GPSReviewDialog(QDialog):
         super().done(result)
 
 
-def main():
-    check_graphical_session()
-    if sys.argv[1:2] == ['--result']:
-        app = QApplication(sys.argv[:1]); app.setApplicationName('KIMng')
-        show_location_result(*sys.argv[2:]); return 0
-    kind, result, policy, seeds_path, *files = sys.argv[1:]
-    if kind not in TITLES: raise ValueError('Unknown location operation')
-    seeds = Path(seeds_path).read_bytes().decode().split('\0')[:-1] if seeds_path != '-' else None
-    app = QApplication(sys.argv[:1]); app.setApplicationName('KIMng')
-    initial_path = os.environ.get('KIM_LOCATION_CONFIG')
-    initial = json.loads(Path(initial_path).read_text()) if initial_path else None
-    if kind == 'gpx' and not initial: initial = {'method': 'gpx'}
-    if kind in ('copy', 'gpx'): kind = 'apply'
+
+def execute_approved_location(plan, policy):
+    from kim_metadata_workflow import run_metadata_worker
+    from kim_location import execute_location
+
+    if plan['operation'] != 'location' or plan['policy'] != policy:
+        raise ValueError('GPS execution differs from the approved review.')
+    verify_plan(plan)
+
+    results, error, _active = run_metadata_worker(
+        'Image location tools', plan,
+        lambda **callbacks: execute_location(
+            plan,
+            original_update_authorized=policy == 'overwrite',
+            **callbacks,
+        ),
+    )
+
+    saved = [
+        row['output'] for row in results if row.get('ok')
+    ]
+
+    unchanged = [
+        row['source'] for row in results if row.get('skipped')
+    ]
+
+    failed = [
+        row['source'] + ': ' + row.get('error', 'GPS update failed')
+        for row in results
+        if not any(row.get(key) for key in ('ok', 'skipped', 'cancelled'))
+    ]
+
+    cancelled = [
+        row['source'] for row in results if row.get('cancelled')
+    ]
+
+    observed = {row['source'] for row in results}
+
+    unprocessed = [
+        entry['source'] for entry in plan['entries']
+        if entry['source'] not in observed
+    ]
+
+    stopped = bool(
+        failed or cancelled or unprocessed or error
+    )
+
+    details = []
+
+    for heading, items in (
+        ('Images that could not be saved:', failed),
+        ('Cancelled images:', cancelled),
+        ('Unprocessed images:', unprocessed),
+    ):
+        if items:
+            details.extend([heading, *items])
+
+    if error:
+        details.extend(['Execution error:', error])
+
+    warnings = [
+        row['source'] + ': ' + row['warning']
+        for row in results if row.get('warning')
+    ]
+
+    if warnings:
+        details.extend(['Publication warnings:', *warnings])
+
+    fields = [
+        str(len(saved)),
+        str(len(failed)),
+        str(len(cancelled)),
+        str(len(unchanged) + len(unprocessed)),
+        str(int(stopped)),
+        str(len(unchanged)),
+        *unchanged, *saved, *details,
+    ]
+
+    show_location_result(fields, plan)
+
+    return int(bool(stopped or warnings))
+
+
+def run_location_dialog(kind, files, policy, seeds, initial):
     dialog = LocationDialog(kind, files, policy, seeds, initial)
 
     if kind == 'apply' and policy in ('create', 'overwrite'):
@@ -2685,25 +2953,150 @@ def main():
         preparing.hide()
         preparing.deleteLater()
 
-    if getattr(dialog, 'review_back', False):
-        return 132
-    if kind == 'report': return 0 if dialog.completed_report else 130
-    if status != QDialog.Accepted: return 130
-    if policy == 'select':
-        requested_policy = (
-            'create'
-            if dialog.output_create.isChecked()
-            else 'overwrite'
+    return dialog, status
+
+
+def run_location(kind, arguments, *, initial=None):
+    from kim_settings_file import (
+        read_affix_preferences, read_setting_values,
+    )
+    from kim_preview import derivative_filename_seed
+
+    if arguments[:1] == ['--interactive']:
+        arguments = arguments[1:]
+
+    if arguments[:1] != ['--']:
+        raise ValueError(
+            'Image Location Tools require -- followed by selected image paths.'
         )
-        Path(result).write_text(json.dumps(dict(
-            dialog.config(),
-            files=dialog.files,
-            output_policy=requested_policy,
-            launched_from_report=dialog.launched_from_report,
-        )))
-    else:
-        save_plan(result, dialog.plan)
-    return 0
+
+    def selected(paths):
+        files = {}
+        for raw in paths:
+            path = absolute(raw)
+            files.setdefault(tuple(identity(path)[:2]), path)
+        if not files:
+            raise ValueError('Select one or more image files.')
+        return list(files.values())
+
+    files = selected(arguments[1:])
+
+    if kind == 'report':
+        dialog, _ = run_location_dialog(
+            kind, files, 'create', None, None,
+        )
+        return 0 if dialog.completed_report else 130
+
+    if kind == 'gpx' and not initial:
+        initial = {'method': 'gpx'}
+
+    if kind in ('copy', 'gpx'):
+        kind = 'apply'
+
+    naming = read_affix_preferences({
+        'KIM_AFFIX_LOCATION': 'location',
+    })
+
+    if kind == 'reduce':
+        policy = 'create'
+
+        settings = read_setting_values({
+            'KIM_POLICY': 'prompt',
+        })
+
+        if settings['KIM_POLICY'] != 'create':
+            from PySide6.QtWidgets import QInputDialog
+
+            choices = (
+                'Create new files (originals untouched)',
+                'Overwrite originals (confirmation required)',
+            )
+
+            choice, accepted = QInputDialog.getItem(
+                None, 'KIMng - Image location tools',
+                'Create location copies or explicitly replace '
+                'the selected originals?',
+                choices, 0, False,
+            )
+
+            if not accepted:
+                return 130
+
+            if choice == choices[1]:
+                # The existing review dialog performs the
+                # explicit original replacement confirmation.
+                policy = 'overwrite'
+
+    while True:
+        if kind == 'apply':
+            selection, status = run_location_dialog(
+                kind, files, 'select', None, initial,
+            )
+
+            if status != QDialog.Accepted:
+                return 130
+
+            policy = (
+                'create' if selection.output_create.isChecked()
+                else 'overwrite'
+            )
+
+            files = selected(selection.files)
+
+            initial = dict(
+                selection.config(),
+                files=files,
+                output_policy=policy,
+                launched_from_report=selection.launched_from_report,
+            )
+
+        seeds = [
+            path if policy == 'overwrite' else
+            str(Path(path).with_name(derivative_filename_seed(
+                path,
+                naming['KIM_AFFIX_LOCATION'],
+                naming['KIM_NAME_AFFIX_POSITION'],
+            )))
+            for path in files
+        ]
+
+        review, status = run_location_dialog(
+            kind, files, policy, seeds, initial,
+        )
+
+        if getattr(review, 'review_back', False):
+            continue
+
+        if status != QDialog.Accepted:
+            return 130
+
+        plan = review.plan
+
+        if [entry['source'] for entry in plan['entries']] != files:
+            raise ValueError(
+                'Approved GPS selection changed during review.'
+            )
+
+        return execute_approved_location(plan, policy)
+
+
+def main():
+    check_graphical_session()
+    app = QApplication(sys.argv[:1])
+    app.setApplicationName('KIMng')
+
+    kind, *arguments = sys.argv[1:]
+
+    if kind not in TITLES:
+        raise ValueError('Unknown location operation')
+
+    try:
+        return run_location(kind, arguments)
+    except Exception as exc:
+        QMessageBox.critical(
+            None, 'KIMng - Image location tools', str(exc),
+        )
+        return 1
 
 
 if __name__ == '__main__':

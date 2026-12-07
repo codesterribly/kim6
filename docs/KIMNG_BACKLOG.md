@@ -286,6 +286,13 @@ catalog expansion proposals or existing exchange functionality.
 
 ### Image processing and composition
 
+- BC01: Obsolete conversion preview removed. 163 runtime lines eliminated.
+  Active conversion encoder preserved byte-for-byte.
+  46 directly relevant automated tests passed.
+  Convert and Compress accepted on natacha, December 7, 2026.
+  Historical navigation failures reproduced before and after;
+  legacy Compression adapter failures remain qualification debt.
+
 - Python-first Compression, Convert and Resize.
 - Python-first Rotate, Flip and Flop.
 - Shared source inspection, naming, destination, staging,
@@ -398,28 +405,6 @@ changes before implementation.
   cancellation or publication contracts.
 - Do not reopen deferred video or GPU development.
 - Keep private untracked utilities excluded.
-
-### BC01: Remove obsolete conversion preview
-
-Status: Pending.
-
-Investigate and remove the obsolete conversion_preview_pair()
-implementation in kim_compress_preview.py after verifying
-all direct and indirect callers.
-
-Preserve encode_staged_conversion() in kim_image_encoding.py.
-The audit incorrectly classified this active encoder as dead.
-Its existing JPEG XL and ordinary conversion callers must
-remain intact.
-
-Acceptance:
-
-- No remaining references to the removed preview function.
-- Active conversion encoding and verification remain intact.
-- Focused Convert and Compress qualification.
-- Actual net runtime reduction recorded.
-
-Estimated runtime reduction: 159 lines.
 
 ### BC02: Consolidate GPS execution into Python
 
@@ -586,7 +571,7 @@ Estimated runtime reduction: approximately 16 lines.
 
 ### Implementation batches
 
-1. BC01: Obsolete conversion preview removal.
+1. BC01: Accepted; 163 runtime lines removed.
 2. BC02 followed by BC03: GPS Python execution and
    obsolete dispatcher/process interface cleanup.
 3. BC04 followed by BC05: PDF inspection efficiency and

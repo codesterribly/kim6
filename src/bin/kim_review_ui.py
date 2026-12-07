@@ -263,9 +263,18 @@ REVIEW_STATUS_ROLE = Qt.UserRole + 21
 class ReviewTableControls(QWidget):
     """Sorting and status filtering without changing the approved plan."""
 
-    def __init__(self, table, parent=None):
+    filtered = Signal()
+
+    def __init__(
+        self, table, parent=None, *,
+        categories=None, search=None,
+        explicit_selection=False,
+        filter_label='Show:',
+    ):
         super().__init__(parent)
         self.table = table
+        self.search = search
+        self.explicit_selection = explicit_selection
         self.populating = False
         self.sort_column = -1
         self.sort_order = Qt.AscendingOrder
@@ -274,27 +283,31 @@ class ReviewTableControls(QWidget):
         layout = QHBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
 
-        label = QLabel('Show:')
+        label = QLabel(filter_label)
         self.status = QComboBox()
         self.status.setAccessibleName('Filter review status')
 
         for text, value in (
-            ('All images', ''),
-            ('Ready', 'change'),
-            ('Skipped', 'skip'),
-            ('Blocked', 'error'),
+            categories if categories is not None else (
+                ('All images', ''),
+                ('Ready', 'change'),
+                ('Skipped', 'skip'),
+                ('Blocked', 'error'),
+            )
         ):
             self.status.addItem(text, value)
 
         label.setBuddy(self.status)
         layout.addWidget(label)
-        layout.addWidget(self.status)
+        layout.addWidget(self.status, 1)
         layout.addStretch()
 
         header = self.table.horizontalHeader()
         header.setSectionsClickable(True)
         header.sortIndicatorChanged.connect(self.sort_changed)
         self.status.currentIndexChanged.connect(self.apply_filter)
+        if self.search is not None:
+            self.search.textChanged.connect(self.apply_filter)
 
     def begin_population(self):
         self.populating = True
@@ -331,15 +344,23 @@ class ReviewTableControls(QWidget):
             return
 
         wanted = self.status.currentData()
+        term = (
+            self.search.text().strip().casefold()
+            if self.search is not None else ''
+        )
         table = self.table
         total = table.rowCount()
 
         # Fast-path O(1): when unfiltered and no rows were hidden, avoid
         # scanning the full table on every progressive update batch.
-        if not wanted and not self._has_hidden_rows:
-            if table.currentRow() < 0 and total > 0:
+        if not wanted and not term and not self._has_hidden_rows:
+            if (
+                not self.explicit_selection
+                and table.currentRow() < 0 and total > 0
+            ):
                 table.setCurrentCell(0, 0)
                 table.selectRow(0)
+            self.filtered.emit()
             return
 
         current = table.currentRow()
@@ -353,10 +374,17 @@ class ReviewTableControls(QWidget):
                 visible = item is not None and (
                     not wanted or
                     item.data(REVIEW_STATUS_ROLE) == wanted
+                ) and (
+                    not term or term in item.text().casefold()
                 )
                 hide = not visible
                 if hide:
                     any_hidden = True
+                    if self.explicit_selection:
+                        for column in range(table.columnCount()):
+                            cell = table.item(row, column)
+                            if cell is not None:
+                                cell.setSelected(False)
                 if table.isRowHidden(row) != hide:
                     table.setRowHidden(row, hide)
 
@@ -367,12 +395,27 @@ class ReviewTableControls(QWidget):
             table.setUpdatesEnabled(True)
 
         if current < 0 or table.isRowHidden(current):
-            table.clearSelection()
-            if first_visible >= 0:
-                table.setCurrentCell(first_visible, 0)
-                table.selectRow(first_visible)
+            if self.explicit_selection:
+                from PySide6.QtCore import QItemSelectionModel
+
+                # Changing a filter may change the preview, but must
+                # not silently authorize a new batch selection.
+                if first_visible >= 0:
+                    table.selectionModel().setCurrentIndex(
+                        table.model().index(first_visible, 0),
+                        QItemSelectionModel.NoUpdate,
+                    )
+                else:
+                    table.selectionModel().clearCurrentIndex()
             else:
-                table.setCurrentCell(-1, -1)
+                table.clearSelection()
+                if first_visible >= 0:
+                    table.setCurrentCell(first_visible, 0)
+                    table.selectRow(first_visible)
+                else:
+                    table.setCurrentCell(-1, -1)
+
+        self.filtered.emit()
 
 
 

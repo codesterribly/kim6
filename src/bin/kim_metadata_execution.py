@@ -310,7 +310,9 @@ def execute_staged_metadata(entry, prepare, *, mtime_ns=None, original_update_au
                         entry, output, before, authorized=original_update_authorized, revalidate=revalidate,
                     )
                 else:
-                    publish_reviewed_derivative(entry, output)
+                    publish_reviewed_derivative(
+                        entry, output, revalidate=revalidate,
+                    )
                 published = True
             except BaseException as exc:
                 failure = exc
@@ -325,7 +327,8 @@ def execute_staged_metadata(entry, prepare, *, mtime_ns=None, original_update_au
     return True
 
 
-def execute_metadata_batch(plan, apply, *, cancelled, progress, finished):
+def execute_metadata_batch(plan, apply, *, cancelled, progress, finished,
+                           stop_on_failure=False):
     """Account for the results of independent reviewed metadata operations."""
     verify_plan(plan)
     results = []
@@ -355,37 +358,10 @@ def execute_metadata_batch(plan, apply, *, cancelled, progress, finished):
             result["error"] = "\n".join([str(exc), *getattr(exc, "__notes__", ())])
         results.append(result)
         finished(result)
-        if result.get("cancelled"):
+        if result.get("cancelled") or (
+            stop_on_failure
+            and not result.get("ok")
+            and not result.get("skipped")
+        ):
             break
     return results
-
-def _fingerprint_cli():
-    """Expose the existing protected fingerprint to shell callers."""
-    import sys
-    from kim_process import _SHELL_GROUP
-
-    if (
-        len(sys.argv) != 3
-        or sys.argv[1] != "--image-fingerprint"
-    ):
-        print(
-            "Expected a private image fingerprint request",
-            file=sys.stderr,
-        )
-        return 2
-
-    # Preserve monitored shell job process-group ownership.
-    _SHELL_GROUP.set(True)
-
-    try:
-        sys.stdout.buffer.write(
-            image_fingerprint(Path(sys.argv[2]))
-        )
-        return 0
-    except Exception as exc:
-        print(str(exc), file=sys.stderr)
-        return 1
-
-
-if __name__ == "__main__":
-    raise SystemExit(_fingerprint_cli())
