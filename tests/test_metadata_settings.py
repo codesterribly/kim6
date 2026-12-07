@@ -33,15 +33,51 @@ class MetadataSettingsTests(unittest.TestCase):
     def read_preferences(self):
         return MetadataSourcePreferences(QSettings(str(self.metadata_path), QSettings.IniFormat))
 
+    def discard_dialog(self, dialog):
+        with patch.object(
+            settings.QMessageBox, "question",
+            return_value=settings.QMessageBox.Discard,
+        ):
+            dialog.reject()
+            dialog.close()
+
+    def jpeg_quality(self, dialog):
+        from PySide6.QtWidgets import QFormLayout
+
+        matches = []
+        for form in dialog.findChildren(QFormLayout):
+            for row in range(form.rowCount()):
+                label = form.itemAt(row, QFormLayout.LabelRole)
+                field = form.itemAt(row, QFormLayout.FieldRole)
+
+                if label is None or field is None:
+                    continue
+
+                label_widget = label.widget()
+                field_widget = field.widget()
+
+                if (
+                    label_widget is not None
+                    and hasattr(label_widget, "text")
+                    and label_widget.text() == "JPEG quality:"
+                    and isinstance(field_widget, QSpinBox)
+                ):
+                    matches.append(field_widget)
+
+        self.assertEqual(1, len(matches))
+        return matches[0]
+
     def open_settings(self):
         dialog = settings.create_dialog(self.about, self.path, self.preferences)
-        self.addCleanup(dialog.close)
+        self.addCleanup(self.discard_dialog, dialog)
         self.tabs = dialog.findChild(QTabWidget)
         index = next(i for i in range(self.tabs.count()) if self.tabs.tabText(i) == 'Metadata')
         self.tabs.setCurrentIndex(index)
         self.tab = self.tabs.widget(index)
-        self.sources = self.tab.findChild(QListWidget)
-        self.sync = self.tab.findChild(QCheckBox)
+        controls = self.tab.findChild(settings.MetadataSettingsTab)
+        self.assertIsNotNone(controls)
+        self.sources = controls.sources
+        self.sync = controls.sync_default
         self.buttons = dialog.findChild(QDialogButtonBox)
         return dialog
 
@@ -50,7 +86,7 @@ class MetadataSettingsTests(unittest.TestCase):
 
     def order(self):
         from PySide6.QtCore import Qt
-        sources = self.tab.sources
+        sources = self.sources
         result = []
         for index in range(sources.count()):
             item = sources.item(index)
@@ -72,7 +108,7 @@ class MetadataSettingsTests(unittest.TestCase):
         self.click(self.tab, 'Move down')
         self.assertEqual(('XMP sidecar', 'Embedded XMP', 'IPTC-IIM', 'EXIF'), self.order())
         self.assertEqual(('Embedded XMP', 'XMP sidecar', 'IPTC-IIM', 'EXIF'), self.read_preferences().priority)
-        self.buttons.button(QDialogButtonBox.Save).click()
+        self.buttons.button(QDialogButtonBox.Ok).click()
         self.assertEqual(QDialog.Accepted, dialog.result())
         self.assertEqual(('XMP sidecar', 'Embedded XMP', 'IPTC-IIM', 'EXIF'), self.read_preferences().priority)
         self.assertFalse(self.read_preferences().sync_default)
@@ -86,24 +122,28 @@ class MetadataSettingsTests(unittest.TestCase):
         self.sources.setCurrentRow(0)
         self.click(self.tab, 'Move down')
         self.sync.setChecked(False)
-        dialog.findChild(QSpinBox).setValue(72)
-        self.buttons.button(QDialogButtonBox.Cancel).click()
+        self.jpeg_quality(dialog).setValue(72)
+        with patch.object(
+            settings.QMessageBox, "question",
+            return_value=settings.QMessageBox.Discard,
+        ):
+            self.buttons.button(QDialogButtonBox.Cancel).click()
         self.assertEqual(QDialog.Rejected, dialog.result())
         self.assertEqual(before, (self.path.read_bytes(), self.metadata_path.read_bytes()))
 
     def test_restore_defaults_only_changes_pending_metadata_then_save_applies_all_tabs(self):
         self.preferences.save(('EXIF', 'IPTC-IIM', 'XMP sidecar', 'Embedded XMP'), True)
         dialog = self.open_settings()
-        quality = dialog.findChild(QSpinBox)
+        quality = self.jpeg_quality(dialog)
         quality.setValue(72)
-        self.click(dialog, 'Restore this category')
+        self.click(dialog, 'Restore defaults')
         self.assertEqual(('Embedded XMP', 'XMP sidecar', 'IPTC-IIM', 'EXIF'), self.order())
         self.assertFalse(self.sync.isChecked())
         self.assertEqual(72, quality.value())
         self.assertEqual(('EXIF', 'IPTC-IIM', 'XMP sidecar', 'Embedded XMP'), self.read_preferences().priority)
         self.assertTrue(self.read_preferences().sync_default)
         self.tabs.setCurrentIndex(0)
-        self.buttons.button(QDialogButtonBox.Save).click()
+        self.buttons.button(QDialogButtonBox.Ok).click()
         self.assertEqual(QDialog.Accepted, dialog.result())
         self.assertEqual(('Embedded XMP', 'XMP sidecar', 'IPTC-IIM', 'EXIF'), self.read_preferences().priority)
         self.assertFalse(self.read_preferences().sync_default)
@@ -115,7 +155,7 @@ class MetadataSettingsTests(unittest.TestCase):
         OverviewPreferences(self.preferences.settings).save(pins)
         dialog = self.open_settings()
         self.sync.setChecked(True)
-        self.buttons.button(QDialogButtonBox.Save).click()
+        self.buttons.button(QDialogButtonBox.Ok).click()
         self.assertEqual(QDialog.Accepted, dialog.result())
         restored = self.read_preferences()
         self.assertTrue(restored.sync_default)
@@ -123,7 +163,11 @@ class MetadataSettingsTests(unittest.TestCase):
         self.assertFalse(self.path.exists(), 'Metadata-only Save must not create settings.conf')
         reopened = self.open_settings()
         self.assertTrue(self.sync.isChecked())
-        self.buttons.button(QDialogButtonBox.Cancel).click()
+        with patch.object(
+            settings.QMessageBox, "question",
+            return_value=settings.QMessageBox.Discard,
+        ):
+            self.buttons.button(QDialogButtonBox.Cancel).click()
 
     def test_metadata_storage_failure_stays_open_and_does_not_save_general_values(self):
         blocked = self.root / 'not-a-directory'
@@ -132,9 +176,9 @@ class MetadataSettingsTests(unittest.TestCase):
         dialog = self.open_settings()
         dialog.show()
         self.sync.setChecked(True)
-        dialog.findChild(QSpinBox).setValue(72)
+        self.jpeg_quality(dialog).setValue(72)
         with patch.object(settings.QMessageBox, 'critical') as error:
-            self.buttons.button(QDialogButtonBox.Save).click()
+            self.buttons.button(QDialogButtonBox.Ok).click()
         self.assertTrue(dialog.isVisible())
         self.assertFalse(self.path.exists())
         self.assertIn('write permissions', error.call_args.args[2])
@@ -148,15 +192,15 @@ class MetadataSettingsTests(unittest.TestCase):
         dialog = self.open_settings()
         dialog.show()
         self.path.mkdir()
-        dialog.findChild(QSpinBox).setValue(72)
+        self.jpeg_quality(dialog).setValue(72)
         self.sync.setChecked(True)
         with patch.object(settings.QMessageBox, 'critical') as error:
-            self.buttons.button(QDialogButtonBox.Save).click()
+            self.buttons.button(QDialogButtonBox.Ok).click()
         self.assertTrue(dialog.isVisible())
         self.assertTrue(self.read_preferences().sync_default)
         self.assertIn('General settings were not saved', error.call_args.args[2])
         self.path.rmdir()
-        self.buttons.button(QDialogButtonBox.Save).click()
+        self.buttons.button(QDialogButtonBox.Ok).click()
         self.assertEqual(QDialog.Accepted, dialog.result())
         self.assertEqual('72', settings.load_settings(self.path)['KIM_WEB_QUALITY_JPEG'])
 
@@ -174,8 +218,8 @@ class MetadataSettingsTests(unittest.TestCase):
         })
         dialog = self.open_settings()
         self.select_category('Location and maps')
-        self.click(dialog, 'Restore this category')
-        self.buttons.button(QDialogButtonBox.Save).click()
+        self.click(dialog, 'Restore defaults')
+        self.buttons.button(QDialogButtonBox.Ok).click()
         self.assertEqual(
             'system',
             settings.load_settings(self.path)['KIM_LOCATION_UNITS'],
@@ -195,9 +239,9 @@ class MetadataSettingsTests(unittest.TestCase):
 
         dialog = self.open_settings()
         self.select_category('Settings')
-        self.click(dialog, 'Restore this category')
+        self.click(dialog, 'Restore defaults')
 
-        self.buttons.button(QDialogButtonBox.Save).click()
+        self.buttons.button(QDialogButtonBox.Ok).click()
 
         self.assertEqual(QDialog.Accepted, dialog.result())
 
@@ -221,8 +265,8 @@ class MetadataSettingsTests(unittest.TestCase):
 
         dialog = self.open_settings()
         self.select_category('Image processing')
-        self.click(dialog, 'Restore this category')
-        self.buttons.button(QDialogButtonBox.Save).click()
+        self.click(dialog, 'Restore defaults')
+        self.buttons.button(QDialogButtonBox.Ok).click()
 
         expected = dict(values)
 
@@ -247,8 +291,8 @@ class MetadataSettingsTests(unittest.TestCase):
         self.assertIsNotNone(search)
         self.assertIsNotNone(navigation)
 
-        self.assertEqual(9, navigation.count())
-        self.assertEqual(9, self.tabs.count())
+        self.assertEqual(14, navigation.count())
+        self.assertEqual(13, self.tabs.count())
 
         def visible_categories():
             return [
@@ -286,15 +330,15 @@ class MetadataSettingsTests(unittest.TestCase):
         dialog = self.open_settings()
         dialog.show()
 
-        dialog.findChild(QSpinBox).setValue(83)
+        self.jpeg_quality(dialog).setValue(83)
         self.select_category('About')
 
         self.assertFalse(self.buttons.isHidden())
         self.assertTrue(
-            self.buttons.button(QDialogButtonBox.Save).isEnabled()
+            self.buttons.button(QDialogButtonBox.Ok).isEnabled()
         )
 
-        self.buttons.button(QDialogButtonBox.Save).click()
+        self.buttons.button(QDialogButtonBox.Ok).click()
 
         self.assertEqual(QDialog.Accepted, dialog.result())
         self.assertEqual(
@@ -380,7 +424,7 @@ sources.setCurrentRow(2)
 up = next(button for button in tab.findChildren(QPushButton) if button.text() == 'Move up')
 up.click(); up.click()
 tab.findChild(QCheckBox).setChecked(True)
-dialog.findChild(QDialogButtonBox).button(QDialogButtonBox.Save).click()
+dialog.findChild(QDialogButtonBox).button(QDialogButtonBox.Ok).click()
 assert dialog.result() == QDialog.Accepted
 '''
         result = subprocess.run([sys.executable, '-B', '-c', script,

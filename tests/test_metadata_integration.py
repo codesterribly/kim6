@@ -28,6 +28,8 @@ class MetadataDispatchTests(unittest.TestCase):
     def setUp(self):
         self.workspace = Workspace()
         self.addCleanup(self.workspace.close)
+        # Simulate a graphical session; kdialog is the isolated test adapter.
+        self.workspace.env['DISPLAY'] = ':99'
         self.launches = self.workspace.control / 'metadata-launches.jsonl'
         # Stub the external GUI process, not the metadata modules' internals.
         python = self.workspace.bin / 'python3'
@@ -42,6 +44,10 @@ if args[:1] == ['-c']:
         print("No module named 'PySide6'", file=sys.stderr)
         sys.exit(1)
     os.execv(sys.executable, [sys.executable, *sys.argv[1:]])
+if args and Path(args[0]).name == 'kim_selection.py':
+    if os.environ.get('KIM_TEST_EMPTY_SELECTION_PROTOCOL'):
+        sys.exit(0)
+    os.execv(sys.executable, [sys.executable, *sys.argv[1:]])
 root = Path(os.environ['KIM_TEST_ROOT']) / '.control'
 with (root / 'metadata-launches.jsonl').open('a') as stream:
     stream.write(json.dumps(args) + '\\n')
@@ -50,6 +56,23 @@ if os.environ.get('KIM_TEST_LAUNCH_FAILURE'):
     sys.exit(7)
 ''')
         python.chmod(0o755)
+
+    def test_empty_selection_protocol_fails_without_gui_launch(self):
+        source = self.workspace.jpeg('photo.jpg')
+        before = signature(source)
+
+        self.workspace.env['KIM_TEST_EMPTY_SELECTION_PROTOCOL'] = '1'
+        try:
+            result = self.workspace.dispatch(
+                'metadata-edit', '--', source,
+            )
+            self.assert_failure(
+                result, 'Image selection inspection returned no result',
+            )
+            self.assertNotIn('bad array subscript', result.stderr)
+            self.assertEqual(before, signature(source))
+        finally:
+            del self.workspace.env['KIM_TEST_EMPTY_SELECTION_PROTOCOL']
 
     def test_each_action_opens_one_window_with_the_complete_ordered_selection(self):
         first = self.workspace.jpeg('first/photo 雪.jpg')
@@ -201,8 +224,8 @@ class MetadataMenuTests(unittest.TestCase):
         menu.read(installation.ROOT / 'src/kim_metadataorganize.desktop.in')
         self.assertEqual('KIMng - Metadata/Organize', menu['Desktop Entry']['_X-KDE-Submenu'])
         self.assertEqual(
-            '00ViewMetadata;03CompareMetadata;01EditMetadata;02StripMetadata;08SetCopyright;'
-            '_SEPARATOR_;04Rename;05SetDates;06CheckExtensions;07Overlay;',
+            '010ViewMetadata;020CompareMetadata;030EditMetadata;040StripMetadata;050SetCopyright;'
+            '_SEPARATOR_;060Rename;070SetDates;080CheckExtensions;090Overlay;',
             menu['Desktop Entry']['Actions'],
         )
         for action, label, command in (

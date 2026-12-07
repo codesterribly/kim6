@@ -114,3 +114,13 @@ def style_button_box(box, *, workflow_colors=True):
         if button is not None:
             kind = "cancel" if standard == QDialogButtonBox.Cancel else None
             style_button(button, kind, workflow_colors=workflow_colors)
+
+
+def configure_review_button(button):
+    """Standard configuration-to-review action presentation."""
+    button.setText("Review Changes…")
+    style_button(
+        button,
+        "review",
+        workflow_colors=True,
+    )

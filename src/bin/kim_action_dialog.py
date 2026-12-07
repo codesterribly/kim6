@@ -30,7 +30,6 @@ from kim_preview import (
 from kim_review_ui import (
     style_skipped_values as style_resize_skipped,
     update_review_table_values,
-    prepare_review_in_background,
 )
 
 
@@ -83,99 +82,6 @@ def resize_status_summary(ready, skipped=0, blocked=0):
     return "; ".join(parts) + "."
 
 
-def preliminary_png_header(path, expected):
-    """Read preliminary PNG dimensions without starting an external tool.
-
-    This is Settings inventory information, not a reviewed
-    conversion or preservation approval.
-    """
-    import os
-    import struct
-    import zlib
-
-    from kim_process import (
-        checkpoint,
-        open_inspection_fd,
-        source_token,
-        check_source,
-    )
-
-    expected = tuple(expected)
-
-    checkpoint()
-    check_source(Path(path), expected)
-
-    with os.fdopen(
-        open_inspection_fd(path), "rb"
-    ) as stream:
-
-        fd = stream.fileno()
-
-        if source_token(os.fstat(fd)) != expected:
-            raise ValueError(
-                "Source changed before header inspection"
-            )
-
-        header = os.pread(fd, 33, 0)
-
-        if header[:8] != bytes.fromhex(
-            "89504e470d0a1a0a"
-        ):
-            return None
-
-        if (
-            len(header) != 33
-            or header[8:12] != bytes.fromhex("0000000d")
-            or header[12:16] != b"IHDR"
-        ):
-            return None
-
-        expected_crc = int.from_bytes(
-            header[29:33], "big"
-        )
-
-        if zlib.crc32(header[12:29]) != expected_crc:
-            return None
-
-        width, height = struct.unpack(
-            ">II", header[16:24]
-        )
-
-        if not (
-            0 < width <= 2147483647
-            and 0 < height <= 2147483647
-        ):
-            return None
-
-        valid_depths = {
-            0: (1, 2, 4, 8, 16),
-            2: (8, 16),
-            3: (1, 2, 4, 8),
-            4: (8, 16),
-            6: (8, 16),
-        }
-
-        depth, color, compression, filtering, interlace = (
-            header[24:29]
-        )
-
-        if (
-            depth not in valid_depths.get(color, ())
-            or compression != 0
-            or filtering != 0
-            or interlace not in (0, 1)
-        ):
-            return None
-
-        if source_token(os.fstat(fd)) != expected:
-            raise ValueError(
-                "Source changed during header inspection"
-            )
-
-    checkpoint()
-    check_source(Path(path), expected)
-
-    return width, height, "PNG", None
 
 
 class SourceHeaders(QThread):
@@ -191,7 +97,21 @@ class SourceHeaders(QThread):
         self.stamps = {}
         self.problems = {}
         self.error = None
-        self.tolerant = getattr(parent, 'kind', None) == 'compress'
+        self.kind = getattr(parent, 'kind', None)
+        self.inspection_workspace = getattr(
+            parent, "cache_dir", None
+        )
+
+        if (
+            self.inspection_workspace is None
+            and self.kind in ("resize", "percent")
+            and len(sys.argv) >= 3
+            and sys.argv[1] in ("resize", "percent")
+            and Path(sys.argv[2]).name == "options"
+        ):
+            self.inspection_workspace = Path(
+                sys.argv[2]
+            ).parent
         self.compression_inspection = (
             getattr(parent, 'kind', None) == 'compress'
         )
@@ -200,191 +120,104 @@ class SourceHeaders(QThread):
         if self.compression_inspection:
             self.inspect_compression_sources()
             return
-        import json
+
         import stat
+        from kim_image_encoding import inspect_protected_image
+        from kim_process import (
+            checkpoint,
+            check_source,
+            inspection_context,
+            ProcessCancelled,
+            source_token,
+        )
 
-        from kim_process import run_process, inspection_context
-        from kim_recipe_image import capture_date
-        from kim_image_encoding import canonical_file_type
+        total = len(self.files)
 
-        def stamp(item):
-            return (
-                item.st_dev,
-                item.st_ino,
-                item.st_size,
-                item.st_mtime_ns,
-                item.st_ctime_ns,
-            )
-
-        try:
-            with inspection_context(
-                cancelled=self.isInterruptionRequested
+        with inspection_context(
+            cancelled=self.isInterruptionRequested
+        ):
+            for completed, filename in enumerate(
+                self.files, 1
             ):
-                total = len(self.files)
-                for index, filename in enumerate(self.files, 1):
-                    if self.isInterruptionRequested():
-                        break
+                path = str(filename)
+                record = None
+                problem = ""
 
-                    path = str(filename)
+                try:
+                    checkpoint()
 
-                    try:
-                        info = Path(path).lstat()
+                    info = Path(path).lstat()
 
-                        if (
-                            not stat.S_ISREG(info.st_mode)
-                            or info.st_nlink != 1
-                        ):
-                            raise ValueError(
-                                'Source must be an independent regular image'
-                            )
+                    if (
+                        not stat.S_ISREG(info.st_mode)
+                        or info.st_nlink != 1
+                    ):
+                        raise ValueError(
+                            "Source must be an independent regular image"
+                        )
 
-                        if getattr(self.parent(), 'kind', None) == 'convert':
-                            preliminary = preliminary_png_header(
-                                path, stamp(info)
-                            )
+                    token = source_token(info)
 
-                            if preliminary is not None:
-                                self.headers[path] = preliminary
-                                self.stamps[path] = stamp(info)
-                                if not self.isInterruptionRequested():
-                                    self.header_progress.emit(
-                                        index, total, path, preliminary, ''
-                                    )
-                                continue
-                        result = run_process([
-                            'exiftool',
-                            '-json',
-                            '-G1',
-                            '-ImageWidth',
-                            '-ImageHeight',
-                            '-FileType',
-                            '-DateTimeOriginal',
-                            '-OffsetTimeOriginal',
+                    workspace = self.inspection_workspace
+
+                    if (
+                        self.kind in ("resize", "percent")
+                        and workspace is not None
+                    ):
+                        stamp, records = resize_frame_inspection(
                             path,
-                        ], text=True)
-
-                        if result.returncode:
-                            raise ValueError(
-                                'ExifTool could not inspect this image'
-                            )
-
-                        records = json.loads(result.stdout)
-
-                        if (
-                            not records
-                            or not isinstance(records[0], dict)
-                        ):
-                            raise ValueError(
-                                'ExifTool returned no usable image record'
-                            )
-
-                        record = records[0]
-
-                        if any(
-                            key.endswith(':Error')
-                            for key in record
-                        ):
-                            raise ValueError(
-                                'ExifTool reported a source error'
-                            )
-
-                        plain = {
-                            key.split(':')[-1]: value
-                            for key, value in record.items()
-                        }
-
-                        fmt = canonical_file_type(
-                            plain.get('FileType')
+                            workspace,
+                            include_records=True,
                         )
 
-                        if not fmt:
+                        if tuple(stamp[:5]) != token:
                             raise ValueError(
-                                'Image format could not be identified'
+                                "Source changed during inspection"
                             )
 
-                        # Compression needs format eligibility, not
-                        # capture-date parsing. Invalid capture dates
-                        # must not exclude otherwise valid photographs.
-                        capture = None
+                        coder, width, height, _ = records[0]
 
-                        if not self.tolerant:
-                            raw = (
-                                record.get(
-                                    'ExifIFD:DateTimeOriginal'
-                                )
-                                or record.get(
-                                    'XMP-exif:DateTimeOriginal'
-                                )
-                            )
-
-                            try:
-                                capture = capture_date({
-                                    'DateTimeOriginal': raw,
-                                    'OffsetTimeOriginal':
-                                        record.get(
-                                            'ExifIFD:OffsetTimeOriginal'
-                                        ),
-                                })
-                            except ValueError:
-                                capture = None
-
-                        after = Path(path).lstat()
-
-                        if stamp(info) != stamp(after):
-                            raise ValueError(
-                                'Source changed during inspection'
-                            )
-
-                        if getattr(self.parent(), 'kind', None) == 'resize':
-                            cache_dir = getattr(self.parent(), 'cache_dir', None)
-                            if (
-                                cache_dir is None
-                                and len(sys.argv) >= 3
-                                and sys.argv[1] in ('resize', 'percent')
-                                and Path(sys.argv[2]).name == 'options'
-                            ):
-                                cache_dir = Path(sys.argv[2]).parent
-                            if cache_dir is not None:
-                                try:
-                                    resize_frame_inspection(
-                                        path,
-                                        cache_dir,
-                                    )
-                                except Exception:
-                                    # Final review retains its existing
-                                    # fail-closed inspection handling.
-                                    pass
-
-                        self.stamps[path] = stamp(after)
-
-                        self.headers[path] = (
-                            plain.get('ImageWidth'),
-                            plain.get('ImageHeight'),
-                            fmt,
-                            capture,
+                    else:
+                        records = inspect_protected_image(
+                            Path(path),
+                            token,
+                            timeout=30,
                         )
 
-                    except Exception as exc:
-                        if not self.tolerant:
-                            raise
+                        coder, width, height = records[0]
 
-                        self.problems[path] = str(exc)
+                    check_source(Path(path), token)
 
-                    if not self.isInterruptionRequested():
-                        self.header_progress.emit(
-                            index,
-                            total,
-                            path,
-                            self.headers.get(path),
-                            self.problems.get(path, ''),
-                        )
+                    record = (
+                        width, height, coder, None
+                    )
 
-        except Exception as exc:
-            self.error = str(exc)
+                    self.headers[path] = record
+                    self.stamps[path] = token
+
+                except ProcessCancelled:
+                    return
+
+                except Exception as exc:
+                    # Settings inspection is advisory.
+                    # Review performs specialized source qualification.
+                    problem = str(exc)
+                    self.problems[path] = problem
+
+                    if self.kind in ("resize", "percent"):
+                        self.error = problem
+                        return
+
+                self.header_progress.emit(
+                    completed,
+                    total,
+                    path,
+                    record,
+                    problem,
+                )
 
     def inspect_compression_sources(self):
         """Inspect formats independently without modifying sources."""
-        import json
         import os
         import stat
 
@@ -393,11 +226,9 @@ class SourceHeaders(QThread):
             collect_valid_sources,
         )
         from kim_process import (
-            run_process, inspection_context,
-            open_inspection_fd, ProcessCancelled,
-            source_token, check_source,
+            inspection_context, ProcessCancelled,
+            source_token,
         )
-        from kim_image_encoding import canonical_file_type
 
         self.headers = {}
         self.stamps = {}
@@ -436,153 +267,21 @@ class SourceHeaders(QThread):
                                 'Not an independent regular file'
                             )
 
-                        # Content-based JPEG recognition avoids
-                        # launching ExifTool for every ordinary JPEG.
-                        # All eligibility and identity checks still run.
-                        fd = open_inspection_fd(path)
-                        try:
-                            if source_token(os.fstat(fd)) != source_token(before):
-                                raise ValueError(
-                                    'Source changed before inspection'
-                                )
-                            jpeg_signature = (
-                                os.pread(fd, 3, 0) == bytes((255, 216, 255))
-                            )
-                        finally:
-                            os.close(fd)
-
-                        if jpeg_signature:
-                            before_stamp = source_token(before)
-
-                            self.headers[path] = (
-                                None, None, 'JPEG', None
-                            )
-
-                            coder, width, height = (
-                                check_compression_eligibility(
-                                    Path(path),
-                                    before_stamp,
-                                    timeout=30,
-                                )
-                            )
-
-                            if coder != 'JPEG':
-                                raise ValueError(
-                                    'Conflicting JPEG format identification'
-                                )
-
-                            after = Path(path).lstat()
-
-                            if before_stamp != source_token(after):
-                                raise ValueError(
-                                    'Source changed during inspection'
-                                )
-
-                            self.headers[path] = (
-                                width, height, coder, None
-                            )
-                            self.stamps[path] = source_token(after)
-
-                            continue
-
                         before_stamp = source_token(before)
 
-                        with os.fdopen(
-                            open_inspection_fd(path), 'rb'
-                        ) as stream:
-                            if source_token(
-                                os.fstat(stream.fileno())
-                            ) != before_stamp:
-                                raise ValueError(
-                                    'Source changed before format inspection'
-                                )
-
-                            result = run_process(
-                                [
-                                    'exiftool',
-                                    '-json',
-                                    '-G1',
-                                    '-FileType',
-                                    '-',
-                                ],
-                                stdin=stream,
-                                text=True,
-                                timeout=30,
+                        def remember_format(coder):
+                            self.headers[path] = (
+                                None, None, coder, None
                             )
 
-                            if source_token(
-                                os.fstat(stream.fileno())
-                            ) != before_stamp:
-                                raise ValueError(
-                                    'Source changed during format inspection'
-                                )
-
-                        check_source(Path(path), before_stamp)
-
-                        if result.returncode:
-                            raise ValueError(
-                                'ExifTool could not read the file type'
-                            )
-
-                        records = json.loads(
-                            result.stdout
-                        )
-
-                        if (
-                            not records
-                            or not isinstance(records[0], dict)
-                        ):
-                            raise ValueError(
-                                'Missing image-format information'
-                            )
-
-                        record = records[0]
-
-                        if any(
-                            key.endswith(':Error')
-                            for key in record
-                        ):
-                            raise ValueError(
-                                'ExifTool reported an invalid source'
-                            )
-
-                        raw_type = next(
-                            (
-                                value
-                                for key, value in record.items()
-                                if key.split(':')[-1] == 'FileType'
-                            ),
-                            None,
-                        )
-
-                        fmt = canonical_file_type(
-                            raw_type
-                        )
-
-                        is_apng = str(raw_type or '').strip().upper() == 'APNG'
-                        if not fmt and not is_apng:
-                            raise ValueError(
-                                'Unrecognized image format'
-                            )
-
-                        before_stamp = source_token(before)
-
-                        # Identified format does not authorize compression.
-                        self.headers[path] = (
-                            None,
-                            None,
-                            'APNG' if is_apng else fmt,
-                            None,
-                        )
-
-                        if is_apng or fmt in ('JPEG', 'PNG', 'WEBP', 'AVIF'):
-                            coder, width, height = check_compression_eligibility(
+                        coder, width, height = (
+                            check_compression_eligibility(
                                 Path(path),
                                 before_stamp,
                                 timeout=30,
+                                observed_format=remember_format,
                             )
-                        else:
-                            coder, width, height = fmt, None, None
+                        )
 
                         after = Path(path).lstat()
 
@@ -700,38 +399,6 @@ class GeometryPlan(QThread):
                         f"{w} × {h} → {width} × {height}"
                     )
 
-                    if workspace is not None:
-                        # Warm every decoded frame, not merely
-                        # the ExifTool representative dimensions.
-                        try:
-                            _, frames = resize_frame_inspection(
-                                path, workspace
-                            )
-                        except Exception:
-                            # Review retains its fail-closed
-                            # handling of invalid sources.
-                            continue
-
-                        for frame in frames:
-                            if self.isInterruptionRequested():
-                                return
-
-                            fw, fh, orientation = frame.split()
-                            fw, fh = int(fw), int(fh)
-
-                            calculate(fw, fh)
-
-                            # Explicit percentage workflows may
-                            # orient the image before resizing.
-                            if (
-                                self.geometry.endswith("%")
-                                and orientation in (
-                                    "LeftTop", "RightTop",
-                                    "RightBottom", "LeftBottom",
-                                )
-                            ):
-                                calculate(fh, fw)
-
         except Exception as exc:
             self.error = str(exc)
 
@@ -740,81 +407,6 @@ class GeometryPlan(QThread):
 
 
 
-class ConvertSettingsInspection(QThread):
-    """Protected source-format inspection for Convert Settings."""
-
-    inspected = Signal(int, int, str, object, str)
-
-    def __init__(self, files, parent=None):
-        super().__init__(parent)
-        self.files = tuple(files)
-        self.headers = {}
-        self.stamps = {}
-        self.problems = {}
-        self.error = None
-
-    def run(self):
-        from kim_image_encoding import inspect_protected_image
-        from kim_process import (
-            checkpoint,
-            check_source,
-            inspection_context,
-            ProcessCancelled,
-            source_token,
-        )
-
-        total = len(self.files)
-
-        with inspection_context(
-            cancelled=self.isInterruptionRequested
-        ):
-            for completed, filename in enumerate(
-                self.files, 1
-            ):
-                path = str(filename)
-                record = None
-                problem = ""
-
-                try:
-                    checkpoint()
-
-                    token = source_token(
-                        Path(path).lstat()
-                    )
-
-                    records = inspect_protected_image(
-                        Path(path),
-                        token,
-                        timeout=30,
-                    )
-
-                    coder, width, height = records[0]
-
-                    check_source(Path(path), token)
-
-                    record = (
-                        width, height, coder, None
-                    )
-
-                    self.headers[path] = record
-                    self.stamps[path] = token
-
-                except ProcessCancelled:
-                    return
-
-                except Exception as exc:
-                    # Settings inspection is advisory.
-                    # Review performs specialized source qualification.
-                    problem = str(exc)
-                    self.problems[path] = problem
-
-                self.inspected.emit(
-                    completed,
-                    total,
-                    path,
-                    record,
-                    problem,
-                )
 
 
 class ActionDialog(QDialog):
@@ -1637,10 +1229,10 @@ class ActionDialog(QDialog):
         if kind == 'convert':
             self.populate_convert_inventory()
 
-            self.worker = ConvertSettingsInspection(
+            self.worker = SourceHeaders(
                 self.files, self
             )
-            self.worker.inspected.connect(
+            self.worker.header_progress.connect(
                 self.update_convert_inspection
             )
             self.worker.finished.connect(
@@ -2109,7 +1701,11 @@ class ActionDialog(QDialog):
         self.compress_eligible = list(self.files)
 
         self.compression_inspection_progress.hide()
-        self.compression_details.show()
+        has_problems = bool(self.header_errors)
+        self.compression_details.setVisible(has_problems)
+
+        if not has_problems:
+            self.compression_details_panel.hide()
 
         self.compress_table.verticalHeader().setDefaultSectionSize(
             74
@@ -2304,11 +1900,6 @@ class ActionDialog(QDialog):
                 lines.extend(
                     f'{Path(path).name}: {reason}'
                     for path, reason in problems.items()
-                )
-            elif self.kind == 'convert':
-                lines.append(
-                    'Conversion compatibility and metadata impacts '
-                    'are checked in Review Changes.'
                 )
             else:
                 lines.append('No blocked images.')
@@ -3167,6 +2758,27 @@ class ActionDialog(QDialog):
 
 
 
+def _shared_transform_selected_destination(self):
+    resolved, _err = self.validate_destination()
+    return resolved or ''
+
+
+def _shared_transform_choose_destination(self):
+    import os
+
+    typed = self.destination_entry.text().strip()
+    initial = (
+        typed if typed and os.path.isdir(typed)
+        else os.path.dirname(self.rows[0]['path']) if self.rows else ''
+    )
+    selected = QFileDialog.getExistingDirectory(
+        self, self.destination_chooser_title, initial,
+    )
+    if selected:
+        self.destination_entry.setText(selected)
+        self.update_output_controls()
+
+
 def _shared_transform_validate_destination(self):
     from kim_destination import validate_shared_directory
 
@@ -3223,6 +2835,297 @@ class _TransformFilenameLabel(QLabel):
             Qt.ElideMiddle,
             max(0, self.contentsRect().width()),
         ))
+
+
+def _build_transform_review_plan(self, operation):
+    import os
+    from kim_jpeg_lossless import plan_lossless_transform, verify_rotate_plan
+
+    if operation not in ('rotate-batch', 'transform'):
+        raise ValueError('Invalid transformation operation')
+
+    rotating = operation == 'rotate-batch'
+
+    from kim_preview import absolute, allocate_derivative, base_entry, finish_entry
+    from kim_destination import CollisionSkippedError, CollisionBlockedError
+
+    policy = self.selected_policy()
+    directory, dest_error = self.validate_destination()
+    if dest_error:
+        return None, [], [dest_error]
+
+    selected = {absolute(row['path']) for row in self.rows}
+    reserved = set()
+    seen = set()
+    entries = []
+    excluded_entries = []
+    review_rows = []
+    errors = []
+    collision_blocked = False
+
+    for row in self.rows:
+        angle = (
+            self.selected_angle(row)
+            if rotating else row['mode']
+        )
+        if angle == 'SKIP':
+            excluded_entries.append({
+                'source': row['path'],
+                'status': 'skip',
+                'reason': 'Skipped by user',
+            })
+            continue
+
+        source = row['path']
+        rotation_label = (
+            self._describe_rotation(row['mode'], angle)
+            if rotating else self._describe_flip(angle)
+        )
+        loss_plan = None
+        target = None
+        row_error = None
+        collision_skip = None
+
+        try:
+            entry = base_entry(source, preserve_alias=(policy == 'create'))
+            entry['atime_ns'] = os.lstat(entry['source']).st_atime_ns
+            source_identity = tuple(entry['identity'][:2])
+            if source_identity in seen:
+                raise ValueError('Repeated source identity')
+            seen.add(source_identity)
+
+            cached_plan = row.get('loss_plan')
+            if (
+                cached_plan is not None
+                and row.get('loss_plan_key') == (tuple(entry['identity'][:5]), angle)
+            ):
+                loss_plan = cached_plan
+            else:
+                if rotating:
+                    loss_plan = plan_lossless_transform(
+                        entry['source'],
+                        '-auto-orient' if angle == 'EXIF' else '-rotate',
+                        '' if angle == 'EXIF' else angle,
+                    )
+                else:
+                    loss_plan = plan_lossless_transform(
+                        entry['source'], '-' + angle
+                    )
+
+            if loss_plan.method == 'blocked' or loss_plan.preservation_class == 'Blocked':
+                raise ValueError(loss_plan.blocked_reason or loss_plan.reason or 'Auxiliary content cannot be safely preserved')
+
+            if policy == 'overwrite':
+                target = entry['source']
+            else:
+                candidate = (
+                    self.candidates.get(source)
+                    if not rotating and angle == self.preset
+                    else None
+                )
+
+                if candidate:
+                    proposed = (
+                        os.path.join(directory, os.path.basename(candidate))
+                        if directory else candidate
+                    )
+                else:
+                    from kim_transform import transform_filename_seed
+
+                    action = (
+                        ('EXIF' if angle == 'EXIF' else 'rotate')
+                        if rotating else angle
+                    )
+
+                    dest_dir = directory or os.path.dirname(entry['source'])
+
+                    proposed = os.path.join(
+                        dest_dir,
+                        transform_filename_seed(
+                            entry['source'], action, self.naming
+                        ),
+                    )
+                target, _ = allocate_derivative(
+                    entry['source'],
+                    os.path.basename(proposed),
+                    os.path.dirname(proposed),
+                    reserved,
+                    collision_policy=self.collision_policy,
+                )
+                if absolute(target) in selected:
+                    raise ValueError('Output aliases a selected source')
+
+            entry['angle' if rotating else 'flip'] = angle
+            entry['method'] = loss_plan.method
+            entry['method_summary'] = loss_plan.summary
+            entry['method_reason'] = loss_plan.reason
+            entry['exif_orientation'] = loss_plan.exif_orientation
+            entry['preservation_class'] = loss_plan.preservation_class
+            if loss_plan.warnings:
+                entry['warnings'] = list(loss_plan.warnings)
+            if loss_plan.preservation is not None:
+                entry['preservation'] = loss_plan.preservation
+            finish_entry(entry, target, policy)
+            entries.append(entry)
+        except CollisionSkippedError as exc:
+            collision_skip = str(exc)
+            target = None
+
+            excluded_entries.append({
+                'source': entry['source'],
+                'identity': entry['identity'],
+                'status': 'skip',
+                'reason': collision_skip,
+                'collision_skip': True,
+            })
+
+        except CollisionBlockedError as exc:
+            collision_blocked = True
+            row_error = str(exc)
+            errors.append(f'{os.path.basename(source)}: {exc}')
+
+        except Exception as exc:
+            row_error = str(exc)
+            errors.append(f'{os.path.basename(source)}: {exc}')
+
+        orig_dims = row.get('orig_dims')
+        if orig_dims is None and loss_plan and loss_plan.raw_width > 0 and loss_plan.raw_height > 0:
+            orig_dims = (loss_plan.raw_width, loss_plan.raw_height)
+        if rotating:
+            result_dims = self._planned_dimensions(
+                orig_dims, angle, loss_plan
+            )
+        else:
+            result_dims = (
+                (loss_plan.target_width, loss_plan.target_height)
+                if loss_plan
+                and loss_plan.target_width > 0
+                and loss_plan.target_height > 0
+                else orig_dims
+            )
+
+        review_rows.append({
+            'source': source,
+            'original': row.get('source'),
+            'result': (
+                None if collision_skip else row.get('output_image')
+            ),
+            'orig_dims': orig_dims,
+            'result_dims': result_dims,
+            ('angle' if rotating else 'mode'): angle,
+            'rotation_label': rotation_label,
+            'method': loss_plan.method if loss_plan else row.get('method', 'reencode'),
+            'method_summary': loss_plan.summary if loss_plan else row.get('method_summary', 'JPEG re-encoding'),
+            'method_reason': loss_plan.reason if loss_plan else row.get('method_reason', ''),
+            'preservation_class': (
+                'Blocked' if row_error
+                else (loss_plan.preservation_class if loss_plan else 'Ready')
+            ),
+            'warnings': list(loss_plan.warnings) if loss_plan and not row_error else [],
+            'target': target,
+            'policy': policy,
+            'error': row_error,
+            'collision_skip': collision_skip,
+        })
+
+    if not entries or collision_blocked:
+        return None, review_rows, errors
+
+    plan = {
+        'operation': operation,
+        'policy': policy,
+        'total': len(entries),
+        'config': (
+            {'destination': directory or ''}
+            if rotating else
+            {'flip': self.preset, 'destination': directory or ''}
+        ),
+        'entries': entries,
+        'excluded_entries': excluded_entries,
+    }
+    try:
+        verifier = (
+            verify_rotate_plan if rotating else verify_flip_plan
+        )
+        verifier(plan)
+    except Exception as exc:
+        errors.append(str(exc))
+        return None, review_rows, errors
+
+    return plan, review_rows, errors
+
+
+def _update_transform_state(self, selected_action):
+    if not hasattr(self, 'apply'):
+        return
+
+    _resolved, dest_error = self.validate_destination()
+
+    if self.pending:
+        completed = len(self.rows) - len(self.pending)
+        self.apply.setEnabled(False)
+        self.status.setText(
+            f'Inspecting images: {completed} of {len(self.rows)}'
+            + (' — invalid destination' if dest_error else '')
+        )
+        return
+
+    active = [
+        row for row in self.rows
+        if selected_action(row) != 'SKIP'
+    ]
+    skipped_count = len(self.rows) - len(active)
+    blocked_rows = [
+        row for row in active
+        if row.get('method') == 'blocked'
+    ]
+    ready_rows = [
+        row for row in active
+        if row.get('method') != 'blocked'
+    ]
+    preview_failed = [
+        row for row in ready_rows
+        if row['error'] or row['result_error']
+    ]
+
+    self.apply.setEnabled(
+        bool(ready_rows)
+        and dest_error is None
+    )
+
+    parts = [f'{len(ready_rows)} Ready']
+    if skipped_count:
+        parts.append(f'{skipped_count} Skipped')
+    if blocked_rows:
+        parts.append(f'{len(blocked_rows)} Blocked')
+    summary = '; '.join(parts) + '.'
+    if preview_failed:
+        noun = 'preview' if len(preview_failed) == 1 else 'previews'
+        summary += f' {len(preview_failed)} {noun} unavailable.'
+    if dest_error:
+        summary += ' Invalid destination.'
+    self.status.setText(summary)
+
+
+def _validate_transform_preview_sources(self, selected_action):
+    from kim_preview import identity
+
+    for row in self.rows:
+        if (
+            selected_action(row) != 'SKIP'
+            and row['source'] is not None
+            and not row['error']
+        ):
+            try:
+                if identity(row['path']) != row['stamp']:
+                    raise ValueError('Image changed since preview')
+            except Exception as exc:
+                row['result_error'] = str(exc)
+                row['result'].setToolTip(str(exc))
+
+    self.update_state()
+
+    return self.apply.isEnabled()
 
 
 class RotateBatchDialog(QDialog):
@@ -3574,29 +3477,26 @@ class RotateBatchDialog(QDialog):
 
     @staticmethod
     def _read_image_dimensions(path):
-        import os
-        from PySide6.QtCore import QBuffer, QByteArray, QIODevice
-        from PySide6.QtGui import QImageReader
-        from kim_jpeg_lossless import inspect_jpeg_header
-        from kim_preview import inspection_path
+        from kim_image_encoding import inspect_protected_image
+        from kim_process import source_token, ProcessCancelled
 
         try:
-            hdr = inspect_jpeg_header(str(path))
-            if hdr is not None:
-                return (hdr.width, hdr.height)
-            with inspection_path(str(path)) as (_opened, fd):
-                data = os.read(fd, 262144)
-            ba = QByteArray(data)
-            buf = QBuffer(ba)
-            buf.open(QIODevice.ReadOnly)
-            reader = QImageReader(buf)
-            size = reader.size()
-            buf.close()
-            if size.isValid() and size.width() > 0 and size.height() > 0:
-                return (size.width(), size.height())
+            source = Path(path)
+
+            records = inspect_protected_image(
+                source,
+                source_token(source.lstat()),
+                timeout=30,
+            )
+
+            _, width, height = records[0]
+            return width, height
+
+        except ProcessCancelled:
+            raise
         except Exception:
-            pass
-        return None
+            return None
+
 
     @staticmethod
     def _describe_rotation(mode, angle):
@@ -3778,258 +3678,21 @@ class RotateBatchDialog(QDialog):
 
     validate_destination = _shared_transform_validate_destination
 
-    def selected_destination(self):
-        resolved, _err = self.validate_destination()
-        return resolved or ''
+    selected_destination = _shared_transform_selected_destination
 
-    def choose_destination(self):
-        import os
-
-        typed = self.destination_entry.text().strip()
-        initial = (
-            typed if typed and os.path.isdir(typed)
-            else os.path.dirname(self.rows[0]['path']) if self.rows else ''
-        )
-        selected = QFileDialog.getExistingDirectory(
-            self,
-            'Choose rotation destination',
-            initial,
-        )
-        if selected:
-            self.destination_entry.setText(selected)
-            self.update_output_controls()
+    destination_chooser_title = 'Choose rotation destination'
+    choose_destination = _shared_transform_choose_destination
 
     update_output_controls = _shared_transform_update_output_controls
 
     def build_review_plan(self):
-        import os
-        from kim_jpeg_lossless import plan_lossless_transform, verify_rotate_plan
-        from kim_preview import absolute, allocate_derivative, base_entry, finish_entry
-        from kim_destination import CollisionSkippedError, CollisionBlockedError
-
-        policy = self.selected_policy()
-        directory, dest_error = self.validate_destination()
-        if dest_error:
-            return None, [], [dest_error]
-
-        selected = {absolute(row['path']) for row in self.rows}
-        reserved = set()
-        seen = set()
-        entries = []
-        excluded_entries = []
-        review_rows = []
-        errors = []
-        collision_blocked = False
-
-        for row in self.rows:
-            angle = self.selected_angle(row)
-            if angle == 'SKIP':
-                excluded_entries.append({
-                    'source': row['path'],
-                    'status': 'skip',
-                    'reason': 'Skipped by user',
-                })
-                continue
-
-            source = row['path']
-            rotation_label = self._describe_rotation(row['mode'], angle)
-            loss_plan = None
-            target = None
-            row_error = None
-            collision_skip = None
-
-            try:
-                entry = base_entry(source, preserve_alias=(policy == 'create'))
-                entry['atime_ns'] = os.lstat(entry['source']).st_atime_ns
-                source_identity = tuple(entry['identity'][:2])
-                if source_identity in seen:
-                    raise ValueError('Repeated source identity')
-                seen.add(source_identity)
-
-                cached_plan = row.get('loss_plan')
-                if (
-                    cached_plan is not None
-                    and row.get('loss_plan_key') == (tuple(entry['identity'][:5]), angle)
-                ):
-                    loss_plan = cached_plan
-                else:
-                    loss_plan = plan_lossless_transform(
-                        entry['source'],
-                        '-auto-orient' if angle == 'EXIF' else '-rotate',
-                        '' if angle == 'EXIF' else angle,
-                    )
-
-                if loss_plan.method == 'blocked' or loss_plan.preservation_class == 'Blocked':
-                    raise ValueError(loss_plan.blocked_reason or loss_plan.reason or 'Auxiliary content cannot be safely preserved')
-
-                if policy == 'overwrite':
-                    target = entry['source']
-                else:
-                    from kim_transform import transform_filename_seed
-
-                    action = 'EXIF' if angle == 'EXIF' else 'rotate'
-                    dest_dir = directory or os.path.dirname(entry['source'])
-                    proposed = os.path.join(
-                        dest_dir,
-                        transform_filename_seed(entry['source'], action, self.naming),
-                    )
-                    target, _ = allocate_derivative(
-                        entry['source'],
-                        os.path.basename(proposed),
-                        os.path.dirname(proposed),
-                        reserved,
-                        collision_policy=self.collision_policy,
-                    )
-                    if absolute(target) in selected:
-                        raise ValueError('Output aliases a selected source')
-
-                entry['angle'] = angle
-                entry['method'] = loss_plan.method
-                entry['method_summary'] = loss_plan.summary
-                entry['method_reason'] = loss_plan.reason
-                entry['exif_orientation'] = loss_plan.exif_orientation
-                entry['preservation_class'] = loss_plan.preservation_class
-                if loss_plan.warnings:
-                    entry['warnings'] = list(loss_plan.warnings)
-                if loss_plan.preservation is not None:
-                    entry['preservation'] = loss_plan.preservation
-                finish_entry(entry, target, policy)
-                entries.append(entry)
-            except CollisionSkippedError as exc:
-                collision_skip = str(exc)
-                target = None
-
-                excluded_entries.append({
-                    'source': entry['source'],
-                    'identity': entry['identity'],
-                    'status': 'skip',
-                    'reason': collision_skip,
-                    'collision_skip': True,
-                })
-
-            except CollisionBlockedError as exc:
-                collision_blocked = True
-                row_error = str(exc)
-                errors.append(f'{os.path.basename(source)}: {exc}')
-
-            except Exception as exc:
-                row_error = str(exc)
-                errors.append(f'{os.path.basename(source)}: {exc}')
-
-            orig_dims = row.get('orig_dims')
-            if orig_dims is None and loss_plan and loss_plan.raw_width > 0 and loss_plan.raw_height > 0:
-                orig_dims = (loss_plan.raw_width, loss_plan.raw_height)
-            result_dims = self._planned_dimensions(orig_dims, angle, loss_plan)
-
-            review_rows.append({
-                'source': source,
-                'original': row.get('source'),
-                'result': (
-                    None if collision_skip else row.get('output_image')
-                ),
-                'orig_dims': orig_dims,
-                'result_dims': result_dims,
-                'angle': angle,
-                'rotation_label': rotation_label,
-                'method': loss_plan.method if loss_plan else row.get('method', 'reencode'),
-                'method_summary': loss_plan.summary if loss_plan else row.get('method_summary', 'JPEG re-encoding'),
-                'method_reason': loss_plan.reason if loss_plan else row.get('method_reason', ''),
-                'preservation_class': (
-                    'Blocked' if row_error
-                    else (loss_plan.preservation_class if loss_plan else 'Ready')
-                ),
-                'warnings': list(loss_plan.warnings) if loss_plan and not row_error else [],
-                'target': target,
-                'policy': policy,
-                'error': row_error,
-                'collision_skip': collision_skip,
-            })
-
-        if not entries or collision_blocked:
-            return None, review_rows, errors
-
-        plan = {
-            'operation': 'rotate-batch',
-            'policy': policy,
-            'total': len(entries),
-            'config': {'destination': directory or ''},
-            'entries': entries,
-            'excluded_entries': excluded_entries,
-        }
-        try:
-            verify_rotate_plan(plan)
-        except Exception as exc:
-            errors.append(str(exc))
-            return None, review_rows, errors
-
-        return plan, review_rows, errors
+        return _build_transform_review_plan(self, 'rotate-batch')
 
     def update_state(self):
-        if not hasattr(self, 'apply'):
-            return
-
-        _resolved, dest_error = self.validate_destination()
-
-        if self.pending:
-            completed = len(self.rows) - len(self.pending)
-            self.apply.setEnabled(False)
-            self.status.setText(
-                f'Inspecting images: {completed} of {len(self.rows)}'
-                + (' — invalid destination' if dest_error else '')
-            )
-            return
-
-        active = [
-            row for row in self.rows
-            if self.selected_angle(row) != 'SKIP'
-        ]
-        skipped_count = len(self.rows) - len(active)
-        blocked_rows = [
-            row for row in active
-            if row.get('method') == 'blocked'
-        ]
-        ready_rows = [
-            row for row in active
-            if row.get('method') != 'blocked'
-        ]
-        preview_failed = [
-            row for row in ready_rows
-            if row['error'] or row['result_error']
-        ]
-
-        self.apply.setEnabled(
-            bool(ready_rows)
-            and dest_error is None
-        )
-
-        parts = [f'{len(ready_rows)} Ready']
-        if skipped_count:
-            parts.append(f'{skipped_count} Skipped')
-        if blocked_rows:
-            parts.append(f'{len(blocked_rows)} Blocked')
-        summary = '; '.join(parts) + '.'
-        if preview_failed:
-            noun = 'preview' if len(preview_failed) == 1 else 'previews'
-            summary += f' {len(preview_failed)} {noun} unavailable.'
-        if dest_error:
-            summary += ' Invalid destination.'
-        self.status.setText(summary)
+        _update_transform_state(self, self.selected_angle)
 
     def accept(self):
-        from kim_preview import identity
-
-        for row in self.rows:
-            if self.selected_angle(row) != 'SKIP' and row['source'] is not None and not row['error']:
-                try:
-                    if identity(row['path']) != row['stamp']:
-                        raise ValueError('Image changed since preview')
-                except Exception as exc:
-                    row['result_error'] = str(exc)
-                    row['result'].setToolTip(str(exc))
-
-        self.update_state()
-
-        if self.apply.isEnabled():
+        if _validate_transform_preview_sources(self, self.selected_angle):
             super().accept()
 
 
@@ -4420,13 +4083,13 @@ class RotateReviewDialog(QDialog):
             return
 
         if directory == self.destination:
-            self.destination_dirty = False
+            self.destination_dirty = True
+            self.apply_button.setEnabled(False)
+            if not self.validate_review_plan():
+                return
             self.destination_controls.set_current(directory)
-
-            self.apply_button.setEnabled(
-                self.plan is not None
-                and bool(self.plan.get('entries'))
-            )
+            self.destination_dirty = False
+            self.apply_button.setEnabled(bool(self.plan.get('entries')))
             return
 
         self.destination_dirty = True
@@ -4437,17 +4100,12 @@ class RotateReviewDialog(QDialog):
         # Its old plan and preview worker cannot authorize output.
         self.done(132)
 
-    def approve_changes(self):
-        from PySide6.QtWidgets import QMessageBox
+    def validate_review_plan(self):
         from kim_jpeg_lossless import verify_rotate_plan
-
-        if self.destination_dirty:
-            self.apply_button.setEnabled(False)
-            return
 
         if self.plan is None:
             self.apply_button.setEnabled(False)
-            return
+            return False
 
         verifier = self.plan_verifier or verify_rotate_plan
         try:
@@ -4456,22 +4114,34 @@ class RotateReviewDialog(QDialog):
             self.apply_button.setEnabled(False)
             self.summary.setText(f'Approved plan is no longer valid: {exc}. Go Back and review again.')
             self.summary.setVisible(True)
+            return False
+        return True
+
+    def approve_changes(self):
+        if self.destination_dirty:
+            self.apply_button.setEnabled(False)
+            return
+        if not self.validate_review_plan():
             return
 
-        if self.policy == 'overwrite':
-            confirmation = QMessageBox.warning(
-                self,
-                'Confirm overwriting originals',
-                'Replace the selected original images?\n\n'
-                'This operation cannot be undone. '
-                'No backup copies will be created.',
-                QMessageBox.Yes | QMessageBox.Cancel,
-                QMessageBox.Cancel,
-            )
-            if confirmation != QMessageBox.Yes:
-                return
+        if self.policy == 'overwrite' and not confirm_original_replacement(self):
+            return
 
         self.accept()
+
+
+def confirm_original_replacement(parent):
+    from PySide6.QtWidgets import QMessageBox
+
+    return QMessageBox.warning(
+        parent,
+        'Confirm overwriting originals',
+        'Replace the selected original images?\n\n'
+        'This operation cannot be undone. '
+        'No backup copies will be created.',
+        QMessageBox.Yes | QMessageBox.Cancel,
+        QMessageBox.Cancel,
+    ) == QMessageBox.Yes
 
 
 def _capture_transform_request(dialog, operation):
@@ -4994,520 +4664,25 @@ class FlipBatchDialog(QDialog):
 
     validate_destination = _shared_transform_validate_destination
 
-    def selected_destination(self):
-        resolved, _err = self.validate_destination()
-        return resolved or ''
+    selected_destination = _shared_transform_selected_destination
 
-    def choose_destination(self):
-        import os
-
-        typed = self.destination_entry.text().strip()
-        initial = (
-            typed if typed and os.path.isdir(typed)
-            else os.path.dirname(self.rows[0]['path']) if self.rows else ''
-        )
-        selected = QFileDialog.getExistingDirectory(
-            self,
-            'Choose flip destination',
-            initial,
-        )
-        if selected:
-            self.destination_entry.setText(selected)
-            self.update_output_controls()
+    destination_chooser_title = 'Choose flip destination'
+    choose_destination = _shared_transform_choose_destination
 
     update_output_controls = _shared_transform_update_output_controls
 
     def build_review_plan(self):
-        import os
-        from kim_jpeg_lossless import plan_lossless_transform
-        from kim_preview import absolute, allocate_derivative, base_entry, finish_entry
-        from kim_destination import CollisionSkippedError, CollisionBlockedError
-
-        policy = self.selected_policy()
-        directory, dest_error = self.validate_destination()
-        if dest_error:
-            return None, [], [dest_error]
-
-        selected = {absolute(row['path']) for row in self.rows}
-        reserved = set()
-        seen = set()
-        entries = []
-        excluded_entries = []
-        review_rows = []
-        errors = []
-        collision_blocked = False
-
-        for row in self.rows:
-            mode = row['mode']
-            if mode == 'SKIP':
-                excluded_entries.append({
-                    'source': row['path'],
-                    'status': 'skip',
-                    'reason': 'Skipped by user',
-                })
-                continue
-
-            source = row['path']
-            action_label = self._describe_flip(mode)
-            loss_plan = None
-            target = None
-            row_error = None
-            collision_skip = None
-
-            try:
-                entry = base_entry(source, preserve_alias=(policy == 'create'))
-                entry['atime_ns'] = os.lstat(entry['source']).st_atime_ns
-                source_identity = tuple(entry['identity'][:2])
-                if source_identity in seen:
-                    raise ValueError('Repeated source identity')
-                seen.add(source_identity)
-
-                cached_plan = row.get('loss_plan')
-                if (
-                    cached_plan is not None
-                    and row.get('loss_plan_key') == (tuple(entry['identity'][:5]), mode)
-                ):
-                    loss_plan = cached_plan
-                else:
-                    loss_plan = plan_lossless_transform(entry['source'], '-' + mode)
-
-                if loss_plan.method == 'blocked' or loss_plan.preservation_class == 'Blocked':
-                    raise ValueError(loss_plan.blocked_reason or loss_plan.reason or 'Auxiliary content cannot be safely preserved')
-
-                if policy == 'overwrite':
-                    target = entry['source']
-                else:
-                    candidate = self.candidates.get(source) if mode == self.preset else None
-                    if candidate:
-                        proposed = (
-                            os.path.join(directory, os.path.basename(candidate))
-                            if directory
-                            else candidate
-                        )
-                    else:
-                        from kim_transform import transform_filename_seed
-
-                        dest_dir = directory or os.path.dirname(entry['source'])
-                        proposed = os.path.join(
-                            dest_dir,
-                            transform_filename_seed(entry['source'], mode, self.naming),
-                        )
-                    target, _ = allocate_derivative(
-                        entry['source'],
-                        os.path.basename(proposed),
-                        os.path.dirname(proposed),
-                        reserved,
-                        collision_policy=self.collision_policy,
-                    )
-                    if absolute(target) in selected:
-                        raise ValueError('Output aliases a selected source')
-
-                entry['flip'] = mode
-                entry['method'] = loss_plan.method
-                entry['method_summary'] = loss_plan.summary
-                entry['method_reason'] = loss_plan.reason
-                entry['exif_orientation'] = loss_plan.exif_orientation
-                entry['preservation_class'] = loss_plan.preservation_class
-                if loss_plan.warnings:
-                    entry['warnings'] = list(loss_plan.warnings)
-                if loss_plan.preservation is not None:
-                    entry['preservation'] = loss_plan.preservation
-                finish_entry(entry, target, policy)
-                entries.append(entry)
-            except CollisionSkippedError as exc:
-                collision_skip = str(exc)
-                target = None
-
-                excluded_entries.append({
-                    'source': entry['source'],
-                    'identity': entry['identity'],
-                    'status': 'skip',
-                    'reason': collision_skip,
-                    'collision_skip': True,
-                })
-
-            except CollisionBlockedError as exc:
-                collision_blocked = True
-                row_error = str(exc)
-                errors.append(f'{os.path.basename(source)}: {exc}')
-
-            except Exception as exc:
-                row_error = str(exc)
-                errors.append(f'{os.path.basename(source)}: {exc}')
-
-            orig_dims = row.get('orig_dims')
-            if orig_dims is None and loss_plan and loss_plan.raw_width > 0 and loss_plan.raw_height > 0:
-                orig_dims = (loss_plan.raw_width, loss_plan.raw_height)
-            result_dims = (
-                (loss_plan.target_width, loss_plan.target_height)
-                if loss_plan and loss_plan.target_width > 0 and loss_plan.target_height > 0
-                else orig_dims
-            )
-
-            review_rows.append({
-                'source': source,
-                'original': row.get('source'),
-                'result': (
-                    None if collision_skip else row.get('output_image')
-                ),
-                'orig_dims': orig_dims,
-                'result_dims': result_dims,
-                'mode': mode,
-                'rotation_label': action_label,
-                'method': loss_plan.method if loss_plan else row.get('method', 'reencode'),
-                'method_summary': loss_plan.summary if loss_plan else row.get('method_summary', 'JPEG re-encoding'),
-                'method_reason': loss_plan.reason if loss_plan else row.get('method_reason', ''),
-                'preservation_class': (
-                    'Blocked' if row_error
-                    else (loss_plan.preservation_class if loss_plan else 'Ready')
-                ),
-                'warnings': list(loss_plan.warnings) if loss_plan and not row_error else [],
-                'target': target,
-                'policy': policy,
-                'error': row_error,
-                'collision_skip': collision_skip,
-            })
-
-        if not entries or collision_blocked:
-            return None, review_rows, errors
-
-        plan = {
-            'operation': 'transform',
-            'policy': policy,
-            'total': len(entries),
-            'config': {'flip': self.preset, 'destination': directory or ''},
-            'entries': entries,
-            'excluded_entries': excluded_entries,
-        }
-        try:
-            verify_flip_plan(plan)
-        except Exception as exc:
-            errors.append(str(exc))
-            return None, review_rows, errors
-
-        return plan, review_rows, errors
+        return _build_transform_review_plan(self, 'transform')
 
     def update_state(self):
-        if not hasattr(self, 'apply'):
-            return
-
-        _resolved, dest_error = self.validate_destination()
-
-        if self.pending:
-            completed = len(self.rows) - len(self.pending)
-            self.apply.setEnabled(False)
-            self.status.setText(
-                f'Inspecting images: {completed} of {len(self.rows)}'
-                + (' — invalid destination' if dest_error else '')
-            )
-            return
-
-        active = [row for row in self.rows if row['mode'] != 'SKIP']
-        skipped_count = len(self.rows) - len(active)
-        blocked_rows = [
-            row for row in active
-            if row.get('method') == 'blocked'
-        ]
-        ready_rows = [
-            row for row in active
-            if row.get('method') != 'blocked'
-        ]
-        preview_failed = [
-            row for row in ready_rows
-            if row['error'] or row['result_error']
-        ]
-
-        self.apply.setEnabled(
-            bool(ready_rows)
-            and dest_error is None
-        )
-
-        parts = [f'{len(ready_rows)} Ready']
-        if skipped_count:
-            parts.append(f'{skipped_count} Skipped')
-        if blocked_rows:
-            parts.append(f'{len(blocked_rows)} Blocked')
-        summary = '; '.join(parts) + '.'
-        if preview_failed:
-            noun = 'preview' if len(preview_failed) == 1 else 'previews'
-            summary += f' {len(preview_failed)} {noun} unavailable.'
-        if dest_error:
-            summary += ' Invalid destination.'
-        self.status.setText(summary)
+        _update_transform_state(self, lambda row: row['mode'])
 
     def accept(self):
-        from kim_preview import identity
-
-        for row in self.rows:
-            if row['mode'] != 'SKIP' and row['source'] is not None and not row['error']:
-                try:
-                    if identity(row['path']) != row['stamp']:
-                        raise ValueError('Image changed since preview')
-                except Exception as exc:
-                    row['result_error'] = str(exc)
-                    row['result'].setToolTip(str(exc))
-
-        self.update_state()
-        if self.apply.isEnabled():
+        if _validate_transform_preview_sources(
+            self, lambda row: row['mode']
+        ):
             super().accept()
 
-
-
-class FlipSourceLabel(QLabel):
-    """Keep the source extension visible, with its complete path in a tooltip."""
-
-    def __init__(self, path):
-        self.filename = Path(path).name
-        super().__init__(self.filename)
-        self.setTextFormat(Qt.PlainText)
-        self.setToolTip(str(path))
-        self.setAccessibleName(self.filename)
-        self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
-
-    def resizeEvent(self, event):
-        super().resizeEvent(event)
-        self.setText(self.fontMetrics().elidedText(
-            self.filename, Qt.ElideMiddle, self.contentsRect().width()))
-
-
-class FlipReviewDialog(QDialog):
-    """Review a batch flip using bounded, read-only thumbnails."""
-
-    def __init__(self, files, operation, require_output_plan=False):
-        super().__init__()
-
-        if operation not in ('flip', 'flop') or not files:
-            raise ValueError('Invalid Flip review selection')
-
-        self.operation = operation
-        self.require_output_plan = require_output_plan
-        self.output_plan = None
-        self.rows = []
-        self.pending = []
-
-        self.setWindowTitle(review_title('Flip and Flop'))
-        # Match the initial height to the batch rather than
-        # reserving a large, mostly empty scroll area.
-        # Four or more images use a bounded scrolling window.
-        visible_rows = min(len(files), 4)
-        self.resize(
-            830,
-            min(740, 195 + 165 * visible_rows)
-        )
-
-        outer = QVBoxLayout(self)
-
-        description = (
-            'Flip vertically (top to bottom)'
-            if operation == 'flip'
-            else 'Flop horizontally (left to right)'
-        )
-
-        heading = QLabel(
-            f'{len(files)} selected ' + ('image. ' if len(files) == 1 else 'images. ') +
-            f'Planned operation: {description}. '
-            'Image dimensions remain unchanged.'
-        )
-        heading.setWordWrap(True)
-        outer.addWidget(heading)
-
-        note = QLabel(
-            'Review the original and resulting images below. '
-            'Originals remain unchanged. Review the exact output names '
-            'and destinations before applying.'
-        )
-        note.setWordWrap(True)
-        outer.addWidget(note)
-
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
-        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-
-        container = QWidget()
-        listing = QGridLayout(container)
-        listing.setContentsMargins(8, 8, 8, 8)
-        listing.setHorizontalSpacing(12)
-        listing.setVerticalSpacing(10)
-        for column in range(2):
-            listing.setColumnMinimumWidth(column, 280)
-            listing.setColumnStretch(column, 1)
-        for column, title in enumerate(('Original', 'Planned')):
-            listing.addWidget(QLabel(title), 0, column, Qt.AlignHCenter)
-
-        for index, path in enumerate(files):
-            name = FlipSourceLabel(path)
-
-            original = QLabel('Inspecting…')
-            result = QLabel('Inspecting…')
-            source_directory = QLabel(str(Path(path).absolute().parent))
-            source_directory.setToolTip(source_directory.text())
-            result_name = QLabel()
-            result_directory = QLabel()
-            method_label = QLabel('')
-            for label in (source_directory, result_name, result_directory, method_label):
-                label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
-                label.setWordWrap(True)
-                label.setTextFormat(Qt.PlainText)
-                label.setTextInteractionFlags(Qt.TextSelectableByMouse)
-            for widget in (original, result):
-                widget.setFixedSize(180, 130)
-                widget.setAlignment(Qt.AlignCenter)
-
-            # Share all rows so wrapping never offsets the preview pair.
-            row = 1 + index * 5
-            listing.addWidget(name, row, 0, Qt.AlignTop)
-            listing.addWidget(result_name, row, 1, Qt.AlignTop)
-            listing.addWidget(original, row + 1, 0, Qt.AlignHCenter)
-            listing.addWidget(result, row + 1, 1, Qt.AlignHCenter)
-            listing.addWidget(source_directory, row + 2, 0, Qt.AlignTop)
-            listing.addWidget(result_directory, row + 2, 1, Qt.AlignTop)
-            listing.addWidget(method_label, row + 3, 1, Qt.AlignTop)
-            if index < len(files) - 1:
-                separator = QFrame()
-                separator.setFrameShape(QFrame.HLine)
-                listing.addWidget(separator, row + 4, 0, 1, 2)
-
-            self.rows.append({
-                'path': path,
-                'source_name': name,
-                'source_directory': source_directory,
-                'original': original,
-                'result': result,
-                'result_name': result_name,
-                'result_directory': result_directory,
-                'method_label': method_label,
-                'method': 'reencode',
-                'target': None,
-                'stamp': None,
-                'ready': False,
-                'error': None,
-            })
-
-        # Keep rows at the top. The scroll area itself manages
-        # any remaining space when the dialog is resized.
-        listing.setAlignment(Qt.AlignTop)
-        scroll.setWidget(container)
-        outer.addWidget(scroll, 1)
-
-        self.status = QLabel('Inspecting selected images…')
-        outer.addWidget(self.status)
-
-        buttons = QHBoxLayout()
-        self.apply, _, _ = review_buttons(buttons, self.accept, self.reject)
-        self.apply.setEnabled(False)
-        outer.addLayout(buttons)
-
-        self.pending = list(self.rows)
-        QTimer.singleShot(0, self.load_next)
-
-    def load_next(self):
-        if not self.pending:
-            self.update_state()
-            return
-
-        row = self.pending.pop(0)
-
-        try:
-            from kim_photo_selection import read_thumbnail
-
-            image, stamp = read_thumbnail(
-                row['path'],
-                QSize(180, 130),
-                auto_orient=False
-            )
-
-            if image.isNull():
-                raise ValueError(
-                    'No supported source thumbnail decoder'
-                )
-
-            result = image.mirrored(
-                self.operation == 'flop',
-                self.operation == 'flip'
-            )
-
-            for label, value in (
-                (row['original'], image),
-                (row['result'], result),
-            ):
-                if value is None or value.isNull():
-                    continue
-                pixmap = QPixmap.fromImage(value)
-                if pixmap.isNull() or label.size().isEmpty():
-                    continue
-                label.setPixmap(
-                    pixmap.scaled(
-                        label.size(),
-                        Qt.KeepAspectRatio,
-                        Qt.SmoothTransformation
-                    )
-                )
-
-            row['stamp'] = stamp
-            from kim_jpeg_lossless import plan_lossless_transform
-
-            loss_plan = plan_lossless_transform(row['path'], '-' + self.operation)
-            row['method'] = loss_plan.method
-            row['method_label'].setText(loss_plan.summary)
-            row['method_label'].setToolTip(loss_plan.reason)
-            row['ready'] = True
-
-        except Exception as exc:
-            row['error'] = str(exc)
-            row['original'].setText('Preview unavailable')
-            row['result'].setText('Blocked')
-            row['result'].setToolTip(str(exc))
-
-        self.update_state()
-
-        if self.pending:
-            QTimer.singleShot(0, self.load_next)
-
-    def update_state(self):
-        ready = sum(row['ready'] for row in self.rows)
-        blocked = sum(bool(row['error']) for row in self.rows)
-
-        self.apply.setEnabled(
-            bool(self.rows)
-            and ready == len(self.rows)
-            and not blocked
-            and not self.pending
-            and (not self.require_output_plan or self.output_plan is not None)
-        )
-
-        self.status.setText(
-            f'{ready} ready, {blocked} blocked, '
-            f'{len(self.pending)} awaiting inspection. '
-            'No files have been modified.'
-        )
-
-    def accept(self):
-        # Reject approval if a source changed after its preview.
-        from kim_preview import identity
-
-        for row in self.rows:
-            if row['ready'] and not row['error']:
-                try:
-                    if identity(row['path']) != row['stamp']:
-                        raise ValueError(
-                            'Image changed since preview'
-                        )
-                except Exception as exc:
-                    row['error'] = str(exc)
-                    row['result'].setToolTip(str(exc))
-
-        self.update_state()
-
-        if self.require_output_plan and self.output_plan is not None:
-            try:
-                verify_flip_plan(self.output_plan)
-            except Exception as exc:
-                self.output_plan = None
-                self.update_state()
-                self.status.setText(f'Output plan changed: {exc}. Review again.')
-
-        if self.apply.isEnabled():
-            super().accept()
 
 
 def resize_output_review(
@@ -5527,6 +4702,7 @@ def resize_output_review(
     from kim_recipe_image import planned_geometry
     from kim_review_ui import (
         DestinationControls,
+        DestinationReviewLifecycle,
         configure_image_review_table,
         fit_review_rows,
         compact_review_dialog,
@@ -5641,6 +4817,8 @@ def resize_output_review(
     reviewed_identities = {}
     reviewed_destinations = {}
     displayed_records = []
+    inspection_complete = False
+    inspection_closing = False
     geometry_cache = {}
 
     def inspect_dimensions(source):
@@ -5733,7 +4911,7 @@ def resize_output_review(
             detail = (
                 f"{len(frames)} frames. First-frame sizes "
                 "are displayed in the table.\\n"
-                + "\\n".join(
+                + "\n".join(
                     f"Frame {index}: {a} -> {b}"
                     for index, (a, b) in enumerate(
                         frames[:20], 1
@@ -5753,9 +4931,12 @@ def resize_output_review(
             unchanged,
         )
 
-    def prepare_records():
+    def prepare_records(emit):
         prepared = []
-        for source, target, status, note in records:
+        source_identities = {}
+        destination_identities = {}
+
+        for row, (source, target, status, note) in enumerate(records):
             from kim_process import checkpoint
             checkpoint()
 
@@ -5776,7 +4957,7 @@ def resize_output_review(
                     ) = inspect_dimensions(source)
 
                     reviewed_source = logical_absolute(source)
-                    reviewed_identities[reviewed_source] = source_stamp
+                    source_identities[reviewed_source] = source_stamp
 
                     if unchanged:
                         display_status = "Skipped"
@@ -5794,7 +4975,7 @@ def resize_output_review(
                             source_stamp,
                         )
 
-                        reviewed_destinations[reviewed_source] = (
+                        destination_identities[reviewed_source] = (
                             target_snapshot(logical_absolute(target))
                         )
 
@@ -5815,18 +4996,11 @@ def resize_output_review(
                 dimension_detail,
             ))
 
-        return prepared
+            emit(row, prepared[-1])
 
-    try:
-        prepared = prepare_review_in_background(
-            dialog,
-            "Resize",
-            prepare_records,
-        )
-    except InterruptedError:
-        return 130
+        return prepared, source_identities, destination_identities
 
-    for row, record in enumerate(prepared):
+    def populate_review_row(row, record):
         (
             source,
             target,
@@ -5845,14 +5019,14 @@ def resize_output_review(
             display_status,
         )
 
-        displayed_records.append((
+        displayed_records[row] = (
             source,
             target,
             display_status,
             display_note,
-        ))
+        )
 
-        tooltip = "\\n".join(
+        tooltip = "\n".join(
             filter(None, (
                 source,
                 target,
@@ -5868,6 +5042,26 @@ def resize_output_review(
 
         if display_status == "Skipped":
             style_resize_skipped(table, row)
+
+    # The complete review UI exists before qualification starts.
+    # Pending observations can never authorize publication.
+    for row, (source, target, status, note) in enumerate(records):
+        displayed_records.append((
+            source,
+            target,
+            "Pending",
+            "Inspecting image…",
+        ))
+
+        populate_review_row(row, (
+            source,
+            target,
+            "Pending",
+            "Inspecting image…",
+            "Pending",
+            "Pending",
+            "",
+        ))
 
     configure_resize_dimension_table(table)
 
@@ -5889,10 +5083,10 @@ def resize_output_review(
         for record in displayed_records
     )
 
-    blocked = len(displayed_records) - ready - skipped
+    blocked = 0
 
     summary = QLabel(
-        resize_status_summary(ready, skipped, blocked)
+        f"Inspecting images: 0 of {len(records)}"
     )
     summary.setWordWrap(True)
     layout.addWidget(summary)
@@ -5921,11 +5115,11 @@ def resize_output_review(
             message += " " + note
 
         if target:
-            message += "\\nOutput: " + target
+            message += "\nOutput: " + target
 
         messages.append(message)
 
-    details.setPlainText("\\n\\n".join(messages))
+    details.setPlainText("\n\n".join(messages))
 
     details.hide()
     details_button.setText("Show details")
@@ -6142,6 +5336,13 @@ def resize_output_review(
         if preview_state["closing"]:
             return
 
+        if not inspection_complete:
+            set_preview_images(
+                QImage(), QImage(),
+                "Inspecting images…",
+            )
+            return
+
         preview_state["generation"] += 1
         preview_state["requested"] = None
         preview_timer.stop()
@@ -6273,7 +5474,12 @@ def resize_output_review(
     buttons = QHBoxLayout()
 
     def can_apply():
-        return ready > 0 and (policy == "create" or blocked == 0)
+        return (
+            inspection_complete
+            and not inspection_closing
+            and ready > 0
+            and (policy == "create" or blocked == 0)
+        )
 
     def approve_changes():
         if not can_apply() or not apply_button.isEnabled():
@@ -6308,18 +5514,8 @@ def resize_output_review(
                 compact_review_dialog(dialog)
                 return
 
-        if policy == "overwrite":
-            confirmation = QMessageBox.warning(
-                dialog,
-                "Confirm overwriting originals",
-                "Replace the selected original images?\n\n"
-                "This operation cannot be undone. "
-                "No backup copies will be created.",
-                QMessageBox.Yes | QMessageBox.Cancel,
-                QMessageBox.Cancel,
-            )
-            if confirmation != QMessageBox.Yes:
-                return
+        if policy == "overwrite" and not confirm_original_replacement(dialog):
+            return
 
         nonlocal approved_plan
         try:
@@ -6363,10 +5559,39 @@ def resize_output_review(
     def submit_destination(proposed):
         nonlocal destination
 
+        if not inspection_complete or inspection_closing:
+            return
+
         if proposed == destination:
+            try:
+                for source, target, status, _ in displayed_records:
+                    if status == "Blocked":
+                        continue
+
+                    source_key = logical_absolute(source)
+
+                    if tuple(identity(source_key)) != tuple(
+                        reviewed_identities[source_key]
+                    ):
+                        raise ValueError(
+                            "Source changed since review opened: " + source
+                        )
+
+                    if status == "Ready" and target_snapshot(
+                        logical_absolute(target)
+                    ) != reviewed_destinations[source_key]:
+                        raise ValueError(
+                            "Destination changed since review: " + target
+                        )
+
+            except Exception as exc:
+                destination_controls.feedback.setText(str(exc))
+                apply_button.setEnabled(False)
+                return False
+
             destination_controls.set_current(proposed)
             apply_button.setEnabled(can_apply())
-            return
+            return True
 
         apply_button.setEnabled(False)
 
@@ -6383,7 +5608,7 @@ def resize_output_review(
 
         except Exception as exc:
             destination_controls.feedback.setText(str(exc))
-            return
+            return False
 
         displayed_records[:] = updated
 
@@ -6438,19 +5663,183 @@ def resize_output_review(
 
         table._adaptive_columns.fit()
         apply_button.setEnabled(can_apply())
+        return True
 
     if policy == "create":
-        destination_controls.edited.connect(
-            lambda: apply_button.setEnabled(False)
-        )
-
-        destination_controls.submitted.connect(
-            submit_destination
+        destination_lifecycle = DestinationReviewLifecycle(
+            destination_controls,
+            dialog,
+            invalidate=lambda: apply_button.setEnabled(False),
+            replan=submit_destination,
+            unchanged=lambda: submit_destination(destination),
         )
 
         destination_controls.entry.editingFinished.connect(
-            destination_controls.submit
+            destination_lifecycle.submit
         )
+
+    from kim_review_ui import ReviewPreparationWorker
+    from PySide6.QtCore import Qt as ReviewQt
+
+    preparation = ReviewPreparationWorker(
+        dialog,
+        prepare_records,
+    )
+
+    completed_rows = set()
+
+    destination_controls.setEnabled(False)
+    details_button.setEnabled(False)
+    details.hide()
+
+    def receive_prepared_row(row, record):
+        if inspection_closing:
+            return
+
+        populate_review_row(row, record)
+        completed_rows.add(row)
+
+        summary.setText(
+            f"Inspecting images: "
+            f"{len(completed_rows)} of {len(records)}"
+        )
+
+    def preparation_finished():
+        nonlocal inspection_complete
+        nonlocal ready, skipped, blocked
+
+        if inspection_closing:
+            return
+
+        preparation.wait()
+
+        if (
+            preparation.error is not None
+            or preparation.result is None
+            or preparation.was_cancelled
+        ):
+            summary.setText(
+                "Review preparation failed. "
+                "Cancel or return to Settings."
+            )
+
+            details.setPlainText(
+                str(
+                    preparation.error
+                    or "Inspection cancelled."
+                )
+            )
+
+            details_button.setEnabled(True)
+            details_button.setVisible(True)
+            apply_button.setEnabled(False)
+            return
+
+        prepared, identities, destinations = preparation.result
+
+        if len(prepared) != len(records):
+            summary.setText(
+                "Incomplete review. Reopen Review Changes."
+            )
+            return
+
+        # Authoritative result transfer happens only after
+        # the worker has stopped. Reapply every final row.
+        table.setUpdatesEnabled(False)
+
+        try:
+            for row, record in enumerate(prepared):
+                populate_review_row(row, record)
+
+            reviewed_identities.clear()
+            reviewed_identities.update(identities)
+
+            reviewed_destinations.clear()
+            reviewed_destinations.update(destinations)
+
+        finally:
+            table.setUpdatesEnabled(True)
+
+        ready = sum(
+            record[2] == "Ready"
+            for record in displayed_records
+        )
+
+        skipped = sum(
+            record[2] == "Skipped"
+            for record in displayed_records
+        )
+
+        blocked = len(displayed_records) - ready - skipped
+
+        summary.setText(
+            resize_status_summary(ready, skipped, blocked)
+        )
+
+        messages = []
+
+        for source, target, status, note in displayed_records:
+            message = f"{os.path.basename(source)}: {status}."
+
+            if note:
+                message += " " + note
+
+            if target:
+                message += "\nOutput: " + target
+
+            messages.append(message)
+
+        details.setPlainText("\n\n".join(messages))
+        details_button.setEnabled(True)
+        details_button.setVisible(bool(messages))
+
+        inspection_complete = True
+
+        destination_controls.setEnabled(True)
+        apply_button.setEnabled(can_apply())
+
+        table._adaptive_columns.fit()
+        fit_review_rows(table)
+
+        first_ready = next(
+            (
+                row for row, record in enumerate(displayed_records)
+                if record[2] == "Ready"
+            ),
+            -1,
+        )
+
+        if first_ready >= 0:
+            table.selectRow(first_ready)
+
+        select_preview()
+
+    def stop_preparation():
+        nonlocal inspection_closing
+        inspection_closing = True
+
+        if preparation.isRunning():
+            preparation.stop()
+
+    def start_preparation():
+        if not inspection_closing:
+            preparation.start()
+
+    preparation.entry_ready.connect(
+        receive_prepared_row,
+        ReviewQt.QueuedConnection,
+    )
+
+    preparation.finished.connect(
+        preparation_finished,
+        ReviewQt.QueuedConnection,
+    )
+
+    dialog.finished.connect(
+        lambda _: stop_preparation()
+    )
+
+    QTimer.singleShot(0, start_preparation)
 
     settings = QSettings("KIMng", "ResizeReviewV2")
     restore_review_geometry(dialog, settings, (950, 560))
@@ -6500,6 +5889,7 @@ def resize_output_review(
             'destination': destination,
         }
     finally:
+        stop_preparation()
         stop_resize_preview()
 
         shiboken6.delete(dialog)
@@ -6847,10 +6237,10 @@ def run_convert_workflow(destination, files, *, preset_request=None):
                     'Inspecting changed sources…'
                 )
 
-                settings.worker = ConvertSettingsInspection(
+                settings.worker = SourceHeaders(
                     settings.files, settings
                 )
-                settings.worker.inspected.connect(
+                settings.worker.header_progress.connect(
                     settings.update_convert_inspection
                 )
                 settings.worker.finished.connect(

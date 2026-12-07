@@ -1100,6 +1100,8 @@ def verify_encoded_still_image(
     timeout=60,
 ):
     """Fully decode a staged still image and verify its output."""
+    import os
+    from kim_process import open_inspection_fd
 
     if expected_coder.upper() == "JXL":
         from kim_process import source_token
@@ -1133,17 +1135,11 @@ def verify_encoded_still_image(
             "Encoder produced no output"
         )
 
-    with stage_path.open("rb") as stream:
-        completed = run_process(
-            [
-                "identify",
-                "-regard-warnings",
-                "+ping",
-                "-format",
-                "%m %w %h %n\\n",
-                "-",
-            ],
-            stdin=stream,
+    with os.fdopen(open_inspection_fd(stage_path), "rb") as stream:
+        completed = inspect_image_descriptor(
+            stream.fileno(),
+            fields='%m %w %h %n\\n',
+            full_decode=True,
             timeout=timeout,
         )
 
@@ -1266,15 +1262,15 @@ def retain_exact_icc_profile(
             "Cannot safely restore an invalid ICC profile"
         )
 
-    result = run_process(
-        [
-            "identify",
-            "-regard-warnings",
-            "+ping",
-            "-format",
-            "%[colorspace]",
-            str(destination),
-        ],
+    from kim_process import source_token
+
+    inspection_target = Path(destination)
+
+    result = inspect_image_source(
+        inspection_target,
+        source_token(inspection_target.lstat()),
+        fields="%[colorspace]",
+        full_decode=True,
         timeout=timeout,
     )
 
@@ -1436,18 +1432,398 @@ def parse_decoded_image_records(data):
     return tuple(records)
 
 
+def _decode_image_descriptor(
+    fd,
+    *,
+    fields="%m|%w|%h\n",
+    full_decode=False,
+    operand="-",
+    limits=(),
+    env=None,
+    timeout=180,
+    regard_warnings=True,
+):
+    """Inspect an already protected, caller-owned image descriptor.
+
+    The caller retains responsibility for descriptor identity,
+    source identity and operation-specific eligibility.
+
+    Every general ImageMagick image inspection uses this transport.
+    The descriptor remains open for subsequent container validation.
+    """
+    import os
+    from kim_process import checkpoint, run_process
+
+    checkpoint()
+
+    import fcntl
+
+    if not hasattr(os, "O_NOATIME"):
+        raise ValueError(
+            "Protected image inspection is unavailable"
+        )
+
+    if not (
+        fcntl.fcntl(fd, fcntl.F_GETFL)
+        & os.O_NOATIME
+    ):
+        raise ValueError(
+            "Image inspection requires a protected O_NOATIME descriptor"
+        )
+
+    arguments = ["identify", *limits]
+
+    if regard_warnings:
+        arguments.append("-regard-warnings")
+
+    arguments.extend((
+        "+ping" if full_decode else "-ping",
+        "-format", fields,
+        operand,
+    ))
+
+    with os.fdopen(
+        os.dup(fd), "rb", buffering=0
+    ) as stream:
+        stream.seek(0)
+
+        result = run_process(
+            arguments,
+            stdin=stream,
+            timeout=timeout,
+            env=env,
+        )
+
+    checkpoint()
+    return result
+
+
+# Cache only compatible header observations, not complete
+# pixel verification or operation-specific eligibility.
+from collections import OrderedDict as _InspectionCache
+from threading import RLock as _InspectionLock
+
+_IMAGE_OBSERVATIONS = _InspectionCache()
+_IMAGE_OBSERVATION_LOCK = _InspectionLock()
+_IMAGE_OBSERVATION_LIMIT = 1024
+
+_OBSERVATION_FIELDS = (
+    "%m", "%w", "%h", "%n", "%[orientation]",
+)
+
+_OBSERVATION_FORMAT = "|".join(_OBSERVATION_FIELDS) + "\n"
+
+# Explicit compatible output projections. Other formats
+# retain their existing decoder behavior.
+_OBSERVATION_PROJECTIONS = {
+    "%m|%w|%h\n": (0, 1, 2),
+    "%m|%w|%h|%[orientation]\n": (0, 1, 2, 4),
+    "%m|%w|%h|%n\n": (0, 1, 2, 3),
+    "%m|%w|%h|%n|%[orientation]\n": (0, 1, 2, 3, 4),
+    "%m %w %h %n\n": (0, 1, 2, 3),
+    "%m %w %h\n": (0, 1, 2),
+    "%w|%h|%[orientation]\n": (1, 2, 4),
+    "%w %h": (1, 2),
+}
+
+
+def inspect_image_descriptor(
+    fd,
+    *,
+    fields="%m|%w|%h\n",
+    full_decode=False,
+    operand="-",
+    limits=(),
+    env=None,
+    timeout=180,
+    regard_warnings=True,
+):
+    """Return protected image observations or qualified full decoding.
+
+    Compatible header queries share a bounded identity-bound
+    observation. Full decoding and restricted/custom decoder
+    requests always execute their own required qualification.
+    """
+    import fcntl
+    import os
+    import stat
+    import subprocess
+
+    from kim_process import checkpoint
+
+    checkpoint()
+
+    if not (
+        hasattr(os, "O_NOATIME")
+        and fcntl.fcntl(fd, fcntl.F_GETFL) & os.O_NOATIME
+    ):
+        raise ValueError(
+            "Image inspection requires a protected O_NOATIME descriptor"
+        )
+
+    # ImageMagick accepts either a literal newline or the
+    # escaped newline in an identify format string.
+    normalized = fields.replace("\\n", "\n")
+
+    projection = _OBSERVATION_PROJECTIONS.get(normalized)
+
+    options = dict(
+        fields=fields,
+        full_decode=full_decode,
+        operand=operand,
+        limits=limits,
+        env=env,
+        timeout=timeout,
+        regard_warnings=regard_warnings,
+    )
+
+    if (
+        projection is None
+        or full_decode
+        or operand != "-"
+        or limits
+        or env is not None
+        or not regard_warnings
+    ):
+        return _decode_image_descriptor(fd, **options)
+
+    def descriptor_stamp():
+        info = os.fstat(fd)
+
+        if not stat.S_ISREG(info.st_mode):
+            raise ValueError(
+                "Image inspection requires a regular file"
+            )
+
+        return (
+            info.st_dev,
+            info.st_ino,
+            info.st_size,
+            info.st_mtime_ns,
+            info.st_ctime_ns,
+            info.st_mode,
+            info.st_uid,
+            info.st_gid,
+            info.st_nlink,
+        )
+
+    expected = descriptor_stamp()
+
+    with _IMAGE_OBSERVATION_LOCK:
+        observed = _IMAGE_OBSERVATIONS.get(expected)
+
+        if observed is not None:
+            _IMAGE_OBSERVATIONS.move_to_end(expected)
+
+    if observed is None:
+        result = _decode_image_descriptor(
+            fd,
+            fields=_OBSERVATION_FORMAT,
+            timeout=timeout,
+        )
+
+        if descriptor_stamp() != expected:
+            raise ValueError(
+                "Source changed during image observation"
+            )
+
+        if result.returncode or result.stderr:
+            # Preserve the previous diagnostic behavior
+            # when the expanded observation is unsupported.
+            return _decode_image_descriptor(fd, **options)
+
+        try:
+            records = tuple(
+                tuple(line.split("|"))
+                for line in result.stdout.decode(
+                    "ascii"
+                ).splitlines()
+            )
+
+            if not records or len(records) > 10000:
+                raise ValueError("Invalid frame inventory")
+
+            for record in records:
+                if (
+                    len(record) != 5
+                    or not record[0].isalnum()
+                    or any(
+                        not value.isdecimal()
+                        or int(value) <= 0
+                        for value in record[1:4]
+                    )
+                    or record[4] not in (
+                        "Undefined",
+                        "TopLeft", "TopRight",
+                        "BottomRight", "BottomLeft",
+                        "LeftTop", "RightTop",
+                        "RightBottom", "LeftBottom",
+                    )
+                ):
+                    raise ValueError(
+                        "Invalid expanded image observation"
+                    )
+
+        except (UnicodeError, ValueError):
+            return _decode_image_descriptor(fd, **options)
+
+        observed = records
+
+        # Avoid retaining huge frame inventories in memory.
+        # The invocation's existing Resize cache can still
+        # retain those observations where necessary.
+        if len(observed) <= 64:
+            with _IMAGE_OBSERVATION_LOCK:
+                _IMAGE_OBSERVATIONS[expected] = observed
+                _IMAGE_OBSERVATIONS.move_to_end(expected)
+
+                while (
+                    len(_IMAGE_OBSERVATIONS)
+                    > _IMAGE_OBSERVATION_LIMIT
+                ):
+                    _IMAGE_OBSERVATIONS.popitem(last=False)
+
+    checkpoint()
+
+    if descriptor_stamp() != expected:
+        raise ValueError(
+            "Source changed since image observation"
+        )
+
+    separator = "|" if "|" in normalized else " "
+
+    projected = "\n".join(
+        separator.join(
+            record[index]
+            for index in projection
+        )
+        for record in observed
+    )
+
+    if normalized.endswith("\n"):
+        projected += "\n"
+
+    return subprocess.CompletedProcess(
+        args=("identify", "<shared image observation>"),
+        returncode=0,
+        stdout=projected.encode("ascii"),
+        stderr=b"",
+    )
+
+
+
+
+def inspect_image_source(
+    source,
+    expected_identity,
+    *,
+    fields="%m|%w|%h\n",
+    full_decode=False,
+    operand="-",
+    limits=(),
+    env=None,
+    timeout=180,
+    regard_warnings=True,
+):
+    """Shared identity-verified decoder boundary for selected images."""
+    import os
+    from kim_process import (
+        checkpoint,
+        open_inspection_fd,
+        source_token,
+        check_source,
+    )
+
+    source = Path(source)
+    expected = tuple(expected_identity[:5])
+
+    checkpoint()
+    check_source(source, expected)
+
+    fd = open_inspection_fd(source)
+
+    try:
+        if source_token(os.fstat(fd)) != expected:
+            raise ValueError(
+                "Source changed before image inspection"
+            )
+
+        result = inspect_image_descriptor(
+            fd,
+            fields=fields,
+            full_decode=full_decode,
+            operand=operand,
+            limits=limits,
+            env=env,
+            timeout=timeout,
+            regard_warnings=regard_warnings,
+        )
+
+        if source_token(os.fstat(fd)) != expected:
+            raise ValueError(
+                "Source changed during image inspection"
+            )
+    finally:
+        os.close(fd)
+
+    check_source(source, expected)
+    checkpoint()
+
+    return result
+
+
+def inspect_pdf_raster(path):
+    """Inspect a private PDF-derived image using the shared decoder."""
+    import subprocess
+    from pathlib import Path
+    from kim_process import source_token
+
+    path = Path(path)
+
+    observation = inspect_image_source(
+        path,
+        source_token(path.lstat()),
+        fields="%m %w %h",
+        regard_warnings=False,
+        timeout=180,
+    )
+
+    return subprocess.CompletedProcess(
+        args=observation.args,
+        returncode=observation.returncode,
+        stdout=observation.stdout.decode(
+            "utf-8", errors="replace"
+        ),
+        stderr=observation.stderr.decode(
+            "utf-8", errors="replace"
+        ),
+    )
+
+
+
 def inspect_protected_image(
     source,
     expected_identity,
     *,
     full_decode=False,
+    include_orientation=False,
     timeout=180,
 ):
-    """Inspect an identity-bound image through protected stdin."""
+    """Inspect an identity-bound image through protected stdin.
+
+    Ordinary callers receive format, width and height records.
+    Orientation-aware callers receive a fourth field.
+
+    Header observations never imply that all pixels were decoded.
+    Full decoding remains an explicit qualification requirement.
+    """
 
     import tempfile
 
-    if protected_jxl_signature(source, expected_identity):
+    if (
+        not include_orientation
+        and protected_jxl_signature(source, expected_identity)
+    ):
         with tempfile.TemporaryDirectory(
             prefix="kimng-jxl-inspection."
         ) as temporary:
@@ -1460,19 +1836,34 @@ def inspect_protected_image(
             return (("JXL", width, height),)
 
 
-    result = run_protected_image_encoder(
+    output_format = (
+        "%m|%w|%h|%[orientation]\\n"
+        if include_orientation
+        else "%m|%w|%h\\n"
+    )
+
+    result = inspect_image_source(
         source,
         expected_identity,
-        [
-            "identify",
-            "-regard-warnings",
-            "+ping" if full_decode else "-ping",
-            "-format",
-            "%m|%w|%h\\n",
-            "-",
-        ],
+        fields=output_format,
+        full_decode=full_decode,
         timeout=timeout,
     )
+
+    if (
+        result.returncode
+        and Path(source).suffix.lower() in (
+            ".tga", ".icb", ".vda", ".vst"
+        )
+    ):
+        result = inspect_image_source(
+            source,
+            expected_identity,
+            fields=output_format,
+            full_decode=full_decode,
+            operand="TGA:-",
+            timeout=timeout,
+        )
 
     if result.returncode:
         diagnostic = result.stderr.decode(
@@ -1495,9 +1886,53 @@ def inspect_protected_image(
             or "Cannot safely inspect image"
         )
 
-    return parse_decoded_image_records(
-        result.stdout
-    )
+    if not include_orientation:
+        return parse_decoded_image_records(
+            result.stdout
+        )
+
+    records = []
+
+    for line in result.stdout.decode("ascii").splitlines():
+        fields = line.split("|")
+
+        if len(fields) != 4:
+            raise ValueError(
+                "Invalid orientation-aware image observation"
+            )
+
+        coder, width, height = parse_decoded_image_records(
+            "|".join(fields[:3])
+        )[0]
+
+        orientation = fields[3]
+
+        if orientation not in (
+            "Undefined",
+            "TopLeft", "TopRight",
+            "BottomRight", "BottomLeft",
+            "LeftTop", "RightTop",
+            "RightBottom", "LeftBottom",
+        ):
+            raise ValueError(
+                "Unrecognized image orientation"
+            )
+
+        records.append(
+            (coder, width, height, orientation)
+        )
+
+        if len(records) > 10000:
+            raise ValueError(
+                "Excessive source frame count"
+            )
+
+    if not records:
+        raise ValueError(
+            "Decoder returned no image observations"
+        )
+
+    return tuple(records)
 
 
 def inspect_protected_icc(
@@ -2182,6 +2617,8 @@ def _verify_encoded_frames(
     timeout=60,
 ):
     """Fully decode every frame of a staged output and verify format and geometry."""
+    import os
+    from kim_process import open_inspection_fd
     from kim_process import checkpoint, run_process
 
     checkpoint()
@@ -2190,17 +2627,11 @@ def _verify_encoded_frames(
     if not stage_path.is_file() or stage_path.stat().st_size <= 0:
         raise ValueError("Encoder produced no output.")
 
-    with stage_path.open("rb") as stream:
-        completed = run_process(
-            [
-                "identify",
-                "-regard-warnings",
-                "+ping",
-                "-format",
-                "%m|%w|%h\\n",
-                "-",
-            ],
-            stdin=stream,
+    with os.fdopen(open_inspection_fd(stage_path), "rb") as stream:
+        completed = inspect_image_descriptor(
+            stream.fileno(),
+            fields='%m|%w|%h\\n',
+            full_decode=True,
             timeout=timeout,
         )
 
@@ -2516,13 +2947,11 @@ def _encode_animated_gif(entry, destination, config, *, timeout=180):
         raise ValueError("Animated GIF conversion requires a multi-frame GIF source.")
     expected_dims = [(w, h) for _, w, h in source_records]
 
-    anim_before_res = run_protected_image_encoder(
+    anim_before_res = inspect_image_source(
         source,
         expected,
-        [
-            "identify", "-regard-warnings", "+ping",
-            "-format", "%T|%D|%W|%H|%X|%Y\\n", "-",
-        ],
+        fields="%T|%D|%W|%H|%X|%Y\\n",
+        full_decode=True,
         timeout=timeout,
     )
     if anim_before_res.returncode:
@@ -2562,15 +2991,15 @@ def _encode_animated_gif(entry, destination, config, *, timeout=180):
 
     _verify_encoded_frames(destination, "GIF", expected_dims, timeout=timeout)
 
-    with destination.open("rb") as stream:
-        anim_after_res = run_process(
-            [
-                "identify", "-regard-warnings", "+ping",
-                "-format", "%T|%D|%W|%H|%X|%Y\\n", "-",
-            ],
-            stdin=stream,
-            timeout=timeout,
-        )
+    from kim_process import source_token
+
+    anim_after_res = inspect_image_source(
+        destination,
+        source_token(destination.lstat()),
+        fields="%T|%D|%W|%H|%X|%Y\\n",
+        full_decode=True,
+        timeout=timeout,
+    )
     if anim_after_res.returncode:
         raise ValueError("Cannot validate output GIF animation timing.")
     anim_after = anim_after_res.stdout.decode("ascii", errors="replace").strip()
@@ -3201,6 +3630,8 @@ def inspect_resize_preservation(source, expected_identity):
 
 def encode_resized_image(source, identity, destination, config):
     """Write and verify resized pixels in caller-owned scratch space."""
+    import os
+    from kim_process import open_inspection_fd
     import re
 
     from kim_process import has_apng_control_chunk, open_inspection_fd, run_process, stage
@@ -3215,16 +3646,25 @@ def encode_resized_image(source, identity, destination, config):
     suffix = source.suffix[1:].upper()
     expected_format = _RESIZE_ALIASES.get(suffix, format_class(suffix))
     fmt = r"%m %w %h\n"
-    identify = ["identify", "-regard-warnings", "+ping", "-format", fmt]
     operand = "-"
     if has_apng_control_chunk(open_inspection_fd(source)):
         raise ValueError("Animated PNG cannot be resized safely")
 
     stage("Inspecting source frames")
-    inspected = run_protected_image_encoder(source, identity, [*identify, operand])
+    inspected = inspect_image_source(
+        source, identity,
+        fields=fmt,
+        full_decode=True,
+        operand=operand,
+    )
     if inspected.returncode and suffix in {"TGA", "ICB", "VDA", "VST"}:
         operand = "TGA:-"
-        inspected = run_protected_image_encoder(source, identity, [*identify, operand])
+        inspected = inspect_image_source(
+            source, identity,
+            fields=fmt,
+            full_decode=True,
+            operand=operand,
+        )
     originals = _decode_raster_frame_records(inspected)
     source_format = originals[0][0]
     expected_format = expected_format or source_format
@@ -3249,8 +3689,16 @@ def encode_resized_image(source, identity, destination, config):
 
     stage("Verifying resized image")
     read_output = "TGA:-" if expected_format == "TGA" else "-"
-    with destination.open("rb") as stream:
-        actual = _decode_raster_frame_records(run_process([*identify, read_output], stdin=stream, timeout=180))
+    with os.fdopen(open_inspection_fd(destination), "rb") as stream:
+        actual = _decode_raster_frame_records(
+            inspect_image_descriptor(
+                stream.fileno(),
+                fields=fmt,
+                full_decode=True,
+                operand=read_output,
+                timeout=180,
+            )
+        )
         stream.seek(0)
         if icc:
             output_profile = run_process(["exiftool", "-b", "-ICC_Profile", "-"], stdin=stream, timeout=180)
@@ -3341,6 +3789,8 @@ def _transform_profiles(result):
 def encode_reviewed_transform(plan, entry, destination):
     """Run only the saved method in the selected image's approved plan."""
     import os
+    from kim_process import open_inspection_fd
+    import os
     from kim_jpeg_lossless import execute_lossless_transform, execute_preserved_transform
     from kim_process import has_apng_control_chunk, open_inspection_fd, run_process, stage
 
@@ -3351,13 +3801,23 @@ def encode_reviewed_transform(plan, entry, destination):
     method = entry["method"]
     if has_apng_control_chunk(open_inspection_fd(source)):
         raise ValueError("Animated PNG cannot be transformed safely")
-    identify = ["identify", "-regard-warnings", "+ping", "-format", r"%m %w %h\n"]
+    fmt = r"%m %w %h\n"
     with_targa_hint = source.suffix.lower() in (".tga", ".icb", ".vda", ".vst")
     operand = "-"
-    result = run_protected_image_encoder(source, identity, [*identify, operand])
+    result = inspect_image_source(
+        source, identity,
+        fields=fmt,
+        full_decode=True,
+        operand=operand,
+    )
     if result.returncode and with_targa_hint:
         operand = "TGA:-"
-        result = run_protected_image_encoder(source, identity, [*identify, operand])
+        result = inspect_image_source(
+            source, identity,
+            fields=fmt,
+            full_decode=True,
+            operand=operand,
+        )
     originals = _decode_raster_frame_records(result)
     coder = originals[0][0]
     if any(frame[0] != coder for frame in originals):
@@ -3396,8 +3856,16 @@ def encode_reviewed_transform(plan, entry, destination):
                     raise ValueError("Unexpected geometry for the reviewed orthogonal transform")
 
     stage("Verifying transformed image")
-    with destination.open("rb") as stream:
-        actual = _decode_raster_frame_records(run_process([*identify, operand], stdin=stream, timeout=180))
+    with os.fdopen(open_inspection_fd(destination), "rb") as stream:
+        actual = _decode_raster_frame_records(
+            inspect_image_descriptor(
+                stream.fileno(),
+                fields=fmt,
+                full_decode=True,
+                operand=operand,
+                timeout=180,
+            )
+        )
     if (
         len(actual) != len(originals) or any(frame[0] != coder for frame in actual)
         or [f"{width} {height}" for _, width, height in actual] != expected

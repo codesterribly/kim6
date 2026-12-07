@@ -734,6 +734,21 @@ def create_job_progress_dialog(
             self.accounting.hide()
             layout.addWidget(self.accounting)
 
+            layout.setAlignment(Qt.AlignTop)
+
+            for widget in (
+                self.label,
+                self.source_directory,
+                self.bar,
+                self.status_label,
+                self.accounting,
+            ):
+                policy = widget.sizePolicy()
+                policy.setVerticalPolicy(QSizePolicy.Maximum)
+                widget.setSizePolicy(policy)
+
+            accounting_layout.setVerticalSpacing(4)
+
             btn_row = QHBoxLayout()
             btn_row.setContentsMargins(0, 4, 0, 0)
             btn_row.addStretch(1)
@@ -753,24 +768,10 @@ def create_job_progress_dialog(
         def _fit_visible_progress(self):
             layout = self.layout()
 
-            if self.source_directory.isVisible():
-                margins = layout.contentsMargins()
-
-                available = max(
-                    1,
-                    self.width() - margins.left() - margins.right(),
-                )
-
-                required = self.source_directory.heightForWidth(
-                    available
-                )
-
-                self.source_directory.setMinimumHeight(
-                    max(
-                        self.source_directory.fontMetrics().height(),
-                        required,
-                    )
-                )
+            # Reset previously calculated constraints before
+            # measuring the current visible content.
+            self.setMinimumHeight(0)
+            self.source_directory.setMinimumHeight(0)
 
             layout.invalidate()
             layout.activate()
@@ -779,15 +780,17 @@ def create_job_progress_dialog(
             height = minimum.height()
 
             if layout.hasHeightForWidth():
-                height = max(
-                    height,
-                    layout.heightForWidth(self.width()),
-                )
+                required = layout.heightForWidth(self.width())
+                if required >= 0:
+                    height = max(height, required)
+
+            height = max(height, self.minimumSizeHint().height())
 
             self.setMinimumHeight(height)
 
-            if self.height() < height:
+            if self.height() != height:
                 self.resize(self.width(), height)
+
         def setLabelText(self,text): self.label.setText(text)
         def setStatusText(self, text):
             self.status_label.setText(text)

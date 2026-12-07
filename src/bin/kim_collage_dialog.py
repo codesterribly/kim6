@@ -1,11 +1,10 @@
 #!/usr/bin/env python3
 """Single-window Qt 6 configuration for KIMng's existing collage renderer."""
-from kim_dialog_buttons import style_button_box
+from kim_dialog_buttons import style_button_box, configure_review_button
 
 import os
 import re
 import sys
-from pathlib import Path
 
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QColorDialog, QDialog,
@@ -24,35 +23,33 @@ from kim_create_dialog import (
 
 
 
-def main():
-    if len(sys.argv) < 3:
-        return 2
-
-    destination = Path(sys.argv[1])
-    pictures = sys.argv[2:]
+def collect_collage_plan(pictures):
+    approved = None
 
     app = QApplication.instance() or QApplication(sys.argv)
     # KIMNG_COLLAGE_ORDERED_SELECTION_V1
     dialog = OrderedImageDialog()
     dialog.setWindowTitle("KIMng - Create collage")
-    dialog.setMinimumWidth(680)
-    dialog.resize(780, 760)
+    dialog.setMinimumWidth(880)
+    dialog.resize(1200, 780)
 
-    layout = QVBoxLayout(dialog)
+    outer, splitter, left, layout = (
+        dialog.creation_splitter_layout()
+    )
 
     instruction = QLabel(
         "Images appear in composition order. "
         "Drag rows or use Move Up / Move Down to reorder."
     )
     instruction.setWordWrap(True)
-    layout.addWidget(instruction)
 
     dialog.ordered = CreationImages(dialog, "Collage")
-    layout.addWidget(dialog.ordered)
+    dialog.ordered.use_expanding_image_list()
+    left.addWidget(dialog.ordered, 1)
 
     selection_status = QLabel()
     selection_status.setWordWrap(True)
-    layout.addWidget(selection_status)
+    left.addWidget(selection_status)
 
     form = QFormLayout()
     layout.addLayout(form)
@@ -193,6 +190,7 @@ def main():
 
     initial_dir = os.path.dirname(os.path.abspath(pictures[0]))
     output = QLineEdit(os.path.join(initial_dir, "collage.png"))
+    output.setCursorPosition(0)
     browse = QPushButton("Browse…")
 
     output_layout.addWidget(output)
@@ -216,7 +214,7 @@ def main():
             message = (
                 f'Output exists. Proposed filename: {candidate}'
                 if requested != candidate
-                else f'Planned output: {candidate}'
+                else ''
             )
         except (OSError, ValueError) as exc:
             message = str(exc)
@@ -246,9 +244,9 @@ def main():
 
     preview_image = QLabel()
     preview_image.setAlignment(Qt.AlignCenter)
-    preview_image.setFixedHeight(184)
+    preview_image.setMinimumHeight(200)
     preview_image.setAccessibleName("Approximate collage composition")
-    layout.addWidget(preview_image)
+    layout.addWidget(preview_image, 1)
 
     preview_note = QLabel(
         "Approximate layout using available thumbnails. "
@@ -257,12 +255,19 @@ def main():
     preview_note.setWordWrap(True)
     layout.addWidget(preview_note)
 
-    def refresh_preview(*_):
+    def refresh_preview(*_, target=None):
+        target = preview_image if target is None else target
         paths = dialog.ordered.ordered_paths()
         count = len(paths)
 
+        preview_width, preview_height = (
+            dialog.preview_canvas_size(target)
+        )
+
         image = QImage(
-            560, 180, QImage.Format_ARGB32_Premultiplied
+            preview_width,
+            preview_height,
+            QImage.Format_ARGB32_Premultiplied,
         )
         image.fill(QColor("#e5e5e5"))
 
@@ -286,21 +291,32 @@ def main():
         else:
             cw, ch = 3840, 2560
 
-        ratio = cw / ch
-        if ratio > 0:
-            display_width = min(540.0, 170.0 * ratio)
-            display_height = display_width / ratio
-            if display_height > 170.0:
-                display_height = 170.0
-                display_width = display_height * ratio
-        else:
-            display_width, display_height = 260.0, 170.0
+        display_width, display_height = (
+            dialog.preview_page_geometry(target, cw, ch)
+        )
+
+        painter.end()
+
+        image = QImage(
+            max(1, int(display_width)),
+            max(1, int(display_height)),
+            QImage.Format_ARGB32_Premultiplied,
+        )
+
+        image.fill(Qt.transparent)
+
+        painter = QPainter(image)
+        painter.setRenderHint(QPainter.Antialiasing, True)
+        painter.setRenderHint(
+            QPainter.SmoothPixmapTransform,
+            True,
+        )
 
         area = QRectF(
-            (560.0 - display_width) / 2,
-            (180.0 - display_height) / 2,
-            display_width,
-            display_height,
+            0,
+            0,
+            image.width(),
+            image.height(),
         )
 
         background_value = (
@@ -333,7 +349,7 @@ def main():
                 area, Qt.AlignCenter, "Add images to preview"
             )
             painter.end()
-            preview_image.setPixmap(QPixmap.fromImage(image))
+            target.setPixmap(QPixmap.fromImage(image))
             return
 
         selected_layout = design.currentData()
@@ -410,8 +426,8 @@ def main():
                     ))
 
         else:
-            # Scattered placement uses random geometry in the
-            # renderer. This preview is deliberately schematic.
+            # Scattered rotation angles are frozen before review.
+            # This configuration preview is deliberately schematic.
             columns = max(1, min(4, count))
             rows = (count + columns - 1) // columns
 
@@ -425,6 +441,23 @@ def main():
                     0.94 / columns,
                     0.94 / rows,
                 ))
+
+        maximum_width = max(
+            (slot[2] * area.width() for slot in slots),
+            default=1,
+        )
+
+        maximum_height = max(
+            (slot[3] * area.height() for slot in slots),
+            default=1,
+        )
+
+        stream = dialog.creation_stream(
+            paths,
+            maximum_width,
+            maximum_height,
+            key=selected_layout,
+        )
 
         def draw_tile(index, slot):
             sx, sy, sw, sh = slot
@@ -457,7 +490,7 @@ def main():
 
             painter.fillRect(content, QColor("#999999"))
 
-            thumbnail = dialog.ordered.thumbnails.get(paths[index])
+            thumbnail = stream.image(paths[index])
 
             if thumbnail is not None and not thumbnail.isNull():
                 iw = thumbnail.width()
@@ -513,12 +546,12 @@ def main():
             draw_tile(index, slot)
 
         painter.end()
-        preview_image.setPixmap(QPixmap.fromImage(image))
+        target.setPixmap(QPixmap.fromImage(image))
 
         if selected_layout == "scattered":
             note = (
-                "Illustrative preview. Scattered/Polaroid uses "
-                "randomized positions during final rendering."
+                "Illustrative preview. Scattered/Polaroid rotation "
+                "angles are selected before review and retained for rendering."
             )
         else:
             note = (
@@ -528,8 +561,8 @@ def main():
 
         if shuffle.isChecked():
             note += (
-                " Shuffle is enabled, so final image order "
-                "will be randomized."
+                " Shuffle will rearrange the image list before "
+                "Review Changes."
             )
 
         preview_note.setText(note)
@@ -550,8 +583,24 @@ def main():
     for widget in (shadow, shuffle):
         widget.toggled.connect(refresh_preview)
 
-    dialog.ordered.changed.connect(refresh_preview)
-    dialog.ordered.thumbnail_changed.connect(refresh_preview)
+    dialog.configure_responsive_preview(
+        preview_image,
+        refresh_preview,
+    )
+
+    dialog.configure_creation_renderer(
+        lambda target: refresh_preview(target=target)
+    )
+
+    preview_image.setMaximumHeight(16777215)
+
+    dialog.ordered.changed.connect(
+        dialog.schedule_creation_preview
+    )
+
+    dialog.ordered.thumbnail_changed.connect(
+        dialog.schedule_creation_preview
+    )
 
     refresh_preview()
 
@@ -561,10 +610,10 @@ def main():
     style_button_box(buttons)
 
     dialog.create = buttons.button(QDialogButtonBox.Ok)
-    dialog.create.setText("Create")
+    configure_review_button(dialog.create)
 
-    dialog.add_source_notice(layout)
-    layout.addWidget(buttons)
+    dialog.add_source_notice(outer)
+    outer.addWidget(buttons)
 
     def update_selection(*_):
         paths = dialog.ordered.ordered_paths()
@@ -591,11 +640,12 @@ def main():
             and dialog.finish_result is None
         )
 
-    dialog.ordered.changed.connect(update_selection)
+    dialog.bind_creation_updates(update_selection)
     dialog.ordered.add_paths(pictures)
     update_selection()
 
     def accept():
+        nonlocal approved
         previous_target = displayed_target
         update_selection()
 
@@ -669,48 +719,74 @@ def main():
             )
             return
 
-        values = [
-            design.currentData(),
-            dimensions,
-            placement.currentData(),
-            str(spacing.value()),
-            borders.currentData(),
-            color,
-            "true" if shadow.isChecked() else "false",
-            displayed_target,
-            "true" if shuffle.isChecked() else "false",
-            *selected_images,
-        ]
 
-        # Final source advisories and identities are checked before
-        # returning approved, ordered paths to the renderer.
+        import random
+        from kim_composition import freeze_collage_settings
+
         try:
-            if not dialog.source_notice.approve(selected_images):
+            if shuffle.isChecked():
+                paths = list(selected_images)
+                random.SystemRandom().shuffle(paths)
+                QMessageBox.information(
+                    dialog,
+                    "Shuffled image order",
+                    "The selected images will now be rearranged. "
+                    "Review their order before creating the collage."
+                )
+
+                # Move existing items without reinspecting originals.
+                widget = dialog.ordered.images
+                items = {}
+                while widget.count():
+                    item = widget.takeItem(0)
+                    items[item.data(Qt.UserRole)] = item
+                for path in paths:
+                    widget.addItem(items[path])
+
+                shuffle.setChecked(False)
+                refresh_preview()
                 return
 
-            destination.write_bytes(
-                b"".join(
-                    os.fsencode(value) + b"\0"
-                    for value in values
-                )
+            settings = freeze_collage_settings({
+                "layout": design.currentData(),
+                "canvas": dimensions,
+                "fit": placement.currentData(),
+                "gap": spacing.value(),
+                "frame": borders.currentData(),
+                "background": color,
+                "shadow": shadow.isChecked(),
+            }, len(selected_images))
+
+            plan = dialog.review_creation_file(
+                "Collage", displayed_target, ("png",),
+                (
+                    ("Layout:", design.currentText()),
+                    ("Canvas:", dimensions),
+                    ("Placement:", placement.currentText()),
+                    ("Frame:", borders.currentText()),
+                    ("Spacing:", str(spacing.value())),
+                    ("Background:", color),
+                    ("Shadow:", "Yes" if shadow.isChecked() else "No"),
+                    ("Order:", "As displayed"),
+                ),
             )
 
-        except (OSError, ValueError) as exc:
-            QMessageBox.warning(
-                dialog,
-                "Cannot approve collage settings",
-                str(exc),
-            )
+            if plan is None:
+                return
+
+            plan["settings"] = settings
+            approved = plan
+            dialog.done(QDialog.Accepted)
             return
 
-        # OrderedImageDialog owns worker shutdown and cancellation.
-        dialog.done(QDialog.Accepted)
+        except (OSError, ValueError) as exc:
+            QMessageBox.warning(dialog, "Cannot approve collage", str(exc))
+            return
 
     buttons.accepted.connect(accept)
     buttons.rejected.connect(dialog.reject)
 
-    return 0 if dialog.exec() == QDialog.Accepted else 1
+    accepted = dialog.exec() == QDialog.Accepted
 
 
-if __name__ == "__main__":
-    sys.exit(main())
+    return approved if accepted else None

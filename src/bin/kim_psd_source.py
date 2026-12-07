@@ -135,7 +135,29 @@ def _stage_composite(path, directory, rgb, source_fd, document):
         decode = ['magick', *LIMITS, '-regard-warnings', 'psd:-[0]',
                   '+repage', '-compress', 'Zip', 'TIFF:' + temporary]
         source_command(decode)
-        record = command(['magick', 'identify', '-format', '%w|%h|%z|%[colorspace]\n', temporary]).decode().splitlines()
+        from kim_image_encoding import inspect_image_source
+        from kim_process import source_token
+
+        composite_path = Path(temporary)
+
+        observation = inspect_image_source(
+            composite_path,
+            source_token(composite_path.lstat()),
+            fields='%w|%h|%z|%[colorspace]\n',
+            full_decode=True,
+            regard_warnings=False,
+            timeout=180,
+        )
+
+        if observation.returncode or observation.stderr:
+            raise PSDError(
+                "Cannot verify Photoshop composite: "
+                + observation.stderr.decode(
+                    "utf-8", errors="replace"
+                ).strip()
+            )
+
+        record = observation.stdout.decode().splitlines()
         if len(record) != 1:
             raise PSDError('PSD did not produce exactly one composite')
         w, h, bits, colorspace = record[0].split('|')

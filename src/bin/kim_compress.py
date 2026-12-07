@@ -514,8 +514,8 @@ def run_compression_workflow(argv: list[str] | tuple[str, ...]) -> int:
 
                 output_dir = outcome.value
 
-                if outcome.approved_plan is not None:
-                    previous_plan = outcome.approved_plan
+                if outcome.draft_plan is not None:
+                    previous_plan = outcome.draft_plan
 
                 edit_settings = True
                 continue

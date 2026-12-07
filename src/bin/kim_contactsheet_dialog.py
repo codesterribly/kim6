@@ -1,15 +1,14 @@
 #!/usr/bin/env python3
 """KIMng Contact Sheet configuration dialog for Qt 6."""
-from kim_dialog_buttons import style_button_box
+from kim_dialog_buttons import style_button_box, configure_review_button
 
 import os
-import sys
 from pathlib import Path
 
 from PySide6.QtCore import Qt, QRectF
 from PySide6.QtGui import QColor, QImage, QPainter, QPixmap, QPen
 from PySide6.QtWidgets import (
-    QApplication, QComboBox, QDialog, QDialogButtonBox,
+    QComboBox, QDialog, QDialogButtonBox,
     QFileDialog, QFormLayout, QHBoxLayout, QLabel,
     QLineEdit, QPushButton,
 )
@@ -18,14 +17,12 @@ from kim_ui import tr
 from kim_create_dialog import (
     CreationImages,
     OrderedImageDialog,
-    write_creation_settings,
-)
+    )
 
 
 class ContactSheetDialog(OrderedImageDialog):
-    def __init__(self, settings_file, images):
+    def __init__(self, images):
         super().__init__()
-        self.settings_file = settings_file
         self.setWindowTitle('KIMng - Contact sheet')
         from PySide6.QtWidgets import QSizePolicy
         self.setMinimumWidth(800)
@@ -36,6 +33,7 @@ class ContactSheetDialog(OrderedImageDialog):
         )
 
         self.ordered = CreationImages(self, 'PDF Contact Sheet', single_frame=True)
+        self.ordered.use_expanding_image_list()
         left_layout.addWidget(self.ordered, 1)
         self.count = QLabel()
         left_layout.addWidget(self.count)
@@ -96,6 +94,7 @@ class ContactSheetDialog(OrderedImageDialog):
 
         source_dir = str(Path(images[0]).absolute().parent) if images else str(Path.home())
         self.output = QLineEdit(os.path.join(source_dir, 'contactsheet.pdf'))
+        self.output.setCursorPosition(0)
         browse = QPushButton('Browse…')
         row = QHBoxLayout()
         row.addWidget(self.output, 1)
@@ -112,8 +111,7 @@ class ContactSheetDialog(OrderedImageDialog):
 
         self.preview = QLabel()
         self.preview.setAlignment(Qt.AlignCenter)
-        self.preview.setMinimumHeight(160)
-        self.preview.setMaximumHeight(230)
+        self.preview.setMinimumHeight(220)
         self.preview.setMinimumWidth(0)
         self.preview.setSizePolicy(
             QSizePolicy.Ignored, QSizePolicy.Preferred
@@ -121,18 +119,19 @@ class ContactSheetDialog(OrderedImageDialog):
         self.preview.setAccessibleName(
             'Approximate contact sheet page preview'
         )
-        layout.addWidget(self.preview)
+        layout.addWidget(self.preview, 1)
 
         self.preview_note = QLabel(
             'Approximate first-page preview using cached thumbnails.'
         )
         self.preview_note.setWordWrap(True)
+        self.preview_note.setMinimumHeight(24)
         layout.addWidget(self.preview_note)
 
         buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         style_button_box(buttons)
         self.create = buttons.button(QDialogButtonBox.Ok)
-        self.create.setText('Create')
+        configure_review_button(self.create)
         self.add_source_notice(outer)
         outer.addWidget(buttons)
         browse.clicked.connect(self.choose_output)
@@ -140,8 +139,7 @@ class ContactSheetDialog(OrderedImageDialog):
         buttons.rejected.connect(self.reject)
         self.output.textChanged.connect(self.update_controls)
         self.heading.textChanged.connect(self.update_controls)
-        self.ordered.changed.connect(self.update_controls)
-        self.ordered.resized.connect(self.compact_image_list)
+        self.bind_creation_updates(self.update_controls)
 
         for widget in (
             self.paper, self.orientation, self.grid,
@@ -151,8 +149,17 @@ class ContactSheetDialog(OrderedImageDialog):
             widget.currentIndexChanged.connect(self.update_preview)
 
         self.heading.textChanged.connect(self.update_preview)
-        self.ordered.changed.connect(self.update_preview)
-        self.ordered.thumbnail_changed.connect(self.update_preview)
+        self.ordered.changed.connect(self.schedule_creation_preview)
+        self.configure_responsive_preview(
+            self.preview,
+            self.update_preview,
+        )
+
+        self.preview.setMaximumHeight(16777215)
+
+        self.ordered.thumbnail_changed.connect(
+            self.schedule_creation_preview
+        )
 
         self.ordered.add_paths(images)
         self.update_controls()
@@ -167,18 +174,6 @@ class ContactSheetDialog(OrderedImageDialog):
         """
         paths = self.ordered.ordered_paths()
 
-        image = QImage(
-            560, 220, QImage.Format_ARGB32_Premultiplied
-        )
-
-        image.fill(QColor("#dddddd"))
-
-        painter = QPainter(image)
-        painter.setRenderHint(QPainter.Antialiasing, True)
-        painter.setRenderHint(
-            QPainter.SmoothPixmapTransform, True
-        )
-
         paper = self.paper.currentData()
         landscape = self.orientation.currentData() == "landscape"
 
@@ -190,16 +185,35 @@ class ContactSheetDialog(OrderedImageDialog):
         if landscape:
             page_w, page_h = page_h, page_w
 
-        scale = min(520.0 / page_w, 208.0 / page_h)
+        width, height = self.preview_page_geometry(
+            self.preview,
+            page_w,
+            page_h,
+        )
 
-        width = page_w * scale
-        height = page_h * scale
-
-        page = QRectF(
-            (560.0 - width) / 2.0,
-            (220.0 - height) / 2.0,
+        image = QImage(
             width,
             height,
+            QImage.Format_ARGB32_Premultiplied,
+        )
+
+        image.fill(QColor("white"))
+
+        painter = QPainter(image)
+        painter.setRenderHint(
+            QPainter.Antialiasing,
+            True,
+        )
+        painter.setRenderHint(
+            QPainter.SmoothPixmapTransform,
+            True,
+        )
+
+        page = QRectF(
+            1,
+            1,
+            width - 2,
+            height - 2,
         )
 
         dark = self.background.currentData() == "black"
@@ -302,6 +316,12 @@ class ContactSheetDialog(OrderedImageDialog):
 
         capacity = cols * rows
 
+        self.prepare_composition_preview(
+            paths[:capacity],
+            cell_width * 2,
+            cell_height * 2,
+        )
+
         for index, path in enumerate(paths[:capacity]):
             col = index % cols
             row = index // cols
@@ -353,7 +373,7 @@ class ContactSheetDialog(OrderedImageDialog):
                 QColor("#707070" if dark else "#cccccc"),
             )
 
-            thumbnail = self.ordered.thumbnails.get(path)
+            thumbnail = self.ordered.preview_image(path)
 
             if thumbnail is not None and not thumbnail.isNull():
                 tw = thumbnail.width()
@@ -461,12 +481,8 @@ class ContactSheetDialog(OrderedImageDialog):
                 "Metadata captions are represented by placeholders."
             )
 
-        self.preview_note.setText(" ".join(notes))
+        self.preview_note.setText("Approximate first-page layout preview.")
 
-    def compact_image_list(self):
-        """Allow the image list to fill its available pane."""
-        self.ordered.images.setMinimumHeight(180)
-        self.ordered.images.setMaximumHeight(16777215)
 
     def choose_output(self):
         filename, _ = QFileDialog.getSaveFileName(
@@ -490,25 +506,46 @@ class ContactSheetDialog(OrderedImageDialog):
         target = self.approve_creation_target()
         if target is None:
             return
-        values = [
-            self.paper.currentData(), self.orientation.currentData(),
-            self.grid.currentData(), self.labels.currentData(),
-            self.fit.currentData(), self.background.currentData(),
-            self.dpi.currentData(), self.heading.text(), target,
-            self.font_size.currentData(), self.label_placement.currentData(),
-            *self.ordered.ordered_paths(),
-        ]
-        if write_creation_settings(self, self.settings_file, values):
-            self.done(QDialog.Accepted)
+        from kim_composition import (
+            CONTACT_CHOICES,
+            validate_contact_settings,
+        )
 
+        settings = {
+            name: getattr(self, name).currentData()
+            for name in CONTACT_CHOICES
+        }
 
-def main():
-    if len(sys.argv) < 3:
-        return 2
-    app = QApplication.instance() or QApplication(sys.argv)
-    dialog = ContactSheetDialog(sys.argv[1], sys.argv[2:])
-    return 0 if dialog.exec() == QDialog.Accepted else 130
+        settings["title"] = self.heading.text()
 
+        try:
+            validate_contact_settings(settings)
+        except ValueError as exc:
+            self.status.setText(str(exc))
+            return
 
-if __name__ == '__main__':
-    sys.exit(main())
+        details = (
+            ('Paper:', self.paper.currentText()),
+            ('Orientation:', self.orientation.currentText()),
+            ('Layout:', self.grid.currentText()),
+            ('Captions:', self.labels.currentText()),
+            ('Placement:', self.fit.currentText()),
+            ('Background:', self.background.currentText()),
+            ('Resolution:', self.dpi.currentText()),
+            ('Heading:', settings["title"]),
+            ('Caption font size:', self.font_size.currentText()),
+            ('Caption position:', self.label_placement.currentText()),
+        )
+
+        plan = self.review_creation_file(
+            'Contact Sheet', target, ('pdf',),
+            details,
+        )
+
+        if plan is None:
+            return
+
+        plan["settings"] = settings
+        self.approved_composition = plan
+        self.done(QDialog.Accepted)
+        return

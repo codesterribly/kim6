@@ -6,9 +6,8 @@ does not modify images, save story data, or publish output.
 """
 
 import sys
-from pathlib import Path
 
-from PySide6.QtCore import Qt, QSize, QRectF, Signal
+from PySide6.QtCore import Qt, QRectF, Signal, QSize, QTimer
 from PySide6.QtGui import (
     QColor, QFont, QImage, QLinearGradient,
     QPainter, QPainterPath, QPixmap,
@@ -19,7 +18,6 @@ from PySide6.QtWidgets import (
 )
 
 from kim_dialog_buttons import style_button, style_button_box
-from kim_photo_selection import ThumbnailWorker, start_thumbnail_worker
 
 
 ART_WIDTH = 560
@@ -259,14 +257,30 @@ class GalleryCard(QFrame):
 
 
 class GalleryChooser(QDialog):
-    def __init__(self, paths):
+    def __init__(self, paths=()):
         super().__init__()
 
-        self.paths = paths
         self.choice = None
-        self.images = {}
+
+        self.sample_paths = (
+            self.choose_artwork_samples(paths)
+        )
+
+        self.sample_images = {}
         self.worker = None
         self.pending_result = None
+
+        self.art_timer = QTimer(self)
+        self.art_timer.setSingleShot(True)
+        self.art_timer.timeout.connect(
+            self.refresh_sample_art
+        )
+
+        self.sample_timer = QTimer(self)
+        self.sample_timer.setSingleShot(True)
+        self.sample_timer.timeout.connect(
+            self.begin_sample_thumbnails
+        )
 
         self.setWindowTitle('KIMng - Create a gallery')
         self.resize(1080, 610)
@@ -342,7 +356,6 @@ class GalleryChooser(QDialog):
         buttons.rejected.connect(self.reject)
         outer.addWidget(buttons)
 
-        self.begin_thumbnails()
 
     def select_choice(self, key):
         if key not in ('gallery', 'story'):
@@ -366,69 +379,137 @@ class GalleryChooser(QDialog):
 
         self.continue_button.setEnabled(True)
 
-    def begin_thumbnails(self):
-        paths = list(dict.fromkeys(self.paths))[:6]
-        if not paths:
-            return
 
-        self.worker = ThumbnailWorker(
-            paths, QSize(850, 650), self
-        )
-        start_thumbnail_worker(
-            self.worker, self.thumbnail_received, self.thumbnails_finished
-        )
 
-    def thumbnail_received(self, path, image, stamp):
-        if image is None or image.isNull():
-            return
-
-        self.images[path] = image
-
-        available = [
-            self.images[path]
-            for path in self.paths
-            if path in self.images
-        ]
-
-        if available:
-            self.gallery_card.set_art(available)
-            self.story_card.set_art(available)
-
-    def thumbnails_finished(self):
-        worker = self.worker
-        self.worker = None
-
-        if worker is not None:
-            worker.deleteLater()
-
-        if self.pending_result is not None:
-            result = self.pending_result
-            self.pending_result = None
-            super().done(result)
 
     def accept(self):
         if self.choice is None:
             return
         super().accept()
 
+
+    @staticmethod
+    def choose_artwork_samples(paths):
+        """Choose inexpensive representative decorative images."""
+        from pathlib import Path
+
+        paths = tuple(dict.fromkeys(paths))
+
+        if not paths:
+            return ()
+
+        # Prefer JPEG because its decoder can generally
+        # downscale without a full-resolution pixel allocation.
+        jpeg = tuple(
+            path for path in paths
+            if Path(path).suffix.lower()
+                in (".jpg", ".jpeg", ".jpe")
+        )
+
+        candidates = jpeg or paths
+
+        if len(candidates) == 1:
+            return candidates
+
+        return (
+            candidates[0],
+            candidates[len(candidates) // 2],
+        )
+
+    def showEvent(self, event):
+        super().showEvent(event)
+
+        if self.sample_paths and not self.sample_images:
+            self.sample_timer.start(0)
+
+    def begin_sample_thumbnails(self):
+        if (
+            not self.isVisible()
+            or self.pending_result is not None
+            or self.worker is not None
+        ):
+            return
+
+        from kim_photo_selection import (
+            ThumbnailWorker,
+            start_thumbnail_worker,
+        )
+
+        self.worker = ThumbnailWorker(
+            self.sample_paths,
+            QSize(192, 144),
+            self,
+        )
+
+        start_thumbnail_worker(
+            self.worker,
+            self.sample_thumbnail_received,
+            self.sample_thumbnails_finished,
+        )
+
+    def sample_thumbnail_received(self, path, image, stamp):
+        if self.pending_result is not None:
+            return
+
+        if stamp is None or image is None or image.isNull():
+            return
+
+        self.sample_images[path] = image
+
+        if len(self.sample_images) == 1:
+            self.refresh_sample_art()
+            return
+
+
+        if not self.art_timer.isActive():
+            self.art_timer.start(35)
+
+    def refresh_sample_art(self):
+        if self.pending_result is not None:
+            return
+
+        pictures = [
+            self.sample_images[path]
+            for path in self.sample_paths
+            if path in self.sample_images
+        ]
+
+        if pictures:
+            self.gallery_card.set_art(pictures)
+            self.story_card.set_art(pictures)
+
+    def sample_thumbnails_finished(self):
+        worker = self.worker
+        self.worker = None
+
+        if worker is not None:
+            worker.deleteLater()
+
+        self.art_timer.stop()
+
+        if self.pending_result is not None:
+            result = self.pending_result
+            self.pending_result = None
+            super().done(result)
+        else:
+            self.refresh_sample_art()
+
     def done(self, result):
-        if self.worker is not None and self.worker.isRunning():
+        self.sample_timer.stop()
+        self.art_timer.stop()
+
+        if self.worker is not None:
             self.pending_result = result
             self.worker.requestInterruption()
-            self.setEnabled(False)
             return
+
         super().done(result)
 
 
-def main():
-    paths = [
-        str(Path(path).absolute())
-        for path in sys.argv[1:]
-        if Path(path).is_file()
-    ]
 
+def main():
     app = QApplication(sys.argv[:1])
-    dialog = GalleryChooser(paths)
+    dialog = GalleryChooser(sys.argv[1:])
 
     result = dialog.exec()
 

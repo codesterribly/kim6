@@ -47,71 +47,96 @@ def close(dialog):
         assert not dialog.preview_timer.isActive()
 
 
-def read_values(path):
-    data = path.read_bytes()
-    assert data.endswith(b'\0')
-    return [os.fsdecode(value) for value in data[:-1].split(b'\0')]
 
 
-def bash_handoff(root, initial, approved, kind):
-    """Exercise the real action's NUL read/revalidation, with rendering intercepted."""
-    source = (ROOT / 'src/bin/kim_all').read_text()
 
-    def function(name):
-        start = source.index(name + '() {')
-        return source[start:source.index('\n}\n', start) + 3]
+def composition_handoff(root, plan, expected):
+    from kim_composition import execute_composition, verify_composition
 
-    capture = root / ('bash-' + kind)
-    harness = '\n'.join(function(name) for name in (
-        'collect_publication_inputs', 'prepare_derived_target', 'action_animate'))
-    harness += r'''
-set -euo pipefail
-KIMDIR="$1"; DISPATCHER_DIR="$2"; fixture="$3"; capture="$4"; shift 4
-require_action_tools() { :; }
-enable_psd_sources() { :; }
-progress_error() { printf '%s\n' "$*" >&2; }
-progress_open() { printf ref; }
-progress_cancelled() { return 1; }
-progress_close() { :; }
-progress_begin_item() { :; }
-publication_fail() { return 1; }
-# Only the settings dialog is intercepted; collect_publication_inputs is real.
-python3() { [ "$2" = animate ]; cp -- "$fixture" "$3"; }
-publication_prepare_source() {
-  printf '%s\0' "$2" >> "$capture.sources"
-  printf 'PNG|32|24|1\n' > "$KIMDIR/publication-records"
-}
-tmp_for_target() { printf '%s/stage' "$KIMDIR"; }
-image_has_apng_control_chunk() { return 1; }
-identify() { printf '32|24|1'; }
-publication_render_stage() {
-  shift 2
-  printf '%s\0' "$@" >> "$capture.commands"
-  # Stop before GIF rendering or APNG encoding. APNG frame commands are recorded
-  # without writing pixels, so the complete decoding order can be checked.
-  if [ "$1" = ffmpeg ]; then return 1; fi
-  local arg
-  for arg in "$@"; do if [ "$arg" = -loop ]; then return 1; fi; done
-  return 0
-}
-if action_animate -- "$@"; then exit 77; fi
-'''
-    result = subprocess.run(['bash', '-c', harness, 'smoke', str(root),
-                             str(ROOT / 'src/bin'), str(approved), str(capture), *initial],
-                            capture_output=True, text=True, timeout=10)
-    assert result.returncode == 0, result.stderr
-    expected = read_values(approved)[4:]
-    assert read_values(Path(str(capture) + '.sources')) == expected
-    commands = read_values(Path(str(capture) + '.commands'))
-    if kind == 'gif':
-        assert commands[:2] == ['magick', '--']
-        assert commands[2:2 + len(expected)] == expected
+    verify_composition(plan)
+
+    assert [entry["source"] for entry in plan["sources"]] == expected
+
+    target = Path(plan["target"])
+    assert not target.exists()
+
+    captured = []
+
+    class StopBeforeEncoding(Exception):
+        pass
+
+    def intercept(inputs, output):
+        assert len(inputs) == len(expected)
+
+        for prepared, original in zip(inputs, expected):
+            assert Path(prepared).name == Path(original).name
+            assert Path(prepared) != Path(original)
+            assert Path(prepared).is_file()
+
+        captured.extend(inputs)
+        raise StopBeforeEncoding()
+
+    try:
+        execute_composition(plan, intercept)
+    except StopBeforeEncoding:
+        pass
     else:
-        decoded = [commands[i + 2] for i, value in enumerate(commands)
-                   if value == 'magick' and commands[i + 1] == '--'
-                   and commands[i + 3] == '-auto-orient']
-        assert decoded == expected
-        assert 'ffmpeg' in commands
+        raise AssertionError("Encoder interception did not execute")
+
+    assert len(captured) == len(expected)
+    assert not target.exists()
+    assert not list(root.glob(".kimng-stage.*"))
+
+
+
+
+def approve_review(dialog):
+    from PySide6.QtWidgets import QDialogButtonBox, QLabel
+
+    errors = []
+
+    def apply():
+        review = QApplication.activeModalWidget()
+
+        try:
+            assert review is not None, "No active review dialog"
+            assert review is not dialog, "Review dialog did not open"
+            assert "Review Changes" in review.windowTitle(), review.windowTitle()
+
+            buttons = [
+                box.button(QDialogButtonBox.Ok)
+                for box in review.findChildren(QDialogButtonBox)
+                if box.button(QDialogButtonBox.Ok) is not None
+            ]
+
+            assert len(buttons) == 1, (
+                "Unexpected approval button inventory",
+                [button.text() for button in buttons],
+            )
+
+            assert buttons[0].isEnabled(), (
+                "Review approval disabled",
+                [
+                    label.text()
+                    for label in review.findChildren(QLabel)
+                    if label.text()
+                ],
+            )
+
+            buttons[0].click()
+
+        except BaseException as exc:
+            errors.append(exc)
+            if review is not None:
+                review.reject()
+
+    QTimer.singleShot(0, apply)
+    dialog.create.click()
+
+    assert not errors, errors
+    assert hasattr(dialog, "approved_composition"), (
+        "Review closed without producing an approved plan"
+    )
 
 
 def main():
@@ -127,8 +152,8 @@ def main():
             paths.append(str(path))
         originals = {path: Path(path).read_bytes() for path in paths}
         animation_result = root / 'animation-settings'
-        a = ui.AnimatedImageDialog(animation_result, directory, paths[:2])
-        s = ui.SlideshowDialog(root / 'slideshow-settings', 3, '1280x720', 25, 'black', '', paths[:2])
+        a = ui.AnimatedImageDialog(directory, paths[:2])
+        s = ui.SlideshowDialog(3, '1280x720', 25, 'black', '', paths[:2])
         for dialog in (a, s):
             dialog.show()
             inspected(dialog)
@@ -212,55 +237,91 @@ def main():
         a.delay.setValue(0)
         assert not a.create.isEnabled()
         a.accept()
-        assert not animation_result.exists()
+        assert not hasattr(a, "approved_composition")
         a.delay.setValue(10)
         assert a.create.isEnabled()
         a.pause.click()
-        # Approve APNG, then exercise the real Bash order handoff without encoders.
+        # Approve APNG, then exercise the shared composition order without encoders.
         approved_order = a.ordered_paths()
-        a.create.click()
+        approve_review(a)
         pump_until(lambda: not a.isVisible(), 'Approval did not close dialog')
         assert a.result() == QDialog.Accepted
-        assert read_values(animation_result) == ['apng', '10', '0', str(root / 'my_animation.png'), *approved_order]
+        plan = a.approved_composition
+        assert plan["settings"] == {
+            "format": "apng",
+            "delay": 10,
+            "loops": 0,
+            "canvas_mode": a.canvas_mode.currentData(),
+        }
+        assert Path(plan["target"]).suffix == ".png"
+        assert [entry["source"] for entry in plan["sources"]] == approved_order
         assert not a.preview_timer.isActive() and a.ordered.worker is None and a.ordered.thumbnail_worker is None
-        bash_handoff(root, paths[:2], animation_result, 'apng')
+        composition_handoff(root, a.approved_composition, approved_order)
 
         gif_result = root / 'gif-settings'
-        gif = ui.AnimatedImageDialog(gif_result, directory, approved_order)
+        gif = ui.AnimatedImageDialog(directory, approved_order)
         gif.show()
         inspected(gif)
         gif.delay.setValue(0)
         assert gif.create.isEnabled()
-        gif.create.click()
+        approve_review(gif)
         pump_until(lambda: gif.ordered.thumbnail_worker is None and not gif.isVisible(), 'GIF approval close failed')
-        assert read_values(gif_result)[4:] == approved_order
-        bash_handoff(root, paths[:2], gif_result, 'gif')
+        assert gif.approved_composition["settings"]["format"] == "gif"
+        assert [
+            entry["source"]
+            for entry in gif.approved_composition["sources"]
+        ] == approved_order
+        composition_handoff(root, gif.approved_composition, approved_order)
 
         expected_slideshow = s.ordered_paths()
         assert s.create.isEnabled()
-        s.create.click()
+        approve_review(s)
         pump_until(lambda: not s.isVisible(), 'Slideshow approval did not close')
-        assert read_values(root / 'slideshow-settings')[5:] == expected_slideshow
+        assert [
+            entry["source"]
+            for entry in s.approved_composition["sources"]
+        ] == expected_slideshow
+        composition_handoff(root, s.approved_composition, expected_slideshow)
 
         # One-image size, APNG count validation, and closing with active workers.
-        one = ui.AnimatedImageDialog(root / 'cancelled', directory, paths[:1])
+        one = ui.AnimatedImageDialog(directory, paths[:1])
         one.show()
         inspected(one)
         assert one.ordered.images.height() == 91 and one.height() < 650, one.height()
         one.format.setCurrentIndex(1)
         assert not one.create.isEnabled()
         one.accept()
-        assert not (root / 'cancelled').exists()
+        assert not hasattr(one, "approved_composition")
         one.play.click()
         close(one)
-        small_slideshow = ui.SlideshowDialog(root / 'cancelled-slideshow', 3, '1280x720', 25, 'black', '', paths[:1])
+        small_slideshow = ui.SlideshowDialog(3, '1280x720', 25, 'black', '', paths[:1])
         small_slideshow.show()
-        assert small_slideshow.ordered.images.height() == 91 and small_slideshow.height() < 650
+        splitter = small_slideshow.slideshow_splitter
+
+        assert splitter.count() == 2
+        assert splitter.widget(0) is small_slideshow.ordered
+        assert not splitter.childrenCollapsible()
+        assert all(size > 0 for size in splitter.sizes())
+        assert small_slideshow.ordered.images.height() >= 91
+
+        original_height = small_slideshow.ordered.images.height()
+
+        small_slideshow.resize(
+            small_slideshow.width(),
+            small_slideshow.height() + 100,
+        )
+        app.processEvents()
+
+        assert small_slideshow.ordered.images.height() > original_height, (
+            "Slideshow image list did not expand with its window",
+            original_height,
+            small_slideshow.ordered.images.height(),
+        )
         close(small_slideshow)  # deliberately while inspection is active
-        assert not (root / 'cancelled-slideshow').exists()
+        assert not hasattr(small_slideshow, "approved_composition")
 
         # Removed/re-added paths must not receive results belonging to old rows.
-        race = ui.AnimatedImageDialog(root / 'race-cancelled', directory, paths[:1])
+        race = ui.AnimatedImageDialog(directory, paths[:1])
         race.show()
         race.ordered.images.setCurrentRow(0)
         race.ordered.remove_button.click()
@@ -272,7 +333,7 @@ def main():
         # A concatenated PPM is a real two-frame source, without an animation encoder.
         multi_path = root / 'two-frame.ppm'
         multi_path.write_bytes(b'P6\n1 1\n255\n\xff\x00\x00P6\n1 1\n255\n\x00\x00\xff')
-        multi = ui.AnimatedImageDialog(root / 'multi-settings', directory, [str(multi_path)])
+        multi = ui.AnimatedImageDialog(directory, [str(multi_path)])
         multi.show()
         inspected(multi)
         assert multi.create.isEnabled() and multi.ordered.states[str(multi_path)][2]['frames'] == 2
@@ -286,12 +347,12 @@ def main():
         # Publication safeguards: line breaks, links, decoder failure, source changes.
         newline_path = root / 'line\nbreak.png'
         newline_path.write_bytes(Path(paths[0]).read_bytes())
-        invalid = ui.AnimatedImageDialog(root / 'invalid', directory, [str(newline_path)])
+        invalid = ui.AnimatedImageDialog(directory, [str(newline_path)])
         invalid.show()
         inspected(invalid)
         assert invalid.ordered.counts() == (0, 1, 0) and not invalid.create.isEnabled()
         close(invalid)
-        changed = ui.AnimatedImageDialog(root / 'changed', directory, paths[:1])
+        changed = ui.AnimatedImageDialog(directory, paths[:1])
         changed.show()
         inspected(changed)
         changed.ordered.unavailable.add(paths[0])
@@ -301,13 +362,13 @@ def main():
         # Simulate a mismatched inspection identity without touching a source.
         changed.ordered.states[paths[0]][2]['stamp'] = []
         changed.accept()
-        assert not changed.create.isEnabled() and not (root / 'changed').exists()
+        assert not changed.create.isEnabled() and not hasattr(changed, "approved_composition")
         close(changed)
         assert all(Path(path).read_bytes() == data for path, data in originals.items())
         assert not list(root.glob('*.gif')) and not list(root.glob('*.mp4'))
         assert not list(root.glob('my_animation*.png'))
         print('PASS: A–L shared ordering, preview, settings, safe ordered approval, APNG validation, clean shutdown and compact size.')
-        print('PASS: actual Bash GIF/APNG approval handoff and source order; rendering intercepted, no GIF/APNG/MP4 encoded.')
+        print('PASS: shared GIF/APNG composition planning and source order; rendering intercepted, no GIF/APNG/MP4 encoded.')
     app.processEvents()
 
 

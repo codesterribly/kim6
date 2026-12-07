@@ -47,10 +47,13 @@ class ProposalWorker(QThread):
     def __init__(self, path, config, parent):
         super().__init__(parent)
         self.path = path; self.config = config; self.proposal = None; self.error = ''
+        self.snapshot = None
 
     def run(self):
         try:
-            self.proposal = build_manual_proposal(self.path, self.config, cancelled=self.isInterruptionRequested)
+            self.proposal = build_manual_proposal(
+                self.path, self.config, cancelled=self.isInterruptionRequested,
+                snapshot=self.snapshot)
         except Exception as exc:
             self.error = str(exc)
 
@@ -60,10 +63,13 @@ class GPSInspectionWorker(QThread):
     def __init__(self, path, parent):
         super().__init__(parent)
         self.path = path; self.snapshot = None
+        self.retain_raw = False
 
     def run(self):
         try:
-            self.snapshot = inspect_editor_gps(self.path, cancelled=self.isInterruptionRequested)
+            self.snapshot = inspect_editor_gps(
+                self.path, cancelled=self.isInterruptionRequested,
+                retain_raw=self.retain_raw)
         except Exception as exc:
             self.snapshot = dict(source=self.path, existing=None, sidecars=[], blocked=[str(exc)])
 
@@ -518,6 +524,7 @@ class LocationDialog(QDialog):
     def _inspect_proposal_source(self):
         if self.closing: return
         self.inspection_worker = GPSInspectionWorker(self.files[0], self)
+        self.inspection_worker.retain_raw = True
         self.inspection_worker.finished.connect(self._proposal_inspected)
         self.inspection_worker.start()
 
@@ -571,6 +578,7 @@ class LocationDialog(QDialog):
             self.summary.setText('Enter latitude and longitude or click the map to choose a location.')
             return
         self.worker = ProposalWorker(self.files[0], self._proposal_config(), self)
+        self.worker.snapshot = self.gps_snapshot
         self.worker.finished.connect(self._proposal_ready); self.worker.start()
 
     def _proposal_ready(self):

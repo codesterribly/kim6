@@ -1,10 +1,9 @@
 """Small shared Qt controls. Importing this module never starts an application."""
-from kim_dialog_buttons import style_button, style_button_box
-from PySide6.QtCore import QDate, QLocale, QTime, Qt, Signal, QEvent, QRectF
+from kim_dialog_buttons import style_button_box
+from PySide6.QtCore import QDate, QLocale, QTime, Qt, Signal, QEvent
 from PySide6.QtWidgets import (QWidget, QDialog, QVBoxLayout, QHBoxLayout, QLineEdit,
-    QPushButton, QToolButton, QCalendarWidget, QTimeEdit, QCheckBox, QComboBox,
+    QPushButton, QToolButton, QCalendarWidget, QTimeEdit, QComboBox,
     QSpinBox, QDoubleSpinBox, QButtonGroup, QLabel, QDialogButtonBox, QFormLayout)
-from PySide6.QtGui import QPainter, QPen, QColor
 
 def tr(text):
     import gettext
@@ -165,21 +164,6 @@ class EmptyDateInput(QWidget):
         self.calendar.hide()
         popup, self.popup = self.popup, None
         popup.deleteLater(); self.button.setFocus()
-
-
-class EmptyTimeInput(QLineEdit):
-    timeChanged = Signal(QTime)
-
-    def __init__(self):
-        super().__init__(); self.setPlaceholderText('Choose time… (HH:MM:SS)')
-        self.setClearButtonEnabled(True)
-        self.textChanged.connect(lambda *_: self.timeChanged.emit(self.time()))
-
-    def time(self): return QTime.fromString(self.text(),'HH:mm:ss')
-    def setTime(self, value): self.setText(value.toString('HH:mm:ss') if value.isValid() else '')
-    def setDisplayFormat(self, _): pass  # Clock syntax is intentionally explicit.
-
-
 
 
 class ClockFace(QWidget):

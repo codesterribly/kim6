@@ -42,7 +42,7 @@ from PySide6.QtWidgets import (
 
 from kim_dialog_buttons import style_button_box
 from kim_recipe_core import RecipeError
-from kim_recipe_param_ui import _format_unit_suffix, _infer_unit
+from kim_recipe_param_ui import _apply_muted_style, _format_unit_suffix, _infer_unit
 from kim_recipe_params import (
     MAX_CHOICES,
     MAX_CONDITION_CLAUSES,
@@ -77,20 +77,6 @@ PARAMETER_TYPE_EXAMPLES = {
 }
 
 CONDITION_SUPPORTED_TYPES = ('boolean', 'choice', 'integer', 'text')
-
-
-def _apply_muted_palette(label, *, smaller=True):
-    if smaller:
-        font = label.font()
-        if font.pointSize() > 1:
-            font.setPointSize(max(8, font.pointSize() - 1))
-        label.setFont(font)
-    pal = label.palette()
-    color = pal.color(QPalette.Active, QPalette.WindowText)
-    color.setAlphaF(0.72)
-    pal.setColor(QPalette.Active, QPalette.WindowText, color)
-    pal.setColor(QPalette.Inactive, QPalette.WindowText, color)
-    label.setPalette(pal)
 
 
 def _choice_pairs(param):
@@ -518,7 +504,7 @@ class ConditionEditorWidget(QWidget):
         )
         self.no_params_note.setTextFormat(Qt.PlainText)
         self.no_params_note.setWordWrap(True)
-        _apply_muted_palette(self.no_params_note, smaller=True)
+        _apply_muted_style(self.no_params_note, smaller=True)
         layout.addWidget(self.no_params_note)
 
         self.clauses_panel = QWidget(self)
@@ -546,7 +532,7 @@ class ConditionEditorWidget(QWidget):
         self.summary_label = QLabel('', self.clauses_panel)
         self.summary_label.setTextFormat(Qt.PlainText)
         self.summary_label.setWordWrap(True)
-        _apply_muted_palette(self.summary_label, smaller=True)
+        _apply_muted_style(self.summary_label, smaller=True)
         clauses_outer.addWidget(self.summary_label)
 
         layout.addWidget(self.clauses_panel)
@@ -709,7 +695,7 @@ class ParameterEditorDialog(QDialog):
         q_hint = QLabel('This is the question displayed when running the Recipe.', q_box)
         q_hint.setTextFormat(Qt.PlainText)
         q_hint.setWordWrap(True)
-        _apply_muted_palette(q_hint, smaller=True)
+        _apply_muted_style(q_hint, smaller=True)
         q_layout.addWidget(q_hint)
         self._form.addRow('Question to ask:', q_box)
 
@@ -833,7 +819,7 @@ class ParameterEditorDialog(QDialog):
                 )
                 self.controls_label.setTextFormat(Qt.PlainText)
                 self.controls_label.setWordWrap(True)
-                _apply_muted_palette(self.controls_label, smaller=False)
+                _apply_muted_style(self.controls_label, smaller=False)
             controls_outer.addWidget(self.controls_label)
             host_layout.addWidget(self.controls_group)
         else:
@@ -851,7 +837,7 @@ class ParameterEditorDialog(QDialog):
         )
         self.preview_note.setTextFormat(Qt.PlainText)
         self.preview_note.setWordWrap(True)
-        _apply_muted_palette(self.preview_note, smaller=True)
+        _apply_muted_style(self.preview_note, smaller=True)
         preview_outer.addWidget(self.preview_note)
         self._preview_form = QFormLayout()
         self._preview_form.setContentsMargins(0, 0, 0, 0)
@@ -862,7 +848,7 @@ class ParameterEditorDialog(QDialog):
         self.preview_help_label = QLabel('', self.preview_group)
         self.preview_help_label.setTextFormat(Qt.PlainText)
         self.preview_help_label.setWordWrap(True)
-        _apply_muted_palette(self.preview_help_label, smaller=True)
+        _apply_muted_style(self.preview_help_label, smaller=True)
         self.preview_help_label.hide()
         preview_outer.addWidget(self.preview_help_label)
         self._preview_caption = None
@@ -1282,11 +1268,11 @@ class ParameterEditorDialog(QDialog):
                 else:
                     edit.setPlaceholderText('YYYY-MM-DD HH:MM:SS')
             if not raw_q:
-                _apply_muted_palette(edit, smaller=False)
+                _apply_muted_style(edit, smaller=False)
             self._preview_caption = QLabel(caption_text, self.preview_group)
             self._preview_caption.setTextFormat(Qt.PlainText)
             if not raw_q:
-                _apply_muted_palette(self._preview_caption, smaller=False)
+                _apply_muted_style(self._preview_caption, smaller=False)
             self._preview_control = edit
             self._preview_form.addRow(self._preview_caption, edit)
 
@@ -1652,7 +1638,7 @@ class ParametersSectionWidget(QWidget):
         self.empty_guidance.setTextFormat(Qt.PlainText)
         self.empty_guidance.setWordWrap(True)
         self.empty_guidance.setAlignment(Qt.AlignCenter)
-        _apply_muted_palette(self.empty_guidance, smaller=True)
+        _apply_muted_style(self.empty_guidance, smaller=True)
         empty_layout.addWidget(self.empty_guidance)
         empty_layout.addStretch(1)
         layout.addWidget(self.empty_panel, 1)

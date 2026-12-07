@@ -152,7 +152,6 @@ class PackagingTests(unittest.TestCase):
         script = (SOURCE / "bin/kim_all").read_text()
 
         for function in (
-            "prepare_derived_target",
             "commit_tmp_to_target",
             "choose_output_mode",
             "action_transform_in_place",
@@ -162,6 +161,78 @@ class PackagingTests(unittest.TestCase):
                     script,
                     rf"(?m)^{re.escape(function)}\(\)",
                 )
+
+
+    def test_composition_destination_safety(self):
+        import sys
+        from unittest.mock import patch
+
+        with patch.object(
+            sys, "path",
+            [str(SOURCE / "bin"), *sys.path],
+        ):
+            from kim_composition import (
+                choose_cli_target,
+                freeze_composition,
+                verify_composition,
+            )
+
+        with tempfile.TemporaryDirectory(
+            prefix="kimng-destination-safety-"
+        ) as directory:
+            root = Path(directory)
+
+            source = root / "original.png"
+            source.write_bytes(b"original")
+
+            occupied = root / "result.png"
+            occupied.write_bytes(b"existing")
+
+            selected = [str(source)]
+
+            target = choose_cli_target(
+                occupied,
+                selected,
+                extensions=(".png",),
+            )
+
+            self.assertEqual(
+                Path(target),
+                root / "result_1.png",
+            )
+
+            plan = freeze_composition(
+                selected, target
+            )
+
+            verify_composition(plan)
+
+            with self.assertRaises(ValueError):
+                choose_cli_target(
+                    source,
+                    selected,
+                    extensions=(".png",),
+                )
+
+            Path(target).write_bytes(b"late collision")
+
+            with self.assertRaises(ValueError):
+                verify_composition(plan)
+
+            self.assertEqual(
+                source.read_bytes(),
+                b"original",
+            )
+
+            self.assertEqual(
+                occupied.read_bytes(),
+                b"existing",
+            )
+
+            self.assertEqual(
+                Path(target).read_bytes(),
+                b"late collision",
+            )
 
 
 class WebExportTests(unittest.TestCase):

@@ -62,6 +62,20 @@ def kimng_source_display_text(value):
     )
 
 
+def update_iptc_byte_status(spec, value, label):
+    if spec.iim_limit is None:
+        label.hide()
+        return
+    values = [item for item in value.splitlines() if item] if spec.multiple else [value]
+    count = max((len(item.encode("utf-8")) for item in values), default=0)
+    if count >= int(spec.iim_limit * 0.8) or count > spec.iim_limit:
+        label.setText(f"{count} of {spec.iim_limit} UTF-8 bytes"
+                      f"{' per entry' if spec.multiple else ''}")
+        label.show()
+    else:
+        label.hide()
+
+
 @dataclass(frozen=True)
 class FieldSpec:
     key: str
@@ -1260,7 +1274,7 @@ class BatchEditDialog(QDialog):
                 self._update_batch_action()
             operation.currentTextChanged.connect(update_operation)
             edit.textChanged.connect(lambda *_args, s=spec, w=edit, label=byte_status:
-                                     self.update_bytes(s, _editor_text(w), label))
+                                     update_iptc_byte_status(s, _editor_text(w), label))
             edit.textChanged.connect(self._update_batch_action)
             update_operation(operation.currentText())
             self.controls[spec.key] = {
@@ -1307,19 +1321,6 @@ class BatchEditDialog(QDialog):
         if not self.selected_fields() or len(set(self.paths)) < 2:
             return
         super().accept()
-
-    def update_bytes(self, spec, value, label):
-        if spec.iim_limit is None:
-            label.hide()
-            return
-        values = [item for item in value.splitlines() if item] if spec.multiple else [value]
-        count = max((len(item.encode("utf-8")) for item in values), default=0)
-        if count >= int(spec.iim_limit * 0.8) or count > spec.iim_limit:
-            label.setText(f"{count} of {spec.iim_limit} UTF-8 bytes"
-                          f"{' per entry' if spec.multiple else ''}")
-            label.show()
-        else:
-            label.hide()
 
     def show_values(self, spec):
         blocks = []
@@ -3349,23 +3350,10 @@ class MetadataEditor(QMainWindow, ListThumbnails):
             del blocker
             counts_for_iptc = bool(target and target.source == "IPTC-IIM") or control["sync"].isChecked()
             if counts_for_iptc:
-                self._update_bytes(spec, value, control["byte_status"])
+                update_iptc_byte_status(spec, value, control["byte_status"])
             else:
                 control["byte_status"].hide()
         self._refreshing = False
-
-    def _update_bytes(self, spec, value, label):
-        if spec.iim_limit is None:
-            label.hide()
-            return
-        values = [item for item in value.splitlines() if item] if spec.multiple else [value]
-        count = max((len(item.encode("utf-8")) for item in values), default=0)
-        if count >= int(spec.iim_limit * 0.8) or count > spec.iim_limit:
-            label.setText(f"{count} of {spec.iim_limit} UTF-8 bytes"
-                          f"{' per entry' if spec.multiple else ''}")
-            label.show()
-        else:
-            label.hide()
 
     def individual_changed(self, spec, value):
         if self._refreshing:
@@ -3396,7 +3384,7 @@ class MetadataEditor(QMainWindow, ListThumbnails):
         else:
             note.clear()
             note.hide()
-        self._update_bytes(spec, value, self.field_controls[spec.key]["byte_status"])
+        update_iptc_byte_status(spec, value, self.field_controls[spec.key]["byte_status"])
         self._refresh_pending()
 
     def choose_conflict_value(self, spec, value):

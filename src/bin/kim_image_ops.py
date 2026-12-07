@@ -242,7 +242,9 @@ def inspect_logo(path):
         if min(width, height) < 1 or width * height > 100000000:
             raise RecipeError('Watermark image exceeds safe dimensions')
         profile = run(['exiftool', '-s3', '-ICC_Profile:ProfileDescription', '-'], source=path).strip()
-        space = run(['magick', 'identify', '-format', '%[colorspace]', magick_input(info['FileType'])], source=path).strip().lower()
+        from kim_recipe_image import observed_image_colorspace
+
+        space = observed_image_colorspace(path, info)
         if 'cmyk' in space and not profile:
             raise RecipeError('Unprofiled CMYK watermark has unknown colors')
         # Full decode and ICC conversion are checked before batch publication.
@@ -461,12 +463,25 @@ def overlay_arguments(source, state, workspace):
             # Assign sRGB only for unprofiled RGB/gray. Reject unknown CMYK via
             # the same source color safety used by the Recipe planner.
             profile_present = run(['exiftool', '-s3', '-ICC_Profile:ProfileDescription', str(snapshot)]).strip()
-            space = run(['magick', 'identify', '-format', '%[colorspace]', str(snapshot)]).strip().lower()
+            from kim_recipe_image import inspect_image_fields
+
+            space = inspect_image_fields(
+                snapshot,
+                fields='%[colorspace]',
+                full_decode=True,
+            ).strip().lower()
             if 'cmyk' in space and not profile_present: raise RecipeError('Unprofiled CMYK watermark has unknown colors: ' + str(logo))
             color_args = ['-profile', srgb_profile()] if profile_present else ['-colorspace', 'sRGB', '-profile', srgb_profile()]
             run(['magick', str(snapshot), '-auto-orient', *color_args, '-resize', f'{edge}x{edge}',
                  '-alpha', 'on', '-channel', 'A', '-evaluate', 'multiply', str(step['opacity'] / 100), '+channel', 'PNG:' + str(output)])
-            lw, lh = map(int, run(['magick', 'identify', '-format', '%w %h', str(output)]).split())
+            lw, lh = map(
+                int,
+                inspect_image_fields(
+                    output,
+                    fields='%w %h',
+                    full_decode=True,
+                ).split(),
+            )
         else:
             lw, lh = text_layer(record['text'], width, height, step, output)
         x, y = anchor_position(width, height, lw, lh, step)
@@ -529,7 +544,9 @@ def picker_preview(path, edge, workspace):
         Path(workspace, 'info.json').write_text(json.dumps(dict(width=width, height=height,
                                                               format=info.get('FileType', fmt.upper()))))
         profile = run(['exiftool', '-s3', '-ICC_Profile:ProfileDescription', '-'], source=path).strip()
-        space = run(['magick', 'identify', '-ping', '-format', '%[colorspace]', magick_input(info['FileType'])], source=path).strip().lower()
+        from kim_recipe_image import observed_image_colorspace
+
+        space = observed_image_colorspace(path, info)
         if 'cmyk' in space and not profile: raise RecipeError('Unprofiled CMYK has unknown colors')
         color = ['-profile', srgb_profile()] if profile else ['-colorspace', 'sRGB', '-profile', srgb_profile()]
         # JPEG can shrink during decoding. Other readers may need a full decode,

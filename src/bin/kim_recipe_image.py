@@ -1160,6 +1160,144 @@ def _combined_planning_header(path, fd):
     return header
 
 
+def inspect_image_fields(
+    path,
+    *,
+    fd=None,
+    fields,
+    file_type=None,
+    full_decode=False,
+    limits=(),
+):
+    """Adapt Recipe source normalization to the shared image decoder."""
+    from pathlib import Path
+    from kim_image_encoding import inspect_image_descriptor
+    from kim_process import source_token, check_source
+
+    path = os.path.abspath(path)
+
+    operand = (
+        magick_input(file_type)
+        if file_type is not None
+        else "-"
+    )
+
+    owned = fd is None
+
+    if owned:
+        fd = open_inspection_fd(path)
+
+    try:
+        before = inspection_identity(os.fstat(fd))
+        expected = source_token(os.fstat(fd))
+
+        check_source(Path(path), expected)
+
+        # The existing adapter normalizes PSD resources only
+        # when necessary, within the existing source session.
+        args = ["identify", operand]
+
+        with prepared_read(
+            args, path, fd
+        ) as (resolved, stdin):
+
+            if stdin is None:
+                # PSD composite is a private derived resource.
+                composite = resolved[-1]
+                composite_fd = open_inspection_fd(composite)
+
+                try:
+                    result = inspect_image_descriptor(
+                        composite_fd,
+                        fields=fields,
+                        full_decode=full_decode,
+                        limits=limits,
+                        timeout=TOOL_TIMEOUT,
+                        regard_warnings=False,
+                    )
+                finally:
+                    os.close(composite_fd)
+            else:
+                result = inspect_image_descriptor(
+                    stdin,
+                    fields=fields,
+                    full_decode=full_decode,
+                    operand=resolved[-1],
+                    limits=limits,
+                    timeout=TOOL_TIMEOUT,
+                    regard_warnings=False,
+                )
+
+        if (
+            inspection_identity(os.fstat(fd)) != before
+            or inspection_identity(
+                os.stat(path, follow_symlinks=False)
+            ) != before
+        ):
+            raise RecipeError(
+                "Source changed during image inspection"
+            )
+
+        check_source(Path(path), expected)
+
+        diagnostic = result.stderr.decode(
+            "utf-8", errors="replace"
+        )
+
+        diagnostics = metadata_diagnostics(
+            ["identify"],
+            result.returncode,
+            diagnostic,
+        )
+
+        if (
+            result.returncode
+            or "Warning:" in diagnostics
+            or "Error:" in diagnostics
+        ):
+            raise RecipeError(
+                "identify: " + (
+                    diagnostic
+                    or result.stdout.decode(
+                        "utf-8", errors="replace"
+                    )
+                )[-1500:]
+            )
+
+        return result.stdout.decode("utf-8")
+
+    except (
+        OSError, subprocess.TimeoutExpired, PSDError
+    ) as exc:
+        raise RecipeError(str(exc)) from exc
+
+    finally:
+        if owned:
+            os.close(fd)
+
+
+def observed_image_colorspace(path, info=None, *, fd=None, limits=()):
+    """Reuse an already qualified color-space observation when available."""
+    if (
+        info is not None
+        and "_magick_colorspace" in info
+        and not limits
+    ):
+        return info["_magick_colorspace"]
+
+    return inspect_image_fields(
+        path,
+        fd=fd,
+        fields="%[colorspace]",
+        file_type=(
+            info.get("FileType")
+            if info is not None
+            else None
+        ),
+        limits=limits,
+    ).strip().lower()
+
+
 def inspect_open_path(path, fd, output=False, pdf_scale=1):
     stage('Reading image metadata')
     grouped = None if output else _combined_planning_header(path, fd)
@@ -1225,11 +1363,12 @@ def inspect_open_path(path, fd, output=False, pdf_scale=1):
         # honors it and supplies a complete decode for verification as well.
         frames = run(['magick','-density',str(72*pdf_scale),'-','-format','%m %w %h\n','info:'], source=path, fd=fd).splitlines()
     elif not output and info.get('FileType') != 'PSD':
-        frames = run([
-            'magick', 'identify', '-ping', '-format',
-            '%m %w %h|%[colorspace]|%z\n',
-            magick_input(info['FileType'])
-        ], source=path, fd=fd).splitlines()
+        frames = inspect_image_fields(
+            path,
+            fd=fd,
+            fields='%m %w %h|%[colorspace]|%z\n',
+            file_type=info['FileType'],
+        ).splitlines()
         if len(frames) != 1:
             raise RecipeError('Only single-frame images are supported')
         dimensions, colorspace, depth = frames[0].split('|')
@@ -1237,7 +1376,12 @@ def inspect_open_path(path, fd, output=False, pdf_scale=1):
         info['_magick_depth'] = int(depth)
         frames = [dimensions]
     else:
-        frames = run(['magick','identify','-ping','-format','%m %w %h\n',magick_input(info['FileType'])], source=path, fd=fd).splitlines()
+        frames = inspect_image_fields(
+            path,
+            fd=fd,
+            fields='%m %w %h\n',
+            file_type=info['FileType'],
+        ).splitlines()
     if len(frames) != 1:
         raise RecipeError('Only single-frame images are supported')
     fmt, width, height = frames[0].split()
@@ -2354,7 +2498,11 @@ class ImageHandler:
         else:
             # Preserve specialized PSD handling and compatibility with
             # observations that do not contain the extended header.
-            color_record = run(['magick','identify','-ping','-format','%[colorspace]|%z',magick_input(info['FileType'])], source=source).strip().lower()
+            color_record = inspect_image_fields(
+                source,
+                fields='%[colorspace]|%z',
+                file_type=info['FileType'],
+            ).strip().lower()
             colorspace, source_depth = color_record.split('|')
             source_depth = int(source_depth)
         timestamp_state = 'execution time (not predetermined)'

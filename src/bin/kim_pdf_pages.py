@@ -30,6 +30,10 @@ class PDFError(Exception):
     pass
 
 
+
+
+from kim_image_encoding import inspect_pdf_raster
+
 def identity(path):
     info = os.lstat(path)
     if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
@@ -975,15 +979,7 @@ class PDFPagesDialog(QDialog):
                         source, page, output, "Validating output image"
                     )
 
-                    check = subprocess.run(
-                        [
-                            "identify", "-ping",
-                            "-format", "%m %w %h",
-                            str(rendered),
-                        ],
-                        capture_output=True,
-                        text=True,
-                    )
+                    check = inspect_pdf_raster(rendered)
 
                     expected = {
                         "png": "PNG",

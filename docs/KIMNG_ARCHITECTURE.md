@@ -1,5 +1,16 @@
 # KIMng architecture
 
+> **Backlog authority:** [KIMNG_BACKLOG.md](KIMNG_BACKLOG.md)
+> is the single authoritative active development backlog.
+> Historical queues, migration milestones and outstanding-work
+> tables in this architecture document are retained as engineering
+> history, not as current development instructions. Their status
+> statements may have been superseded by subsequent implementation.
+> Do not reopen completed features or schedule work from those
+> historical tables without reconciliation against the current
+> implementation and authoritative backlog.
+
+
 Version 1.3 | December 3, 2026
 
 This is the sole authoritative KIMng architecture, dependency,
@@ -198,6 +209,34 @@ the approved filename conventions.
 
 Third-party codec terminology and format-defined names
 must retain their technically correct meanings.
+
+### Composition implementation ownership
+
+The December 2026 composition consolidation introduces
+`kim_composition.py` as the shared Python execution controller
+for TIFF Join, PDF Album, Print PDF, Contact Sheet, modern and
+legacy Collage, Web Gallery, GIF/APNG creation and MP4 Slideshow.
+
+The controller owns ordered composition plans, protected input
+preparation, private rendering workspaces, operation-specific
+validation, exact destination authorization and publication.
+
+Specialized renderers remain separate within the composition
+implementation. Shared execution does not imply interchangeable
+layout, frame, page, color or container validation contracts.
+
+Creation dialogs return structured approved plans directly to
+the controller. Superseded serialized dialog-to-dispatcher
+handoffs and unused constructor parameters have been removed.
+
+The Bash dispatcher retains invocation routing, applicable
+CLI argument processing and remaining specialized orchestration.
+Broader video migration remains deferred. The dispatcher is not
+yet a completely transport-only launcher.
+
+Implementation and focused qualification are established for
+the consolidated composition architecture. Installed graphical
+acceptance remains a separate requirement.
 
 ## A03: Workflow and processing contracts
 
@@ -525,6 +564,35 @@ permitting existing directory aliases must verify the opened
 directory identities against the approved binding before
 using those descriptors for publication.
 
+### Ordered composition publication
+
+Composition plans bind every selected source, its physical
+identity, protected access-time observation, deliberate order,
+exact output path and destination snapshot.
+
+The controller prepares verified private input copies before
+calling specialized renderers. Filename-based image tools may
+read these owned copies, not the selected originals.
+
+Every source remains an authorization dependency throughout
+rendering and publication. Source or destination changes
+invalidate the composition rather than permitting an incomplete
+or silently renamed result.
+
+Completed file derivatives reuse the established reviewed
+derivative publisher with composition-wide revalidation.
+Directory compositions retain their specialized complete-directory
+publication contract and no-replace destination protection.
+
+Publication remains create-only. Cancellation and failed
+validation remove only invocation-owned staging artifacts.
+
+Graphical composition workflows require Review Changes.
+Explicit headless composition CLI execution currently has a
+distinct planning and execution route. Its review-policy
+exception requires explicit final reconciliation; it must not
+be presented as graphical review acceptance.
+
 ## A05: Metadata and GPS boundaries
 
 - A05-001 MUST preserve duplicate tags, group provenance,
@@ -561,6 +629,32 @@ using those descriptors for publication.
 
 CSV import and broader video metadata editing remain separately
 deferred unless explicitly authorized.
+
+### Protected metadata inspection implementation
+
+Metadata Reader, GPS and compatible image-processing consumers
+reuse protected descriptor-opening infrastructure in
+`kim_process.py`.
+
+Compatible eight-field descriptor identities share common
+implementation helpers. Other identity schemas remain distinct
+where their safety, cache or observation contracts differ.
+
+Metadata Browser and Editor retain their existing inspection
+cache and worker ownership. Cache hits require applicable source
+and associated-sidecar freshness validation.
+
+The GPS proposal dialog can retain raw observations for its
+current inspection session. Subsequent coordinate proposals
+reuse those observations only after validating source identity,
+sidecar identity and membership, and observation completeness.
+
+Reuse never silently rebases a stale proposal or authorizes
+writing. Ordinary Editor inspection caches do not unnecessarily
+retain the proposal dialog's raw observation inventory.
+
+The metadata Editor remains a change planner. This consolidation
+does not authorize new metadata-writing capabilities.
 
 ## A06: Performance, scalability and concurrency
 
@@ -622,6 +716,30 @@ Performance measurements should distinguish:
 6. Sort/filter responsiveness.
 7. Cancellation latency.
 8. Rendering, encoding, validation and publication.
+
+### Qualified consolidation optimizations
+
+Repeated GPS selection configuration parsing has been reduced
+to one validated read of selected paths and output policy.
+
+GPS proposal-scoped observation reuse reduced ExifTool
+invocations from six to two in a three-proposal qualification.
+The observed elapsed time changed from approximately 0.610
+seconds to 0.196 seconds in that focused scenario. This is not
+a general application-wide performance guarantee.
+
+Slideshow and Animation reuse successful APNG inspections
+within their current private rendering workspace when the
+prepared path is identical to the inspected snapshot path.
+Different normalized paths retain independent inspection.
+
+Real rendering qualification established one APNG inspection
+per ordinary PNG input instead of two. Wall-clock savings
+from this particular optimization remain unmeasured.
+
+Dependency checks at configuration and execution boundaries
+remain independent. Full decoding, ICC inspection, generated
+frame validation and final output verification remain mandatory.
 
 ### Performance campaign sequencing
 
@@ -723,7 +841,7 @@ performance regressions.
 
 ## A08: Audits and prioritization
 
-### Current implementation backlog (December 3, 2026)
+### Historical implementation backlog (December 3, 2026)
 
 This queue records approved development targets, not
 authorization to implement multiple features together.
@@ -855,7 +973,7 @@ settings or independently authorize publication.
 Completion of this migration establishes the reference
 architecture for subsequent ordinary actions.
 
-### Integrated outstanding work
+### Historical integrated outstanding-work inventory
 
 The following queue supplements the existing compatibility
 campaigns and priorities below. Existing identifiers and
@@ -908,7 +1026,7 @@ Reconcile the current implementation and acceptance
 status of each item before scheduling work. An item
 listed for reconciliation is not necessarily unimplemented.
 
-### System-wide performance backlog
+### Historical system-wide performance inventory
 
 Major optimization is deferred until the shared Python
 architecture is sufficiently consolidated.
@@ -936,7 +1054,7 @@ Use representative single-image and large-batch
 measurements during migration. Include the observed
 655-image UI regression case where applicable.
 
-### Architecture quality backlog
+### Historical architecture quality inventory
 
 Apply these investigations within vertical migrations
 and the final architecture qualification campaign.
@@ -1109,6 +1227,68 @@ safety defects override routine prioritization.
 Avoid arbitrary code deletion, line-count or dependency-count
 targets.
 
+### December 7, 2026: Consolidation qualification status
+
+The C01 through C16 implementation campaign has completed
+its planned structural migration and targeted optimization
+work. This is an implementation checkpoint, not a release
+or installed acceptance declaration.
+
+Runtime accounting includes Python files under src/bin and
+the kim_all dispatcher. The original baseline was 124,450
+lines, the campaign peak was 125,286, and the C16 closing
+inventory contains 124,898 lines. Net growth is 448 lines,
+approximately 0.36 percent of the original baseline.
+
+The dispatcher decreased from 7,101 to 4,590 lines.
+New shared composition implementation accounts for much of
+the corresponding Python growth.
+
+| Area | Disposition |
+|---|---|
+| Composition controller migration | Implemented; focused qualification |
+| Shared review and destination behavior | Implemented; focused qualification |
+| Protected metadata and GPS infrastructure | Implemented; focused qualification |
+| Settings preference consolidation | Implemented; differential qualification |
+| Slideshow determinate encoding progress | Implemented; real encoder and offscreen Qt qualification |
+| GIF/APNG/Slideshow inspection reuse | Implemented; real rendering qualification |
+| Installed KDE/Dolphin behavior | Pending acceptance |
+| Comprehensive regression campaign | Pending reconciliation |
+
+### Remaining consolidation qualification debt
+
+The following items are not waived by focused qualification.
+
+| ID | Outstanding qualification or correction |
+|---|---|
+| C17-Q01 | Reconcile six baseline Settings integration failures and selective checkpoint restoration coverage |
+| C17-Q02 | Reconcile two legacy Compression navigation and geometry assertions |
+| C17-Q03 | Reconcile four legacy Slideshow test contracts, including dispatcher ordering, dependency failure and cancellation |
+| C17-Q04 | Qualify Live Photo behavior after shared identity-helper adoption |
+| C17-Q05 | Resolve or explicitly classify heterogeneous GIF frame geometry |
+| C17-Q06 | Verify Collage shuffle invalidates approval and requires renewed review |
+| C17-Q07 | Verify installed Gallery resources and self-contained publication |
+| C17-Q08 | Reconcile headless composition CLI review-policy exceptions and graphical Collage routing |
+| C17-Q09 | Qualify actual PSD-normalized input after same-path animation inspection reuse |
+| C17-Q10 | Complete graphical cancellation and publication-failure qualification |
+| C17-Q11 | Verify complete installation inventory, clean installation and uninstallation |
+| C17-Q12 | Complete installed KDE/Dolphin testing and obtain explicit acceptance |
+| C17-Q13 | Reconcile superseded Bash-specific test fixtures without weakening substantive assertions |
+
+The six Settings failures reproduced identically before and
+after Settings consolidation. This establishes baseline test
+debt, not a comprehensive guarantee that Settings is free of
+defects.
+
+Legacy Slideshow adapter failures occurred before production
+encoding. Independent real-tool rendering and publication
+passed, but do not replace dispatcher-specific qualification.
+
+Previously identified large-selection, preservation-format,
+filesystem and metadata integration requirements remain
+authoritative. This checkpoint does not close unrelated
+backlog items or authorize deferred features.
+
 ## A09: Recipe library and exchange architecture
 
 - A09-001 MUST preserve stable recipe and folder identities,
@@ -1202,12 +1382,34 @@ Preserve accepted frame counts, timing, orientation, audio
 streams, codec/container requirements and validation.
 Unsupported animation must not silently become a still image.
 
+GIF and APNG creation are distinct supported composition
+outputs. APNG creation validates frame geometry, timing, loop
+settings, container structure and complete decoding.
+
+APNG creation support does not authorize arbitrary APNG
+transformations or flattening existing animated PNG sources
+into ordinary still-image inputs.
+
 Broader video metadata work remains separately deferred.
 
 ### Progress and process ownership
 
 Reuse established job accounting, cancellation and owned
 process-group termination.
+
+`kim_process.py` supplies ordinary cancellable process
+execution and bounded binary output capture. Owned-process
+cleanup is shared across these capture strategies while
+preserving their distinct output and timeout contracts.
+
+Slideshow encoding reports actual FFmpeg media progress from
+an invocation-owned private progress file through the existing
+process polling interface. Progress is monotonic and reaches
+100 percent only after successful encoding.
+
+Container verification, complete decoding and publication
+remain separate execution stages. Encoder completion alone
+does not establish verified or published output.
 
 Support qualified qdbus and qdbus6 discovery where applicable.
 Malformed or unavailable progress replies fail safely.
@@ -1937,11 +2139,23 @@ Destination edits invalidate approval immediately.
 ### Shared destination review lifecycle
 
 Convert, Compress and Web Export consume the common
-DestinationReviewLifecycle in kim_review_ui.py.
+DestinationReviewLifecycle in kim_review_ui.py. Compatible
+Resize, extension-correction and composition review controls
+reuse the applicable shared destination infrastructure.
+
+Rotate, Flip and Flop retain their specialized review
+reconstruction and plan verification while sharing compatible
+destination selection and transformation review helpers.
 
 The lifecycle owns destination edit invalidation,
 debounced submission, validated-directory dispatch,
-duplicate-submission suppression and timer shutdown.
+safe duplicate-submission handling and timer shutdown.
+
+An explicit submission of the current directory can require
+fresh source and destination validation. A rejected synchronous
+submission retains the last adopted destination, invalidates
+approval and permits a retry. Failed validation must not
+silently restore Apply authority.
 
 DestinationControls retains native directory selection
 and shared-directory validation.
@@ -2635,3 +2849,185 @@ Interactive Dolphin acceptance, mixed transformation
 selection, large-batch behavior, exhaustive regression
 qualification, and formats outside the focused qualification
 cases require separate verification.
+
+## Shared image inspection contract
+
+General raster image inspection is centralized in
+`kim_image_encoding.py`. Ordinary image observations must not
+introduce independent ImageMagick identify implementations.
+
+The shared implementation provides:
+
+- Protected descriptor inspection with mandatory `O_NOATIME`.
+- Source identity validation before and after path-based inspection.
+- Shared format, geometry, frame inventory and orientation observations.
+- Explicit property requests for color space, bit depth, animation
+  timing and pixel fingerprints.
+- Bounded process-local reuse of compatible header observations.
+- Independent full decoding where required for verification.
+- Explicit decoder operands and resource limits when necessary.
+
+Resize, Convert, Compress, Rotate, Flip, Flop, composition workflows,
+Recipes, Watermark, Icon Generator, PDF raster inspection and metadata
+pixel fingerprinting share this decoder boundary.
+
+Header observations never replace full pixel verification,
+operation-specific eligibility or reviewed publication authority.
+
+Specialized JPEG coefficient inspection, auxiliary-content preservation,
+native HEIC processing, reference JPEG XL decoding, SVG validation,
+PSD normalization, metadata provenance and bounded native thumbnail
+decoding remain distinct responsibilities.
+
+Resize retains its invocation-local identity-bound cache across
+existing process boundaries. Other compatible observations are
+reused within the current process. Universal cross-process
+observation reuse is not implemented.
+
+Resize Review Changes performs cancellable preparation inside the
+review dialog. Apply remains disabled until authoritative review
+preparation is complete. Cancelled preparation cannot return
+an approvable result.
+
+## Accepted creation architecture checkpoint
+
+Accepted on natacha, December 7, 2026.
+
+The creation workflows share Python-first composition planning,
+execution and publication infrastructure through
+`src/bin/kim_composition.py`.
+
+### Ownership and processing boundaries
+
+- `kim_create_dialog.py`: shared ordered image inventory,
+  creation configuration lifecycle, preview scheduling,
+  caption infrastructure, and creation Review Changes.
+- `kim_album_dialog.py`: PDF album configuration and
+  specialized page-layout rendering.
+- `kim_contactsheet_dialog.py`: contact sheet configuration
+  and specialized page-layout rendering.
+- `kim_collage_dialog.py`: collage configuration and
+  specialized composition rendering.
+- `kim_gallery_chooser.py`: lightweight selection of HTML
+  Gallery or Photo Story, with bounded decorative artwork.
+- `kim_composition.py`: reviewed composition plans,
+  protected staging, execution and safe publication.
+- `kim_photo_selection.py`: shared protected thumbnail
+  decoding and asynchronous thumbnail worker.
+- `kim_image_encoding.py`: protected image inspection,
+  common decoder observations and encoded-image validation.
+- `kim_preview.py`: source and destination identity,
+  preview support and shared publication primitives.
+- `kim_destination.py`: destination policy and controls.
+- `kim_process.py` and `kim_job.py`: process ownership,
+  cancellation and structured execution progress.
+- `kim_dialog_buttons.py`: shared workflow button styling.
+
+Operation-specific rendering algorithms remain specialized.
+They must reuse common source inspection, decoding,
+selection, planning and publication infrastructure wherever
+their operation contracts permit.
+
+### Composition safety
+
+Creation operations produce derivatives and do not modify
+selected originals.
+
+Review Changes binds the selected sources, operation settings,
+output filename and destination before execution.
+
+Logical user-facing paths remain distinct from physical
+identity and publication validation. Directory aliases do not
+bypass duplicate-source, source-identity or destination checks.
+
+Protected source reads, private staging, source revalidation
+and collision-safe publication remain mandatory.
+
+Late collisions must not silently alter an approved output
+filename. Cancellation must terminate owned work and clean
+private staging artifacts.
+
+### Shared creation previews
+
+Creation previews use the existing protected asynchronous
+thumbnail decoder. Visible image inventories receive thumbnail
+priority over optional higher-resolution preview work.
+
+Static composition renderers can consume bounded incremental
+preview batches. Collage preview coverage is not restricted
+to the initial visible image inventory.
+
+Retained composition pixels are bounded by an eight-million-
+pixel-class budget (8 * 1024 * 1024 pixels). This is a cache
+pixel budget, not a complete process-memory guarantee.
+
+Existing qualified pixels survive ordinary configuration
+changes, reordering and transitions into and out of review.
+
+Higher-resolution pixels are requested selectively when
+the existing qualified resolution is insufficient. Older
+qualified pixels remain visible while replacement pixels
+are obtained.
+
+Registered static composition renderers are reused for
+configuration and review at their respective display sizes.
+
+Animation and Slideshow retain specialized playback
+presentation and may use the existing review snapshot
+fallback. Their rendering paths are not claimed to be
+fully consolidated.
+
+### Gallery and caption infrastructure
+
+HTML Gallery provides separate preview and caption-editing
+tabs. Both receive the available lower-right pane.
+
+Gallery preview uses a bounded, scrollable viewport rather
+than allocating a raster for the entire output website.
+
+The Gallery preview represents layout and appearance; it
+does not execute or render the final website in a browser.
+
+Caption thumbnails reuse the ordered-image thumbnail cache
+and worker. Caption-table visibility participates in the
+shared thumbnail request lifecycle.
+
+The Gallery/Photo Story chooser defers normal selection
+processing until the user's choice. Decorative artwork uses
+at most two small asynchronously decoded selected images,
+preferring JPEG sources when available.
+
+The chooser does not introduce another decoder or permanent
+cross-process image cache.
+
+### Progress and retirement of obsolete interfaces
+
+Creation renderers report numeric progress when actual
+completed work and total work are known. Opaque external
+operations retain indeterminate progress rather than
+manufacturing completion percentages.
+
+Retired vertical-dialog sizing methods and redundant
+creation preview failure state have been removed.
+
+Historical tests do not justify retaining obsolete runtime
+interfaces. Tests must follow the current supported contracts.
+
+### Qualification boundaries
+
+Native creation UI acceptance was performed on natacha.
+
+Focused qualification exercised real asynchronous JPEG/PNG
+decoding, selective resolution upgrades, cache reuse,
+bounded preview inventories, source hashes and timestamps,
+worker shutdown and numeric progress transport.
+
+Simulated inventory qualification covered 655 composition
+sources. It was not a real 655-image decoding benchmark.
+
+This checkpoint does not establish exhaustive mixed-format
+performance, universal renderer consolidation, complete
+repository dead-code removal, or homebase acceptance.
+
+The authoritative outstanding-work inventory is
+`docs/KIMNG_BACKLOG.md`.

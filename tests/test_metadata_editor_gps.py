@@ -62,7 +62,7 @@ class GPSProposalTests(unittest.TestCase):
 
     def editor(self, *, wait=True, paths=None):
         # Exercise the actual widgets, keeping unrelated progressive loading out.
-        for name in ('_pump_load', '_pump_thumbnails', '_ensure_preview', '_persist_splitter_sizes', '_restore_splitter_sizes'):
+        for name in ('_pump_load', '_pump_thumbnails', '_ensure_preview', '_restore_splitter_sizes'):
             # PySide6 6.10 inspects class methods while connecting Qt signals.
             # Use real callable stubs, since MagicMock attributes can crash that inspection.
             patcher = patch.object(MetadataEditor, name, lambda self, *args, **kwargs: None)
@@ -499,7 +499,7 @@ class GPSProposalTests(unittest.TestCase):
     def test_cancellation_interrupts_worker_and_prevents_late_acceptance(self):
         from kim_process import checkpoint
         started = []
-        def slow(path, config, *, cancelled):
+        def slow(path, config, *, cancelled, snapshot=None):
             with gps.inspection_context(cancelled=cancelled):
                 started.append(True)
                 while True: checkpoint(); time.sleep(.01)
@@ -514,7 +514,7 @@ class GPSProposalTests(unittest.TestCase):
         from kim_process import checkpoint
         editor = self.editor(); started = []; dialogs = []
         before = [signature(p) for p in (self.image, self.sidecar)]
-        def slow(path, config, *, cancelled):
+        def slow(path, config, *, cancelled, snapshot=None):
             with gps.inspection_context(cancelled=cancelled):
                 started.append(True)
                 while True: checkpoint(); time.sleep(.01)
@@ -689,6 +689,112 @@ class GPSProposalTests(unittest.TestCase):
             editor.discard_gps_proposal()
         self.assertNotIn(first, editor.gps_drafts)
         self.assertIs(editor.gps_drafts[second], p2)
+
+
+    def test_retained_inspection_reuses_metadata_and_rejects_stale_sources(self):
+        import copy
+
+        path = str(self.image)
+        before = signature(self.image), signature(self.sidecar)
+
+        configurations = [
+            dict(self.config, latitude=str(latitude))
+            for latitude in (-40.25, -41.25, -42.25)
+        ]
+
+        with patch.object(
+            gps, 'location_process', wraps=gps.location_process
+        ) as observed:
+            baseline = [
+                gps.build_manual_proposal(path, config)
+                for config in configurations
+            ]
+            self.assertEqual(6, observed.call_count)
+            self.assertTrue(
+                all(p['status'] == 'valid' for p in baseline)
+            )
+
+            observed.reset_mock()
+
+            snapshot = gps.inspect_editor_gps(
+                path, retain_raw=True
+            )
+            self.assertFalse(snapshot['blocked'])
+
+            original_snapshot = copy.deepcopy(snapshot)
+
+            optimized = [
+                gps.build_manual_proposal(
+                    path, config, snapshot=snapshot
+                )
+                for config in configurations
+            ]
+
+            self.assertEqual(2, observed.call_count)
+            self.assertEqual(baseline, optimized)
+            self.assertEqual(original_snapshot, snapshot)
+            self.assertEqual(
+                before,
+                (signature(self.image), signature(self.sidecar)),
+            )
+
+            observed.reset_mock()
+
+            extra = self.folder / 'image.XMP'
+            extra.write_text(
+                '<x:xmpmeta xmlns:x="adobe:ns:meta/"/>'
+            )
+
+            stale = gps.build_manual_proposal(
+                path, self.config, snapshot=snapshot
+            )
+            self.assertEqual('blocked', stale['status'])
+            self.assertTrue(stale['blocked'])
+            self.assertEqual(0, observed.call_count)
+
+            extra.unlink()
+
+            # Membership restored: unchanged originals remain usable.
+            recovered = gps.build_manual_proposal(
+                path, self.config, snapshot=snapshot
+            )
+            self.assertEqual(baseline[0], recovered)
+            self.assertEqual(0, observed.call_count)
+
+            # Test source mutation independently of sidecar mutation.
+            with self.image.open('ab') as stream:
+                stream.write(b'disposable source mutation')
+
+            stale = gps.build_manual_proposal(
+                path, self.config, snapshot=snapshot
+            )
+            self.assertEqual('blocked', stale['status'])
+            self.assertTrue(stale['blocked'])
+            self.assertEqual(0, observed.call_count)
+
+
+
+    def test_retained_inspection_rejects_changed_sidecar(self):
+        path = str(self.image)
+        snapshot = gps.inspect_editor_gps(path, retain_raw=True)
+        self.assertFalse(snapshot['blocked'])
+
+        before = signature(self.image)
+
+        with self.sidecar.open('ab') as stream:
+            stream.write(b'\\n')
+
+        with patch.object(
+            gps, 'location_process', wraps=gps.location_process
+        ) as observed:
+            stale = gps.build_manual_proposal(
+                path, self.config, snapshot=snapshot
+            )
+            self.assertEqual('blocked', stale['status'])
+            self.assertTrue(stale['blocked'])
+            self.assertEqual(0, observed.call_count)
+
+        self.assertEqual(before, signature(self.image))
 
 
 if __name__ == '__main__': unittest.main()

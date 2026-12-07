@@ -204,8 +204,6 @@ magick() { job_run_tool magick "$@"; }
 identify() { job_run_tool identify "$@"; }
 exiftool() { job_run_tool exiftool "$@"; }
 ffprobe() { job_run_tool ffprobe "$@"; }
-cp() { job_run_command cp "$@"; }
-cmp() { job_run_command cmp "$@"; }
 
 # Print an error and exit.
 die() {
@@ -260,12 +258,6 @@ policy_mode() {
 
 # This boundary is activated only after an in-scope consumer receives a PSD.
 # Non-PSD commands keep their original external-tool invocation paths.
-is_psd_source() {
-  if [ "${cmd:-}" = convert ] && [[ "${1,,}" == *.svg ]]; then
-    return 1
-  fi
-  python3 "$DISPATCHER_DIR/kim_process.py" is-psd "$1"
-}
 
 enable_psd_sources() {
   case "${cmd:-}" in
@@ -459,9 +451,6 @@ affixed_filename() {
 # Walk PNG chunk boundaries without decoding image data. Only an actual acTL
 # chunk before IDAT counts as animation; embedded metadata text does not.
 
-image_has_apng_control_chunk() {
-  python3 "$DISPATCHER_DIR/kim_process.py" has-apng "$1"
-}
 
 
 # The selection order is fixed for the lifetime of one Resize review.
@@ -470,25 +459,6 @@ image_has_apng_control_chunk() {
 
 # Compare packet presentation durations in milliseconds for GIF -> APNG.
 # Unknown, missing or negative durations are not safe to publish.
-image_animation_packet_durations() {
-  local records
-  records="$(ffprobe -v error -select_streams v:0 \
-    -show_entries packet=duration_time -of csv=p=0 -i "$1" 2>/dev/null)" || return 1
-  awk 'BEGIN { count=0 }
-    /^[0-9]+([.][0-9]+)?$/ { printf "%.0f\n", $1 * 1000; count++; next }
-    { exit 1 }
-    END { if (count < 2) exit 1 }' <<< "$records"
-}
-
-
-# Best-effort: copy timestamps and permissions (mode) from src to dst.
-preserve_meta_from() {
-  local src="$1"
-  local dst="$2"
-
-  touch -r "$src" "$dst" >/dev/null 2>&1 || true
-  chmod --reference="$src" "$dst" >/dev/null 2>&1 || true
-}
 
 
 # Allocations may occur in command substitutions: persist ownership in KIMDIR.
@@ -629,29 +599,6 @@ $(gettext 'Writing / publishing output')" || return 1
     *) return 1 ;;
   esac
 }
-
-# Keep the existing metadata policy and explicit dst,tmp argument order.
-atomic_overwrite_file() {
-  local dst="$1" tmp="$2" parent source_device target_device
-  owned_stage_file "$tmp" || return 1
-  [ ! -L "$dst" ] && [ -f "$dst" ] || return 1
-  parent="$(cd -P -- "$(dirname -- "$dst")" && pwd -P)" || return 1
-  source_device="$(stat -c '%d' -- "$tmp")" || return 1
-  target_device="$(stat -c '%d' -- "$parent")" || return 1
-  if [ "$source_device" != "$target_device" ]; then
-    # Unmigrated callers still produce in KIMDIR. Prepare an owned destination-
-    # local copy BEFORE attempting publication; never copy into dst or recover
-    # from a failed publication by copying. The original scratch file remains
-    # owned by the existing workspace trap.
-    local local_tmp
-    local_tmp="$(tmp_for_target "$dst")" || return 1
-    cp -- "$tmp" "$local_tmp" || return 1
-    tmp="$local_tmp"
-  fi
-  preserve_meta_from "$dst" "$tmp"
-  commit_tmp_to_target "$tmp" "$dst" overwrite
-}
-
 
 # Simple per-action reporting helpers.
 report_init() {
@@ -1173,6 +1120,13 @@ or continue with the selected image?"
 }
 
 collect_publication_inputs() {
+  local preserve_logical=false
+
+  if [[ "${1:-}" == --preserve-logical ]]; then
+    preserve_logical=true
+    shift
+  fi
+
   local -n result_ref="$1"
   shift
   local raw path parent identity
@@ -1189,7 +1143,14 @@ collect_publication_inputs() {
     identity="$(stat -c '%d:%i' -- "$path")" || return 1
     [[ -z "${seen[$identity]:-}" ]] || return 1
     seen[$identity]=1
-    result_ref+=("$path")
+    if [[ "$preserve_logical" == true ]]; then
+      # Keep the user-selected spelling only after the
+      # physical source has passed the existing checks.
+      [[ "$(stat -c '%d:%i' -- "$raw")" == "$identity" ]] || return 1
+      result_ref+=("$raw")
+    else
+      result_ref+=("$path")
+    fi
   done
   [ "${#result_ref[@]}" -gt 0 ] || return 1
   enable_psd_sources "${result_ref[@]}" || {
@@ -1202,340 +1163,23 @@ collect_publication_inputs() {
 # Resolve one explicitly selected output and choose a no-clobber destination.
 # Existing targets are replaceable only with explicit overwrite policy, and
 # never if they alias a selected source or have multiple hard links.
-prepare_derived_target() {
-  local requested="$1" extension="$2" mode="$3"
-  shift 3
-  local parent base stem target numbered identity source
-  [[ "$requested" != *$'\n'* && "$requested" != *$'\r'* ]] || return 1
-  [[ "$requested" = /* ]] || requested="$PWD/$requested"
-  parent="$(cd -P -- "$(dirname -- "$requested")" && printf '%s/.' "$PWD")" || return 1
-  parent="${parent%/.}"
-  [[ "$parent" != *$'\n'* && "$parent" != *$'\r'* ]] || return 1
-  [ -d "$parent" ] && [ -w "$parent" ] && [ -x "$parent" ] || return 1
-  base="${requested##*/}"
-  [ -n "$base" ] && [ "$base" != . ] && [ "$base" != .. ] || return 1
-  case "${base,,}" in *."$extension") ;; *) base="$base.$extension" ;; esac
-  target="$parent/$base"
-  if [ -e "$target" ] || [ -L "$target" ]; then
-    identity="$(stat -c '%d:%i' -- "$target" 2>/dev/null || true)"
-    for source in "$@"; do
-      [ -n "$identity" ] || continue
-      [ "$(stat -c '%d:%i' -- "$source" 2>/dev/null || true)" != "$identity" ] || return 1
-    done
-    if [ "$mode" = overwrite ]; then
-      [ ! -L "$target" ] && [ -f "$target" ] && [ "$(stat -c '%h' -- "$target")" = 1 ] || return 1
-      DERIVED_TARGET="$target"
-      DERIVED_MODE=overwrite
-      return 0
-    fi
-    stem="${base%.*}"
-    numbered=1
-    while [ -e "$target" ] || [ -L "$target" ]; do
-      target="$parent/${stem}_${numbered}.${extension}"
-      numbered=$((numbered + 1))
-    done
-  fi
-  DERIVED_TARGET="$target"
-  DERIVED_MODE=create
-}
 
 # Validate an exact UI-approved creation target without reallocating it.
-prepare_approved_derived_target() {
-  local approved="$1" extension="$2"
-  shift 2
 
-  prepare_derived_target "$approved" "$extension" create "$@" || return 1
-
-  [ "$DERIVED_TARGET" = "$approved" ] &&
-    [ "$DERIVED_MODE" = create ] &&
-    [ ! -e "$approved" ] &&
-    [ ! -L "$approved" ]
-}
-
-publication_fail() {
-  local ref="$1" tmp="$2" message="$3"
-  [ -z "$tmp" ] || rm -f -- "$tmp" || true
-  [ -z "$ref" ] || progress_close "$ref" || true
-  progress_error "$message" || true
-  return 1
-}
 
 # Full image decoding and image-header inspection without a second resize.
-publication_image_records() {
-  identify -regard-warnings -format '%m|%w|%h|%T|%n|%#\n' -- "$1"
-}
 
-publication_input_frames() {
-  local file="$1" records count=0 record format width height scenes
-  if [ "$#" -gt 1 ]; then
-    records="$(cat -- "$2")" || return 1
-  else
-    records="$(identify -ping -format '%m|%w|%h|%n\n' -- "$file" 2>/dev/null)" || return 1
-  fi
-  while IFS= read -r record; do
-    IFS='|' read -r format width height scenes <<< "$record"
-    [[ "$format" =~ ^[A-Za-z0-9]+$ && "$width" =~ ^[1-9][0-9]*$ &&
-       "$height" =~ ^[1-9][0-9]*$ && "$scenes" =~ ^[1-9][0-9]*$ ]] || return 1
-    count=$((count + 1))
-  done <<< "$records"
-  [ "$count" -gt 0 ] || return 1
-  printf '%s\n' "$count"
-}
 
 # Validate PDF page count, format and page geometry after a complete decoder
 # pass at ImageMagick's normal 72-DPI PDF resolution.
-validate_publication_pdf() {
-  local file="$1" expected_pages="$2" expected_width="$3" expected_height="$4"
-  local records record format width height pages=0
-  # Album supplies records from its monitored full decoder pass. Other
-  # consumers retain the same decoder and validation behavior.
-  if [ "$#" -gt 4 ]; then
-    records="$(cat -- "$5")" || return 1
-  else
-    records="$(publication_image_records "$file" 2>/dev/null)" || return 1
-  fi
-  while IFS= read -r record; do
-    IFS='|' read -r format width height _ <<< "$record"
-    [ "$format" = PDF ] && [[ "$width" =~ ^[0-9]+$ && "$height" =~ ^[0-9]+$ ]] || return 1
-    [ "$width" = "$expected_width" ] && [ "$height" = "$expected_height" ] || return 1
-    pages=$((pages + 1))
-  done <<< "$records"
-  [ "$pages" -eq "$expected_pages" ] && [ -s "$file" ]
-}
-
 # Read animation iterations without calculating pixel statistics.
-gif_loop_iterations() {
-  python3 - "$1" "$2" <<'PY'
-import sys
 
-filename = sys.argv[1]
-expected_frames = int(sys.argv[2])
-
-try:
-    with open(filename, 'rb') as stream:
-
-        def take(length):
-            data = stream.read(length)
-            if len(data) != length:
-                raise ValueError('Truncated GIF container')
-            return data
-
-        def byte():
-            return take(1)[0]
-
-        def skip_blocks():
-            while True:
-                size = byte()
-                if size == 0:
-                    return
-                take(size)
-
-        header = take(13)
-
-        if header[:6] not in (b'GIF87a', b'GIF89a'):
-            raise ValueError('Invalid GIF signature')
-
-        if header[10] & 0x80:
-            take(3 * (2 ** ((header[10] & 7) + 1)))
-
-        frames = 0
-        loops = None
-
-        while True:
-            marker = byte()
-
-            if marker == 0x3B:
-                if stream.read(1):
-                    raise ValueError('Unexpected trailing GIF data')
-                break
-
-            if marker == 0x2C:
-                descriptor = take(9)
-
-                if descriptor[8] & 0x80:
-                    take(3 * (2 ** ((descriptor[8] & 7) + 1)))
-
-                take(1)
-                skip_blocks()
-                frames += 1
-                continue
-
-            if marker != 0x21:
-                raise ValueError('Unexpected GIF block')
-
-            label = byte()
-
-            if label == 0xFF:
-                identifier = take(byte())
-
-                if identifier in (
-                    b'NETSCAPE2.0',
-                    b'ANIMEXTS1.0',
-                ):
-                    if loops is not None or frames:
-                        raise ValueError('Ambiguous GIF loop extension')
-
-                    payload = take(byte())
-
-                    if len(payload) != 3 or payload[0] != 1:
-                        raise ValueError('Invalid GIF loop extension')
-
-                    raw = int.from_bytes(payload[1:], 'little')
-
-                    if byte() != 0:
-                        raise ValueError('Invalid GIF extension terminator')
-
-                    # GIF stores repeat count, while ImageMagick
-                    # reports total iterations. Zero means infinite.
-                    loops = 0 if raw == 0 else raw + 1
-                else:
-                    skip_blocks()
-            else:
-                skip_blocks()
-
-        if frames != expected_frames:
-            raise ValueError('Unexpected GIF frame count')
-
-        if frames < 1:
-            raise ValueError('GIF contains no frames')
-
-        print(1 if loops is None else loops)
-
-except (OSError, ValueError) as exc:
-    print(f'GIF verification: {exc}', file=sys.stderr)
-    sys.exit(1)
-PY
-}
-
-validate_publication_gif_compact() {
-  local file="$1" expected_delay="$2" expected_loops="$3"
-  local expected_name="$4" expected_frames="$5" records="$6"
-  local -n expected_ref="$expected_name"
-  local format width height delay count extra
-  local expected_width expected_height actual_loops index=0
-
-  while IFS='|' read -r format width height delay count extra; do
-    [ "$index" -lt "$expected_frames" ] || return 1
-    [ -z "$extra" ] || return 1
-    [ "$format" = GIF ] || return 1
-    [[ "$width" =~ ^[1-9][0-9]*$ ]] || return 1
-    [[ "$height" =~ ^[1-9][0-9]*$ ]] || return 1
-
-    IFS='|' read -r expected_width expected_height \
-      <<< "${expected_ref[$index]:-}"
-
-    [ "$width" = "$expected_width" ] || return 1
-    [ "$height" = "$expected_height" ] || return 1
-    [ "$delay" = "$expected_delay" ] || return 1
-    [ "$count" = "$expected_frames" ] || return 1
-
-    index=$((index + 1))
-  done < "$records"
-
-  [ "$index" -eq "$expected_frames" ] || return 1
-
-  actual_loops="$(gif_loop_iterations "$file" "$expected_frames")" ||
-    return 1
-
-  [ "$actual_loops" = "$expected_loops" ]
-}
 
 
 # Escape all five HTML-sensitive characters without interpreting user text.
-html_escape() {
-  local value="$1" escaped='' character index
-  for ((index = 0; index < ${#value}; index++)); do
-    character="${value:index:1}"
-    case "$character" in
-      '&') escaped+='&amp;' ;;
-      '<') escaped+='&lt;' ;;
-      '>') escaped+='&gt;' ;;
-      '"') escaped+='&quot;' ;;
-      "'") escaped+='&#39;' ;;
-      *) escaped+="$character" ;;
-    esac
-  done
-  printf '%s' "$escaped"
-}
-
 # Publish a completely staged gallery as one directory rename. The cooperative
 # lock serializes KIMng publishers; native no-replace rename refuses an occupied
 # target. This is atomic visibility on a local filesystem, not crash durability.
-publish_gallery_directory() {
-  local staged_directory="$1" target_directory="$2" parent outer identity
-  parent="$(cd -P -- "$(dirname -- "$target_directory")" && pwd -P)" || return 1
-  target_directory="$parent/${target_directory##*/}"
-  outer="${staged_directory%/*}"
-  [ "${staged_directory##*/}" = gallery ] || return 1
-  owned_stage_dir "$outer" || return 1
-  [ ! -L "$staged_directory" ] && [ -d "$staged_directory" ] || return 1
-  identity="$(stat -c '%d:%i' -- "$outer")" || return 1
-  acquire_publication_lock "$parent" || return 1
-
-  python3 -B - "$DISPATCHER_DIR" "$outer" "$target_directory" "$identity" <<'PYGALLERY'
-import os
-import stat
-import sys
-from pathlib import Path
-
-sys.path.insert(0, sys.argv[1])
-from kim_process import _open_directory_chain, rename_no_replace
-
-outer = Path(sys.argv[2])
-target = Path(sys.argv[3])
-expected = tuple(map(int, sys.argv[4].split(":")))
-parent_fd = stage_fd = None
-
-try:
-    if outer.parent != target.parent:
-        raise ValueError("Gallery staging is not destination-local")
-
-    parent_fd = _open_directory_chain(target.parent)
-
-    stage_fd = os.open(
-        outer.name,
-        os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW,
-        dir_fd=parent_fd,
-    )
-
-    info = os.fstat(stage_fd)
-
-    if (info.st_dev, info.st_ino) != expected:
-        raise ValueError("Gallery staging directory changed")
-
-    if info.st_uid != os.getuid() or info.st_mode & 0o077:
-        raise ValueError("Gallery staging directory is not private")
-
-    gallery = os.stat(
-        "gallery", dir_fd=stage_fd, follow_symlinks=False
-    )
-
-    if not stat.S_ISDIR(gallery.st_mode):
-        raise ValueError("Gallery staging entry is not a directory")
-
-    current = os.stat(target.parent, follow_symlinks=False)
-    pinned = os.fstat(parent_fd)
-
-    if (current.st_dev, current.st_ino) != (pinned.st_dev, pinned.st_ino):
-        raise ValueError("Gallery destination directory changed")
-
-    rename_no_replace(
-        stage_fd, "gallery", parent_fd, target,
-        label="Gallery",
-    )
-
-except (OSError, ValueError, RuntimeError) as error:
-    print(f"KIMng: {error}", file=sys.stderr)
-    sys.exit(1)
-
-finally:
-    if stage_fd is not None:
-        os.close(stage_fd)
-    if parent_fd is not None:
-        os.close(parent_fd)
-PYGALLERY
-}
-
 # A single owned process group per publication job. Children of the PSD
 # decoder, montage and PDF delegates stay in that group; unrelated jobs do not.
 PUBLICATION_OWNED_PID=''
@@ -1598,305 +1242,17 @@ publication_run_monitored() {
 
 # KDialog exposes maximum through its existing D-Bus interface. Maximum 0
 # means busy: no page/elapsed-time percentage is invented for montage/decode.
-progress_maximum() {
-  local ref="$1" maximum="$2"
-  if ! [[ "$maximum" =~ ^[0-9]+$ ]] || [ "${#maximum}" -gt 10 ] || ((10#$maximum > 2147483647)); then
-    progress_abort "$ref" "$(gettext 'Cannot set the progress range. Processing stopped.')"
-    return 1
-  fi
-  if ! progress_call "$ref" org.freedesktop.DBus.Properties.Set \
-       org.kde.kdialog.ProgressDialog maximum "$maximum" >/dev/null 2>&1; then
-    progress_bus_failure "$ref" "$(gettext 'Cannot update the progress range. Processing stopped.')"
-    return 1
-  fi
-  progress_value "$ref" 0
-}
 
 # Existing Create/Publish actions share Album's monitor. Keep work out of
 # command substitutions: the parent shell must own the live child PID.
 PUBLICATION_PREPARED_COUNT=0
 PUBLICATION_INTERRUPTED=false
-publication_run_image() {
-  local ref="$1" tool="$2"; shift 2
-  local -a command=("$tool")
-  if [ -n "${KIM_PSD_CACHE:-}" ]; then command=(python3 "$DISPATCHER_DIR/kim_psd_source.py" "$tool"); fi
-  trap 'publication_stop_owned_child; exit 130' INT TERM HUP
-  local rc=0
-  PUBLICATION_INTERRUPTED=false
-  publication_run_monitored "$ref" "$KIMDIR/publication-records" "$KIMDIR/publication-errors" "${command[@]}" "$@" || rc=$?
-  if [ "$rc" -eq 130 ]; then PUBLICATION_INTERRUPTED=true; fi
-  return "$rc"
-}
 
-publication_prepare_source() {
-  local ref="$1" file="$2" total="$3" label rc=0
-  PUBLICATION_PREPARED_COUNT=$((PUBLICATION_PREPARED_COUNT + 1))
-  label="$(gettext 'Preparing and validating source images')"
-  if is_psd_source "$file"; then
-    label="$(gettext 'Decoding and staging PSD composite')"
-  elif [ "$?" -ne 1 ]; then
-    publication_fail "$ref" '' "$(gettext 'Source preparation failed:') ${file##*/}"
-    return 1
-  fi
-  progress_begin_item "$ref" "$label: $PUBLICATION_PREPARED_COUNT / $total: ${file##*/}" || return 1
-  publication_run_image "$ref" identify -ping -format '%m|%w|%h|%n\n' -- "$file" || rc=$?
-  if [ "$rc" -eq 130 ]; then return 1; fi
-  if [ "$rc" -ne 0 ]; then
-    publication_fail "$ref" '' "$(gettext 'Source preparation failed:') ${file##*/}
-$(cat -- "$KIMDIR/publication-errors")"; return 1
-  fi
-  progress_value "$ref" "$PUBLICATION_PREPARED_COUNT"
-}
 
-publication_render_stage() {
-  local ref="$1" label="$2" rc=0; shift 2
-  progress_begin_item "$ref" "$label" || return 1
-  progress_maximum "$ref" 0 || return 1
-  publication_run_image "$ref" "$@" || rc=$?
-  if [ "$rc" -eq 130 ]; then return 1; fi
-  if [ "$rc" -ne 0 ]; then
-    publication_fail "$ref" '' "$label: $(gettext 'processing failed.')
-$(cat -- "$KIMDIR/publication-errors")"; return 1
-  fi
-}
 
 # Compose a bounded annotation region as literal pixels. Caption text is only
 # consumed by Qt, never by ImageMagick's label, caption or annotate interpreters.
-publication_caption_tile() {
-  local ref="$1" source="$2" output="$3" width="$4" height="$5" label_height="$6"
-  local pixels="$7" background="$8" fit="$9" placement="${10}" label_mode="${11}"
-  local index="${12}" date="${13}" camera="${14}" custom="${15}"
-  local photo="$output.photo.png" label="$output.label.png" geometry="${width}x$((height-label_height))" rc=0 source_stamp
-  [ ! -L "$source" ] && source_stamp="$(stat -c '%h:%d:%i:%s:%y:%z' -- "$source")" || return 1
-  [ "$fit" != fill ] || geometry+='^'
-  publication_run_image "$ref" magick "$source" -auto-orient -thumbnail "$geometry" \
-    -gravity center -background "$background" -extent "${width}x$((height-label_height))" +set label "PNG:$photo" || return 1
-  publication_run_monitored "$ref" "$KIMDIR/annotation-output" "$KIMDIR/annotation-errors" \
-    python3 "$DISPATCHER_DIR/kim_annotations.py" "$source" "$label" "$width" "$label_height" \
-    "$pixels" "$background" "$label_mode" "$index" "$date" "$camera" "$custom" || rc=$?
-  if [ "$rc" -ne 0 ]; then
-    [ "$rc" -ne 130 ] || return 1
-    return 1
-  fi
-  local -a strips=("$photo" "$label")
-  [ "$placement" != above ] || strips=("$label" "$photo")
-  publication_run_image "$ref" magick "${strips[@]}" -append +set label "PNG:$output" || return 1
-  [ ! -L "$source" ] && [ "$(stat -c '%h:%d:%i:%s:%y:%z' -- "$source")" = "$source_stamp" ] || return 1
-  rm -f -- "$photo" "$label"
-}
-
 # Build a PDF album using the existing layout geometries and publication path.
-action_album() {
-  local dir nb outpdf mode tile geometry page width height capacity frames expected_pages ref tmp='' rc=0
-  local file frame_count index=0 records errors page_label
-  local caption_mode=none capture_date=false camera_lens=false annotated=false
-  local -a files=() inspector=(identify) renderer=(magick) album_tiles=()
-  require_action_tools album setsid || return 1
-  dir="${1:-}"
-  shift || true
-  if ! collect_publication_inputs files "$@"; then
-    kdialog --title "$(gettext 'KIMng')" --error "$(gettext 'Album: select regular, unambiguous image files.')"
-    return 1
-  fi
-  case "$dir" in
-    ''|--*) dir="${files[0]%/*}" ;;
-  esac
-  [ -d "$dir" ] || dir="${files[0]%/*}"
-
-  # The Qt album editor owns adding and ordering images.
-
-  # Collect layout and output filename in a single Qt dialog.
-  local album_dialog settings_file
-  local -a album_choices=()
-
-  album_dialog="$(dirname -- "${BASH_SOURCE[0]}")/kim_album_dialog.py"
-  if [ ! -r "$album_dialog" ]; then
-    kdialog --title "KIMng" --error       "The PDF Album settings dialog is not installed."
-    return 1
-  fi
-
-  settings_file="$KIMDIR/album-settings"
-
-  if ! python3 "$album_dialog" "$settings_file" "${files[@]}"; then
-    rm -f -- "$settings_file"
-    return 1
-  fi
-
-  mapfile -d '' -t album_choices < "$settings_file"
-  rm -f -- "$settings_file"
-
-  # KIMNG_ALBUM_ORDERED_HANDOFF_V1
-  # Five legacy settings, count, N captions, N ordered paths.
-  local approved_count approved_offset
-  local -a approved_files=()
-
-  [ "${#album_choices[@]}" -ge 8 ] || {
-    progress_error 'Album: incomplete approval.'
-    return 1
-  }
-
-  approved_count="${album_choices[5]}"
-
-  [[ "$approved_count" =~ ^[1-9][0-9]{0,3}$ ]] || {
-    progress_error 'Album: invalid approved image count.'
-    return 1
-  }
-
-  (( approved_count <= 200 )) || {
-    progress_error 'Album: too many approved images.'
-    return 1
-  }
-
-  [ "${#album_choices[@]}" -eq "$((6 + 2 * approved_count))" ] || {
-    progress_error 'Album: incomplete caption or image list.'
-    return 1
-  }
-
-  approved_offset=$((6 + approved_count))
-
-  if ! collect_publication_inputs approved_files \
-      "${album_choices[@]:approved_offset}"; then
-    progress_error 'Album: approved image selection is invalid.'
-    return 1
-  fi
-
-  [ "${#approved_files[@]}" -eq "$approved_count" ] || {
-    progress_error 'Album: approved image count changed.'
-    return 1
-  }
-
-  files=("${approved_files[@]}")
-
-  nb="${album_choices[0]}"
-  outpdf="${album_choices[1]}"
-  caption_mode="${album_choices[2]}"; capture_date="${album_choices[3]}"; camera_lens="${album_choices[4]}"
-  case "$caption_mode" in none|embedded|filename|custom) ;; *) return 1 ;; esac
-  case "$capture_date:$camera_lens" in true:true|true:false|false:true|false:false) ;; *) return 1 ;; esac
-  if [ "$caption_mode" != none ] || [ "$capture_date" = true ] || [ "$camera_lens" = true ]; then
-    annotated=true
-    if [ "$caption_mode" = embedded ] || [ "$capture_date" = true ] || [ "$camera_lens" = true ]; then
-      require_action_tools album exiftool || return 1
-    fi
-  fi
-
-  [ -n "$outpdf" ] || return 1
-  case "$nb" in
-    1) tile=1x1; geometry=575x820+5+5; page=595x842; width=595; height=842 ;;
-    2) tile=1x1; geometry=820x575+5+5; page=842x595; width=842; height=595 ;;
-    3) tile=1x2; geometry=380x285+5+5; page=842x595; width=842; height=595 ;;
-    4) tile=2x1; geometry=285x427+5+5; page=595x842; width=595; height=842 ;;
-    5) tile=2x2; geometry=410x280+5+5; page=842x595; width=842; height=595 ;;
-    6) tile=3x2; geometry=185x277+5+5; page=595x842; width=595; height=842 ;;
-    7) tile=3x4; geometry=270x135+5+5; page=842x595; width=842; height=595 ;;
-    8) tile=4x4; geometry=200x135+5+5; page=842x595; width=842; height=595 ;;
-    *) return 1 ;;
-  esac
-  capacity=$(( ${tile%x*} * ${tile#*x} ))
-  # Open before source inspection: even identify -ping can invoke the shared
-  # PSD decoder and color-managed staging path on the first use of a document.
-  ref="$(progress_open "${#files[@]}" "$(gettext 'KIMng - Preparing PDF album sources…')")" || return 1
-  trap 'publication_stop_owned_child; exit 130' INT TERM HUP
-  records="$KIMDIR/album-records"
-  errors="$KIMDIR/album-errors"
-  if [ -n "${KIM_PSD_CACHE:-}" ]; then
-    inspector=(python3 "$DISPATCHER_DIR/kim_psd_source.py" identify)
-    renderer=(python3 "$DISPATCHER_DIR/kim_psd_source.py" magick)
-  fi
-  frames=0
-  for file in "${files[@]}"; do
-    index=$((index + 1))
-    local label
-    label="$(gettext 'Preparing and validating source images'): $index / ${#files[@]}: ${file##*/}"
-    if is_psd_source "$file"; then
-      label="$(gettext 'Decoding and staging PSD composite'): $index / ${#files[@]}: ${file##*/}"
-    elif [ "$?" -ne 1 ]; then
-      publication_fail "$ref" '' "$(gettext 'Album: an input image could not be inspected:') ${file##*/}"
-      return 1
-    fi
-    progress_begin_item "$ref" "$label" || return 1
-    rc=0
-    publication_run_monitored "$ref" "$records" "$errors" "${inspector[@]}" \
-      -ping -format '%m|%w|%h|%n\n' -- "$file" || rc=$?
-    if [ "$rc" -ne 0 ]; then
-      if [ "$rc" -eq 130 ]; then progress_close "$ref" || true; return 1; fi
-      publication_fail "$ref" '' "$(gettext 'Album: source preparation failed:') ${file##*/}
-$(cat -- "$errors")"
-      return 1
-    fi
-    frame_count="$(publication_input_frames "$file" "$records")" || {
-      publication_fail "$ref" '' "$(gettext 'Album: an input image could not be inspected:') ${file##*/}"; return 1;
-    }
-    if [ "$annotated" = true ] && [ "$frame_count" -ne 1 ]; then
-      publication_fail "$ref" '' "$(gettext 'Captions beneath each image require single-frame sources. Set Caption source to None and uncheck Include image capture date and Include camera and lens to retain every frame of a multi-frame input.')"; return 1
-    fi
-    frames=$((frames + frame_count))
-    progress_value "$ref" "$index" || return 1
-  done
-  expected_pages=$(( (frames + capacity - 1) / capacity ))
-  page_label="$expected_pages $(gettext 'pages')"
-  if [ "$expected_pages" -eq 1 ]; then page_label="1 $(gettext 'page')"; fi
-  # Creation-only output; selected sources and occupied entries are protected.
-  mode=create
-  progress_begin_item "$ref" "$(gettext 'Preparing PDF output destination…')" || return 1
-  prepare_approved_derived_target "$outpdf" pdf "${files[@]}" || {
-    publication_fail "$ref" '' "$(gettext 'Album: approved destination is unavailable. Review the destination again.')"; return 1;
-  }
-  outpdf="$DERIVED_TARGET"
-  mode="$DERIVED_MODE"
-  tmp="$(tmp_for_target "$outpdf")" || {
-    publication_fail "$ref" '' "$(gettext 'Album: cannot create destination-local staging.')"; return 1;
-  }
-  if [ "$annotated" = true ]; then
-    local cell_width cell_height label_height pixels annotated_tile
-    cell_width="${geometry%%x*}"; cell_height="${geometry#*x}"; cell_height="${cell_height%%+*}"
-    pixels=$((cell_width / 26)); [ "$pixels" -ge 8 ] || pixels=8; [ "$pixels" -le 14 ] || pixels=14
-    label_height=$((cell_height / 3))
-    mkdir -- "${tmp%/*}/captions" || return 1
-    index=0
-    for file in "${files[@]}"; do
-      index=$((index+1)); annotated_tile="${tmp%/*}/captions/$index.png"
-      progress_begin_item "$ref" "$(gettext 'Rendering album caption'): $index / ${#files[@]}: ${file##*/}" || return 1
-      if ! publication_caption_tile "$ref" "$file" "$annotated_tile" "$cell_width" "$cell_height" "$label_height" \
-          "$pixels" white fit below "$caption_mode" "$index" "$capture_date" "$camera_lens" "${album_choices[index+5]}"; then
-        publication_fail "$ref" "$tmp" "$(gettext 'Album: annotated image rendering failed or was interrupted.')"; return 1
-      fi
-      album_tiles+=("$annotated_tile")
-    done
-  else
-    album_tiles=("${files[@]}")
-  fi
-  progress_begin_item "$ref" "$(gettext 'Rendering PDF document'): $page_label" || return 1
-  progress_maximum "$ref" 0 || return 1
-  rc=0
-  publication_run_monitored "$ref" "$KIMDIR/album-render-output" "$errors" "${renderer[@]}" montage \
-    -tile "$tile" -geometry "$geometry" -page "$page" -density 72 \
-    -background white -- "${album_tiles[@]}" "$tmp" || rc=$?
-  if [ "$rc" -ne 0 ]; then
-    if [ "$rc" -eq 130 ]; then progress_close "$ref" || true; return 1; fi
-    publication_fail "$ref" "$tmp" "$(gettext 'Album: PDF rendering failed.')
-$(cat -- "$errors")"; return 1
-  fi
-  progress_begin_item "$ref" "$(gettext 'Verifying resulting PDF'): $page_label" || return 1
-  rc=0
-  publication_run_monitored "$ref" "$records" "$errors" identify \
-    -regard-warnings -format '%m|%w|%h|%T|%n|%#\n' -- "$tmp" || rc=$?
-  if [ "$rc" -eq 130 ]; then progress_close "$ref" || true; return 1; fi
-  if [ "$rc" -ne 0 ] || ! validate_publication_pdf "$tmp" "$expected_pages" "$width" "$height" "$records"; then
-    publication_fail "$ref" "$tmp" "$(gettext 'Album: ImageMagick failed or produced an invalid PDF.')
-$(cat -- "$errors")"; return 1
-  fi
-  progress_begin_item "$ref" "$(gettext 'Publishing completed PDF…') ${outpdf##*/}" || return 1
-  if ! commit_tmp_to_target "$tmp" "$outpdf" "$mode"; then
-    publication_fail "$ref" "$tmp" "$(gettext 'Album: PDF publication failed; existing files were preserved.')"; return 1
-  fi
-  if ! progress_close "$ref"; then
-    progress_error "$(gettext 'Album saved, but its progress window could not be closed:') $outpdf"
-    return 1
-  fi
-  return 0
-}
-
-
 ####################
 # Create a responsive, offline HTML gallery with a dark default theme.
 #
@@ -1917,379 +1273,6 @@ $(cat -- "$errors")"; return 1
 # - Exports images up to 1920 px (or 3840 px on request), thumbnails up to 360 px.
 # - The existing HTML templates embed their own CSS and JavaScript; no CDN.
 # - If index.part1 and index.part2 exist, uses them as templates, otherwise generates a basic HTML page.
-
-action_gallery() {
-  # Build and verify gallery assets before publishing the HTML index.
-  # Keep fallback generation inside the staging area.
-  local start_dir="${1:-}" base_dir target_dir base_name
-  shift || true
-  local -a files=() image_assets=() thumb_assets=()
-  local -a kimng_selected_inputs=("$@")
-  collect_publication_inputs files "${kimng_selected_inputs[@]}" || {
-    kdialog --title "$(gettext 'KIMng')" --error "$(gettext 'Gallery: select regular, unambiguous image files.')"
-    return 1
-  }
-  local nbfiles="${#files[@]}" TITLE AUTHOR COLUMNS
-  local gallery_theme gallery_max
-  local dialog_script settings_file
-  local -a selections=() gallery_captions=()
-  local caption_count caption_offset caption_text
-
-  # The Qt dialog replaces all individual configuration prompts.
-  dialog_script="$(dirname -- "${BASH_SOURCE[0]}")/kim_create_dialog.py"
-
-  [ -r "$dialog_script" ] || {
-    kdialog --title "KIMng - HTML gallery" --error       "The HTML Gallery settings dialog is not installed."
-    return 1
-  }
-
-  if [ -z "$start_dir" ] || [ ! -d "$start_dir" ]; then
-    start_dir="${files[0]%/*}"
-  fi
-
-  settings_file="$(mktemp)" || return 1
-
-  if ! python3 "$dialog_script" gallery "$settings_file"     "$start_dir" "$nbfiles" "${files[@]}"; then
-    rm -f -- "$settings_file"
-    return 1
-  fi
-
-  mapfile -d '' -t selections < "$settings_file"
-  rm -f -- "$settings_file"
-
-  [ "${#selections[@]}" -ge 8 ] || {
-    progress_error 'Gallery: invalid dialog settings.'; return 1
-  }
-
-  TITLE="${selections[0]}"
-  AUTHOR="${selections[1]}"
-  COLUMNS="${selections[2]}"
-  gallery_theme="${selections[3]}"
-  gallery_max="${selections[4]}"
-  base_dir="${selections[5]}"
-  base_name="${selections[6]}"
-  # KIMNG_GALLERY_CAPTION_HANDOFF_V1
-  # Seven settings, source count, N captions and N ordered paths.
-  caption_count="${selections[7]}"
-  [[ "$caption_count" =~ ^[1-9][0-9]{0,3}$ ]] &&
-    (( caption_count <= 200 )) &&
-    [ "${#selections[@]}" -eq "$((8 + 2 * caption_count))" ] || {
-    progress_error 'Gallery: invalid caption or source handoff.'
-    return 1
-  }
-  gallery_captions=("${selections[@]:8:caption_count}")
-  caption_offset=$((8 + caption_count))
-  if ! collect_publication_inputs files "${selections[@]:caption_offset}"; then
-    progress_error 'Gallery: approved images are no longer valid.'
-    return 1
-  fi
-  nbfiles="${#files[@]}"
-  [ "$nbfiles" -eq "$caption_count" ] || {
-    progress_error 'Gallery: approved image count changed.'
-    return 1
-  }
-
-  case "$gallery_theme" in
-    dark|light) ;;
-    *) return 1 ;;
-  esac
-
-  case "$gallery_max" in
-    1920|3840) ;;
-    *) return 1 ;;
-  esac
-
-  if ! [[ "$COLUMNS" =~ ^[0-9]{1,4}$ ]] || [ "$COLUMNS" -le 0 ]; then
-    kdialog --title "$(gettext 'KIMng')" --error "$(gettext 'Gallery: columns must be a positive number.')"
-    return 1
-  fi
-  if [ -z "$start_dir" ] || [ ! -d "$start_dir" ]; then
-    start_dir="$PWD"
-  fi
-  # The gallery parent directory was selected in the Qt dialog.
-  base_dir="$(cd -P -- "$base_dir" && pwd -P)" || {
-    kdialog --title "$(gettext 'KIMng')" --error "$(gettext 'Gallery: selected output folder is unavailable.')"
-    return 1
-  }
-  [[ -n "$base_name" && "$base_name" != . && "$base_name" != .. && "$base_name" != */* &&
-     "$base_name" != *$'\n'* && "$base_name" != *$'\r'* &&
-     "$base_dir" != *$'\n'* && "$base_dir" != *$'\r'* ]] &&
-     [ -w "$base_dir" ] && [ -x "$base_dir" ] || {
-    progress_error 'Gallery: invalid or unsafe output destination.'; return 1
-  }
-  target_dir="$base_dir/$base_name"
-  # The dialog displays numbering before approval. If another creator takes
-  # that approved name, fail closed rather than silently choosing a new one.
-  if [ -e "$target_dir" ] || [ -L "$target_dir" ]; then
-    progress_error 'Gallery: the approved destination now exists. Review the destination again.'
-    return 1
-  fi
-
-  local ref tmp='' stage_dir gallery_dir index_file script_dir resource_dir tpl1 tpl2
-  ref="$(progress_open "$nbfiles" "$(gettext 'KIMng - Initialising ...')")"
-  if progress_cancelled "$ref"; then
-    progress_close "$ref"
-    return 1
-  fi
-  # Anchor the owned stage in the existing output parent; the final gallery
-  # directory must not exist until its complete tree is atomically renamed.
-  tmp="$(tmp_for_target "$base_dir/index.html")" || {
-    publication_fail "$ref" '' "$(gettext 'Gallery: cannot create destination-local staging.')"
-    return 1
-  }
-  stage_dir="${tmp%/*}"
-  gallery_dir="$stage_dir/gallery"
-  index_file="$gallery_dir/index.html"
-  if ! mkdir -p -- "$gallery_dir/images" "$gallery_dir/thumbs"; then
-    publication_fail "$ref" "$tmp" "$(gettext 'Gallery: failed to create owned staging directories.')"
-    return 1
-  fi
-
-  local DATE_STR etitle eauthor
-  DATE_STR="$(date +%Y%m%d)" || {
-    publication_fail "$ref" "$tmp" "$(gettext 'Gallery: cannot read the current date.')"
-    return 1
-  }
-  etitle="$(html_escape "$TITLE")"
-  eauthor="$(html_escape "$AUTHOR")"
-  script_dir="$(cd -P -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)" || {
-    publication_fail "$ref" "$tmp" "$(gettext 'Gallery: cannot locate the dispatcher resources.')"
-    return 1
-  }
-  resource_dir="$script_dir/../gallery"
-  tpl1="$resource_dir/index.part1"
-  tpl2="$resource_dir/index.part2"
-  if [ -f "$tpl1" ] && [ -f "$tpl2" ]; then
-    cat -- "$tpl1" > "$index_file" || {
-      publication_fail "$ref" "$tmp" "$(gettext 'Gallery: cannot read the HTML template.')"
-      return 1
-    }
-  else
-    if ! cat > "$index_file" <<EOF
-<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>$etitle</title><style>
-body{margin:0;background:#121417;color:#f0f2f3;font-family:system-ui,sans-serif}
-body.light{background:#f6f7f8;color:#242932}
-.gallery-header,.gallery{max-width:1440px;margin:auto;padding:1rem}
-.gallery{display:grid;grid-template-columns:repeat(var(--columns,4),minmax(0,1fr));gap:1rem}
-.gallery-item{min-width:0;margin:0}.gallery-item img{display:block;width:100%;height:auto;border-radius:4px}
-.gallery-item figcaption{padding:.5rem;overflow-wrap:anywhere}
-@media(max-width:700px){.gallery{grid-template-columns:repeat(2,minmax(0,1fr))}}
-@media(max-width:480px){.gallery{grid-template-columns:1fr}}
-</style></head><body>
-EOF
-    then
-      publication_fail "$ref" "$tmp" "$(gettext 'Gallery: cannot initialize the HTML page.')"
-      return 1
-    fi
-  fi
-
-  if ! {
-    if [ "$gallery_theme" = light ]; then
-      printf '<script>document.body.classList.add("light")</script>\n'
-    fi
-    printf '<div class="gallery-shell">\n'
-    printf '<header class="gallery-header"><h1>%s</h1><p>By %s · %s</p></header>\n' \
-      "$etitle" "$eauthor" "$DATE_STR"
-    printf '<main class="gallery" style="--columns: %s" aria-label="Images">\n' "$COLUMNS"
-  } >> "$index_file"; then
-    publication_fail "$ref" "$tmp" "$(gettext 'Gallery: cannot write the HTML page.')"
-    return 1
-  fi
-
-  report_init
-  local counter=0 file base info record format width height scenes
-  local image_path thumb_path image_records thumb_records image_count thumb_width thumb_height
-  local asset_name='' source_format image_url thumb_url escaped_name rc=0 n=0 source_frames
-  for file in "${files[@]}"; do
-    counter=$((counter + 1))
-    asset_name=''
-    base="${file##*/}"
-    if ! progress_begin_item "$ref" "$(gettext 'KIMng - Processing file: ')$base" || progress_cancelled "$ref"; then
-      report_fail "$file"
-      progress_close "$ref"
-      report_finish_dialog "$(gettext 'KIMng')"
-      return 1
-    fi
-    if is_psd_source "$file"; then
-      asset_name=png
-    elif [ "$?" -ne 1 ]; then
-      report_fail "$file"
-      publication_fail "$ref" "$tmp" "$(gettext 'Cannot safely inspect the source.') $file"
-      return 1
-    fi
-    info="$(identify -ping -format '%m|%w|%h|%n\n' -- "$file" 2>/dev/null)" || rc=1
-    source_frames=0
-    if [ "$rc" -eq 0 ]; then
-      while IFS= read -r record; do
-        IFS='|' read -r format width height scenes <<< "$record"
-        [[ "$format" =~ ^[A-Za-z][A-Za-z0-9]{0,11}$ && "$width" =~ ^[1-9][0-9]*$ &&
-           "$height" =~ ^[1-9][0-9]*$ && "$scenes" =~ ^[1-9][0-9]*$ ]] || { rc=1; break; }
-        if [ "$source_frames" -eq 0 ]; then
-          source_format="$format"
-          [ -n "$asset_name" ] || asset_name="${format,,}"
-        fi
-        [ "$format" = "$source_format" ] || { rc=1; break; }
-        source_frames=$((source_frames + 1))
-      done <<< "$info"
-      [ "$source_frames" -gt 0 ] || rc=1
-    fi
-    n=$((n + 1))
-    image_path="$gallery_dir/images/image_$n.$asset_name"
-    thumb_path="$gallery_dir/thumbs/image_$n.png"
-    if [ "$rc" -eq 0 ]; then
-      magick - -resize "${gallery_max}x${gallery_max}>" "$asset_name:$image_path" < "$file" >/dev/null 2>&1 || rc=$?
-    fi
-    if progress_cancelled "$ref"; then
-      report_fail "$file"
-      report_finish_dialog "$(gettext 'KIMng')"
-      publication_fail "$ref" "$tmp" "$(gettext 'Gallery: publication interrupted; no gallery was published.')"
-      return 1
-    fi
-    image_records="$(publication_image_records "$image_path" 2>/dev/null)" || rc=1
-    image_count=0
-    while IFS= read -r record; do
-      IFS='|' read -r format width height _ <<< "$record"
-      [ "$format" = "${asset_name^^}" ] && [[ "$width" =~ ^[1-9][0-9]*$ && "$height" =~ ^[1-9][0-9]*$ ]] || { rc=1; break; }
-      [ "$width" -le "$gallery_max" ] && [ "$height" -le "$gallery_max" ] || { rc=1; break; }
-      image_count=$((image_count + 1))
-    done <<< "$image_records"
-    [ "$image_count" -eq "$source_frames" ] || rc=1
-    if [ "$rc" -eq 0 ]; then
-      magick -- "${image_path}[0]" -resize "360x360>" "PNG:$thumb_path" >/dev/null 2>&1 || rc=$?
-    fi
-    if progress_cancelled "$ref"; then
-      report_fail "$file"
-      report_finish_dialog "$(gettext 'KIMng')"
-      publication_fail "$ref" "$tmp" "$(gettext 'Gallery: publication interrupted; no gallery was published.')"
-      return 1
-    fi
-    thumb_records="$(publication_image_records "$thumb_path" 2>/dev/null)" || rc=1
-    image_count=0 thumb_width=0 thumb_height=0
-    while IFS= read -r record; do
-      IFS='|' read -r format width height _ <<< "$record"
-      [ "$format" = PNG ] && [[ "$width" =~ ^[1-9][0-9]*$ && "$height" =~ ^[1-9][0-9]*$ ]] || { rc=1; break; }
-      [ "$width" -le 360 ] && [ "$height" -le 360 ] || { rc=1; break; }
-      thumb_width="$width" thumb_height="$height"
-      image_count=$((image_count + 1))
-    done <<< "$thumb_records"
-    [ "$image_count" -eq 1 ] || rc=1
-    if [ "$rc" -ne 0 ]; then
-      report_fail "$file"
-      report_finish_dialog "$(gettext 'KIMng')"
-      publication_fail "$ref" "$tmp" "$(gettext 'Gallery: an image or thumbnail could not be generated and validated.')"
-      return 1
-    fi
-    asset_name="image_$n.$asset_name"
-    image_url="images/$asset_name"
-    thumb_url="thumbs/image_$n.png"
-    image_assets+=("$gallery_dir/$image_url")
-    thumb_assets+=("$gallery_dir/$thumb_url")
-    escaped_name="$(html_escape "$base")"
-    caption_text="${gallery_captions[n-1]}"
-    # Escape user captions as text, never as HTML markup.
-    caption_text="$(html_escape "$caption_text")"
-    if ! {
-      printf '<figure class="gallery-item"><a href="%s"><img src="%s" width="%s" height="%s" alt="%s" loading="lazy" decoding="async"></a><figcaption>%s</figcaption></figure>\n' \
-        "$(html_escape "$image_url")" "$(html_escape "$thumb_url")" "$thumb_width" "$thumb_height" \
-        "$escaped_name" "$caption_text"
-    } >> "$index_file"; then
-      report_fail "$file"
-      report_finish_dialog "$(gettext 'KIMng')"
-      publication_fail "$ref" "$tmp" "$(gettext 'Gallery: cannot write the HTML gallery.')"
-      return 1
-    fi
-    report_ok
-    progress_value "$ref" "$counter"
-    if progress_cancelled "$ref"; then
-      report_fail "$file"
-      report_finish_dialog "$(gettext 'KIMng')"
-      progress_close "$ref"
-      return 1
-    fi
-  done
-
-  if [ -f "$tpl2" ]; then
-    cat -- "$tpl2" >> "$index_file" || {
-      publication_fail "$ref" "$tmp" "$(gettext 'Gallery: cannot finish the HTML template.')"
-      return 1
-    }
-  else
-    if ! cat >> "$index_file" <<'KIMNG_GALLERY_FALLBACK'
-</main></div>
-<dialog class="lightbox" aria-label="Image viewer" style="border:0;width:100vw;max-width:100vw;height:100vh;max-height:100vh;background:#121417;color:white">
-  <div style="display:flex;flex-direction:column;align-items:center;justify-content:center;height:100%;gap:1rem">
-    <img id="lightbox-image" alt="" style="max-width:96%;max-height:80vh;object-fit:contain">
-    <div id="lightbox-caption"></div>
-    <div><button type="button" id="lightbox-prev">Previous</button>
-      <button type="button" id="lightbox-close">Close</button>
-      <button type="button" id="lightbox-next">Next</button></div>
-  </div>
-</dialog>
-<script>
-(() => {
-  const dialog = document.querySelector('.lightbox');
-  if (!dialog || !dialog.showModal) return;
-  const links = [...document.querySelectorAll('.gallery-item a')];
-  const image = document.getElementById('lightbox-image');
-  const caption = document.getElementById('lightbox-caption');
-  let current = 0;
-  const show = index => {
-    if (!links.length) return;
-    current = (index + links.length) % links.length;
-    image.src = links[current].href;
-    image.alt = links[current].querySelector('img').alt;
-    caption.textContent = links[current].closest('figure').querySelector('figcaption').textContent;
-  };
-  links.forEach((link, index) => link.addEventListener('click', event => {
-    event.preventDefault();
-    show(index);
-    if (!dialog.open) dialog.showModal();
-  }));
-  document.getElementById('lightbox-prev').addEventListener('click', () => show(current - 1));
-  document.getElementById('lightbox-next').addEventListener('click', () => show(current + 1));
-  document.getElementById('lightbox-close').addEventListener('click', () => dialog.close());
-  dialog.addEventListener('keydown', event => {
-    if (event.key === 'ArrowLeft') { event.preventDefault(); show(current - 1); }
-    if (event.key === 'ArrowRight') { event.preventDefault(); show(current + 1); }
-  });
-  dialog.addEventListener('close', () => image.removeAttribute('src'));
-})();
-</script>
-</body></html>
-KIMNG_GALLERY_FALLBACK
-    then
-      publication_fail "$ref" "$tmp" "$(gettext 'Gallery: cannot finish the HTML page.')"
-      return 1
-    fi
-  fi
-  [ -s "$index_file" ] || { publication_fail "$ref" "$tmp" "$(gettext 'Gallery: generated HTML is empty.')"; return 1; }
-  local asset
-  for asset in "${image_assets[@]}" "${thumb_assets[@]}"; do
-    [ -f "$asset" ] && [ ! -L "$asset" ] && [ -s "$asset" ] || {
-      publication_fail "$ref" "$tmp" "$(gettext 'Gallery: a staged resource is missing or unsafe.')"
-      return 1
-    }
-  done
-  rm -f -- "$tmp" || { publication_fail "$ref" '' "$(gettext 'Gallery: cannot finalize the staged output.')"; return 1; }
-  if progress_cancelled "$ref"; then
-    progress_close "$ref"
-    report_finish_dialog "$(gettext 'KIMng')"
-    return 1
-  fi
-  if ! publish_gallery_directory "$gallery_dir" "$target_dir"; then
-    report_finish_dialog "$(gettext 'KIMng')"
-    publication_fail "$ref" '' "$(gettext 'Gallery: publication failed; existing directories were preserved.')"
-    return 1
-  fi
-  publication_record_output "$target_dir"
-  progress_value "$ref" "$nbfiles"
-  progress_close "$ref"
-  xdg-open "$target_dir/index.html" >/dev/null 2>&1 || true
-  report_finish_dialog "$(gettext 'KIMng')"
-  true
-}
 
 # Read-only content inspection followed only by an explicitly reviewed,
 # create-only copy plan. KIM_POLICY never authorizes renaming or replacement.
@@ -2330,908 +1313,10 @@ action_checkextensions() {
 }
 
 # Produce a contact-sheet PDF, validating every page before publication.
-action_contactsheet() {
-  require_action_tools contactsheet setsid || return 1
-  local paper=letter orientation=portrait grid=auto labels=both fit=fit background=white
-  local dpi=300 title='Contact Sheet' requested='' interactive=false font_size=auto label_placement=below label_height=0
-  local arg file frames mode target ref tmp='' stage width height cols rows
-  local tile_width tile_height page_count page_index first last index counter=0
-  local front pointsize medium_pointsize max_pointsize tile raw page geometry
-  local plan_margin plan_gap plan_top plan_heading_height composition_top row col row_count row_width x y heading_tile number_tile number_width
-  local -a auto_plans=() composition_args=()
-  local -a files=() page_files=() montage_args=() image_args=()
-
-  [ "${1:-}" != -- ] || interactive=true
-  while [ "$#" -gt 0 ]; do
-    case "$1" in
-      --paper|--orientation|--grid|--labels|--fit|--background|--dpi|--title|--output|--font-size|--label-placement)
-        [ "$#" -ge 2 ] || die "contactsheet: $1 needs a value"
-        arg="$2"
-        case "$1" in
-          --paper) paper="$arg" ;;
-          --orientation) orientation="$arg" ;;
-          --grid) grid="$arg" ;;
-          --labels) labels="$arg" ;;
-          --fit) fit="$arg" ;;
-          --background) background="$arg" ;;
-          --dpi) dpi="$arg" ;;
-          --title) title="$arg" ;;
-          --output) requested="$arg" ;;
-          --font-size) font_size="$arg" ;;
-          --label-placement) label_placement="$arg" ;;
-        esac
-        shift 2 ;;
-      --interactive) interactive=true; shift ;;
-      --) shift; files+=("$@"); break ;;
-      -*) die "contactsheet: unknown option $1" ;;
-      *) files+=("$1"); shift ;;
-    esac
-  done
-
-  if [ "$interactive" = true ]; then
-  # Selected Dolphin images are the inputs, without another picker.
-  [ "${#files[@]}" -gt 0 ] || {
-    progress_error "$(gettext 'Contact sheet: select images in Dolphin.')"
-    return 1
-  }
-
-  local dialog_script settings_file
-  local -a settings=()
-
-  dialog_script="$(dirname -- "${BASH_SOURCE[0]}")/kim_contactsheet_dialog.py"
-  settings_file="$KIMDIR/contactsheet-settings"
-
-  python3 "$dialog_script" "$settings_file" "${files[@]}" || return 1
-
-  mapfile -d '' -t settings < "$settings_file"
-
-  [ "${#settings[@]}" -ge 12 ] || {
-    progress_error "$(gettext 'Contact sheet: invalid dialog settings.')"
-    return 1
-  }
-
-  paper="${settings[0]}"
-  orientation="${settings[1]}"
-  grid="${settings[2]}"
-  labels="${settings[3]}"
-  fit="${settings[4]}"
-  background="${settings[5]}"
-  dpi="${settings[6]}"
-  title="${settings[7]}"
-  requested="${settings[8]}"
-  font_size="${settings[9]}"; label_placement="${settings[10]}"
-  files=("${settings[@]:11}")
-fi
-
-case "$paper" in letter|a4) ;; *) die 'contactsheet: invalid paper' ;; esac
-  case "$orientation" in portrait|landscape) ;; *) die 'contactsheet: invalid orientation' ;; esac
-  case "$grid" in auto|3x4|4x5|5x7) ;; *) die 'contactsheet: invalid grid' ;; esac
-  case "$labels" in number|filename|both|none|capture|camera|embedded) ;; *) die 'contactsheet: invalid captions' ;; esac
-  case "$font_size" in auto|small|medium|large) ;; *) die 'contactsheet: invalid font size' ;; esac
-  case "$label_placement" in below|above) ;; *) die 'contactsheet: invalid caption position' ;; esac
-  case "$labels" in capture|camera|embedded) require_action_tools contactsheet exiftool || return 1 ;; esac
-  case "$fit" in fit|fill) ;; *) die 'contactsheet: invalid placement' ;; esac
-  case "$background" in white|black) ;; *) die 'contactsheet: invalid background' ;; esac
-  case "$dpi" in 150|300) ;; *) die 'contactsheet: invalid DPI' ;; esac
-  [[ "$title" != *$'\n'* && "$title" != *$'\r'* ]] || die 'contactsheet: invalid heading'
-  [ "${#title}" -le 150 ] || die 'contactsheet: heading is too long'
-  # Escape ImageMagick's percent substitutions and leading @ indirection.
-  if [ "$grid" != auto ]; then
-    title="${title//%/%%}"
-    [[ "$title" != @* ]] || title=" $title"
-  fi
-  [ "${#files[@]}" -gt 0 ] || return 1
-
-  local -a selected=()
-  collect_publication_inputs selected "${files[@]}" || {
-    kdialog --title "$(gettext 'KIMng')" --error "$(gettext 'Contact sheet: select regular, unambiguous image files.')"
-    return 1
-  }
-  files=("${selected[@]}")
-  if [ -z "$requested" ]; then
-    requested="$(kdialog --getsavefilename "${files[0]%/*}" 'contactsheet.pdf')" || return 1
-    [ -n "$requested" ] || return 1
-  fi
-  # Creation-only output; source images are never overwritten.
-  mode=create
-  if [ "$interactive" = true ]; then
-    prepare_approved_derived_target "$requested" pdf "${files[@]}" || {
-      kdialog --title "$(gettext 'KIMng')" --error "$(gettext 'Contact sheet: approved destination is unavailable. Review the destination again.')"
-      return 1
-    }
-  else
-    prepare_derived_target "$requested" pdf "$mode" "${files[@]}" || {
-      kdialog --title "$(gettext 'KIMng')" --error "$(gettext 'Contact sheet: invalid or unsafe output destination.')"
-      return 1
-    }
-  fi
-  target="$DERIVED_TARGET"
-  mode="$DERIVED_MODE"
-
-  ref="$(progress_open "${#files[@]}" "$(gettext 'Preparing source images…')")" || return 1
-  : > "$KIMDIR/contactsheet-dimensions"
-  for file in "${files[@]}"; do
-    publication_prepare_source "$ref" "$file" "${#files[@]}" || return 1
-    frames="$(publication_input_frames "$file" "$KIMDIR/publication-records")" || return 1
-    [ "$frames" -eq 1 ] || {
-      kdialog --title "$(gettext 'KIMng')" --error "$(gettext 'Contact sheet: each source must be a single-frame image.')"
-      return 1
-    }
-    if [ "$grid" = auto ]; then
-      # One lightweight orientation-aware header read; PSD normalization is
-      # already cached by source preparation. No planning decode is needed.
-      if ! publication_run_image "$ref" identify -ping -format '%w|%h|%[orientation]\n' -- "$file"; then
-        publication_fail "$ref" '' "$(gettext 'Contact sheet: source geometry inspection failed or was interrupted.')"; return 1
-      fi
-      cat -- "$KIMDIR/publication-records" >> "$KIMDIR/contactsheet-dimensions"
-    fi
-  done
-
-  # Work in raster pixels at the requested DPI; keep print geometry fixed.
-  if [ "$paper" = letter ]; then
-    width=$((17 * dpi / 2))
-    height=$((11 * dpi))
-  else
-    width=$((827 * dpi / 100))
-    height=$((1169 * dpi / 100))
-  fi
-  if [ "$orientation" = landscape ]; then
-    local swap="$width"
-    width="$height"
-    height="$swap"
-  fi
-  if [ "$grid" = auto ]; then
-    progress_begin_item "$ref" "$(gettext 'Planning automatic contact-sheet pages…')" || return 1
-    if ! publication_run_monitored "$ref" "$KIMDIR/layout-output" "$KIMDIR/layout-errors" \
-        python3 "$DISPATCHER_DIR/kim_annotations.py" --plan-contactsheet "$KIMDIR/contactsheet-dimensions" \
-        "$KIMDIR/contactsheet-plan" "$width" "$height" "$dpi" "$labels" "$font_size" "$fit" "${#files[@]}"; then
-      publication_fail "$ref" '' "$(gettext 'Contact sheet: automatic layout failed or was interrupted.')"; return 1
-    fi
-    mapfile -t auto_plans < "$KIMDIR/contactsheet-plan"
-    page_count="${#auto_plans[@]}"
-    [ "$page_count" -gt 0 ] || return 1
-  else
-    cols="${grid%x*}"
-    rows="${grid#*x}"
-    # Reserve top and bottom margins for the page heading and page number.
-    tile_width=$(( (width - dpi / 2) / cols - dpi / 10 ))
-    tile_height=$(( (height - dpi) / rows - dpi / 5 ))
-    [ "$tile_width" -ge 60 ] && [ "$tile_height" -ge 60 ] || return 1
-    page_count=$(( (${#files[@]} + cols * rows - 1) / (cols * rows) ))
-    # Medium is a resolution-based baseline; Auto also adapts to grid density.
-    medium_pointsize=$((dpi / 9))
-    [ "$medium_pointsize" -ge 12 ] || medium_pointsize=12
-    [ "$medium_pointsize" -le 40 ] || medium_pointsize=40
-    case "$font_size" in
-      auto) pointsize=$((dpi * 4 / (9 * cols)))
-            # Very dense rows can constrain labels more than the column count.
-            [ "$pointsize" -le "$((tile_height / 5))" ] || pointsize=$((tile_height / 5)) ;;
-      small) pointsize=$((medium_pointsize * 4 / 5)) ;;
-      medium) pointsize="$medium_pointsize" ;;
-      large) pointsize=$((medium_pointsize * 5 / 4)) ;;
-    esac
-    label_height=$(( tile_height / 4 ))
-    # Leave room for a full Qt text line plus its padding, even at 5x7 / 150 DPI.
-    # Keep the existing tile and label geometry; wrapping and elision handle width.
-    max_pointsize=$((label_height * 3 / 5))
-    [ "$pointsize" -le "$max_pointsize" ] || pointsize="$max_pointsize"
-    [ "$pointsize" -ge 4 ] || pointsize=4
-  fi
-  front=black
-  [ "$background" != black ] || front=white
-
-  if progress_cancelled "$ref"; then
-    progress_close "$ref"
-    return 1
-  fi
-  tmp="$(tmp_for_target "$target")" || {
-    publication_fail "$ref" '' "$(gettext 'Contact sheet: cannot allocate destination-local staging.')"
-    return 1
-  }
-  stage="${tmp%/*}"
-  mkdir -- "$stage/pages" "$stage/tiles" || {
-    publication_fail "$ref" "$tmp" "$(gettext 'Contact sheet: cannot initialize staging.')"
-    return 1
-  }
-
-  # Complete each page in private staging; only the validated PDF is published.
-  for ((page_index = 0; page_index < page_count; page_index++)); do
-    if [ "$grid" = auto ]; then
-      IFS=$'\t' read -r first last cols rows tile_width tile_height label_height pointsize \
-        plan_margin plan_gap plan_top plan_heading_height <<< "${auto_plans[page_index]}"
-      composition_top=$((plan_top + (height-plan_top-plan_margin-rows*tile_height-(rows-1)*plan_gap)/2))
-      heading_tile="$stage/pages/heading_$page_index.png"
-      number_tile="$stage/pages/number_$page_index.png"
-      number_width=$((dpi*3/2))
-      if ! publication_run_monitored "$ref" "$KIMDIR/heading-output" "$KIMDIR/heading-errors" \
-          python3 "$DISPATCHER_DIR/kim_annotations.py" "${files[0]}" "$heading_tile" \
-          "$((width-2*plan_margin-number_width-plan_gap))" "$plan_heading_height" "$((dpi/6))" "$background" \
-          custom 1 false false "$title"; then
-        publication_fail "$ref" "$tmp" "$(gettext 'Contact sheet: heading rendering failed or was interrupted.')"; return 1
-      fi
-      # Give numbering its own bounded region so a long heading cannot hide it.
-      if ! publication_run_monitored "$ref" "$KIMDIR/heading-output" "$KIMDIR/heading-errors" \
-          python3 "$DISPATCHER_DIR/kim_annotations.py" "${files[0]}" "$number_tile" \
-          "$number_width" "$plan_heading_height" "$((dpi*10/72))" "$background" \
-          custom 1 false false "Page $((page_index+1)) / $page_count"; then
-        publication_fail "$ref" "$tmp" "$(gettext 'Contact sheet: page numbering failed or was interrupted.')"; return 1
-      fi
-      composition_args=(-size "${width}x${height}" "xc:$background" -gravity northwest
-        "$heading_tile" -geometry "+$plan_margin+$plan_margin" -composite
-        "$number_tile" -geometry "+$((width-plan_margin-number_width))+$plan_margin" -composite)
-    else
-      first=$(( page_index * cols * rows ))
-      last=$(( first + cols * rows ))
-      [ "$last" -le "${#files[@]}" ] || last="${#files[@]}"
-      montage_args=(-font DejaVu-Sans -pointsize "$pointsize" -background "$background" -fill "$front")
-    fi
-    progress_maximum "$ref" "${#files[@]}" || return 1
-    progress_value "$ref" "$counter" || return 1
-    for ((index = first; index < last; index++)); do
-      file="${files[index]}"
-      counter=$((counter + 1))
-      if ! progress_begin_item "$ref" "$(gettext 'Rendering contact-sheet thumbnail'): $counter / ${#files[@]}: ${file##*/}" || progress_cancelled "$ref"; then
-        publication_fail "$ref" "$tmp" "$(gettext 'Contact sheet interrupted.')"
-        return 1
-      fi
-      tile="$stage/tiles/$(printf '%05d' "$counter").png"
-      if [ "$labels" != none ]; then
-        if ! publication_caption_tile "$ref" "$file" "$tile" "$tile_width" "$tile_height" "$label_height" \
-            "$pointsize" "$background" "$fit" "$label_placement" "$labels" "$counter" false false ''; then
-          publication_fail "$ref" "$tmp" "$(gettext 'Contact sheet: annotated thumbnail failed or was interrupted.')"; return 1
-        fi
-      else
-        geometry="${tile_width}x${tile_height}"
-        [ "$fit" != fill ] || geometry+='^'
-        image_args=("$file" -auto-orient -thumbnail "$geometry" -gravity center -background "$background" -extent "${tile_width}x${tile_height}" +set label "PNG:$tile")
-        if ! publication_run_image "$ref" magick "${image_args[@]}"; then
-          if [ "$PUBLICATION_INTERRUPTED" = true ]; then return 1; fi
-          publication_fail "$ref" "$tmp" "$(gettext 'Contact sheet: unable to render a thumbnail.')"
-          return 1
-        fi
-      fi
-      if [ "$grid" = auto ]; then
-        row=$(((index-first)/cols)); col=$(((index-first)%cols))
-        row_count=$((last-first-row*cols))
-        [ "$row_count" -le "$cols" ] || row_count="$cols"
-        row_width=$((row_count*tile_width+(row_count-1)*plan_gap))
-        x=$(((width-row_width)/2+col*(tile_width+plan_gap)))
-        y=$((composition_top+row*(tile_height+plan_gap)))
-        composition_args+=("$tile" -geometry "+$x+$y" -composite)
-      else
-        montage_args+=("$tile")
-      fi
-      progress_value "$ref" "$counter" || {
-        publication_fail "$ref" "$tmp" "$(gettext 'Contact sheet: progress update failed.')"
-        return 1
-      }
-    done
-    raw="$stage/pages/raw_$(printf '%04d' "$page_index").png"
-    page="$stage/pages/page_$(printf '%04d' "$page_index").png"
-    if [ "$grid" = auto ]; then
-      publication_render_stage "$ref" "$(gettext 'Rendering contact-sheet page') $((page_index + 1)) / $page_count" \
-        magick "${composition_args[@]}" -units PixelsPerInch -density "$dpi" "PNG:$page" || return 1
-    else
-      if ! publication_render_stage "$ref" "$(gettext 'Rendering contact-sheet page') $((page_index + 1)) / $page_count" magick montage "${montage_args[@]}" -tile "$grid" -geometry "+$((dpi / 25))+$((dpi / 25))" \
-          -title "$title: Page $((page_index + 1)) / $page_count" "PNG:$raw"; then
-        return 1
-      fi
-      if ! publication_run_image "$ref" magick "$raw" -background "$background" -gravity north -extent "${width}x${height}" \
-          -units PixelsPerInch -density "$dpi" "PNG:$page"; then
-        if [ "$PUBLICATION_INTERRUPTED" = true ]; then return 1; fi
-        publication_fail "$ref" "$tmp" "$(gettext 'Contact sheet: page sizing failed.')"
-        return 1
-      fi
-    fi
-    page_files+=("$page")
-  done
-  if progress_cancelled "$ref" || ! publication_render_stage "$ref" "$(gettext 'Rendering contact-sheet PDF…')" magick "${page_files[@]}" -adjoin "PDF:$tmp"; then
-    return 1
-  fi
-  local pdf_width=612 pdf_height=792
-  if [ "$paper" = a4 ]; then pdf_width=595; pdf_height=842; fi
-  if [ "$orientation" = landscape ]; then
-    local swap="$pdf_width"
-    pdf_width="$pdf_height"
-    pdf_height="$swap"
-  fi
-  publication_render_stage "$ref" "$(gettext 'Verifying resulting PDF…')" identify -regard-warnings -format '%m|%w|%h|%T|%n|%#\n' -- "$tmp" || return 1
-  if ! validate_publication_pdf "$tmp" "$page_count" "$pdf_width" "$pdf_height" "$KIMDIR/publication-records" || progress_cancelled "$ref"; then
-    publication_fail "$ref" "$tmp" "$(gettext 'Contact sheet: PDF validation failed or was interrupted.')"
-    return 1
-  fi
-  progress_begin_item "$ref" "$(gettext 'Publishing completed output…')" || return 1
-  if ! commit_tmp_to_target "$tmp" "$target" "$mode"; then
-    publication_fail "$ref" "$tmp" "$(gettext 'Contact sheet: PDF publication failed; existing files were preserved.')"
-    return 1
-  fi
-  progress_close "$ref"
-  return 0
-}
-
-action_print() {
-  require_action_tools print setsid || return 1
-  local dir nb outpdf mode tile geometry page width height capacity frames expected_pages ref tmp='' rc=0
-  local file frame_count
-  local -a files=()
-  dir="${1:-}"
-  shift || true
-  local -a kimng_selected_inputs=("$@")
-  if ! collect_publication_inputs files "${kimng_selected_inputs[@]}"; then
-    kdialog --title "$(gettext 'KIMng')" --error "$(gettext 'Print: select regular, unambiguous image files.')"
-    return 1
-  fi
-  case "$dir" in ''|--*) dir="${files[0]%/*}" ;; esac
-  [ -d "$dir" ] || dir="${files[0]%/*}"
-  local settings_file="$KIMDIR/print-settings"
-  local -a settings=()
-  python3 "$DISPATCHER_DIR/kim_create_dialog.py" print "$settings_file" "$dir" "${#files[@]}" "${files[@]}" || return 1
-  mapfile -d '' -t settings < "$settings_file"
-  [ "${#settings[@]}" -ge 3 ] || { progress_error 'Print: invalid dialog settings.'; return 1; }
-  nb="${settings[0]}"; outpdf="${settings[1]}"
-  if ! collect_publication_inputs files "${settings[@]:2}"; then
-    progress_error 'Print: approved images are no longer valid.'; return 1
-  fi
-  case "$nb" in
-    1) tile=2x2; geometry=368x255+5+5; page=842x595; width=842; height=595 ;;
-    # Preserve the labelled 15 cm image height; two copies need A3 portrait.
-    2) tile=1x2; geometry=283x425+5+5; page=842x1191; width=842; height=1191 ;;
-    3) tile=1x2; geometry=326x425+5+5; page=842x1191; width=842; height=1191 ;;
-    4) tile=1x2; geometry=369x510+5+5; page=842x1191; width=842; height=1191 ;;
-    5) tile=1x1; geometry=709x567+5+5; page=842x595; width=842; height=595 ;;
-    6) tile=3x2; geometry=160x300+5+5; page=595x842; width=595; height=842 ;;
-    7) tile=4x5; geometry=110x150+5+5; page=595x842; width=595; height=842 ;;
-    *) return 1 ;;
-  esac
-  capacity=$(( ${tile%x*} * ${tile#*x} ))
-  frames=0
-  # Creation-only output; selected sources are protected.
-  mode=create
-  [ -n "$outpdf" ] || return 1
-  prepare_approved_derived_target "$outpdf" pdf "${files[@]}" || {
-    kdialog --title "$(gettext 'KIMng')" --error "$(gettext 'Print: approved destination is unavailable. Review the destination again.')"
-    return 1
-  }
-  outpdf="$DERIVED_TARGET"; mode="$DERIVED_MODE"
-  ref="$(progress_open "${#files[@]}" "$(gettext 'Preparing source images…')")" || return 1
-  for file in "${files[@]}"; do
-    publication_prepare_source "$ref" "$file" "${#files[@]}" || return 1
-    frame_count="$(publication_input_frames "$file" "$KIMDIR/publication-records")" || {
-      kdialog --title "$(gettext 'KIMng')" --error "$(gettext 'Print: an input image could not be inspected.')"
-      return 1
-    }
-    frames=$((frames + frame_count))
-  done
-  expected_pages=$(( (frames + capacity - 1) / capacity ))
-  if progress_cancelled "$ref"; then
-    progress_close "$ref"
-    return 1
-  fi
-  tmp="$(tmp_for_target "$outpdf")" || {
-    publication_fail "$ref" '' "$(gettext 'Print: cannot create destination-local staging.')"
-    return 1
-  }
-  if ! publication_render_stage "$ref" "$(gettext 'Rendering print-layout PDF…')" magick montage -tile "$tile" -geometry "$geometry" -page "$page" -density 72 \
-      -background white -- "${files[@]}" "$tmp"; then return 1; fi
-  if [ "$rc" -eq 0 ]; then
-    publication_render_stage "$ref" "$(gettext 'Verifying resulting PDF…')" identify -regard-warnings -format '%m|%w|%h|%T|%n|%#\n' -- "$tmp" || return 1
-  fi
-  if [ "$rc" -eq 0 ] && ! validate_publication_pdf "$tmp" "$expected_pages" "$width" "$height" "$KIMDIR/publication-records"; then
-    rc=1
-  fi
-  if [ "$rc" -ne 0 ]; then publication_fail "$ref" "$tmp" "$(gettext 'Print: ImageMagick failed or produced an invalid PDF.')"; return 1; fi
-  if progress_cancelled "$ref"; then publication_fail "$ref" "$tmp" "$(gettext 'Print: publication interrupted; no output was written.')"; return 1; fi
-  progress_begin_item "$ref" "$(gettext 'Publishing completed output…')" || return 1
-  if ! commit_tmp_to_target "$tmp" "$outpdf" "$mode"; then
-    publication_fail "$ref" "$tmp" "$(gettext 'Print: PDF publication failed; existing files were preserved.')"
-    return 1
-  fi
-  progress_close "$ref"
-  return 0
-}
-
-
 # Join selected image frames into one ordered multi-page TIFF file.
-action_tiffjoin() {
-  require_action_tools tiffjoin setsid || return 1
-  local approved_destination=false
-  local requested='' file dir mode output ref tmp='' info record format width height scenes rc=0 frames=0
-  local index=0 expected_width expected_height
-  local -a files=() source_geometry=()
-  while [ "$#" -gt 0 ]; do
-    case "$1" in
-      --output) [ "$#" -ge 2 ] || return 1; requested="$2"; shift 2 ;;
-      --) shift; break ;;
-      *) break ;;
-    esac
-  done
-  local -a kimng_selected_inputs=("$@")
-  collect_publication_inputs files "${kimng_selected_inputs[@]}" || { kdialog --title "$(gettext 'KIMng')" --error "$(gettext 'TIFF join: select regular, unambiguous image files.')"; return 1; }
-  dir="${files[0]%/*}"
-  if [ -z "$requested" ]; then
-    local settings_file="$KIMDIR/tiffjoin-settings"
-    local -a settings=()
-    python3 "$DISPATCHER_DIR/kim_create_dialog.py" tiffjoin "$settings_file" "$dir" "${#files[@]}" "${files[@]}" || return 1
-    mapfile -d '' -t settings < "$settings_file"
-    [ "${#settings[@]}" -ge 2 ] || { progress_error 'TIFF join: invalid dialog settings.'; return 1; }
-    requested="${settings[0]}"
-    approved_destination=true
-    if ! collect_publication_inputs files "${settings[@]:1}"; then
-      progress_error 'TIFF join: approved images are no longer valid.'; return 1
-    fi
-  fi
-  # Creation-only output; selected sources are protected.
-  mode=create
-  [ -n "$requested" ] || return 1
-  local extension=tiff
-  [[ "${requested,,}" == *.tif ]] && extension=tif
-  if [ "$approved_destination" = true ]; then
-    prepare_approved_derived_target "$requested" "$extension" "${files[@]}" || {
-      kdialog --title "$(gettext 'KIMng')" --error "$(gettext 'TIFF join: approved destination is unavailable. Review the destination again.')"
-      return 1
-    }
-  else
-    prepare_derived_target "$requested" "$extension" "$mode" "${files[@]}" || {
-      kdialog --title "$(gettext 'KIMng')" --error "$(gettext 'TIFF join: invalid or unsafe output destination.')"
-      return 1
-    }
-  fi
-  output="$DERIVED_TARGET"
-  mode="$DERIVED_MODE"
-  ref="$(progress_open "${#files[@]}" "$(gettext 'Preparing source images…')")" || return 1
-  for file in "${files[@]}"; do
-    publication_prepare_source "$ref" "$file" "${#files[@]}" || return 1
-    info="$(cat -- "$KIMDIR/publication-records")" || {
-      kdialog --title "$(gettext 'KIMng')" --error "$(gettext 'TIFF join: an input image could not be decoded.')"
-      return 1
-    }
-    while IFS= read -r record; do
-      IFS='|' read -r format width height scenes <<< "$record"
-      [[ "$format" =~ ^[A-Za-z0-9]+$ && "$width" =~ ^[1-9][0-9]*$ && "$height" =~ ^[1-9][0-9]*$ ]] || {
-        kdialog --title "$(gettext 'KIMng')" --error "$(gettext 'TIFF join: an input frame has invalid dimensions or format.')"
-        return 1
-      }
-      source_geometry+=("$width|$height")
-      frames=$((frames + 1))
-    done <<< "$info"
-  done
-  [ "$frames" -gt 0 ] || {
-    kdialog --title "$(gettext 'KIMng')" --error "$(gettext 'TIFF join: no image frames were found.')"
-    return 1
-  }
-  if progress_cancelled "$ref"; then
-    progress_close "$ref"
-    return 1
-  fi
-  tmp="$(tmp_for_target "$output")" || {
-    publication_fail "$ref" '' "$(gettext 'TIFF join: cannot create destination-local staging.')"
-    return 1
-  }
-  if ! publication_render_stage "$ref" "$(gettext 'Rendering multi-page TIFF…')" magick -- "${files[@]}" -adjoin "$tmp"; then
-    return 1
-  fi
-  if [ "$rc" -eq 0 ]; then
-    publication_render_stage "$ref" "$(gettext 'Verifying multi-page TIFF…')" identify -regard-warnings -format '%m|%w|%h|%T|%n|%#\n' -- "$tmp" || return 1
-    info="$(cat -- "$KIMDIR/publication-records")" || rc=1
-    if [ "$rc" -eq 0 ]; then
-      while IFS= read -r record; do
-        IFS='|' read -r format width height _ <<< "$record"
-        IFS='|' read -r expected_width expected_height <<< "${source_geometry[$index]:-}"
-        [[ "$format" =~ ^(TIFF|TIF)$ && "$width" =~ ^[1-9][0-9]*$ && "$height" =~ ^[1-9][0-9]*$ &&
-           "$width" = "$expected_width" && "$height" = "$expected_height" ]] || { rc=1; break; }
-        index=$((index + 1))
-      done <<< "$info"
-      [ "$index" -eq "$frames" ] || rc=1
-    fi
-  fi
-  if [ "$rc" -ne 0 ]; then
-    publication_fail "$ref" "$tmp" "$(gettext 'TIFF join: ImageMagick failed or produced an invalid TIFF.')"
-    return 1
-  fi
-  if progress_cancelled "$ref"; then
-    publication_fail "$ref" "$tmp" "$(gettext 'TIFF join: publication interrupted; no output was written.')"
-    return 1
-  fi
-  progress_begin_item "$ref" "$(gettext 'Publishing completed output…')" || return 1
-  if ! commit_tmp_to_target "$tmp" "$output" "$mode"; then
-    publication_fail "$ref" "$tmp" "$(gettext 'TIFF join: publication failed; existing files were preserved.')"
-    return 1
-  fi
-  progress_close "$ref"
-}
-
 # Create an ordered animated GIF or APNG without changing source images.
 # GIF retains the existing ImageMagick path; APNG uses normalized RGBA frames.
 # APNG --canvas-mode fit (default), fill, or preserve controls its single canvas.
-action_animate() {
-  require_action_tools animate setsid || return 1
-  local approved_destination=false
-  local requested='' delay='' loops='' animation_format=gif file dir mode output ref tmp=''
-  local info record format width height scenes frames=0 extension
-  local work canvas_frame dimensions source_width source_height orientation canvas_mode=fit
-  local canvas_width=0 canvas_height=0 frame_index=0 final_delay probe codec out_width out_height out_frames play_count durations
-  local -a files=() source_geometry=() resize_args=()
-
-  while [ "$#" -gt 0 ]; do
-    case "$1" in
-      --format)
-        [ "$#" -ge 2 ] || return 2
-        animation_format="$2"
-        shift 2
-        ;;
-      --canvas-mode)
-        [ "$#" -ge 2 ] || return 2
-        canvas_mode="$2"
-        shift 2
-        ;;
-      --output)
-        [ "$#" -ge 2 ] || return 2
-        requested="$2"
-        shift 2
-        ;;
-      --delay)
-        [ "$#" -ge 2 ] || return 2
-        delay="$2"
-        shift 2
-        ;;
-      --loop)
-        [ "$#" -ge 2 ] || return 2
-        loops="$2"
-        shift 2
-        ;;
-      --)
-        shift
-        break
-        ;;
-      *)
-        break
-        ;;
-    esac
-  done
-
-  # The integrated editor owns adding images; no separate pre-selection prompt.
-  collect_publication_inputs files "$@" || {
-    progress_error 'Animation: select regular, unambiguous image files.'
-    return 1
-  }
-
-  dir="${files[0]%/*}"
-
-  # Supplying all CLI arguments retains noninteractive operation.
-  if [ -z "$delay" ] || [ -z "$loops" ] || [ -z "$requested" ]; then
-    local settings_file dialog_script rc
-    local -a selections=() revalidated_files=()
-
-    dialog_script="$DISPATCHER_DIR/kim_create_dialog.py"
-    [ -r "$dialog_script" ] || {
-      progress_error 'The animation settings dialog is not installed.'
-      return 1
-    }
-    settings_file="$(mktemp "$KIMDIR/animation-settings.XXXXXX")" || return 1
-
-    if python3 "$dialog_script" animate "$settings_file" "$dir" "${#files[@]}" \
-        "$animation_format" "${delay:-100}" "${loops:-0}" "$requested" \
-        --canvas-mode "$canvas_mode" "${files[@]}"; then
-      :
-    else
-      rc=$?
-      rm -f -- "$settings_file"
-      [ "$rc" -eq 130 ] && return 130
-      return 1
-    fi
-
-    mapfile -d '' -t selections < "$settings_file"
-    rm -f -- "$settings_file"
-    (( ${#selections[@]} >= 5 )) || return 1
-
-    animation_format="${selections[0]}"
-    delay="${selections[1]}"
-    loops="${selections[2]}"
-    requested="${selections[3]}"
-    approved_destination=true
-    local source_offset=4
-    if [ "$animation_format" = apng ]; then
-      (( ${#selections[@]} >= 6 )) || return 1
-      canvas_mode="${selections[4]}"
-      source_offset=5
-    fi
-    # Revalidate added sources without sorting the exact approved order.
-    if ! collect_publication_inputs revalidated_files "${selections[@]:source_offset}"; then
-      progress_error 'Animation selection contains an unsafe or duplicate file.'
-      return 1
-    fi
-    files=("${revalidated_files[@]}")
-  fi
-
-  [[ "$delay" =~ ^[0-9]{1,5}$ ]] && (( 10#$delay <= 65535 )) || {
-    progress_error 'Animation delay must be between 0 and 65535 centiseconds.'
-    return 2
-  }
-
-  delay=$((10#$delay))
-
-  [[ "$loops" =~ ^[0-9]{1,5}$ ]] && (( 10#$loops <= 65535 )) || {
-    progress_error 'Animation loops must be between 0 and 65535.'
-    return 2
-  }
-
-  loops=$((10#$loops))
-
-  case "$animation_format" in
-    gif)
-      extension=gif
-      ;;
-    apng)
-      extension=png
-      case "$canvas_mode" in fit|fill|preserve) ;; *)
-        progress_error 'APNG canvas mode must be fit, fill, or preserve.'
-        return 2 ;;
-      esac
-      (( delay >= 1 )) || {
-        progress_error 'APNG delay must be at least 1 centisecond.'
-        return 2
-      }
-      type -P ffmpeg >/dev/null && type -P ffprobe >/dev/null || {
-        progress_error 'APNG creation requires FFmpeg and FFprobe.'
-        return 1
-      }
-      ;;
-    *)
-      progress_error 'Animation format must be gif or apng.'
-      return 2
-      ;;
-  esac
-
-  case "${requested,,}" in
-    *.gif)
-      [ "$extension" = gif ] || {
-        progress_error 'APNG output needs a .png filename.'
-        return 2
-      }
-      ;;
-    *.png)
-      [ "$extension" = png ] || {
-        progress_error 'GIF output needs a .gif filename.'
-        return 2
-      }
-      ;;
-    *)
-      progress_error 'Animation output must end in .gif or .png.'
-      return 2
-      ;;
-  esac
-
-  ref="$(progress_open "${#files[@]}" 'Preparing source images…')" || return 1
-
-  for file in "${files[@]}"; do
-    publication_prepare_source "$ref" "$file" "${#files[@]}" || return 1
-
-    info="$(cat -- "$KIMDIR/publication-records")" || {
-      publication_fail "$ref" '' 'Animation: cannot inspect source frames.'
-      return 1
-    }
-
-    while IFS= read -r record; do
-      IFS='|' read -r format width height scenes <<< "$record"
-
-      if ! [[ "$format" =~ ^[A-Za-z0-9]+$ &&
-              "$width" =~ ^[1-9][0-9]*$ &&
-              "$height" =~ ^[1-9][0-9]*$ ]]; then
-        publication_fail "$ref" '' 'Animation: invalid source dimensions.'
-        return 1
-      fi
-
-      source_geometry+=("$width|$height")
-      frames=$((frames + 1))
-    done <<< "$info"
-  done
-
-  (( frames > 0 )) || {
-    publication_fail "$ref" '' 'No image frames found.'
-    return 1
-  }
-
-  # Both formats are derivative-only. Publication uses the existing
-  # destination-local stage and exclusive-create commit.
-  mode=create
-
-  if [ "$approved_destination" = true ]; then
-    prepare_approved_derived_target "$requested" "$extension" "${files[@]}" || {
-      publication_fail "$ref" '' 'Animation: approved destination is unavailable. Review the destination again.'
-      return 1
-    }
-  else
-    prepare_derived_target "$requested" "$extension" "$mode" "${files[@]}" || {
-      publication_fail "$ref" '' 'Animation: invalid or unsafe output destination.'
-      return 1
-    }
-  fi
-
-  output="$DERIVED_TARGET"
-  mode="$DERIVED_MODE"
-
-  if progress_cancelled "$ref"; then
-    progress_close "$ref"
-    return 1
-  fi
-
-  tmp="$(tmp_for_target "$output")" || {
-    publication_fail "$ref" '' 'Animation: cannot create destination-local stage.'
-    return 1
-  }
-
-  if [ "$animation_format" = gif ]; then
-    if ! publication_render_stage "$ref" 'Rendering animated GIF…' \
-        magick -- "${files[@]}" -set delay "$delay" -loop "$loops" "$tmp"; then
-      return 1
-    fi
-
-    publication_render_stage "$ref" 'Verifying animated GIF…' \
-      identify -regard-warnings +ping \
-        -format '%m|%w|%h|%T|%n\n' -- "$tmp" || return 1
-
-    if ! validate_publication_gif_compact "$tmp" "$delay" "$loops" \
-        source_geometry "$frames" "$KIMDIR/publication-records"; then
-      publication_fail "$ref" "$tmp" 'Animation: GIF verification failed.'
-      return 1
-    fi
-  else
-    # Do not silently flatten an animation or multi-page document.
-    if (( frames != ${#files[@]} || frames < 2 || frames > 360 )); then
-      publication_fail "$ref" "$tmp" 'APNG needs 2–360 single-frame images.'
-      return 1
-    fi
-
-    work="$(mktemp -d "$KIMDIR/apng.XXXXXX")" || {
-      publication_fail "$ref" "$tmp" 'Cannot prepare private APNG frames.'
-      return 1
-    }
-
-    for file in "${files[@]}"; do
-      if image_has_apng_control_chunk "$file"; then
-        publication_fail "$ref" "$tmp" \
-          'Animated APNG source cannot be used as one still frame.'
-        return 1
-      elif [ "$?" -ne 1 ]; then
-        publication_fail "$ref" "$tmp" "Cannot safely inspect APNG frame: ${file##*/}"
-        return 1
-      fi
-
-      # Inspect headers through the existing PSD adapter and cancellation monitor.
-      # Orientation 5–8 swaps the axes, exactly as -auto-orient does below.
-      publication_render_stage "$ref" \
-        "Inspecting APNG frame $((frame_index + 1))/$frames…" \
-        identify -ping -format '%w|%h|%n|%[orientation]\n' -- "$file" || return 1
-
-      dimensions="$(cat -- "$KIMDIR/publication-records")" || {
-        publication_fail "$ref" "$tmp" 'Cannot inspect an APNG frame.'
-        return 1
-      }
-
-      IFS='|' read -r source_width source_height scenes orientation <<< "$dimensions"
-
-      if ! [[ "$source_width" =~ ^[1-9][0-9]*$ &&
-              "$source_height" =~ ^[1-9][0-9]*$ &&
-              "$scenes" = 1 && "$dimensions" != *$'\n'* ]]; then
-        publication_fail "$ref" "$tmp" \
-          'Invalid APNG source frame.'
-        return 1
-      fi
-
-      case "$orientation" in
-        LeftTop|RightTop|RightBottom|LeftBottom)
-          dimensions="$source_width"; source_width="$source_height"; source_height="$dimensions" ;;
-      esac
-      if (( frame_index == 0 )); then
-        canvas_width="$source_width"
-        canvas_height="$source_height"
-      elif [ "$canvas_mode" = preserve ]; then
-        (( source_width <= canvas_width )) || canvas_width="$source_width"
-        (( source_height <= canvas_height )) || canvas_height="$source_height"
-      fi
-
-      frame_index=$((frame_index + 1))
-    done
-
-    if (( canvas_width > 4096 || canvas_height > 4096 )); then
-      publication_fail "$ref" "$tmp" 'APNG canvas dimensions cannot exceed 4096 pixels.'
-      return 1
-    fi
-    if (( canvas_width * canvas_height * frames > 200000000 )); then
-      publication_fail "$ref" "$tmp" \
-        'APNG exceeds the 200-million pixel-frame limit.'
-      return 1
-    fi
-
-    case "$canvas_mode" in
-      fit) resize_args=(-resize "${canvas_width}x${canvas_height}") ;;
-      fill) resize_args=(-resize "${canvas_width}x${canvas_height}^") ;;
-      preserve) resize_args=() ;;
-    esac
-    for ((frame_index = 0; frame_index < frames; frame_index++)); do
-      canvas_frame="$work/frame_$(printf '%06d' "$frame_index").png"
-
-      publication_render_stage "$ref" \
-        "Preparing canvas $((frame_index + 1))/$frames…" \
-        magick -- "${files[frame_index]}" -auto-orient -colorspace sRGB \
-        "${resize_args[@]}" +repage -background none -gravity center \
-        -extent "${canvas_width}x${canvas_height}" +repage -strip -depth 8 \
-        "PNG32:$canvas_frame" || return 1
-    done
-
-    printf -v final_delay '%d.%02d' \
-      "$((delay / 100))" "$((delay % 100))"
-
-    publication_render_stage "$ref" 'Encoding animated PNG…' \
-      ffmpeg -hide_banner -v error -nostdin -y \
-      -framerate "100/$delay" -start_number 0 \
-      -i "$work/frame_%06d.png" \
-      -frames:v "$frames" \
-      -fps_mode passthrough \
-      -pix_fmt rgba \
-      -c:v apng \
-      -plays "$loops" \
-      -final_delay "$final_delay" \
-      -f apng "$tmp" || return 1
-
-    probe="$(ffprobe -v error -select_streams v:0 -count_frames \
-      -show_entries stream=codec_name,width,height,nb_read_frames \
-      -of default=noprint_wrappers=1 "$tmp" 2>/dev/null)" || {
-      publication_fail "$ref" "$tmp" 'Cannot inspect completed APNG.'
-      return 1
-    }
-
-    codec="$(sed -n 's/^codec_name=//p' <<< "$probe")"
-    out_width="$(sed -n 's/^width=//p' <<< "$probe")"
-    out_height="$(sed -n 's/^height=//p' <<< "$probe")"
-    out_frames="$(sed -n 's/^nb_read_frames=//p' <<< "$probe")"
-
-    play_count="$(python3 "$DISPATCHER_DIR/kim_process.py" apng-verified-plays "$tmp")" || play_count=''
-    durations="$(image_animation_packet_durations "$tmp")" || durations=''
-
-    if [[ "$codec" != apng ||
-          "$out_width" != "$canvas_width" ||
-          "$out_height" != "$canvas_height" ||
-          "$out_frames" != "$frames" ||
-          "$play_count" != "$loops" ]] ||
-       ! awk -v expected="$((delay * 10))" -v frames="$frames" '
-         {
-           if ($1 !~ /^[0-9]+$/ ||
-               $1 < expected-1 ||
-               $1 > expected+1) exit 1
-           n++
-         }
-         END {
-           if (n != frames) exit 1
-         }
-       ' <<< "$durations"; then
-      publication_fail "$ref" "$tmp" \
-        'APNG frame, timing, or loop verification failed.'
-      return 1
-    fi
-
-    # Validate decoding, not merely the container headers.
-    publication_render_stage "$ref" 'Decoding completed APNG…' \
-      ffmpeg -hide_banner -v error -nostdin \
-      -i "$tmp" -f null - || return 1
-  fi
-
-  if progress_cancelled "$ref"; then
-    publication_fail "$ref" "$tmp" \
-      'Animation interrupted before publication.'
-    return 1
-  fi
-
-  progress_begin_item "$ref" 'Publishing completed animation…' || return 1
-
-  if ! commit_tmp_to_target "$tmp" "$output" "$mode"; then
-    publication_fail "$ref" "$tmp" \
-      'Animation publication failed; existing files preserved.'
-    return 1
-  fi
-
-  progress_close "$ref"
-}
 
 ####################
 # Rename images using simple filename rules, with Create or overwrite behavior.
@@ -3345,12 +1430,8 @@ metadata_isobmff_equal() {
 }
 
 metadata_image_fingerprint() {
-  local format='%m %w %h %[orientation] %[colorspace] %[gamma] %g %T %D %#\n'
-  if [ "${2:-}" = protected ]; then
-    job_read_tool "$1" identify -regard-warnings +ping -format "$format" - 2>/dev/null
-  else
-    identify -regard-warnings +ping -format "$format" -- "$1" 2>/dev/null
-  fi
+  job_run_command python3 "$DISPATCHER_DIR/kim_metadata_execution.py" \
+    --image-fingerprint "$1" 2>/dev/null
 }
 
 metadata_icc_fingerprint() {
@@ -3557,33 +1638,34 @@ action_location() {
 import json
 from pathlib import Path
 import sys
-files = json.loads(Path(sys.argv[1]).read_text())['files']
-if not isinstance(files, list) or not files or any(not isinstance(p, str) or '\0' in p for p in files):
+
+data = json.loads(Path(sys.argv[1]).read_text())
+files = data['files']
+policy = data.get('output_policy')
+
+if not isinstance(files, list) or not files or any(
+    not isinstance(p, str) or '\0' in p for p in files
+):
     raise ValueError('Invalid selected image paths')
-sys.stdout.buffer.write(b''.join(p.encode('utf-8') + b'\0' for p in files))
+
+if policy not in ('create', 'overwrite'):
+    raise SystemExit('Invalid GPS output policy')
+
+sys.stdout.buffer.write(
+    b'\0'.join(p.encode('utf-8') for p in [policy, *files])
+    + b'\0'
+)
 KIMNG_LOCATION_INPUTS
     then
       progress_error 'The selected images could not be read. No images were changed. Reopen Modify GPS on Images.'
       return 1
     fi
-    mapfile -d '' -t files < "$KIMDIR/location-inputs"
+    local -a location_selection=()
+    mapfile -d '' -t location_selection < "$KIMDIR/location-inputs" || return 1
+    [ "${#location_selection[@]}" -ge 2 ] || return 1
+    policy="${location_selection[0]}"
+    files=("${location_selection[@]:1}")
     datesync_collect_files files "${files[@]}" || { progress_error "$DATESYNC_SELECTION_ERROR"; return 1; }
-  fi
-  if [ "$kind" = apply ] || [ "$kind" = gpx ]; then
-    policy="$(python3 - "$selection_config" <<'KIMNG_GPS_SELECTED_POLICY'
-import json
-import sys
-from pathlib import Path
-
-data = json.loads(Path(sys.argv[1]).read_text())
-policy = data.get('output_policy')
-
-if policy not in ('create', 'overwrite'):
-    raise SystemExit('Invalid GPS output policy')
-
-print(policy)
-KIMNG_GPS_SELECTED_POLICY
-)" || return 1
   else
     policy="$(choose_output_mode 'KIMng - Image location tools' 'Create location copies or explicitly replace the selected originals?' "${#files[@]}" originals)"
     [ "$policy" != cancel ] || return 1
@@ -3711,276 +1793,29 @@ datesync_collect_files() {
 # Render a fixed-canvas collage from staged, validated images.
 # Action-local options support presets; the legacy scattered layout
 # remains in action_collage. Selected source files are never changed.
-collage_render_layout() (
-  # Compute fixed-canvas layout inside a subshell with staged tiles.
-  # Validate each tile before montage and publish only the final result.
+collage_render_layout() {
   local layout="$1" canvas="$2" fit="$3" gap="$4" frame="$5"
   local color="$6" shadow="$7" requested="$8" shuffle="$9"
-  local approved_destination="${10}"
   shift 10
-  local -a files=("$@")
-  local count="${#files[@]}" width height columns rows
-  local row column index=0 x y slot_width slot_height cell_width cell_height
-  local inner_width inner_height frame_width frame_bottom file tile_path
-  local output mode ref tmp='' tile_dir current next rc=0 recorded frames fmt w h rest
-  local i j random_file angle gravity geometry
-  local -a rotation_options=()
 
-  [[ "$canvas" =~ ^([1-9][0-9]{2,3})x([1-9][0-9]{2,3})$ ]] || {
-    kdialog --title "$(gettext 'KIMng')" --error "$(gettext 'Collage: canvas dimensions must be 100–8192 pixels.')"
-    return 2
-  }
-  width="${BASH_REMATCH[1]}"
-  height="${BASH_REMATCH[2]}"
-  (( width <= 8192 && height <= 8192 )) || return 2
-  [[ "$gap" =~ ^[0-9]{1,3}$ ]] && (( gap <= 100 )) || return 2
-  case "$layout" in grid|mosaic|hero|filmstrip|scattered) ;; *) return 2 ;; esac
-  case "$fit" in fit|fill) ;; *) return 2 ;; esac
-  case "$frame" in none|thin|polaroid) ;; *) return 2 ;; esac
-  case "$shadow" in true|false) ;; *) return 2 ;; esac
-  case "$shuffle" in true|false) ;; *) return 2 ;; esac
-  [[ "$color" != *$'\n'* && "$color" != *$'\r'* &&
-     "$color" =~ ^[A-Za-z0-9#(),._%+[:blank:]-]{1,64}$ && "$color" != *'..'* ]] || return 2
-  (( count >= 1 && count <= 100 )) || {
-    kdialog --title "$(gettext 'KIMng')" --error "$(gettext 'Collage: select between 1 and 100 images.')"
-    return 2
-  }
-
-  if [ "$shuffle" = true ]; then
-    for (( i=count-1; i>0; i-- )); do
-      j=$(( RANDOM % (i + 1) ))
-      random_file="${files[i]}"
-      files[i]="${files[j]}"
-      files[j]="$random_file"
-    done
-  fi
   if [ -z "$requested" ]; then
     requested="$(kdialog --getsavefilename "$HOME" '*.png')" || return 1
   fi
+
   [ -n "$requested" ] || return 1
-  # Creation-only output; source images are never overwritten.
-  mode=create
-  if [ "$approved_destination" = true ]; then
-    prepare_approved_derived_target "$requested" png "${files[@]}" || {
-      progress_error 'Collage: approved destination is unavailable. Review the destination again.'
-      return 1
-    }
-  elif ! prepare_derived_target "$requested" png "$mode" "${files[@]}"; then
-    kdialog --title "$(gettext 'KIMng')" --error "$(gettext 'Collage: invalid or source-aliasing destination.')"
-    return 1
-  fi
-  output="$DERIVED_TARGET"
-  mode="$DERIVED_MODE"
-  ref="$(progress_open "$count" "$(gettext 'KIMng - Initialising ...')")"
-  if progress_cancelled "$ref"; then progress_close "$ref"; return 1; fi
-  tmp="$(tmp_for_target "$output")" || {
-    publication_fail "$ref" '' "$(gettext 'Collage: cannot create destination-local staging.')"
-    return 1
-  }
-  # tmp_for_target created a uniquely named, registered, private stage.
-  # Keep scratch files inside it and delete them even on error/cancellation.
-  tile_dir="${tmp%/*}/collage-tiles"
-  mkdir -- "$tile_dir" || {
-    publication_fail "$ref" "$tmp" "$(gettext 'Collage: cannot create staging.')"
-    return 1
-  }
-  trap 'rm -rf -- "$tile_dir"' EXIT
-  current="$tile_dir/canvas_0.png"
-  if ! magick -size "$canvas" "xc:$color" "PNG:$current" >/dev/null 2>&1; then
-    publication_fail "$ref" "$tmp" "$(gettext 'Collage: cannot initialize canvas.')"
-    return 1
-  fi
 
-  # A single photo must occupy the canvas in every layout.
-  (( count != 1 )) || layout=grid
-  # Slot geometry: Grid = equal cells; Mosaic = one large and two small
-  # cells per group; Hero = leading image plus a right-hand grid;
-  # Filmstrip = consistently framed images in horizontal rows.
-  case "$layout" in
-    grid)
-      columns=1
-      while (( columns * columns * 2 < count * 3 )); do columns=$((columns + 1)); done
-      (( columns <= count )) || columns=count
-      rows=$(( (count + columns - 1) / columns ))
-      ;;
-    mosaic) columns=2; rows=$(( (count + 2) / 3 )) ;;
-    hero)
-      columns=2
-      (( count <= 2 )) && columns=1
-      rows=$(( (count - 1 + columns - 1) / columns ))
-      (( rows >= 1 )) || rows=1
-      ;;
-    filmstrip|scattered)
-      columns=4
-      (( columns <= count )) || columns=count
-      rows=$(( (count + columns - 1) / columns ))
-      ;;
-  esac
-  report_init
-  for file in "${files[@]}"; do
-    if ! progress_begin_item "$ref" "$(gettext 'KIMng - Processing file: ')${file##*/}" || progress_cancelled "$ref"; then
-      report_fail "$file"
-      report_finish_dialog "$(gettext 'KIMng')"
-      publication_fail "$ref" "$tmp" "$(gettext 'Collage: interrupted before publication.')"
-      return 1
-    fi
-    rotation_options=()
-
-    case "$layout" in
-      scattered)
-        row=$((index / columns))
-        column=$((index % columns))
-        cell_width=$((width / columns))
-        cell_height=$((height / rows))
-
-        slot_width=$((cell_width * 94 / 100 - gap))
-        slot_height=$((cell_height * 94 / 100 - gap))
-
-        x=$((width * 4 / 100 + column * cell_width * 87 / 100))
-        y=$((height * 5 / 100 + row * cell_height * 87 / 100))
-
-        angle=$((RANDOM % 31 - 15))
-        rotation_options=(-background none -rotate "$angle" +repage)
-        ;;
-      grid|filmstrip)
-        row=$((index / columns)); column=$((index % columns))
-        cell_width=$(( (width - gap * (columns + 1)) / columns ))
-        cell_height=$(( (height - gap * (rows + 1)) / rows ))
-        x=$((gap + column * (cell_width + gap)))
-        y=$((gap + row * (cell_height + gap)))
-        slot_width="$cell_width"; slot_height="$cell_height"
-        ;;
-      mosaic)
-        row=$((index / 3)); column=$((index % 3))
-        cell_height=$(( (height - gap * (rows + 1)) / rows ))
-        y=$(( gap + row * (cell_height + gap) ))
-        if (( count - row * 3 == 1 )); then
-          x="$gap"; slot_width=$(( width - 2 * gap )); slot_height="$cell_height"
-        elif (( column == 0 )); then
-          x="$gap"; slot_width=$(( (width - 3 * gap) * 2 / 3 )); slot_height="$cell_height"
-        else
-          slot_width=$((width - 3 * gap - (width - 3 * gap) * 2 / 3))
-          x=$((width - gap - slot_width))
-          if (( count - row * 3 == 2 )); then
-            slot_height="$cell_height"
-          else
-            slot_height=$(( (cell_height - gap) / 2 ))
-            (( column == 2 )) && y=$((y + slot_height + gap))
-          fi
-        fi
-        ;;
-      hero)
-        if (( index == 0 )); then
-          x="$gap"; y="$gap"
-          slot_width=$(( (width - 3 * gap) * 3 / 5 ))
-          slot_height=$(( height - 2 * gap ))
-        else
-          j=$((index - 1)); row=$((j / columns)); column=$((j % columns))
-          cell_width=$(( (width - 3 * gap) * 2 / 5 ))
-          slot_width=$(( (cell_width - (columns - 1) * gap) / columns ))
-          slot_height=$(( (height - gap * (rows + 1)) / rows ))
-          x=$(( width - gap - cell_width + column * (slot_width + gap) ))
-          y=$(( gap + row * (slot_height + gap) ))
-        fi
-        ;;
-    esac
-    frame_width=0; frame_bottom=0
-    case "$frame" in
-      thin) frame_width=5 ;;
-      polaroid) frame_width=14; frame_bottom=28 ;;
-    esac
-    inner_width=$((slot_width - 2 * frame_width))
-    inner_height=$((slot_height - 2 * frame_width - frame_bottom))
-    if (( inner_width < 1 || inner_height < 1 )); then
-      publication_fail "$ref" "$tmp" "$(gettext 'Collage: too many images for the chosen canvas.')"
-      return 1
-    fi
-    tile_path="$tile_dir/tile_$index.png"
-    local resize_geometry="${inner_width}x${inner_height}"
-    [ "$fit" != fill ] || resize_geometry+='^'
-    if ! magick -- -'[0]' -auto-orient -resize "$resize_geometry" \
-        -background "$color" -gravity center -extent "${inner_width}x${inner_height}" \
-        -background white -gravity north -extent "${slot_width}x${slot_height}" \
-        "${rotation_options[@]}" "PNG:$tile_path" < "$file" >/dev/null 2>&1; then
-      report_fail "$file"
-      publication_fail "$ref" "$tmp" "$(gettext 'Collage: could not render an image tile.')"
-      return 1
-    fi
-    if progress_cancelled "$ref"; then
-      report_fail "$file"
-      publication_fail "$ref" "$tmp" "$(gettext 'Collage: interrupted before publication.')"
-      return 1
-    fi
-    # Optional shadow is composed behind each fully framed tile.
-    if [ "$shadow" = true ]; then
-      local shadow_path="$tile_dir/shadow_$index.png"
-      if ! magick "$tile_path" '(' +clone -background black -shadow 45x3+3+3 ')' \
-          +swap -background none -layers merge "PNG:$shadow_path" >/dev/null 2>&1; then
-        report_fail "$file"
-        publication_fail "$ref" "$tmp" "$(gettext 'Collage: could not render a shadow.')"
-        return 1
-      fi
-      tile_path="$shadow_path"
-    fi
-    next="$tile_dir/canvas_$((index + 1)).png"
-
-    if [ "$layout" = scattered ]; then
-      gravity=center
-      printf -v geometry '%+d%+d' \
-        "$((x + slot_width / 2 - width / 2))" \
-        "$((y + slot_height / 2 - height / 2))"
-    else
-      gravity=northwest
-      geometry="+${x}+${y}"
-    fi
-    if ! magick -- "$current" "$tile_path" -colorspace sRGB -gravity "$gravity" \
-        -geometry "$geometry" -compose over -composite "PNG:$next" >/dev/null 2>&1; then
-      report_fail "$file"
-      publication_fail "$ref" "$tmp" "$(gettext 'Collage: could not composite an image tile.')"
-      return 1
-    fi
-    current="$next"
-    index=$((index + 1))
-    report_ok
-    if ! progress_value "$ref" "$index" || progress_cancelled "$ref"; then
-      report_fail "$file"
-      publication_fail "$ref" "$tmp" "$(gettext 'Collage: interrupted before publication.')"
-      return 1
-    fi
-  done
-  if ! magick -- "$current" "PNG:$tmp" >/dev/null 2>&1; then
-    publication_fail "$ref" "$tmp" "$(gettext 'Collage: cannot finalize the PNG.')"
-    return 1
-  fi
-  recorded="$(publication_image_records "$tmp" 2>/dev/null)" || rc=1
-  frames=0
-  if (( rc == 0 )); then
-    while IFS= read -r rest; do
-      IFS='|' read -r fmt w h _ <<< "$rest"
-      [ "$fmt" = PNG ] && [ "$w" = "$width" ] && [ "$h" = "$height" ] || rc=1
-      frames=$((frames + 1))
-    done <<< "$recorded"
-  fi
-  [ "$frames" -eq 1 ] && [ -s "$tmp" ] || rc=1
-  if (( rc != 0 )) || progress_cancelled "$ref"; then
-    publication_fail "$ref" "$tmp" "$(gettext 'Collage: generated output failed validation or was cancelled.')"
-    return 1
-  fi
-  if ! commit_tmp_to_target "$tmp" "$output" "$mode"; then
-    publication_fail "$ref" "$tmp" "$(gettext 'Collage: publication failed; existing files were preserved.')"
-    return 1
-  fi
-  progress_close "$ref"
-  report_finish_dialog "$(gettext 'KIMng')"
-)
+  python3 "$DISPATCHER_DIR/kim_composition.py" collage-cli \
+    "$layout" "$canvas" "$fit" "$gap" "$frame" \
+    "$color" "$shadow" "$requested" "$shuffle" -- "$@"
+}
 
 action_collage() {
   local size='' tile='' overlap_percent='' color='' border_ratio='' rotation='' random_rotation=15
-  local seed='' shadow=true requested='' mode='' output='' tmp='' ref='' tile_dir=''
-  local width height columns rows overlap border angle file index=0 rc=0 record
+  local seed='' shadow=true requested=''
+  local width height columns rows angle file
   local layout='' canvas='' fit='' gap='' frame='' shuffle=false
   local approved_destination=false
-  local -a files=() tiles=()
+  local -a files=()
   while [ "$#" -gt 0 ]; do
     case "$1" in
       --size|--tile|--overlap|--background|--border|--rotation|--random-rotation|--seed|--output)
@@ -4017,60 +1852,14 @@ action_collage() {
     kimng_create_select_more files "Collage" || return 1
   fi
 
-  if ! collect_publication_inputs files "${files[@]}"; then
+  if ! collect_publication_inputs --preserve-logical files "${files[@]}"; then
     kdialog --title "$(gettext 'KIMng')" --error "$(gettext 'Collage: select regular, unambiguous image files.')"
     return 1
   fi
-  # Dolphin's bare invocation uses one Qt 6 settings window.
-  # Selected files are the inputs; no additional image picker.
   if [ -z "$layout" ] &&
      [ -z "$size$tile$overlap_percent$rotation$seed$border_ratio" ]; then
-    local settings_file="$KIMDIR/collage-settings"
-    local dialog_script
-    dialog_script="$(dirname -- "${BASH_SOURCE[0]}")/kim_collage_dialog.py"
-
-    if ! python3 "$dialog_script" "$settings_file" "${files[@]}"; then
-      return 1
-    fi
-
-    local -a settings=()
-    mapfile -d '' -t settings < "$settings_file"
-    [ "${#settings[@]}" -ge 10 ] || {
-      progress_error "$(gettext 'Collage: invalid settings or empty image selection.')"
-      return 1
-    }
-
-    local -a approved_files=()
-
-    if ! collect_publication_inputs approved_files "${settings[@]:9}"; then
-      progress_error "$(gettext 'Collage: approved image selection is invalid.')"
-      return 1
-    fi
-
-    [ "${#approved_files[@]}" -gt 0 ] || {
-      progress_error "$(gettext 'Collage: no approved images remain.')"
-      return 1
-    }
-
-    layout="${settings[0]}"
-    canvas="${settings[1]}"
-    fit="${settings[2]}"
-    gap="${settings[3]}"
-    frame="${settings[4]}"
-    color="${settings[5]}"
-    shadow="${settings[6]}"
-    requested="${settings[7]}"
-    approved_destination=true
-
-    if [ "${settings[8]}" = true ]; then
-      shuffle=true
-    else
-      shuffle=false
-    fi
-
-    # Use the exact approved image list and displayed ordering.
-    # Do not fall back to the original Dolphin selection.
-    files=("${approved_files[@]}")
+    python3 "$DISPATCHER_DIR/kim_composition.py" collage -- "${files[@]}"
+    return $?
   fi
 
   # Modern layouts use the shared fixed-canvas renderer.
@@ -4141,87 +1930,26 @@ action_collage() {
     requested="$(kdialog --getsavefilename "$HOME" '*.png')" || return 1
   fi
   [ -n "$requested" ] || return 1
-  # Creation-only output; source images are never overwritten.
-  mode=create
-  if [ "$approved_destination" = true ]; then
-    prepare_approved_derived_target "$requested" png "${files[@]}" || {
-      progress_error 'Collage: approved destination is unavailable. Review the destination again.'
-      return 1
-    }
-  elif ! prepare_derived_target "$requested" png "$mode" "${files[@]}"; then
-    kdialog --title "$(gettext 'KIMng')" --error "$(gettext 'Collage: output destination is invalid or aliases a selected image.')"
-    return 1
-  fi
-  output="$DERIVED_TARGET"; mode="$DERIVED_MODE"
-  ref="$(progress_open "${#files[@]}" "$(gettext 'KIMng - Initialising ...')")"
-  if progress_cancelled "$ref"; then progress_close "$ref"; return 1; fi
-  tmp="$(tmp_for_target "$output")" || { publication_fail "$ref" '' "$(gettext 'Collage: cannot create destination-local staging.')"; return 1; }
-  tile_dir="${tmp%/*}/tiles"
-  mkdir -p -- "$tile_dir" || { publication_fail "$ref" "$tmp" "$(gettext 'Collage: cannot create private staging.')"; return 1; }
-  report_init
-  overlap=$((width * overlap_percent / 100))
-  border=$((width * border_ratio / 100))
+  # Freeze the original Bash rotation sequence before execution.
+  # The Python composition executor owns all rendering and publication.
+  local -a angles=()
+
   for file in "${files[@]}"; do
-    index=$((index + 1))
-    if ! progress_begin_item "$ref" "$(gettext 'KIMng - Processing file: ')${file##*/}" || progress_cancelled "$ref"; then
-      report_fail "$file"; report_finish_dialog "$(gettext 'KIMng')"; publication_fail "$ref" "$tmp" "$(gettext 'Collage: interrupted before publication.')"; return 1
-    fi
-    if [ -n "$rotation" ]; then angle="$rotation"
-    else angle=$((RANDOM % (random_rotation * 2 + 1) - random_rotation)); fi
-    local tile_path="$tile_dir/tile_$index.png"
-    if [ "$shadow" = true ]; then
-      magick -- -[0] -resize "$size" -bordercolor white -border "$border" \
-        -bordercolor grey60 -border 1 -background none -rotate "$angle" -background black \
-        '(' +clone -shadow 60x4+4+4 ')' +swap -background none -flatten -depth 8 -quality 95 "PNG:$tile_path" \
-        < "$file" >/dev/null 2>&1 || rc=$?
+    if [ -n "$rotation" ]; then
+      angle="$rotation"
     else
-      magick -- -[0] -resize "$size" -bordercolor white -border "$border" \
-        -bordercolor grey60 -border 1 -background none -rotate "$angle" -depth 8 -quality 95 "PNG:$tile_path" \
-        < "$file" >/dev/null 2>&1 || rc=$?
+      angle=$((RANDOM % (random_rotation * 2 + 1) - random_rotation))
     fi
-    if progress_cancelled "$ref"; then
-      report_fail "$file"; report_finish_dialog "$(gettext 'KIMng')"; publication_fail "$ref" "$tmp" "$(gettext 'Collage: interrupted before publication.')"; return 1
-    fi
-    local tile_records tile_frames=0 tile_format tile_width tile_height
-    tile_records="$(publication_image_records "$tile_path" 2>/dev/null)" || rc=1
-    while IFS= read -r record; do
-      IFS='|' read -r tile_format tile_width tile_height _ <<< "$record"
-      [ "$tile_format" = PNG ] && [[ "$tile_width" =~ ^[1-9][0-9]*$ && "$tile_height" =~ ^[1-9][0-9]*$ ]] || { rc=1; break; }
-      tile_frames=$((tile_frames + 1))
-    done <<< "$tile_records"
-    [ "$tile_frames" -eq 1 ] || rc=1
-    if [ "$rc" -ne 0 ]; then
-      report_fail "$file"; report_finish_dialog "$(gettext 'KIMng')"; publication_fail "$ref" "$tmp" "$(gettext 'Collage: ImageMagick failed or produced an invalid tile.')"; return 1
-    fi
-    tiles+=("$tile_path")
-    report_ok
-    progress_value "$ref" "$index"
+
+    angles+=("$angle")
   done
-  if progress_cancelled "$ref"; then
-    report_fail "${files[-1]}"; report_finish_dialog "$(gettext 'KIMng')"; publication_fail "$ref" "$tmp" "$(gettext 'Collage: interrupted before publication.')"; return 1
-  fi
-  magick montage -background "$color" -tile "${columns}x${rows}" \
-    -geometry "-${overlap}-${overlap}" -- "${tiles[@]}" "PNG:$tmp" >/dev/null 2>&1 || rc=$?
-  local output_records output_frames=0 output_format output_width output_height
-  output_records="$(publication_image_records "$tmp" 2>/dev/null)" || rc=1
-  while IFS= read -r record; do
-    IFS='|' read -r output_format output_width output_height _ <<< "$record"
-    [ "$output_format" = PNG ] && [[ "$output_width" =~ ^[1-9][0-9]*$ && "$output_height" =~ ^[1-9][0-9]*$ ]] || { rc=1; break; }
-    output_frames=$((output_frames + 1))
-  done <<< "$output_records"
-  [ "$output_frames" -eq 1 ] && [ -s "$tmp" ] || rc=1
-  if [ "$rc" -ne 0 ]; then
-    report_fail "$output"; report_finish_dialog "$(gettext 'KIMng')"; publication_fail "$ref" "$tmp" "$(gettext 'Collage: generated output failed validation.')"; return 1
-  fi
-  if progress_cancelled "$ref"; then
-    report_fail "$output"; report_finish_dialog "$(gettext 'KIMng')"; publication_fail "$ref" "$tmp" "$(gettext 'Collage: interrupted before publication.')"; return 1
-  fi
-  if ! commit_tmp_to_target "$tmp" "$output" "$mode"; then
-    report_fail "$output"; report_finish_dialog "$(gettext 'KIMng')"; publication_fail "$ref" "$tmp" "$(gettext 'Collage: publication failed; existing files were preserved.')"; return 1
-  fi
-  progress_close "$ref"
-  report_finish_dialog "$(gettext 'KIMng')"
-  true
+
+  local angle_csv
+  angle_csv="$(IFS=,; printf '%s' "${angles[*]}")"
+
+  python3 "$DISPATCHER_DIR/kim_composition.py" collage-legacy \
+    "$size" "$tile" "$overlap_percent" "$border_ratio" \
+    "$color" "$shadow" "$requested" "$angle_csv" -- "${files[@]}"
 }
 
 # ---------------------------------------------------------------------------
@@ -6469,14 +4197,11 @@ action_videogif() {
 }
 
 action_slideshow() {
-  local target_number
-  # Normalize input frames and color profiles before FFmpeg assembly.
-  # Publish only after geometry, timing and video stream checks pass.
-  local seconds=3 size=1280x720 fps=25 background=black output='' interactive=false option
-  local source record format width height orientation colorspace frames target stage source_icc
-  local ref error_file rc=0 index=0 total duration srgb_profile rec709_profile profile_path codec actual_width actual_height actual_fps actual_frames actual_duration actual_format audio_count
-  local source_parent filter_chain record_key ffmpeg_encoders
-  local -a files=() ordered=() sorted_records=() sort_pairs=() frames_out=() args=()
+  local seconds=3 size=1280x720 fps=25 background=black output=''
+  local interactive=false option source width height total
+  local source_parent target target_number record_key
+  local -a files=() ordered=() sort_pairs=() sorted_records=()
+
   while [ "$#" -gt 0 ]; do
     case "$1" in
       --seconds-per-photo|--size|--fps|--background|--output)
@@ -6511,59 +4236,11 @@ action_slideshow() {
         ;;
     esac
   done
-  if [ "$interactive" = true ]; then
-    local settings_file dialog_script
-    local -a choices=()
 
-    [ "${#files[@]}" -gt 0 ] || {
-      progress_error 'Select at least one image for the slideshow.'
-      return 1
-    }
-
-    dialog_script="$DISPATCHER_DIR/kim_create_dialog.py"
-
-    [ -r "$dialog_script" ] || {
-      progress_error 'Slideshow dialog is not installed.'
-      return 1
-    }
-
-    settings_file="$(mktemp "$KIMDIR/slideshow-settings.XXXXXX")" || return 1
-
-    if python3 "$dialog_script" slideshow "$settings_file" "${files[0]%/*}" \
-      "${#files[@]}" "$seconds" "$size" "$fps" "$background" "$output" "${files[@]}"; then
-      :
-    else
-      rc=$?
-      rm -f -- "$settings_file"
-      [ "$rc" -eq 130 ] && return 130
-      return 1
-    fi
-
-    mapfile -d '' -t choices < "$settings_file"
-    rm -f -- "$settings_file"
-
-    (( ${#choices[@]} >= 6 )) || {
-      progress_error 'Incomplete slideshow settings or image list.'
-      return 1
-    }
-
-    seconds="${choices[0]}"
-    size="${choices[1]}"
-    fps="${choices[2]}"
-    background="${choices[3]}"
-    output="${choices[4]}"
-    files=("${choices[@]:5}")
-    # Recheck images added in the picker through the normal
-    # KIMng source safeguards. Preserve approved playback order.
-    local -a revalidated_files=()
-
-    if ! collect_publication_inputs revalidated_files "${files[@]}"; then
-      progress_error 'Slideshow selection contains an unsafe or duplicate file.'
-      return 1
-    fi
-
-    files=("${revalidated_files[@]}")
+  if [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; then
+    interactive=true
   fi
+
   [[ "$seconds" =~ ^[0-9]{1,2}$ ]] && [ "$seconds" -ge 1 ] && [ "$seconds" -le 30 ] || { progress_error "$(gettext 'Slideshow seconds per image must be 1–30.')"; return 2; }
   [[ "$fps" =~ ^[0-9]{1,2}$ ]] && [ "$fps" -ge 1 ] && [ "$fps" -le 30 ] || { progress_error "$(gettext 'Slideshow frame rate must be 1-30 fps.')"; return 2; }
   [[ "$size" =~ ^([0-9]{2,4})x([0-9]{2,4})$ ]] || { progress_error "$(gettext 'Slideshow size must be WIDTHxHEIGHT.')"; return 2; }
@@ -6575,19 +4252,7 @@ action_slideshow() {
   case "$background" in black|white|gray|grey|navy|red|green|blue|yellow|orange|purple) : ;;
     *) [[ "$background" =~ ^#[0-9A-Fa-f]{6}$ ]] || { progress_error "$(gettext 'Slideshow background must be a supported color name or #RRGGBB.')"; return 2; } ;;
   esac
-  video_utility_init || return 1
-  if ! ffmpeg_encoders="$(ffmpeg -hide_banner -encoders 2>/dev/null)"; then
-    progress_error "$(gettext 'FFmpeg encoder capabilities could not be queried for slideshow creation.')"
-    return 1
-  fi
-  if ! [[ "$ffmpeg_encoders" =~ [[:space:]]libx264[[:space:]] ]]; then
-    progress_error "$(gettext 'The FFmpeg libx264 encoder is required to create an H.264 slideshow.')"
-    return 1
-  fi
-  if ! type -P magick >/dev/null 2>&1 || ! type -P identify >/dev/null 2>&1 || ! type -P exiftool >/dev/null 2>&1 || ! command -v setsid >/dev/null 2>&1; then
-    progress_error "$(gettext 'ImageMagick, ExifTool and setsid are required to prepare cancellable color-managed slideshow frames.')"; return 1
-  fi
-  if ! collect_publication_inputs files "${files[@]}" || [ "${#files[@]}" -eq 0 ]; then
+  if ! collect_publication_inputs --preserve-logical files "${files[@]}" || [ "${#files[@]}" -eq 0 ]; then
     progress_error "$(gettext 'Select local, unambiguous image files for the slideshow.')"; return 1
   fi
   (( ${#files[@]} <= 200 )) || { progress_error "$(gettext 'A slideshow can contain at most 200 images.')"; return 2; }
@@ -6616,7 +4281,7 @@ action_slideshow() {
   [ "${#ordered[@]}" -eq "${#files[@]}" ] || return 1
   if [ -n "$output" ]; then
     [[ "${output,,}" == *.mp4 ]] || { progress_error "$(gettext 'Slideshow output must use the .mp4 extension.')"; return 2; }
-    source_parent="$(cd -P -- "$(dirname -- "$output")" 2>/dev/null && pwd -P)" || { progress_error "$(gettext 'Slideshow output directory is unavailable.')"; return 1; }
+    source_parent="$(cd -L -- "$(dirname -- "$output")" 2>/dev/null && pwd -L)" || { progress_error "$(gettext 'Slideshow output directory is unavailable.')"; return 1; }
     output="$source_parent/${output##*/}"
     [ -d "$source_parent" ] && [ -w "$source_parent" ] && [ -x "$source_parent" ] || { progress_error "$(gettext 'Slideshow output directory is unavailable.')"; return 1; }
     for source in "${ordered[@]}"; do
@@ -6628,190 +4293,20 @@ action_slideshow() {
     video_utility_target "${ordered[0]}" slideshow mp4
     target="$VIDEO_UTILITY_TARGET"; target_number="$VIDEO_UTILITY_NEXT_NUMBER"
   fi
-  # Convert photo profiles through sRGB to a Rec. 709 video frame profile;
-  # fail rather than publish untagged or ambiguously converted output.
-  srgb_profile=''
-  for profile_path in /usr/share/color/icc/sRGB.icc /usr/share/color/icc/ghostscript/srgb.icc /usr/share/color/icc/colord/sRGB.icc /usr/share/color/icc/sRGB-v2-micro.icc; do
-    if [ -s "$profile_path" ]; then
-      srgb_profile="$profile_path"
-      break
-    fi
-  done
-  [ -n "$srgb_profile" ] || { progress_error "$(gettext 'An installed sRGB ICC profile is required for slideshow color conversion.')"; return 1; }
-  rec709_profile=''
-  for profile_path in /usr/share/color/icc/colord/Rec709.icc /usr/share/color/icc/Rec709.icc /usr/share/color/icc/Rec709-v4.icc /usr/share/color/icc/Rec709-v2-micro.icc; do
-    if [ -s "$profile_path" ]; then
-      rec709_profile="$profile_path"
-      break
-    fi
-  done
-  [ -n "$rec709_profile" ] || { progress_error "$(gettext 'An installed Rec. 709 ICC profile is required for slideshow color conversion.')"; return 1; }
-  report_init
-  local video_progress_enabled=true video_progress_base=0
-  ref="$(progress_open "$((100 * ${#ordered[@]} + 200))" "$(gettext 'KIMng - Preparing slideshow…')")" || return 1
-  trap 'publication_stop_owned_child; video_cleanup_owned_process; exit 130' INT TERM HUP
-  stage="$(tmp_for_target "$target")" || { progress_close "$ref" || true; progress_error "$(gettext 'Slideshow staging failed.')"; return 1; }
-  for source in "${ordered[@]}"; do
-    index=$((index + 1))
-    if ! progress_begin_item "$ref" "$(gettext 'KIMng - Preparing image:') ${source##*/}" || progress_cancelled "$ref"; then
-      report_fail "$source: $(gettext 'interrupted before frame preparation')"
-      progress_close "$ref" || true
-      report_finish_dialog "$(gettext 'KIMng')"
-      return 1
-    fi
-    case "${source##*.}" in [dD][nN][gG]|[cC][rR]2|[cC][rR]3|[nN][eE][fF]|[aA][rR][wW]|[rR][aA][fF]|[oO][rR][fF]|[rR][wW]2|[pP][sS][bB]|[pP][dD][fF]|[sS][vV][gG]|[sS][vV][gG][zZ]|[eE][xX][rR]|[hH][dD][rR])
-      report_fail "$source: $(gettext 'this layered, raw, vector or HDR input requires an explicit development/color workflow')"; progress_close "$ref" || true; report_finish_dialog "$(gettext 'KIMng')"; return 1 ;; esac
-    record="$(identify -regard-warnings +ping -format '%m|%w|%h|%[orientation]|%[colorspace]|%n\n' - < "$source" 2>/dev/null)" || rc=1
-    [[ "$record" != *$'\n'* && -n "$record" ]] || rc=1
-    IFS='|' read -r format source_width source_height orientation colorspace frames <<< "$record"
-    [[ "$source_width" =~ ^[1-9][0-9]*$ && "$source_height" =~ ^[1-9][0-9]*$ && "$frames" == 1 ]] || rc=1
-    source_icc="$(metadata_icc_fingerprint "$source")" || rc=1
-    if [[ "${colorspace,,}" == *cmyk* && -z "$source_icc" ]]; then rc=1; fi
-    if [ "$rc" -ne 0 ]; then
-      report_fail "$source: $(gettext 'unsupported, ambiguous or multi-frame image')"
-      progress_close "$ref" || true
-      report_finish_dialog "$(gettext 'KIMng')"
-      return 1
-    fi
-    local frame_path
-    printf -v frame_path '%s/slide_%04d.png' "${stage%/*}" "$index"
-    local -a frame_encoder=(magick)
-    if [ -n "${KIM_PSD_CACHE:-}" ]; then frame_encoder=(python3 "$DISPATCHER_DIR/kim_psd_source.py" magick); fi
-    if publication_run_stream "$ref" "$source" "$frame_path" /dev/null "${frame_encoder[@]}" - -auto-orient -profile "$srgb_profile" -profile "$rec709_profile" -resize "${width}x${height}>" \
-        -background "$background" -gravity center -extent "$size" PNG:-; then
-      :
-    else
-      rc=$?
-      if [ "$rc" -eq 130 ] || progress_cancelled "$ref"; then
-        report_fail "$source: $(gettext 'interrupted during frame preparation')"
-        progress_close "$ref" || true
-        report_finish_dialog "$(gettext 'KIMng')"
-        return 1
-      fi
-      report_fail "$source: $(gettext 'frame preparation failed')"
-      progress_close "$ref" || true
-      report_finish_dialog "$(gettext 'KIMng')"
-      return 1
-    fi
-    local frame_check
-    frame_check="$(identify -regard-warnings +ping -format '%m|%w|%h|%n\n' - < "$frame_path" 2>/dev/null)" || rc=1
-    [ "$frame_check" = "PNG|$width|$height|1" ] || rc=1
-    if [ "$rc" -ne 0 ]; then
-      report_fail "$source: $(gettext 'prepared frame failed validation')"
-      progress_close "$ref" || true
-      report_finish_dialog "$(gettext 'KIMng')"
-      return 1
-    fi
-    frames_out+=("$frame_path")
-    progress_value "$ref" "$((index * 100))" || { report_fail "$source"; progress_close "$ref" || true; report_finish_dialog "$(gettext 'KIMng')"; return 1; }
-  done
-  [ "${#frames_out[@]}" -gt 0 ] || {
-    report_fail "$(gettext 'No slideshow frames prepared.')"
-    return 1
-  }
-  if progress_cancelled "$ref"; then
-    report_fail "$(gettext 'Slideshow interrupted before encoding.')"
-    progress_close "$ref" || true
-    report_finish_dialog "$(gettext 'KIMng')"
-    return 1
+
+  local -a interaction=()
+  if [ "$interactive" = true ]; then
+    interaction+=(--interactive)
   fi
-  error_file="${stage%/*}/ffmpeg.stderr"
-  local -a ffargs=(-hide_banner -v error -nostdin -n -progress pipe:1 -nostats)
-  filter_chain=''
-  for ((index=0; index<${#frames_out[@]}; index++)); do
-    ffargs+=(-loop 1 -framerate "$fps" -t "$seconds" -f image2 -pattern_type none -i "${frames_out[$index]}")
-    filter_chain+="[$index:v]setsar=1,setpts=PTS-STARTPTS[v$index];"
-  done
-  for ((index=0; index<${#frames_out[@]}; index++)); do
-    filter_chain+="[v$index]"
-  done
-  filter_chain+="concat=n=${#frames_out[@]}:v=1:a=0[vout]"
-  ffargs+=(-filter_complex "$filter_chain" -map '[vout]' -an -sn -dn -fps_mode cfr -r "$fps"
-    -t "$total" -c:v libx264 -pix_fmt yuv420p -color_primaries bt709 -color_trc bt709 -colorspace bt709
-    -x264-params colorprim=bt709:transfer=bt709:colormatrix=bt709 -movflags +faststart -f mp4 "$stage")
-  video_progress_base=$((100 * ${#ordered[@]}))
-  if video_run_monitored "$ref" "$(gettext 'Encoding MP4 slideshow')" "$total" "$error_file" "${ffargs[@]}"; then
-    rc=0
-  else
-    rc=$?
-  fi
-  if [ "$rc" -eq 130 ] || progress_cancelled "$ref"; then
-    report_fail "$(gettext 'Slideshow interrupted during encoding.')"
-    progress_close "$ref" || true
-    report_finish_dialog "$(gettext 'KIMng')"
-    return 1
-  fi
-  if [ "$rc" -ne 0 ] || [ ! -s "$stage" ]; then
-    # KIMNG_SLIDESHOW_ENCODER_DIAGNOSTICS
-    # Preserve actionable FFmpeg errors in the existing failure report.
-    # Do not alter encoding, staging, cancellation or publication.
-    local encoder_details=''
-    if [ -s "$error_file" ]; then
-      encoder_details="$(tail -n 12 -- "$error_file" 2>/dev/null || true)"
-      encoder_details="${encoder_details:0:1800}"
-    fi
-    if [ -n "$encoder_details" ]; then
-      report_fail "$(gettext 'Slideshow encoder failed or produced no output.')
-FFmpeg exit status: $rc
-$encoder_details"
-    else
-      report_fail "$(gettext 'Slideshow encoder failed or produced no output.')
-FFmpeg exit status: $rc
-No FFmpeg error details were captured.
-Staged output: $stage"
-    fi
-    progress_close "$ref" || true
-    report_finish_dialog "$(gettext 'KIMng')"
-    return 1
-  fi
-  local probe format_line
-  probe="$(ffprobe -v error -select_streams v:0 -count_frames -show_entries stream=codec_name,width,height,r_frame_rate,nb_read_frames -of csv=p=0 -i "$stage" 2>/dev/null)" || rc=1
-  IFS=, read -r codec actual_width actual_height actual_fps actual_frames <<< "$probe"
-  format_line="$(ffprobe -v error -show_entries format=format_name,duration -of default=noprint_wrappers=1 -i "$stage" 2>/dev/null)" || rc=1
-  actual_format=''; actual_duration=''
-  while IFS='=' read -r option value; do
-    case "$option" in
-      format_name) actual_format="$value" ;;
-      duration) actual_duration="$value" ;;
-    esac
-  done <<< "$format_line"
-  audio_count="$(video_count_records a "$stage")" || rc=1
-  [[ "$codec" == h264 && "$actual_width" == "$width" && "$actual_height" == "$height" && "$actual_fps" == "$fps/1" && "$actual_frames" =~ ^[0-9]+$ ]] || rc=1
-  [[ ",$actual_format," == *,mp4,* && "$audio_count" == 0 ]] || rc=1
-  # The MP4 must declare BT.709 color metadata and decode completely.
-  local color_tags
-  color_tags="$(ffprobe -v error -select_streams v:0 -show_entries stream=color_primaries,color_transfer,color_space -of default=noprint_wrappers=1 -i "$stage" 2>/dev/null)" || rc=1
-  [[ "$color_tags" == *$'color_primaries=bt709'* && "$color_tags" == *$'color_transfer=bt709'* && "$color_tags" == *$'color_space=bt709'* ]] || rc=1
-  [ "$actual_frames" -eq "$((total * fps))" ] || rc=1
-  awk -v expected="$total" -v actual="$actual_duration" -v fps="$fps" 'BEGIN { if(actual!~/^[0-9]+([.][0-9]+)?$/)exit 1; d=expected-actual;if(d<0)d=-d;exit !(d<=1/fps) }' || rc=1
-  if [ "$rc" -eq 0 ]; then
-    video_progress_base=$((100 * ${#ordered[@]} + 100))
-    video_run_monitored "$ref" "$(gettext 'Validating slideshow decode')" "$total" "$error_file" \
-      -hide_banner -v error -xerror -nostdin -progress pipe:1 -nostats -i "$stage" -map 0:v:0 -an -f null - || rc=$?
-  fi
-  if [ "$rc" -ne 0 ] || progress_cancelled "$ref"; then
-    report_fail "$(gettext 'Slideshow failed container, frame, duration or full-decode validation.')"
-    progress_close "$ref" || true
-    report_finish_dialog "$(gettext 'KIMng')"
-    return 1
-  fi
-  # Explicit destinations use an exclusive create; generated names also retry
-  # raced collisions. Neither path replaces a selected photograph.
-  if [ -n "$output" ]; then
-    if ! commit_tmp_to_target "$stage" "$target" create; then
-      report_fail "$(gettext 'Slideshow publication failed; destination was preserved.')"
-      rc=1
-    else
-      report_ok
-    fi
-  elif video_utility_publish "$ref" "$stage" "${ordered[0]}" slideshow mp4 "$target" "$target_number"; then
-    report_ok
-  else
-    report_fail "$(gettext 'Slideshow publication failed or was interrupted.')"
-    rc=1
-  fi
-  rm -f -- "$error_file" "${frames_out[@]}" 2>/dev/null || true
-  progress_close "$ref"; report_finish_dialog "$(gettext 'KIMng')"; [ "$rc" -eq 0 ] && [ "$REPORT_FAIL" -eq 0 ] && [ "${REPORT_CANCELLED:-0}" -eq 0 ]
+
+  python3 "$DISPATCHER_DIR/kim_composition.py" slideshow \
+    --seconds-per-photo "$seconds" \
+    --size "$size" \
+    --fps "$fps" \
+    --background "$background" \
+    --output "$target" \
+    "${interaction[@]}" \
+    -- "${ordered[@]}"
 }
 
 
@@ -7006,15 +4501,20 @@ main() {
   unset KIM_PSD_CACHE
 
   case "$cmd" in
-    album|animate|contactsheet|gallery|collage|print|tiffjoin|crop|overlay|location-gpx|location-copy|location-apply|location-reduce|location-report|checkextensions|metadata-compare|metadata-edit|slideshow|photo-story|gallery-choose)
+    album|animate|contactsheet|gallery|collage|print|tiffjoin|crop|overlay|location-gpx|location-copy|location-apply|location-reduce|location-report|checkextensions|metadata-compare|metadata-edit|slideshow|photo-story)
       local -a selection=()
       local selection_fd selection_pid
+      require_action_tools "KIMng" python3 || return 1
       exec {selection_fd}< <(python3 -B "$DISPATCHER_DIR/kim_selection.py" "$cmd" "$@")
       selection_pid=$!
       mapfile -d '' -t selection <&"$selection_fd"
       exec {selection_fd}<&-
       wait "$selection_pid" || return 1
-      case "${selection[-1]:-}" in
+      if [ "${#selection[@]}" -eq 0 ]; then
+        progress_error "$(gettext 'Image selection inspection returned no result. Reinstall KIMng if the problem persists.')"
+        return 1
+      fi
+      case "${selection[-1]}" in
         empty) return 0 ;;
         ok) unset 'selection[-1]'; set -- "${selection[@]}" ;;
         *) return 1 ;;
@@ -7047,9 +4547,9 @@ main() {
     metadata-view)   action_metadata_ui browser "$@" ;;
     metadata-compare) action_metadata_ui compare "$@" ;;
     metadata-edit)   action_metadata_ui editor "$@" ;;
-    album)           mk_workdir; action_album "$@" ;;
-    animate)         mk_workdir; action_animate "$@" ;;
-    contactsheet)    mk_workdir; action_contactsheet "$@" ;;
+    album)           python3 "$DISPATCHER_DIR/kim_composition.py" album "$@" ;;
+    animate)         python3 "$DISPATCHER_DIR/kim_composition.py" animate "$@" ;;
+    contactsheet)    python3 "$DISPATCHER_DIR/kim_composition.py" contactsheet "$@" ;;
     checkextensions) mk_workdir; action_checkextensions "$@" ;;
     location-gpx)    mk_workdir; action_location gpx "$@" ;;
     location-copy)   mk_workdir; action_location copy "$@" ;;
@@ -7058,33 +4558,30 @@ main() {
     location-reduce) mk_workdir; action_location reduce "$@" ;;
     capturedate|datesync|timeshift) python3 "$DISPATCHER_DIR/kim_date_dialog.py" "$cmd" "$@" ;;
     copyright|stripmeta) python3 "$DISPATCHER_DIR/kim_metadata_workflow.py" "$cmd" "$@" ;;
-    gallery)         mk_workdir; action_gallery "$@" ;;
+    gallery)         python3 "$DISPATCHER_DIR/kim_composition.py" gallery "$@" ;;
     gallery-choose)
       local chooser_status=0
       local -a chooser_files=("$@")
+
       if [ "${chooser_files[0]:-}" = -- ]; then
         chooser_files=("${chooser_files[@]:1}")
       fi
 
-      python3 "$DISPATCHER_DIR/kim_gallery_chooser.py"         "${chooser_files[@]}" || chooser_status=$?
+      python3 "$DISPATCHER_DIR/kim_gallery_chooser.py" "${chooser_files[@]}" \
+        || chooser_status=$?
 
       case "$chooser_status" in
-        10)
-          mk_workdir
-          action_gallery -- "${chooser_files[@]}"
-          ;;
-        11)
-          python3 "$DISPATCHER_DIR/kim_photo_story_dialog.py"             "${chooser_files[@]}"
-          ;;
+        10) main gallery -- "${chooser_files[@]}" ;;
+        11) main photo-story -- "${chooser_files[@]}" ;;
         130) return 130 ;;
         *) return "$chooser_status" ;;
       esac
       ;;
     collage)        mk_workdir; action_collage "$@" ;;
-    print)           mk_workdir; action_print "$@" ;;
+    print)           python3 "$DISPATCHER_DIR/kim_composition.py" print "$@" ;;
     rename)          python3 "$DISPATCHER_DIR/kim_rename.py" "$@" ;;
-    slideshow)       mk_workdir; action_slideshow "$@" ;;
-    tiffjoin)        mk_workdir; action_tiffjoin "$@" ;;
+    slideshow)       action_slideshow "$@" ;;
+    tiffjoin)        python3 "$DISPATCHER_DIR/kim_composition.py" tiffjoin "$@" ;;
     video)           mk_workdir; action_video "$@" ;;
     videoframes)     mk_workdir; action_videoframes "$@" ;;
     videoaudio)      mk_workdir; action_videoaudio "$@" ;;

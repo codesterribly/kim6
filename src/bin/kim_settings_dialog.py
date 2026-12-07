@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """KIMng persistent settings and About dialog."""
-from kim_dialog_buttons import style_button, style_button_box
+from kim_dialog_buttons import style_button_box
 from kim_manual_viewer import add_history_controls, current_guide_url
 
 from dataclasses import asdict
@@ -807,10 +807,6 @@ def privacy_profile_policy(document, name):
             )
 
     raise ValueError("Privacy profile not found.")
-
-
-def privacy_profile_fields(document, name):
-    return privacy_profile_policy(document, name)[1]
 
 
 def privacy_profile_is_builtin(name):
@@ -10448,205 +10444,157 @@ def create_dialog(about_path, path=None, metadata_preferences=None):
     footer.addWidget(buttons)
     outer.addLayout(footer)
 
+    preference_controls = {
+        "KIM_CHECKPOINT_RETENTION": restoration_tab.retention,
+        "KIM_POLICY": policy,
+        DESTINATION_MODE_KEY: destination_mode,
+        DESTINATION_FOLDER_KEY: destination_folder,
+        "KIM_DESTINATION_SUBFOLDER_MODE": subfolder_mode,
+        "KIM_DESTINATION_SUBFOLDER_NAME": subfolder_name,
+        "KIM_FILENAME_COLLISION_POLICY": collision_policy,
+        "KIM_NAME_AFFIX_POSITION": affix,
+        "KIM_LOCATION_UNITS": location_units,
+        "KIM_LOCATION_ONLINE_MAPS": online_maps,
+        "KIM_COMPLETION_NOTIFY": completion_notify,
+        "KIM_COMPLETION_SOUND": completion_sound,
+        "KIM_AFTER_REPORT_MODE": after_report_mode,
+        "KIM_AFTER_REPORT_DESTINATIONS": completion_open,
+        "KIM_AFTER_REPORT_DETAILS": after_report_details,
+        **affix_widgets,
+        **quality,
+        **processing_widgets,
+        **copyright_widgets,
+        COPYRIGHT_PROFILE_KEY: copyright_tab.state,
+        PRIVACY_PROFILE_KEY: privacy_tab.state,
+    }
+
+
+    def preference_value(key, widget):
+        if isinstance(widget, QComboBox):
+            return widget.currentData()
+        if isinstance(widget, QCheckBox):
+            return "yes" if widget.isChecked() else "no"
+        if isinstance(widget, QSpinBox):
+            return str(widget.value())
+        if isinstance(widget, QLineEdit):
+            return widget.text()
+        raise ValueError(f"Unsupported preference control: {key}")
+
+    def set_preference_value(key, widget, value):
+        if isinstance(widget, QComboBox):
+            index = widget.findData(value)
+            if index < 0:
+                raise ValueError(f"Unavailable preference value: {key}")
+            widget.setCurrentIndex(index)
+        elif isinstance(widget, QCheckBox):
+            widget.setChecked(value == "yes")
+        elif isinstance(widget, QSpinBox):
+            widget.setValue(int(value))
+        elif isinstance(widget, QLineEdit):
+            widget.setText(value)
+        else:
+            raise ValueError(f"Unsupported preference control: {key}")
+
     def restore_defaults():
         nonlocal general_defaults_requested
 
         page = tabs.currentWidget()
 
-        if page is restoration_tab:
-            restoration_tab.retention.setCurrentIndex(
-                restoration_tab.retention.findData(
-                    DEFAULTS["KIM_CHECKPOINT_RETENTION"]
-                )
-            )
-
-        elif page is metadata_page:
+        if page is metadata_page:
             if metadata_sections.currentWidget() is privacy_tab:
                 privacy_tab.restore_defaults()
             else:
                 metadata_tab.restore_defaults()
+            return
 
-        elif page is settings_tab:
-            policy.setCurrentIndex(
-                policy.findData("create")
-            )
+        if page is copyright_tab:
+            copyright_tab.restore_defaults()
+            return
 
-            destination_mode.setCurrentIndex(
-                destination_mode.findData("source")
-            )
-
-            destination_folder.clear()
-
-            subfolder_mode.setCurrentIndex(
-                subfolder_mode.findData(
-                    DEFAULTS["KIM_DESTINATION_SUBFOLDER_MODE"]
-                )
-            )
-
-            subfolder_name.setText(
-                DEFAULTS["KIM_DESTINATION_SUBFOLDER_NAME"]
-            )
-
-        elif page is location_tab:
+        if page is location_tab:
             general_defaults_requested = True
 
-            online_maps.setChecked(
-                DEFAULTS["KIM_LOCATION_ONLINE_MAPS"] == "yes"
-            )
-            location_units.setCurrentIndex(
-                location_units.findData(DEFAULTS["KIM_LOCATION_UNITS"])
-            )
+        keys = {
+            restoration_tab: (
+                "KIM_CHECKPOINT_RETENTION",
+            ),
+            settings_tab: (
+                "KIM_POLICY",
+                DESTINATION_MODE_KEY,
+                DESTINATION_FOLDER_KEY,
+                "KIM_DESTINATION_SUBFOLDER_MODE",
+                "KIM_DESTINATION_SUBFOLDER_NAME",
+            ),
+            location_tab: (
+                "KIM_LOCATION_ONLINE_MAPS",
+                "KIM_LOCATION_UNITS",
+            ),
+            names_tab: (
+                "KIM_FILENAME_COLLISION_POLICY",
+                "KIM_NAME_AFFIX_POSITION",
+                *affix_widgets,
+            ),
+            completion_tab: (
+                "KIM_AFTER_REPORT_MODE",
+                "KIM_COMPLETION_NOTIFY",
+                "KIM_AFTER_REPORT_DESTINATIONS",
+                "KIM_AFTER_REPORT_DETAILS",
+                "KIM_COMPLETION_SOUND",
+            ),
+            processing_tab: (
+                *quality,
+                *processing_widgets,
+            ),
+        }.get(page, ())
 
-        elif page is names_tab:
-            collision_policy.setCurrentIndex(
-                collision_policy.findData(
-                    DEFAULTS["KIM_FILENAME_COLLISION_POLICY"]
-                )
-            )
-
-            affix.setCurrentIndex(
-                affix.findData(DEFAULTS["KIM_NAME_AFFIX_POSITION"])
-            )
-
-            for key, widget in affix_widgets.items():
-                widget.setText(DEFAULTS[key])
-
-        elif page is completion_tab:
-            after_report_mode.setCurrentIndex(
-                after_report_mode.findData(
-                    DEFAULTS["KIM_AFTER_REPORT_MODE"]
-                )
-            )
-
-            completion_notify.setCurrentIndex(
-                completion_notify.findData(
-                    DEFAULTS["KIM_COMPLETION_NOTIFY"]
-                )
-            )
-
-            completion_open.setChecked(
-                DEFAULTS["KIM_AFTER_REPORT_DESTINATIONS"] == "yes"
-            )
-
-            after_report_details.setChecked(
-                DEFAULTS["KIM_AFTER_REPORT_DETAILS"] == "yes"
-            )
-
-            completion_sound.setChecked(
-                DEFAULTS["KIM_COMPLETION_SOUND"] == "yes"
-            )
-
-        elif page is processing_tab:
-            for key, widget in quality.items():
-                widget.setValue(int(DEFAULTS[key]))
-
-            for key, widget in processing_widgets.items():
+        for key in keys:
+            if key == "KIM_POLICY":
+                value = "create"
+            elif key == DESTINATION_MODE_KEY:
+                value = "source"
+            elif key == DESTINATION_FOLDER_KEY:
+                value = ""
+            elif key in processing_widgets:
                 value = PROCESSING_DEFAULTS[key]
+            else:
+                value = DEFAULTS[key]
 
-                if isinstance(widget, QComboBox):
-                    widget.setCurrentIndex(
-                        widget.findData(value)
-                    )
-
-                elif isinstance(widget, QCheckBox):
-                    widget.setChecked(value == "yes")
-
-                elif isinstance(widget, QSpinBox):
-                    widget.setValue(int(value))
-
-                elif isinstance(widget, QLineEdit):
-                    widget.setText(value)
-
-        elif page is copyright_tab:
-            copyright_tab.restore_defaults()
+            set_preference_value(
+                key, preference_controls[key], value
+            )
 
     restore.clicked.connect(restore_defaults)
 
     def pending_settings():
+        profile_keys = {
+            *copyright_widgets,
+            COPYRIGHT_PROFILE_KEY,
+            PRIVACY_PROFILE_KEY,
+        }
         updated = {
-            "KIM_CHECKPOINT_RETENTION": (
-                restoration_tab.retention.currentData()
-            ),
-            "KIM_LOCATION_ONLINE_MAPS": (
-                "yes" if online_maps.isChecked() else "no"
-            ),
-            "KIM_LOCATION_UNITS": (
-                values["KIM_LOCATION_UNITS"]
-                if not general_defaults_requested
-                and location_units.currentData() == original_location_selection
-                else location_units.currentData()
-            ),
-            "KIM_POLICY": policy.currentData(),
-            DESTINATION_MODE_KEY: destination_mode.currentData(),
-            DESTINATION_FOLDER_KEY: destination_folder.text(),
-            "KIM_DESTINATION_SUBFOLDER_MODE": (
-                subfolder_mode.currentData()
-            ),
-            "KIM_DESTINATION_SUBFOLDER_NAME": (
-                subfolder_name.text()
-            ),
-            "KIM_FILENAME_COLLISION_POLICY": (
-                collision_policy.currentData()
-            ),
-            "KIM_NAME_AFFIX_POSITION": affix.currentData(),
-            "KIM_COMPLETION_NOTIFY": completion_notify.currentData(),
-            "KIM_COMPLETION_OPEN_OUTPUT": (
-                values["KIM_COMPLETION_OPEN_OUTPUT"]
-            ),
-            "KIM_COMPLETION_SOUND": (
-                "yes" if completion_sound.isChecked() else "no"
-            ),
-            "KIM_AFTER_REPORT_MODE": (
-                after_report_mode.currentData()
-            ),
-            "KIM_AFTER_REPORT_DESTINATIONS": (
-                "yes" if completion_open.isChecked() else "no"
-            ),
-            "KIM_AFTER_REPORT_DETAILS": (
-                "yes" if after_report_details.isChecked() else "no"
-            ),
+            key: preference_value(key, widget)
+            for key, widget in preference_controls.items()
+            if key not in profile_keys
         }
 
-        for key, widget in affix_widgets.items():
-            updated[key] = widget.text()
+        updated["KIM_LOCATION_UNITS"] = (
+            values["KIM_LOCATION_UNITS"]
+            if not general_defaults_requested
+            and location_units.currentData() == original_location_selection
+            else location_units.currentData()
+        )
 
-        for key, widget in quality.items():
-            updated[key] = str(widget.value())
-
-        for key, widget in processing_widgets.items():
-            if isinstance(widget, QComboBox):
-                updated[key] = widget.currentData()
-
-            elif isinstance(widget, QCheckBox):
-                updated[key] = (
-                    "yes" if widget.isChecked() else "no"
-                )
-
-            elif isinstance(widget, QSpinBox):
-                updated[key] = str(widget.value())
-
-            elif isinstance(widget, QLineEdit):
-                updated[key] = widget.text()
-
-            else:
-                raise ValueError(
-                    f"Unsupported processing preference: {key}"
-                )
+        updated["KIM_COMPLETION_OPEN_OUTPUT"] = (
+            values["KIM_COMPLETION_OPEN_OUTPUT"]
+        )
 
         updated.update(
             copyright_profile_values(
                 copyright_tab.document
             )
         )
-
-        updated[COPYRIGHT_PROFILE_KEY] = (
-            copyright_tab.serialized()
-        )
-
-        updated[PRIVACY_PROFILE_KEY] = (
-            privacy_tab.serialized()
-        )
-
+        updated[COPYRIGHT_PROFILE_KEY] = copyright_tab.serialized()
+        updated[PRIVACY_PROFILE_KEY] = privacy_tab.serialized()
         return updated
 
     def pending_metadata():
@@ -11019,29 +10967,6 @@ def create_dialog(about_path, path=None, metadata_preferences=None):
         "Metadata overview fields": (),
     }
 
-    preference_controls = {
-        "KIM_CHECKPOINT_RETENTION": restoration_tab.retention,
-        "KIM_POLICY": policy,
-        DESTINATION_MODE_KEY: destination_mode,
-        DESTINATION_FOLDER_KEY: destination_folder,
-        "KIM_DESTINATION_SUBFOLDER_MODE": subfolder_mode,
-        "KIM_DESTINATION_SUBFOLDER_NAME": subfolder_name,
-        "KIM_FILENAME_COLLISION_POLICY": collision_policy,
-        "KIM_NAME_AFFIX_POSITION": affix,
-        "KIM_LOCATION_UNITS": location_units,
-        "KIM_LOCATION_ONLINE_MAPS": online_maps,
-        "KIM_COMPLETION_NOTIFY": completion_notify,
-        "KIM_COMPLETION_SOUND": completion_sound,
-        "KIM_AFTER_REPORT_MODE": after_report_mode,
-        "KIM_AFTER_REPORT_DESTINATIONS": completion_open,
-        "KIM_AFTER_REPORT_DETAILS": after_report_details,
-        **affix_widgets,
-        **quality,
-        **processing_widgets,
-        **copyright_widgets,
-        COPYRIGHT_PROFILE_KEY: copyright_tab.state,
-        PRIVACY_PROFILE_KEY: privacy_tab.state,
-    }
 
     preference_names = {
         **WORKFLOW_PLANNING_LABELS,
@@ -11215,35 +11140,13 @@ def create_dialog(about_path, path=None, metadata_preferences=None):
 
             return
 
-        control = preference_controls[key]
+        if key == "KIM_LOCATION_UNITS":
+            value = location_unit_selection(value)
+            general_defaults_requested = True
 
-        if isinstance(control, QComboBox):
-            if key == "KIM_LOCATION_UNITS":
-                value = location_unit_selection(value)
-                general_defaults_requested = True
-
-            index = control.findData(value)
-
-            if index < 0:
-                raise ValueError(
-                    f"Unavailable preference value: {key}"
-                )
-
-            control.setCurrentIndex(index)
-
-        elif isinstance(control, QCheckBox):
-            control.setChecked(value == "yes")
-
-        elif isinstance(control, QSpinBox):
-            control.setValue(int(value))
-
-        elif isinstance(control, QLineEdit):
-            control.setText(value)
-
-        else:
-            raise ValueError(
-                f"Unsupported restoration control: {key}"
-            )
+        set_preference_value(
+            key, preference_controls[key], value
+        )
 
     def preview_configuration_restore(document):
         nonlocal restoration_pending

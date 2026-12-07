@@ -20,8 +20,6 @@ from pathlib import Path
 import re
 import struct
 import subprocess
-import selectors
-import signal
 import time
 import sys
 import xml.etree.ElementTree as ET
@@ -29,7 +27,8 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from kim_preview import (absolute, identity, inspection_path, base_entry, allocate,
                          finish_entry, verify_entry)
-from kim_process import checkpoint, inspection_context
+from kim_process import (checkpoint, inspection_context,
+                         run_bounded_process, descriptor_identity)
 
 TITLES = {'gpx': 'GPX Geotagging', 'copy': 'Copy GPS from Image…',
           'apply': 'Edit GPS on images…', 'report': 'View GPS metadata',
@@ -96,11 +95,6 @@ def coordinate(value, ref, latitude):
     return result
 
 
-def descriptor_identity(fd):
-    info = os.fstat(fd)
-    return [info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns, info.st_mode, info.st_uid, info.st_gid]
-
-
 def unique_object(pairs):
     result = {}
     for key, value in pairs:
@@ -110,47 +104,22 @@ def unique_object(pairs):
 
 
 def location_process(args, *, stdin=None, limit=MAX_METADATA, timeout=120):
-    """Cancellable ExifTool pipes with a hard aggregate output bound."""
-    checkpoint()
-    # During execution the dispatcher adapter owns the entire process group.
-    # GUI inspection owns its own group so a cancelled worker can reap it.
-    own_group = not os.environ.get('KIM_LOCATION_JOB')
-    process = subprocess.Popen(args, stdin=stdin, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                               start_new_session=own_group)
-    outputs = [bytearray(), bytearray()]; started = time.monotonic()
+    """Run bounded location tools using shared process ownership."""
     try:
-        with selectors.DefaultSelector() as selector:
-            selector.register(process.stdout, selectors.EVENT_READ, 0)
-            selector.register(process.stderr, selectors.EVENT_READ, 1)
-            while selector.get_map():
-                checkpoint()
-                if time.monotonic() - started > timeout: raise ValueError('Location metadata inspection / staging timed out')
-                for key, _ in selector.select(.1):
-                    chunk = os.read(key.fileobj.fileno(), 65536)
-                    if not chunk: selector.unregister(key.fileobj); continue
-                    outputs[key.data].extend(chunk)
-                    if len(outputs[0]) + len(outputs[1]) > limit:
-                        raise ValueError('ExifTool location output exceeds the bounded metadata limit')
-        while process.poll() is None:
-            checkpoint()
-            if time.monotonic() - started > timeout: raise ValueError('ExifTool timed out')
-            time.sleep(.05)
-        return subprocess.CompletedProcess(args, process.returncode,
-            outputs[0].decode('utf-8', errors='strict'), outputs[1].decode('utf-8', errors='replace'))
-    finally:
-        if process.poll() is None:
-            try:
-                if own_group: os.killpg(process.pid, signal.SIGTERM)
-                else: process.terminate()
-            except ProcessLookupError: pass
-            try: process.wait(timeout=2)
-            except subprocess.TimeoutExpired:
-                try:
-                    if own_group: os.killpg(process.pid, signal.SIGKILL)
-                    else: process.kill()
-                except ProcessLookupError: pass
-                process.wait()
-        process.stdout.close(); process.stderr.close()
+        result = run_bounded_process(
+            args, stdin=stdin, limit=limit, timeout=timeout,
+            own_group=not os.environ.get('KIM_LOCATION_JOB'),
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise ValueError(
+            'Location metadata inspection / staging timed out'
+        ) from exc
+
+    return subprocess.CompletedProcess(
+        args, result.returncode,
+        result.stdout.decode('utf-8', errors='strict'),
+        result.stderr.decode('utf-8', errors='replace'),
+    )
 
 
 def read_many(paths, *, complete=True):
@@ -816,7 +785,7 @@ def proposal_problem(proposal):
     return ''
 
 
-def inspect_editor_gps(path, *, cancelled=lambda: False):
+def inspect_editor_gps(path, *, cancelled=lambda: False, retain_raw=False):
     """Protected read-only snapshot for Editor controls, independent of drafts."""
     path = absolute(path)
     result = dict(source=path, existing=None, sidecars=[], blocked=[], initial={})
@@ -827,12 +796,15 @@ def inspect_editor_gps(path, *, cancelled=lambda: False):
             data = read_many([path])[path]
             if data.get('error'): raise ValueError(data['error'])
             raw = data['raw']; info = summarize(raw)
+            retained = {path: raw} if retain_raw else None
             result['existing'] = info
             for sidecar in before['sidecars']:
                 checkpoint()
                 data = read_many([sidecar], complete=False)[sidecar]
                 if data.get('error'): raise ValueError('Cannot inspect sidecar: ' + data['error'])
                 result['sidecars'].append(dict(source=sidecar, existing=summarize(data['raw'])))
+                if retained is not None:
+                    retained[sidecar] = data['raw']
             if before != _proposal_freshness(path):
                 raise ValueError('Image or sidecar changed during GPS inspection')
             safe_format(path, raw)
@@ -845,6 +817,8 @@ def inspect_editor_gps(path, *, cancelled=lambda: False):
                 initial.update(altitude=str(altitude) if altitude is not None else '',
                                direction=str(direction) if direction is not None and ref == 'T' else '')
                 result['initial'] = initial
+            if retained is not None:
+                result['raw_records'] = retained
         except (OSError, ValueError) as exc:
             checkpoint()
             result['blocked'].append(str(exc))
@@ -878,7 +852,7 @@ def editor_gps_description(snapshot):
     return '\n'.join(lines)
 
 
-def build_manual_proposal(path, config, *, cancelled=lambda: False):
+def build_manual_proposal(path, config, *, cancelled=lambda: False, snapshot=None):
     """Inspect one verified still-image GPS target as view-only semantic data.
 
     No output policy, writer arguments, destination, or publication authorization
@@ -895,9 +869,24 @@ def build_manual_proposal(path, config, *, cancelled=lambda: False):
             before = _proposal_freshness(path)
             proposal['identity'] = before['source']['identity']
             proposal['freshness'] = before
-            data = read_many([path])[path]
-            if data.get('error'): raise ValueError(data['error'])
-            raw = data['raw']; info = summarize(raw)
+            retained = None
+            if snapshot is not None:
+                if (snapshot.get('source') != path or snapshot.get('blocked')
+                        or snapshot.get('freshness') != before):
+                    raise ValueError('Image or sidecar changed; reopen GPS editing to inspect again.')
+                retained = snapshot.get('raw_records')
+                if retained is None or set(retained) != {path, *before['sidecars']}:
+                    raise ValueError('Incomplete GPS inspection snapshot.')
+            def observed_raw(source, complete=True):
+                checkpoint()
+                if retained is not None:
+                    return retained[source]
+                data = read_many([source], complete=complete)[source]
+                if data.get('error'):
+                    prefix = 'Cannot inspect sidecar: ' if source != path else ''
+                    raise ValueError(prefix + data['error'])
+                return data['raw']
+            raw = observed_raw(path); info = summarize(raw)
             proposal['existing'] = info
             safe_format(path, raw)
             location = dict(category='camera', position=position, altitude=altitude,
@@ -910,9 +899,7 @@ def build_manual_proposal(path, config, *, cancelled=lambda: False):
                 'direction, and duplicate coordinate representations. Sidecars remain unchanged.')
             for sidecar in before['sidecars']:
                 checkpoint()
-                data = read_many([sidecar], complete=False)[sidecar]
-                if data.get('error'): raise ValueError('Cannot inspect sidecar: ' + data['error'])
-                side_info = summarize(data['raw'])
+                side_info = summarize(observed_raw(sidecar, complete=False))
                 proposal['sidecars'].append(dict(source=sidecar, existing=side_info))
                 for row in report_rows(sidecar, side_info):
                     proposal['rows'].append([row[0], 'Unchanged sidecar: ' + row[1], row[2], row[2],

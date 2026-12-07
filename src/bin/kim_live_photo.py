@@ -10,10 +10,10 @@ import time
 from typing import Iterable
 
 from kim_heic_native import Container, LIMIT as HEIC_LIMIT, Unsupported
-from kim_location import descriptor_identity, location_process, unique_object
+from kim_location import location_process, unique_object
 from kim_metadata_reader import MetadataEntry, MetadataReadError, parse_exiftool_json
 from kim_preview import identity, inspection_path
-from kim_process import ProcessError
+from kim_process import ProcessError, descriptor_identity
 
 MAX_CANDIDATES = 32
 MAX_RESOURCE_BYTES = 128 * 1024 * 1024

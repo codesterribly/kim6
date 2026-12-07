@@ -594,8 +594,13 @@ def _magick(args):
 
 def _prepare_raster(source, fd, path):
     profile = image.srgb_profile()
-    space = image.run(['magick', 'identify', *LIMITS, '-ping', '-format', '%[colorspace]',
-                       image.magick_input(source.kind)], source=source.path, fd=fd).casefold()
+    space = image.inspect_image_fields(
+        source.path,
+        fd=fd,
+        fields='%[colorspace]',
+        file_type=source.kind,
+        limits=LIMITS,
+    ).casefold()
     if 'cmyk' in space:
         icc = image.run(['exiftool', '-s3', '-ICC_Profile:ProfileFileSignature', '-'],
                         source=source.path, fd=fd)

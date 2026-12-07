@@ -17,7 +17,7 @@ import subprocess
 import time
 from typing import Any, Iterable
 
-from kim_process import run_process
+from kim_process import open_inspection_fd, run_process
 
 
 @dataclass(frozen=True)
@@ -342,8 +342,7 @@ def read_metadata(paths: Iterable[str | Path], *, executable: str = "exiftool",
                 if not stat.S_ISREG(before.st_mode):
                     raise OSError("Select a regular file, not a symbolic link or special file.")
                 expected = _source_identity(before)
-                descriptor = os.open(filename, os.O_RDONLY | noatime | os.O_NOFOLLOW |
-                                     os.O_NONBLOCK | getattr(os, "O_CLOEXEC", 0))
+                descriptor = open_inspection_fd(filename)
                 if _source_identity(os.fstat(descriptor)) != expected:
                     raise OSError("Source changed while opening metadata input.")
             except OSError as exc:

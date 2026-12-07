@@ -47,6 +47,10 @@ EXTRACTION_OPTIONS = (
 )
 
 
+
+
+from kim_image_encoding import inspect_pdf_raster
+
 def extension_for(record):
     encoding = record["encoding"].lower()
     color = record["color"].lower()
@@ -811,15 +815,7 @@ class ExtractDialog(QDialog):
                             )
 
                         # Fail closed on unrecognized output.
-                        result = subprocess.run(
-                            [
-                                "identify", "-ping",
-                                "-format", "%m %w %h",
-                                str(candidate),
-                            ],
-                            capture_output=True,
-                            text=True,
-                        )
+                        result = inspect_pdf_raster(candidate)
 
                         if result.returncode:
                             raise PDFError(

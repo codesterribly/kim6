@@ -449,8 +449,8 @@ class TestLosslessWorkflows(unittest.TestCase):
             "    return orig_review(dialog)\n"
             "ui.RotateBatchDialog.exec = batch_exec\n"
             "ui.RotateReviewDialog.exec = review_exec\n"
-            "def run_rotate_batch_workflow(preset, files):\n"
-            "    outcome = orig_workflow(preset, files)\n"
+            "def run_rotate_batch_workflow(preset, files, **kwargs):\n"
+            "    outcome = orig_workflow(preset, files, **kwargs)\n"
             "    if opts.get('unlink_jpegtran'):\n"
             "        Path(opts['unlink_jpegtran']).unlink(missing_ok=True)\n"
             "    return outcome\n"
@@ -571,43 +571,121 @@ class TestLosslessWorkflows(unittest.TestCase):
         odd = _make_asymmetric_jpeg(self.w.path("mixed/odd.jpg"), 34, 26, "4:2:0")
         png = self.w.png("mixed/sample.png")
 
-        # 1. RotateBatchDialog
-        rot_dlg = ui.RotateBatchDialog([str(aligned), str(odd), str(png)], "90")
+        # Rotate configuration and mandatory Review Changes.
+        rot_dlg = ui.RotateBatchDialog(
+            [str(aligned), str(odd), str(png)], "90"
+        )
+
         while rot_dlg.pending:
             rot_dlg.load_next()
             app.processEvents()
 
-        self.assertEqual(rot_dlg.planned_methods(), ["lossless", "reencode", "reencode"])
-        self.assertEqual(rot_dlg.rows[0]["method_label"].text(), "Lossless JPEG")
-        self.assertEqual(rot_dlg.rows[1]["method_label"].text(), "JPEG re-encoding")
-        self.assertEqual(rot_dlg.rows[2]["method_label"].text(), "Standard transformation")
-        self.assertEqual(rot_dlg.rows[0]["caption"].text(), "Rotate 90° clockwise")
-        for r in rot_dlg.rows:
-            self.assertNotIn("jpegtran", r["method_label"].text().lower())
-            self.assertNotIn("jpegtran", r["method_label"].toolTip().lower())
-            self.assertNotIn("jpegtran", r["result"].toolTip().lower())
+        self.assertEqual(
+            rot_dlg.planned_methods(),
+            ["lossless", "reencode", "reencode"],
+        )
 
-        # Switching aligned JPEG to custom 45° must update disclosure to re-encode
+        expected_summaries = [
+            "Lossless JPEG",
+            "JPEG re-encoding",
+            "Standard transformation",
+        ]
+
+        self.assertEqual(
+            [row["method_summary"] for row in rot_dlg.rows],
+            expected_summaries,
+        )
+
+        plan, rows, errors = rot_dlg.build_review_plan()
+        self.assertFalse(errors, errors)
+        self.assertIsNotNone(plan)
+
+        review = ui.RotateReviewDialog(
+            rot_dlg, plan, rows, errors
+        )
+
+        try:
+            self.assertEqual(
+                [
+                    review.table.item(i, 3).text()
+                    for i in range(3)
+                ],
+                ["Lossless", "Re-encode", "Re-encode"],
+            )
+
+            for index, expected in enumerate(expected_summaries):
+                tooltip = review.table.item(index, 3).toolTip()
+                self.assertIn(expected, tooltip)
+                self.assertNotIn("jpegtran", tooltip.lower())
+        finally:
+            review.reject()
+
+        # Custom rotation must update the actual method disclosure.
         rot_dlg.set_mode(rot_dlg.rows[0], "custom")
-        self.assertEqual(rot_dlg.rows[0]["method"], "reencode")
-        self.assertEqual(rot_dlg.rows[0]["method_label"].text(), "Re-encoding (custom angle)")
-        self.assertEqual(rot_dlg.rows[0]["caption"].text(), "Rotate 45° clockwise")
+        rot_dlg.rows[0]["custom"].setValue(90.0)
+        app.processEvents()
+        self.assertEqual(rot_dlg.rows[0]["method"], "lossless")
 
-        # 2. FlipReviewDialog
-        flip_dlg = ui.FlipReviewDialog([str(aligned), str(odd), str(png)], "flop")
+        rot_dlg.rows[0]["custom"].setValue(45.0)
+        app.processEvents()
+
+        self.assertEqual(
+            rot_dlg.rows[0]["method"], "reencode"
+        )
+        self.assertEqual(
+            rot_dlg.rows[0]["method_summary"],
+            "Re-encoding (custom angle)",
+        )
+
+        # Flip configuration and its current shared Review Changes.
+        flip_dlg = ui.FlipBatchDialog(
+            [str(aligned), str(odd), str(png)], "flop"
+        )
+
         while flip_dlg.pending:
             flip_dlg.load_next()
             app.processEvents()
 
-        self.assertEqual(flip_dlg.rows[0]["method"], "lossless")
-        self.assertEqual(flip_dlg.rows[1]["method"], "reencode")
-        self.assertEqual(flip_dlg.rows[2]["method"], "reencode")
-        self.assertEqual(flip_dlg.rows[0]["method_label"].text(), "Lossless JPEG")
-        self.assertEqual(flip_dlg.rows[1]["method_label"].text(), "JPEG re-encoding")
-        self.assertEqual(flip_dlg.rows[2]["method_label"].text(), "Standard transformation")
-        for r in flip_dlg.rows:
-            self.assertNotIn("jpegtran", r["method_label"].text().lower())
-            self.assertNotIn("jpegtran", r["method_label"].toolTip().lower())
+        self.assertEqual(
+            [row["method"] for row in flip_dlg.rows],
+            ["lossless", "reencode", "reencode"],
+        )
+        self.assertEqual(
+            [row["method_summary"] for row in flip_dlg.rows],
+            expected_summaries,
+        )
+
+        plan, rows, errors = flip_dlg.build_review_plan()
+        self.assertFalse(errors, errors)
+        self.assertIsNotNone(plan)
+
+        review = ui.RotateReviewDialog(
+            flip_dlg,
+            plan,
+            rows,
+            errors,
+            window_title="KIMng - Flip and Flop - Review Changes",
+            plan_verifier=ui.verify_flip_plan,
+        )
+
+        try:
+            self.assertEqual(
+                [
+                    review.table.item(i, 3).text()
+                    for i in range(3)
+                ],
+                ["Lossless", "Re-encode", "Re-encode"],
+            )
+
+            for index, expected in enumerate(expected_summaries):
+                tooltip = review.table.item(index, 3).toolTip()
+                self.assertIn(expected, tooltip)
+                self.assertNotIn("jpegtran", tooltip.lower())
+        finally:
+            review.reject()
+
+        flip_dlg.reject()
+        rot_dlg.reject()
 
     def test_install_inventory_and_dependency_registration(self):
         repo = Path(__file__).resolve().parents[1]
@@ -872,9 +950,9 @@ class TestNativeRotateReviewWorkflow(unittest.TestCase):
             "    return orig_review_exec(dialog)\n"
             "ui.RotateBatchDialog.exec = batch_exec\n"
             "ui.RotateReviewDialog.exec = review_exec\n"
-            "def run_rotate_batch_workflow(preset, files):\n"
+            "def run_rotate_batch_workflow(preset, files, **kwargs):\n"
             "    try:\n"
-            "        return orig_workflow(preset, files)\n"
+            "        return orig_workflow(preset, files, **kwargs)\n"
             "    finally:\n"
             "        (root / 'rotate-ui-log.json').write_text(json.dumps(log))\n"
         )
@@ -898,7 +976,7 @@ class TestNativeRotateReviewWorkflow(unittest.TestCase):
         )
 
         log = json.loads(log_path.read_text())
-        self.assertEqual(log["primary_button_text"], "Review Changes")
+        self.assertEqual(log["primary_button_text"], "Review Changes…")
         self.assertEqual(log["review_title"], "KIMng – Rotate – Review Changes")
         self.assertEqual(log["review_buttons"], ["Back", "Apply Changes"])
         self.assertEqual(log["review_policy"], "create")
@@ -1105,9 +1183,9 @@ class TestNativeFlipReviewWorkflow(unittest.TestCase):
             "    return orig_review_exec(dialog)\n"
             "ui.FlipBatchDialog.exec = batch_exec\n"
             "ui.RotateReviewDialog.exec = review_exec\n"
-            "def flip_output_review(source_target_pairs, operation):\n"
+            "def flip_output_review(source_target_pairs, operation, **kwargs):\n"
             "    try:\n"
-            "        return orig_flip_review(source_target_pairs, operation)\n"
+            "        return orig_flip_review(source_target_pairs, operation, **kwargs)\n"
             "    finally:\n"
             "        (root / 'flip-ui-log.json').write_text(json.dumps(log))\n"
         )
@@ -1136,7 +1214,7 @@ class TestNativeFlipReviewWorkflow(unittest.TestCase):
 
         log = json.loads(log_path.read_text())
         self.assertEqual(log["config_title"], "KIMng - Flip and Flop")
-        self.assertEqual(log["primary_button_text"], "Review Changes")
+        self.assertEqual(log["primary_button_text"], "Review Changes…")
         self.assertEqual(log["review_title"], "KIMng – Flip and Flop – Review Changes")
         self.assertEqual(log["review_buttons"], ["Back", "Apply Changes"])
         self.assertEqual(log["config_visits"], 2)

@@ -287,6 +287,16 @@ Its physical identity is verified internally.
 Do not replace an established editable field with an
 unnecessarily restrictive label.
 
+Composed publications produce one document, animation,
+video, folder or other combined output. Their destination
+controls therefore use an explicit output directory rather
+than the independent-derivative Beside each source reset.
+
+The composition review reuses compatible DestinationControls
+with a read-only selected directory field and native directory
+chooser. Changing that directory requires a newly validated
+composition plan.
+
 ## UI09: Names and collision presentation
 
 - UI09-001 MUST display exact planned names, extensions and
@@ -409,6 +419,20 @@ to be displayed for a selected image.
   dialog.
 - Existing Ready, Skipped and Blocked accounting, destination
   controls and mandatory approval behavior remain intact.
+
+Destination submission must not restore approval merely
+because the selected directory is unchanged. Explicit
+revalidation must detect changed sources and newly occupied
+reviewed output paths.
+
+Back returns retained configuration and draft information,
+not publication authority. Compression distinguishes its
+returned draft plan from its explicitly approved execution
+plan.
+
+Composed publications preserve the complete ordered input
+inventory and exact approved combined output. A destination
+change or other material plan change requires fresh approval.
 
 ## UI10A: Preservation classifications
 
@@ -604,6 +628,22 @@ or source-integrity protection.
   A missing service does not establish that the user clicked
   Cancel or that processing succeeded.
 
+Composition execution reuses the native job progress dialog
+and common worker lifecycle.
+
+Slideshow frame preparation identifies the current image and
+total. During FFmpeg encoding, the progress bar reports actual
+encoded media position as determinate percentage progress.
+
+After successful encoding, the progress presentation returns
+to indeterminate operation for container verification, full
+decode verification and publication. Encoding completion must
+not be presented as overall job completion.
+
+Progress callbacks update widgets through the GUI thread.
+Cancellation continues to use the established owned-process
+termination and worker completion lifecycle.
+
 ## UI13: Completion and errors
 
 - UI13-001 MUST report actual failures, skips, partial success
@@ -647,6 +687,19 @@ or source-integrity protection.
 - UI14-003 MUST distinguish session state from persistent
   preferences. Back does not authorize permanent storage
   of sensitive data.
+
+Settings serialization, category defaults and selective
+restoration reuse compatible widget-value handling while
+preserving category-specific behavior, profile serialization,
+hidden values and location-unit semantics.
+
+Shared preference handling must not bypass validation,
+dirty-state tracking, concurrent modification protection,
+checkpoint handling or storage failure reporting.
+
+The consolidation has focused equivalence qualification.
+Outstanding baseline integration assertions and installed
+Settings acceptance remain separate verification requirements.
 
 ## UI15: Metadata and specialized safety presentation
 
@@ -904,6 +957,23 @@ specialized workflows that have already been accepted.
 - UI19-010 MUST preserve selected image queues, recipe
   preflight, destination settings, repair paths and mandatory
   review when switching between editor and runner.
+
+### Composition presentation implementation
+
+Album, Print PDF, Contact Sheet, TIFF Join, Collage, Web Gallery,
+GIF/APNG creation and Slideshow use the shared Python composition
+controller with their existing specialized configuration dialogs.
+
+Their graphical review returns structured approved composition
+plans, retaining deliberate ordering, exact combined-output
+names and destinations.
+
+Compatible creation reviews reuse shared destination controls.
+The controller owns execution, staging and publication; the
+configuration and review dialogs do not independently publish.
+
+Focused offscreen qualification and real rendering checks do
+not establish installed graphical acceptance.
 
 ## UI20: Acceptance
 
@@ -1355,3 +1425,95 @@ distinction between calculated and embedded metadata digests.
 Focused operation qualification does not establish native
 Dolphin acceptance or exhaustive regression qualification,
 which remain separate verification activities.
+
+## Accepted creation workflow presentation
+
+Accepted on natacha, December 7, 2026.
+
+### Configuration
+
+Creation configuration uses a horizontal arrangement:
+
+- Left: ordered source images, thumbnails, source readiness,
+  ordering controls and selection count.
+- Right: operation-specific settings and representative
+  output preview.
+- Bottom: shared Review Changes and Cancel actions.
+
+Source lists expand vertically rather than retaining
+obsolete fixed-height vertical-dialog arrangements.
+
+Creation operations that explicitly support assembling
+an ordered image collection retain their Add images,
+Remove selected and reorder controls.
+
+Ordinary transformation actions retain their existing
+Dolphin-selection-only contract.
+
+### Review Changes
+
+Creation Review Changes uses the shared ordered inventory
+on the left and the operation summary and output preview
+on the right.
+
+Filename, destination, source-safety notice and action
+buttons occupy the full-width lower area.
+
+The user-facing destination retains its logical path
+spelling. Physical validation remains an implementation
+responsibility, not a reason to expose canonicalized paths
+in the interface.
+
+Review Changes uses the green check icon and an ellipsis:
+`Review Changes…`.
+
+Apply Changes uses the green check without an ellipsis.
+Cancel uses the red cancellation icon. Back remains
+separate from Apply and Cancel.
+
+### Operation-specific previews
+
+- PDF Album: representative page layout with selected
+  image arrangement and caption configuration.
+- Contact Sheet: representative first-page layout with
+  separate, non-overlapping explanatory text.
+- Print PDF: responsive representative print-page layout.
+- Multi-page TIFF: selection-driven source preview,
+  source position, filename and available dimensions.
+  Source position must not be misrepresented as final
+  TIFF page numbering for multi-frame inputs.
+- Collage: progressively populated composition preview
+  with bounded decoding and reuse across review.
+- Animated image and Slideshow: specialized sequence
+  and playback previews.
+- HTML Gallery: scrollable representative layout with
+  title, author, columns, appearance and captions.
+
+HTML Gallery uses separate Gallery preview and Edit
+captions tabs. Caption editing shows thumbnails beside
+source filenames using the existing qualified image cache.
+
+Gallery Review Changes provides its own scroll position
+and invokes the shared Gallery renderer.
+
+The Gallery/Photo Story chooser displays lightweight
+personalized artwork asynchronously without requiring
+a complete preliminary image inspection.
+
+### Responsiveness
+
+Already available qualified preview pixels should remain
+visible while optional quality upgrades are obtained.
+
+Opening Review Changes must not unconditionally discard
+a completed configuration preview inventory.
+
+Preview work is bounded, cancellable and subordinate to
+source integrity and visible inventory responsiveness.
+
+Known rendering work uses determinate progress. Unknown
+external work remains indeterminate.
+
+Do not reopen accepted presentation solely to pursue
+cosmetic uniformity. Remaining architectural work is
+tracked in `docs/KIMNG_BACKLOG.md`.

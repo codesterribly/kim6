@@ -11,10 +11,11 @@ def pdf_descriptor(fd):
     return os.pread(fd, 5, 0) == b'%PDF-'
 
 
-def notify_selection(message, *, modal=False):
+def notify_selection(message, *, modal=False, error=False):
     print(message, file=sys.stderr)
     if shutil.which('kdialog') and (os.environ.get('DISPLAY') or os.environ.get('WAYLAND_DISPLAY')):
-        options = ['--sorry', message] if modal else ['--passivepopup', message, '7']
+        options = (['--error' if error else '--sorry', message]
+                   if modal else ['--passivepopup', message, '7'])
         try:
             run_process(['kdialog', '--title', 'KIMng - PDF selection', *options],
                         timeout=float("inf") if modal else 10)
@@ -98,7 +99,7 @@ def dispatcher_arguments(command, arguments):
     if not count:
         return 'ok', arguments
     if command == 'metadata-compare' and len(kept) != 2:
-        notify_selection('Select exactly two images to compare their metadata. PDF documents are excluded.', modal=True)
+        notify_selection('Select exactly two images to compare their metadata. PDF documents are excluded.', modal=True, error=True)
         return 'error', []
     if not kept:
         notify_selection('No supported image files remain after excluding PDF documents.', modal=True)

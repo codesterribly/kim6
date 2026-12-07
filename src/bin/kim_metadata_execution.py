@@ -25,8 +25,29 @@ def checked_metadata_tool(arguments):
 
 
 def image_fingerprint(path):
-    result = checked_metadata_tool(["identify", "-regard-warnings", "+ping", "-format",
-                            _IMAGE_RECORD, "--", str(path)])
+    from kim_image_encoding import inspect_image_source
+
+    path = Path(path)
+
+    observation = inspect_image_source(
+        path,
+        source_token(path.lstat()),
+        fields=_IMAGE_RECORD,
+        full_decode=True,
+        timeout=180,
+    )
+
+    if observation.returncode:
+        detail = observation.stderr.decode(
+            "utf-8", errors="replace"
+        ).strip()
+
+        raise ValueError(
+            detail[:1000]
+            or "Could not verify decoded image content."
+        )
+
+    result = observation.stdout
     if not result.strip():
         raise ValueError("Could not verify decoded image content.")
     return result
@@ -337,3 +358,34 @@ def execute_metadata_batch(plan, apply, *, cancelled, progress, finished):
         if result.get("cancelled"):
             break
     return results
+
+def _fingerprint_cli():
+    """Expose the existing protected fingerprint to shell callers."""
+    import sys
+    from kim_process import _SHELL_GROUP
+
+    if (
+        len(sys.argv) != 3
+        or sys.argv[1] != "--image-fingerprint"
+    ):
+        print(
+            "Expected a private image fingerprint request",
+            file=sys.stderr,
+        )
+        return 2
+
+    # Preserve monitored shell job process-group ownership.
+    _SHELL_GROUP.set(True)
+
+    try:
+        sys.stdout.buffer.write(
+            image_fingerprint(Path(sys.argv[2]))
+        )
+        return 0
+    except Exception as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(_fingerprint_cli())

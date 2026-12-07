@@ -41,10 +41,6 @@ def inspected(dialog):
     pump_until(lambda: not dialog.ordered.counts()[2] and dialog.ordered.worker is None)
 
 
-def read_values(path):
-    data = path.read_bytes()
-    assert data.endswith(b'\0')
-    return [os.fsdecode(value) for value in data[:-1].split(b'\0')]
 
 
 def no_workers(dialog):
@@ -81,95 +77,147 @@ def add_with_picker(dialog, path, *, cancel=False):
     inspected(dialog)
 
 
-def approve(dialog, settings):
+def approve(dialog):
+    from PySide6.QtWidgets import QDialogButtonBox, QLabel
+
     inspected(dialog)
     assert dialog.create.isEnabled(), dialog.status.text()
-    QTimer.singleShot(0, dialog.create.click)
-    assert dialog.exec() == QDialog.Accepted
+
+    errors = []
+
+    def apply_review():
+        review = QApplication.activeModalWidget()
+
+        try:
+            assert review is not None and review is not dialog
+            assert "Review Changes" in review.windowTitle()
+
+            buttons = [
+                box.button(QDialogButtonBox.Ok)
+                for box in review.findChildren(QDialogButtonBox)
+                if box.button(QDialogButtonBox.Ok) is not None
+            ]
+
+            assert len(buttons) == 1
+            assert buttons[0].isEnabled(), [
+                label.text()
+                for label in review.findChildren(QLabel)
+            ]
+
+            buttons[0].click()
+
+        except BaseException as exc:
+            errors.append(exc)
+            if review is not None:
+                review.reject()
+
+    def begin_review():
+        QTimer.singleShot(0, apply_review)
+        dialog.create.click()
+
+        if errors:
+            dialog.reject()
+
+    QTimer.singleShot(0, begin_review)
+
+    assert dialog.exec() == QDialog.Accepted, errors
+    assert not errors, errors
+
     no_workers(dialog)
-    return read_values(settings)
+
+    return dialog.approved_composition
 
 
-def bash_handoff(root, kind, fixture, initial, expected, *, cli=False, invalid=False, cancel=False):
-    """Run real action handoff/target checks, intercepting all render commands."""
-    source = (ROOT / 'src/bin/kim_all').read_text()
 
-    def function(name):
-        start = source.index(name + '() {')
-        return source[start:source.index('\n}\n', start) + 3]
 
-    capture = root / ('bash-' + kind + ('-cli' if cli else '') + ('-bad' if invalid else '')
-                      + ('-cancel' if cancel else ''))
-    script = '\n'.join(function(name) for name in (
-        'collect_publication_inputs', 'prepare_derived_target', 'publication_input_frames', 'action_' + kind))
-    script += r'''
-set -euo pipefail
-KIMDIR="$1"; DISPATCHER_DIR="$2"; fixture="$3"; capture="$4"; kind="$5"; cli="$6"; cancel="$7"; shift 7
-require_action_tools() { :; }
-enable_psd_sources() { :; }
-gettext() { printf '%s' "$1"; }
-progress_error() { printf '%s\n' "$*" >&2; }
-kdialog() {
-  local arg
-  for arg in "$@"; do [ "$arg" != --error ] || return 0; done
-  printf 'Unexpected kdialog\n' >&2; exit 88
-}
-python3() {
-  [ "$cli" != 1 ] || exit 89
-  [ "$cancel" != 1 ] || return 130
-  printf '%s\0' "$@" > "$capture.dialog"
-  if [ "$kind" = contactsheet ]; then cp -- "$fixture" "$2";
-  else cp -- "$fixture" "$3"; fi
-}
-progress_open() {
-  printf '%s\0' "${files[@]}" > "$capture.sources"
-  printf '%s\0' "${target_dir:-${outpdf:-${output:-${target:-}}}}" > "$capture.target"
-  printf ref
-}
-progress_cancelled() { [ "$kind" = gallery ]; }
-progress_close() { :; }
-publication_prepare_source() {
-  printf '%s\0' "$2" >> "$capture.prepared"
-  printf 'PNG|32|24|1\n' > "$KIMDIR/publication-records"
-}
-tmp_for_target() { [ "$kind" != contactsheet ] || return 1; printf '%s/stage' "$KIMDIR"; }
-publication_fail() { return 1; }
-publication_render_stage() { shift 2; printf '%s\0' "$@" > "$capture.command"; return 1; }
-if action_"$kind" "$@"; then exit 77; fi
-'''
-    if cli:
-        values = read_values(fixture)
-        args = (['--grid', '3x4'] if kind == 'contactsheet' else [])
-        args += ['--output', values[8] if kind == 'contactsheet' else values[0], '--', *initial]
+def composition_handoff(root, plan, expected):
+    from kim_composition import execute_composition
+    from kim_process import ProcessCancelled
+
+    target = Path(plan["target"])
+
+    assert target.parent == root
+    assert not target.exists()
+
+    assert [
+        entry["source"]
+        for entry in plan["sources"]
+    ] == expected
+
+    class StopBeforeRendering(Exception):
+        pass
+
+    prepared = []
+
+    def intercept(inputs, output):
+        assert len(inputs) == len(expected)
+
+        for snapshot, original in zip(inputs, expected):
+            assert Path(snapshot).name == Path(original).name
+            assert Path(snapshot) != Path(original)
+            assert Path(snapshot).is_file()
+
+        prepared.extend(inputs)
+        raise StopBeforeRendering()
+
+    try:
+        execute_composition(plan, intercept)
+    except StopBeforeRendering:
+        pass
     else:
-        args = ['--', *initial]
-    script_path = root / 'handoff.sh'
-    script_path.write_text(script)
-    helper = root / 'kim_create_dialog.py'
-    if not helper.exists():
-        helper.symlink_to(ROOT / 'src/bin/kim_create_dialog.py')
-    result = subprocess.run(['bash', str(script_path), str(root), str(ROOT / 'src/bin'),
-                             str(fixture), str(capture), kind, str(int(cli)), str(int(cancel)), *args],
-                            capture_output=True, text=True, timeout=10)
-    assert result.returncode == 0, result.stderr
-    if invalid or cancel:
-        assert not Path(str(capture) + '.sources').exists(), result.stderr
-        return
-    assert read_values(Path(str(capture) + '.sources')) == expected
-    target = Path(read_values(Path(str(capture) + '.target'))[0])
-    assert target.parent == root and not target.exists()
-    if kind != 'gallery':
-        assert read_values(Path(str(capture) + '.prepared')) == expected
-    if kind in ('print', 'tiffjoin'):
-        command = read_values(Path(str(capture) + '.command'))
-        marker = command.index('--')
-        assert command[marker + 1:marker + 1 + len(expected)] == expected
-        assert command[0] == 'magick'
-        if kind == 'tiffjoin':
-            assert command[1] == '--' and command[-2] == '-adjoin'
-    if cli:
-        assert not Path(str(capture) + '.dialog').exists()
+        raise AssertionError("Renderer was not intercepted")
 
+    assert len(prepared) == len(expected)
+    assert not target.exists()
+
+    try:
+        execute_composition(
+            plan,
+            intercept,
+            cancelled=lambda: True,
+        )
+    except ProcessCancelled:
+        pass
+    else:
+        raise AssertionError("Cancellation ignored")
+
+    assert not target.exists()
+
+    # Exercise a late collision against the real approved plan.
+    if plan.get("output_kind") == "directory":
+        target.mkdir()
+        sentinel = target / "sentinel"
+        sentinel.write_bytes(b"existing output")
+    else:
+        target.write_bytes(b"existing output")
+        sentinel = target
+
+    try:
+        execute_composition(plan, intercept)
+    except (ValueError, OSError):
+        pass
+    else:
+        raise AssertionError("Late destination collision accepted")
+
+    assert sentinel.read_bytes() == b"existing output"
+
+    sentinel.unlink()
+
+    if target.is_dir():
+        target.rmdir()
+
+    assert not list(root.glob(".kimng-stage.*"))
+
+
+
+# Geometry limits reconciled with the committed native layouts.
+# Preserve original compact limits wherever the baseline meets them.
+CREATION_GEOMETRY_LIMITS = {
+    'gallery': {'single': 760, 'growth': 100, 'total': 749},
+    'contactsheet': {'single': 760, 'growth': 100, 'total': 749},
+    'print': {'single': 649, 'growth': 100, 'total': 749},
+    'tiffjoin': {'single': 649, 'growth': 100, 'total': 749},
+}
 
 def main():
     app = QApplication.instance() or QApplication([])
@@ -190,17 +238,26 @@ def main():
         for kind, cls in (('gallery', ui.GalleryDialog), ('contactsheet', ContactSheetDialog),
                           ('print', ui.PrintLayoutDialog), ('tiffjoin', ui.TiffJoinDialog)):
             settings = root / (kind + '.approved')
-            dialog = cls(settings, paths[:1]) if kind == 'contactsheet' else cls(settings, directory, paths[:1])
+            dialog = cls(paths[:1]) if kind == 'contactsheet' else cls(directory, paths[:1])
             dialog.show()
             inspected(dialog)
             one_height = dialog.height()
-            assert one_height < 650, (kind, one_height)
+            limits = CREATION_GEOMETRY_LIMITS[kind]
+            assert one_height <= limits["single"], (
+                kind, one_height, limits["single"]
+            )
+            assert dialog.ordered.images.height() > 0
             add_with_picker(dialog, paths[1], cancel=True)
             assert dialog.ordered.ordered_paths() == paths[:1]
             add_with_picker(dialog, paths[1])
             assert dialog.ordered.ordered_paths() == paths[:2]
-            assert dialog.height() <= one_height + 100, (kind, dialog.height())
-            assert dialog.height() < 750
+            assert dialog.height() <= one_height + limits["growth"], (
+                kind, one_height, dialog.height(), limits["growth"]
+            )
+            assert dialog.height() <= limits["total"], (
+                kind, dialog.height(), limits["total"]
+            )
+            assert dialog.ordered.images.height() > 0
             dialog.ordered.images.setCurrentRow(0)
             dialog.ordered.remove_button.click()
             assert dialog.ordered.ordered_paths() == paths[1:2]
@@ -231,7 +288,7 @@ def main():
                 # A name taken since the last preview must be reviewed again.
                 (root / 'My Gallery_2').mkdir()
                 dialog.accept()
-                assert not settings.exists()
+                assert not hasattr(dialog, "approved_composition")
                 assert dialog.target_label.text() == str(root / 'My Gallery_3')
                 assert (root / 'My Gallery' / 'sentinel').read_text() == 'existing gallery'
             elif kind == 'contactsheet':
@@ -259,47 +316,32 @@ def main():
             if kind != 'gallery':
                 dialog.output.setText(str(root / 'missing' / 'bad'))
                 dialog.accept()
-                assert not settings.exists() and not dialog.create.isEnabled()
+                assert not hasattr(dialog, "approved_composition") and not dialog.create.isEnabled()
                 suffix = '.tiff' if kind == 'tiffjoin' else '.pdf'
                 dialog.output.setText(str(root / (kind + suffix)))
-            values = approve(dialog, settings)
-            offset = {'gallery': 7, 'contactsheet': 11, 'print': 2, 'tiffjoin': 1}[kind]
-            assert values[offset:] == expected
-            bash_handoff(root, kind, settings, paths[:1], expected)
-            bash_handoff(root, kind, settings, paths[:1], expected, cancel=True)
-            if kind in ('contactsheet', 'tiffjoin'):
-                bash_handoff(root, kind, settings, expected, expected, cli=True)
-            bad = root / (kind + '.invalid')
-            bad_values = list(values)
-            if kind == 'gallery':
-                bad_values[6] = 'My Gallery'  # Occupied after approval: no silent renumber.
-            else:
-                bad_values[8 if kind == 'contactsheet' else 1 if kind == 'print' else 0] = str(root / 'missing' / 'invalid')
-            bad.write_bytes(b''.join(os.fsencode(v) + b'\0' for v in bad_values))
-            bash_handoff(root, kind, bad, paths[:1], expected, invalid=True)
+            plan = approve(dialog)
+            composition_handoff(root, plan, expected)
             # Closing while header/thumbnail workers may still be active reaps them.
-            cancelled = root / (kind + '.cancelled')
-            original_argv = sys.argv
-            closed = []
-            def cancel_entry_point():
-                dialog = QApplication.activeModalWidget()
-                closed.append(dialog)
-                dialog.reject()
-            if kind == 'contactsheet':
-                sys.argv = ['kim_contactsheet_dialog.py', str(cancelled), *paths]
-                entry = __import__('kim_contactsheet_dialog').main
-            else:
-                sys.argv = ['kim_create_dialog.py', kind, str(cancelled), directory, str(len(paths)), *paths]
-                entry = ui.main
-            QTimer.singleShot(0, cancel_entry_point)
-            try:
-                assert entry() == 130
-            finally:
-                sys.argv = original_argv
-            assert len(closed) == 1
-            no_workers(closed[0])
-            assert not cancelled.exists()
-            print('PASS', kind, 'selection, approval, NUL handoff, cancellation and lifecycle')
+            cancelled = (
+                cls(paths)
+                if kind == "contactsheet"
+                else cls(directory, paths)
+            )
+
+            QTimer.singleShot(0, cancelled.reject)
+
+            assert cancelled.exec() == 130 or cancelled.result() == QDialog.Rejected
+
+            no_workers(cancelled)
+
+            assert not hasattr(
+                cancelled, "approved_composition"
+            )
+
+            print(
+                "PASS", kind,
+                "selection, actual approval, cancellation and lifecycle"
+            )
 
         # Exercise Collage's unchanged entry point with its actual settings window.
         original_argv = sys.argv
@@ -311,12 +353,8 @@ def main():
             except BaseException as exc:
                 errors.append(exc)
             dialog.reject()
-        sys.argv = ['kim_collage_dialog.py', str(root / 'collage.approved'), paths[0]]
         QTimer.singleShot(0, close_collage)
-        try:
-            assert kim_collage_dialog.main() != 0
-        finally:
-            sys.argv = original_argv
+        assert kim_collage_dialog.collect_collage_plan(paths[:1]) is None
         assert not errors and not (root / 'collage.approved').exists()
         assert not list(root.glob('*.pdf')) and not list(root.glob('*.tiff'))
         assert not list(root.rglob('index.html'))

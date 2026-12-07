@@ -43,7 +43,6 @@ from kim_process import (
 from kim_image_encoding import verify_encoded_still_image
 
 SUPPORTED_FORMATS = ("JPEG", "PNG", "WEBP", "AVIF")
-_IDENTIFY_RE = re.compile(r"^(JPEG|PNG|WEBP|AVIF) ([1-9][0-9]*) ([1-9][0-9]*) ([1-9][0-9]*)$")
 from kim_selection import pdf_descriptor
 
 
@@ -421,6 +420,7 @@ def check_compression_eligibility(
     limits: tuple[str, ...] = (),
     env: dict[str, str] | None = None,
     timeout: int = 60,
+    observed_format=None,
 ) -> tuple[str, int, int]:
     """Shared headless eligibility & format inspection boundary (R02, R03).
 
@@ -436,9 +436,12 @@ def check_compression_eligibility(
             raise ValueError("Source changed while opening for compression")
         token = expected_token if expected_token is not None else observed
 
-        completed = run_process(
-            ["identify", *limits, "-regard-warnings", "-ping", "-format", "%m %w %h %n\n", "-"],
-            stdin=stream,
+        from kim_image_encoding import inspect_image_descriptor
+
+        completed = inspect_image_descriptor(
+            stream.fileno(),
+            fields="%m %w %h %n\n",
+            limits=limits,
             timeout=timeout,
             env=env,
         )
@@ -446,19 +449,50 @@ def check_compression_eligibility(
             detail = completed.stderr.decode("utf-8", errors="replace").strip()
             raise ValueError(detail or "Could not identify source image")
 
-        lines = completed.stdout.decode("ascii", errors="replace").strip().splitlines()
-        if len(lines) != 1:
-            raise ValueError("Compression requires a single-frame JPEG, PNG, WebP or AVIF image")
+        lines = completed.stdout.decode(
+            "ascii", errors="strict"
+        ).strip().splitlines()
 
-        match = _IDENTIFY_RE.fullmatch(lines[0].strip())
-        if not match:
-            raise ValueError("Unsupported format for compression")
+        if not lines:
+            raise ValueError(
+                "Could not identify source image"
+            )
 
-        coder = match.group(1)
-        width = int(match.group(2))
-        height = int(match.group(3))
-        if int(match.group(4)) != 1:
-            raise ValueError("Compression requires a single-frame JPEG, PNG, WebP or AVIF image")
+        fields = lines[0].split()
+
+        if (
+            len(fields) != 4
+            or not fields[0].isalnum()
+            or not all(
+                field.isascii() and field.isdecimal()
+                and int(field) > 0
+                for field in fields[1:]
+            )
+        ):
+            raise ValueError(
+                "Invalid source image observation"
+            )
+
+        coder = fields[0].upper()
+        width, height, frame_count = map(
+            int, fields[1:]
+        )
+
+        if observed_format is not None:
+            observed_format(coder)
+
+        if len(lines) != 1 or frame_count != 1:
+            raise ValueError(
+                "Compression requires a single-frame "
+                "JPEG, PNG, WebP or AVIF image"
+            )
+
+        if coder not in (
+            "JPEG", "PNG", "WEBP", "AVIF"
+        ):
+            raise ValueError(
+                "Unsupported format for compression"
+            )
 
         if coder == "PNG" and has_apng_control_chunk(os.dup(stream.fileno())):
             raise ValueError("Animated PNG cannot be compressed as a still image")

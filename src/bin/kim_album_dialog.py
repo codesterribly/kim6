@@ -1,15 +1,14 @@
 #!/usr/bin/env python3
 """KIMng PDF Album editor with ordered images, captions and page preview."""
-from kim_dialog_buttons import style_button_box
+from kim_dialog_buttons import style_button_box, configure_review_button
 
 import os
-import sys
 from pathlib import Path
 
 from PySide6.QtCore import Qt, QRectF
 from PySide6.QtGui import QColor, QImage, QPainter, QPixmap, QPen
 from PySide6.QtWidgets import (
-    QApplication, QComboBox, QDialog, QDialogButtonBox,
+    QComboBox, QDialog, QDialogButtonBox,
     QFileDialog, QFormLayout, QHBoxLayout, QLabel, QLineEdit,
     QPushButton, QVBoxLayout, QWidget, QCheckBox, QTableWidget,
     QTableWidgetItem, QPlainTextEdit, QHeaderView, QGroupBox,
@@ -19,8 +18,7 @@ from kim_ui import tr
 from kim_annotations import clean_text
 from kim_create_dialog import (
     CreationImages, OrderedImageDialog,
-    creation_output, write_creation_settings,
-)
+    creation_output, )
 
 # KIMNG_ALBUM_ORDERED_PREVIEW_V1
 # These capacities match the existing kim_all album renderer.
@@ -37,23 +35,24 @@ LAYOUTS = [
 
 
 class AlbumDialog(OrderedImageDialog):
-    def __init__(self, settings_file, images):
+    def __init__(self, images):
         super().__init__()
-        self.settings_file = settings_file
         self.captions_by_path = {}
         self.displayed_target = None
 
         self.setWindowTitle("KIMng - Create a PDF album")
-        self.setMinimumWidth(680)
-        self.resize(780, 780)
+        self.setMinimumWidth(900)
+        self.resize(1200, 760)
 
-        layout = QVBoxLayout(self)
+        outer, splitter, left, layout = self.creation_splitter_layout()
 
         self.ordered = CreationImages(self, "PDF Album")
-        layout.addWidget(self.ordered)
+        self.ordered.use_expanding_image_list()
+        left.addWidget(self.ordered, 1)
 
         self.selection_status = QLabel()
-        layout.addWidget(self.selection_status)
+        self.selection_status.setWordWrap(True)
+        left.addWidget(self.selection_status)
 
         form = QFormLayout()
         layout.addLayout(form)
@@ -68,13 +67,6 @@ class AlbumDialog(OrderedImageDialog):
             tr("Captions beneath each image")
         )
         annotation_layout = QVBoxLayout(annotation_group)
-
-        note = QLabel(tr(
-            "Selected information appears beneath each image. "
-            "Nothing is printed over the image."
-        ))
-        note.setWordWrap(True)
-        annotation_layout.addWidget(note)
 
         annotation_form = QFormLayout()
         annotation_layout.addLayout(annotation_form)
@@ -101,14 +93,10 @@ class AlbumDialog(OrderedImageDialog):
         annotation_form.addRow(self.capture_date)
         annotation_form.addRow(self.camera_lens)
 
-        self.captions = QTableWidget(0, 2)
-        self.captions.setHorizontalHeaderLabels([
-            tr("Source filename"), tr("Caption")
-        ])
-        self.captions.horizontalHeader().setSectionResizeMode(
-            QHeaderView.Stretch
-        )
-        self.captions.setFixedHeight(164)
+        from kim_create_dialog import CreationCaptionView
+
+        self.captions = CreationCaptionView(self)
+        self.captions.setMaximumHeight(164)
         self.captions.hide()
         annotation_layout.addWidget(self.captions)
 
@@ -120,6 +108,7 @@ class AlbumDialog(OrderedImageDialog):
         self.output = QLineEdit(
             os.path.join(source_dir, "pdfalbum.pdf")
         )
+        self.output.setCursorPosition(0)
         browse = QPushButton("Browse…")
 
         output_row = QWidget()
@@ -133,17 +122,34 @@ class AlbumDialog(OrderedImageDialog):
         self.status = QLabel()
         self.status.setTextFormat(Qt.PlainText)
         self.status.setWordWrap(True)
+        self.status.setTextInteractionFlags(
+            Qt.TextSelectableByMouse
+        )
         layout.addWidget(self.status)
 
         layout.addWidget(QLabel("Page preview"))
 
         self.preview = QLabel()
         self.preview.setAlignment(Qt.AlignCenter)
-        self.preview.setFixedHeight(180)
+        from PySide6.QtWidgets import QSizePolicy
+
+        self.preview.setMinimumHeight(220)
+        self.preview.setSizePolicy(
+            QSizePolicy.Ignored,
+            QSizePolicy.Ignored,
+        )
+
+        self.preview.setMinimumWidth(0)
         self.preview.setAccessibleName(
             "Approximate PDF album first-page preview"
         )
-        layout.addWidget(self.preview)
+        layout.addWidget(self.preview, 1)
+
+
+        self.configure_responsive_preview(
+            self.preview,
+            self.update_preview,
+        )
 
         self.preview_note = QLabel(
             "Approximate first-page preview using cached thumbnails."
@@ -156,17 +162,17 @@ class AlbumDialog(OrderedImageDialog):
         )
         style_button_box(buttons)
         self.create = buttons.button(QDialogButtonBox.Ok)
-        self.create.setText("Create")
+        configure_review_button(self.create)
 
-        self.add_source_notice(layout)
-        layout.addWidget(buttons)
+        self.add_source_notice(outer)
+        outer.addWidget(buttons)
 
         browse.clicked.connect(self.choose_output)
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
 
-        self.ordered.changed.connect(self.selection_changed)
-        self.ordered.thumbnail_changed.connect(self.update_preview)
+        self.bind_creation_updates(self.selection_changed)
+        self.ordered.thumbnail_changed.connect(self.schedule_creation_preview)
 
         self.album_layout.currentIndexChanged.connect(
             self.update_preview
@@ -185,41 +191,27 @@ class AlbumDialog(OrderedImageDialog):
         return self.ordered.ordered_paths()
 
     def caption_mode_changed(self, *_):
-        self.captions.setVisible(
-            self.caption_source.currentData() == "custom"
-        )
+        custom = self.caption_source.currentData() == "custom"
+
+        if custom:
+            self.captions.set_paths(self.paths())
+
+        self.captions.setVisible(custom)
         self.update_controls()
 
     def selection_changed(self, *_):
-        paths = self.paths()
+        paths = tuple(self.paths())
 
-        # Removing a source discards its caption. Moving a source
-        # preserves the association through the absolute path.
-        for path in tuple(self.captions_by_path):
-            if path not in paths:
-                del self.captions_by_path[path]
+        if paths != getattr(self, "_caption_inventory", None):
+            self._caption_inventory = paths
+            active = set(paths)
 
-        self.captions.setRowCount(len(paths))
+            for path in tuple(self.captions_by_path):
+                if path not in active:
+                    del self.captions_by_path[path]
 
-        for row, path in enumerate(paths):
-            item = QTableWidgetItem(Path(path).name)
-            item.setFlags(item.flags() & ~Qt.ItemIsEditable)
-            item.setToolTip(path)
-            self.captions.setItem(row, 0, item)
-
-            editor = QPlainTextEdit()
-            editor.setPlaceholderText(
-                tr("Blank captions are allowed")
-            )
-            editor.setPlainText(
-                self.captions_by_path.get(path, "")
-            )
-            editor.textChanged.connect(
-                lambda p=path, e=editor:
-                    self.caption_changed(p, e.toPlainText())
-            )
-            self.captions.setCellWidget(row, 1, editor)
-            self.captions.setRowHeight(row, 66)
+            if self.caption_source.currentData() == "custom":
+                self.captions.set_paths(paths)
 
         self.update_controls()
 
@@ -234,74 +226,34 @@ class AlbumDialog(OrderedImageDialog):
             spec for spec in LAYOUTS if spec[1] == key
         )
 
-    def update_controls(self, *_):
-        paths = self.paths()
-        ready, blocked, pending = self.ordered.counts()
-
-        self.selection_status.setText(
-            f"{len(paths)} selected images · "
-            f"{ready} ready · {blocked} blocked · "
-            f"{pending} inspecting"
-        )
-
-        reason = ""
-        valid = True
-
-        try:
-            requested, candidate = creation_output(
-                self.output.text(), ("pdf",), paths
-            )
-            self.displayed_target = str(candidate)
-
-            if requested != candidate:
-                reason = (
-                    "Output exists. Proposed filename: "
-                    + str(candidate)
-                )
-            else:
-                reason = "Planned output: " + str(candidate)
-
-        except (OSError, ValueError) as exc:
-            self.displayed_target = None
-            reason = str(exc)
-            valid = False
-
+    def validate_album_settings(self):
         annotated = (
             self.caption_source.currentData() != "none"
             or self.capture_date.isChecked()
             or self.camera_lens.isChecked()
         )
 
-        if blocked:
-            reason = "Remove or replace blocked images."
-        elif pending or self.ordered.worker is not None:
-            reason = "Inspecting selected images…"
-        elif not paths:
-            reason = "Add at least one image."
-        elif annotated and any(
-            self.ordered.states[path][2] is not None
-            and (
-                self.ordered.states[path][2]["frames"] != 1
-                or self.ordered.states[path][2]["animated_png"]
-            )
-            for path in paths
-        ):
-            reason = (
-                "Captions and camera information require "
-                "single-frame images."
-            )
-            valid = False
+        if not annotated:
+            return
 
-        self.status.setText(reason)
-        self.create.setEnabled(
-            valid
-            and bool(paths)
-            and ready == len(paths)
-            and not blocked
-            and not pending
-            and self.ordered.worker is None
-            and self.finish_result is None
+        for path in self.paths():
+            details = self.ordered.states[path][2]
+
+            if details is not None and (
+                details["frames"] != 1
+                or details["animated_png"]
+            ):
+                raise ValueError(
+                    "Captions and camera information require "
+                    "single-frame images."
+                )
+
+    def update_controls(self, *_):
+        self.update_creation_readiness(
+            ("pdf",),
+            self.validate_album_settings,
         )
+
         self.update_preview()
 
     def choose_output(self):
@@ -315,35 +267,40 @@ class AlbumDialog(OrderedImageDialog):
         if filename:
             self.output.setText(filename)
 
+
+
     def update_preview(self, *_):
         paths = self.paths()
         _, _, columns, rows, landscape = self.chosen_layout()
 
-        image = QImage(
-            520, 174, QImage.Format_ARGB32_Premultiplied
+        page_width, page_height = (
+            (842, 595) if landscape else (595, 842)
         )
-        image.fill(QColor("#e1e1e1"))
+
+        width, height = self.preview_page_geometry(
+            self.preview,
+            page_width,
+            page_height,
+        )
+
+        image = QImage(
+            width,
+            height,
+            QImage.Format_ARGB32_Premultiplied,
+        )
+
+        image.fill(QColor("white"))
 
         painter = QPainter(image)
         painter.setRenderHint(
             QPainter.SmoothPixmapTransform, True
         )
 
-        page_width = 250.0 if landscape else 176.8
-        page_height = 176.8 if landscape else 250.0
-        scale = min(
-            500.0 / page_width,
-            166.0 / page_height,
-        )
-
-        width = page_width * scale
-        height = page_height * scale
-
         page = QRectF(
-            (520 - width) / 2,
-            (174 - height) / 2,
-            width,
-            height,
+            1.0,
+            1.0,
+            max(1.0, width - 2.0),
+            max(1.0, height - 2.0),
         )
 
         painter.fillRect(page, QColor("white"))
@@ -367,6 +324,12 @@ class AlbumDialog(OrderedImageDialog):
             self.caption_source.currentData() != "none"
             or self.capture_date.isChecked()
             or self.camera_lens.isChecked()
+        )
+
+        self.prepare_composition_preview(
+            paths[:columns * rows],
+            cell_width * 2,
+            cell_height * 2,
         )
 
         for index, path in enumerate(
@@ -395,35 +358,14 @@ class AlbumDialog(OrderedImageDialog):
             )
 
             painter.fillRect(
-                picture, QColor("#cccccc")
+                picture, QColor("white")
             )
 
-            thumbnail = self.ordered.thumbnails.get(path)
-
-            if thumbnail is not None and not thumbnail.isNull():
-                factor = min(
-                    picture.width() / thumbnail.width(),
-                    picture.height() / thumbnail.height(),
-                )
-
-                w = thumbnail.width() * factor
-                h = thumbnail.height() * factor
-
-                target = QRectF(
-                    picture.center().x() - w / 2,
-                    picture.center().y() - h / 2,
-                    w, h,
-                )
-
-                painter.drawImage(
-                    target,
-                    thumbnail,
-                    QRectF(
-                        0, 0,
-                        thumbnail.width(),
-                        thumbnail.height(),
-                    ),
-                )
+            self.paint_fitted_thumbnail(
+                painter,
+                self.ordered.preview_image(path),
+                picture,
+            )
 
             if annotated:
                 mode = self.caption_source.currentData()
@@ -519,41 +461,54 @@ class AlbumDialog(OrderedImageDialog):
             return
 
         paths = self.paths()
-        values = [
-            self.album_layout.currentData(),
-            self.displayed_target,
-            self.caption_source.currentData(),
-            str(self.capture_date.isChecked()).lower(),
-            str(self.camera_lens.isChecked()).lower(),
-            str(len(paths)),
-        ]
 
-        values.extend(
-            clean_text(
-                self.captions_by_path.get(path, "")
-            ) for path in paths
+        from kim_composition import validate_pdf_settings
+
+        settings = {
+            "layout": self.album_layout.currentData(),
+            "caption_mode": self.caption_source.currentData(),
+            "capture_date": self.capture_date.isChecked(),
+            "camera_lens": self.camera_lens.isChecked(),
+            "captions": tuple(
+                clean_text(
+                    self.captions_by_path.get(path, "")
+                )
+                for path in paths
+            ),
+        }
+
+        try:
+            validate_pdf_settings(
+                "album", settings, len(paths)
+            )
+        except ValueError as exc:
+            self.status.setText(str(exc))
+            return
+
+        plan = self.review_creation_file(
+            "PDF Album",
+            self.displayed_target,
+            ("pdf",),
+            (
+                ("Layout:", self.album_layout.currentText()),
+                ("Selected images:", len(paths)),
+                ("Captions:", self.caption_source.currentText()),
+                (
+                    "Include image capture date:",
+                    "Yes" if settings["capture_date"] else "No",
+                ),
+                (
+                    "Include camera and lens:",
+                    "Yes" if settings["camera_lens"] else "No",
+                ),
+                ("Order:", "As displayed"),
+            ),
         )
 
-        values.extend(paths)
+        if plan is None:
+            return
 
-        if write_creation_settings(
-            self, self.settings_file, values
-        ):
-            self.done(QDialog.Accepted)
-
-
-def main():
-    if len(sys.argv) < 3:
-        return 2
-
-    app = QApplication.instance() or QApplication(sys.argv)
-    dialog = AlbumDialog(sys.argv[1], sys.argv[2:])
-
-    return (
-        0 if dialog.exec() == QDialog.Accepted
-        else 130
-    )
-
-
-if __name__ == "__main__":
-    sys.exit(main())
+        plan["settings"] = settings
+        self.approved_composition = plan
+        self.done(QDialog.Accepted)
+        return

@@ -23,7 +23,7 @@ from kim_image_encoding import (
     is_jxl_signature,
     reject_unqualified_jxl_metadata,
 )
-from kim_process import (PNG_SIGNATURE, checkpoint, inspection_context, is_psd_header,
+from kim_process import (stat_identity, PNG_SIGNATURE, checkpoint, inspection_context, is_psd_header,
                          open_inspection_fd, png_review_features, run_process,
                          webp_review_features)
 
@@ -36,7 +36,7 @@ def identity(path):
     elif info.st_nlink != 1: reason = 'has ' + str(info.st_nlink) + ' hard links'
     else: reason = None
     if reason: raise ValueError(str(path) + ': ' + reason + '. Select an independent regular file.')
-    return [info.st_dev,info.st_ino,info.st_size,info.st_mtime_ns,info.st_ctime_ns,info.st_mode,info.st_uid,info.st_gid]
+    return stat_identity(info)
 
 
 def absolute(path):
@@ -742,26 +742,12 @@ def conversion_plan(entry,config,registry):
             input_format = records[0][0]
             frames = len(records)
         else:
-            with os.fdopen(os.dup(fd),'rb') as stream:
-                stream.seek(0)
-                result=run_process(['identify','-regard-warnings','-ping','-format','%m|%w|%h\n','-'],text=True,stdin=stream)
-            if result.returncode:
-                diagnostic = result.stderr.strip()
-                if (
-                    'base64' in diagnostic.lower()
-                    or any(len(w) > 120 for w in diagnostic.split())
-                ):
-                    diagnostic = 'The decoder rejected embedded image data.'
-                raise ValueError(
-                    'Cannot safely inspect image headers: '
-                    + diagnostic[:500]
-                )
-            from kim_image_encoding import (
-                parse_decoded_image_records,
-            )
+            from kim_process import source_token
 
-            records = parse_decoded_image_records(
-                result.stdout
+            records = inspect_protected_image(
+                Path(entry['source']),
+                source_token(os.fstat(fd)),
+                timeout=60,
             )
 
             input_format = records[0][0]
@@ -1612,115 +1598,157 @@ def verify_plan(plan):
         verify_entry(entry)
 
 
-def cached_frame_inspection(source, workspace):
-    """Reuse complete protected frame inspection within one invocation."""
+def cached_frame_inspection(
+    source, workspace, *, include_records=False
+):
+    """Reuse identity-bound frame geometry and orientation observations.
+
+    Review geometry requires source observations, not a second
+    complete pixel decode. Execution retains independent full
+    decoding and output verification.
+
+    Cache entries are private to the current invocation and
+    never substitute for operation-specific preservation checks.
+    """
     import hashlib
     import json
     import os
-    from kim_process import run_process
-    from kim_preview import identity, inspection_path, logical_absolute
+    from kim_process import check_source
+    from kim_image_encoding import inspect_protected_image
 
     source = logical_absolute(source)
     source_stamp = identity(source)
+    token = tuple(source_stamp[:5])
+
+    check_source(Path(source), token)
 
     key = hashlib.sha256(os.fsencode(source)).hexdigest()
     cache = Path(workspace) / ("resize-frames-" + key + ".json")
 
+    def validated_records(records):
+        if not isinstance(records, list) or not records:
+            raise ValueError("Missing image observations")
+
+        if len(records) > 10000:
+            raise ValueError("Excessive source frame count")
+
+        checked = []
+
+        for record in records:
+            if (
+                not isinstance(record, (list, tuple))
+                or len(record) != 4
+            ):
+                raise ValueError("Invalid image observation")
+
+            coder, width, height, orientation = record
+
+            if (
+                not isinstance(coder, str)
+                or not coder
+                or type(width) is not int
+                or type(height) is not int
+                or not 0 < width <= 100000
+                or not 0 < height <= 100000
+                or orientation not in (
+                    "Undefined",
+                    "TopLeft", "TopRight",
+                    "BottomRight", "BottomLeft",
+                    "LeftTop", "RightTop",
+                    "RightBottom", "LeftBottom",
+                )
+            ):
+                raise ValueError("Invalid frame geometry")
+
+            checked.append(
+                (coder, width, height, orientation)
+            )
+
+        return checked
+
+    observed = None
+
     try:
-        cached = json.loads(cache.read_text())
+        payload = json.loads(cache.read_text())
 
         if (
-            cached.get("source") == source
-            and cached.get("identity") == source_stamp
-            and isinstance(cached.get("lines"), list)
-            and cached["lines"]
-            and len(cached["lines"]) <= 10000
-            and all(
-                isinstance(line, str)
-                for line in cached["lines"]
-            )
-            and identity(source) == source_stamp
+            payload.get("source") == source
+            and payload.get("identity") == source_stamp
+            and payload.get("schema") == 2
         ):
-            return tuple(source_stamp), cached["lines"]
-
-    except (OSError, ValueError, TypeError, AttributeError):
-        pass
-
-    command = [
-        "identify",
-        "-regard-warnings",
-        "+ping",
-        "-format",
-        "%w %h %[orientation]\n",
-    ]
-
-    if Path(source).suffix.lower() in (
-        ".tga", ".icb", ".vda", ".vst"
-    ):
-        command.append("TGA:-")
-    else:
-        command.append("-")
-
-    with inspection_path(source) as (_opened, fd):
-        with os.fdopen(os.dup(fd), "rb") as stream:
-            result = run_process(
-                command,
-                stdin=stream,
-                text=True,
-                timeout=60,
+            observed = validated_records(
+                payload["records"]
             )
 
-    if result.returncode != 0:
-        raise ValueError(
-            "ImageMagick could not inspect the source dimensions"
+    except (
+        OSError, ValueError, TypeError,
+        AttributeError, KeyError,
+    ):
+        observed = None
+
+    if observed is None:
+        # Fast protected inspection for all supported
+        # representations. Preserve explicit fallback to
+        # complete decoding where header inspection cannot
+        # establish the required frame observations.
+        from kim_process import ProcessCancelled
+
+        try:
+            observed = validated_records(list(
+                inspect_protected_image(
+                    Path(source),
+                    token,
+                    include_orientation=True,
+                    timeout=60,
+                )
+            ))
+        except ProcessCancelled:
+            raise
+        except (ValueError, OSError):
+            observed = validated_records(list(
+                inspect_protected_image(
+                    Path(source),
+                    token,
+                    include_orientation=True,
+                    full_decode=True,
+                    timeout=60,
+                )
+            ))
+
+        if identity(source) != source_stamp:
+            raise ValueError(
+                "Source changed during frame inspection"
+            )
+
+        payload = dict(
+            schema=2,
+            source=source,
+            identity=source_stamp,
+            records=observed,
         )
 
+        try:
+            temporary = cache.with_suffix(".tmp")
+            temporary.write_text(json.dumps(payload))
+            temporary.replace(cache)
+        except OSError:
+            pass
+
     if identity(source) != source_stamp:
-        raise ValueError("Source changed during dimension inspection")
+        raise ValueError(
+            "Source changed since frame inspection"
+        )
 
-    lines = result.stdout.splitlines()
+    if include_records:
+        return tuple(source_stamp), tuple(observed)
 
-    if not lines or len(lines) > 10000:
-        raise ValueError("Invalid or excessive source frame count")
-
-    for line in lines:
-        fields = line.split()
-
-        if (
-            len(fields) != 3
-            or not fields[0].isdigit()
-            or not fields[1].isdigit()
-        ):
-            raise ValueError(
-                "Invalid ImageMagick dimension information"
-            )
-
-        width, height = map(int, fields[:2])
-
-        if not (
-            0 < width <= 100000
-            and 0 < height <= 100000
-        ):
-            raise ValueError(
-                "Source dimensions are outside safe limits"
-            )
-
-    payload = dict(
-        source=source,
-        identity=source_stamp,
-        lines=lines,
-    )
-
-    try:
-        temporary = cache.with_suffix(".tmp")
-        temporary.write_text(json.dumps(payload))
-        temporary.replace(cache)
-    except OSError:
-        # A cache failure cannot authorize an unsafe read.
-        # The fully inspected result remains valid for this call.
-        pass
+    lines = [
+        f"{width} {height} {orientation}"
+        for coder, width, height, orientation in observed
+    ]
 
     return tuple(source_stamp), lines
+
 
 def planning_timing(message, started):
     import os
@@ -2154,7 +2182,9 @@ class PostPublicationDurabilityError(RuntimeError):
     """Raised when publication succeeded irreversibly, but post-publication fsync failed."""
 
 
-def publish_reviewed_derivative(entry, stage):
+def publish_reviewed_derivative(
+    entry, stage, *, revalidate=lambda: None
+):
     """Publish an approved derivative through a verified directory fd."""
     from kim_process import (
         _open_directory_chain,
@@ -2220,6 +2250,10 @@ def publish_reviewed_derivative(entry, stage):
         verify_entry(entry)
 
         validate_workflow_component(target.name)
+
+        # Composition callers may have additional approved sources.
+        # Validate them against the frozen review before publication.
+        revalidate()
 
         publish_completed_file(
             pinned_stage,

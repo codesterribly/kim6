@@ -388,13 +388,14 @@ class DestinationControls(QWidget):
     def __init__(
         self, directory, initial_folder, chooser_title, *,
         editable=True, parent=None, preserve_alias=False,
-        validator=None
+        validator=None, allow_beside=True
     ):
         super().__init__(parent)
         self.initial_folder = initial_folder
         self.chooser_title = chooser_title
         self.preserve_alias = preserve_alias
         self.validator = validator
+        self.allow_beside = allow_beside
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -413,7 +414,7 @@ class DestinationControls(QWidget):
         # Reserve the reset button's space so switching modes
         # does not change the destination layout.
         reset_size_policy = self.beside.sizePolicy()
-        reset_size_policy.setRetainSizeWhenHidden(True)
+        reset_size_policy.setRetainSizeWhenHidden(allow_beside)
         self.beside.setSizePolicy(reset_size_policy)
         layout.addLayout(summary_row)
 
@@ -437,7 +438,7 @@ class DestinationControls(QWidget):
         self.entry.returnPressed.connect(self.submit)
 
     def _edited(self, value):
-        self.beside.setVisible(bool(value))
+        self.beside.setVisible(self.allow_beside and bool(value))
         self.edited.emit()
 
     def set_current(self, directory):
@@ -447,7 +448,7 @@ class DestinationControls(QWidget):
                 set_exact(self.entry, directory)
             finally:
                 self.entry.blockSignals(blocked)
-        self.beside.setVisible(bool(directory))
+        self.beside.setVisible(self.allow_beside and bool(directory))
         self.feedback.setText(
             'Destination:' if directory
             else 'Destination: Beside each source'
@@ -484,17 +485,20 @@ class DestinationControls(QWidget):
                     set_exact(self.entry, selected)
                 finally:
                     self.entry.blockSignals(blocked)
-                self.beside.setVisible(bool(selected))
+                self.beside.setVisible(self.allow_beside and bool(selected))
                 # Always invalidate prior approval before validation/submit.
                 self.edited.emit()
             self.submit()
 
     def reset_directory(self):
-        self.entry.clear()
-        self.submit()
+        if self.allow_beside:
+            self.entry.clear()
+            self.submit()
 
     def submit(self):
         try:
+            if not self.allow_beside and not self.entry.text():
+                raise ValueError('Choose an output directory.')
             if self.validator is not None:
                 directory = self.validator(self.entry.text())
             else:
@@ -515,6 +519,8 @@ class DestinationReviewLifecycle:
 
     Directory validation remains with DestinationControls.
     Planning and approval remain with the consuming action.
+    Callbacks return False on synchronous planning failure.
+    None also supports asynchronous planning owned by the action.
     """
 
     def __init__(
@@ -580,20 +586,26 @@ class DestinationReviewLifecycle:
         if self.closed:
             return
 
-        if directory == self.directory:
+        previous = self.directory
+
+        if directory == previous:
             self.controls.set_current(directory)
+            callback = self.unchanged
+        else:
+            self.controls.set_current(directory)
+            callback = lambda: self.replan(directory)
 
-            if self.dirty:
-                self.dirty = False
-                self.unchanged()
+        # No old approval survives an unsuccessful submission.
+        self.dirty = True
+        self.invalidate()
 
+        if callback() is False:
+            self.directory = previous
             return
 
-        self.directory = directory
-        self.dirty = False
-
-        self.controls.set_current(directory)
-        self.replan(directory)
+        if not self.closed:
+            self.directory = directory
+            self.dirty = False
 
     def close(self, *_):
         if self.closed:
@@ -1280,77 +1292,77 @@ def update_review_table_values(table, rows, skipped_rows=(),
 
 
 
-def prepare_review_in_background(parent, operation, prepare):
-    """Run read-only review preparation in a cancellable worker."""
-    from PySide6.QtCore import QThread, QTimer
-    from PySide6.QtWidgets import QProgressDialog
-    from kim_process import inspection_context, cancelled
+from PySide6.QtCore import QThread, Signal
 
-    class PreparationWorker(QThread):
-        result = None
-        error = None
+class ReviewPreparationWorker(QThread):
+    """Cancellable preparation owned by the actual review dialog."""
 
-        def run(self):
-            try:
-                with inspection_context(
-                    cancelled=self.isInterruptionRequested
-                ):
-                    self.result = prepare()
-            except Exception as exc:
-                self.error = exc
+    entry_ready = Signal(int, object)
 
-    worker = PreparationWorker(parent)
+    def __init__(self, parent, prepare):
+        super().__init__(parent)
 
-    progress = QProgressDialog(
-        "Preparing review…",
-        "Cancel",
-        0,
-        0,
-        parent,
-    )
+        from threading import Event
 
-    progress.setWindowTitle(
-        "KIMng - " + operation
-    )
+        self.prepare = prepare
+        self.result = None
+        self.error = None
+        self._cancelled = Event()
 
-    progress.setWindowModality(Qt.WindowModal)
-    progress.setMinimumDuration(250)
-    progress.setAutoClose(False)
-    progress.setAutoReset(False)
+    @property
+    def was_cancelled(self):
+        return self._cancelled.is_set()
 
-    progress.canceled.connect(
-        worker.requestInterruption
-    )
+    def run(self):
+        from kim_process import (
+            inspection_context,
+            checkpoint,
+            ProcessCancelled,
+        )
 
-    worker.finished.connect(progress.accept)
+        self.result = None
+        self.error = None
 
-    worker.start()
+        try:
+            with inspection_context(
+                cancelled=lambda: (
+                    self.was_cancelled
+                    or self.isInterruptionRequested()
+                )
+            ):
+                checkpoint()
 
-    # Let the worker finish quickly without showing a transient
-    # progress window on ordinary cache-hit paths.
-    while worker.isRunning():
-        QApplication.processEvents()
-        worker.wait(15)
+                result = self.prepare(
+                    self.entry_ready.emit
+                )
 
-        if progress.wasCanceled():
-            worker.requestInterruption()
+                checkpoint()
 
-    progress.close()
+                self.result = result
 
-    if worker.isInterruptionRequested():
-        worker.deleteLater()
-        progress.deleteLater()
-        raise InterruptedError("Review preparation cancelled.")
+        except ProcessCancelled as exc:
+            self._cancelled.set()
+            self.error = exc
 
-    result, error = worker.result, worker.error
+        except Exception as exc:
+            self.error = exc
 
-    worker.deleteLater()
-    progress.deleteLater()
+        finally:
+            if (
+                self.was_cancelled
+                or self.isInterruptionRequested()
+            ):
+                self._cancelled.set()
+                self.result = None
 
-    if error is not None:
-        raise error
+    def stop(self):
+        self._cancelled.set()
+        self.requestInterruption()
+        self.wait()
+        self.result = None
 
-    return result
+
+
 
 
 

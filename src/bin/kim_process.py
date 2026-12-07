@@ -10,6 +10,7 @@ from pathlib import Path
 import re
 import stat
 import signal
+import selectors
 import subprocess
 import sys
 import time
@@ -99,6 +100,25 @@ def stop_owned_group(process):
         pass
 
 
+def abort_process(process, own_group, reap):
+    """Terminate owned work without changing the caller's capture strategy."""
+    if own_group:
+        stop_owned_group(process)
+        reap()
+        return
+
+    try:
+        process.terminate()
+    except ProcessLookupError:
+        pass
+
+    try:
+        reap(timeout=2)
+    except subprocess.TimeoutExpired:
+        process.kill()
+        reap()
+
+
 def run_process(args, timeout=150, *, on_poll=None,
                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, **kwargs):
     """Own delegates too; cancellation reaps the group before workspace cleanup."""
@@ -119,20 +139,75 @@ def run_process(args, timeout=150, *, on_poll=None,
                     on_poll()
                 continue
     except BaseException:
-        if own_group:
-            stop_owned_group(process)
-            process.communicate()
-        else:
-            try:
-                process.terminate()
-            except ProcessLookupError:
-                pass
-            try:
-                process.communicate(timeout=2)
-            except subprocess.TimeoutExpired:
-                process.kill()
-                process.communicate()
+        abort_process(process, own_group, process.communicate)
         raise
+
+
+def run_bounded_process(args, *, stdin=None, limit, timeout=120,
+                        own_group=None):
+    """Capture bounded binary output with cancellation and owned cleanup."""
+    if not isinstance(limit, int) or limit < 0:
+        raise ValueError('Invalid process output limit')
+
+    checkpoint()
+
+    if own_group is None:
+        own_group = not _SHELL_GROUP.get()
+
+    process = subprocess.Popen(
+        args, stdin=stdin, stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE, start_new_session=own_group,
+    )
+
+    outputs = [bytearray(), bytearray()]
+    deadline = time.monotonic() + timeout
+
+    def remaining():
+        checkpoint()
+        left = deadline - time.monotonic()
+        if left <= 0:
+            raise subprocess.TimeoutExpired(args, timeout)
+        return left
+
+    try:
+        with selectors.DefaultSelector() as selector:
+            selector.register(process.stdout, selectors.EVENT_READ, 0)
+            selector.register(process.stderr, selectors.EVENT_READ, 1)
+
+            while selector.get_map():
+                for key, _ in selector.select(min(.1, remaining())):
+                    checkpoint()
+                    chunk = os.read(key.fileobj.fileno(), 65536)
+
+                    if not chunk:
+                        selector.unregister(key.fileobj)
+                        continue
+
+                    if sum(map(len, outputs)) + len(chunk) > limit:
+                        raise ProcessError(
+                            'Process output exceeds the bounded metadata limit'
+                        )
+
+                    outputs[key.data].extend(chunk)
+
+        while True:
+            try:
+                status = process.wait(timeout=min(.1, remaining()))
+                break
+            except subprocess.TimeoutExpired:
+                continue
+
+        return subprocess.CompletedProcess(
+            args, status, bytes(outputs[0]), bytes(outputs[1])
+        )
+
+    except BaseException:
+        abort_process(process, own_group, process.wait)
+        raise
+
+    finally:
+        process.stdout.close()
+        process.stderr.close()
 
 
 def metadata_diagnostics(args, status, diagnostics):
@@ -741,6 +816,17 @@ if __name__ == '__main__':
     raise SystemExit(_cli(sys.argv[1:]))
 
 
+def stat_identity(info):
+    """Eight-field identity used by reviewed image plans."""
+    return [info.st_dev, info.st_ino, info.st_size,
+            info.st_mtime_ns, info.st_ctime_ns,
+            info.st_mode, info.st_uid, info.st_gid]
+
+
+def descriptor_identity(fd):
+    return stat_identity(os.fstat(fd))
+
+
 def source_token(info):
     if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
         raise ValueError('Source must be an independent regular file')
@@ -749,3 +835,20 @@ def source_token(info):
 def check_source(source, expected):
     if source_token(source.lstat()) != expected:
         raise ValueError('Source changed since inspection')
+
+
+def composition_stage(message, completed, total):
+    """Report structured rendering progress to composition jobs."""
+    checkpoint()
+
+    percent = (
+        max(0, min(100, int(completed * 100 / total)))
+        if total > 0 else -1
+    )
+
+    callback = _PROGRESS.get()
+
+    if callback:
+        callback(message, percent)
+    else:
+        stage(message)

@@ -5,10 +5,9 @@ The dialogs collect approved source order and creation settings. The Bash
 dispatcher retains responsibility for source validation, rendering, safe staging,
 collision handling and publication.
 """
-from kim_dialog_buttons import style_button_box
+from kim_dialog_buttons import style_button_box, configure_review_button
 
 import os
-import sys
 from pathlib import Path
 import re
 import struct
@@ -21,10 +20,9 @@ from kim_photo_selection import (
 )
 from kim_photo_selection import start_thumbnail_worker
 from kim_preview import identity, inspection_path
-from kim_location import descriptor_identity
+from kim_process import descriptor_identity
 
 from PySide6.QtWidgets import (
-    QApplication,
     QComboBox,
     QDialog,
     QDialogButtonBox,
@@ -75,7 +73,7 @@ class ImageSourceInspector(QThread):
         self.mode = mode
 
     def run(self):
-        from kim_process import inspection_context, run_process, checkpoint
+        from kim_process import inspection_context
 
         with inspection_context(cancelled=self.isInterruptionRequested):
             for path in self.paths:
@@ -88,42 +86,58 @@ class ImageSourceInspector(QThread):
                             and Path(path).suffix.lower().lstrip('.') not in SLIDESHOW_EXTENSIONS):
                         raise ValueError('Unsupported format; remove this image')
                     before = identity(path)
-                    animated_png = False
+                    from kim_image_encoding import (
+                        inspect_image_descriptor,
+                    )
+                    from kim_process import (
+                        has_apng_control_chunk,
+                    )
+
                     with inspection_path(path) as (_, fd):
                         if descriptor_identity(fd) != before:
-                            raise ValueError('Source changed while opening inspection')
-                        # The child inherits this descriptor: seek must reset its
-                        # OS offset, rather than just a Python input buffer.
-                        with os.fdopen(os.dup(fd), 'rb', buffering=0) as stream:
-                            # Some ImageMagick PNG readers report only the default
-                            # APNG image. Match Bash's pre-IDAT acTL safeguard.
-                            signature = stream.read(8)
-                            psd_composite = self.mode == 'animation' and signature.startswith(b'8BPS')
-                            if signature == b'\x89PNG\r\n\x1a\n':
-                                length = os.fstat(fd).st_size
-                                while stream.tell() + 12 <= length:
-                                    checkpoint()
-                                    size, tag = struct.unpack('>I4s', stream.read(8))
-                                    if size + 4 > length - stream.tell():
-                                        break
-                                    if tag == b'acTL' and size == 8:
-                                        animated_png = True
-                                        break
-                                    if tag in (b'IDAT', b'IEND'):
-                                        break
-                                    stream.seek(size + 4, 1)
-                            stream.seek(0)
-                            result = run_process(
-                                ['identify', *(['-regard-warnings', '+ping']
-                                              if self.mode == 'slideshow' else ['-ping']),
-                                 '-format', '%m|%w|%h|%n|%[orientation]\n',
-                                 # The existing Bash PSD adapter uses its saved composite.
-                                 'psd:-[0]' if psd_composite else '-'],
-                                text=True, stdin=stream, timeout=30,
+                            raise ValueError(
+                                'Source changed while opening inspection'
                             )
+
+                        signature = os.pread(fd, 8, 0)
+
+                        psd_composite = (
+                            self.mode == 'animation'
+                            and signature.startswith(b'8BPS')
+                        )
+
+                        animated_png = (
+                            has_apng_control_chunk(os.dup(fd))
+                            if signature == b'\x89PNG\r\n\x1a\n'
+                            else False
+                        )
+
+                        result = inspect_image_descriptor(
+                            fd,
+                            fields='%m|%w|%h|%n|%[orientation]\\n',
+                            operand=(
+                                'psd:-[0]'
+                                if psd_composite
+                                else '-'
+                            ),
+                            # Configuration requires observations.
+                            # Slideshow rendering independently
+                            # performs complete source decoding.
+                            full_decode=False,
+                            timeout=30,
+                        )
+
+                        if descriptor_identity(fd) != before:
+                            raise ValueError(
+                                'Source changed during inspection'
+                            )
+
                     if result.returncode:
-                        raise ValueError('ImageMagick could not inspect this image')
-                    records = [line.split('|') for line in result.stdout.splitlines()]
+                        raise ValueError(
+                            'ImageMagick could not inspect this image'
+                        )
+
+                    records = [line.split('|') for line in result.stdout.decode("ascii").splitlines()]
                     if not records or any(
                         len(row) != 5 or not re.fullmatch(r'[A-Za-z0-9]+', row[0])
                         or any(not value.isdigit() or int(value) < 1 for value in row[1:4])
@@ -197,6 +211,264 @@ class SourceAdvisoryNotice(QLabel):
         return True
 
 
+class CompositionPreviewStream:
+    """Bounded incremental raster inventory for static compositions.
+
+    Images are reduced to the actual preview tile size before storage.
+    The total inventory remains limited by the canvas pixel budget.
+    """
+
+    MAX_PIXELS = 8 * 1024 * 1024
+    BATCH_SIZE = 16
+
+    def __init__(self, ordered):
+        self.ordered = ordered
+        self.key = None
+        self.paths = ()
+        self.images = {}
+        self.qualified_sizes = {}
+        self.failed_sizes = {}
+        self.completed = set()
+        self.batch = ()
+        self.size = QSize()
+        self.cursor = 0
+
+    def reset(self):
+        self.key = None
+        self.paths = ()
+        self.images.clear()
+        self.qualified_sizes.clear()
+        self.failed_sizes.clear()
+        self.completed.clear()
+        self.batch = ()
+        self.cursor = 0
+
+    def configure(self, paths, width, height, key=None):
+        """Preserve qualified pixels across presentation changes.
+
+        Geometry changes repaint existing pixels rather than
+        restarting source decoding. Inventory changes retain
+        pixels for sources that remain selected.
+        """
+        import math
+
+        paths = tuple(paths)
+
+        width = max(1, min(1280, int(width)))
+        height = max(1, min(1280, int(height)))
+
+        factor = min(
+            1.0,
+            math.sqrt(
+                self.MAX_PIXELS
+                / max(1, len(paths) * width * height)
+            ),
+        )
+
+        width = max(1, int(width * factor))
+        height = max(1, int(height * factor))
+
+        size = QSize(width, height)
+
+        signature = (paths, width, height, key)
+
+        if signature == self.key:
+            return
+
+        active = set(paths)
+
+        for path in tuple(self.images):
+            if path not in active:
+                self.images.pop(path, None)
+
+        self.completed.intersection_update(active)
+
+        for inventory in (
+            self.qualified_sizes,
+            self.failed_sizes,
+        ):
+            for path in tuple(inventory):
+                if path not in active:
+                    inventory.pop(path, None)
+
+        self.batch = tuple(
+            path for path in self.batch
+            if path in active
+        )
+
+        self.paths = paths
+        self.size = size
+        self.key = signature
+
+        self.enforce_pixel_budget()
+
+    def sufficient(self, path):
+        """Avoid upgrading for minor presentation changes."""
+        image = self.images.get(path)
+        qualified = self.qualified_sizes.get(path)
+
+        if image is None or qualified is None:
+            return False
+
+        # A 25 percent tolerance prevents resize churn.
+        return (
+            qualified.width() * 1.25 >= self.size.width()
+            and qualified.height() * 1.25 >= self.size.height()
+        )
+
+    def enforce_pixel_budget(self):
+        import math
+
+        pixels = sum(
+            image.width() * image.height()
+            for image in self.images.values()
+        )
+
+        if pixels <= self.MAX_PIXELS:
+            return
+
+        factor = math.sqrt(
+            self.MAX_PIXELS / pixels
+        )
+
+        for path, image in tuple(self.images.items()):
+            reduced_size = QSize(
+                max(1, int(image.width() * factor)),
+                max(1, int(image.height() * factor)),
+            )
+
+            self.images[path] = image.scaled(
+                reduced_size,
+                Qt.KeepAspectRatio,
+                Qt.SmoothTransformation,
+            )
+
+            qualified = self.qualified_sizes.get(path)
+
+            if qualified is not None:
+                self.qualified_sizes[path] = QSize(
+                    max(1, int(qualified.width() * factor)),
+                    max(1, int(qualified.height() * factor)),
+                )
+
+    def advance(self):
+        if not self.paths:
+            return
+
+        # Finish the current qualified decode batch before
+        # scheduling another. Old pixels remain visible.
+        waiting = False
+
+        for path in self.batch:
+            state = self.ordered.states.get(path)
+
+            if state is None or state[0] == "Blocked":
+                self.images.pop(path, None)
+                self.qualified_sizes.pop(path, None)
+                self.completed.add(path)
+                continue
+
+            requested = self.ordered.preview_request_size
+            qualified = self.ordered.preview_cache_sizes.get(path)
+            image = self.ordered.preview_images.get(path)
+
+            if (
+                image is not None
+                and not image.isNull()
+                and qualified is not None
+                and qualified.width() >= requested.width()
+                and qualified.height() >= requested.height()
+            ):
+                previous = self.images.get(path)
+
+                reduced = image.scaled(
+                    self.size,
+                    Qt.KeepAspectRatio,
+                    Qt.SmoothTransformation,
+                )
+
+                if (
+                    previous is None
+                    or reduced.width() * reduced.height()
+                        >= previous.width() * previous.height()
+                ):
+                    self.images[path] = reduced
+
+                    self.qualified_sizes[path] = QSize(
+                        min(
+                            qualified.width(),
+                            self.size.width(),
+                        ),
+                        min(
+                            qualified.height(),
+                            self.size.height(),
+                        ),
+                    )
+
+                self.completed.add(path)
+                self.failed_sizes.pop(path, None)
+
+            elif (
+                self.ordered.preview_failure_sizes.get(path)
+                == requested
+            ):
+                self.failed_sizes[path] = QSize(self.size)
+                self.completed.add(path)
+
+            else:
+                waiting = True
+
+        if waiting:
+            return
+
+        self.enforce_pixel_budget()
+
+        # Prioritize sources with no pixels over optional
+        # quality upgrades to an already-visible composition.
+        missing = []
+        upgrades = []
+
+        for path in self.paths:
+            state = self.ordered.states.get(path)
+
+            if state is None or state[0] != "Ready":
+                continue
+
+            if self.failed_sizes.get(path) == self.size:
+                continue
+
+            if path not in self.images:
+                missing.append(path)
+
+            elif not self.sufficient(path):
+                upgrades.append(path)
+
+        self.batch = tuple(
+            (missing or upgrades)[:self.BATCH_SIZE]
+        )
+
+        if not self.batch:
+            return
+
+        self.ordered.request_preview_images(
+            self.batch,
+            self.size,
+        )
+
+    def image(self, path):
+        state = self.ordered.states.get(path)
+
+        if state is None or state[0] != "Ready":
+            return None
+
+        image = self.images.get(path)
+
+        if image is not None:
+            return image
+
+        return self.ordered.preview_image(path)
+
+
 class OrderedImages(QWidget):
     """One ordered selection with inspection and bounded asynchronous thumbnails.
 
@@ -217,7 +489,12 @@ class OrderedImages(QWidget):
         self.items = {}
         self.thumbnails = OrderedDict()
         self.preview_images = OrderedDict()
-        self.preview_unavailable = set()
+        self.composition_stream = CompositionPreviewStream(self)
+        self.preview_requests = ()
+        self.preview_request_size = QSize(1280, 720)
+        self.preview_cache_sizes = {}
+        self.preview_failure_sizes = {}
+        self.active_preview_size = QSize()
         self.preview_items = {}
         self.loading_large_preview = False
         self.unavailable = set()
@@ -265,12 +542,35 @@ class OrderedImages(QWidget):
         return [self.images.item(i).data(Qt.UserRole) for i in range(self.images.count())]
 
     def add_paths(self, paths):
+        from kim_preview import (
+            logical_absolute,
+            physical_target_key,
+        )
+
+        known_entries = set()
+
+        for existing in self.items:
+            try:
+                known_entries.add(
+                    physical_target_key(existing)
+                )
+            except OSError:
+                # Stale entries remain in the ordered inventory
+                # and cannot authorize a new publication.
+                continue
+
         for input_path in paths:
-            # Resolve parent aliases, leaving the final entry for no-follow checks.
-            path = Path(os.path.abspath(os.fspath(input_path)))
-            path = str(path.parent.resolve() / path.name)
+            path = logical_absolute(input_path)
+
             if path in self.items:
                 continue
+
+            key = physical_target_key(path)
+
+            if key in known_entries:
+                continue
+
+            known_entries.add(key)
             if self.max_images is not None and self.images.count() >= self.max_images:
                 break
             item = QListWidgetItem()
@@ -302,7 +602,12 @@ class OrderedImages(QWidget):
             self.states.pop(path, None)
             self.thumbnails.pop(path, None)
             self.preview_images.pop(path, None)
-            self.preview_unavailable.discard(path)
+            self.composition_stream.images.pop(path, None)
+            self.composition_stream.completed.discard(path)
+            self.composition_stream.qualified_sizes.pop(path, None)
+            self.composition_stream.failed_sizes.pop(path, None)
+            self.preview_cache_sizes.pop(path, None)
+            self.preview_failure_sizes.pop(path, None)
             self.unavailable.discard(path)
         self.resize_image_list()
         self.refresh_items()
@@ -319,10 +624,41 @@ class OrderedImages(QWidget):
             self.images.setCurrentRow(destination)
             self.refresh_items()
 
+    def use_expanding_image_list(self):
+        """Fill an ordered-image pane without stretching its toolbar."""
+        from PySide6.QtWidgets import QSizePolicy
+
+        self._expand_image_list = True
+
+        self.setSizePolicy(
+            QSizePolicy.Expanding,
+            QSizePolicy.Expanding,
+        )
+
+        self.images.setSizePolicy(
+            QSizePolicy.Expanding,
+            QSizePolicy.Expanding,
+        )
+
+        layout = self.layout()
+
+        for index in range(layout.count()):
+            item = layout.itemAt(index)
+
+            layout.setStretch(
+                index,
+                1 if item.widget() is self.images else 0,
+            )
+
+        self.resize_image_list()
+
     def resize_image_list(self):
-        if self.mode == 'slideshow':
-            self.images.setMinimumHeight(180)
+        if (
+            self.mode == 'slideshow'
+            or getattr(self, '_expand_image_list', False)
+        ):
             self.images.setMaximumHeight(16777215)
+            self.images.setMinimumHeight(180)
         else:
             self.images.setFixedHeight(
                 12 + min(4, max(1, self.images.count())) * 79
@@ -416,34 +752,121 @@ class OrderedImages(QWidget):
 
     def request_preview(self, path):
         self.preview_path = path
+
+        self.request_preview_images(
+            [path] if path else [],
+            QSize(1280, 720),
+        )
+
+    def request_preview_images(self, paths, size):
+        """Request protected preview pixels within a shared budget."""
+        import math
+
+        requested = tuple(
+            path for path in dict.fromkeys(paths)
+            if path in self.items
+        )[:40]
+
+        def resolution_bucket(value, minimum):
+            return min(
+                1280,
+                ((max(minimum, value) + 63) // 64) * 64,
+            )
+
+        width = resolution_bucket(size.width(), 192)
+        height = resolution_bucket(size.height(), 140)
+
+        maximum_pixels = 8 * 1024 * 1024
+
+        factor = min(
+            1.0,
+            math.sqrt(
+                maximum_pixels
+                / max(1, len(requested) * width * height)
+            ),
+        )
+
+        size = QSize(
+            max(1, int(width * factor)),
+            max(1, int(height * factor)),
+        )
+
+        if (
+            requested == self.preview_requests
+            and size == self.preview_request_size
+        ):
+            return
+
+        self.preview_requests = requested
+        self.preview_request_size = size
+
+        active = set(requested)
+
+        for path in tuple(self.preview_images):
+            if path not in active:
+                self.preview_images.pop(path, None)
+                self.preview_cache_sizes.pop(path, None)
+
+        for path in tuple(self.preview_failure_sizes):
+            if path not in active:
+                self.preview_failure_sizes.pop(path, None)
+
         self.queue_thumbnails()
+
+    def preview_image(self, path):
+        image = self.preview_images.get(path)
+
+        if image is not None and not image.isNull():
+            return image
+
+        return self.thumbnails.get(path)
+
+    def preview_is_unavailable(self, path):
+        if self.preview_image(path) is not None:
+            return False
+
+        return (
+            path in self.unavailable
+            and self.preview_failure_sizes.get(path)
+                == self.preview_request_size
+        )
+
+    def needs_large_preview(self, path):
+        if (
+            path not in self.items
+            or self.states[path][0] != "Ready"
+        ):
+            return False
+
+        size = self.preview_request_size
+
+        if self.preview_failure_sizes.get(path) == size:
+            return False
+
+        cached = self.preview_cache_sizes.get(path)
+
+        return not (
+            path in self.preview_images
+            and cached is not None
+            and cached.width() >= size.width()
+            and cached.height() >= size.height()
+        )
 
     def load_thumbnails(self):
         if self.stopped or self.thumbnail_worker is not None:
-            return
-
-        requested = self.preview_path
-        if (
-            self.mode == 'slideshow'
-            and requested in self.items
-            and self.states[requested][0] == 'Ready'
-            and requested not in self.preview_images
-            and requested not in self.preview_unavailable
-        ):
-            self.loading_large_preview = True
-            self.preview_items = {
-                requested: self.items[requested]
-            }
-            self.thumbnail_worker = ThumbnailWorker(
-                [requested], QSize(1280, 720), self
-            )
-            start_thumbnail_worker(self.thumbnail_worker, self.receive_large_preview, self.thumbnails_finished)
             return
 
         self.loading_large_preview = False
         viewport = self.images.viewport().rect()
         visible = [p for p, item in self.items.items()
                    if self.images.visualItemRect(item).intersects(viewport)]
+        provider = getattr(
+            self, "additional_visible_paths", None
+        )
+        if provider is not None:
+            visible = list(dict.fromkeys(
+                [*provider(), *visible]
+            ))
         paths = []
         for path in dict.fromkeys([self.preview_path, *visible]):
             if path not in self.items or path in self.unavailable or path in self.thumbnails:
@@ -454,6 +877,39 @@ class OrderedImages(QWidget):
             self.thumbnail_items = {path: self.items[path] for path in paths[:8]}
             self.thumbnail_worker = ThumbnailWorker(paths[:8], QSize(192, 140), self)
             start_thumbnail_worker(self.thumbnail_worker, self.receive_thumbnail, self.thumbnails_finished)
+            return
+
+        requested = [
+            path for path in self.preview_requests
+            if self.needs_large_preview(path)
+        ][:4]
+
+        if requested:
+            self.loading_large_preview = True
+
+            self.active_preview_size = QSize(
+                self.preview_request_size
+            )
+
+            self.preview_items = {
+                path: self.items[path]
+                for path in requested
+            }
+
+            self.thumbnail_worker = ThumbnailWorker(
+                requested,
+                self.active_preview_size,
+                self,
+            )
+
+            start_thumbnail_worker(
+                self.thumbnail_worker,
+                self.receive_large_preview,
+                self.thumbnails_finished,
+            )
+
+            return
+
 
     def receive_large_preview(self, path, image, stamp):
         if (
@@ -461,6 +917,12 @@ class OrderedImages(QWidget):
             or path not in self.items
             or self.states[path][0] != 'Ready'
             or self.items[path] is not self.preview_items.get(path)
+        ):
+            return
+
+        if (
+            path not in self.preview_requests
+            or self.active_preview_size != self.preview_request_size
         ):
             return
 
@@ -481,18 +943,25 @@ class OrderedImages(QWidget):
                 None
             )
             self.preview_images.pop(path, None)
-            self.preview_unavailable.add(path)
+            self.preview_cache_sizes.pop(path, None)
+            self.preview_failure_sizes[path] = QSize(
+                self.active_preview_size
+            )
             self.refresh_item(path)
             self.changed.emit()
         elif image.isNull() or stamp != details['stamp']:
-            self.preview_unavailable.add(path)
+            self.preview_failure_sizes[path] = QSize(
+                self.active_preview_size
+            )
         else:
             self.preview_images[path] = image
             self.preview_images.move_to_end(path)
 
-            # Only retain four large decoded previews.
-            while len(self.preview_images) > 4:
-                self.preview_images.popitem(last=False)
+            self.preview_cache_sizes[path] = QSize(
+                self.active_preview_size
+            )
+
+            self.preview_failure_sizes.pop(path, None)
 
         self.thumbnail_changed.emit(path)
 
@@ -545,6 +1014,168 @@ class OrderedImages(QWidget):
             self.idle.emit()
 
 
+from PySide6.QtCore import QAbstractTableModel, QModelIndex
+from PySide6.QtWidgets import (
+    QTableView, QStyledItemDelegate, QPlainTextEdit,
+)
+
+
+class CreationCaptionModel(QAbstractTableModel):
+    """Shared ordered caption inventory without per-row widgets."""
+
+    def __init__(self, owner, default_caption, parent=None):
+        super().__init__(parent)
+        self.owner = owner
+        self.default_caption = default_caption
+        self.paths = ()
+
+    def rowCount(self, parent=QModelIndex()):
+        return 0 if parent.isValid() else len(self.paths)
+
+    def columnCount(self, parent=QModelIndex()):
+        return 0 if parent.isValid() else 2
+
+    def headerData(self, section, orientation, role=Qt.DisplayRole):
+        if role != Qt.DisplayRole:
+            return None
+
+        if orientation == Qt.Horizontal:
+            return ("Image", "Caption")[section]
+
+        return section + 1
+
+    def data(self, index, role=Qt.DisplayRole):
+        if not index.isValid():
+            return None
+
+        path = self.paths[index.row()]
+
+        if index.column() == 0:
+            if role == Qt.ToolTipRole:
+                return path
+            if role in (Qt.DisplayRole, Qt.EditRole):
+                return Path(path).name
+
+        if index.column() == 1:
+            if role in (
+                Qt.DisplayRole,
+                Qt.EditRole,
+                Qt.ToolTipRole,
+            ):
+                return self.owner.captions_by_path.get(
+                    path,
+                    self.default_caption(path),
+                )
+
+        return None
+
+    def flags(self, index):
+        if not index.isValid():
+            return Qt.NoItemFlags
+
+        flags = Qt.ItemIsEnabled | Qt.ItemIsSelectable
+
+        if index.column() == 1:
+            flags |= Qt.ItemIsEditable
+
+        return flags
+
+    def setData(self, index, value, role=Qt.EditRole):
+        if (
+            role != Qt.EditRole
+            or not index.isValid()
+            or index.column() != 1
+        ):
+            return False
+
+        path = self.paths[index.row()]
+
+        self.owner.caption_changed(path, str(value))
+
+        self.dataChanged.emit(
+            index,
+            index,
+            [
+                Qt.DisplayRole,
+                Qt.EditRole,
+                Qt.ToolTipRole,
+            ],
+        )
+
+        return True
+
+    def set_paths(self, paths):
+        paths = tuple(paths)
+
+        if paths == self.paths:
+            return False
+
+        self.beginResetModel()
+        self.paths = paths
+        self.endResetModel()
+
+        return True
+
+
+class CreationCaptionDelegate(QStyledItemDelegate):
+    """Create a multiline editor only during active editing."""
+
+    def createEditor(self, parent, option, index):
+        editor = QPlainTextEdit(parent)
+        editor.setTabChangesFocus(True)
+        return editor
+
+    def setEditorData(self, editor, index):
+        editor.setPlainText(
+            index.data(Qt.EditRole) or ""
+        )
+
+    def setModelData(self, editor, model, index):
+        model.setData(
+            index,
+            editor.toPlainText(),
+            Qt.EditRole,
+        )
+
+
+class CreationCaptionView(QTableView):
+    """Shared Album/Gallery caption editing interface."""
+
+    def __init__(self, owner, *, filename_default=False):
+        super().__init__(owner)
+
+        self.caption_model = CreationCaptionModel(
+            owner,
+            (lambda path: Path(path).name)
+            if filename_default
+            else (lambda path: ""),
+            self,
+        )
+
+        self.setModel(self.caption_model)
+
+        self.setItemDelegateForColumn(
+            1,
+            CreationCaptionDelegate(self),
+        )
+
+        self.horizontalHeader().setSectionResizeMode(
+            QHeaderView.Stretch
+        )
+
+        self.verticalHeader().setDefaultSectionSize(36)
+        self.setAlternatingRowColors(True)
+        self.setMinimumHeight(100)
+        self.setWordWrap(False)
+
+        self.setAccessibleName(
+            "Per-image captions"
+        )
+
+    def set_paths(self, paths):
+        return self.caption_model.set_paths(paths)
+
+
 class OrderedImageDialog(QDialog):
     """Delay closing until the owned inspection/thumbnail threads have stopped."""
 
@@ -556,6 +1187,231 @@ class OrderedImageDialog(QDialog):
         self.ordered.changed.connect(
             lambda: self.source_notice.set_sources(self.ordered.ordered_paths()))
 
+    def bind_creation_updates(self, update):
+        """Coalesce inspection notifications into bounded UI updates."""
+        from PySide6.QtCore import QTimer
+
+        timer = QTimer(self)
+        timer.setSingleShot(True)
+        timer.setInterval(35)
+        timer.timeout.connect(update)
+
+        self._creation_update_timer = timer
+
+        def schedule(*_):
+            if getattr(self, "finish_result", None) is not None:
+                return
+
+            if hasattr(self, "create"):
+                self.create.setEnabled(False)
+
+            if not timer.isActive():
+                timer.start()
+
+        self.ordered.changed.connect(schedule)
+
+    def creation_selection_status(self):
+        """Return the common inventory and readiness observations."""
+        paths = self.ordered.ordered_paths()
+        ready, blocked, pending = self.ordered.counts()
+
+        if self.ordered.worker is not None and not pending:
+            pending = 1
+
+        return paths, ready, blocked, pending
+
+    def set_creation_review_preview(self, widget):
+        self._creation_review_preview = widget
+
+    def creation_review_pixmap(self):
+        from PySide6.QtGui import QPixmap
+
+        widget = getattr(
+            self, "_creation_review_preview", None
+        )
+
+        if widget is None:
+            widget = getattr(self, "preview", None)
+
+        if widget is None:
+            return QPixmap()
+
+        getter = getattr(widget, "pixmap", None)
+
+        if callable(getter):
+            pixmap = getter()
+
+            if pixmap is not None and not pixmap.isNull():
+                return QPixmap(pixmap)
+
+        # ImageCanvas owns its painted image rather than
+        # exposing QLabel.pixmap().
+        if widget.isVisible():
+            return widget.grab()
+
+        return QPixmap()
+
+    def configure_creation_renderer(self, renderer):
+        """Register the operation-specific reusable renderer."""
+        self._creation_renderer = renderer
+
+    def render_creation_preview(self, target):
+        renderer = getattr(self, "_creation_renderer", None)
+
+        if renderer is None:
+            return False
+
+        renderer(target)
+        return True
+
+    def render_preview_method(self, target):
+        """Render a QLabel-based operation directly at target size.
+
+        Existing renderers retain their specialized geometry,
+        settings and shared preview requests.
+        """
+        original = self.preview
+
+        try:
+            self.preview = target
+            self.update_preview()
+        finally:
+            self.preview = original
+
+    def creation_stream(self, paths, width, height, key=None):
+        stream = self.ordered.composition_stream
+
+        stream.configure(
+            paths,
+            width,
+            height,
+            key,
+        )
+
+        stream.advance()
+        return stream
+
+    def configure_responsive_preview(self, widget, update):
+        """Schedule bounded rendering when a creation preview resizes."""
+        from PySide6.QtCore import QTimer
+        from PySide6.QtWidgets import QSizePolicy
+
+        self._responsive_preview = widget
+        self.set_creation_review_preview(widget)
+
+        if (
+            widget is getattr(self, "preview", None)
+            and callable(getattr(self, "update_preview", None))
+        ):
+            self.configure_creation_renderer(
+                self.render_preview_method
+            )
+
+        widget.setMinimumWidth(0)
+        widget.setSizePolicy(
+            QSizePolicy.Ignored,
+            QSizePolicy.Ignored,
+        )
+
+        self._creation_preview_timer = QTimer(self)
+        self._creation_preview_timer.setSingleShot(True)
+        self._creation_preview_timer.timeout.connect(update)
+
+        widget.installEventFilter(self)
+
+    def eventFilter(self, watched, event):
+        from PySide6.QtCore import QEvent
+
+        if (
+            watched is getattr(self, "_responsive_preview", None)
+            and event.type() == QEvent.Resize
+        ):
+            self._creation_preview_timer.start(80)
+
+        return super().eventFilter(watched, event)
+
+    def prepare_composition_preview(self, paths, width, height):
+        self.ordered.request_preview_images(
+            paths,
+            QSize(
+                max(192, int(width)),
+                max(140, int(height)),
+            ),
+        )
+
+    def schedule_creation_preview(self, *_):
+        """Coalesce thumbnail completion and preview repaint requests."""
+        if getattr(self, "_creation_review_active", False):
+            return
+
+        timer = getattr(
+            self,
+            "_creation_preview_timer",
+            None,
+        )
+
+        if timer is not None and not timer.isActive():
+            timer.start(35)
+
+    @staticmethod
+    def preview_page_geometry(widget, page_width, page_height):
+        """Fit a real page aspect ratio into the available preview."""
+        width, height = OrderedImageDialog.preview_canvas_size(
+            widget
+        )
+
+        aspect = page_width / page_height
+
+        fitted_width = min(
+            width,
+            max(1, int(height * aspect)),
+        )
+
+        fitted_height = max(
+            1,
+            int(fitted_width / aspect),
+        )
+
+        return fitted_width, fitted_height
+
+    @staticmethod
+    def preview_canvas_size(widget):
+        """Return a bounded canvas that fits its actual widget."""
+        rect = widget.contentsRect()
+
+        return (
+            min(1600, max(1, rect.width() - 8)),
+            min(1200, max(1, rect.height() - 8)),
+        )
+
+    @staticmethod
+    def paint_fitted_thumbnail(painter, thumbnail, cell):
+        """Paint a cached image without distorting its aspect ratio."""
+        if thumbnail is None or thumbnail.isNull():
+            return False
+
+        if cell.width() <= 0 or cell.height() <= 0:
+            return False
+
+        scale = min(
+            cell.width() / thumbnail.width(),
+            cell.height() / thumbnail.height(),
+        )
+
+        width = thumbnail.width() * scale
+        height = thumbnail.height() * scale
+
+        target = QRectF(
+            cell.center().x() - width / 2,
+            cell.center().y() - height / 2,
+            width,
+            height,
+        )
+
+        painter.drawImage(target, thumbnail)
+
+        return True
+
     def creation_splitter_layout(self):
         """Create the common ordered-images and settings panes."""
         from PySide6.QtWidgets import QSplitter
@@ -566,10 +1422,18 @@ class OrderedImageDialog(QDialog):
         outer.addWidget(splitter, 1)
 
         panes = []
-        for _ in range(2):
+        for index in range(2):
             pane = QWidget()
             layout = QVBoxLayout(pane)
-            layout.setContentsMargins(0, 0, 0, 0)
+
+            layout.setContentsMargins(
+                0 if index == 0 else 8,
+                0,
+                8 if index == 0 else 0,
+                0,
+            )
+
+            layout.setSpacing(8)
             splitter.addWidget(pane)
             panes.append(layout)
 
@@ -578,42 +1442,86 @@ class OrderedImageDialog(QDialog):
         splitter.setSizes([440, 660])
         return outer, splitter, panes[0], panes[1]
 
-    def update_creation_readiness(self, extensions, validate_settings=None):
-        ready, blocked, pending = self.ordered.counts()
-        paths = self.ordered.ordered_paths()
-        count = len(paths)
-        noun = 'image' if count == 1 else 'images'
-        self.count.setText(f'{count} selected {noun}')
+    def update_creation_readiness(
+        self,
+        extensions=(),
+        validate_settings=None,
+        *,
+        directory_target=None,
+    ):
+        paths, ready, blocked, pending = (
+            self.creation_selection_status()
+        )
 
-        problem = ''
+        count = len(paths)
+        noun = "image" if count == 1 else "images"
+
+        count_widget = getattr(self, "count", None)
+
+        if count_widget is None:
+            count_widget = self.selection_status
+
+        count_widget.setText(
+            f"{count} selected {noun}"
+            + (
+                f" · {ready} ready · "
+                f"{blocked} blocked · {pending} inspecting"
+                if blocked or pending
+                else ""
+            )
+        )
+
+        problem = ""
         valid = True
         self.displayed_target = None
 
         try:
-            requested, candidate = creation_output(
-                self.output.text(), extensions, paths
-            )
-            if requested != candidate:
-                problem = f'Output exists. Proposed filename: {candidate}'
+            if directory_target is not None:
+                candidate, collision = directory_target()
+
+                if collision:
+                    problem = (
+                        "Folder already exists. Proposed name: "
+                        + candidate.name
+                    )
+
             else:
-                problem = f'Planned output: {candidate}'
+                requested, candidate = creation_output(
+                    self.output.text(),
+                    extensions,
+                    paths,
+                )
+
+                if requested != candidate:
+                    problem = (
+                        "Output exists. Proposed filename: "
+                        + str(candidate)
+                    )
+
             if validate_settings is not None:
                 validate_settings()
+
             self.displayed_target = str(candidate)
+
         except (OSError, ValueError) as exc:
             problem = str(exc)
             valid = False
 
         if blocked:
-            problem = 'Remove or replace blocked images.'
+            problem = "Remove or replace blocked images."
         elif pending:
-            problem = 'Inspecting selected images…'
+            problem = "Inspecting selected images…"
         elif not ready:
-            problem = 'Add at least one image.'
+            problem = "Add at least one image."
 
         self.status.setText(problem)
+        self.status.setVisible(bool(problem))
+
         self.create.setEnabled(
-            valid and bool(ready) and not blocked and not pending
+            valid
+            and bool(ready)
+            and not blocked
+            and not pending
         )
 
     def approve_creation_target(self):
@@ -637,19 +1545,24 @@ class OrderedImageDialog(QDialog):
 
         return current_target
 
-    def review_creation_file(self, action, target, extensions, details=()):
+    def review_creation_file(
+        self, action, target, extensions, details=(),
+        *, directory_output=False
+    ):
         from PySide6.QtWidgets import (
             QDialog, QVBoxLayout, QHBoxLayout, QFormLayout,
-            QLabel, QLineEdit, QPushButton, QListWidget,
-            QListWidgetItem, QFileDialog,
+            QLabel, QLineEdit, QListWidget,
+            QListWidgetItem,
         )
         from PySide6.QtGui import QIcon, QPixmap
-        from kim_review_ui import review_title, review_buttons
+        from kim_review_ui import (
+            DestinationControls, review_title, review_buttons,
+        )
 
         paths = tuple(self.ordered.ordered_paths())
         dialog = QDialog(self)
         dialog.setWindowTitle(review_title(action))
-        dialog.resize(780, 580)
+        dialog.resize(1100, 720)
         layout = QVBoxLayout(dialog)
 
         layout.addWidget(QLabel(
@@ -657,38 +1570,304 @@ class OrderedImageDialog(QDialog):
         ))
 
         images = QListWidget(dialog)
-        images.setIconSize(QSize(100, 76))
+        images.setIconSize(QSize(96, 70))
+        images.setUniformItemSizes(True)
+        images.setAlternatingRowColors(True)
         images.setAccessibleName('Approved image order')
 
         for index, path in enumerate(paths, 1):
             item = QListWidgetItem(f'{index}. {Path(path).name}')
             item.setToolTip(path)
+            item.setSizeHint(QSize(100, 77))
             thumbnail = self.ordered.thumbnails.get(path)
             if thumbnail is not None and not thumbnail.isNull():
                 item.setIcon(QIcon(QPixmap.fromImage(thumbnail)))
             images.addItem(item)
 
-        layout.addWidget(images, 1)
+        from PySide6.QtWidgets import QSplitter, QSizePolicy
+
+        review_splitter = QSplitter(Qt.Horizontal, dialog)
+        review_splitter.setChildrenCollapsible(False)
+
+        images.setSizePolicy(
+            QSizePolicy.Expanding,
+            QSizePolicy.Expanding,
+        )
+
+        images.setMinimumHeight(220)
+        images.setMaximumHeight(16777215)
+
+        review_splitter.addWidget(images)
+
+        from PySide6.QtWidgets import QWidget
+        from PySide6.QtCore import QEvent, QTimer, QObject
+
+        right_panel = QWidget(dialog)
+        right_layout = QVBoxLayout(right_panel)
+        right_layout.setContentsMargins(8, 0, 0, 0)
+
+        summary_form = QFormLayout()
+
+        gallery_mode = hasattr(
+            self, "gallery_scroll"
+        )
+
+        if gallery_mode:
+            summary_form.setFieldGrowthPolicy(
+                QFormLayout.AllNonFixedFieldsGrow
+            )
+
+        for label, value in details:
+            field = QLabel(str(value))
+            field.setWordWrap(True)
+            field.setTextInteractionFlags(
+                Qt.TextSelectableByMouse
+            )
+            if gallery_mode:
+                field.setTextFormat(Qt.PlainText)
+                field.setSizePolicy(
+                    QSizePolicy.Expanding,
+                    QSizePolicy.Preferred,
+                )
+                field.setMinimumWidth(
+                    field.fontMetrics().horizontalAdvance(
+                        str(value)
+                    ) + 8
+                ) if label == "Resolution:" else None
+
+            summary_form.addRow(label, field)
+
+        right_layout.addLayout(summary_form)
+
+        preview_heading = QLabel("Output preview")
+        right_layout.addWidget(preview_heading)
+
+        review_preview = QLabel(right_panel)
+
+        review_preview.setAlignment(Qt.AlignCenter)
+        review_preview.setMinimumSize(180, 180)
+        review_preview.setSizePolicy(
+            QSizePolicy.Ignored,
+            QSizePolicy.Ignored,
+        )
+
+        review_preview.setAccessibleName(
+            "Configured output preview"
+        )
+
+        if gallery_mode:
+            from PySide6.QtWidgets import QScrollBar
+
+            self._gallery_review_status = QLabel(
+                right_panel
+            )
+
+            right_layout.addWidget(
+                self._gallery_review_status
+            )
+
+            gallery_review_row = QHBoxLayout()
+            gallery_review_row.setSpacing(2)
+
+            review_preview.setAlignment(
+                Qt.AlignTop | Qt.AlignLeft
+            )
+
+            gallery_review_row.addWidget(
+                review_preview, 1
+            )
+
+            self._gallery_review_scroll = QScrollBar(
+                Qt.Vertical, right_panel
+            )
+
+            self._gallery_review_scroll.setAccessibleName(
+                "Review gallery preview position"
+            )
+
+            gallery_review_row.addWidget(
+                self._gallery_review_scroll
+            )
+
+            right_layout.addLayout(
+                gallery_review_row, 1
+            )
+
+        else:
+            right_layout.addWidget(review_preview, 1)
+
+        review_timer = QTimer(dialog)
+        review_timer.setSingleShot(True)
+        review_timer.setInterval(60)
+
+        selected_source_mode = bool(
+            getattr(self, "tiff", False)
+        )
+
+        class ReviewResizeFilter(QObject):
+            def eventFilter(filter_self, watched, event):
+                if event.type() == QEvent.Resize:
+                    review_timer.start()
+
+                elif (
+                    gallery_mode
+                    and event.type() == QEvent.Wheel
+                ):
+                    scroll = self._gallery_review_scroll
+                    delta = event.angleDelta().y()
+
+                    if delta:
+                        steps = max(
+                            1, abs(delta) // 120
+                        )
+
+                        scroll.setValue(
+                            scroll.value()
+                            + (
+                                -steps
+                                if delta > 0
+                                else steps
+                            ) * scroll.singleStep()
+                        )
+
+                        event.accept()
+                        return True
+
+                return False
+
+        resize_filter = ReviewResizeFilter(dialog)
+        review_preview.installEventFilter(resize_filter)
+
+        def render_review(*_):
+            if selected_source_mode:
+                row = images.currentRow()
+
+                if not 0 <= row < len(paths):
+                    row = 0
+
+                if not paths:
+                    return
+
+                path = paths[row]
+                width, height = self.preview_canvas_size(
+                    review_preview
+                )
+
+                self.prepare_composition_preview(
+                    [path], width * 2, height * 2
+                )
+
+                details = self.ordered.states[path][2]
+
+                description = (
+                    f"Source {row + 1} of {len(paths)}"
+                    f" · {Path(path).name}"
+                )
+
+                if details:
+                    description += (
+                        f" · {details['width']} × "
+                        f"{details['height']} px"
+                    )
+
+                if row == 0:
+                    description += " · First source"
+
+                preview_heading.setText(description)
+
+                image = self.ordered.preview_image(path)
+
+                if image is None or image.isNull():
+                    review_preview.setText(
+                        "Preview unavailable"
+                        if self.ordered.preview_is_unavailable(path)
+                        else "Loading preview…"
+                    )
+                    return
+
+                review_preview.setPixmap(
+                    QPixmap.fromImage(image).scaled(
+                        QSize(width, height),
+                        Qt.KeepAspectRatio,
+                        Qt.SmoothTransformation,
+                    )
+                )
+
+            elif self.render_creation_preview(review_preview):
+                preview_heading.setText(
+                    "Output layout preview"
+                )
+
+            else:
+                # Playback-specific consumers retain their
+                # qualified source pixels and frame geometry.
+                pixmap = self.creation_review_pixmap()
+
+                if not pixmap.isNull():
+                    review_preview.setPixmap(
+                        pixmap.scaled(
+                            review_preview.contentsRect().size(),
+                            Qt.KeepAspectRatio,
+                            Qt.SmoothTransformation,
+                        )
+                    )
+                else:
+                    review_preview.setText(
+                        "Preview unavailable"
+                    )
+
+        review_timer.timeout.connect(render_review)
+
+        def schedule_review(*_):
+            if not review_timer.isActive():
+                review_timer.start()
+
+        self.ordered.thumbnail_changed.connect(
+            schedule_review
+        )
+
+        images.currentRowChanged.connect(schedule_review)
+
+        if gallery_mode:
+            self._gallery_review_scroll.valueChanged.connect(
+                schedule_review
+            )
+
+        if paths:
+            images.setCurrentRow(0)
+
+        review_timer.start()
+
+        review_splitter.addWidget(right_panel)
+        review_splitter.setStretchFactor(0, 2)
+        review_splitter.setStretchFactor(1, 3)
+        review_splitter.setSizes([420, 630])
+
+        layout.addWidget(review_splitter, 1)
+
 
         form = QFormLayout()
-        for name, value in details:
-            form.addRow(name, QLabel(str(value)))
 
         filename = QLineEdit(Path(target).name)
         filename.setReadOnly(True)
-        form.addRow('Filename:', filename)
+        form.addRow(
+            'Folder name:' if directory_output else 'Filename:',
+            filename,
+        )
         layout.addLayout(form)
 
         layout.addWidget(QLabel('Originals are not being changed.'))
-        layout.addWidget(QLabel('Destination'))
-
-        destination_row = QHBoxLayout()
-        directory = QLineEdit(str(Path(target).parent))
-        directory.setReadOnly(True)
-        destination_row.addWidget(directory, 1)
-        choose = QPushButton('Change Destination…')
-        destination_row.addWidget(choose)
-        layout.addLayout(destination_row)
+        destination_controls = DestinationControls(
+            str(Path(target).parent),
+            str(Path(target).parent),
+            'Choose output directory',
+            editable=False,
+            allow_beside=False,
+            parent=dialog,
+            preserve_alias=True,
+        )
+        directory = destination_controls.entry
+        layout.addWidget(destination_controls)
 
         status = QLabel()
         status.setWordWrap(True)
@@ -696,18 +1875,79 @@ class OrderedImageDialog(QDialog):
         layout.addWidget(status)
 
         approved = None
+        reviewed_plan = None
 
         def validate():
+            nonlocal reviewed_plan
+
             try:
-                requested, candidate = creation_output(
-                    str(Path(directory.text()) / filename.text()),
-                    extensions, paths,
-                )
+                if directory_output:
+                    from kim_process import validate_publication_component
+
+                    validate_publication_component(
+                        filename.text(), error_type=ValueError
+                    )
+
+                    from kim_destination import validate_shared_directory
+
+                    parent = Path(
+                        validate_shared_directory(
+                            directory.text(),
+                            preserve_alias=True,
+                        )
+                    )
+
+                    if (
+                        not parent.is_dir()
+                        or not os.access(parent, os.W_OK | os.X_OK)
+                    ):
+                        raise ValueError(
+                            'Choose an existing writable parent directory.'
+                        )
+
+                    candidate = parent / filename.text()
+                    requested = candidate
+
+                    if os.path.lexists(candidate):
+                        raise ValueError(
+                            'Gallery folder already exists. '
+                            'Change the destination or return to settings.'
+                        )
+                else:
+                    requested, candidate = creation_output(
+                        str(Path(directory.text()) / filename.text()),
+                        extensions, paths,
+                    )
                 if requested != candidate:
                     raise ValueError(
                         'Output already exists. Change the destination '
                         'or return to settings.'
                     )
+                from kim_composition import (
+                    freeze_composition,
+                    verify_composition,
+                )
+
+                if (
+                    reviewed_plan is None
+                    or reviewed_plan["target"] != str(candidate)
+                ):
+                    observations = {
+                        path: self.ordered.states[path][2]["stamp"]
+                        for path in paths
+                    }
+
+                    reviewed_plan = freeze_composition(
+                        paths,
+                        candidate,
+                        observations=observations,
+                    )
+
+                    if directory_output:
+                        reviewed_plan["output_kind"] = "directory"
+                else:
+                    verify_composition(reviewed_plan)
+
                 status.clear()
                 apply.setEnabled(True)
                 return str(candidate)
@@ -727,16 +1967,11 @@ class OrderedImageDialog(QDialog):
             if not self.ordered.validate_sources():
                 status.setText('Source images changed. Return to settings.')
                 return
-            approved = candidate
+            approved = (
+                reviewed_plan
+            )
             dialog.accept()
 
-        def change_destination():
-            chosen = QFileDialog.getExistingDirectory(
-                dialog, 'Choose output directory', directory.text()
-            )
-            if chosen:
-                directory.setText(chosen)
-                validate()
 
         footer = QHBoxLayout()
         apply, _, _ = review_buttons(
@@ -744,16 +1979,52 @@ class OrderedImageDialog(QDialog):
             back=lambda: dialog.done(131),
         )
         layout.addLayout(footer)
-        choose.clicked.connect(change_destination)
+        def destination_failed(message):
+            status.setText(message)
+            apply.setEnabled(False)
+
+        def destination_submitted(selected):
+            destination_controls.set_current(selected)
+            validate()
+
+        destination_controls.edited.connect(
+            lambda: apply.setEnabled(False)
+        )
+        destination_controls.validation_failed.connect(
+            destination_failed
+        )
+        destination_controls.submitted.connect(
+            destination_submitted
+        )
 
         validate()
-        result = dialog.exec()
+        configuration_timer = getattr(
+            self, "_creation_preview_timer", None
+        )
+
+        if configuration_timer is not None:
+            configuration_timer.stop()
+
+        self._creation_review_active = True
+
+        try:
+            result = dialog.exec()
+        finally:
+            self._creation_review_active = False
+            review_timer.stop()
+
+            if gallery_mode:
+                del self._gallery_review_scroll
+                del self._gallery_review_status
+
+            self.ordered.thumbnail_changed.disconnect(
+                schedule_review
+            )
+
+            self.schedule_creation_preview()
         dialog.deleteLater()
         return approved if result == QDialog.Accepted else None
 
-    def fit_images(self):
-        self.layout().activate()
-        self.resize(self.width(), self.sizeHint().height())
 
     def done(self, result):
         if self.finish_result is not None:
@@ -789,12 +2060,11 @@ class SlideshowDialog(OrderedImageDialog):
     """Ordered image selection for the existing MP4 renderer."""
 
     def __init__(
-        self, destination, seconds, frame_size,
+        self, seconds, frame_size,
         fps, background, output, paths
     ):
         super().__init__()
 
-        self.destination = Path(destination)
         self.max_images = 200
 
         from PySide6.QtWidgets import (
@@ -837,6 +2107,10 @@ class SlideshowDialog(OrderedImageDialog):
         preview_row = QVBoxLayout()
 
         self.slide_preview = QLabel('Select an image')
+
+        self.set_creation_review_preview(
+            self.slide_preview
+        )
         self.slide_preview.setObjectName('slideshowSelectedPreview')
         self.slide_preview.setAccessibleName(
             'Selected slideshow image preview'
@@ -923,7 +2197,12 @@ class SlideshowDialog(OrderedImageDialog):
             self.size.addItem(label, value)
 
         size_index = self.size.findData(frame_size)
-        self.size.setCurrentIndex(max(0, size_index))
+
+        if size_index < 0:
+            self.size.addItem(frame_size, frame_size)
+            size_index = self.size.count() - 1
+
+        self.size.setCurrentIndex(size_index)
         form.addRow('Video size', self.size)
 
         self.fps = QSpinBox()
@@ -993,6 +2272,7 @@ class SlideshowDialog(OrderedImageDialog):
 
         output_row = QHBoxLayout()
         self.output = QLineEdit()
+        self.output.setCursorPosition(0)
         self.output.setPlaceholderText(
             'Choose a new MP4 filename'
         )
@@ -1017,7 +2297,7 @@ class SlideshowDialog(OrderedImageDialog):
         self.create = buttons.button(
             QDialogButtonBox.Ok
         )
-        self.create.setText('Review Changes')
+        configure_review_button(self.create)
         self.create.setEnabled(False)
 
         self.add_source_notice(layout)
@@ -1030,7 +2310,7 @@ class SlideshowDialog(OrderedImageDialog):
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
 
-        self.ordered.changed.connect(self.update_controls)
+        self.bind_creation_updates(self.update_controls)
         self.ordered.changed.connect(self.refresh_slide_preview)
         self.ordered.thumbnail_changed.connect(self.refresh_slide_preview)
         self.ordered.images.currentRowChanged.connect(
@@ -1146,12 +2426,7 @@ class SlideshowDialog(OrderedImageDialog):
 
         self.ordered.request_preview(path)
 
-        thumbnail = self.ordered.preview_images.get(path)
-
-        if thumbnail is not None:
-            self.ordered.preview_images.move_to_end(path)
-        else:
-            thumbnail = self.ordered.thumbnails.get(path)
+        thumbnail = self.ordered.preview_image(path)
 
         if thumbnail is None or thumbnail.isNull():
             self.slide_preview.setPixmap(QPixmap())
@@ -1161,7 +2436,7 @@ class SlideshowDialog(OrderedImageDialog):
 
             if status == 'Blocked':
                 message = 'Image unavailable'
-            elif path in self.ordered.unavailable:
+            elif self.ordered.preview_is_unavailable(path):
                 message = 'Preview unavailable'
             else:
                 message = 'Loading preview…'
@@ -1458,31 +2733,6 @@ class SlideshowDialog(OrderedImageDialog):
         )
 
 
-    def review_slideshow(self):
-        self.stop_slideshow_preview()
-
-        paths = tuple(self.ordered_paths())
-        duration = len(paths) * self.seconds.value()
-
-        approved = self.review_creation_file(
-            'Create a video slideshow',
-            self.output.text().strip(),
-            ('mp4',),
-            (
-                ('Images:', len(paths)),
-                ('Total duration:',
-                 f'{duration // 60:02d}:{duration % 60:02d}'),
-                ('Video size:', self.size.currentText()),
-                ('Frame rate:', f'{self.fps.value()} fps'),
-                ('Format:', 'MP4 / H.264, silent video'),
-            ),
-        )
-
-        if approved is None:
-            return False
-
-        self.output.setText(approved)
-        return True
 
     def accept(self):
         self.update_controls()
@@ -1493,8 +2743,6 @@ class SlideshowDialog(OrderedImageDialog):
         if not self.create.isEnabled():
             return
 
-        if not self.review_slideshow():
-            return
 
         color = (
             self.custom_color.text().strip()
@@ -1502,52 +2750,73 @@ class SlideshowDialog(OrderedImageDialog):
             else self.background.currentData()
         )
 
-        values = [
-            str(self.seconds.value()),
-            self.size.currentData(),
-            str(self.fps.value()),
-            color,
-            self.output.text().strip(),
-            *self.ordered_paths(),
-        ]
+        from kim_composition import validate_slideshow_settings
+
+        paths = self.ordered.ordered_paths()
+
+        settings = {
+            "seconds": self.seconds.value(),
+            "size": self.size.currentData(),
+            "fps": self.fps.value(),
+            "background": color,
+        }
 
         try:
-            self.destination.write_bytes(
-                b''.join(
-                    os.fsencode(value) + b'\0'
-                    for value in values
-                )
+            width, height, duration = validate_slideshow_settings(
+                settings, len(paths)
             )
-
-        except OSError as exc:
-            QMessageBox.critical(
-                self,
-                'Cannot save slideshow settings',
-                str(exc),
-            )
+        except ValueError as exc:
+            self.summary.setText(str(exc))
             return
 
+        self.stop_slideshow_preview()
+
+        plan = self.review_creation_file(
+            'Slideshow',
+            self.output.text().strip(),
+            ('mp4',),
+            (
+                ('Images:', len(paths)),
+                ('Slide duration:', f'{settings["seconds"]} seconds'),
+                ('Video size:', f'{width} × {height}'),
+                ('Frame rate:', f'{settings["fps"]} FPS'),
+                ('Background:', color),
+                ('Duration:', f'{duration} seconds'),
+                ('Encoding:', 'H.264 / Rec. 709'),
+            ),
+        )
+
+        if plan is None:
+            return
+
+        plan["settings"] = settings
+        self.approved_composition = plan
         self.done(QDialog.Accepted)
+        return
 
 
 class AnimatedImageDialog(OrderedImageDialog):
     """Approve source order and settings; preview never encodes or publishes."""
 
-    def __init__(self, destination, starting_dir, paths, *, output='', delay=100,
+    def __init__(self, starting_dir, paths, *, output='', delay=100,
                  loops=0, animation_format='gif', canvas_mode='fit'):
         super().__init__()
-        self.destination = Path(destination)
         self.frame_index = 0
         self.completed_cycles = 0
         self.sequence = ()
         self.setWindowTitle('KIMng - Create animated image')
-        self.setMinimumWidth(640)
-        self.resize(720, 400)
-        layout = QVBoxLayout(self)
-        layout.setSpacing(6)
-        layout.addWidget(QLabel('Images play in the order shown. Drag to rearrange.'))
-        self.ordered = OrderedImages(self, mode='animation')
-        layout.addWidget(self.ordered)
+        self.setMinimumWidth(880)
+        self.resize(1120, 740)
+        outer, splitter, left, layout = (
+            self.creation_splitter_layout()
+        )
+
+        self.ordered = OrderedImages(
+            self, mode='animation'
+        )
+
+        self.ordered.use_expanding_image_list()
+        left.addWidget(self.ordered, 1)
 
         form = QFormLayout()
         self.format = QComboBox()
@@ -1616,6 +2885,7 @@ class AnimatedImageDialog(OrderedImageDialog):
         form.addRow('Loop count (0 = infinite):', self.loops)
         self.output = QLineEdit(output or str(Path(starting_dir) / (
             'animated.gif' if animation_format == 'gif' else 'animated.png')))
+        self.output.setCursorPosition(0)
         self.browse = QPushButton('Browse…')
         output_row = QHBoxLayout()
         output_row.addWidget(self.output, 1)
@@ -1628,13 +2898,22 @@ class AnimatedImageDialog(OrderedImageDialog):
         layout.addWidget(explanation)
         self.summary = QLabel()
         self.summary.setWordWrap(True)
-        layout.addWidget(self.summary)
+        left.addWidget(self.summary)
 
-        preview_row = QHBoxLayout()
+        preview_row = QVBoxLayout()
         self.canvas = ImageCanvas(self)
         self.canvas.setAccessibleName('Animated Image sequence preview')
-        self.canvas.setFixedSize(192, 140)
-        preview_row.addWidget(self.canvas)
+        from PySide6.QtWidgets import QSizePolicy
+
+        self.canvas.setMinimumSize(240, 180)
+
+        self.canvas.setSizePolicy(
+            QSizePolicy.Expanding,
+            QSizePolicy.Expanding,
+        )
+
+        self.set_creation_review_preview(self.canvas)
+        preview_row.addWidget(self.canvas, 1)
         preview_controls = QVBoxLayout()
         note = QLabel('Sequence and timing preview. Final encoding may differ.')
         note.setWordWrap(True)
@@ -1648,15 +2927,14 @@ class AnimatedImageDialog(OrderedImageDialog):
         for button in (self.play, self.pause, self.restart):
             playback.addWidget(button)
         preview_controls.addLayout(playback)
-        preview_controls.addStretch(1)
-        preview_row.addLayout(preview_controls, 1)
-        layout.addLayout(preview_row)
+        preview_row.addLayout(preview_controls)
+        layout.addLayout(preview_row, 1)
         buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         style_button_box(buttons)
         self.create = buttons.button(QDialogButtonBox.Ok)
-        self.create.setText('Review Changes')
-        self.add_source_notice(layout)
-        layout.addWidget(buttons)
+        configure_review_button(self.create)
+        self.add_source_notice(outer)
+        outer.addWidget(buttons)
 
         self.preview_timer = QTimer(self)
         self.preview_timer.timeout.connect(self.advance_preview)
@@ -1685,8 +2963,7 @@ class AnimatedImageDialog(OrderedImageDialog):
         self.format.currentIndexChanged.connect(self.change_format)
         self.canvas_mode.currentIndexChanged.connect(self.change_canvas_mode)
         self.output.textChanged.connect(self.update_controls)
-        self.ordered.changed.connect(self.sequence_changed)
-        self.ordered.resized.connect(self.fit_images)
+        self.bind_creation_updates(self.sequence_changed)
         self.ordered.thumbnail_changed.connect(self.thumbnail_ready)
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
@@ -1695,7 +2972,6 @@ class AnimatedImageDialog(OrderedImageDialog):
         self.update_interval()
         self.ordered.add_paths(paths)
         self.sequence_changed()
-        self.fit_images()
 
     def ordered_paths(self):
         return self.ordered.ordered_paths()
@@ -1772,21 +3048,39 @@ class AnimatedImageDialog(OrderedImageDialog):
             unit = 'Source' if any_multi else 'Frame'
             self.frame_position.setText(f'{unit} {self.frame_index + 1} of {len(self.sequence)}')
             self.canvas.setToolTip(path)
+            thumbnail = self.ordered.preview_image(path)
+
             if multi:
                 count = str(details['frames']) if not details['animated_png'] else 'multiple'
                 self.canvas.message = f'Multi-frame source ({count} frames).\nSequence preview unavailable for this source.'
             elif status == 'Blocked':
                 self.canvas.message = reason
-            elif path in self.ordered.thumbnails:
-                self.canvas.image = self.ordered.thumbnails[path]
+            elif thumbnail is not None and not thumbnail.isNull():
+                self.canvas.image = thumbnail
                 if self.format.currentData() == 'apng':
                     self.canvas.image = self.apng_preview(self.canvas.image, details)
-                self.ordered.thumbnails.move_to_end(path)
-            elif path in self.ordered.unavailable:
+            elif self.ordered.preview_is_unavailable(path):
                 self.canvas.message = 'Preview unavailable.\nNo safe thumbnail decoder; export validation is independent.'
             else:
                 self.canvas.message = 'Loading frame preview…'
-            self.ordered.request_preview(path)
+            count = len(self.sequence)
+
+            requested = [
+                self.sequence[
+                    (self.frame_index + offset) % count
+                ]
+                for offset in range(min(4, count))
+            ]
+
+            self.ordered.preview_path = path
+
+            self.ordered.request_preview_images(
+                requested,
+                QSize(
+                    min(960, max(192, self.canvas.width())),
+                    min(720, max(140, self.canvas.height())),
+                ),
+            )
         self.canvas.update()
 
     def apng_canvas_size(self):
@@ -1954,6 +3248,22 @@ class AnimatedImageDialog(OrderedImageDialog):
             return
         self.preview_timer.stop()
         extension = 'gif' if self.format.currentData() == 'gif' else 'png'
+
+        settings = {
+            "format": self.format.currentData(),
+            "delay": self.delay.value(),
+            "loops": self.loops.value(),
+            "canvas_mode": self.canvas_mode.currentData(),
+        }
+
+        from kim_composition import validate_animation_settings
+
+        try:
+            validate_animation_settings(settings)
+        except ValueError as exc:
+            self.summary.setText(str(exc))
+            return
+
         target = self.review_creation_file(
             'Animated image', target, (extension,),
             (
@@ -1961,85 +3271,28 @@ class AnimatedImageDialog(OrderedImageDialog):
                 ('Images:', len(self.sequence)),
                 ('Frame delay:', f'{self.delay.value() / 100:.2f} seconds'),
                 ('Loops:', self.loops.value() or 'Infinite'),
+                (
+                    ('Canvas:', self.canvas_mode.currentText())
+                    if settings["format"] == "apng"
+                    else ('Canvas:', 'Original frame geometry')
+                ),
             ),
         )
         if target is None:
             self.update_controls()
             return
-        values = [self.format.currentData(), str(self.delay.value()),
-                  str(self.loops.value()), target]
-        if self.format.currentData() == 'apng':
-            values.append(self.canvas_mode.currentData())
-        values.extend(self.ordered_paths())
-        try:
-            self.destination.write_bytes(b''.join(os.fsencode(value) + b'\0' for value in values))
-        except OSError as exc:
-            QMessageBox.critical(self, 'Cannot save Animated Image settings', str(exc))
-            return
+        target["settings"] = settings
+        self.approved_composition = target
         self.done(QDialog.Accepted)
+        return
 
     def done(self, result):
         self.preview_timer.stop()
         super().done(result)
 
 
-def animation_dialog(arguments):
-    if len(arguments) < 8:
-        return 2
-    destination, starting_dir, count_text, animation_format, delay, loops, output, *paths = arguments
-    canvas_mode = 'fit'
-    if paths[:1] == ['--canvas-mode']:
-        if len(paths) < 3 or paths[1] not in ('fit', 'fill', 'preserve'):
-            return 2
-        _, canvas_mode, *paths = paths
-    try:
-        if (int(count_text) != len(paths) or not paths or animation_format not in ('gif', 'apng')
-                or not 0 <= int(delay) <= 65535 or not 0 <= int(loops) <= 65535):
-            return 2
-    except ValueError:
-        return 2
-    app = QApplication.instance() or QApplication(sys.argv)
-    dialog = AnimatedImageDialog(destination, starting_dir, paths, output=output,
-                                 delay=delay, loops=loops, animation_format=animation_format,
-                                 canvas_mode=canvas_mode)
-    return 0 if dialog.exec() == QDialog.Accepted else 130
 
 
-def slideshow_dialog(arguments):
-    if len(arguments) < 9:
-        return 2
-
-    destination, starting_dir, count_text, seconds, size, fps, background, output, *files = arguments
-
-    try:
-        count = int(count_text)
-
-        if (
-            count != len(files)
-            or not 1 <= count <= 200
-        ):
-            return 2
-
-    except ValueError:
-        return 2
-
-    app = QApplication.instance() or QApplication(sys.argv)
-
-    dialog = SlideshowDialog(
-        destination,
-        seconds,
-        size,
-        fps,
-        background,
-        output,
-        files,
-    )
-
-    return (
-        0
-        if dialog.exec() == QDialog.Accepted
-        else 130
-    )
 
 
 class CreationImages(OrderedImages):
@@ -2071,7 +3324,7 @@ class CreationImages(OrderedImages):
 
 
 def creation_output(text, extensions, paths):
-    """Validate a requested derivative like Bash prepare_derived_target.
+    """Validate a requested create-only derivative destination.
 
     Plan the exact destination before approval; exclusive publication remains with the action. Return both the
     requested path and an advisory numbered path for display before approval.
@@ -2086,10 +3339,15 @@ def creation_output(text, extensions, paths):
             requested = requested.with_name(requested.name + '.' + extensions[0])
     else:
         raise ValueError('Choose an output filename.')
-    parent = requested.parent.resolve()
+    from kim_preview import (
+        logical_absolute,
+        physical_target_key,
+    )
+
+    requested = Path(logical_absolute(requested))
+    parent = requested.parent
     if not parent.is_dir() or not os.access(parent, os.W_OK | os.X_OK):
         raise ValueError('Choose an existing, writable output directory.')
-    requested = parent / requested.name
     if any(char in str(requested) for char in ('\n', '\r', '\0')):
         raise ValueError('Output filenames cannot contain line breaks or NUL.')
     if requested.exists():
@@ -2098,31 +3356,22 @@ def creation_output(text, extensions, paths):
             source = os.stat(path, follow_symlinks=False)
             if (source.st_dev, source.st_ino) == (stamp.st_dev, stamp.st_ino):
                 raise ValueError('Output cannot replace a selected image.')
-    candidate = requested
-    number = 1
-    while os.path.lexists(candidate):
-        candidate = requested.with_name(f'{requested.stem}_{number}{requested.suffix.lower()}')
-        number += 1
+    from kim_destination import reserve_numbered_destination
+    candidate, _ = reserve_numbered_destination(
+        lambda number: requested if number == 0 else requested.with_name(
+            f'{requested.stem}_{number}{requested.suffix.lower()}'),
+        physical_target_key, set(),
+    )
     return requested, candidate
 
 
-def write_creation_settings(dialog, destination, values):
-    try:
-        if any('\0' in value for value in values):
-            raise ValueError('Settings cannot contain NUL.')
-        Path(destination).write_bytes(b''.join(os.fsencode(value) + b'\0' for value in values))
-    except (OSError, ValueError) as exc:
-        QMessageBox.warning(dialog, 'Cannot approve creation settings', str(exc))
-        return False
-    return True
 
 
 class GalleryDialog(OrderedImageDialog):
-    def __init__(self, destination, starting_dir, paths):
+    def __init__(self, starting_dir, paths):
         super().__init__()
         # KIMNG_GALLERY_CAPTIONS_PREVIEW_V1
         self.captions_by_path = {}
-        self.destination = destination
         self.setWindowTitle('KIMng - Create an HTML gallery')
         from PySide6.QtWidgets import QSizePolicy
         self.setMinimumWidth(800)
@@ -2132,26 +3381,7 @@ class GalleryDialog(OrderedImageDialog):
         )
 
         self.ordered = CreationImages(self, 'HTML Gallery')
-        self.ordered.setSizePolicy(
-            QSizePolicy.Expanding, QSizePolicy.Expanding
-        )
-        self.ordered.images.setSizePolicy(
-            QSizePolicy.Expanding, QSizePolicy.Expanding
-        )
-
-        def expand_image_list(*_):
-            self.ordered.images.setMinimumHeight(180)
-            self.ordered.images.setMaximumHeight(16777215)
-
-        self.ordered.resized.connect(expand_image_list)
-        expand_image_list()
-
-        ordered_layout = self.ordered.layout()
-        for index in range(ordered_layout.count()):
-            item = ordered_layout.itemAt(index)
-            ordered_layout.setStretch(
-                index, 1 if item.widget() is self.ordered.images else 0
-            )
+        self.ordered.use_expanding_image_list()
 
         left_layout.addWidget(self.ordered, 1)
         self.count = QLabel()
@@ -2174,52 +3404,115 @@ class GalleryDialog(OrderedImageDialog):
                                 ('Image resolution:', self.resolution)):
             form.addRow(caption, widget)
         self.parent_directory = QLineEdit(starting_dir)
+        self.parent_directory.setCursorPosition(0)
         browse = QPushButton('Browse…')
         row = QHBoxLayout()
         row.addWidget(self.parent_directory, 1)
         row.addWidget(browse)
-        form.addRow('Parent directory:', row)
+        form.addRow('Save in:', row)
         self.folder_name = QLineEdit(self.safe_folder_name(self.title.text()))
-        form.addRow('Gallery folder name:', self.folder_name)
-        self.target_label = QLabel()
-        self.target_label.setTextFormat(Qt.PlainText)
-        self.target_label.setWordWrap(True)
-        self.target_label.setTextInteractionFlags(Qt.TextSelectableByMouse)
-        form.addRow('Destination:', self.target_label)
+        form.addRow('Folder name:', self.folder_name)
+        self.displayed_target = None
         self.status = QLabel()
         self.status.setWordWrap(True)
         self.status.setTextFormat(Qt.PlainText)
         layout.addWidget(self.status)
 
-        layout.addWidget(QLabel('Image captions'))
-        self.caption_table = QTableWidget(0, 2)
-        self.caption_table.setHorizontalHeaderLabels(
-            ['Image', 'Caption']
+        from PySide6.QtWidgets import (
+            QTabWidget, QScrollBar,
         )
-        self.caption_table.horizontalHeader().setSectionResizeMode(
-            QHeaderView.Stretch
-        )
-        self.caption_table.setMinimumHeight(100)
-        self.caption_table.verticalHeader().setDefaultSectionSize(36)
-        layout.addWidget(self.caption_table, 1)
 
-        layout.addWidget(QLabel('Gallery preview'))
+        self.gallery_tabs = QTabWidget()
+        self.gallery_tabs.setDocumentMode(True)
+
+        layout.addWidget(self.gallery_tabs, 1)
+
+        # Preview uses a bounded viewport rather than a
+        # pixmap representing the entire gallery.
+        preview_panel = QWidget()
+        preview_layout = QVBoxLayout(preview_panel)
+        preview_layout.setContentsMargins(0, 4, 0, 0)
+
+        self.gallery_preview_status = QLabel()
+        self.gallery_preview_status.setWordWrap(True)
+
+        preview_layout.addWidget(
+            self.gallery_preview_status
+        )
+
+        preview_row = QHBoxLayout()
+        preview_row.setContentsMargins(0, 0, 0, 0)
+        preview_row.setSpacing(2)
+
         self.preview = QLabel()
-        self.preview.setAlignment(Qt.AlignCenter)
-        self.preview.setMinimumHeight(140)
-        self.preview.setMaximumHeight(180)
-        self.preview.setMinimumWidth(0)
-        self.preview.setSizePolicy(
-            QSizePolicy.Ignored, QSizePolicy.Preferred
-        )
+        self.preview.setAlignment(Qt.AlignTop | Qt.AlignLeft)
+        self.preview.setMinimumSize(160, 220)
         self.preview.setAccessibleName(
-            'Approximate HTML gallery theme and layout preview'
+            "Scrollable gallery layout preview"
         )
-        layout.addWidget(self.preview)
+
+        preview_row.addWidget(self.preview, 1)
+
+        self.gallery_scroll = QScrollBar(Qt.Vertical)
+        self.gallery_scroll.setAccessibleName(
+            "Gallery preview rows"
+        )
+
+        preview_row.addWidget(self.gallery_scroll)
+        preview_layout.addLayout(preview_row, 1)
+
+        self.gallery_tabs.addTab(
+            preview_panel,
+            "Gallery preview",
+        )
+
+        self.caption_table = CreationCaptionView(
+            self,
+            filename_default=True,
+        )
+
+        self.caption_table.setMaximumHeight(16777215)
+
+        caption_panel = QWidget()
+        caption_layout = QVBoxLayout(caption_panel)
+        caption_layout.setContentsMargins(0, 4, 0, 0)
+
+        instruction = QLabel(
+            "Double-click a caption to edit it."
+        )
+        caption_layout.addWidget(instruction)
+        caption_layout.addWidget(self.caption_table, 1)
+
+        self.gallery_tabs.addTab(
+            caption_panel,
+            "Edit captions",
+        )
+
+        self.configure_responsive_preview(
+            self.preview,
+            self.update_preview,
+        )
+
+        self.gallery_scroll.valueChanged.connect(
+            self.schedule_creation_preview
+        )
+
+        self.gallery_tabs.currentChanged.connect(
+            self.schedule_creation_preview
+        )
+
+        self.author.textChanged.connect(
+            self.schedule_creation_preview
+        )
+
+        self.gallery_tabs.setCurrentIndex(0)
+
+        self.configure_caption_thumbnails()
+
         buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         style_button_box(buttons)
         self.create = buttons.button(QDialogButtonBox.Ok)
-        self.create.setText('Create')
+        configure_review_button(self.create)
         self.add_source_notice(outer)
         outer.addWidget(buttons)
         self.folder_edited = False
@@ -2230,8 +3523,8 @@ class GalleryDialog(OrderedImageDialog):
         browse.clicked.connect(self.choose_parent)
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
-        self.ordered.changed.connect(self.selection_changed)
-        self.ordered.thumbnail_changed.connect(self.update_preview)
+        self.bind_creation_updates(self.selection_changed)
+        self.ordered.thumbnail_changed.connect(self.schedule_creation_preview)
         self.theme.currentIndexChanged.connect(self.update_preview)
         self.columns.valueChanged.connect(self.update_preview)
         self.title.textChanged.connect(self.update_preview)
@@ -2240,31 +3533,20 @@ class GalleryDialog(OrderedImageDialog):
 
 
     def selection_changed(self, *_):
-        paths = self.ordered.ordered_paths()
-        for path in tuple(self.captions_by_path):
-            if path not in paths:
-                del self.captions_by_path[path]
+        paths = tuple(self.ordered.ordered_paths())
 
-        self.caption_table.setRowCount(len(paths))
-        for row, path in enumerate(paths):
-            entry = QTableWidgetItem(Path(path).name)
-            entry.setFlags(entry.flags() & ~Qt.ItemIsEditable)
-            entry.setToolTip(path)
-            self.caption_table.setItem(row, 0, entry)
-            editor = QPlainTextEdit()
-            editor.setPlaceholderText('Caption shown below image')
-            editor.setPlainText(
-                self.captions_by_path.get(path, Path(path).name)
-            )
-            editor.textChanged.connect(
-                lambda p=path, e=editor:
-                    self.caption_changed(p, e.toPlainText())
-            )
-            self.caption_table.setCellWidget(row, 1, editor)
-            self.caption_table.setRowHeight(row, 65)
+        if paths != getattr(self, "_caption_inventory", None):
+            self._caption_inventory = paths
+            active = set(paths)
+
+            for path in tuple(self.captions_by_path):
+                if path not in active:
+                    del self.captions_by_path[path]
+
+            self.caption_table.set_paths(paths)
+            self.update_preview()
 
         self.update_controls()
-        self.update_preview()
 
     def caption_changed(self, path, text):
         if path in self.ordered.ordered_paths():
@@ -2272,75 +3554,308 @@ class GalleryDialog(OrderedImageDialog):
             self.update_preview()
 
     def update_preview(self, *_):
-        """Approximate layout using existing, bounded thumbnail cache."""
+        """Render a bounded, scrollable representative gallery."""
+        from PySide6.QtCore import QSignalBlocker
+        import math
+
+        reviewing = getattr(
+            self, "_creation_review_active", False
+        )
+
+        if (
+            not reviewing
+            and self.gallery_tabs.currentIndex() != 0
+        ):
+            return
+
         paths = self.ordered.ordered_paths()
-        dark = self.theme.currentData() == 'dark'
-        background = QColor('#121417' if dark else '#f6f7f8')
-        foreground = QColor('#f0f2f3' if dark else '#242932')
+
+        scroll = (
+            self._gallery_review_scroll
+            if reviewing
+            and hasattr(self, "_gallery_review_scroll")
+            else self.gallery_scroll
+        )
+
+        width, height = self.preview_canvas_size(
+            self.preview
+        )
+
+        dark = self.theme.currentData() == "dark"
+
+        background = QColor(
+            "#121417" if dark else "#f6f7f8"
+        )
+        foreground = QColor(
+            "#f0f2f3" if dark else "#242932"
+        )
+        secondary = QColor(
+            "#aab0b8" if dark else "#626971"
+        )
+        placeholder = QColor(
+            "#292e34" if dark else "#e2e5e8"
+        )
 
         image = QImage(
-            540, 138, QImage.Format_ARGB32_Premultiplied
+            width,
+            height,
+            QImage.Format_ARGB32_Premultiplied,
         )
+
         image.fill(background)
+
         painter = QPainter(image)
-        painter.setRenderHint(QPainter.SmoothPixmapTransform, True)
-        painter.setPen(foreground)
 
-        title_font = painter.font()
-        title_font.setBold(True)
-        title_font.setPixelSize(12)
-        painter.setFont(title_font)
-        painter.drawText(
-            QRectF(10, 4, 520, 22),
-            Qt.AlignLeft | Qt.AlignVCenter,
-            painter.fontMetrics().elidedText(
-                self.title.text(), Qt.ElideRight, 520
-            ),
-        )
+        try:
+            painter.setRenderHint(
+                QPainter.SmoothPixmapTransform,
+                True,
+            )
 
-        visible = min(len(paths), self.columns.value(), 8)
-        if visible:
-            gap = 6.0
-            width = (520.0 - gap * (visible - 1)) / visible
-            for index, path in enumerate(paths[:visible]):
-                x = 10 + index * (width + gap)
-                cell = QRectF(x, 30, width, 78)
-                painter.fillRect(
-                    cell, QColor('#40454b' if dark else '#d2d6da')
+            margin = min(10, max(3, width // 32))
+            gap = min(8, max(1, width // 100))
+            header_height = 44
+
+            columns = max(1, self.columns.value())
+
+            gap = min(
+                gap,
+                max(
+                    0,
+                    (width - 2 * margin - columns)
+                    // max(1, columns - 1),
+                ),
+            )
+
+            cell_width = max(
+                1.0,
+                (
+                    width - 2 * margin
+                    - gap * (columns - 1)
+                ) / columns,
+            )
+
+            available_height = max(
+                1, height - header_height - margin
+            )
+
+            caption_height = 20
+
+            # Fit two rows where the viewport permits.
+            # Larger displays retain proportional images.
+            preferred_height = (
+                available_height
+                - 2 * caption_height
+                - gap
+            ) / 2
+
+            picture_height = min(
+                240.0,
+                max(32.0, cell_width * 0.75),
+                max(32.0, preferred_height),
+            )
+
+            row_height = (
+                picture_height + caption_height + gap
+            )
+
+            total_rows = (
+                (len(paths) + columns - 1) // columns
+            )
+
+            maximum_offset = max(
+                0,
+                math.ceil(
+                    total_rows * row_height
+                    - available_height
+                ),
+            )
+
+            with QSignalBlocker(scroll):
+                scroll.setRange(0, maximum_offset)
+                scroll.setPageStep(
+                    max(1, int(available_height))
                 )
-                thumb = self.ordered.thumbnails.get(path)
-                if thumb is not None and not thumb.isNull():
-                    scale = min(
-                        cell.width() / thumb.width(),
-                        cell.height() / thumb.height()
+                scroll.setSingleStep(
+                    max(8, int(row_height / 4))
+                )
+
+            offset = scroll.value()
+
+            first_row = int(offset / row_height)
+
+            last_row = min(
+                total_rows,
+                math.ceil(
+                    (offset + available_height)
+                    / row_height
+                ),
+            )
+
+            first = first_row * columns
+
+            last = min(
+                len(paths),
+                last_row * columns,
+            )
+
+            visible = paths[first:last]
+
+            # The same shared incremental preview stream
+            # used by Collage supports large visible grids
+            # without exceeding its retained-pixel budget.
+            stream = self.creation_stream(
+                visible,
+                max(64, int(cell_width * 2)),
+                max(64, int(picture_height * 2)),
+                key=("gallery", columns),
+            )
+
+            # Header and author.
+            font = painter.font()
+            font.setPixelSize(16)
+            font.setBold(True)
+
+            painter.setFont(font)
+            painter.setPen(foreground)
+
+            painter.drawText(
+                QRectF(
+                    margin,
+                    2,
+                    width - margin * 2,
+                    22,
+                ),
+                Qt.AlignCenter,
+                painter.fontMetrics().elidedText(
+                    self.title.text(),
+                    Qt.ElideRight,
+                    max(1, width - margin * 2),
+                ),
+            )
+
+            font.setBold(False)
+            font.setPixelSize(12)
+            painter.setFont(font)
+            painter.setPen(secondary)
+
+            painter.drawText(
+                QRectF(
+                    margin,
+                    24,
+                    width - margin * 2,
+                    17,
+                ),
+                Qt.AlignCenter,
+                painter.fontMetrics().elidedText(
+                    self.author.text(),
+                    Qt.ElideRight,
+                    max(1, width - margin * 2),
+                ),
+            )
+
+            font.setPixelSize(11)
+            painter.setFont(font)
+
+            painter.save()
+            painter.setClipRect(
+                QRectF(
+                    0,
+                    header_height,
+                    width,
+                    max(0, height - header_height),
+                )
+            )
+
+            for index, path in enumerate(visible):
+                row, column = divmod(index, columns)
+
+                x = margin + column * (
+                    cell_width + gap
+                )
+                y = (
+                    header_height
+                    + (first_row + row) * row_height
+                    - offset
+                )
+
+                cell = QRectF(
+                    x,
+                    y,
+                    cell_width,
+                    picture_height,
+                )
+
+                thumb = stream.image(path)
+
+                if thumb is None or thumb.isNull():
+                    painter.fillRect(cell, placeholder)
+                else:
+                    self.paint_fitted_thumbnail(
+                        painter, thumb, cell
                     )
-                    w = thumb.width() * scale
-                    h = thumb.height() * scale
-                    target = QRectF(
-                        cell.center().x() - w / 2,
-                        cell.center().y() - h / 2, w, h
-                    )
-                    painter.drawImage(target, thumb)
+
+                caption = self.captions_by_path.get(
+                    path,
+                    Path(path).name,
+                )
+
+                caption = " ".join(
+                    caption.splitlines()
+                )
+
+                caption = painter.fontMetrics().elidedText(
+                    caption,
+                    Qt.ElideRight,
+                    max(1, int(cell_width)),
+                )
 
                 painter.setPen(foreground)
-                font = painter.font()
-                font.setBold(False)
-                font.setPixelSize(8)
-                painter.setFont(font)
-                caption = self.captions_by_path.get(
-                    path, Path(path).name
-                )
-                caption = ' '.join(caption.splitlines())
+
                 painter.drawText(
-                    QRectF(x, 110, width, 20),
-                    Qt.AlignLeft | Qt.AlignVCenter,
-                    painter.fontMetrics().elidedText(
-                        caption, Qt.ElideRight, max(1, int(width))
+                    QRectF(
+                        x,
+                        cell.bottom() + 3,
+                        cell_width,
+                        caption_height - 3,
                     ),
+                    Qt.AlignHCenter
+                    | Qt.AlignTop,
+                    caption,
                 )
 
-        painter.end()
-        self.preview.setPixmap(QPixmap.fromImage(image))
+            painter.restore()
+
+        finally:
+            painter.end()
+
+        self.preview.setPixmap(
+            QPixmap.fromImage(image)
+        )
+
+        description = (
+            f"Layout preview: images {first + 1}–{last} "
+            f"of {len(paths)}"
+            if visible
+            else "Add images to preview the gallery"
+        )
+
+        if reviewing:
+            status = getattr(
+                self, "_gallery_review_status", None
+            )
+
+            if status is not None:
+                status.setText(description)
+        else:
+            self.gallery_preview_status.setText(
+                description
+            )
+
+        self.preview.setToolTip(
+            description
+            + ". Approximate HTML layout and appearance."
+        )
 
     @staticmethod
     def safe_folder_name(title):
@@ -2368,69 +3883,291 @@ class GalleryDialog(OrderedImageDialog):
         if (not raw_parent.strip() or any(c in raw_parent + name for c in ('\0', '\n', '\r'))
                 or not name.strip() or name in ('.', '..') or '/' in name):
             raise ValueError('Choose a parent directory and a single gallery folder name.')
-        parent = Path(os.path.abspath(os.path.expanduser(raw_parent.strip()))).resolve()
+        from kim_destination import validate_shared_directory
+
+        logical_parent = os.path.abspath(
+            os.path.expanduser(raw_parent.strip())
+        )
+
+        parent = Path(
+            validate_shared_directory(
+                logical_parent,
+                preserve_alias=True,
+            )
+        )
         if any(c in str(parent) for c in ('\0', '\n', '\r')):
             raise ValueError('Directory paths cannot contain line breaks or NUL.')
         if not parent.is_dir() or not os.access(parent, os.W_OK | os.X_OK):
             raise ValueError('Choose an existing, writable parent directory.')
-        candidate = parent / name
-        number = 1
-        while os.path.lexists(candidate):
-            candidate = parent / f'{name}_{number}'
-            number += 1
-        return candidate, number > 1
+        from kim_destination import reserve_numbered_destination
+        from kim_preview import physical_target_key
+
+        candidate, _ = reserve_numbered_destination(
+            lambda number: (
+                parent / name if number == 0
+                else parent / f"{name}_{number}"
+            ),
+            physical_target_key,
+            set(),
+        )
+
+        return candidate, candidate.name != name
 
     def update_controls(self, *_):
-        ready, blocked, pending = self.ordered.counts()
-        count = len(self.ordered.ordered_paths())
-        noun = 'image' if count == 1 else 'images'
-        self.count.setText(f'{count} selected {noun}')
-        problem = ''
-        try:
-            target, collision = self.gallery_target()
-            self.target_label.setText(str(target))
-            if collision:
-                problem = 'Folder name already exists. Proposed numbered destination shown above.'
-        except (OSError, ValueError) as exc:
-            self.target_label.clear()
-            self.status.setText(str(exc))
-            self.create.setEnabled(False)
-            return
-        if blocked:
-            problem = 'Remove or replace blocked images.'
-        elif pending:
-            problem = 'Inspecting selected images…'
-        elif not ready:
-            problem = 'Add at least one image.'
-        self.status.setText(problem)
-        self.create.setEnabled(bool(ready) and not blocked and not pending)
+        self.update_creation_readiness(
+            directory_target=self.gallery_target,
+        )
 
     def accept(self):
         if self.finish_result is not None:
             return
-        previous = self.target_label.text()
+        previous = self.displayed_target
         self.update_controls()
         if not self.create.isEnabled() or not self.ordered.validate_sources():
             return
-        if self.target_label.text() != previous:
-            self.status.setText('Destination changed. Review the numbered destination, then Create.')
+        if self.displayed_target != previous:
+            self.status.setText('Destination changed. Check the proposed folder name and review again.')
             return
-        # Freeze the displayed approval; Bash rejects a name taken afterward.
-        target = Path(self.target_label.text())
+        target = Path(self.displayed_target)
         paths = self.ordered.ordered_paths()
-        values = [
-            self.title.text(), self.author.text(),
-            str(self.columns.value()), self.theme.currentData(),
-            self.resolution.currentData(), str(target.parent),
-            target.name, str(len(paths)),
-        ]
-        values.extend(
-            self.captions_by_path.get(path, Path(path).name)
-            for path in paths
+
+        from kim_composition import validate_gallery_settings
+
+        settings = {
+            "title": self.title.text(),
+            "author": self.author.text(),
+            "columns": self.columns.value(),
+            "theme": self.theme.currentData(),
+            "resolution": int(self.resolution.currentData()),
+            "captions": tuple(
+                self.captions_by_path.get(path, Path(path).name)
+                for path in paths
+            ),
+        }
+
+        try:
+            validate_gallery_settings(settings, len(paths))
+        except ValueError as exc:
+            self.status.setText(str(exc))
+            return
+
+        plan = self.review_creation_file(
+            'HTML Gallery',
+            target,
+            (),
+            (
+                ('Gallery title:', settings["title"]),
+                ('Author:', settings["author"]),
+                ('Columns:', settings["columns"]),
+                ('Appearance:', self.theme.currentText()),
+                ('Resolution:', self.resolution.currentText()),
+                ('Images:', len(paths)),
+                ('Output:', 'Offline HTML gallery'),
+            ),
+            directory_output=True,
         )
-        values.extend(paths)
-        if write_creation_settings(self, self.destination, values):
-            self.done(QDialog.Accepted)
+
+        if plan is None:
+            return
+
+        plan["settings"] = settings
+        self.approved_composition = plan
+        self.done(QDialog.Accepted)
+        return
+
+
+    def eventFilter(self, watched, event):
+        from PySide6.QtCore import QEvent
+
+        if (
+            watched is getattr(self, "preview", None)
+            and event.type() == QEvent.Wheel
+            and hasattr(self, "gallery_scroll")
+        ):
+            delta = event.angleDelta().y()
+
+            if delta:
+                steps = max(1, abs(delta) // 120)
+
+                self.gallery_scroll.setValue(
+                    self.gallery_scroll.value()
+                    + (
+                        -steps if delta > 0 else steps
+                    ) * self.gallery_scroll.singleStep()
+                )
+
+                event.accept()
+                return True
+
+        return super().eventFilter(watched, event)
+
+
+    def caption_source_path(self, index):
+        """Map a caption row to its corresponding ordered source."""
+        paths = self.ordered.ordered_paths()
+        row = index.row()
+
+        if not 0 <= row < len(paths):
+            return None
+
+        path = paths[row]
+
+        # Do not associate an unrelated image with a caption
+        # if the model order and source order ever disagree.
+        filename = index.siblingAtColumn(0).data(
+            Qt.DisplayRole
+        )
+
+        if str(filename) not in (
+            Path(path).name, str(path)
+        ):
+            return None
+
+        return path
+
+    def visible_caption_paths(self):
+        """Return only the caption rows currently on screen."""
+        if (
+            getattr(self, "_creation_review_active", False)
+            or self.gallery_tabs.currentIndex() != 1
+            or not self.caption_table.isVisible()
+        ):
+            return ()
+
+        table = self.caption_table
+        model = table.model()
+
+        if model is None or not model.rowCount():
+            return ()
+
+        first = max(0, table.rowAt(0))
+        last = table.rowAt(
+            max(0, table.viewport().height() - 1)
+        )
+
+        if last < 0:
+            last = model.rowCount() - 1
+
+        paths = []
+
+        for row in range(
+            first,
+            min(last + 1, model.rowCount(), first + 32),
+        ):
+            path = self.caption_source_path(
+                model.index(row, 0)
+            )
+
+            if path is not None:
+                paths.append(path)
+
+        return tuple(paths)
+
+    def configure_caption_thumbnails(self):
+        from PySide6.QtCore import QObject, QEvent
+        from PySide6.QtWidgets import (
+            QStyledItemDelegate,
+            QStyleOptionViewItem,
+            QStyle,
+            QHeaderView,
+        )
+
+        dialog = self
+        table = self.caption_table
+
+        class CaptionImageDelegate(QStyledItemDelegate):
+            def initStyleOption(delegate, option, index):
+                super().initStyleOption(option, index)
+
+                path = dialog.caption_source_path(index)
+
+                if path is None:
+                    return
+
+                state = dialog.ordered.states.get(path)
+
+                if state is None or state[0] != "Ready":
+                    return
+
+                item = dialog.ordered.items.get(path)
+
+                if item is None:
+                    return
+
+                icon = item.icon()
+
+                if icon.isNull():
+                    return
+
+                option.icon = icon
+                option.decorationSize = QSize(88, 64)
+                option.decorationPosition = (
+                    QStyleOptionViewItem.Left
+                )
+
+                option.features |= (
+                    QStyleOptionViewItem.HasDecoration
+                )
+
+        class CaptionViewportFilter(QObject):
+            def eventFilter(filter_self, watched, event):
+                if event.type() in (
+                    QEvent.Resize,
+                    QEvent.Show,
+                ):
+                    dialog.ordered.queue_thumbnails()
+
+                return False
+
+        self.caption_image_delegate = (
+            CaptionImageDelegate(table)
+        )
+
+        table.setItemDelegateForColumn(
+            0, self.caption_image_delegate
+        )
+
+        table.setIconSize(QSize(88, 64))
+
+        header = table.verticalHeader()
+
+        header.setSectionResizeMode(QHeaderView.Fixed)
+        header.setDefaultSectionSize(74)
+        header.setMinimumSectionSize(74)
+
+        self.caption_viewport_filter = (
+            CaptionViewportFilter(table)
+        )
+
+        table.viewport().installEventFilter(
+            self.caption_viewport_filter
+        )
+
+        # The ordered inventory remains the sole owner of
+        # thumbnail decoding and caching.
+        self.ordered.additional_visible_paths = (
+            self.visible_caption_paths
+        )
+
+        table.verticalScrollBar().valueChanged.connect(
+            self.ordered.queue_thumbnails
+        )
+
+        self.gallery_tabs.currentChanged.connect(
+            self.ordered.queue_thumbnails
+        )
+
+        self.ordered.changed.connect(
+            self.ordered.queue_thumbnails
+        )
+
+        # Repaint the table when shared thumbnails arrive.
+        # No model reset, caption replacement or lost edits.
+        self.ordered.thumbnail_changed.connect(
+            lambda *_: table.viewport().update()
+            if table.isVisible() else None
+        )
+
 
 
 PRINT_LAYOUT_PRESETS = (
@@ -2447,19 +4184,22 @@ PRINT_LAYOUT_PRESETS = (
 class PrintLayoutDialog(OrderedImageDialog):
     """Output approval for the existing print and multi-page TIFF renderers."""
 
-    def __init__(self, destination, starting_dir, paths, *, tiff=False):
+    def __init__(self, starting_dir, paths, *, tiff=False):
         super().__init__()
-        self.destination = destination
         self.tiff = tiff
         self.extensions = ('tiff', 'tif') if tiff else ('pdf',)
         title = 'Multi-page TIFF' if tiff else 'Print Layout PDF'
         self.setWindowTitle('KIMng - Create ' + title)
-        self.setMinimumWidth(600)
-        layout = QVBoxLayout(self)
+        self.setMinimumWidth(880)
+        self.resize(1120, 740)
+        outer, splitter, left, layout = (
+            self.creation_splitter_layout()
+        )
         self.ordered = CreationImages(self, title)
-        layout.addWidget(self.ordered)
+        self.ordered.use_expanding_image_list()
+        left.addWidget(self.ordered, 1)
         self.count = QLabel()
-        layout.addWidget(self.count)
+        left.addWidget(self.count)
         if tiff:
             notice = QLabel(
                 'Images are combined into one multi-page TIFF '
@@ -2476,6 +4216,7 @@ class PrintLayoutDialog(OrderedImageDialog):
             self.preset.setCurrentIndex(2)
             form.addRow('Print layout:', self.preset)
         self.output = QLineEdit(str(Path(starting_dir) / ('multipage.tiff' if tiff else 'printlayout.pdf')))
+        self.output.setCursorPosition(0)
         browse = QPushButton('Browse…')
         row = QHBoxLayout()
         row.addWidget(self.output, 1)
@@ -2486,44 +4227,151 @@ class PrintLayoutDialog(OrderedImageDialog):
         self.status.setTextFormat(Qt.PlainText)
         layout.addWidget(self.status)
 
+        layout.addWidget(QLabel(
+            "Selected page preview"
+            if self.tiff
+            else "Page layout preview"
+        ))
+
+        if self.tiff:
+            self.page_details = QLabel()
+            self.page_details.setWordWrap(True)
+            self.page_details.setTextInteractionFlags(
+                Qt.TextSelectableByMouse
+            )
+            layout.addWidget(self.page_details)
+
+        self.preview = QLabel()
+        self.preview.setAlignment(Qt.AlignCenter)
+        self.preview.setMinimumHeight(220)
+        self.preview.setAccessibleName(
+            "Selected TIFF page preview"
+            if self.tiff
+            else "Approximate print-layout page preview"
+        )
+
+        layout.addWidget(self.preview, 1)
+
+        self.configure_responsive_preview(
+            self.preview,
+            self.update_preview,
+        )
+
         if not self.tiff:
-            # KIMNG_PRINT_LAYOUT_PREVIEW_V1
-            self.preview = QLabel()
-            self.preview.setAlignment(Qt.AlignCenter)
-            self.preview.setFixedHeight(165)
-            self.preview.setAccessibleName(
-                'Approximate print-layout first-page preview'
-            )
-            layout.addWidget(self.preview)
             self.preset.currentIndexChanged.connect(
-                self.update_preview
+                self.schedule_creation_preview
             )
-            self.ordered.thumbnail_changed.connect(
-                self.update_preview
+        else:
+            self.ordered.images.currentRowChanged.connect(
+                self.schedule_creation_preview
             )
-            self.ordered.changed.connect(self.update_preview)
+
+        self.ordered.thumbnail_changed.connect(
+            self.schedule_creation_preview
+        )
+
+        self.ordered.changed.connect(
+            self.schedule_creation_preview
+        )
+
         buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         style_button_box(buttons)
         self.create = buttons.button(QDialogButtonBox.Ok)
-        self.create.setText('Review Changes' if tiff else 'Create')
-        self.add_source_notice(layout)
-        layout.addWidget(buttons)
+        configure_review_button(self.create)
+        self.add_source_notice(outer)
+        outer.addWidget(buttons)
         browse.clicked.connect(self.choose_output)
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         self.output.textChanged.connect(self.update_controls)
-        self.ordered.changed.connect(self.update_controls)
-        self.ordered.resized.connect(self.fit_images)
+        self.bind_creation_updates(self.update_controls)
         self.ordered.add_paths(paths)
-        self.update_controls()
-        if not self.tiff:
-            self.update_preview()
-        self.fit_images()
 
+        if self.tiff and self.ordered.images.count():
+            self.ordered.images.setCurrentRow(0)
+        self.update_controls()
+        self.update_preview()
+
+
+    def update_tiff_preview(self):
+        paths = self.ordered.ordered_paths()
+
+        if not paths:
+            self.page_details.clear()
+            self.preview.clear()
+            self.preview.setText("Add images to preview")
+            return
+
+        row = self.ordered.images.currentRow()
+
+        if not 0 <= row < len(paths):
+            row = 0
+
+        path = paths[row]
+
+        details = self.ordered.states[path][2]
+
+        description = (
+            f"Source {row + 1} of {len(paths)}"
+            f" · {Path(path).name}"
+        )
+
+        if details is not None:
+            description += (
+                f"\n{details['width']} × "
+                f"{details['height']} px"
+            )
+
+            if details["frames"] > 1:
+                description += (
+                    f" · {details['frames']} frames"
+                )
+
+        if row == 0:
+            description += "\nFirst source in output order"
+
+        self.page_details.setText(description)
+
+        width, height = self.preview_canvas_size(
+            self.preview
+        )
+
+        self.prepare_composition_preview(
+            [path],
+            width * 2,
+            height * 2,
+        )
+
+        image = self.ordered.preview_image(path)
+
+        if image is None or image.isNull():
+            self.preview.clear()
+            self.preview.setText(
+                "Preview unavailable"
+                if self.ordered.preview_is_unavailable(path)
+                else "Loading preview…"
+            )
+            return
+
+        pixmap = QPixmap.fromImage(image)
+
+        self.preview.setPixmap(
+            pixmap.scaled(
+                QSize(width, height),
+                Qt.KeepAspectRatio,
+                Qt.SmoothTransformation,
+            )
+        )
+
+        self.preview.setToolTip(
+            f"Selected source {row + 1} of "
+            f"{len(paths)}: {Path(path).name}"
+        )
 
     def update_preview(self, *_):
         """Approximate first page using existing cached thumbnails."""
         if self.tiff:
+            self.update_tiff_preview()
             return
 
         # Match the seven existing kim_all print presets.
@@ -2540,21 +4388,29 @@ class PrintLayoutDialog(OrderedImageDialog):
         columns, rows, pw, ph = specs[self.preset.currentData()]
         paths = self.ordered.ordered_paths()
 
-        image = QImage(
-            520, 158, QImage.Format_ARGB32_Premultiplied
+        width, height = self.preview_page_geometry(
+            self.preview, pw, ph
         )
-        image.fill(QColor('#e2e2e2'))
+
+        image = QImage(
+            width,
+            height,
+            QImage.Format_ARGB32_Premultiplied,
+        )
+
+        image.fill(QColor("white"))
 
         painter = QPainter(image)
-        painter.setRenderHint(QPainter.SmoothPixmapTransform, True)
-
-        scale = min(500 / pw, 150 / ph)
-        width, height = pw * scale, ph * scale
+        painter.setRenderHint(
+            QPainter.SmoothPixmapTransform,
+            True,
+        )
 
         page = QRectF(
-            (520 - width) / 2,
-            (158 - height) / 2,
-            width, height,
+            1,
+            1,
+            width - 2,
+            height - 2,
         )
 
         painter.fillRect(page, QColor('white'))
@@ -2571,6 +4427,12 @@ class PrintLayoutDialog(OrderedImageDialog):
             height - 2 * margin - (rows - 1) * gap
         ) / rows
 
+        self.prepare_composition_preview(
+            paths[:columns * rows],
+            cell_width * 2,
+            cell_height * 2,
+        )
+
         for index, path in enumerate(paths[:columns * rows]):
             column = index % columns
             row = index // columns
@@ -2583,25 +4445,11 @@ class PrintLayoutDialog(OrderedImageDialog):
             )
 
             painter.fillRect(cell, QColor('#cccccc'))
-            thumb = self.ordered.thumbnails.get(path)
-
-            if thumb is not None and not thumb.isNull():
-                factor = min(
-                    cell.width() / thumb.width(),
-                    cell.height() / thumb.height(),
-                )
-
-                target_width = thumb.width() * factor
-                target_height = thumb.height() * factor
-
-                target = QRectF(
-                    cell.center().x() - target_width / 2,
-                    cell.center().y() - target_height / 2,
-                    target_width,
-                    target_height,
-                )
-
-                painter.drawImage(target, thumb)
+            self.paint_fitted_thumbnail(
+                painter,
+                self.ordered.preview_image(path),
+                cell,
+            )
 
         painter.end()
 
@@ -2639,37 +4487,44 @@ class PrintLayoutDialog(OrderedImageDialog):
             )
             if target is None:
                 return
-        values = ([] if self.tiff else [self.preset.currentData()])
-        values += [target, *self.ordered.ordered_paths()]
-        if write_creation_settings(self, self.destination, values):
+
+            self.approved_composition = target
             self.done(QDialog.Accepted)
+            return
+
+        if not self.tiff:
+            from kim_composition import validate_pdf_settings
+
+            settings = {
+                'layout': self.preset.currentData(),
+            }
+
+            validate_pdf_settings(
+                'print',
+                settings,
+                len(self.ordered.ordered_paths()),
+            )
+
+            plan = self.review_creation_file(
+                'Print PDF',
+                target,
+                self.extensions,
+                (
+                    ('Layout:', self.preset.currentText()),
+                    ('Selected images:', len(self.ordered.ordered_paths())),
+                    ('Order:', 'As displayed'),
+                ),
+            )
+
+            if plan is None:
+                return
+
+            plan['settings'] = settings
+            self.approved_composition = plan
+            self.done(QDialog.Accepted)
+            return
 
 
 class TiffJoinDialog(PrintLayoutDialog):
-    def __init__(self, destination, starting_dir, paths):
-        super().__init__(destination, starting_dir, paths, tiff=True)
-
-
-def main():
-    if len(sys.argv) >= 10 and sys.argv[1] == 'animate':
-        return animation_dialog(sys.argv[2:])
-    if len(sys.argv) >= 11 and sys.argv[1] == 'slideshow':
-        return slideshow_dialog(sys.argv[2:])
-    if len(sys.argv) < 6:
-        return 2
-    kind, result_path, starting_dir, count_text, *paths = sys.argv[1:]
-    try:
-        if int(count_text) != len(paths):
-            return 2
-    except ValueError:
-        return 2
-    dialog_type = {'gallery': GalleryDialog, 'print': PrintLayoutDialog, 'tiffjoin': TiffJoinDialog}.get(kind)
-    if dialog_type is None:
-        return 2
-    app = QApplication.instance() or QApplication(sys.argv)
-    dialog = dialog_type(result_path, starting_dir, paths)
-    return 0 if dialog.exec() == QDialog.Accepted else 130
-
-
-if __name__ == '__main__':
-    sys.exit(main())
+    def __init__(self, starting_dir, paths):
+        super().__init__(starting_dir, paths, tiff=True)

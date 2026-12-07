@@ -9,7 +9,6 @@ import json
 import os
 from pathlib import Path
 import struct
-import subprocess
 import sys
 import tempfile
 import time
@@ -59,10 +58,6 @@ def psd(path):
                      + b'\0' * 12 + struct.pack('>H', 0) + bytes(range(12)))
 
 
-def values(path):
-    data = path.read_bytes()
-    assert data.endswith(b'\0')
-    return [os.fsdecode(value) for value in data[:-1].split(b'\0')]
 
 
 def warnings(cache, records):
@@ -171,49 +166,169 @@ def preflight(root, jpg, png, first, second):
     print('PASS A–G: header detection, mixed inputs, count/removal, renamed PSD, false suffix, cached preflight')
 
 
-def shell_staging(root, selected):
-    source = (ROOT / 'src/bin/kim_all').read_text()
-    def function(name):
-        start = source.index(name + '() {')
-        return source[start:source.index('\n}\n', start) + 3]
-    harness = '\n'.join(function(name) for name in
-                        ('is_psd_source', 'enable_psd_sources', 'collect_publication_inputs'))
-    harness += '''
-set -euo pipefail
-KIMDIR="$1"; DISPATCHER_DIR="$2"; shift 2
-require_action_tools() { :; }
-for cmd in gallery contactsheet print tiffjoin animate slideshow album collage; do
-  unset KIM_PSD_CACHE
-  files=()
-  collect_publication_inputs files "$@"
-  [ "$KIM_PSD_CACHE" = "$KIMDIR/psd" ]
-  [ "${files[0]}" = "$1" ]
-done
-'''
-    subprocess.run(['bash', '-c', harness, 'check', str(root), str(ROOT / 'src/bin'), *selected],
-                   check=True, capture_output=True)
+
+def composition_staging(root, plan, selected):
+    import hashlib
+
+    from kim_composition import (
+        execute_composition,
+        verify_composition,
+    )
+    from kim_process import open_inspection_fd
+
+    def snapshot(path):
+        path = Path(path)
+        info = path.stat()
+
+        with os.fdopen(
+            open_inspection_fd(path), "rb"
+        ) as stream:
+            digest = hashlib.file_digest(
+                stream, "sha256"
+            ).digest()
+
+        return (
+            info.st_size,
+            info.st_atime_ns,
+            info.st_mtime_ns,
+            info.st_ctime_ns,
+            digest,
+        )
+
+    verify_composition(plan)
+
+    assert [
+        entry["source"]
+        for entry in plan["sources"]
+    ] == selected
+
+    before = {
+        path: snapshot(path)
+        for path in selected
+    }
+
+    target = Path(plan["target"])
+
+    assert not target.exists()
+
+    class StopBeforeRendering(Exception):
+        pass
+
+    captured = []
+
+    def intercept(inputs, output):
+        assert len(inputs) == len(selected)
+
+        for prepared, original in zip(inputs, selected):
+            prepared = Path(prepared)
+            original = Path(original)
+
+            assert prepared.is_file()
+            assert prepared != original
+            assert Path(output).parent in prepared.parents
+
+            if advisory.source_advisories([original]):
+                with prepared.open("rb") as stream:
+                    signature = stream.read(4)
+
+                assert signature in (
+                    b"II*\x00",
+                    b"MM\x00*",
+                    b"II+\x00",
+                    b"MM\x00+",
+                ), (
+                    "PSD was not normalized to private TIFF",
+                    prepared,
+                    signature,
+                )
+            else:
+                assert prepared.name == original.name
+                assert snapshot(prepared)[-1] == before[str(original)][-1]
+
+            captured.append(prepared)
+
+        raise StopBeforeRendering()
+
+    try:
+        execute_composition(plan, intercept)
+    except StopBeforeRendering:
+        pass
+    else:
+        raise AssertionError("Renderer interception did not execute")
+
+    assert len(captured) == len(selected)
+    assert not target.exists()
+    assert not list(root.glob(".kimng-stage.*"))
+
+    for path in selected:
+        assert snapshot(path) == before[path], path
+
+
+
+def approve_review(dialog):
+    from PySide6.QtWidgets import QLabel
+
+    errors = []
+    applied = []
+
+    def apply():
+        review = QApplication.activeModalWidget()
+
+        try:
+            assert review is not None
+            assert review is not dialog
+            assert "Review Changes" in review.windowTitle(), (
+                review.windowTitle()
+            )
+
+            buttons = [
+                box.button(QDialogButtonBox.Ok)
+                for box in review.findChildren(QDialogButtonBox)
+                if box.button(QDialogButtonBox.Ok) is not None
+            ]
+
+            assert len(buttons) == 1
+            assert buttons[0].isEnabled(), [
+                label.text()
+                for label in review.findChildren(QLabel)
+            ]
+
+            applied.append(True)
+            buttons[0].click()
+
+        except BaseException as exc:
+            errors.append(exc)
+
+            if review is not None:
+                review.reject()
+
+    QTimer.singleShot(0, apply)
+    dialog.create.click()
+
+    assert not errors, errors
+    assert applied == [True]
+    assert dialog.result() == QDialog.Accepted
 
 
 def ordered_dialogs(root, jpg, png, first, second):
     factories = [
-        ('Gallery', lambda settings: ui.GalleryDialog(settings, str(root), [str(jpg)]), 7),
-        ('Contact Sheet', lambda settings: ContactSheetDialog(settings, [str(jpg)]), 11),
-        ('Print', lambda settings: ui.PrintLayoutDialog(settings, str(root), [str(jpg)]), 2),
-        ('TIFF', lambda settings: ui.TiffJoinDialog(settings, str(root), [str(jpg)]), 1),
-        ('Animation', lambda settings: ui.AnimatedImageDialog(settings, str(root), [str(jpg)]), 4),
+        ('Gallery', lambda: ui.GalleryDialog(str(root), [str(jpg)])),
+        ('Contact Sheet', lambda: ContactSheetDialog([str(jpg)])),
+        ('Print', lambda: ui.PrintLayoutDialog(str(root), [str(jpg)])),
+        ('TIFF', lambda: ui.TiffJoinDialog(str(root), [str(jpg)])),
+        ('Animation', lambda: ui.AnimatedImageDialog(str(root), [str(jpg)])),
     ]
-    for index, (name, factory, offset) in enumerate(factories):
+    for index, (name, factory) in enumerate(factories):
         cache = root / ('ordered-job-' + str(index))
-        settings = root / ('settings-' + str(index))
         with patch.dict(os.environ, KIM_SOURCE_ADVISORY_DIR=str(cache)):
-            cancelled = factory(settings)
+            cancelled = factory()
             cancelled.show()
             assert cancelled.source_notice.isHidden()
             cancelled.ordered.add_paths([str(first)])
             assert not cancelled.source_notice.isHidden()
             close(cancelled)
             assert not (cache / advisory.ACKNOWLEDGMENTS).exists()
-            dialog = factory(settings); dialog.show()
+            dialog = factory(); dialog.show()
             pump(lambda: dialog.ordered.worker is None and not dialog.ordered.counts()[2])
             errors = []
             def pick():
@@ -241,26 +356,39 @@ def ordered_dialogs(root, jpg, png, first, second):
             assert dialog.create.isEnabled(), getattr(dialog, 'status', dialog.summary if hasattr(dialog, 'summary') else None).text()
             dialog.layout().activate()
             assert dialog.source_notice.y() < dialog.create.parentWidget().y()
-            assert dialog.width() <= 1000 and dialog.height() <= 1000, (name, dialog.size())
+            # Gallery and Contact Sheet use the committed
+            # 1120-pixel-wide splitter layout. Other dialogs
+            # retain their original compact width limit.
+            width_limit = (
+                1120 if name in ("Gallery", "Contact Sheet")
+                else 1000
+            )
+            assert dialog.width() <= width_limit, (
+                name, dialog.size()
+            )
+            assert dialog.height() <= 1000, (
+                name, dialog.size()
+            )
+            assert dialog.ordered.images.height() > 0
             approved = dialog.ordered.ordered_paths()
-            dialog.create.click()
+            approve_review(dialog)
             pump(lambda: dialog.ordered.worker is None and dialog.ordered.thumbnail_worker is None
                  and not dialog.isVisible())
             records = json.loads((cache / advisory.ACKNOWLEDGMENTS).read_text())
             assert records == advisory.source_advisories([second])
-            if name == 'Gallery':
-                fields = values(settings)
-                count = int(fields[7])
-                assert count == len(approved)
-                assert fields[8 + count:] == approved
-            else:
-                assert values(settings)[offset:] == approved
-            shell_staging(root, values(settings)[offset:])
+            plan = dialog.approved_composition
+
+            assert [
+                entry["source"]
+                for entry in plan["sources"]
+            ] == approved
+
+            composition_staging(root, plan, approved)
         print('PASS H/I/P/Q:', name, 'notice, real picker, final order/approval, staging, compact geometry')
     # Slideshow retains its existing source eligibility; the shared notice still works.
     cache = root / 'slideshow-job'
     with patch.dict(os.environ, KIM_SOURCE_ADVISORY_DIR=str(cache)):
-        d = ui.SlideshowDialog(root / 'slideshow-settings', 3, '1920x1080', 25, 'black', '', [str(jpg)])
+        d = ui.SlideshowDialog(3, '1920x1080', 25, 'black', '', [str(jpg)])
         d.show()
         d.ordered.add_paths([str(first)])
         assert first.name in d.source_notice.toolTip()
@@ -269,42 +397,130 @@ def ordered_dialogs(root, jpg, png, first, second):
     print('PASS: Slideshow shared notice and cancellation; existing eligibility preserved')
 
 
+
 def fixed_dialogs(root, jpg, first, app):
+    selected = [str(jpg), str(first)]
+
     for module in (album, collage):
         for cancel in (True, False):
-            cache = root / (module.__name__ + str(cancel)); settings = root / (cache.name + '-settings')
+            cache = root / (
+                module.__name__ + str(cancel)
+            )
+
             errors = []
+            dialogs = []
+            attempts = [0]
+
             def click():
+                dialog = QApplication.activeModalWidget()
+
                 try:
-                    dialog = QApplication.activeModalWidget()
-                    notice = dialog.findChild(ui.SourceAdvisoryNotice)
-                    assert notice is not None and first.name in notice.toolTip()
+                    attempts[0] += 1
+
+                    assert attempts[0] < 400, (
+                        "Dialog inspection did not settle",
+                        module.__name__,
+                    )
+
+                    if dialog is None:
+                        QTimer.singleShot(20, click)
+                        return
+
+                    notice = dialog.findChild(
+                        ui.SourceAdvisoryNotice
+                    )
+
+                    assert notice is not None
+                    assert first.name in notice.toolTip()
                     assert not notice.isHidden()
-                    buttons = dialog.findChild(QDialogButtonBox)
+
+                    buttons = dialog.findChild(
+                        QDialogButtonBox
+                    )
+
+                    assert buttons is not None
+
+                    dialog.layout().activate()
                     assert notice.y() < buttons.y()
+
                     if cancel:
+                        dialogs.append(dialog)
                         dialog.reject()
-                    else:
-                        create = buttons.button(QDialogButtonBox.Ok)
-                        if module is album and not create.isEnabled():
-                            QTimer.singleShot(20, click)
-                            return
-                        create.click()
+                        return
+
+                    if (
+                        dialog.ordered.worker is not None
+                        or dialog.ordered.counts()[2]
+                        or not dialog.create.isEnabled()
+                    ):
+                        QTimer.singleShot(20, click)
+                        return
+
+                    dialogs.append(dialog)
+
+                    assert dialog.ordered.ordered_paths() == selected
+
+                    approve_review(dialog)
+
                 except BaseException as exc:
                     errors.append(exc)
-                    QApplication.activeModalWidget().reject()
-            with patch.dict(os.environ, KIM_SOURCE_ADVISORY_DIR=str(cache)), \
-                 patch.object(sys, 'argv', ['dialog', str(settings), str(jpg), str(first)]), \
-                 patch.object(module, 'QApplication', return_value=app) if module is album else contextlib.nullcontext():
+
+                    if dialog is not None:
+                        dialog.reject()
+
+            with patch.dict(
+                os.environ,
+                KIM_SOURCE_ADVISORY_DIR=str(cache),
+            ):
                 QTimer.singleShot(0, click)
-                code = module.main()
-            assert not errors, errors
-            if cancel:
-                assert code != 0 and not (cache / advisory.ACKNOWLEDGMENTS).exists()
-            else:
-                assert code == 0 and settings.exists()
-                assert json.loads((cache / advisory.ACKNOWLEDGMENTS).read_text()) == advisory.source_advisories([first])
-        print('PASS H/I/Q:', module.__name__, 'shared notice, Create and cancellation')
+
+                if module is album:
+                    dialog = album.AlbumDialog(selected)
+                    accepted = dialog.exec() == QDialog.Accepted
+
+                    plan = (
+                        dialog.approved_composition
+                        if accepted else None
+                    )
+
+                else:
+                    plan = collage.collect_collage_plan(
+                        selected
+                    )
+
+                assert not errors, errors
+                assert len(dialogs) == 1
+
+                dialog = dialogs[0]
+
+                assert not dialog.isVisible()
+                assert dialog.ordered.worker is None
+                assert dialog.ordered.thumbnail_worker is None
+
+                if cancel:
+                    assert plan is None
+                    assert not (
+                        cache / advisory.ACKNOWLEDGMENTS
+                    ).exists()
+
+                else:
+                    assert isinstance(plan, dict)
+
+                    assert json.loads(
+                        (
+                            cache / advisory.ACKNOWLEDGMENTS
+                        ).read_text()
+                    ) == advisory.source_advisories([first])
+
+                    composition_staging(
+                        root, plan, selected
+                    )
+
+        print(
+            "PASS H/I/Q:",
+            module.__name__,
+            "shared notice, real approval, staging and cancellation",
+        )
 
 
 def main():

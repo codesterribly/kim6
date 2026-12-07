@@ -153,6 +153,7 @@ class ReviewOutcome:
     action: str  # 'apply', 'back', 'cancel'
     value: str = ""
     approved_plan: dict | None = None
+    draft_plan: dict | None = None
 
 
 def run_compression_review(
@@ -767,7 +768,7 @@ def run_compression_review(
                 "Destination replanning is unavailable."
             )
             update_summary()
-            return
+            return False
 
         try:
             updated_plan = replan_destination(
@@ -798,10 +799,8 @@ def run_compression_review(
 
         except (OSError, ValueError) as error:
             plan_error = str(error)
-            destination_lifecycle.dirty = True
-            destination_lifecycle.directory = destination
             update_summary()
-            return
+            return False
 
         # Existing preview workers were constructed
         # with the previous record list. They remain
@@ -904,12 +903,13 @@ def run_compression_review(
         update_summary()
         schedule_visible_thumbnails()
         start_selected_preview()
+        return True
 
     def restore_destination():
         # Even when the user returns to the previous
         # directory, validate identities and collisions
         # instead of restoring a stale approval.
-        submit_destination(destination)
+        return submit_destination(destination)
 
     from kim_review_ui import DestinationReviewLifecycle
 
@@ -973,7 +973,7 @@ def run_compression_review(
                 ReviewOutcome(
                     "back",
                     destination,
-                    approved_plan=plan,
+                    draft_plan=plan,
                 ),
             ),
             dialog.done(131),

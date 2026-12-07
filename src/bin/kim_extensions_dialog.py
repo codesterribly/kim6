@@ -424,14 +424,15 @@ def review_extensions(parent, rows, directory=""):
             # Do not allow an old plan to be applied while
             # the destination control displays a new path.
 
-            return
+            return False
 
         plan = replacement
 
         refresh()
+        return True
 
     def unchanged():
-        replan(destination.entry.text())
+        return replan(destination.entry.text())
 
     lifecycle = DestinationReviewLifecycle(
         destination,
