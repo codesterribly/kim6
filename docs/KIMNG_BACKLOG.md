@@ -150,333 +150,134 @@ unless a new defect is demonstrated.
 D03 concerns graphical invocations. It does not authorize
 changing the established noninteractive CLI policy.
 
-### Native acceptance corrections: December 7, 2026
+### Native stabilization: December 7, 2026
 
-These defects were identified during native Dolphin acceptance
-of the GPS and backend consolidation work on natacha.
+The previous native correction batch has been implemented
+and checkpointed. Subsequent natacha testing confirmed
+the principal workflow corrections.
 
-They remain active until individually corrected and accepted.
-Passing automated tests does not close these entries.
+Accepted or functioning in native testing:
 
-#### NA01: HEIC previews fail in GPS workflows
+- NA01: Full-resolution HEIC previews in GPS workflows.
+- NA02: GPS reduction of previously blocked GoPro images.
+- NA03: Metadata Compare inventory layout.
+- NA04: Metadata Compare preview size and responsiveness.
+- NA05: Explicit Resize inventory states and ordinary
+  supported-image processing.
+- NA06: Recipe Runner preferred destination inheritance.
+- NA07: PDF Album workflow and inspection presentation.
+- NA08: PDF destination initialization.
+- NA09: PDF publication through directory aliases.
+- NA10: PDF settings, review and selected-output previews.
 
-Status: Confirmed defect. Root cause requires verification.
+Do not reopen these implementations without specific new
+evidence. The remaining exceptions and qualification
+obligations are recorded below.
 
-Original HEIC images display correctly in Resize, Metadata
-Browser and PDF Album, but GPS Viewer shows placeholder icons
-and reports unavailable preview dimensions.
+Convert and Compress remain accepted.
 
-Affected examples include 1.heic, 1_1.heic and 2_1.heic.
-Original dimensions include 5760 x 3840 pixels. Resized HEIC
-derivatives display successfully.
+#### NA11: GPS workflow action button colors
 
-The GPS dialog's explicit 64 MiB Qt image allocation limit is
-a suspected cause, not yet a verified root cause.
+Status: Implemented; native confirmation outstanding.
 
-Requirements:
+Use the established shared workflow button styling for
+Review Changes, Apply Changes and Cancel.
 
-- Reproduce using the actual failing HEIC files.
-- Compare against the working shared preview consumers.
-- Reuse existing protected image decoding and thumbnail
-  infrastructure; do not introduce another HEIC decoder.
-- Retain bounded resource consumption and viewport scheduling.
-- Preserve original image hashes and filesystem attributes.
-- Apply any compatible correction across GPS preview consumers.
+The correction enables workflow_colors in the existing
+GPS dialog consumers. No separate icon implementation
+was introduced.
 
-Acceptance: Original and resized HEIC images display correctly
-in both inventory thumbnails and selected-image previews.
+Acceptance:
 
-Related campaign: BC02.
+- Enabled Review and Apply actions use the green checkmark.
+- Cancel uses the established red X.
+- Existing action behavior and Back navigation remain intact.
 
-#### NA02: Reduce GPS accuracy blocks some readable GPS images
+#### NA12: Metadata Compare Details action
 
-Status: Confirmed partial workflow failure.
+Status: Implemented; native confirmation outstanding.
 
-GPS Viewer successfully reads and displays location information
-from GoPro images with an ExifTool minor Unrecognized MakerNotes
-warning. Opening Reduce GPS accuracy for the same image blocks
-the operation because complete metadata inspection rejects
-that warning.
+The existing Details action silently returned when no
+comparison row was current.
 
-Example: GP010489_1766533423050.JPG.
+The correction selects the first visible comparison row
+when necessary, normalizes the selected column and updates
+button availability when the comparison model changes.
 
-Requirements:
+Acceptance:
 
-- Trace the difference between read-only GPS inspection and
-  complete metadata-preservation qualification.
-- Establish whether the specific warning prevents safe writing
-  or whether the operation can independently prove preservation.
-- Do not globally suppress ExifTool warnings or authorize
-  unsafe metadata modification.
-- Keep blocked images visible with concise states and precise
-  explanations in details.
-- Permit independently qualified images to proceed.
-- Preserve mandatory review, source identity, exact approved
-  destinations and collision-safe publication.
+- Details opens the existing metadata details dialog.
+- Selected comparison rows produce the appropriate details.
+- No available comparison records disables the action.
+- Accepted preview sizing and inventory layout are preserved.
 
-Acceptance: Supported GoPro images can complete GPS reduction
-when preservation is provable. Genuinely unsafe images remain
-blocked with accurate explanations. Verify the resulting GPS
-precision and unrelated metadata preservation.
+#### NA13: Direct Recipe Runner cancellation
 
-Related campaign: BC02.
+Status: Implemented; native confirmation outstanding.
 
-#### NA03: Metadata Compare compresses the image inventory
+A named recipe launched directly from its Dolphin service
+menu returned to the generic recipe selector when cancelled.
 
-Status: Confirmed UI defect.
+Direct named launches now have an explicit launch lifecycle.
+Cancel and window close terminate the direct invocation
+through existing worker cancellation and cleanup handling.
 
-Entering Compare mode can compress the left image inventory
-until filenames are heavily truncated, even in a maximized
-window.
+Acceptance:
 
-Requirements:
+- A direct named-recipe launch opens the intended runner.
+- Cancellation returns to Dolphin.
+- Cancellation during inspection terminates safely.
+- Normal Recipe Runner navigation remains intact.
+- Recipe Editor handoffs and explicit Back navigation
+  retain their established behavior.
+- Preferred destination inheritance remains intact.
 
-- Maintain a practical image inventory width in Compare mode.
-- Keep the splitter adjustable.
-- Preserve user-adjusted geometry across mode changes.
-- Reuse established splitter persistence infrastructure.
-- Do not sacrifice readable filenames to provide unused
-  horizontal space to comparison controls.
+#### NA14: PDF destination alias presentation
 
-Acceptance: The inventory remains readable when entering,
-leaving, resizing and reopening Compare mode.
+Status: Implemented; native confirmation outstanding.
 
-#### NA04: Metadata Compare image previews are too small
+PDF publication safely resolves directory aliases, but
+review previously exposed only the canonical physical path.
 
-Status: Confirmed UI defect.
+Keep user-facing destination paths separate from canonical
+publication paths and reviewed directory identities.
 
-Compare displays small fixed-looking previews surrounded by
-large amounts of unused space, even when maximized.
+The correction applies to PDF Pages and PDF Extract.
 
-Requirements:
+Acceptance:
 
-- Use available comparison panel space for larger previews.
-- Preserve aspect ratios and image clarity.
-- Reuse existing responsive preview rendering infrastructure.
-- Avoid enlarging low-resolution thumbnails as a substitute
-  for appropriately sized preview decoding.
-- Keep metadata comparison results visible and provide an
-  adjustable balance between previews and comparison fields.
-
-Acceptance: Both previews resize sensibly with the window
-and comparison splitter, remain sharp and are useful for
-visual comparison.
-
-#### NA05: Resize settings preview needs an explicit State column
-
-Status: Confirmed UI deficiency.
-
-The Resize settings preview currently relies on italicized
-planned dimensions to indicate unchanged images. This is
-insufficient to communicate whether an image will be processed.
-
-Requirements:
-
-- Retain Image, Original and Planned columns.
-- Add an explicit State column.
-- Use established concise states such as Inspecting, Ready,
-  Skipped and Blocked where applicable.
-- Make unchanged-image exclusion unambiguous.
-- Reuse compatible inventory state presentation and filtering
-  infrastructure rather than introducing a Resize-only system.
-- Keep settings preview states consistent with Review Changes
-  and execution eligibility.
-
-Acceptance: A mixed selection clearly distinguishes images
-that will be processed, skipped or blocked before Review Changes.
-
-Do not reopen the accepted Resize execution and review layout
-except where required to correct state consistency.
-
-#### NA06: Recipe Runner does not inherit preferred destination
-
-Status: Confirmed settings integration defect.
-
-Run a Recipe defaults to Beside each source despite a preferred
-output directory being configured in Settings.
-
-Recipe planning and normal execution otherwise work.
-
-Requirements:
-
-- Trace destination initialization through the existing
-  recipe runner and shared destination preference resolver.
-- Honor the configured preferred destination where applicable.
-- Preserve explicit user destination choices and intentional
-  Beside each source overrides.
-- Keep recipe definitions independent of machine-specific
-  output directory preferences.
-- Revalidate exact reviewed filenames whenever the destination
-  changes.
-- Reuse existing destination infrastructure.
-
-Acceptance: Recipe Runner inherits the configured destination
-and permits explicit overrides. Review and publication agree
-on the exact resulting output directory and filenames.
-
-#### NA07: PDF Album inspection state wording
-
-Status: Confirmed minor UI defect.
-
-PDF Album shows Ready with additional inspection-related text
-while image inspection is still in progress.
-
-Requirements:
-
-- Display Inspecting while an image is being inspected.
-- Do not describe an unqualified image as Ready.
-- Transition to Ready, Skipped or Blocked only after the
-  applicable qualification completes.
-- Put detailed explanations in tooltips or details panels.
-- Apply the same state semantics across compatible creation
-  workflows using the shared inventory infrastructure.
-
-Acceptance: Pending images display Inspecting, with accurate
-final states after qualification.
-
-PDF Album creation otherwise completed successfully and was
-reported fast. Do not reopen its accepted composition or
-publication behavior.
-
-#### NA08: PDF Extract does not inherit preferred destination
-
-Status: Confirmed settings integration defect.
-
-Extract embedded images from PDF defaults to Beside each source
-instead of inheriting the configured preferred output directory.
-
-Requirements:
-
-- Reuse the established shared destination resolver.
-- Honor the preferred destination where applicable.
-- Preserve explicit destination overrides.
-- Revalidate review immediately when destination changes.
-- Examine PDF Pages for the same initialization discrepancy
-  and correct compatible consumers through shared infrastructure.
-
-Acceptance: PDF extraction settings, Review Changes and
-publication consistently use the selected destination.
-
-Related campaign: BC04 and BC05.
-
-#### NA09: PDF Extract rejects a destination directory alias
-
-Status: Confirmed blocked workflow. Symbolic-link handling is
-the suspected cause and requires local verification.
-
-Observed error:
-
-    Review blocked: Destination unavailable: /home/coolian/down
-
-The user reports that /home/coolian/down is a symbolic link
-to /home/coolian/Downloads.
-
-Requirements:
-
-- Verify the actual directory alias and trace review admission.
-- Support legitimate directory aliases through canonical
-  destination resolution before approval.
-- Reuse compatible destination resolution across PDF workflows.
-- Bind the reviewed destination to its resolved directory
-  identity.
-- Reject unsafe, broken or inaccessible destinations.
-- Preserve destination replacement detection, exact approved
-  filenames, atomic no-replace publication and staging cleanup.
-- Never silently follow a changed alias to an unreviewed
-  destination.
-
-Acceptance: A valid directory alias works through review and
-publication. Broken or changed aliases cannot redirect an
-approved operation.
-
-Related campaign: BC05.
-
-#### NA10: PDF Extract settings and review presentation
-
-Status: Confirmed UI improvement requested during acceptance.
-
-Extract embedded images from PDF remains visually bare bones
-compared with the established KIMng review workflows.
-
-Requirements:
-
-- Audit the current settings and Review Changes surfaces
-  against accepted shared review components.
-- Improve inventory readability, state presentation, destination
-  controls and selected-output details.
-- Provide meaningful original/result visual information where
-  technically applicable to embedded raster extraction.
-- Show actual source page, embedded-image ordinal, encoding,
-  planned output filename and destination.
-- Keep masks and transparency components distinguishable.
-- Reuse existing review controls and bounded preview workers.
-- Avoid introducing competing PDF-only review infrastructure.
-- Preserve the existing range listing optimization, extraction
-  semantics and shared publication safety.
-
-Acceptance: The extraction workflow provides a coherent native
-KIMng settings and mandatory review experience, with accurate
-output information and clear validation.
-
-Related campaign: BC04 and BC05.
-
-### Native acceptance checkpoint
-
-December 7, 2026, natacha:
-
-- Convert: accepted during this session.
-- Compress: accepted during this session.
-- Metadata Browser: native inspection working.
-- Metadata Compare: comparison functioning; NA03 and NA04 open.
-- Resize: planning and review functioning; NA05 open.
-- Recipe Runner: normal execution working; NA06 open.
-- PDF Album: creation completed successfully; NA07 open.
-- GPS Viewer: NA01 open.
-- GPS reduction: NA02 open.
-- PDF Extract: NA08, NA09 and NA10 open.
-- PDF Pages: native publication acceptance remains outstanding.
-
-Backend consolidation qualification:
-
-- BC02: GPS consolidation implemented; remaining native defects
-  NA01 and NA02 prevent final closure.
-- BC03: obsolete process interfaces removed; nine focused
-  regression tests passed.
-- Shared Metadata Reader: 22 focused tests passed. Measured
-  selective inspection improvement 3.08x; complete metadata
-  inspection improvement 2.36x.
-- BC04: range listing qualified against the original per-page
-  implementation, including masks, empty pages and ordinals.
-  Measured 112.91x listing-stage improvement on a 20-page
-  synthetic fixture, with 20 subprocess invocations reduced
-  to one.
-- BC05: shared bounded execution, staging and publication
-  qualified. Native PDF acceptance and listed PDF defects remain.
-- BC06: runtime dependency migration implemented. Seventeen
-  images decoded without standalone identify, eight focused
-  image encoding tests passed, and source hashes and filesystem
-  attributes were preserved. Historical test adapter and test
-  dependency consumers remain to be reconciled before closure.
-
-Do not reopen accepted workflows merely to repeat qualification.
-Use focused regression tests appropriate to each actual fix.
-Do not run expansive historical test suites without a specific
-justification.
-
-### Native correction implementation groups
-
-1. NA01, NA03, NA04, NA05 and NA07:
-   Shared previews, responsive inventories and state presentation.
-2. NA06, NA08 and NA09:
-   Shared destination initialization and safe directory aliases.
-3. NA02:
-   GPS reduction inspection and preservation qualification.
-4. NA10:
-   PDF Extract shared review presentation, coordinated with
-   destination corrections.
-
-These groups organize the outstanding work without authorizing
-unrelated refactoring or bypassing individual acceptance gates.
+- A selected destination such as /home/coolian/down is
+  displayed using that logical path.
+- Physical destination information is available in details
+  or tooltips.
+- Canonical target and directory identity checks remain.
+- Collision warnings use actual approved output identities.
+- Alias retargeting cannot silently redirect publication.
+- Beside each source and shared destinations remain correct.
+
+If the caller has already discarded the original alias,
+do not guess which alternative spelling the user intended.
+
+#### Remaining stabilization qualification
+
+- Confirm NA11 through NA14 in installed KDE/Dolphin.
+- Complete automated GPS reduction preservation
+  qualification using the previously blocked GoPro fixture.
+  Verify approved coordinates, opaque MakerNotes digest,
+  encoded image content, ICC profiles, unrelated metadata,
+  original source attributes and safe publication.
+- Confirm PDF review and execution agree for alias
+  destinations, masks, mixed eligible/blocked selections
+  and exact approved filenames.
+- Confirm Resize state reporting and exclusion behavior for
+  mixed eligible, unchanged and blocked selections.
+
+Native observations and focused component tests are not
+substitutes for unperformed end-to-end qualification.
+
+Pixel Ultra HDR resizing is separately recorded as NA15
+under compatibility and capability expansion. Its existing
+fail-closed restriction is intentional.
 
 ## 3. Improvement candidates requiring verification
 
@@ -523,6 +324,57 @@ as new foundational features.
 
 Unsupported representations remain fail-closed until
 individually qualified.
+
+### NA15: Pixel Ultra HDR-aware Resize
+
+Status: Deferred capability extension; not implemented.
+
+Native Resize correctly blocks JPEG auxiliary layouts
+that the ordinary raster encoder cannot preserve.
+
+Two actual Pixel JPEGs were inspected on December 7, 2026.
+Both contain a 4080x3072 primary JPEG, a second MPF image,
+HDR gain-map metadata and Google HDR container information.
+The inspected images did not report appended Motion Photo
+video. Their original filesystem attributes were preserved.
+
+The existing kim_jpeg_gainmap.py backend already provides
+qualified container inspection, component reconstruction,
+HDR parameter handling, metadata signatures, JPEG encoding,
+primary metadata normalization and output verification.
+
+Its existing geometry transformations are rotations and
+reflections, not arbitrary resizing.
+
+Extend the existing backend rather than creating another
+HDR container encoder.
+
+Initial scope:
+
+- Qualified Pixel Ultra HDR JPEGs with gain maps.
+- Resize the primary image and corresponding gain map with
+  compatible geometry and spatial alignment.
+- Preserve authoritative HDR parameters and applicable
+  descriptive metadata, profiles and container structure.
+- Update geometry-dependent metadata and MPF/container
+  offsets and lengths accurately.
+- Reuse the shared Resize admission, preview, review,
+  execution, cancellation and publication infrastructure.
+- Disclose primary and gain-map re-encoding in Review Changes.
+- Verify exact approved dimensions and retained HDR structure.
+- Verify source preservation and collision-safe publication.
+- Preserve ordinary JPEG Resize behavior.
+
+Keep unsupported layouts fail-closed.
+
+Motion Photo resizing, Samsung SEF-specific resizing,
+arbitrary auxiliary-image layouts and broader HDR format
+expansion are outside the initial implementation scope.
+
+Do not infer support from the existence of a working
+lossless rotation backend. Do not silently remove HDR data.
+
+Implementation requires separate scope approval.
 
 ## 5. Shelved and deferred work
 
@@ -736,7 +588,7 @@ changes before implementation.
 
 ### BC02: Consolidate GPS execution into Python
 
-Status: Pending.
+Status: Implemented and native GPS workflows functioning. Complete GoPro preservation qualification remains under the stabilization acceptance obligations.
 
 Move remaining action_location and metadata_publish_one
 processing from kim_all into existing Python metadata
@@ -778,7 +630,7 @@ Estimated interpreter reduction: seven to eight per image.
 
 ### BC03: Remove obsolete process CLI and Bash interfaces
 
-Status: Pending. Execute after BC02.
+Status: Implemented; focused regression qualification passed. Remaining duplicate-source test coverage reconciliation is recorded below.
 
 Investigate and remove proven obsolete interfaces from
 kim_process.py, kim_all and kim_job_process.py.
@@ -809,7 +661,7 @@ subject to additional proven dead code after BC02.
 
 ### BC04: Batch PDF image-listing inspection
 
-Status: Pending.
+Status: Implemented; range listing and extraction inventory qualification passed. Native PDF workflow functioning.
 
 Replace repeated per-page pdfimages -list invocations
 with compatible range inspection in kim_pdf_extract.py.
@@ -834,7 +686,7 @@ Acceptance:
 
 ### BC05: Consolidate PDF process and publication ownership
 
-Status: Pending. Execute after BC04.
+Status: Implemented; bounded execution, staging and publication qualified. Native PDF workflows functioning; final destination alias confirmation remains under NA14.
 
 Consolidate compatible process execution, cancellation,
 private staging and publication in kim_pdf_pages.py and
@@ -869,7 +721,7 @@ Estimated runtime reduction: 130 to 160 lines.
 
 ### BC06: Dependency consolidation
 
-Status: Pending. Coordinate with Settings development.
+Status: Implemented; focused image decoding and dependency qualification passed. Remaining adapter and consumer reconciliation is recorded below.
 
 Remove unnecessary standalone identify executable
 requirements where ImageMagick 7 magick identify is
@@ -897,48 +749,384 @@ Acceptance:
 
 Estimated runtime reduction: approximately 16 lines.
 
-### Implementation batches
+### Consolidation checkpoint and remaining obligations
 
-1. BC01: Accepted; 163 runtime lines removed.
-2. BC02 followed by BC03: GPS Python execution and
-   obsolete dispatcher/process interface cleanup.
-3. BC04 followed by BC05: PDF inspection efficiency and
-   shared execution/publication.
-4. BC06: Dependency consolidation after coordination
-   with Settings development.
+BC01 is accepted and recorded in completed scope.
+BC02 through BC06 implementation has been checkpointed.
 
-Each assignment has a distinct qualification and
-acceptance boundary. Do not begin a subsequent
-assignment before the preceding assignment is accepted.
+Measured focused qualification:
 
-The corrected combined estimated runtime reduction is
-approximately 720 to 810 lines. Estimates are not
-implementation results or mandatory reduction quotas.
+- BC01: 163 runtime lines removed; 46 focused tests passed.
+- Shared Metadata Reader: 22 focused tests passed.
+- Selective metadata inspection: measured 3.08x improvement.
+- Complete metadata inspection: measured 2.36x improvement.
+- BC04: 20 per-page listing subprocesses reduced to one
+  range listing invocation.
+- BC04 synthetic listing-stage improvement: 112.91x.
+  This is not an end-to-end PDF workflow speedup.
+- BC06: 17 images decoded without standalone identify;
+  eight focused image encoding tests passed.
+- PDF previews and extraction inventory qualified using a
+  two-page synthetic fixture, including cancellation and
+  source-attribute preservation.
+- Previously blocked GoPro metadata inspection now succeeds
+  and retains the expected opaque MakerNotes digest.
+- Modified Python compilation, Bash syntax and diff checks
+  passed before the stabilization checkpoint.
 
-Record actual before/after runtime line counts,
-functions removed, subprocess measurements where
-applicable, qualification results and remaining risks.
+The stabilization batch includes new functionality and
+documentation as well as consolidation. Do not claim that
+the complete checkpoint achieved a net runtime reduction
+without measuring the relevant implementation boundaries.
 
-Remove accepted items from the active backlog and
-record completed scope in the existing completed
-implementation sections.
+Remaining consolidation maintenance:
 
-## Remaining creation architecture follow-up
+#### BC-Q01: Duplicate-source admission test coverage
 
-The accepted creation UI is documented in
-`KIMNG_UI_DESIGN.md`. Do not treat accepted configuration
-and review presentation as outstanding implementation.
+Restore meaningful coverage of duplicate-source admission
+in tests/test_functional_audit.py.
 
-Remaining architecture work, independent of UI acceptance:
+The obsolete selection identity interface was removed.
+The replacement test must exercise the active admission
+contract rather than merely comparing equivalent identities.
 
-- Reconcile specialized Animation and Slideshow review
-  rendering with the shared renderer contract where useful.
-  Preserve accepted playback behavior.
-- Investigate large mixed-format batch performance,
-  including native HEIC decoding and protected preview
-  memory consumption.
-- Include creation modules in the repository-wide
-  runtime dead-code, duplication and dependency audit.
+Preserve or strengthen the original behavioral assertion
+without restoring an obsolete internal compatibility API.
 
-These are targeted engineering follow-ups. They are not
-authorization to reopen accepted creation interfaces.
+#### BC-Q02: Test adapter fault-injection precedence
+
+Inspect tests/adapter.py and ensure that the logical identify
+format-list handling does not bypass explicitly configured
+fault-injection responses.
+
+Complete the migration of affected active test consumers
+to magick identify where required.
+
+Do not launch an unrelated historical test-repair campaign.
+
+#### BC-Q03: Documentation reconciliation
+
+Reconcile KIMNG_ARCHITECTURE.md, KIMNG_UI_DESIGN.md and
+applicable public documentation with actual consolidated
+execution, preview, destination and dependency ownership.
+
+Existing architectural requirements remain authoritative.
+No additional policy framework is necessary.
+
+After outstanding qualification is completed, remove
+accepted campaign items from the active queue and retain
+only concise completion records in Section 7.
+
+## 11. Remaining creation architecture work
+
+Reconciled December 7, 2026 against committed source on
+recovery/kim-all at:
+
+89df1feabf41c726665348e749285805ad15867b
+
+The complete working tree on natacha remains authoritative.
+Revalidate definitions, callers and concurrent edits before
+implementation.
+
+The accepted creation configuration and review interfaces
+are documented in KIMNG_UI_DESIGN.md. Do not reopen them
+merely because implementation consolidation remains.
+
+The existing architecture requirements are sufficient:
+
+- A02-S01 through A02-S08: shared ownership and reuse.
+- A02-P01 through A02-P11: scalability and responsiveness.
+- A02-C01 through A02-C06: creation inventory, ordering,
+  qualification and blocked-source exclusion.
+
+No new architecture policy or competing framework is
+required.
+
+| ID | Work | Implementation status |
+|---|---|---|
+| CREATE-01 | Dispatcher consolidation | Required |
+| CREATE-02 | Shared readiness and validation | Partial |
+| CREATE-03 | Scalable PDF processing | Required |
+| CREATE-04 | Structured progress reporting | Partial |
+| CREATE-05 | Preview and image preparation reuse | Partial |
+| CREATE-06 | Redundant processing and dead code | Required |
+
+### CREATE-01: Complete dispatcher consolidation
+
+Status: Required.
+
+Verified committed source:
+
+- kim_all:1334 onward retains substantial Collage argument
+  processing and legacy rendering routes.
+- kim_all:3728 onward retains Slideshow argument parsing,
+  source qualification, validation, sorting and destination
+  handling.
+- kim_all:3784 invokes collect_publication_inputs() before
+  Slideshow dispatch.
+- kim_all:4034-4056 synchronously invokes the common
+  kim_selection.py inspection process before dispatch.
+
+Interactive Collage already bypasses redundant Bash
+publication qualification. Preserve that working correction.
+
+The claim that the interactive route still creates an
+unnecessary workspace requires execution-path verification
+before any workspace-related removal.
+
+Remaining work:
+
+- Move substantive creation processing into existing Python
+  entry points.
+- Consolidate compatible argument validation, selection
+  admission, destination handling and source qualification.
+- Eliminate redundant pre-dialog work without removing
+  authoritative source validation.
+- Preserve selection ordering, explicit options and
+  established noninteractive CLI behavior.
+- Enforce mandatory review for graphical invocations.
+- Coordinate with D03 rather than implementing a second
+  graphical Collage review fix.
+
+Acceptance:
+
+- Bash dispatches; Python owns processing.
+- Native first-paint and admission latency are measured
+  separately.
+- No duplicate synchronous qualification remains where the
+  existing Python inventory already provides that contract.
+- Approved ordering, options, output and source safety remain.
+
+### CREATE-02: Consolidate readiness and validation
+
+Status: Partially implemented.
+
+Existing shared infrastructure in kim_create_dialog.py:
+
+- update_creation_readiness(), line 2067.
+- approve_creation_target(), line 2154.
+- review_creation_file(), line 2175.
+
+Album and Contact Sheet already consume shared creation
+infrastructure.
+
+Collage still independently handles selection readiness,
+geometry errors, destination availability and action
+enablement in kim_collage_dialog.py:update_selection(),
+beginning at line 595 in the inspected revision.
+
+Remaining work:
+
+- Integrate Collage and any other verified compatible
+  consumers with established shared readiness and
+  destination validation.
+- Remove superseded local readiness logic.
+- Preserve operation-specific geometry requirements,
+  inline errors, inspection states and exclusion handling.
+- Retain the approved 200-image Collage limit.
+- Preserve exact approved composition order.
+
+Acceptance:
+
+- Compatible readiness behavior has one shared owner.
+- Blocked images remain visible and excluded.
+- Eligible images can proceed independently.
+- Pending inspection and invalid destinations block review.
+- No extra readiness framework or one-off dialog is added.
+
+### CREATE-03: Scalable PDF processing
+
+Status: Required.
+
+Verified constraints:
+
+- kim_composition.py:788 enforces a 200-image Album limit.
+- kim_album_dialog.py:254 retains the matching UI limit.
+- kim_composition.py:1036 invokes montage for Album/Print.
+- kim_composition.py:1484-1487 assembles all Contact Sheet
+  page files in one ImageMagick invocation.
+- kim_composition.py:820-842 performs complete document
+  decoding and verifies page count and geometry.
+
+Album, Print PDF and Contact Sheet should share bounded
+document assembly and verification infrastructure while
+retaining their specialized layouts.
+
+Unlike single-canvas Collage, PDF Album has no inherent
+single-canvas capacity restriction.
+
+Remaining work:
+
+- Render and assemble documents using bounded page or
+  document batches.
+- Avoid unbounded process arguments, simultaneous decoded
+  images and whole-document memory accumulation.
+- Reuse existing protected input, staging, cancellation and
+  publication primitives.
+- Retain complete output validation through appropriately
+  bounded decoding.
+- Verify exact page order, count, dimensions, annotations
+  and layout.
+- Replace the Album cap only after measured qualification
+  establishes safe supported resource limits.
+- Support large inventories, including 10,000 or more
+  images where measured resource constraints permit.
+
+Acceptance:
+
+- Demonstrated memory and subprocess bounds.
+- Responsive cancellation and staging cleanup.
+- Complete document validation without header-only
+  substitution.
+- Correct publication and no source changes.
+- Representative large-document qualification.
+- Existing PDF layout behavior retained.
+
+This is not the already implemented PDF Pages/PDF Extract
+process-consolidation work under BC04 and BC05.
+
+### CREATE-04: Complete structured progress reporting
+
+Status: Partially implemented.
+
+Existing composition_stage() and shared job progress
+infrastructure already support measurable progress.
+
+The committed implementation retains supplied progress
+and already reports counts for several preparation and
+rendering stages.
+
+Remaining text-only stages verified in kim_composition.py:
+
+- TIFF input frame inspection: line 503.
+- PDF input frame inspection: line 972.
+- Contact Sheet geometry planning: line 1307.
+- Web Gallery image rendering: line 2247.
+- Slideshow image preparation: line 3372.
+
+Remaining work:
+
+- Report completed and total sources or images for these
+  measurable stages using the existing adapter.
+- Preserve stage transitions, cancellation and completion
+  accounting.
+- Coalesce progress events for large selections.
+- Keep genuinely unmeasurable stages indeterminate.
+- Do not invent percentages from elapsed time.
+
+Acceptance:
+
+- Correct completed/total values for each measurable stage.
+- Progress does not regress or falsely report completion.
+- Existing shared job dialog and Slideshow encoding
+  progress remain intact.
+
+No progress-dialog redesign is authorized.
+
+### CREATE-05: Preview and image preparation reuse
+
+Status: Partially implemented.
+
+Collage already uses collage_slots() for shared preview
+and execution geometry. Preserve this correction.
+
+Relevant existing implementation:
+
+- kim_composition.py:1612, collage_slots().
+- kim_composition.py:865, render_image_tile().
+- Existing shared image observation, thumbnail, protected
+  decoding and annotation infrastructure.
+
+Remaining work:
+
+- Evaluate compatible fit/fill image placement consumers.
+- Consolidate compatible page geometry calculation.
+- Reuse existing annotation tiles and preparation routines.
+- Reuse authoritative qualified image observations without
+  unsafe stale-cache assumptions.
+- Reconcile specialized Animation and Slideshow rendering
+  with compatible shared preview infrastructure where
+  independently useful.
+- Preserve accepted playback, color management, frame
+  preservation, orientation and operation-specific policy.
+
+Acceptance:
+
+- Concrete duplicated implementations identified and removed.
+- Preview geometry agrees with approved execution.
+- Reuse preserves quality and specialized format behavior.
+- No competing preview framework is introduced.
+- Measure actual avoided processing and runtime changes.
+
+### CREATE-06: Remove redundant processing and dead code
+
+Status: Required.
+
+Confirmed initial admission issue:
+
+kim_create_dialog.py:add_initial_paths(), line 997,
+schedules admission through QTimer.singleShot(0, self, admit).
+
+The callback still invokes synchronous add_paths(), beginning
+at line 1020, on the GUI thread.
+
+add_paths() performs filesystem identity checks, inventory
+admission, row insertion and membership refresh.
+
+Deferring work until after construction does not make
+admission asynchronous.
+
+Remaining work:
+
+- Move expensive filesystem admission into compatible
+  bounded worker infrastructure.
+- Keep GUI inventory insertion incremental and coalesced.
+- Preserve source ordering and physical identity
+  deduplication.
+- Avoid repeated full-inventory scans and unnecessary
+  recalculation on individual image state changes.
+- Identify and remove redundant source verification and
+  destination qualification only where the existing
+  authoritative observations remain sufficient.
+- Investigate large mixed-format batches, native HEIC
+  decoding and protected preview memory consumption.
+- Audit legacy creation helpers and superseded startup
+  corrections.
+- Retain independently useful changes.
+- Remove unsuccessful corrections that accumulated without
+  solving the measured problem.
+- Include creation modules in targeted runtime duplication,
+  dead-code and dependency review.
+
+Acceptance:
+
+- Measure dispatch, first paint, admission and inspection
+  separately.
+- Demonstrate responsive large-inventory admission and
+  cancellation.
+- Record actual runtime code and subprocess reductions.
+- No unsafe removal of source integrity, late destination
+  verification or publication checks.
+- No unrelated refactoring.
+
+### Creation work sequencing and scope boundaries
+
+Recommended implementation sequence, subject to approval:
+
+1. CREATE-01 and the related D03 graphical dispatch boundary.
+2. CREATE-02 shared readiness integration.
+3. CREATE-06 measured admission and redundant-work correction.
+4. CREATE-03 bounded PDF composition.
+5. CREATE-04 remaining measurable progress stages.
+6. CREATE-05 individually demonstrated rendering reuse.
+
+CREATE-06 cleanup findings may be resolved within the
+other approved CREATE assignments when they concern the
+same execution path. Avoid implementing the same cleanup
+twice.
+
+I03 remains the general investigation category for
+performance issues outside these verified creation paths.
+
+These entries are not authorization for a system-wide
+optimization campaign or wholesale creation UI redesign.
