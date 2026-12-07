@@ -1,16 +1,22 @@
 #!/usr/bin/env python3
 """Read-only diagnostics for an installed KIMng build."""
 
-import hashlib
-import json
 import os
-import re
 import socket
-import stat
 import subprocess
 import sys
 
-from pathlib import Path, PurePosixPath
+from pathlib import Path
+
+sys.path.insert(
+    0, str(Path(__file__).resolve().parents[1] / "src/bin")
+)
+
+from kim_diagnostics import (
+    regular_file, safe_directory, read_manifest,
+    inspect_manifest_files, dependency_results,
+    REQUIRED_MANIFEST_ENTRIES,
+)
 
 
 class DiagnosticReport:
@@ -114,109 +120,16 @@ class DiagnosticReport:
         return 1 if self.errors else 0
 
 
-def regular_file(path):
-    try:
-        return stat.S_ISREG(path.lstat().st_mode)
-    except OSError:
-        return False
-
-
-def safe_directory(path):
-    return path.is_dir() and not path.is_symlink()
-
-
-def safe_relative(root, name):
-    if not isinstance(name, str):
-        raise ValueError("Invalid manifest filename")
-
-    relative = PurePosixPath(name)
-
-    if (
-        not name
-        or relative.is_absolute()
-        or ".." in relative.parts
-        or relative.as_posix() != name
-        or name == "."
-    ):
-        raise ValueError("Unsafe manifest filename")
-
-    current = root
-
-    for part in relative.parts[:-1]:
-        current /= part
-
-        if not safe_directory(current):
-            raise ValueError(f"Missing or unsafe directory: {current}")
-
-    return root / name
-
-
-def file_digest(path):
-    with path.open("rb") as stream:
-        return hashlib.file_digest(stream, "sha256").hexdigest()
-
-
-def reject_duplicate_keys(pairs):
-    result = {}
-
-    for key, value in pairs:
-        if key in result:
-            raise ValueError(f"Duplicate manifest key: {key}")
-
-        result[key] = value
-
-    return result
-
-
 def verify_manifest(runtime, report):
-    manifest_path = runtime / ".kimng-manifest"
-
-    if not regular_file(manifest_path):
-        report.fail("Installed build manifest is missing or unsafe.")
-        report.info("Reinstall KIMng to generate a valid manifest.")
-        return False
-
     try:
-        if manifest_path.stat().st_size > 4 * 1024 * 1024:
-            raise ValueError("Manifest exceeds size limit")
-
-        manifest = json.loads(
-            manifest_path.read_text(encoding="utf-8"),
-            object_pairs_hook=reject_duplicate_keys,
+        manifest = read_manifest(
+            runtime, size_limit=4 * 1024 * 1024
         )
 
-        if not isinstance(manifest, dict):
-            raise ValueError("Invalid manifest object")
-
-        if manifest.get("schema") != 1:
-            raise ValueError("Unsupported manifest schema")
-
-        if manifest.get("project") != "KIMng":
-            raise ValueError("Incorrect manifest project")
-
-        files = manifest.get("files")
-
-        if not isinstance(files, dict) or not files:
-            raise ValueError("Missing runtime inventory")
-
-        revision = manifest.get("revision")
-
-        if revision is not None and (
-            not isinstance(revision, str)
-            or not re.fullmatch(r"[0-9a-f]{40,64}", revision)
-        ):
-            raise ValueError("Invalid source revision")
-
-        fingerprint = hashlib.sha256(
-            json.dumps(
-                files,
-                sort_keys=True,
-                separators=(",", ":"),
-            ).encode()
-        ).hexdigest()
-
-        if fingerprint != manifest.get("build_sha256"):
-            raise ValueError("Manifest fingerprint mismatch")
+        if manifest is None:
+            report.fail("Installed build manifest is missing or unsafe.")
+            report.info("Reinstall KIMng to generate a valid manifest.")
+            return False
 
     except (OSError, ValueError, TypeError) as exc:
         report.fail(f"Invalid build manifest: {exc}")
@@ -224,51 +137,30 @@ def verify_manifest(runtime, report):
 
     report.passed("Installed build manifest is internally consistent")
 
-    print(f"      Revision: {revision or 'Unknown'}")
+    print(f"      Revision: {manifest.get('revision') or 'Unknown'}")
     print(f"      Installed: {manifest.get('installed_utc', 'Unknown')}")
 
     if manifest.get("modified_checkout") is True:
         report.info("Build was installed from a modified checkout")
 
-    verified = 0
-    compiled = 0
+    files = manifest["files"]
+    verified = compiled = 0
     errors_before = report.errors
 
-    required_entries = (
-        "bin/kim_all",
-        "bin/kim_dependencies.sh",
-        "bin/kim_recipe_core.py",
-        "bin/kim_recipe_menu.py",
-        "bin/kim_settings_file.py",
-    )
-
-    for name in required_entries:
+    for name in REQUIRED_MANIFEST_ENTRIES:
         if name not in files:
             report.fail(f"Required manifest entry missing: {name}")
 
-    for name, expected in sorted(files.items()):
+    for name, status, detail, path in inspect_manifest_files(
+        runtime, manifest
+    ):
+        if status != "verified":
+            report.fail(f"{name}: {detail}")
+            continue
+
+        verified += 1
+
         try:
-            path = safe_relative(runtime, name)
-
-            if not regular_file(path):
-                raise ValueError("Missing or unsafe file")
-
-            if not isinstance(expected, dict):
-                raise ValueError("Invalid manifest entry")
-
-            info = path.stat()
-
-            if info.st_size != expected.get("size"):
-                raise ValueError("File size differs")
-
-            if stat.S_IMODE(info.st_mode) != expected.get("mode"):
-                raise ValueError("File permissions differ")
-
-            if file_digest(path) != expected.get("sha256"):
-                raise ValueError("SHA-256 checksum differs")
-
-            verified += 1
-
             if name.startswith("bin/") and name.endswith(".py"):
                 compile(path.read_bytes(), str(path), "exec")
                 compiled += 1
@@ -279,10 +171,12 @@ def verify_manifest(runtime, report):
         except (OSError, ValueError, SyntaxError, TypeError) as exc:
             report.fail(f"{name}: {exc}")
 
+    message = f"{verified}/{len(files)} runtime files verified"
+
     if verified == len(files):
-        report.passed(f"{verified}/{len(files)} runtime files verified")
+        report.passed(message)
     else:
-        report.info(f"{verified}/{len(files)} runtime files verified")
+        report.info(message)
 
     if report.errors == errors_before:
         report.passed(f"{compiled} Python modules compile")
@@ -353,36 +247,15 @@ done
 
 
 def verify_dependencies(runtime, report):
-    dependency_script = runtime / "bin/kim_dependencies.sh"
+    rows = dependency_results(runtime / "bin/kim_dependencies.sh")
 
-    result = subprocess.run(
-        ["bash", str(dependency_script)],
-        capture_output=True,
-        text=True,
-        timeout=120,
-        env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"},
-    )
-
-    if result.returncode:
+    if rows is None:
         report.fail("Dependency diagnostics could not complete.")
         return
 
-    counts = {
-        "required": [0, 0],
-        "optional": [0, 0],
-    }
+    counts = {"required": [0, 0], "optional": [0, 0]}
 
-    for line in result.stdout.splitlines():
-        parts = line.split("|", 4)
-
-        if len(parts) != 5:
-            continue
-
-        group, tool, label, purpose, status = parts
-
-        if group not in counts:
-            continue
-
+    for group, tool, label, purpose, status in rows:
         counts[group][1] += 1
 
         if status == "Available":
@@ -400,14 +273,13 @@ def verify_dependencies(runtime, report):
     for group, (available, total) in counts.items():
         if not total:
             report.fail(f"No {group} dependency results received.")
-        elif available == total:
-            report.passed(
-                f"{available}/{total} {group} dependencies available"
-            )
         else:
-            report.info(
-                f"{available}/{total} {group} dependencies available"
-            )
+            message = f"{available}/{total} {group} dependencies available"
+
+            if available == total:
+                report.passed(message)
+            else:
+                report.info(message)
 
 
 def verify_configuration(runtime, prefix, report):

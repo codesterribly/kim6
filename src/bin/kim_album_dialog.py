@@ -180,11 +180,12 @@ class AlbumDialog(OrderedImageDialog):
         self.caption_source.currentIndexChanged.connect(
             self.caption_mode_changed
         )
-        self.capture_date.toggled.connect(self.update_controls)
-        self.camera_lens.toggled.connect(self.update_controls)
+        self.capture_date.toggled.connect(self.annotation_changed)
+        self.camera_lens.toggled.connect(self.annotation_changed)
         self.output.textChanged.connect(self.update_controls)
 
-        self.ordered.add_paths(images)
+        self.ordered.source_policy = self.album_source_reason
+        self.ordered.add_initial_paths(images)
         self.selection_changed()
 
     def paths(self):
@@ -197,7 +198,7 @@ class AlbumDialog(OrderedImageDialog):
             self.captions.set_paths(self.paths())
 
         self.captions.setVisible(custom)
-        self.update_controls()
+        self.annotation_changed()
 
     def selection_changed(self, *_):
         paths = tuple(self.paths())
@@ -226,27 +227,31 @@ class AlbumDialog(OrderedImageDialog):
             spec for spec in LAYOUTS if spec[1] == key
         )
 
-    def validate_album_settings(self):
+    def album_source_reason(self, path, details):
         annotated = (
             self.caption_source.currentData() != "none"
             or self.capture_date.isChecked()
             or self.camera_lens.isChecked()
         )
 
-        if not annotated:
-            return
+        if annotated and (
+            details["frames"] != 1
+            or details["animated_png"]
+        ):
+            return (
+                "Captions and camera information require "
+                "single-frame images"
+            )
 
-        for path in self.paths():
-            details = self.ordered.states[path][2]
+        return None
 
-            if details is not None and (
-                details["frames"] != 1
-                or details["animated_png"]
-            ):
-                raise ValueError(
-                    "Captions and camera information require "
-                    "single-frame images."
-                )
+    def annotation_changed(self, *_):
+        self.ordered.refresh_items()
+        self.update_controls()
+
+    def validate_album_settings(self):
+        if self.ordered.counts()[0] > 200:
+            raise ValueError("PDF Album supports up to 200 images.")
 
     def update_controls(self, *_):
         self.update_creation_readiness(
@@ -254,7 +259,7 @@ class AlbumDialog(OrderedImageDialog):
             self.validate_album_settings,
         )
 
-        self.update_preview()
+        self.schedule_creation_preview()
 
     def choose_output(self):
         filename, _ = QFileDialog.getSaveFileName(
@@ -270,7 +275,7 @@ class AlbumDialog(OrderedImageDialog):
 
 
     def update_preview(self, *_):
-        paths = self.paths()
+        paths = self.ordered.preview_paths()
         _, _, columns, rows, landscape = self.chosen_layout()
 
         page_width, page_height = (
@@ -460,7 +465,7 @@ class AlbumDialog(OrderedImageDialog):
             )
             return
 
-        paths = self.paths()
+        paths = self.ordered.eligible_paths()
 
         from kim_composition import validate_pdf_settings
 
@@ -501,7 +506,7 @@ class AlbumDialog(OrderedImageDialog):
                     "Include camera and lens:",
                     "Yes" if settings["camera_lens"] else "No",
                 ),
-                ("Order:", "As displayed"),
+                ("Order:", "Composition order"),
             ),
         )
 

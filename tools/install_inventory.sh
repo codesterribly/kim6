@@ -128,6 +128,8 @@ src/bin/kim_video_dialog.py|bin/kim_video_dialog.py|0644
 src/bin/kim_video_contactsheet.py|bin/kim_video_contactsheet.py|0644
 src/bin/kim_album_dialog.py|bin/kim_album_dialog.py|0644
 src/bin/kim_settings_dialog.py|bin/kim_settings_dialog.py|0644
+src/bin/kim_settings_reporting.py|bin/kim_settings_reporting.py|0644
+src/bin/kim_diagnostics.py|bin/kim_diagnostics.py|0644
 src/bin/kim_dependencies.sh|bin/kim_dependencies.sh|0644
 src/bin/kim_manual_viewer.py|bin/kim_manual_viewer.py|0644
 src/bin/kim_create_dialog.py|bin/kim_create_dialog.py|0644

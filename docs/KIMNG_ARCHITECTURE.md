@@ -71,10 +71,143 @@ Do not create competing design specifications.
 | D20 | Python standard library first; justified dependencies only |
 | D21 | Incremental internal Python package organization |
 | D22 | Remove superseded internal interfaces after caller verification |
-| D23 | Major performance optimization after architectural consolidation |
+| D23 | Performance and scalability requirements enforced throughout architectural development |
 | D24 | Retain qualified native codecs and external processing tools |
 
 ## A02: Modularity and maintainability
+
+### A02-S: Mandatory shared architecture requirements
+
+- A02-S01 MUST begin every feature, defect correction and UI
+  improvement with an examination of existing shared infrastructure
+  and all affected consumers. Shared architecture is the starting
+  point of implementation, not a subsequent cleanup exercise.
+
+- A02-S02 MUST correct common defects at their shared implementation
+  boundary. Do not introduce action-specific workarounds, duplicate
+  helpers, parallel execution pathways or independent dialogs for
+  behavior that belongs to existing shared infrastructure.
+
+- A02-S03 MUST evaluate whether an improvement benefits other
+  operations before implementation. Compatible consumers MUST
+  receive the improvement through the shared implementation.
+
+- A02-S04 MUST separate operation-specific policy from shared
+  mechanics. Operations declare their eligibility requirements,
+  configuration, transformations, composition geometry and
+  rendering. Shared infrastructure owns compatible inventory,
+  inspection, presentation, scheduling, destination handling,
+  review, approval, cancellation and execution lifecycles.
+
+- A02-S05 MUST reuse established native UI patterns and components.
+  Equivalent controls, status filters, inventories, thumbnails,
+  previews, progress reporting, destination controls and Review
+  Changes workflows MUST behave consistently across operations.
+
+- A02-S06 MUST preserve existing configuration contracts, preference
+  inheritance, environment override precedence, explicit operation
+  overrides, source identity protection, collision handling and
+  publication authorization when consolidating implementations.
+  Downstream consumers MUST NOT require compensating changes merely
+  to preserve existing behavior.
+
+- A02-S07 MUST remove superseded internal implementations after
+  verifying their callers. Moving duplicated code into different
+  files, introducing unnecessary wrappers or retaining competing
+  implementations is not architectural consolidation.
+
+- A02-S08 MUST justify any action-specific implementation by a
+  demonstrable difference in requirements. Convenience, immediate
+  implementation speed and historical separation are insufficient
+  justification for duplicated behavior.
+
+### A02-P: Mandatory large-inventory performance requirements
+
+- A02-P01 MUST design image-selection workflows for inventories of
+  at least 10,000 images, subject to genuine operation-specific
+  output constraints. Large selections are a normal use case,
+  not an exceptional condition.
+
+- A02-P02 MUST prevent per-image inspection, progress and thumbnail
+  notifications from triggering complete inventory traversals,
+  filesystem revalidation, destination qualification, sorting,
+  layout recalculation or diagnostic reconstruction.
+
+- A02-P03 MUST use incremental state updates and counters wherever
+  practical. Initial inventory admission MAY require O(n) work.
+  Individual inspection and progress notifications SHOULD require
+  O(1) work. Repeated full-inventory processing that produces O(n²)
+  behavior is prohibited.
+
+- A02-P04 MUST make thumbnail scheduling proportional to visible
+  rows and a bounded adjacent buffer, not the complete inventory.
+  Thumbnail cache limits restrict retained memory, not the number
+  of images accessible through scrolling or navigation.
+
+- A02-P05 MUST keep expensive filesystem enumeration, metadata
+  extraction, image decoding, hashing and processing outside the
+  GUI thread. Large widget or model updates MUST be bounded,
+  incremental or otherwise demonstrably responsive.
+
+- A02-P06 MUST avoid constructing expensive presentation data that
+  is not currently required. Hidden diagnostic details, offscreen
+  thumbnails and inactive previews SHOULD be generated on demand.
+
+- A02-P07 MUST distinguish inventory membership changes from
+  inspection progress, thumbnail completion, selection changes
+  and presentation changes. Signals MUST NOT cause unrelated
+  complete inventory processing.
+
+- A02-P08 MUST keep cancellation and navigation responsive while
+  background workers are active. Worker ownership, cancellation
+  and cleanup protections MUST remain intact.
+
+- A02-P09 MUST preserve mandatory source and destination
+  revalidation at actual safety boundaries. Performance
+  optimization MUST eliminate redundant checks, never required
+  integrity checks.
+
+- A02-P10 MUST inspect the complete signal, callback and worker
+  lifecycle before modifying asynchronous inventory behavior.
+  Evaluate aggregate work across the complete selection rather
+  than the apparent cost of an individual callback.
+
+- A02-P11 MUST consider scalability during architecture design
+  and implementation. Performance defects introduced through
+  consolidation MUST NOT be deferred to a later optimization
+  campaign.
+
+### A02-C: Shared creation workflow requirements
+
+- A02-C01 MUST use compatible shared inventory, inspection,
+  thumbnail scheduling, status filtering and Review Changes
+  infrastructure across Contact Sheet, Album, Print PDF, Collage,
+  HTML Gallery, TIFF Join, Animated Image and Slideshow.
+
+- A02-C02 MUST present creation inventories using consistent
+  Filename and State columns, native thumbnail placeholders,
+  meaningful inspection and preview states, and status filtering
+  with counts and accessible blocked-source explanations.
+
+- A02-C03 MUST maintain composition order independently of
+  display sorting and filtering. Presentation changes MUST NOT
+  silently alter the output sequence.
+
+- A02-C04 MUST exclude blocked sources from approved composition
+  plans without unnecessarily blocking eligible sources.
+  Operation-specific requirements determine whether the remaining
+  eligible selection can produce a valid output.
+
+- A02-C05 MUST explicitly disclose excluded sources and their
+  reasons in Review Changes. The approved plan MUST contain only
+  eligible, reviewed sources. No silent exclusion, substitution
+  or modification of originals is permitted.
+
+- A02-C06 MUST NOT require users to manually locate and remove
+  blocked sources merely to process the remaining eligible
+  selection. Blocked-source handling is part of the shared
+  planning and approval lifecycle.
+
 
 - A02-001 MUST prefer existing infrastructure and dependencies.
   No new framework solely to reduce line count.

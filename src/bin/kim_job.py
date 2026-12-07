@@ -793,8 +793,15 @@ def create_job_progress_dialog(
 
         def setLabelText(self,text): self.label.setText(text)
         def setStatusText(self, text):
+            visibility_changed = (
+                self.status_label.isHidden() != (not bool(text))
+            )
+
             self.status_label.setText(text)
             self.status_label.setVisible(bool(text))
+
+            if visibility_changed and self.isVisible():
+                self._fit_visible_progress()
         def setValue(self,value): self.bar.setValue(value)
 
         def setBatchStatus(self, job):

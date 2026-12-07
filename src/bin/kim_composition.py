@@ -605,7 +605,7 @@ def run_composition_job(
             def run(self):
                 self.result = execute(
                     self.isInterruptionRequested,
-                    lambda message: self.progressed.emit(message, -1),
+                    lambda message, percent=-1: self.progressed.emit(message, percent),
                     lambda value: self.progressed.emit(
                         "Encoding MP4 slideshow", value
                     ),
@@ -627,10 +627,23 @@ def run_composition_job(
                 progress_dialog.setLabelText(message)
 
                 if value < 0:
-                    progress_dialog.bar.setRange(0, 0)
+                    if progress_dialog.bar.maximum() != 0:
+                        progress_dialog.bar.setRange(0, 0)
+
+                    progress_dialog.setStatusText("")
                 else:
-                    progress_dialog.bar.setRange(0, 100)
+                    if (
+                        progress_dialog.bar.minimum() != 0
+                        or progress_dialog.bar.maximum() != 100
+                    ):
+                        progress_dialog.bar.setRange(0, 100)
+
+                    progress_dialog.bar.setTextVisible(True)
+                    progress_dialog.bar.setFormat("%p%")
                     progress_dialog.setValue(value)
+                    progress_dialog.setStatusText(
+                        "Progress for the current stage"
+                    )
 
         presentation = ProgressPresentation(progress_dialog)
         worker = CompositionWorker(progress_dialog)
@@ -644,7 +657,7 @@ def run_composition_job(
     else:
         result = execute(
             lambda: False,
-            lambda message: print(message, file=sys.stderr),
+            lambda message, percent=-1: print(message, file=sys.stderr),
         )
 
     outputs = (plan["target"],) if result["ok"] else ()
@@ -1515,7 +1528,10 @@ def run_contactsheet_action(arguments):
 
             dialog = ContactSheetDialog(paths)
 
-            # Explicit CLI options prefill the same native review.
+            from PySide6.QtCore import QSignalBlocker
+
+            # Prefill configuration as one update, not a succession
+            # of independent preview and readiness refreshes.
             for name in CONTACT_CHOICES:
                 widget = getattr(dialog, name)
                 index = widget.findData(settings[name])
@@ -1525,12 +1541,19 @@ def run_contactsheet_action(arguments):
                         f"Invalid Contact Sheet setting: {name}"
                     )
 
-                widget.setCurrentIndex(index)
+                if widget.currentIndex() != index:
+                    with QSignalBlocker(widget):
+                        widget.setCurrentIndex(index)
 
-            dialog.heading.setText(settings["title"])
+            with QSignalBlocker(dialog.heading):
+                dialog.heading.setText(settings["title"])
 
             if args.output:
-                dialog.output.setText(args.output)
+                with QSignalBlocker(dialog.output):
+                    dialog.output.setText(args.output)
+
+            dialog.update_controls()
+            dialog.schedule_creation_preview()
 
             if dialog.exec() != QDialog.Accepted:
                 return 130
@@ -1576,28 +1599,67 @@ def run_contactsheet_action(arguments):
 
 COLLAGE_LAYOUTS = ("grid", "mosaic", "hero", "filmstrip", "scattered")
 
+COLLAGE_MAX_IMAGES = 200
+COLLAGE_MAX_SPACING = 100
+
+COLLAGE_FRAME_GEOMETRY = {
+    "none": (0, 0),
+    "thin": (5, 0),
+    "polaroid": (14, 28),
+}
+
 
 def collage_slots(settings, count):
     canvas = settings["canvas"]
+
     if not re.fullmatch(r"[1-9][0-9]{2,3}x[1-9][0-9]{2,3}", canvas):
-        raise ValueError("Invalid collage canvas.")
+        raise ValueError(
+            "Enter canvas dimensions as WIDTHxHEIGHT, "
+            "with each dimension between 100 and 8192 pixels."
+        )
 
     width, height = map(int, canvas.split("x"))
     gap = settings["gap"]
     layout = settings["layout"]
 
+    if max(width, height) > 8192:
+        raise ValueError(
+            "Canvas dimensions cannot exceed 8192 pixels."
+        )
+
+    if not 1 <= count <= COLLAGE_MAX_IMAGES:
+        raise ValueError(
+            f"Select between 1 and {COLLAGE_MAX_IMAGES} images."
+        )
+
+    if not 0 <= gap <= COLLAGE_MAX_SPACING:
+        raise ValueError(
+            f"Spacing must be between 0 and "
+            f"{COLLAGE_MAX_SPACING} pixels."
+        )
+
+    if layout not in COLLAGE_LAYOUTS:
+        raise ValueError("Select a supported collage layout.")
+
+    if settings["fit"] not in ("fit", "fill"):
+        raise ValueError("Select a supported image placement.")
+
+    if settings["frame"] not in COLLAGE_FRAME_GEOMETRY:
+        raise ValueError("Select a supported image border.")
+
+    if type(settings["shadow"]) is not bool:
+        raise ValueError("Invalid drop-shadow setting.")
+
     if (
-        max(width, height) > 8192
-        or not 1 <= count <= 100
-        or not 0 <= gap <= 100
-        or layout not in COLLAGE_LAYOUTS
-        or settings["fit"] not in ("fit", "fill")
-        or settings["frame"] not in ("none", "thin", "polaroid")
-        or type(settings["shadow"]) is not bool
-        or not re.fullmatch(r"[A-Za-z0-9#(),._%+ -]{1,64}", settings["background"])
+        not re.fullmatch(
+            r"[A-Za-z0-9#(),._%+ -]{1,64}",
+            settings["background"],
+        )
         or ".." in settings["background"]
     ):
-        raise ValueError("Invalid collage settings.")
+        raise ValueError(
+            "Enter a valid background color."
+        )
 
     if count == 1:
         layout = "grid"
@@ -1617,11 +1679,7 @@ def collage_slots(settings, count):
         cols = min(4, count)
         rows = (count + cols - 1) // cols
 
-    border, bottom = {
-        "none": (0, 0),
-        "thin": (5, 0),
-        "polaroid": (14, 28),
-    }[settings["frame"]]
+    border, bottom = COLLAGE_FRAME_GEOMETRY[settings["frame"]]
 
     slots = []
 
@@ -1671,7 +1729,12 @@ def collage_slots(settings, count):
                 y = gap + row * (sh + gap)
 
         if sw <= 2 * border or sh <= 2 * border + bottom:
-            raise ValueError("Too many images for the selected canvas.")
+            raise ValueError(
+                f"The selected canvas cannot fit {count} images "
+                "with this layout, spacing and border. "
+                "Increase the canvas size, reduce spacing, "
+                "change the layout or choose fewer images."
+            )
 
         slots.append((x, y, sw, sh))
 
@@ -1733,11 +1796,7 @@ def render_collage(inputs, output, plan):
     ):
         raise ValueError("Invalid reviewed rotation inventory.")
 
-    border, bottom = {
-        "none": (0, 0),
-        "thin": (5, 0),
-        "polaroid": (14, 28),
-    }[settings["frame"]]
+    border, bottom = COLLAGE_FRAME_GEOMETRY[settings["frame"]]
 
     workspace = Path(output).parent
     current = workspace / "canvas-0.png"
@@ -1749,7 +1808,16 @@ def render_collage(inputs, output, plan):
 
     for index, (source, slot, angle) in enumerate(zip(inputs, slots, angles)):
         checkpoint()
-        composition_stage(f"Rendering collage image {index + 1} of {len(inputs)}", max(0, (index + 1) - 1), len(inputs))
+        source_name = Path(
+            plan["sources"][index]["source"]
+        ).name
+
+        composition_stage(
+            f"Rendering collage image {index + 1} "
+            f"of {len(inputs)}: {source_name}",
+            index,
+            len(inputs),
+        )
 
         x, y, sw, sh = slot
         iw, ih = sw - 2 * border, sh - 2 * border - bottom

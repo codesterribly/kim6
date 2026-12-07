@@ -111,7 +111,7 @@ class ContactSheetDialog(OrderedImageDialog):
 
         self.preview = QLabel()
         self.preview.setAlignment(Qt.AlignCenter)
-        self.preview.setMinimumHeight(220)
+        self.preview.setMinimumHeight(120)
         self.preview.setMinimumWidth(0)
         self.preview.setSizePolicy(
             QSizePolicy.Ignored, QSizePolicy.Preferred
@@ -119,7 +119,7 @@ class ContactSheetDialog(OrderedImageDialog):
         self.preview.setAccessibleName(
             'Approximate contact sheet page preview'
         )
-        layout.addWidget(self.preview, 1)
+        layout.addWidget(self.preview, 4)
 
         self.preview_note = QLabel(
             'Approximate first-page preview using cached thumbnails.'
@@ -146,9 +146,13 @@ class ContactSheetDialog(OrderedImageDialog):
             self.labels, self.font_size, self.label_placement,
             self.fit, self.background, self.dpi,
         ):
-            widget.currentIndexChanged.connect(self.update_preview)
+            widget.currentIndexChanged.connect(
+                self.schedule_creation_preview
+            )
 
-        self.heading.textChanged.connect(self.update_preview)
+        self.heading.textChanged.connect(
+            self.schedule_creation_preview
+        )
         self.ordered.changed.connect(self.schedule_creation_preview)
         self.configure_responsive_preview(
             self.preview,
@@ -161,9 +165,9 @@ class ContactSheetDialog(OrderedImageDialog):
             self.schedule_creation_preview
         )
 
-        self.ordered.add_paths(images)
+        self.ordered.add_initial_paths(images)
         self.update_controls()
-        self.update_preview()
+        self.schedule_creation_preview()
 
 
     def update_preview(self, *_):
@@ -172,7 +176,7 @@ class ContactSheetDialog(OrderedImageDialog):
         No file decoding, ImageMagick calls or output publication.
         Automatic page geometry is illustrative, not the PDF plan.
         """
-        paths = self.ordered.ordered_paths()
+        paths = self.ordered.preview_paths()
 
         paper = self.paper.currentData()
         landscape = self.orientation.currentData() == "landscape"

@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
 """KIMng persistent settings and About dialog."""
 from kim_dialog_buttons import style_button_box
-from kim_manual_viewer import add_history_controls, current_guide_url
+from kim_settings_reporting import (
+    diagnostic_sections, format_support_report, render_system_information,
+)
+from kim_manual_viewer import add_history_controls, guide_browser_button
 
 from dataclasses import asdict
 import hashlib
@@ -21,6 +24,10 @@ import sys
 import tempfile
 from pathlib import Path
 from kim_settings_file import read_settings, MAX_SETTINGS_BYTES
+from kim_diagnostics import (
+    read_manifest, inspect_manifest_files, dependency_results,
+    REQUIRED_MANIFEST_ENTRIES,
+)
 from kim_metadata_sources import (
     MetadataSourcePreferences,
     OverviewField,
@@ -101,7 +108,6 @@ def location_unit_choices():
 def location_unit_selection(value):
     # A legacy explicit choice equal to today's system becomes Follow System.
     return 'system' if value == system_location_units() else value
-
 
 
 COPYRIGHT_PROFILE_KEY = "KIM_COPYRIGHT_PROFILES"
@@ -213,8 +219,6 @@ def active_copyright_profile(document):
     )
 
 
-
-
 def copyright_profile_values(document):
     profile = active_copyright_profile(document)
 
@@ -225,14 +229,12 @@ def copyright_profile_values(document):
     }
 
 
-
 from kim_destination import (
     DESTINATION_MODE_KEY,
     DESTINATION_FOLDER_KEY,
     valid_destination_preference,
     validate_shared_directory,
 )
-
 
 
 PROCESSING_DEFAULTS = {
@@ -269,7 +271,6 @@ PROCESSING_LABELS = {
 }
 
 
-
 WORKFLOW_PLANNING_DEFAULTS = {
     "KIM_DESTINATION_SUBFOLDER_MODE": "none",
     "KIM_DESTINATION_SUBFOLDER_NAME": "Edited",
@@ -281,7 +282,6 @@ WORKFLOW_PLANNING_LABELS = {
     "KIM_DESTINATION_SUBFOLDER_NAME": "Subfolder name",
     "KIM_FILENAME_COLLISION_POLICY": "Filename collision handling",
 }
-
 
 
 PRIVACY_PROFILE_KEY = "KIM_METADATA_PRIVACY_PROFILES"
@@ -816,7 +816,6 @@ def privacy_profile_is_builtin(name):
     )
 
 
-
 DEFAULTS = {
     PRIVACY_PROFILE_KEY: encode_privacy_profiles(
         default_privacy_profiles()
@@ -853,12 +852,35 @@ VALID_POLICIES = {"prompt", "create"}
 VALID_AFFIXES = {"prefix", "suffix"}
 
 
+def affix_preference_labels():
+    return {
+        "KIM_AFFIX_" + tag.upper().replace("-", "_"):
+        description + " filename label"
+        for tag, description, _extension, _separator in AFFIX_ITEMS
+    }
+
+
+def copyright_preference_labels(keys):
+    return {
+        key: key.removeprefix("KIM_COPYRIGHT_").replace("_", " ").title()
+        for key in keys
+    }
+
+
 def config_path():
     base = Path(
         os.environ.get("XDG_CONFIG_HOME")
         or str(Path.home() / ".config")
     )
     return base / "kimng" / "settings.conf"
+
+
+def normalized_quality(value):
+    if value.isascii() and value.isdecimal() and len(value) <= 3:
+        number = int(value)
+        if 1 <= number <= 100:
+            return str(number)
+    return None
 
 
 def validated_setting(key, value):
@@ -932,15 +954,7 @@ def validated_setting(key, value):
         )
 
     if key == "KIM_PROCESSING_JP2_QUALITY":
-        if (
-            value.isascii()
-            and value.isdecimal()
-            and len(value) <= 3
-            and 1 <= int(value) <= 100
-        ):
-            return str(int(value))
-
-        return None
+        return normalized_quality(value)
 
     if key == "KIM_PROCESSING_BACKGROUND":
         if re.fullmatch(r"#[0-9A-Fa-f]{6}", value):
@@ -981,10 +995,7 @@ def validated_setting(key, value):
         return value
 
     if key.startswith("KIM_WEB_QUALITY_") and key in DEFAULTS:
-        if value.isascii() and value.isdecimal() and len(value) <= 3:
-            number = int(value)
-            if 1 <= number <= 100:
-                return str(number)
+        return normalized_quality(value)
 
     return None
 
@@ -1248,8 +1259,6 @@ def metadata_store_snapshot(preferences):
     )
 
     return preferences.snapshot(), raw
-
-
 
 
 def encode_overview_fields(fields):
@@ -2076,8 +2085,6 @@ class ConfigurationCheckpoints:
         return removed
 
 
-
-
 def checkpoint_document(payload):
     document = {
         "payload": payload,
@@ -2158,7 +2165,6 @@ def export_checkpoint_document(document, destination):
         Path(temporary).unlink(missing_ok=True)
 
 
-
 def settings_page_heading(title, description=""):
     """Consistent native typography for Settings pages."""
 
@@ -2186,6 +2192,35 @@ def settings_page_heading(title, description=""):
 
     return container
 
+
+def profile_names(document, exclude=None, reserved=()):
+    names = {name.casefold() for name in reserved}
+    names.update(
+        profile["name"].casefold()
+        for profile in document["profiles"]
+        if profile["name"] != exclude
+    )
+    return names
+
+
+def append_named_profile(document, profile):
+    document["profiles"].append(profile)
+    document["active"] = profile["name"]
+
+
+def rename_named_profile(document, previous, name):
+    for profile in document["profiles"]:
+        if profile["name"] == previous:
+            profile["name"] = name
+            break
+    document["active"] = name
+
+
+def remove_named_profile(document, name):
+    document["profiles"] = [
+        profile for profile in document["profiles"]
+        if profile["name"] != name
+    ]
 
 
 class CopyrightProfilesTab(QWidget):
@@ -2416,11 +2451,7 @@ class CopyrightProfilesTab(QWidget):
             )
             return None
 
-        existing = {
-            profile["name"].casefold()
-            for profile in self.document["profiles"]
-            if profile["name"] != exclude
-        }
+        existing = profile_names(self.document, exclude)
 
         if name.casefold() in existing:
             QMessageBox.warning(
@@ -2459,14 +2490,9 @@ class CopyrightProfilesTab(QWidget):
             self.serialized()
         )
 
-        document["profiles"].append({
-            "name": name,
-            "creator": "",
-            "notice": "",
-            "rights": "",
+        append_named_profile(document, {
+            "name": name, "creator": "", "notice": "", "rights": "",
         })
-
-        document["active"] = name
 
         self.try_load_document(document)
 
@@ -2491,8 +2517,7 @@ class CopyrightProfilesTab(QWidget):
         duplicate = dict(profile)
         duplicate["name"] = name
 
-        document["profiles"].append(duplicate)
-        document["active"] = name
+        append_named_profile(document, duplicate)
 
         self.try_load_document(document)
 
@@ -2512,10 +2537,7 @@ class CopyrightProfilesTab(QWidget):
             self.serialized()
         )
 
-        profile = active_copyright_profile(document)
-
-        profile["name"] = name
-        document["active"] = name
+        rename_named_profile(document, previous, name)
 
         self.try_load_document(document)
 
@@ -2541,12 +2563,7 @@ class CopyrightProfilesTab(QWidget):
             self.serialized()
         )
 
-        document["profiles"] = [
-            profile
-            for profile in document["profiles"]
-            if profile["name"] != name
-        ]
-
+        remove_named_profile(document, name)
         document["active"] = document["profiles"][0]["name"]
 
         self.try_load_document(document)
@@ -2566,11 +2583,6 @@ class CopyrightProfilesTab(QWidget):
         self.load_document(
             default_copyright_profiles()
         )
-
-
-
-
-
 
 
 from PySide6.QtCore import (
@@ -4317,14 +4329,9 @@ class MetadataPrivacyProfilesTab(QWidget):
             return
 
     def unique_suggestion(self, base):
-        used = {
-            name.casefold()
-            for name, strategy, fields in PRIVACY_BUILTINS
-        }
-
-        used.update(
-            profile["name"].casefold()
-            for profile in self.document["profiles"]
+        used = profile_names(
+            self.document,
+            reserved=(entry[0] for entry in PRIVACY_BUILTINS),
         )
 
         base = base[:80].strip()
@@ -4346,15 +4353,9 @@ class MetadataPrivacyProfilesTab(QWidget):
         raise ValueError("Unable to generate a unique profile name.")
 
     def request_name(self, title, suggestion, exclude=None):
-        used = {
-            name.casefold()
-            for name, strategy, fields in PRIVACY_BUILTINS
-        }
-
-        used.update(
-            profile["name"].casefold()
-            for profile in self.document["profiles"]
-            if profile["name"] != exclude
+        used = profile_names(
+            self.document, exclude,
+            reserved=(entry[0] for entry in PRIVACY_BUILTINS),
         )
 
         name, accepted = QInputDialog.getText(
@@ -4412,17 +4413,12 @@ class MetadataPrivacyProfilesTab(QWidget):
             self.serialized()
         )
 
-        document["profiles"].append({
+        append_named_profile(document, {
             "name": name,
             "strategy": strategy,
             "fields": list(fields),
-            "additional_fields": [
-                dict(entry)
-                for entry in additional_fields
-            ],
+            "additional_fields": [dict(entry) for entry in additional_fields],
         })
-
-        document["active"] = name
 
         self.try_load_document(document)
 
@@ -4483,12 +4479,7 @@ class MetadataPrivacyProfilesTab(QWidget):
             self.serialized()
         )
 
-        for profile in document["profiles"]:
-            if profile["name"] == active:
-                profile["name"] = name
-                break
-
-        document["active"] = name
+        rename_named_profile(document, active, name)
 
         self.try_load_document(document)
 
@@ -4513,12 +4504,7 @@ class MetadataPrivacyProfilesTab(QWidget):
             self.serialized()
         )
 
-        document["profiles"] = [
-            profile
-            for profile in document["profiles"]
-            if profile["name"] != active
-        ]
-
+        remove_named_profile(document, active)
         document["active"] = "Preserve metadata"
 
         self.try_load_document(document)
@@ -6290,7 +6276,6 @@ def diagnostic_command(executable, arguments, timeout=4):
     return result.stdout
 
 
-
 def runtime_root():
     return Path(__file__).resolve().parent.parent
 
@@ -6308,25 +6293,7 @@ def development_root():
 
 
 def read_build_manifest():
-    path = runtime_root() / ".kimng-manifest"
-
-    if path.is_symlink() or not path.is_file():
-        return None
-
-    if path.stat().st_size > 2 * 1024 * 1024:
-        raise ValueError("Build manifest exceeds size limit.")
-
-    manifest = json.loads(path.read_text(encoding="utf-8"))
-
-    if (
-        not isinstance(manifest, dict)
-        or manifest.get("schema") != 1
-        or manifest.get("project") != "KIMng"
-        or not isinstance(manifest.get("files"), dict)
-    ):
-        raise ValueError("Invalid KIMng build manifest.")
-
-    return manifest
+    return read_manifest(runtime_root())
 
 
 def build_information():
@@ -6421,72 +6388,19 @@ def installation_integrity():
 
         files = manifest["files"]
 
-        if not files or len(files) > 10000:
+        if len(files) > 10000:
             raise ValueError("Invalid manifest inventory.")
-
-        expected = hashlib.sha256(
-            json.dumps(
-                files,
-                sort_keys=True,
-                separators=(",", ":"),
-            ).encode()
-        ).hexdigest()
-
-        if expected != manifest.get("build_sha256"):
-            raise ValueError("Manifest fingerprint mismatch.")
 
         counts = dict(verified=0, missing=0, changed=0, unsafe=0)
 
-        for name, record in files.items():
-            relative = Path(name)
-
-            if (
-                relative.is_absolute()
-                or ".." in relative.parts
-                or not relative.parts
-                or not isinstance(record, dict)
-            ):
-                counts["unsafe"] += 1
-                continue
-
-            path = runtime_root()
-            unsafe = False
-
-            for part in relative.parts:
-                path = path / part
-
-                if path.is_symlink():
-                    unsafe = True
-                    break
-
-            if unsafe:
-                counts["unsafe"] += 1
-                continue
-
-            if not path.exists():
+        for name in REQUIRED_MANIFEST_ENTRIES:
+            if name not in files:
                 counts["missing"] += 1
-                continue
 
-            info = path.stat()
-
-            if not stat.S_ISREG(info.st_mode):
-                counts["unsafe"] += 1
-                continue
-
-            if (
-                info.st_size != record.get("size")
-                or info.st_mode & 0o777 != record.get("mode")
-            ):
-                counts["changed"] += 1
-                continue
-
-            with path.open("rb") as stream:
-                digest = hashlib.file_digest(stream, "sha256").hexdigest()
-
-            if digest == record.get("sha256"):
-                counts["verified"] += 1
-            else:
-                counts["changed"] += 1
+        for name, status, detail, path in inspect_manifest_files(
+            runtime_root(), manifest
+        ):
+            counts[status] += 1
 
         return [
             f"Verified runtime files: {counts['verified']}",
@@ -6506,41 +6420,9 @@ def installation_integrity():
 
 
 def shared_dependency_results():
-    script = Path(__file__).with_name("kim_dependencies.sh")
-
-    if not script.is_file() or script.is_symlink():
-        return None
-
-    try:
-        result = subprocess.run(
-            ["bash", str(script)],
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL,
-            text=True,
-            errors="replace",
-            check=True,
-            timeout=120,
-        )
-    except (OSError, subprocess.SubprocessError):
-        return None
-
-    rows = []
-
-    for line in result.stdout.splitlines():
-        fields = line.split("|")
-
-        if (
-            len(fields) != 5
-            or fields[0] not in ("required", "optional")
-            or fields[4] not in ("Available", "Unavailable")
-        ):
-            return None
-
-        rows.append(tuple(fields))
-
-    return rows or None
-
+    return dependency_results(
+        Path(__file__).with_name("kim_dependencies.sh")
+    )
 
 
 def specialized_capabilities(dependencies):
@@ -6574,7 +6456,10 @@ def specialized_capabilities(dependencies):
 
         return "Not verified"
 
-    def implementation_present(module, *functions):
+    from functools import lru_cache
+
+    @lru_cache(maxsize=None)
+    def implementation_definitions(module):
         # Inspect the actual local implementation without importing
         # processing modules or triggering application startup.
         candidate = Path(__file__).with_name(module + ".py")
@@ -6585,7 +6470,7 @@ def specialized_capabilities(dependencies):
                 or not candidate.is_file()
                 or candidate.stat().st_size > 4 * 1024 * 1024
             ):
-                return False
+                return frozenset()
 
             import ast
 
@@ -6593,22 +6478,21 @@ def specialized_capabilities(dependencies):
                 candidate.read_text(encoding="utf-8")
             )
 
-            definitions = {
-                node.name
-                for node in tree.body
+            return frozenset(
+                node.name for node in tree.body
                 if isinstance(
-                    node,
-                    (ast.FunctionDef, ast.AsyncFunctionDef),
+                    node, (ast.FunctionDef, ast.AsyncFunctionDef)
                 )
-            }
-
-            return all(
-                function in definitions
-                for function in functions
             )
 
         except (OSError, ValueError, SyntaxError):
-            return False
+            return frozenset()
+
+    def implementation_present(module, *functions):
+        definitions = implementation_definitions(module)
+        return bool(definitions) and all(
+            function in definitions for function in functions
+        )
 
     def conditional(module, functions, tools=()):
         if not implementation_present(module, *functions):
@@ -6631,35 +6515,13 @@ def specialized_capabilities(dependencies):
             else "Unavailable"
         )
 
-    def add(rows, label, status, detail):
-        rows.append((label, status, detail))
-
     rows = []
 
-    # JPEG and auxiliary-image preservation.
-    add(
-        rows,
-        "Lossless JPEG transformations",
-        conditional(
-            "kim_jpeg_lossless",
-            ("plan_lossless_transform", "execute_lossless_transform"),
-            ("jpegtran", "exiftool"),
-        ),
-        "Supported right-angle and reflection operations require "
-        "source geometry, orientation and MCU qualification.",
-    )
 
-    add(
-        rows,
-        "HDR gain map preservation",
-        conditional(
-            "kim_jpeg_gainmap",
-            ("plan", "execute", "inspect_container_full"),
-            ("jpegtran", "magick", "exiftool"),
-        ),
-        "Qualified JPEG gain map representations only. "
-        "Unsupported auxiliary content is blocked.",
-    )
+    # JPEG and auxiliary-image preservation.
+    rows.append(('Lossless JPEG transformations', conditional('kim_jpeg_lossless', ('plan_lossless_transform', 'execute_lossless_transform'), ('jpegtran', 'exiftool')), 'Supported right-angle and reflection operations require source geometry, orientation and MCU qualification.'))
+
+    rows.append(('HDR gain map preservation', conditional('kim_jpeg_gainmap', ('plan', 'execute', 'inspect_container_full'), ('jpegtran', 'magick', 'exiftool')), 'Qualified JPEG gain map representations only. Unsupported auxiliary content is blocked.'))
 
     motion_state = conditional(
         "kim_jpeg_gainmap",
@@ -6670,49 +6532,13 @@ def specialized_capabilities(dependencies):
     if executable_state("ffprobe") == "Unavailable":
         motion_state = "Unavailable"
 
-    add(
-        rows,
-        "Motion Photo preservation",
-        motion_state,
-        "Supported embedded video and container representations "
-        "require source-specific preservation qualification.",
-    )
+    rows.append(('Motion Photo preservation', motion_state, 'Supported embedded video and container representations require source-specific preservation qualification.'))
 
-    add(
-        rows,
-        "Samsung auxiliary data preservation",
-        conditional(
-            "kim_samsung_sef",
-            (
-                "inspect_sef",
-                "split_samsung_hdr",
-                "rebuild_samsung_rotated_hdr",
-            ),
-            ("jpegtran", "magick", "exiftool"),
-        ),
-        "Qualified Samsung HDR and SEF structures only. "
-        "Unknown or unsupported records fail closed.",
-    )
+    rows.append(('Samsung auxiliary data preservation', conditional('kim_samsung_sef', ('inspect_sef', 'split_samsung_hdr', 'rebuild_samsung_rotated_hdr'), ('jpegtran', 'magick', 'exiftool')), 'Qualified Samsung HDR and SEF structures only. Unknown or unsupported records fail closed.'))
 
-    add(
-        rows,
-        "Apple Live Photo recognition",
-        conditional(
-            "kim_live_photo",
-            ("recognize_live_photo",),
-            ("exiftool", "ffprobe"),
-        ),
-        "Recognizes supported still-image and MOV associations. "
-        "Recognition does not establish transformation support.",
-    )
+    rows.append(('Apple Live Photo recognition', conditional('kim_live_photo', ('recognize_live_photo',), ('exiftool', 'ffprobe')), 'Recognizes supported still-image and MOV associations. Recognition does not establish transformation support.'))
 
-    add(
-        rows,
-        "Custom-angle auxiliary preservation",
-        "Blocked",
-        "Custom-angle rotation cannot guarantee preservation of "
-        "HDR gain maps, Motion Photo or Samsung auxiliary content.",
-    )
+    rows.append(('Custom-angle auxiliary preservation', 'Blocked', 'Custom-angle rotation cannot guarantee preservation of HDR gain maps, Motion Photo or Samsung auxiliary content.'))
 
     # JPEG XL.
     jxl_probe = dependency_state("jpeg-xl")
@@ -6739,74 +6565,18 @@ def specialized_capabilities(dependencies):
     ):
         jxl_status = "Not verified"
 
-    add(
-        rows,
-        "JPEG XL reference backend",
-        jxl_status,
-        "Requires cjxl, djxl and jxlinfo. Availability also "
-        "depends on the shared encoding and decoding probe.",
-    )
+    rows.append(('JPEG XL reference backend', jxl_status, 'Requires cjxl, djxl and jxlinfo. Availability also depends on the shared encoding and decoding probe.'))
 
-    add(
-        rows,
-        "JPEG XL metadata preservation",
-        (
-            "Conditional"
-            if jxl_status == "Available"
-            else jxl_status
-        ),
-        "Only qualified descriptive metadata and supported "
-        "container representations are admitted.",
-    )
+    rows.append(('JPEG XL metadata preservation', 'Conditional' if jxl_status == 'Available' else jxl_status, 'Only qualified descriptive metadata and supported container representations are admitted.'))
 
-    add(
-        rows,
-        "JPEG XL lossless JPEG reconstruction",
-        (
-            "Not verified"
-            if jxl_status == "Available"
-            else jxl_status
-        ),
-        "Reference utilities being available does not establish "
-        "byte-identical JPEG reconstruction by a KIMng workflow.",
-    )
+    rows.append(('JPEG XL lossless JPEG reconstruction', 'Not verified' if jxl_status == 'Available' else jxl_status, 'Reference utilities being available does not establish byte-identical JPEG reconstruction by a KIMng workflow.'))
 
     # Advanced raster formats.
-    add(
-        rows,
-        "Native HEIC / HEIF transformations",
-        conditional(
-            "kim_heic_native",
-            ("inspect", "plan", "execute"),
-            ("magick",),
-        ),
-        "Qualified native container transformations for supported "
-        "right-angle rotations and reflections. Encoded extents, "
-        "item relationships and decoded output are validated.",
-    )
+    rows.append(('Native HEIC / HEIF transformations', conditional('kim_heic_native', ('inspect', 'plan', 'execute'), ('magick',)), 'Qualified native container transformations for supported right-angle rotations and reflections. Encoded extents, item relationships and decoded output are validated.'))
 
-    add(
-        rows,
-        "Animated GIF metadata preservation",
-        (
-            "Conditional"
-            if implementation_present(
-                "kim_gif_metadata",
-                "reconstruct",
-            )
-            else "Not verified"
-        ),
-        "Qualified lossless metadata reconstruction. "
-        "Animation preservation remains operation-specific.",
-    )
+    rows.append(('Animated GIF metadata preservation', 'Conditional' if implementation_present('kim_gif_metadata', 'reconstruct') else 'Not verified', 'Qualified lossless metadata reconstruction. Animation preservation remains operation-specific.'))
 
-    add(
-        rows,
-        "APNG transformations",
-        "Blocked",
-        "Animated PNG processing remains fail-closed until "
-        "frame and animation preservation are supported.",
-    )
+    rows.append(('APNG transformations', 'Blocked', 'Animated PNG processing remains fail-closed until frame and animation preservation are supported.'))
 
     # SVG qualification and isolated renderer.
     svg_probe = dependency_state(
@@ -6825,40 +6595,14 @@ def specialized_capabilities(dependencies):
     ):
         svg_probe = "Not verified"
 
-    add(
-        rows,
-        "Restricted SVG rendering",
-        (
-            "Restricted"
-            if svg_probe == "Available"
-            else svg_probe
-        ),
-        "Only qualified SVG content is admitted. Advanced "
-        "rendering uses the existing isolated resvg backend.",
-    )
+    rows.append(('Restricted SVG rendering', 'Restricted' if svg_probe == 'Available' else svg_probe, 'Only qualified SVG content is admitted. Advanced rendering uses the existing isolated resvg backend.'))
 
-    add(
-        rows,
-        "SVG renderer isolation",
-        svg_probe,
-        "Uses the shared restricted execution capability probe; "
-        "executable presence alone is insufficient.",
-    )
+    rows.append(('SVG renderer isolation', svg_probe, 'Uses the shared restricted execution capability probe; executable presence alone is insufficient.'))
 
     # PDF and desktop image plugins.
     pdf_state = dependency_state("pdftoppm")
 
-    add(
-        rows,
-        "PDF page rendering",
-        (
-            "Conditional"
-            if pdf_state == "Available"
-            else pdf_state
-        ),
-        "Poppler availability detected. Individual PDF pages "
-        "must pass normal source and rendering checks.",
-    )
+    rows.append(('PDF page rendering', 'Conditional' if pdf_state == 'Available' else pdf_state, 'Poppler availability detected. Individual PDF pages must pass normal source and rendering checks.'))
 
     pdf_extract_state = executable_state("pdfimages")
 
@@ -6869,29 +6613,13 @@ def specialized_capabilities(dependencies):
     ):
         pdf_extract_state = "Not verified"
 
-    add(
-        rows,
-        "PDF embedded image extraction",
-        (
-            "Conditional"
-            if pdf_extract_state == "Available"
-            else pdf_extract_state
-        ),
-        "Uses Poppler pdfimages and the existing protected "
-        "source-reading workflow.",
-    )
+    rows.append(('PDF embedded image extraction', 'Conditional' if pdf_extract_state == 'Available' else pdf_extract_state, 'Uses Poppler pdfimages and the existing protected source-reading workflow.'))
 
     for tool, label in (
         ("qt-ico", "ICO decoding"),
         ("qt-icns", "ICNS decoding"),
     ):
-        add(
-            rows,
-            label,
-            dependency_state(tool),
-            "Qt image-reader plugin discovery. This does not "
-            "establish support for every file representation.",
-        )
+        rows.append((label, dependency_state(tool), 'Qt image-reader plugin discovery. This does not establish support for every file representation.'))
 
     # Metadata capabilities.
     metadata_state = conditional(
@@ -6900,63 +6628,19 @@ def specialized_capabilities(dependencies):
         ("exiftool",),
     )
 
-    add(
-        rows,
-        "Embedded metadata inspection",
-        metadata_state,
-        "Protected reads with tag provenance and supported "
-        "structured metadata representations.",
-    )
+    rows.append(('Embedded metadata inspection', metadata_state, 'Protected reads with tag provenance and supported structured metadata representations.'))
 
-    add(
-        rows,
-        "XMP sidecar inspection",
-        metadata_state,
-        "Associated sidecar discovery and source-aware metadata "
-        "inspection; inspection is not permission to write.",
-    )
+    rows.append(('XMP sidecar inspection', metadata_state, 'Associated sidecar discovery and source-aware metadata inspection; inspection is not permission to write.'))
 
-    add(
-        rows,
-        "Metadata reading priority",
-        (
-            "Conditional"
-            if metadata_state == "Conditional"
-            else metadata_state
-        ),
-        "Existing configurable source priority selects preferred "
-        "representations while retaining alternate values.",
-    )
+    rows.append(('Metadata reading priority', metadata_state, 'Existing configurable source priority selects preferred representations while retaining alternate values.'))
 
-    add(
-        rows,
-        "Metadata Editor writing",
-        "Restricted",
-        "The general Metadata Editor is a change planner. "
-        "Dedicated approved metadata and GPS actions remain separate.",
-    )
+    rows.append(('Metadata Editor writing', 'Restricted', 'The general Metadata Editor is a change planner. Dedicated approved metadata and GPS actions remain separate.'))
 
     gps_state = dependency_state("exiftool")
 
-    add(
-        rows,
-        "GPS metadata processing",
-        (
-            "Conditional"
-            if gps_state == "Available"
-            else gps_state
-        ),
-        "Dedicated GPS workflows require supported metadata, "
-        "source identity checks and operation-specific review.",
-    )
+    rows.append(('GPS metadata processing', 'Conditional' if gps_state == 'Available' else gps_state, 'Dedicated GPS workflows require supported metadata, source identity checks and operation-specific review.'))
 
-    add(
-        rows,
-        "Interactive maps",
-        dependency_state("qtnetwork"),
-        "Qt map dependencies checked locally. Network access "
-        "and display authorization remain runtime conditions.",
-    )
+    rows.append(('Interactive maps', dependency_state('qtnetwork'), 'Qt map dependencies checked locally. Network access and display authorization remain runtime conditions.'))
 
     return rows
 
@@ -7334,394 +7018,6 @@ def runtime_diagnostics(configuration, cache_root):
     ))
 
     return "\n".join(lines), cache_status, can_clear
-
-
-def format_support_report(report):
-    """Produce portable, readable plaintext without table delimiters."""
-    lines = report.splitlines()
-    sections = []
-    current = []
-    title = "KIMng system information"
-
-    index = 0
-
-    while index < len(lines):
-        text = lines[index].strip()
-
-        if not text or re.fullmatch(r"[-=]{3,}", text):
-            index += 1
-            continue
-
-        if text == title:
-            index += 1
-            continue
-
-        if (
-            index + 1 < len(lines)
-            and re.fullmatch(
-                r"-{3,}",
-                lines[index + 1].strip(),
-            )
-        ):
-            current = []
-            sections.append((text, current))
-            index += 2
-            continue
-
-        if not sections:
-            sections.append(("Overview", current))
-
-        current.append(text)
-        index += 1
-
-    output = [title, "=" * len(title)]
-
-    for heading, entries in sections:
-        output.extend(("", heading, ""))
-
-        if heading == "Format capabilities":
-            for entry in entries:
-                match = re.fullmatch(
-                    r"(\S+)\s+Read:\s+(Yes|No)"
-                    r"\s+Write:\s+(Yes|No)",
-                    entry,
-                )
-
-                if match:
-                    name, read, write = match.groups()
-
-                    read_text = (
-                        "available" if read == "Yes"
-                        else "unavailable"
-                    )
-                    write_text = (
-                        "available" if write == "Yes"
-                        else "unavailable"
-                    )
-
-                    output.append(
-                        f"  {name + ':':7} "
-                        f"Read {read_text}; write {write_text}"
-                    )
-                else:
-                    output.append("  " + entry)
-
-            continue
-
-        pairs = [
-            entry.partition(": ")
-            for entry in entries
-        ]
-
-        width = min(
-            36,
-            max(
-                (
-                    len(key) + 1
-                    for key, separator, value in pairs
-                    if separator
-                ),
-                default=0,
-            ),
-        )
-
-        for key, separator, value in pairs:
-            if separator:
-                output.append(
-                    f"  {key + ':':<{width}}  {value}"
-                )
-            else:
-                output.append("  " + key)
-
-    return "\n".join(output).rstrip() + "\n"
-
-
-def render_system_information(browser, report):
-    browser.document().setDefaultFont(browser.font())
-    """Present existing diagnostic data using native Qt theme colors."""
-    from PySide6.QtGui import QTextDocument
-
-    palette = browser.palette()
-
-    foreground = palette.color(QPalette.Text).name()
-    background = palette.color(QPalette.Base).name()
-    alternate = palette.color(QPalette.AlternateBase).name()
-    muted = palette.color(QPalette.PlaceholderText).name()
-    border = palette.color(QPalette.Mid).name()
-
-    section_icons = {
-        "System and build information": "computer",
-        "Configuration": "preferences-system",
-        "Runtime tools": "applications-system",
-        "Required dependencies": "applications-system",
-        "Optional dependencies": "preferences-desktop",
-        "Installation integrity": "security-high",
-        "Specialized capabilities": "applications-graphics",
-        "Additional desktop tools": "preferences-desktop",
-        "Format capabilities": "image-x-generic",
-        "Dolphin integration": "system-file-manager",
-        "Storage and caches": "drive-harddisk",
-        "Storage": "drive-harddisk",
-        "Privacy": "security-high",
-    }
-
-    def theme_icon(name, size=18):
-        icon = QIcon.fromTheme(name)
-
-        if icon.isNull():
-            return ""
-
-        image = icon.pixmap(size, size).toImage()
-        url = QUrl(f"kimng-icon:/{name}-{size}")
-
-        browser.document().addResource(
-            QTextDocument.ImageResource,
-            url,
-            image,
-        )
-
-        return (
-            f'<img src="{url.toString()}" '
-            f'width="{size}" height="{size}"/>'
-        )
-
-    def status_icon(available):
-        return theme_icon(
-            "dialog-ok-apply" if available
-            else "dialog-information",
-            15,
-        )
-
-    # Recognize the existing report sections without executing
-    # diagnostics again or duplicating capability detection.
-    sections = []
-    current = None
-    lines = report.splitlines()
-
-    for index, line in enumerate(lines):
-        text = line.strip()
-
-        if not text:
-            continue
-
-        if text == "KIMng system information":
-            continue
-
-        if re.fullmatch(r"-{3,}", text):
-            continue
-
-        if (
-            index + 1 < len(lines)
-            and re.fullmatch(
-                r"-{3,}",
-                lines[index + 1].strip(),
-            )
-        ):
-            current = [text, []]
-            sections.append(current)
-            continue
-
-        if current is None:
-            current = ["Overview", []]
-            sections.append(current)
-
-        current[1].append(text)
-
-    html = [
-        "<html><head>",
-        '<meta charset="utf-8"/>',
-        "<style>",
-        f"body {{ color: {foreground}; "
-        f"background-color: {background}; }}",
-        f"h3 {{ color: {foreground}; "
-        "font-size: 13pt; font-weight: 600; "
-        "margin-top: 18px; margin-bottom: 7px; }",
-        f".note {{ color: {muted}; "
-        "margin-top: 5px; margin-bottom: 5px; }",
-        f".key {{ color: {foreground}; }}",
-        f".value {{ color: {foreground}; }}",
-        f"th {{ background-color: {alternate}; "
-        "font-weight: 600; }",
-        "</style></head><body>",
-    ]
-
-    def paragraph(text):
-        html.append(
-            f'<p class="note">{escape(text)}</p>'
-        )
-
-    def begin_table():
-        html.append(
-            '<table width="100%" cellspacing="0" '
-            'cellpadding="6">'
-        )
-
-    def property_row(key, value, index, icon=""):
-        bg = alternate if index % 2 == 0 else background
-
-        html.append(
-            f'<tr bgcolor="{bg}">'
-            '<td width="36%" class="key">'
-            f'{icon} {escape(key)}</td>'
-            '<td class="value">'
-            f'{escape(value)}</td>'
-            '</tr>'
-        )
-
-    for heading, entries in sections:
-        if heading == "Storage and caches":
-            heading = "Storage"
-            entries = [
-                line for line in entries
-                if not line.startswith((
-                    "Persistent map cache:",
-                    "No persistent map cache",
-                    "Map cache",
-                    "Cache location",
-                ))
-            ]
-
-        icon = theme_icon(
-            section_icons.get(
-                heading,
-                "dialog-information",
-            )
-        )
-
-        html.append(
-            f'<h3>{icon} {escape(heading)}</h3>'
-        )
-
-        html.append(
-            f'<hr style="color: {border};"/>'
-        )
-
-        if heading == "Format capabilities":
-            formats = []
-            notes = []
-
-            for line in entries:
-                match = re.fullmatch(
-                    r"(\S+)\s+Read:\s+(Yes|No)"
-                    r"\s+Write:\s+(Yes|No)",
-                    line,
-                )
-
-                if match:
-                    formats.append(match.groups())
-                else:
-                    notes.append(line)
-
-            if formats:
-                begin_table()
-
-                html.append(
-                    '<tr>'
-                    '<th width="30%" align="left">Format</th>'
-                    '<th width="35%">Read</th>'
-                    '<th width="35%">Write</th>'
-                    '</tr>'
-                )
-
-                for index, (name, read, write) in enumerate(formats):
-                    bg = (
-                        alternate
-                        if index % 2 == 0
-                        else background
-                    )
-
-                    html.append(
-                        f'<tr bgcolor="{bg}">'
-                        f'<td><b>{escape(name)}</b></td>'
-                    )
-
-                    for value in (read, write):
-                        available = value == "Yes"
-
-                        label = (
-                            "Available"
-                            if available
-                            else "Unavailable"
-                        )
-
-                        color = (
-                            foreground if available else muted
-                        )
-
-                        html.append(
-                            f'<td align="center" '
-                            f'style="color: {color};">'
-                            f'{status_icon(available)} '
-                            f'{label}</td>'
-                        )
-
-                    html.append("</tr>")
-
-                html.append("</table>")
-
-            for note in notes:
-                paragraph(note)
-
-            continue
-
-        table_open = False
-        row_index = 0
-
-        for line in entries:
-            key, separator, value = line.partition(": ")
-
-            if not separator:
-                if table_open:
-                    html.append("</table>")
-                    table_open = False
-
-                paragraph(line)
-                continue
-
-            if not table_open:
-                begin_table()
-                table_open = True
-
-            icon = ""
-
-            if heading == "Specialized capabilities":
-                status, separator, detail = value.partition("; ")
-
-                if status == "Available":
-                    icon = theme_icon("dialog-ok-apply")
-                elif status in ("Blocked", "Unavailable"):
-                    icon = theme_icon("dialog-warning")
-                else:
-                    icon = theme_icon("dialog-information")
-
-            elif heading in (
-                "Runtime tools",
-                "Additional desktop tools",
-                "Required dependencies",
-                "Optional dependencies",
-            ):
-                icon = status_icon(
-                    value != "not found"
-                    and not value.startswith("Unavailable")
-                )
-
-            property_row(
-                key,
-                value,
-                row_index,
-                icon,
-            )
-
-            row_index += 1
-
-        if table_open:
-            html.append("</table>")
-
-    html.append("</body></html>")
-
-    browser.setHtml("".join(html))
-    browser.document().setDocumentMargin(10)
-    browser.verticalScrollBar().setValue(0)
 
 
 class SystemInformationTab(QWidget):
@@ -8111,6 +7407,33 @@ class SystemInformationTab(QWidget):
         dialog.exec()
 
 
+def preference_value(key, widget):
+    if isinstance(widget, QComboBox):
+        return widget.currentData()
+    if isinstance(widget, QCheckBox):
+        return "yes" if widget.isChecked() else "no"
+    if isinstance(widget, QSpinBox):
+        return str(widget.value())
+    if isinstance(widget, QLineEdit):
+        return widget.text()
+    raise ValueError(f"Unsupported preference control: {key}")
+
+def set_preference_value(key, widget, value):
+    if isinstance(widget, QComboBox):
+        index = widget.findData(value)
+        if index < 0:
+            raise ValueError(f"Unavailable preference value: {key}")
+        widget.setCurrentIndex(index)
+    elif isinstance(widget, QCheckBox):
+        widget.setChecked(value == "yes")
+    elif isinstance(widget, QSpinBox):
+        widget.setValue(int(value))
+    elif isinstance(widget, QLineEdit):
+        widget.setText(value)
+    else:
+        raise ValueError(f"Unsupported preference control: {key}")
+
+
 def create_dialog(about_path, path=None, metadata_preferences=None):
     path = config_path() if path is None else path
     original_file = settings_snapshot(path)
@@ -8203,12 +7526,9 @@ def create_dialog(about_path, path=None, metadata_preferences=None):
     tabs.setDocumentMode(True)
     body.addWidget(tabs, 1)
 
-    def page_heading(title, description):
-        return settings_page_heading(title, description)
-
     settings_tab = QWidget()
     settings_layout = QVBoxLayout(settings_tab)
-    settings_layout.addWidget(page_heading(
+    settings_layout.addWidget(settings_page_heading(
         "General",
         "Configure general output behavior for KIMng.",
     ))
@@ -8457,7 +7777,7 @@ def create_dialog(about_path, path=None, metadata_preferences=None):
 
     location_tab = QWidget()
     location_layout = QVBoxLayout(location_tab)
-    location_layout.addWidget(page_heading(
+    location_layout.addWidget(settings_page_heading(
         "Location and maps",
         "Configure geographic measurements and online map behavior.",
     ))
@@ -8501,7 +7821,7 @@ def create_dialog(about_path, path=None, metadata_preferences=None):
     processing_tab = QWidget()
     processing_layout = QVBoxLayout(processing_tab)
 
-    processing_layout.addWidget(page_heading(
+    processing_layout.addWidget(settings_page_heading(
         "Image processing",
         "Configure default settings for image processing.",
     ))
@@ -8850,7 +8170,6 @@ def create_dialog(about_path, path=None, metadata_preferences=None):
     processing_layout.addStretch()
 
 
-
     copyright_tab = CopyrightProfilesTab(values)
 
     copyright_form = copyright_tab.form
@@ -8867,7 +8186,7 @@ def create_dialog(about_path, path=None, metadata_preferences=None):
     completion_tab = QWidget()
     completion_layout = QVBoxLayout(completion_tab)
 
-    completion_layout.addWidget(page_heading(
+    completion_layout.addWidget(settings_page_heading(
         "After Report and notifications",
         "Choose how KIMng reports the results of completed operations.",
     ))
@@ -8982,7 +8301,6 @@ def create_dialog(about_path, path=None, metadata_preferences=None):
     completion_layout.addWidget(notification_group)
 
 
-
     completion_layout.addStretch()
 
     tabs.addTab(completion_tab, "After Report")
@@ -8991,7 +8309,7 @@ def create_dialog(about_path, path=None, metadata_preferences=None):
     # Keep general preferences separate from output filename customization.
     names_tab = QWidget()
     names_layout = QVBoxLayout(names_tab)
-    names_layout.addWidget(page_heading(
+    names_layout.addWidget(settings_page_heading(
         "Output filenames",
         "Customize the labels KIMng adds to filenames automatically. "
         "Filenames you choose yourself are not changed.",
@@ -9190,7 +8508,7 @@ def create_dialog(about_path, path=None, metadata_preferences=None):
     metadata_page = QWidget()
     metadata_page_layout = QVBoxLayout(metadata_page)
 
-    metadata_page_layout.addWidget(page_heading(
+    metadata_page_layout.addWidget(settings_page_heading(
         "Metadata",
         "Configure metadata reading, synchronization and privacy.",
     ))
@@ -9401,7 +8719,7 @@ def create_dialog(about_path, path=None, metadata_preferences=None):
     news_tab = QWidget()
     news_layout = QVBoxLayout(news_tab)
 
-    news_layout.addWidget(page_heading(
+    news_layout.addWidget(settings_page_heading(
         "What's new",
         "Changes documented for this KIMng development build.",
     ))
@@ -9425,23 +8743,10 @@ def create_dialog(about_path, path=None, metadata_preferences=None):
     tabs.addTab(news_tab, "What's new")
 
 
-
     # License and manual tabs supplement the existing menu actions.
-    resource_dir = Path(about_path).resolve().parent
 
-    def find_resource(relative):
-        candidates = [
-            resource_dir / relative,
-            resource_dir.parent / relative,
-            resource_dir.parent.parent / relative,
-        ]
-        return next(
-            (p for p in candidates if p.is_file()),
-            candidates[0],
-        )
-
-    license_path = find_resource("LICENSE.md")
-    manual_path = find_resource("docs/index.html")
+    license_path = about_resource("LICENSE.md")
+    manual_path = about_resource("docs/index.html")
 
     license_tab = QWidget()
     license_layout = QVBoxLayout(license_tab)
@@ -9477,7 +8782,7 @@ def create_dialog(about_path, path=None, metadata_preferences=None):
         except (ImportError, RuntimeError):
             manual_view = QTextBrowser()
             manual_view.setOpenExternalLinks(True)
-            markdown_path = find_resource("README.md")
+            markdown_path = about_resource("README.md")
             manual_view.setSearchPaths([
                 str(markdown_path.parent),
                 str(markdown_path.parent / "docs"),
@@ -9509,26 +8814,10 @@ def create_dialog(about_path, path=None, metadata_preferences=None):
         add_history_controls(manual_controls, manual_web_view)
     manual_controls.addStretch()
 
-    open_browser = QPushButton("Open in browser…")
-    open_browser.setObjectName("manualOpenBrowser")
-    open_browser.setAutoDefault(False)
-    open_browser.setEnabled(manual_path.is_file())
-
-    def launch_manual_browser():
-        if not QDesktopServices.openUrl(
-            current_guide_url(
-                manual_web_view,
-                QUrl.fromLocalFile(str(manual_path)),
-            )
-        ):
-            QMessageBox.warning(
-                dialog,
-                "KIMng User Guide",
-                "Could not launch a browser.",
-            )
-
-    open_browser.clicked.connect(launch_manual_browser)
-    manual_controls.addWidget(open_browser)
+    manual_controls.addWidget(guide_browser_button(
+        dialog, manual_web_view, QUrl.fromLocalFile(str(manual_path)),
+        enabled=manual_path.is_file(),
+    ))
     manual_layout.addLayout(manual_controls)
 
     tabs.addTab(manual_tab, "User guide")
@@ -9566,84 +8855,20 @@ def create_dialog(about_path, path=None, metadata_preferences=None):
             label_widget,
         )
 
-    register_form_setting(
-        settings_tab, form, policy,
-        "Output policy",
-        "create overwrite original safety derivative prompt",
-    )
-
-    register_form_setting(
-        settings_tab, form, destination_mode,
-        "Default destination",
-        "output directory folder location derivative shared source",
-    )
-
-    register_setting(
-        settings_tab,
-        destination_browse,
-        "Preferred destination folder",
-        "output browse shared folder directory path",
-        form.labelForField(destination_row),
-    )
-
-    register_form_setting(
-        settings_tab,
-        subfolder_form,
-        subfolder_mode,
-        "Destination subfolder",
-        "output directory operation named subfolder destination",
-    )
-
-    register_form_setting(
-        settings_tab,
-        subfolder_form,
-        subfolder_name,
-        "Subfolder name",
-        "custom destination directory folder name",
-    )
-
-    register_form_setting(
-        names_tab,
-        collision_form,
-        collision_policy,
-        "Filename collision handling",
-        "duplicate existing file conflict numbering skip block",
-    )
-
-    register_form_setting(
-        completion_tab, report_form, after_report_mode,
-        "Automatically open After Report",
-        "after action report results warnings errors "
-        "success processing popup completion",
-    )
-
-    register_setting(
-        completion_tab,
-        completion_open,
-        completion_open.text(),
-        "dolphin folder destination output report browse",
-    )
-
-    register_setting(
-        completion_tab,
-        after_report_details,
-        after_report_details.text(),
-        "execution details per image results expand "
-        "processing report log",
-    )
-
-    register_form_setting(
-        completion_tab, completion_form, completion_notify,
-        "Desktop notifications",
-        "alert finished desktop inactive batch kde",
-    )
-
-    register_setting(
-        completion_tab,
-        completion_sound,
-        completion_sound.text(),
-        "audio notification alert finished sound",
-    )
+    for register, args in (
+        (register_form_setting, (settings_tab, form, policy, 'Output policy', 'create overwrite original safety derivative prompt')),
+        (register_form_setting, (settings_tab, form, destination_mode, 'Default destination', 'output directory folder location derivative shared source')),
+        (register_setting, (settings_tab, destination_browse, 'Preferred destination folder', 'output browse shared folder directory path', form.labelForField(destination_row))),
+        (register_form_setting, (settings_tab, subfolder_form, subfolder_mode, 'Destination subfolder', 'output directory operation named subfolder destination')),
+        (register_form_setting, (settings_tab, subfolder_form, subfolder_name, 'Subfolder name', 'custom destination directory folder name')),
+        (register_form_setting, (names_tab, collision_form, collision_policy, 'Filename collision handling', 'duplicate existing file conflict numbering skip block')),
+        (register_form_setting, (completion_tab, report_form, after_report_mode, 'Automatically open After Report', 'after action report results warnings errors success processing popup completion')),
+        (register_setting, (completion_tab, completion_open, completion_open.text(), 'dolphin folder destination output report browse')),
+        (register_setting, (completion_tab, after_report_details, after_report_details.text(), 'execution details per image results expand processing report log')),
+        (register_form_setting, (completion_tab, completion_form, completion_notify, 'Desktop notifications', 'alert finished desktop inactive batch kde')),
+        (register_setting, (completion_tab, completion_sound, completion_sound.text(), 'audio notification alert finished sound')),
+    ):
+        register(*args)
 
     for key, widget in quality.items():
         format_name = key.rsplit("_", 1)[-1]
@@ -9692,39 +8917,14 @@ def create_dialog(about_path, path=None, metadata_preferences=None):
             label_widget,
         )
 
-    register_setting(
-        metadata_page,
-        metadata_tab.sources,
-        "Metadata reading priority",
-        "embedded exif xmp iptc iim sidecar order source",
-    )
-    register_setting(
-        metadata_page,
-        metadata_tab.sync_default,
-        metadata_tab.sync_default.text(),
-        "metadata synchronization iptc xmp edit planner",
-    )
-
-    register_setting(
-        metadata_page,
-        privacy_tab.selector,
-        "Active metadata privacy profile",
-        "privacy removal custom profile public sharing",
-    )
-
-    register_setting(
-        metadata_page,
-        privacy_tab.add_fields_button,
-        "Add metadata fields",
-        "privacy additional custom exif iptc xmp tag selector",
-    )
-
-    register_setting(
-        metadata_page,
-        privacy_tab.strategy,
-        "Metadata removal strategy",
-        "remove all metadata except keep preserve fields",
-    )
+    for register, args in (
+        (register_setting, (metadata_page, metadata_tab.sources, 'Metadata reading priority', 'embedded exif xmp iptc iim sidecar order source')),
+        (register_setting, (metadata_page, metadata_tab.sync_default, metadata_tab.sync_default.text(), 'metadata synchronization iptc xmp edit planner')),
+        (register_setting, (metadata_page, privacy_tab.selector, 'Active metadata privacy profile', 'privacy removal custom profile public sharing')),
+        (register_setting, (metadata_page, privacy_tab.add_fields_button, 'Add metadata fields', 'privacy additional custom exif iptc xmp tag selector')),
+        (register_setting, (metadata_page, privacy_tab.strategy, 'Metadata removal strategy', 'remove all metadata except keep preserve fields')),
+    ):
+        register(*args)
 
     for key, label in PRIVACY_FIELDS:
         register_setting(
@@ -9751,47 +8951,15 @@ def create_dialog(about_path, path=None, metadata_preferences=None):
             "copyright rights creator artist author ownership",
         )
 
-    register_form_setting(
-        location_tab,
-        location_form,
-        location_units,
-        "Image location units",
-        "gps coordinates geographic metric imperial distance",
-    )
-    register_setting(
-        location_tab,
-        online_maps,
-        online_maps.text(),
-        "gps maps online offline openstreetmap privacy tiles",
-    )
-
-    register_setting(
-        system_tab,
-        system_tab.information,
-        "System information",
-        "installation dependency version codec format capability "
-        "python qt pyside imagemagick exiftool ffmpeg jpeg xl "
-        "dolphin registration diagnostics disk space",
-    )
-    register_setting(
-        system_tab,
-        system_tab.copy_button,
-        "Copy to Clipboard",
-        "plaintext text copy clipboard system diagnostics hdr gain map motion photo jpeg xl heic specialized capabilities preservation gif apng svg pdf",
-    )
-
-    register_setting(
-        system_tab,
-        system_tab.report_button,
-        "Support report",
-        "diagnostics copy save export report troubleshooting privacy",
-    )
-    register_setting(
-        location_tab,
-        system_tab.clear_button,
-        "Clear map cache",
-        "storage cache cleanup openstreetmap tiles disk",
-    )
+    for register, args in (
+        (register_form_setting, (location_tab, location_form, location_units, 'Image location units', 'gps coordinates geographic metric imperial distance')),
+        (register_setting, (location_tab, online_maps, online_maps.text(), 'gps maps online offline openstreetmap privacy tiles')),
+        (register_setting, (system_tab, system_tab.information, 'System information', 'installation dependency version codec format capability python qt pyside imagemagick exiftool ffmpeg jpeg xl dolphin registration diagnostics disk space')),
+        (register_setting, (system_tab, system_tab.copy_button, 'Copy to Clipboard', 'plaintext text copy clipboard system diagnostics hdr gain map motion photo jpeg xl heic specialized capabilities preservation gif apng svg pdf')),
+        (register_setting, (system_tab, system_tab.report_button, 'Support report', 'diagnostics copy save export report troubleshooting privacy')),
+        (register_setting, (location_tab, system_tab.clear_button, 'Clear map cache', 'storage cache cleanup openstreetmap tiles disk')),
+    ):
+        register(*args)
 
     override_keys = {
         "KIM_POLICY",
@@ -9806,14 +8974,8 @@ def create_dialog(about_path, path=None, metadata_preferences=None):
         "KIM_NAME_AFFIX_POSITION": "Filename label position",
     }
 
-    for tag, description, extension, separator in AFFIX_ITEMS:
-        key = "KIM_AFFIX_" + tag.upper().replace("-", "_")
-        override_labels[key] = description + " filename label"
-
-    for key in copyright_widgets:
-        override_labels[key] = key.removeprefix(
-            "KIM_COPYRIGHT_"
-        ).replace("_", " ").title()
+    override_labels.update(affix_preference_labels())
+    override_labels.update(copyright_preference_labels(copyright_widgets))
 
     for key in quality:
         override_labels[key] = (
@@ -9879,54 +9041,16 @@ def create_dialog(about_path, path=None, metadata_preferences=None):
             "environment variable effective value override configuration",
         )
 
-    register_setting(
-        restoration_tab,
-        restoration_tab.retention,
-        "Automatic checkpoint retention",
-        "backup history recovery keep limit retention",
-    )
-
-    register_setting(
-        restoration_tab,
-        restoration_tab.cleanup_button,
-        "Clean up automatic checkpoints",
-        "backup cleanup delete older history retention",
-    )
-
-    register_setting(
-        restoration_tab,
-        restoration_tab.reset_button,
-        "Reset all preferences",
-        "restore factory defaults reset configuration recovery",
-    )
-
-    register_setting(
-        restoration_tab,
-        restoration_tab.create_button,
-        "Create configuration checkpoint",
-        "backup snapshot recovery save configuration preferences",
-    )
-
-    register_setting(
-        restoration_tab,
-        restoration_tab.restore_button,
-        "Restore configuration checkpoint",
-        "restore recovery previous settings rollback undo",
-    )
-
-    register_setting(
-        restoration_tab,
-        restoration_tab.import_button,
-        "Import configuration checkpoint",
-        "configuration import settings recovery",
-    )
-
-    register_setting(
-        restoration_tab,
-        restoration_tab.export_button,
-        "Export configuration checkpoint",
-        "configuration export portable preferences backup",
-    )
+    for register, args in (
+        (register_setting, (restoration_tab, restoration_tab.retention, 'Automatic checkpoint retention', 'backup history recovery keep limit retention')),
+        (register_setting, (restoration_tab, restoration_tab.cleanup_button, 'Clean up automatic checkpoints', 'backup cleanup delete older history retention')),
+        (register_setting, (restoration_tab, restoration_tab.reset_button, 'Reset all preferences', 'restore factory defaults reset configuration recovery')),
+        (register_setting, (restoration_tab, restoration_tab.create_button, 'Create configuration checkpoint', 'backup snapshot recovery save configuration preferences')),
+        (register_setting, (restoration_tab, restoration_tab.restore_button, 'Restore configuration checkpoint', 'restore recovery previous settings rollback undo')),
+        (register_setting, (restoration_tab, restoration_tab.import_button, 'Import configuration checkpoint', 'configuration import settings recovery')),
+        (register_setting, (restoration_tab, restoration_tab.export_button, 'Export configuration checkpoint', 'configuration export portable preferences backup')),
+    ):
+        register(*args)
 
     category_information = {
         "Configuration Backup/Restore": (
@@ -10469,31 +9593,7 @@ def create_dialog(about_path, path=None, metadata_preferences=None):
     }
 
 
-    def preference_value(key, widget):
-        if isinstance(widget, QComboBox):
-            return widget.currentData()
-        if isinstance(widget, QCheckBox):
-            return "yes" if widget.isChecked() else "no"
-        if isinstance(widget, QSpinBox):
-            return str(widget.value())
-        if isinstance(widget, QLineEdit):
-            return widget.text()
-        raise ValueError(f"Unsupported preference control: {key}")
-
-    def set_preference_value(key, widget, value):
-        if isinstance(widget, QComboBox):
-            index = widget.findData(value)
-            if index < 0:
-                raise ValueError(f"Unavailable preference value: {key}")
-            widget.setCurrentIndex(index)
-        elif isinstance(widget, QCheckBox):
-            widget.setChecked(value == "yes")
-        elif isinstance(widget, QSpinBox):
-            widget.setValue(int(value))
-        elif isinstance(widget, QLineEdit):
-            widget.setText(value)
-        else:
-            raise ValueError(f"Unsupported preference control: {key}")
+    checkpoint_categories = checkpoint_general_categories()
 
     def restore_defaults():
         nonlocal general_defaults_requested
@@ -10514,50 +9614,34 @@ def create_dialog(about_path, path=None, metadata_preferences=None):
         if page is location_tab:
             general_defaults_requested = True
 
-        keys = {
-            restoration_tab: (
-                "KIM_CHECKPOINT_RETENTION",
-            ),
-            settings_tab: (
-                "KIM_POLICY",
-                DESTINATION_MODE_KEY,
-                DESTINATION_FOLDER_KEY,
-                "KIM_DESTINATION_SUBFOLDER_MODE",
-                "KIM_DESTINATION_SUBFOLDER_NAME",
-            ),
-            location_tab: (
-                "KIM_LOCATION_ONLINE_MAPS",
-                "KIM_LOCATION_UNITS",
-            ),
-            names_tab: (
+        category = {
+            restoration_tab: "Configuration Backup/Restore",
+            settings_tab: "General",
+            location_tab: "Location and maps",
+            names_tab: "Output filenames",
+            completion_tab: "After Report",
+            processing_tab: "Image processing",
+        }.get(page)
+
+        keys = restoration_categories.get(category, ())
+
+        if page is names_tab:
+            keys = (
                 "KIM_FILENAME_COLLISION_POLICY",
                 "KIM_NAME_AFFIX_POSITION",
                 *affix_widgets,
-            ),
-            completion_tab: (
+            )
+        elif page is completion_tab:
+            keys = (
                 "KIM_AFTER_REPORT_MODE",
                 "KIM_COMPLETION_NOTIFY",
                 "KIM_AFTER_REPORT_DESTINATIONS",
                 "KIM_AFTER_REPORT_DETAILS",
                 "KIM_COMPLETION_SOUND",
-            ),
-            processing_tab: (
-                *quality,
-                *processing_widgets,
-            ),
-        }.get(page, ())
+            )
 
         for key in keys:
-            if key == "KIM_POLICY":
-                value = "create"
-            elif key == DESTINATION_MODE_KEY:
-                value = "source"
-            elif key == DESTINATION_FOLDER_KEY:
-                value = ""
-            elif key in processing_widgets:
-                value = PROCESSING_DEFAULTS[key]
-            else:
-                value = DEFAULTS[key]
+            value = "create" if key == "KIM_POLICY" else DEFAULTS[key]
 
             set_preference_value(
                 key, preference_controls[key], value
@@ -10788,7 +9872,6 @@ def create_dialog(about_path, path=None, metadata_preferences=None):
         return errors
 
 
-
     def update_dirty_state(*_unused):
         if not dirty_tracking_active:
             return
@@ -10921,21 +10004,11 @@ def create_dialog(about_path, path=None, metadata_preferences=None):
     )
 
 
-
-
     restoration_pending = False
 
     restoration_categories = {
-        "Configuration Backup/Restore": (
-            "KIM_CHECKPOINT_RETENTION",
-        ),
-        "General": (
-            "KIM_POLICY",
-            DESTINATION_MODE_KEY,
-            DESTINATION_FOLDER_KEY,
-            "KIM_DESTINATION_SUBFOLDER_MODE",
-            "KIM_DESTINATION_SUBFOLDER_NAME",
-        ),
+        "Configuration Backup/Restore": checkpoint_categories["Configuration Backup/Restore"],
+        "General": checkpoint_categories["General"],
         "After Report": (
             "KIM_AFTER_REPORT_MODE",
             "KIM_AFTER_REPORT_DESTINATIONS",
@@ -10943,26 +10016,15 @@ def create_dialog(about_path, path=None, metadata_preferences=None):
             "KIM_COMPLETION_NOTIFY",
             "KIM_COMPLETION_SOUND",
         ),
-        "Image processing": (
-            *quality,
-            *processing_widgets,
-        ),
+        "Image processing": (*quality, *processing_widgets),
         "Output filenames": (
             "KIM_NAME_AFFIX_POSITION",
             "KIM_FILENAME_COLLISION_POLICY",
             *affix_widgets,
         ),
-        "Metadata privacy": (
-            PRIVACY_PROFILE_KEY,
-        ),
-        "Copyright and rights": (
-            *copyright_widgets,
-            COPYRIGHT_PROFILE_KEY,
-        ),
-        "Location and maps": (
-            "KIM_LOCATION_ONLINE_MAPS",
-            "KIM_LOCATION_UNITS",
-        ),
+        "Metadata privacy": checkpoint_categories["Metadata privacy"],
+        "Copyright and rights": (*copyright_widgets, COPYRIGHT_PROFILE_KEY),
+        "Location and maps": checkpoint_categories["Location and maps"],
         "Metadata": (),
         "Metadata overview fields": (),
     }
@@ -10991,15 +10053,7 @@ def create_dialog(about_path, path=None, metadata_preferences=None):
         ),
     }
 
-    for tag, description, extension, separator in AFFIX_ITEMS:
-        key = (
-            "KIM_AFFIX_"
-            + tag.upper().replace("-", "_")
-        )
-
-        preference_names[key] = (
-            description + " filename label"
-        )
+    preference_names.update(affix_preference_labels())
 
     for key in quality:
         preference_names[key] = (
@@ -11007,12 +10061,7 @@ def create_dialog(about_path, path=None, metadata_preferences=None):
             + " quality"
         )
 
-    for key in copyright_widgets:
-        preference_names[key] = (
-            key.removeprefix("KIM_COPYRIGHT_")
-            .replace("_", " ")
-            .title()
-        )
+    preference_names.update(copyright_preference_labels(copyright_widgets))
 
     def restoration_display(key, value):
         if key == PRIVACY_PROFILE_KEY:

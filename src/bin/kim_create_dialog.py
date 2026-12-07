@@ -39,8 +39,8 @@ from PySide6.QtWidgets import (
     QStackedWidget,
     QVBoxLayout,
     QWidget,
-    QListWidget,
-    QListWidgetItem,
+    QTreeWidget,
+    QTreeWidgetItem,
     QTableWidget,
     QTableWidgetItem,
     QPlainTextEdit,
@@ -469,6 +469,418 @@ class CompositionPreviewStream:
         return self.ordered.preview_image(path)
 
 
+class CreationInventoryItem(QTreeWidgetItem):
+    """Sort presentation independently of composition order."""
+
+    def __lt__(self, other):
+        view = self.treeWidget()
+
+        if view is None:
+            return super().__lt__(other)
+
+        left = self.data(0, Qt.UserRole)
+        right = other.data(0, Qt.UserRole)
+
+        if view.sort_kind == "filename":
+            return (
+                Path(left).name.casefold(), left
+            ) < (
+                Path(right).name.casefold(), right
+            )
+
+        if view.sort_kind == "state":
+            return (
+                self.data(1, Qt.UserRole),
+                view.rank[left],
+            ) < (
+                other.data(1, Qt.UserRole),
+                view.rank[right],
+            )
+
+        return view.rank[left] < view.rank[right]
+
+
+class CreationInventory(QTreeWidget):
+    """Native shared creation inventory with independent output order."""
+
+    order_changed = Signal()
+
+    def __init__(self, owner, parent=None, *, editable=True):
+        super().__init__(parent)
+
+        self.owner = owner
+        self.editable = editable
+        self.by_path = {}
+        self.order = []
+        self.rank = {}
+        self._paths = ()
+        self.sort_kind = "composition"
+        self.sort_direction = Qt.AscendingOrder
+
+        self.setColumnCount(2)
+        self.setHeaderLabels(["Filename", "State"])
+        self.setRootIsDecorated(False)
+        self.setItemsExpandable(False)
+        self.setUniformRowHeights(True)
+        self.setAlternatingRowColors(True)
+        self.setIconSize(QSize(96, 70))
+        self.setSelectionMode(
+            QAbstractItemView.ExtendedSelection
+            if editable
+            else QAbstractItemView.SingleSelection
+        )
+        self.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.setVerticalScrollMode(
+            QAbstractItemView.ScrollPerPixel
+        )
+
+        header = self.header()
+        header.setSectionsClickable(True)
+        header.setSectionResizeMode(0, QHeaderView.Stretch)
+        header.setSectionResizeMode(1, QHeaderView.Interactive)
+        header.setStretchLastSection(False)
+        header.setMinimumSectionSize(70)
+        header.resizeSection(1, 90)
+        header.setSortIndicatorShown(False)
+        header.setToolTip(
+            "Click to sort ascending or descending. "
+            "Click a third time to restore composition order."
+        )
+        header.sectionClicked.connect(self.sort_column)
+
+        self.filter_widget = QWidget(parent)
+        controls = QHBoxLayout(self.filter_widget)
+        controls.setContentsMargins(0, 0, 0, 0)
+
+        label = QLabel("Show:")
+        self.status_filter = QComboBox()
+        self.status_filter.setSizeAdjustPolicy(
+            QComboBox.AdjustToMinimumContentsLengthWithIcon
+        )
+        self.status_filter.setMinimumContentsLength(20)
+        self.status_filter.setAccessibleName(
+            "Filter images by state"
+        )
+        label.setBuddy(self.status_filter)
+
+        for text, value in (
+            ("All images", ""),
+            ("Ready", "Ready"),
+            ("Blocked", "Blocked"),
+            ("Inspecting", "Inspecting"),
+        ):
+            self.status_filter.addItem(text, value)
+
+        controls.addWidget(label)
+        controls.addWidget(self.status_filter)
+        controls.addStretch()
+
+        self.status_filter.currentIndexChanged.connect(
+            self.apply_filter
+        )
+        self.verticalScrollBar().valueChanged.connect(
+            self.queue_visible
+        )
+        owner.changed.connect(self.sync_counts)
+
+        self.configure_reordering()
+
+    def queue_visible(self, *_):
+        if hasattr(self.owner, "thumbnail_timer"):
+            self.owner.queue_thumbnails()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.queue_visible()
+
+    def paths(self):
+        if self._paths is None:
+            self._paths = tuple(self.order)
+        return self._paths
+
+    def reindex(self):
+        self.rank = {
+            path: index
+            for index, path in enumerate(self.order)
+        }
+        self._paths = None
+
+    def add_source(self, path):
+        item = CreationInventoryItem()
+        item.setData(0, Qt.UserRole, path)
+        item.setData(1, Qt.UserRole, "Inspecting")
+        item.setSizeHint(0, QSize(100, 77))
+        item.setSizeHint(1, QSize(100, 77))
+        item.setIcon(0, self.owner.thumbnail_placeholder)
+
+        item.setFlags(
+            item.flags() & ~Qt.ItemIsDropEnabled
+        )
+
+        self.rank[path] = len(self.order)
+        self.order.append(path)
+        self._paths = None
+        self.by_path[path] = item
+        self.addTopLevelItem(item)
+
+        return item
+
+    def remove_sources(self, paths):
+        from PySide6.QtCore import QSignalBlocker
+
+        removing = set(paths)
+
+        with QSignalBlocker(self):
+            self.setUpdatesEnabled(False)
+            try:
+                for path in removing:
+                    item = self.by_path.pop(path)
+                    self.takeTopLevelItem(
+                        self.indexOfTopLevelItem(item)
+                    )
+
+                self.order = [
+                    path for path in self.order
+                    if path not in removing
+                ]
+                self.reindex()
+            finally:
+                self.setUpdatesEnabled(True)
+
+    def current_path(self):
+        item = self.currentItem()
+        return item.data(0, Qt.UserRole) if item else None
+
+    def select_path(self, path):
+        item = self.by_path.get(path)
+
+        if item is not None:
+            if item.isHidden():
+                self.status_filter.setCurrentIndex(0)
+
+            self.setCurrentItem(item)
+            self.scrollToItem(item)
+
+    def selected_paths(self):
+        return [
+            item.data(0, Qt.UserRole)
+            for item in self.selectedItems()
+            if not item.isHidden()
+        ]
+
+    def can_reorder(self):
+        return (
+            self.editable
+            and self.sort_kind == "composition"
+            and not self.status_filter.currentData()
+        )
+
+    def configure_reordering(self):
+        self.setDragDropMode(
+            QAbstractItemView.InternalMove
+            if self.can_reorder()
+            else QAbstractItemView.NoDragDrop
+        )
+        self.setDefaultDropAction(Qt.MoveAction)
+
+    def reorder(self, paths):
+        paths = list(paths)
+
+        if (
+            len(paths) != len(self.order)
+            or set(paths) != set(self.order)
+        ):
+            raise ValueError("Invalid composition order")
+
+        self.order = paths
+        self.reindex()
+        self.sort_kind = "composition"
+        self.sort_direction = Qt.AscendingOrder
+        self.sort_current()
+        self.configure_reordering()
+        self.order_changed.emit()
+
+    def dropEvent(self, event):
+        if not self.can_reorder():
+            event.ignore()
+            return
+
+        selected = set(self.selected_paths())
+
+        if not selected:
+            event.ignore()
+            return
+
+        moving = [
+            path for path in self.order
+            if path in selected
+        ]
+        remaining = [
+            path for path in self.order
+            if path not in selected
+        ]
+
+        point = event.position().toPoint()
+        target = self.itemAt(point)
+
+        if target is None:
+            index = len(remaining)
+        else:
+            path = target.data(0, Qt.UserRole)
+
+            if path in selected:
+                event.ignore()
+                return
+
+            index = remaining.index(path)
+
+            if point.y() > self.visualItemRect(target).center().y():
+                index += 1
+
+        self.reorder(
+            remaining[:index] + moving + remaining[index:]
+        )
+
+        event.setDropAction(Qt.MoveAction)
+        event.accept()
+
+    def sort_column(self, column):
+        kind = "filename" if column == 0 else "state"
+
+        if self.sort_kind != kind:
+            self.sort_kind = kind
+            self.sort_direction = Qt.AscendingOrder
+        elif self.sort_direction == Qt.AscendingOrder:
+            self.sort_direction = Qt.DescendingOrder
+        else:
+            self.sort_kind = "composition"
+            self.sort_direction = Qt.AscendingOrder
+
+        self.sort_current()
+        self.configure_reordering()
+
+        if self.editable:
+            self.owner.update_controls()
+
+        self.queue_visible()
+
+    def sort_current(self):
+        column = 1 if self.sort_kind == "state" else 0
+
+        self.sortItems(column, self.sort_direction)
+        self.header().setSortIndicator(
+            column, self.sort_direction
+        )
+        self.header().setSortIndicatorShown(
+            self.sort_kind != "composition"
+        )
+
+    def refresh_row(self, path):
+        item = self.by_path.get(path)
+
+        if item is None or path not in self.owner.states:
+            return
+
+        status, reason, _ = self.owner.state(path)
+        presentation = self.owner.thumbnail_status(path)
+
+        if status == "Blocked":
+            presentation = f"Blocked: {reason}"
+
+        item.setText(
+            0,
+            f"{self.rank[path] + 1}. {Path(path).name}",
+        )
+        item.setText(1, presentation)
+        item.setData(1, Qt.UserRole, status)
+        item.setIcon(0, self.owner.thumbnail_icon(path))
+
+        tooltip = f"{path}\n{status}: {reason}"
+
+        item.setToolTip(0, tooltip)
+        item.setToolTip(1, tooltip)
+
+        selected_status = self.status_filter.currentData()
+        hidden = bool(
+            selected_status and status != selected_status
+        )
+
+        if hidden and item.isSelected():
+            item.setSelected(False)
+
+        if item.isHidden() != hidden:
+            item.setHidden(hidden)
+
+    def sync_counts(self):
+        ready, blocked, pending = self.owner.counts()
+
+        for index, label in enumerate((
+            f"All images ({ready + blocked + pending})",
+            f"Ready ({ready})",
+            f"Blocked ({blocked})",
+            f"Inspecting ({pending})",
+        )):
+            if self.status_filter.itemText(index) != label:
+                self.status_filter.setItemText(index, label)
+
+    def apply_filter(self, *_):
+        status = self.status_filter.currentData()
+
+        self.setUpdatesEnabled(False)
+        try:
+            for item in self.by_path.values():
+                hidden = bool(
+                    status and item.data(1, Qt.UserRole) != status
+                )
+
+                if hidden and item.isSelected():
+                    item.setSelected(False)
+
+                if item.isHidden() != hidden:
+                    item.setHidden(hidden)
+        finally:
+            self.setUpdatesEnabled(True)
+
+        self.configure_reordering()
+
+        if self.editable:
+            self.owner.update_controls()
+
+        self.queue_visible()
+
+    def visible_paths(self):
+        """Viewport-bounded traversal, including filtered inventories."""
+        from PySide6.QtCore import QPoint
+
+        viewport = self.viewport().rect()
+
+        if not self.isVisible() or viewport.isEmpty():
+            return []
+
+        item = self.itemAt(QPoint(1, 0))
+
+        if item is None:
+            item = self.itemAt(
+                QPoint(1, min(4, viewport.height() - 1))
+            )
+
+        visible = []
+        limit = viewport.height() // 70 + 4
+
+        while item is not None and len(visible) < limit:
+            rect = self.visualItemRect(item)
+
+            if rect.top() > viewport.bottom():
+                break
+
+            if rect.intersects(viewport) and not item.isHidden():
+                visible.append(item.data(0, Qt.UserRole))
+
+            item = self.itemBelow(item)
+
+        return visible
+
+
 class OrderedImages(QWidget):
     """One ordered selection with inspection and bounded asynchronous thumbnails.
 
@@ -477,6 +889,7 @@ class OrderedImages(QWidget):
     """
 
     changed = Signal()
+    inventory_changed = Signal()
     resized = Signal()
     idle = Signal()
     thumbnail_changed = Signal(str)
@@ -487,7 +900,18 @@ class OrderedImages(QWidget):
         self.max_images = 200 if mode == 'slideshow' else None
         self.states = {}
         self.items = {}
+        self._effective_states = {}
+        self._status_counts = {
+            "Ready": 0, "Blocked": 0, "Inspecting": 0
+        }
+        self._eligible_paths = None
+        self._preview_paths = None
+        self.source_policy = None
         self.thumbnails = OrderedDict()
+        self.thumbnail_placeholder = QIcon.fromTheme(
+            "image-x-generic"
+        )
+        self.review_thumbnail_list = None
         self.preview_images = OrderedDict()
         self.composition_stream = CompositionPreviewStream(self)
         self.preview_requests = ()
@@ -508,38 +932,90 @@ class OrderedImages(QWidget):
         layout.setSpacing(6)
         controls = QHBoxLayout()
         self.add_button = QPushButton('Add images…')
-        self.remove_button = QPushButton('Remove selected')
+        self.remove_button = QPushButton('Remove from list')
         self.up_button = QPushButton('Move up')
         self.down_button = QPushButton('Move down')
         for button in (self.add_button, self.remove_button, self.up_button, self.down_button):
             controls.addWidget(button)
         controls.addStretch(1)
         layout.addLayout(controls)
-        self.images = QListWidget()
-        self.images.setSelectionMode(QAbstractItemView.ExtendedSelection)
-        self.images.setDragDropMode(QAbstractItemView.InternalMove)
-        self.images.setDefaultDropAction(Qt.MoveAction)
-        self.images.setIconSize(QSize(96, 70))
-        self.images.setAlternatingRowColors(True)
-        self.images.setUniformItemSizes(True)
-        self.images.setAccessibleName('Images in playback order')
+        self.images = CreationInventory(self, self)
+        self.images.setAccessibleName("Images in composition order")
+        layout.addWidget(self.images.filter_widget)
         layout.addWidget(self.images)
         self.add_button.clicked.connect(self.choose_images)
         self.remove_button.clicked.connect(self.remove_images)
         self.up_button.clicked.connect(lambda: self.move_image(-1))
         self.down_button.clicked.connect(lambda: self.move_image(1))
         self.images.itemSelectionChanged.connect(self.update_controls)
-        self.images.model().rowsMoved.connect(self.refresh_items)
-        self.images.verticalScrollBar().valueChanged.connect(self.queue_thumbnails)
+        self.images.order_changed.connect(self.refresh_items)
         self.thumbnail_timer = QTimer(self)
         self.thumbnail_timer.setSingleShot(True)
         self.thumbnail_timer.setInterval(30)
         self.thumbnail_timer.timeout.connect(self.load_thumbnails)
+
+        self.inspection_notify_timer = QTimer(self)
+        self.inspection_notify_timer.setSingleShot(True)
+        self.inspection_notify_timer.setInterval(60)
+        self.inspection_notify_timer.timeout.connect(
+            self.changed.emit
+        )
         self.resize_image_list()
         self.update_controls()
 
     def ordered_paths(self):
-        return [self.images.item(i).data(Qt.UserRole) for i in range(self.images.count())]
+        """Complete selected inventory in composition order."""
+        return list(self.images.paths())
+
+    def eligible_paths(self):
+        """Only qualified sources, in composition order."""
+        if self._eligible_paths is None:
+            self._eligible_paths = tuple(
+                path for path in self.images.paths()
+                if self._effective_states.get(path) == "Ready"
+            )
+        return self._eligible_paths
+
+    def preview_paths(self):
+        """Illustrative inventory, excluding known blocked sources."""
+        if self._preview_paths is None:
+            self._preview_paths = tuple(
+                path for path in self.images.paths()
+                if self._effective_states.get(path) != "Blocked"
+            )
+        return self._preview_paths
+
+    def exclusion_message(self):
+        blocked = self.counts()[1]
+
+        return (
+            f"{blocked} blocked "
+            f"{'image' if blocked == 1 else 'images'} "
+            "will not be included in the output."
+        ) if blocked else ""
+
+    def add_initial_paths(self, paths):
+        """Show the dialog before admitting its initial inventory."""
+        pending = tuple(paths)
+
+        if not pending:
+            return
+
+        self._initial_admission = True
+
+        def admit():
+            if self.stopped:
+                self._initial_admission = False
+                return
+
+            try:
+                self.add_paths(pending)
+            finally:
+                self._initial_admission = False
+
+            self.changed.emit()
+
+        QTimer.singleShot(0, self, admit)
 
     def add_paths(self, paths):
         from kim_preview import (
@@ -559,28 +1035,35 @@ class OrderedImages(QWidget):
                 # and cannot authorize a new publication.
                 continue
 
-        for input_path in paths:
-            path = logical_absolute(input_path)
+        from PySide6.QtCore import QSignalBlocker
 
-            if path in self.items:
-                continue
+        self.images.setUpdatesEnabled(False)
+        try:
+            with QSignalBlocker(self.images):
+                for input_path in paths:
+                    path = logical_absolute(input_path)
 
-            key = physical_target_key(path)
+                    if path in self.items:
+                        continue
 
-            if key in known_entries:
-                continue
+                    key = physical_target_key(path)
 
-            known_entries.add(key)
-            if self.max_images is not None and self.images.count() >= self.max_images:
-                break
-            item = QListWidgetItem()
-            item.setData(Qt.UserRole, path)
-            item.setSizeHint(QSize(100, 77))
-            self.images.addItem(item)
-            self.items[path] = item
-            self.states[path] = ('Inspecting', 'Checking image format', None)
+                    if key in known_entries:
+                        continue
+
+                    known_entries.add(key)
+                    if self.max_images is not None and len(self.items) >= self.max_images:
+                        break
+
+                    self.states[path] = (
+                        'Inspecting', 'Checking image format', None
+                    )
+                    self.items[path] = self.images.add_source(path)
+        finally:
+            self.images.setUpdatesEnabled(True)
+
         self.resize_image_list()
-        self.refresh_items()
+        self.refresh_items(membership=True)
         self.start_inspection()
 
     def choose_images(self):
@@ -595,9 +1078,10 @@ class OrderedImages(QWidget):
             self.add_paths(paths)
 
     def remove_images(self):
-        for item in self.images.selectedItems():
-            path = item.data(Qt.UserRole)
-            self.images.takeItem(self.images.row(item))
+        paths = self.images.selected_paths()
+        self.images.remove_sources(paths)
+
+        for path in paths:
             self.items.pop(path, None)
             self.states.pop(path, None)
             self.thumbnails.pop(path, None)
@@ -609,20 +1093,27 @@ class OrderedImages(QWidget):
             self.preview_cache_sizes.pop(path, None)
             self.preview_failure_sizes.pop(path, None)
             self.unavailable.discard(path)
+
         self.resize_image_list()
-        self.refresh_items()
+        self.refresh_items(membership=True)
 
     def move_image(self, direction):
-        selected = self.images.selectedItems()
-        if len(selected) != 1:
+        selected = self.images.selected_paths()
+
+        if len(selected) != 1 or not self.images.can_reorder():
             return
-        row = self.images.row(selected[0])
+
+        path = selected[0]
+        paths = self.ordered_paths()
+        row = self.images.rank[path]
         destination = row + direction
-        if 0 <= destination < self.images.count():
-            item = self.images.takeItem(row)
-            self.images.insertItem(destination, item)
-            self.images.setCurrentRow(destination)
-            self.refresh_items()
+
+        if 0 <= destination < len(paths):
+            paths[row], paths[destination] = (
+                paths[destination], paths[row]
+            )
+            self.images.reorder(paths)
+            self.images.select_path(path)
 
     def use_expanding_image_list(self):
         """Fill an ordered-image pane without stretching its toolbar."""
@@ -661,46 +1152,124 @@ class OrderedImages(QWidget):
             self.images.setMinimumHeight(180)
         else:
             self.images.setFixedHeight(
-                12 + min(4, max(1, self.images.count())) * 79
+                12 + self.images.header().height()
+                + min(4, max(1, len(self.items))) * 79
             )
         self.resized.emit()
 
     def state(self, path):
         status, reason, details = self.states[path]
-        if status == 'Ready' and self.mode == 'animation' and self.animation_format == 'apng':
-            if details['frames'] != 1 or details['animated_png']:
-                return 'Blocked', 'APNG needs single-frame sources', details
+
+        if (
+            status == "Ready"
+            and self.mode == "animation"
+            and self.animation_format == "apng"
+        ):
+            if details["frames"] != 1 or details["animated_png"]:
+                return (
+                    "Blocked",
+                    "APNG needs single-frame sources",
+                    details,
+                )
+
+        if status == "Ready" and self.source_policy is not None:
+            problem = self.source_policy(path, details)
+
+            if problem:
+                return "Blocked", problem, details
+
         return status, reason, details
 
     def counts(self):
-        statuses = [self.state(path)[0] for path in self.ordered_paths()]
-        return statuses.count('Ready'), statuses.count('Blocked'), statuses.count('Inspecting')
+        return tuple(
+            self._status_counts[status]
+            for status in ("Ready", "Blocked", "Inspecting")
+        )
+
+    def thumbnail_status(self, path):
+        status, reason, _ = self.state(path)
+
+        if status == "Inspecting":
+            return "Inspecting…"
+
+        if status == "Ready":
+            if path in self.thumbnails:
+                return "Ready"
+            if path in self.unavailable:
+                return "Ready · Preview unavailable"
+            return "Ready · Preview pending"
+
+        return status
+
+    def thumbnail_icon(self, path):
+        image = self.thumbnails.get(path)
+
+        if image is not None and not image.isNull():
+            return QIcon(QPixmap.fromImage(image))
+
+        return self.thumbnail_placeholder
 
     def refresh_item(self, path):
-        item = self.items[path]
-        status, reason, _ = self.state(path)
-        item.setText(f'{self.images.row(item) + 1}. {Path(path).name}\n{status}')
-        item.setToolTip(path + '\n' + reason)
-        # Blocked rows are informational and selectable, not disabled widgets.
-        item.setForeground(QBrush(self.palette().color(QPalette.Active, QPalette.Text)))
-        font = item.font()
-        font.setItalic(status == 'Blocked')
-        item.setFont(font)
+        status, _, _ = self.state(path)
+        previous = self._effective_states.get(path)
 
-    def refresh_items(self, *_):
-        for path in self.items:
-            self.refresh_item(path)
+        if previous != status:
+            if previous is not None:
+                self._status_counts[previous] -= 1
+
+            self._effective_states[path] = status
+            self._status_counts[status] += 1
+            self._eligible_paths = None
+
+            if previous is None or "Blocked" in (previous, status):
+                self._preview_paths = None
+
+        self.images.refresh_row(path)
+
+    def refresh_items(self, *, membership=False):
+        """Full refresh only for explicit inventory or policy changes."""
+        self._effective_states.clear()
+        self._status_counts = {
+            "Ready": 0, "Blocked": 0, "Inspecting": 0
+        }
+        self._eligible_paths = None
+        self._preview_paths = None
+
+        self.images.setUpdatesEnabled(False)
+        try:
+            for path in self.items:
+                self.refresh_item(path)
+
+            self.images.sort_current()
+        finally:
+            self.images.setUpdatesEnabled(True)
+
         self.update_controls()
         self.queue_thumbnails()
+
+        if membership:
+            self.inventory_changed.emit()
+
         self.changed.emit()
 
     def update_controls(self):
-        selected = self.images.selectedItems()
-        count = self.images.count()
+        selected = self.images.selected_paths()
+        count = len(self.items)
+
         self.remove_button.setEnabled(bool(selected))
-        self.up_button.setEnabled(len(selected) == 1 and self.images.row(selected[0]) > 0)
-        self.down_button.setEnabled(len(selected) == 1 and self.images.row(selected[0]) < count - 1)
-        self.add_button.setEnabled(self.max_images is None or count < self.max_images)
+        reorder = (
+            len(selected) == 1 and self.images.can_reorder()
+        )
+
+        row = self.images.rank[selected[0]] if reorder else -1
+
+        self.up_button.setEnabled(reorder and row > 0)
+        self.down_button.setEnabled(
+            reorder and row < count - 1
+        )
+        self.add_button.setEnabled(
+            self.max_images is None or count < self.max_images
+        )
 
     def start_inspection(self):
         if self.stopped or self.worker is not None:
@@ -720,7 +1289,10 @@ class OrderedImages(QWidget):
             return
         self.states[path] = (status, reason, details)
         self.refresh_item(path)
-        self.changed.emit()
+
+        if not self.inspection_notify_timer.isActive():
+            self.inspection_notify_timer.start()
+
         self.queue_thumbnails()
 
     def inspection_finished(self):
@@ -731,24 +1303,70 @@ class OrderedImages(QWidget):
             self.notify_idle()
         else:
             self.start_inspection()
+            self.inspection_notify_timer.stop()
+
+            if self.worker is None:
+                self.images.sort_current()
+
             self.changed.emit()
 
     def validate_sources(self):
-        # Approval never trusts an inspection of an older source identity.
-        for path in self.ordered_paths():
+        """Requalify ready sources without silently changing a plan."""
+        if self.worker is not None or self.counts()[2]:
+            return False
+
+        eligible = self.eligible_paths()
+
+        if not eligible:
+            return False
+
+        unchanged = True
+
+        for path in eligible:
             details = self.states[path][2]
+
             try:
-                if details is None or identity(path) != details['stamp']:
-                    raise ValueError('Source changed; remove and add it again')
+                if details is None or identity(path) != details["stamp"]:
+                    raise ValueError(
+                        "Source changed; return to settings"
+                    )
             except (OSError, ValueError) as exc:
-                self.states[path] = ('Blocked', str(exc), None)
-        self.refresh_items()
-        ready, blocked, pending = self.counts()
-        return bool(ready) and not blocked and not pending
+                self.states[path] = ("Blocked", str(exc), None)
+                self.refresh_item(path)
+                self.thumbnail_changed.emit(path)
+                unchanged = False
+
+        if not unchanged:
+            self.changed.emit()
+
+        return unchanged
 
     def queue_thumbnails(self, *_):
-        if not self.stopped:
+        if (
+            not self.stopped
+            and not self.thumbnail_timer.isActive()
+        ):
             self.thumbnail_timer.start()
+
+    def visible_thumbnail_paths(self):
+        inventory = self.review_thumbnail_list
+
+        if inventory is None:
+            inventory = self.images
+
+        visible = inventory.visible_paths()
+
+        if self.review_thumbnail_list is None:
+            provider = getattr(
+                self, "additional_visible_paths", None
+            )
+
+            if provider is not None:
+                visible = list(dict.fromkeys(
+                    [*provider(), *visible]
+                ))
+
+        return visible
 
     def request_preview(self, path):
         self.preview_path = path
@@ -834,7 +1452,7 @@ class OrderedImages(QWidget):
     def needs_large_preview(self, path):
         if (
             path not in self.items
-            or self.states[path][0] != "Ready"
+            or self.state(path)[0] != "Ready"
         ):
             return False
 
@@ -857,21 +1475,17 @@ class OrderedImages(QWidget):
             return
 
         self.loading_large_preview = False
-        viewport = self.images.viewport().rect()
-        visible = [p for p, item in self.items.items()
-                   if self.images.visualItemRect(item).intersects(viewport)]
-        provider = getattr(
-            self, "additional_visible_paths", None
-        )
-        if provider is not None:
-            visible = list(dict.fromkeys(
-                [*provider(), *visible]
-            ))
+        visible = self.visible_thumbnail_paths()
+
+        # Keep currently visible cached entries recent.
+        for path in visible:
+            if path in self.thumbnails:
+                self.thumbnails.move_to_end(path)
         paths = []
         for path in dict.fromkeys([self.preview_path, *visible]):
             if path not in self.items or path in self.unavailable or path in self.thumbnails:
                 continue
-            if self.states[path][0] == 'Ready':
+            if self.state(path)[0] == 'Ready':
                 paths.append(path)
         if paths:
             self.thumbnail_items = {path: self.items[path] for path in paths[:8]}
@@ -981,15 +1595,19 @@ class OrderedImages(QWidget):
             self.changed.emit()
         elif image.isNull() or stamp != details['stamp']:
             self.unavailable.add(path)
-            self.items[path].setToolTip(self.items[path].toolTip() + '; thumbnail unavailable')
+            self.refresh_item(path)
         else:
             self.thumbnails[path] = image
             self.thumbnails.move_to_end(path)
-            self.items[path].setIcon(QIcon(QPixmap.fromImage(image)))
+            self.refresh_item(path)
+
             while len(self.thumbnails) > 64:
                 old_path, _ = self.thumbnails.popitem(last=False)
+
                 if old_path in self.items:
-                    self.items[old_path].setIcon(QIcon())
+                    self.refresh_item(old_path)
+                    self.thumbnail_changed.emit(old_path)
+
         self.thumbnail_changed.emit(path)
 
     def thumbnails_finished(self):
@@ -1004,6 +1622,7 @@ class OrderedImages(QWidget):
     def stop(self):
         self.stopped = True
         self.thumbnail_timer.stop()
+        self.inspection_notify_timer.stop()
         for worker in (self.worker, self.thumbnail_worker):
             if worker is not None:
                 worker.requestInterruption()
@@ -1184,7 +1803,7 @@ class OrderedImageDialog(QDialog):
     def add_source_notice(self, layout):
         self.source_notice = SourceAdvisoryNotice(self)
         layout.addWidget(self.source_notice)
-        self.ordered.changed.connect(
+        self.ordered.inventory_changed.connect(
             lambda: self.source_notice.set_sources(self.ordered.ordered_paths()))
 
     def bind_creation_updates(self, update):
@@ -1212,10 +1831,13 @@ class OrderedImageDialog(QDialog):
 
     def creation_selection_status(self):
         """Return the common inventory and readiness observations."""
-        paths = self.ordered.ordered_paths()
+        paths = self.ordered.images.paths()
         ready, blocked, pending = self.ordered.counts()
 
-        if self.ordered.worker is not None and not pending:
+        if (
+            self.ordered.worker is not None
+            or getattr(self.ordered, "_initial_admission", False)
+        ) and not pending:
             pending = 1
 
         return paths, ready, blocked, pending
@@ -1475,6 +2097,12 @@ class OrderedImageDialog(QDialog):
         valid = True
         self.displayed_target = None
 
+        if pending:
+            self.status.setText("Inspecting selected images…")
+            self.status.setVisible(True)
+            self.create.setEnabled(False)
+            return
+
         try:
             if directory_target is not None:
                 candidate, collision = directory_target()
@@ -1507,12 +2135,12 @@ class OrderedImageDialog(QDialog):
             problem = str(exc)
             valid = False
 
-        if blocked:
-            problem = "Remove or replace blocked images."
-        elif pending:
-            problem = "Inspecting selected images…"
-        elif not ready:
-            problem = "Add at least one image."
+        if not ready:
+            problem = "No eligible images."
+        elif blocked:
+            problem = "\n".join(filter(None, (
+                problem, self.ordered.exclusion_message()
+            )))
 
         self.status.setText(problem)
         self.status.setVisible(bool(problem))
@@ -1520,7 +2148,6 @@ class OrderedImageDialog(QDialog):
         self.create.setEnabled(
             valid
             and bool(ready)
-            and not blocked
             and not pending
         )
 
@@ -1550,16 +2177,27 @@ class OrderedImageDialog(QDialog):
         *, directory_output=False
     ):
         from PySide6.QtWidgets import (
-            QDialog, QVBoxLayout, QHBoxLayout, QFormLayout,
-            QLabel, QLineEdit, QListWidget,
-            QListWidgetItem,
+            QDialog,
+            QFormLayout,
+            QHBoxLayout,
+            QLabel,
+            QLineEdit,
+            QSizePolicy,
+            QSplitter,
+            QVBoxLayout,
+            QWidget,
         )
         from PySide6.QtGui import QIcon, QPixmap
         from kim_review_ui import (
             DestinationControls, review_title, review_buttons,
         )
 
-        paths = tuple(self.ordered.ordered_paths())
+        selected_paths = self.ordered.images.paths()
+        paths = self.ordered.eligible_paths()
+
+        if not paths or self.ordered.counts()[2]:
+            return None
+
         dialog = QDialog(self)
         dialog.setWindowTitle(review_title(action))
         dialog.resize(1100, 720)
@@ -1569,22 +2207,27 @@ class OrderedImageDialog(QDialog):
             'Review the image order and planned output.'
         ))
 
-        images = QListWidget(dialog)
-        images.setIconSize(QSize(96, 70))
-        images.setUniformItemSizes(True)
-        images.setAlternatingRowColors(True)
-        images.setAccessibleName('Approved image order')
+        excluded = QLabel(self.ordered.exclusion_message())
+        excluded.setWordWrap(True)
+        excluded.setVisible(bool(excluded.text()))
+        layout.addWidget(excluded)
 
-        for index, path in enumerate(paths, 1):
-            item = QListWidgetItem(f'{index}. {Path(path).name}')
-            item.setToolTip(path)
-            item.setSizeHint(QSize(100, 77))
-            thumbnail = self.ordered.thumbnails.get(path)
-            if thumbnail is not None and not thumbnail.isNull():
-                item.setIcon(QIcon(QPixmap.fromImage(thumbnail)))
-            images.addItem(item)
+        images = CreationInventory(
+            self.ordered, dialog, editable=False
+        )
+        images.setAccessibleName(
+            "Reviewed images and excluded sources"
+        )
 
-        from PySide6.QtWidgets import QSplitter, QSizePolicy
+        for path in selected_paths:
+            images.add_source(path)
+            images.refresh_row(path)
+
+        images.sync_counts()
+
+        def refresh_review_thumbnail(path):
+            images.refresh_row(path)
+
 
         review_splitter = QSplitter(Qt.Horizontal, dialog)
         review_splitter.setChildrenCollapsible(False)
@@ -1597,9 +2240,13 @@ class OrderedImageDialog(QDialog):
         images.setMinimumHeight(220)
         images.setMaximumHeight(16777215)
 
-        review_splitter.addWidget(images)
+        inventory_panel = QWidget(dialog)
+        inventory_layout = QVBoxLayout(inventory_panel)
+        inventory_layout.setContentsMargins(0, 0, 0, 0)
+        inventory_layout.addWidget(images.filter_widget)
+        inventory_layout.addWidget(images, 1)
+        review_splitter.addWidget(inventory_panel)
 
-        from PySide6.QtWidgets import QWidget
         from PySide6.QtCore import QEvent, QTimer, QObject
 
         right_panel = QWidget(dialog)
@@ -1708,9 +2355,11 @@ class OrderedImageDialog(QDialog):
             def eventFilter(filter_self, watched, event):
                 if event.type() == QEvent.Resize:
                     review_timer.start()
+                    self.ordered.queue_thumbnails()
 
                 elif (
                     gallery_mode
+                    and watched is review_preview
                     and event.type() == QEvent.Wheel
                 ):
                     scroll = self._gallery_review_scroll
@@ -1737,18 +2386,19 @@ class OrderedImageDialog(QDialog):
 
         resize_filter = ReviewResizeFilter(dialog)
         review_preview.installEventFilter(resize_filter)
+        images.viewport().installEventFilter(resize_filter)
 
         def render_review(*_):
             if selected_source_mode:
-                row = images.currentRow()
+                path = images.current_path() or paths[0]
 
-                if not 0 <= row < len(paths):
-                    row = 0
-
-                if not paths:
+                if path not in paths:
+                    review_preview.setText(
+                        "Blocked: " + self.ordered.state(path)[1]
+                    )
                     return
 
-                path = paths[row]
+                row = paths.index(path)
                 width, height = self.preview_canvas_size(
                     review_preview
                 )
@@ -1826,15 +2476,17 @@ class OrderedImageDialog(QDialog):
             schedule_review
         )
 
-        images.currentRowChanged.connect(schedule_review)
+        images.currentItemChanged.connect(schedule_review)
+        images.currentItemChanged.connect(
+            self.ordered.queue_thumbnails
+        )
 
         if gallery_mode:
             self._gallery_review_scroll.valueChanged.connect(
                 schedule_review
             )
 
-        if paths:
-            images.setCurrentRow(0)
+        images.select_path(paths[0])
 
         review_timer.start()
 
@@ -1880,6 +2532,16 @@ class OrderedImageDialog(QDialog):
         def validate():
             nonlocal reviewed_plan
 
+            if (
+                self.ordered.images.paths() != selected_paths
+                or self.ordered.eligible_paths() != paths
+            ):
+                status.setText(
+                    "Source eligibility changed. Return to settings."
+                )
+                apply.setEnabled(False)
+                return None
+
             try:
                 if directory_output:
                     from kim_process import validate_publication_component
@@ -1916,7 +2578,7 @@ class OrderedImageDialog(QDialog):
                 else:
                     requested, candidate = creation_output(
                         str(Path(directory.text()) / filename.text()),
-                        extensions, paths,
+                        extensions, selected_paths,
                     )
                 if requested != candidate:
                     raise ValueError(
@@ -1961,11 +2623,16 @@ class OrderedImageDialog(QDialog):
             candidate = validate()
             if candidate is None:
                 return
-            if tuple(self.ordered.ordered_paths()) != paths:
-                status.setText('Image selection changed. Return to settings.')
-                return
-            if not self.ordered.validate_sources():
-                status.setText('Source images changed. Return to settings.')
+            if (
+                self.ordered.images.paths() != selected_paths
+                or self.ordered.eligible_paths() != paths
+                or not self.ordered.validate_sources()
+                or self.ordered.eligible_paths() != paths
+            ):
+                status.setText(
+                    'Source images changed. Return to settings.'
+                )
+                apply.setEnabled(False)
                 return
             approved = (
                 reviewed_plan
@@ -2007,11 +2674,27 @@ class OrderedImageDialog(QDialog):
 
         self._creation_review_active = True
 
+        self.ordered.review_thumbnail_list = images
+
+        self.ordered.thumbnail_changed.connect(
+            refresh_review_thumbnail
+        )
+
+        self.ordered.queue_thumbnails()
+
         try:
             result = dialog.exec()
         finally:
             self._creation_review_active = False
             review_timer.stop()
+
+            self.ordered.review_thumbnail_list = None
+
+            self.ordered.thumbnail_changed.disconnect(
+                refresh_review_thumbnail
+            )
+
+            self.ordered.queue_thumbnails()
 
             if gallery_mode:
                 del self._gallery_review_scroll
@@ -2313,7 +2996,7 @@ class SlideshowDialog(OrderedImageDialog):
         self.bind_creation_updates(self.update_controls)
         self.ordered.changed.connect(self.refresh_slide_preview)
         self.ordered.thumbnail_changed.connect(self.refresh_slide_preview)
-        self.ordered.images.currentRowChanged.connect(
+        self.ordered.images.currentItemChanged.connect(
             self.refresh_slide_preview
         )
         # The slideshow splitter owns list geometry.
@@ -2361,7 +3044,7 @@ class SlideshowDialog(OrderedImageDialog):
                 )
             ]
 
-        self.ordered.add_paths(sorted(paths, key=natural))
+        self.ordered.add_initial_paths(sorted(paths, key=natural))
 
         if output:
             self.output.setText(output)
@@ -2394,7 +3077,7 @@ class SlideshowDialog(OrderedImageDialog):
         from PySide6.QtGui import QColor, QPainter
         from PySide6.QtCore import QRect
 
-        paths = self.ordered.ordered_paths()
+        paths = self.ordered.preview_paths()
         count = len(paths)
 
         if not count:
@@ -2406,9 +3089,8 @@ class SlideshowDialog(OrderedImageDialog):
             )
             return
 
-        index = self.ordered.images.currentRow()
-        if not 0 <= index < count:
-            index = 0
+        selected = self.ordered.images.current_path()
+        index = paths.index(selected) if selected in paths else 0
 
         path = paths[index]
         seconds = self.seconds.value()
@@ -2569,46 +3251,52 @@ class SlideshowDialog(OrderedImageDialog):
             self.stop_slideshow_preview()
             return
 
-        count = self.ordered.images.count()
-        if not count:
+        paths = self.ordered.preview_paths()
+
+        if not paths:
             return
 
-        if (
-            self.ordered.images.currentRow() < 0
-            or self.ordered.images.currentRow() == count - 1
-        ):
-            self.ordered.images.setCurrentRow(0)
+        selected = self.ordered.images.current_path()
 
-        self.play_slideshow.setText('Pause')
+        if selected not in paths or selected == paths[-1]:
+            self.ordered.images.select_path(paths[0])
+
+        self.play_slideshow.setText("Pause")
         self.play_slideshow.setIcon(
-            QIcon.fromTheme('media-playback-pause')
+            QIcon.fromTheme("media-playback-pause")
         )
-        self.playback_timer.start(
-            self.seconds.value() * 1000
-        )
+        self.playback_timer.start(self.seconds.value() * 1000)
 
     def select_slideshow_offset(self, offset):
         self.stop_slideshow_preview()
-        count = self.ordered.images.count()
-        if count:
-            row = max(0, self.ordered.images.currentRow())
-            self.ordered.images.setCurrentRow(
-                max(0, min(count - 1, row + offset))
+        paths = self.ordered.preview_paths()
+
+        if paths:
+            selected = self.ordered.images.current_path()
+            row = paths.index(selected) if selected in paths else 0
+            self.ordered.images.select_path(
+                paths[max(0, min(len(paths) - 1, row + offset))]
             )
 
     def restart_slideshow_preview(self):
         self.stop_slideshow_preview()
-        if self.ordered.images.count():
-            self.ordered.images.setCurrentRow(0)
+        paths = self.ordered.preview_paths()
+
+        if paths:
+            self.ordered.images.select_path(paths[0])
             self.refresh_slide_preview()
 
     def advance_slideshow_preview(self):
-        count = self.ordered.images.count()
-        row = self.ordered.images.currentRow()
-        if count == 0 or row >= count - 1:
+        paths = self.ordered.preview_paths()
+        selected = self.ordered.images.current_path()
+
+        if not paths or selected not in paths or selected == paths[-1]:
             self.stop_slideshow_preview()
             return
-        self.ordered.images.setCurrentRow(row + 1)
+
+        self.ordered.images.select_path(
+            paths[paths.index(selected) + 1]
+        )
 
     def ordered_paths(self):
         return self.ordered.ordered_paths()
@@ -2625,9 +3313,9 @@ class SlideshowDialog(OrderedImageDialog):
             self.output.setText(filename)
 
     def update_controls(self, *_):
-        paths = self.ordered_paths()
-        count = len(paths)
+        paths = self.ordered.eligible_paths()
         ready, blocked, pending = self.ordered.counts()
+        count = ready
 
         duration = (
             count * self.seconds.value()
@@ -2640,8 +3328,11 @@ class SlideshowDialog(OrderedImageDialog):
         target = self.output.text().strip()
         problem = ''
 
-        if count < 1:
-            problem = 'Add at least one image.'
+        if pending or self.ordered.worker is not None:
+            problem = 'Inspecting selected images…'
+
+        elif count < 1:
+            problem = 'No eligible images.'
 
         elif count > self.max_images:
             problem = (
@@ -2656,18 +3347,6 @@ class SlideshowDialog(OrderedImageDialog):
                 'Limit: 600 seconds or 18,000 frames. '
                 'Reduce the duration or frame rate.'
             )
-
-        elif blocked:
-            problem = (
-                'Remove or replace blocked images '
-                'before creating the slideshow.'
-            )
-
-        elif (
-            pending
-            or self.ordered.worker is not None
-        ):
-            problem = 'Inspecting selected images…'
 
         elif (
             not target
@@ -2699,7 +3378,7 @@ class SlideshowDialog(OrderedImageDialog):
                 'The output directory does not exist.'
             )
 
-        elif target in paths:
+        elif target in self.ordered.ordered_paths():
             problem = (
                 'Output cannot replace a selected image.'
             )
@@ -2720,11 +3399,15 @@ class SlideshowDialog(OrderedImageDialog):
         )
 
         self.summary.setText(
-            f'{count} selected · '
+            f'{ready + blocked + pending} selected · '
             f'{ready} ready · '
             f'{blocked} blocked · '
             f'{pending} inspecting · '
             f'Duration: {duration} seconds'
+            + (
+                '\n' + self.ordered.exclusion_message()
+                if blocked else ''
+            )
             + (
                 '\n' + problem
                 if problem
@@ -2752,7 +3435,7 @@ class SlideshowDialog(OrderedImageDialog):
 
         from kim_composition import validate_slideshow_settings
 
-        paths = self.ordered.ordered_paths()
+        paths = self.ordered.eligible_paths()
 
         settings = {
             "seconds": self.seconds.value(),
@@ -2970,11 +3653,11 @@ class AnimatedImageDialog(OrderedImageDialog):
         self.ordered.animation_format = self.format.currentData()
         self.change_timing_units()
         self.update_interval()
-        self.ordered.add_paths(paths)
+        self.ordered.add_initial_paths(paths)
         self.sequence_changed()
 
     def ordered_paths(self):
-        return self.ordered.ordered_paths()
+        return self.ordered.preview_paths()
 
     def change_timing_units(self, *_):
         self.timing_inputs.setCurrentIndex(
@@ -3183,11 +3866,12 @@ class AnimatedImageDialog(OrderedImageDialog):
             return '', 'Choose an output filename without line breaks.'
         if not Path(target).parent.is_dir():
             return '', 'The destination directory does not exist.'
-        if target in self.sequence:
+        if target in self.ordered.images.paths():
             return '', 'Output cannot replace a selected image.'
         try:
             _, candidate = creation_output(
-                target, (suffix.lstrip('.'),), self.sequence
+                target, (suffix.lstrip('.'),),
+                self.ordered.images.paths()
             )
         except (OSError, ValueError) as exc:
             return '', str(exc)
@@ -3198,14 +3882,18 @@ class AnimatedImageDialog(OrderedImageDialog):
             return
         count = len(self.sequence)
         ready, blocked, pending = self.ordered.counts()
-        target, problem = self.approved_target()
+        if pending or self.ordered.worker is not None:
+            target = ""
+            problem = "Inspecting selected images…"
+        else:
+            target, problem = self.approved_target()
+
         self.displayed_target = target if not problem else None
-        if count < 1:
-            problem = 'Add at least one image.'
-        elif blocked:
-            problem = 'Remove or replace blocked images before creating the Animated Image.'
-        elif pending or self.ordered.worker is not None:
+
+        if pending or self.ordered.worker is not None:
             problem = 'Inspecting selected images…'
+        elif count < 1:
+            problem = 'No eligible images.'
         elif self.format.currentData() == 'apng':
             if not 2 <= count <= 360 or self.delay.value() < 1:
                 problem = 'APNG needs 2–360 single-frame images and a nonzero frame delay.'
@@ -3221,6 +3909,10 @@ class AnimatedImageDialog(OrderedImageDialog):
             f'{count} frames · {duration:.2f} s per loop · '
             f'{ready} ready · {blocked} blocked · '
             f'{pending} inspecting'
+            + (
+                '\n' + self.ordered.exclusion_message()
+                if blocked else ''
+            )
             + ('\n' + problem if problem else
                '\nPlanned output: ' + target)
         )
@@ -3528,7 +4220,7 @@ class GalleryDialog(OrderedImageDialog):
         self.theme.currentIndexChanged.connect(self.update_preview)
         self.columns.valueChanged.connect(self.update_preview)
         self.title.textChanged.connect(self.update_preview)
-        self.ordered.add_paths(paths)
+        self.ordered.add_initial_paths(paths)
         self.selection_changed()
 
 
@@ -3568,7 +4260,7 @@ class GalleryDialog(OrderedImageDialog):
         ):
             return
 
-        paths = self.ordered.ordered_paths()
+        paths = self.ordered.preview_paths()
 
         scroll = (
             self._gallery_review_scroll
@@ -3929,7 +4621,7 @@ class GalleryDialog(OrderedImageDialog):
             self.status.setText('Destination changed. Check the proposed folder name and review again.')
             return
         target = Path(self.displayed_target)
-        paths = self.ordered.ordered_paths()
+        paths = self.ordered.eligible_paths()
 
         from kim_composition import validate_gallery_settings
 
@@ -4004,7 +4696,7 @@ class GalleryDialog(OrderedImageDialog):
 
     def caption_source_path(self, index):
         """Map a caption row to its corresponding ordered source."""
-        paths = self.ordered.ordered_paths()
+        paths = self.ordered.images.paths()
         row = index.row()
 
         if not 0 <= row < len(paths):
@@ -4262,7 +4954,7 @@ class PrintLayoutDialog(OrderedImageDialog):
                 self.schedule_creation_preview
             )
         else:
-            self.ordered.images.currentRowChanged.connect(
+            self.ordered.images.currentItemChanged.connect(
                 self.schedule_creation_preview
             )
 
@@ -4285,16 +4977,18 @@ class PrintLayoutDialog(OrderedImageDialog):
         buttons.rejected.connect(self.reject)
         self.output.textChanged.connect(self.update_controls)
         self.bind_creation_updates(self.update_controls)
-        self.ordered.add_paths(paths)
+        self.ordered.add_initial_paths(paths)
 
-        if self.tiff and self.ordered.images.count():
-            self.ordered.images.setCurrentRow(0)
+        if self.tiff and self.ordered.images.paths():
+            self.ordered.images.select_path(
+                self.ordered.images.paths()[0]
+            )
         self.update_controls()
         self.update_preview()
 
 
     def update_tiff_preview(self):
-        paths = self.ordered.ordered_paths()
+        paths = self.ordered.preview_paths()
 
         if not paths:
             self.page_details.clear()
@@ -4302,11 +4996,16 @@ class PrintLayoutDialog(OrderedImageDialog):
             self.preview.setText("Add images to preview")
             return
 
-        row = self.ordered.images.currentRow()
+        selected = self.ordered.images.current_path()
 
-        if not 0 <= row < len(paths):
-            row = 0
+        if selected is not None and selected not in paths:
+            self.page_details.setText(Path(selected).name)
+            self.preview.setText(
+                "Blocked: " + self.ordered.state(selected)[1]
+            )
+            return
 
+        row = paths.index(selected) if selected in paths else 0
         path = paths[row]
 
         details = self.ordered.states[path][2]
@@ -4386,7 +5085,7 @@ class PrintLayoutDialog(OrderedImageDialog):
         }
 
         columns, rows, pw, ph = specs[self.preset.currentData()]
-        paths = self.ordered.ordered_paths()
+        paths = self.ordered.preview_paths()
 
         width, height = self.preview_page_geometry(
             self.preview, pw, ph
@@ -4481,8 +5180,8 @@ class PrintLayoutDialog(OrderedImageDialog):
                 'Multi-page TIFF', target, self.extensions,
                 (
                     ('Format:', 'Multi-page TIFF'),
-                    ('Selected images:', len(self.ordered.ordered_paths())),
-                    ('Order:', 'As displayed'),
+                    ('Selected images:', len(self.ordered.eligible_paths())),
+                    ('Order:', 'Composition order'),
                 ),
             )
             if target is None:
@@ -4502,7 +5201,7 @@ class PrintLayoutDialog(OrderedImageDialog):
             validate_pdf_settings(
                 'print',
                 settings,
-                len(self.ordered.ordered_paths()),
+                len(self.ordered.eligible_paths()),
             )
 
             plan = self.review_creation_file(
@@ -4511,8 +5210,8 @@ class PrintLayoutDialog(OrderedImageDialog):
                 self.extensions,
                 (
                     ('Layout:', self.preset.currentText()),
-                    ('Selected images:', len(self.ordered.ordered_paths())),
-                    ('Order:', 'As displayed'),
+                    ('Selected images:', len(self.ordered.eligible_paths())),
+                    ('Order:', 'Composition order'),
                 ),
             )
 

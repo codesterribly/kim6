@@ -24,7 +24,19 @@ from kim_create_dialog import (
 
 
 def collect_collage_plan(pictures):
+    from kim_composition import (
+        COLLAGE_MAX_IMAGES,
+        COLLAGE_MAX_SPACING,
+        COLLAGE_FRAME_GEOMETRY,
+        collage_slots,
+    )
+
     approved = None
+
+    pictures = list(pictures)
+    original_count = len(pictures)
+    omitted_count = max(0, original_count - COLLAGE_MAX_IMAGES)
+    pictures = pictures[:COLLAGE_MAX_IMAGES]
 
     app = QApplication.instance() or QApplication(sys.argv)
     # KIMNG_COLLAGE_ORDERED_SELECTION_V1
@@ -44,12 +56,37 @@ def collect_collage_plan(pictures):
     instruction.setWordWrap(True)
 
     dialog.ordered = CreationImages(dialog, "Collage")
+    dialog.ordered.max_images = COLLAGE_MAX_IMAGES
+    dialog.ordered.update_controls()
     dialog.ordered.use_expanding_image_list()
     left.addWidget(dialog.ordered, 1)
 
     selection_status = QLabel()
     selection_status.setWordWrap(True)
     left.addWidget(selection_status)
+
+    limit_status = QLabel()
+    limit_status.setWordWrap(True)
+    limit_status.setAccessibleName("Collage image limit")
+    left.addWidget(limit_status)
+
+    def update_limit_status():
+        count = len(dialog.ordered.ordered_paths())
+
+        if omitted_count:
+            limit_status.setText(
+                f"Collage limit: {COLLAGE_MAX_IMAGES} images. "
+                f"{omitted_count:,} additional images from the "
+                "initial selection were not added."
+            )
+        elif count >= COLLAGE_MAX_IMAGES:
+            limit_status.setText(
+                f"Collage limit reached: {COLLAGE_MAX_IMAGES} images."
+            )
+        else:
+            limit_status.setText(
+                f"Maximum {COLLAGE_MAX_IMAGES} images per collage."
+            )
 
     form = QFormLayout()
     layout.addLayout(form)
@@ -92,7 +129,7 @@ def collect_collage_plan(pictures):
     ])
 
     spacing = QSpinBox()
-    spacing.setRange(0, 200)
+    spacing.setRange(0, COLLAGE_MAX_SPACING)
     spacing.setValue(24)
     spacing.setSuffix(" px")
     form.addRow("Spacing:", spacing)
@@ -255,47 +292,67 @@ def collect_collage_plan(pictures):
     preview_note.setWordWrap(True)
     layout.addWidget(preview_note)
 
+    settings_status = QLabel()
+    settings_status.setWordWrap(True)
+    settings_status.setAccessibleName("Collage settings validation")
+    settings_status.hide()
+    layout.insertWidget(
+        layout.indexOf(preview_heading),
+        settings_status,
+    )
+
+    def current_settings():
+        return {
+            "layout": design.currentData(),
+            "canvas": (
+                custom_canvas.text().strip()
+                if canvas.currentData() == "custom"
+                else canvas.currentData()
+            ),
+            "fit": placement.currentData(),
+            "gap": spacing.value(),
+            "frame": borders.currentData(),
+            "background": (
+                custom_color.text().strip()
+                if background.currentData() == "custom"
+                else background.currentData()
+            ),
+            "shadow": shadow.isChecked(),
+        }
+
     def refresh_preview(*_, target=None):
         target = preview_image if target is None else target
-        paths = dialog.ordered.ordered_paths()
+
+        if (
+            getattr(dialog.ordered, "_initial_admission", False)
+            or dialog.ordered.worker is not None
+        ):
+            target.setText("Inspecting selected images…")
+            return
+
+        paths = dialog.ordered.preview_paths()
         count = len(paths)
 
-        preview_width, preview_height = (
-            dialog.preview_canvas_size(target)
-        )
+        if not count:
+            target.setText("Add images to preview")
+            return
 
-        image = QImage(
-            preview_width,
-            preview_height,
-            QImage.Format_ARGB32_Premultiplied,
-        )
-        image.fill(QColor("#e5e5e5"))
+        settings = current_settings()
 
-        painter = QPainter(image)
-        painter.setRenderHint(QPainter.Antialiasing, True)
-        painter.setRenderHint(QPainter.SmoothPixmapTransform, True)
+        try:
+            slots = collage_slots(settings, count)
+        except ValueError as exc:
+            target.setText(
+                "Preview unavailable with the current settings."
+            )
+            preview_note.setText(str(exc))
+            return
 
-        dimensions = (
-            custom_canvas.text().strip()
-            if canvas.currentData() == "custom"
-            else canvas.currentData()
-        )
-
-        match = re.fullmatch(
-            r"([1-9][0-9]{0,5})x([1-9][0-9]{0,5})",
-            dimensions,
-        )
-
-        if match:
-            cw, ch = map(int, match.groups())
-        else:
-            cw, ch = 3840, 2560
+        cw, ch = map(int, settings["canvas"].split("x"))
 
         display_width, display_height = (
             dialog.preview_page_geometry(target, cw, ch)
         )
-
-        painter.end()
 
         image = QImage(
             max(1, int(display_width)),
@@ -343,117 +400,39 @@ def collect_collage_plan(pictures):
                 backdrop if backdrop.isValid() else QColor("white"),
             )
 
-        if not count:
-            painter.setPen(QColor("#444444"))
-            painter.drawText(
-                area, Qt.AlignCenter, "Add images to preview"
+        selected_layout = settings["layout"]
+
+        scale_x = area.width() / cw
+        scale_y = area.height() / ch
+
+        border, bottom = COLLAGE_FRAME_GEOMETRY[
+            settings["frame"]
+        ]
+
+        # Very small tiles are represented by their actual
+        # geometry rather than unreadable numbers or expensive
+        # thumbnail requests that cannot convey useful detail.
+        meaningful_paths = [
+            path
+            for path, (_, _, sw, sh) in zip(paths, slots)
+            if (
+                (sw - 2 * border) * scale_x >= 8
+                and (sh - 2 * border - bottom) * scale_y >= 8
             )
-            painter.end()
-            target.setPixmap(QPixmap.fromImage(image))
-            return
-
-        selected_layout = design.currentData()
-        gap = max(
-            1.5,
-            min(12.0, spacing.value() / 20.0),
-        )
-
-        # Slots are relative coordinates on the preview canvas.
-        # The actual composition is still owned by kim_all.
-        slots = []
-
-        if selected_layout in ("grid", "filmstrip"):
-            if selected_layout == "filmstrip":
-                cols = min(4, count)
-            else:
-                cols = 1
-                while cols * cols * 2 < count * 3:
-                    cols += 1
-                cols = min(cols, count)
-
-            rows = (count + cols - 1) // cols
-
-            for index in range(count):
-                col = index % cols
-                row = index // cols
-                slots.append((
-                    col / cols,
-                    row / rows,
-                    1 / cols,
-                    1 / rows,
-                ))
-
-        elif selected_layout == "hero":
-            if count == 1:
-                slots = [(0, 0, 1, 1)]
-            else:
-                slots.append((0, 0, 0.56, 1))
-                remaining = count - 1
-                cols = 1 if remaining <= 2 else 2
-                rows = (remaining + cols - 1) // cols
-
-                for index in range(remaining):
-                    col = index % cols
-                    row = index // cols
-                    slots.append((
-                        0.56 + col * 0.44 / cols,
-                        row / rows,
-                        0.44 / cols,
-                        1 / rows,
-                    ))
-
-        elif selected_layout == "mosaic":
-            rows = (count + 2) // 3
-
-            for index in range(count):
-                group = index // 3
-                within = index % 3
-
-                if within == 0:
-                    slots.append((
-                        0,
-                        group / rows,
-                        0.66,
-                        1 / rows,
-                    ))
-                else:
-                    slots.append((
-                        0.66,
-                        group / rows
-                        + (within - 1) / (2 * rows),
-                        0.34,
-                        1 / (2 * rows),
-                    ))
-
-        else:
-            # Scattered rotation angles are frozen before review.
-            # This configuration preview is deliberately schematic.
-            columns = max(1, min(4, count))
-            rows = (count + columns - 1) // columns
-
-            for index in range(count):
-                col = index % columns
-                row = index // columns
-
-                slots.append((
-                    0.04 + col * 0.87 / columns,
-                    0.05 + row * 0.87 / rows,
-                    0.94 / columns,
-                    0.94 / rows,
-                ))
+        ]
 
         maximum_width = max(
-            (slot[2] * area.width() for slot in slots),
+            (slot[2] * scale_x for slot in slots),
             default=1,
         )
 
         maximum_height = max(
-            (slot[3] * area.height() for slot in slots),
+            (slot[3] * scale_y for slot in slots),
             default=1,
         )
 
         stream = dialog.creation_stream(
-            paths,
+            meaningful_paths,
             maximum_width,
             maximum_height,
             key=selected_layout,
@@ -463,34 +442,38 @@ def collect_collage_plan(pictures):
             sx, sy, sw, sh = slot
 
             tile = QRectF(
-                area.x() + sx * area.width() + gap / 2,
-                area.y() + sy * area.height() + gap / 2,
-                max(1.0, sw * area.width() - gap),
-                max(1.0, sh * area.height() - gap),
+                area.x() + sx * scale_x,
+                area.y() + sy * scale_y,
+                sw * scale_x,
+                sh * scale_y,
             )
 
-            if shadow.isChecked():
+            if settings["shadow"]:
                 painter.fillRect(
-                    tile.translated(2, 3),
+                    tile.translated(
+                        3 * scale_x,
+                        3 * scale_y,
+                    ),
                     QColor(0, 0, 0, 70),
                 )
 
-            frame_style = borders.currentData()
+            if border or bottom:
+                painter.fillRect(tile, QColor("white"))
 
-            if frame_style == "polaroid":
-                painter.fillRect(tile, QColor("white"))
-                content = tile.adjusted(
-                    3, 3, -3, -max(6.0, tile.height() * 0.16)
-                )
-            elif frame_style == "thin":
-                painter.fillRect(tile, QColor("white"))
-                content = tile.adjusted(2, 2, -2, -2)
-            else:
-                content = tile
+            content = tile.adjusted(
+                border * scale_x,
+                border * scale_y,
+                -border * scale_x,
+                -(border + bottom) * scale_y,
+            )
 
             painter.fillRect(content, QColor("#999999"))
 
-            thumbnail = stream.image(paths[index])
+            thumbnail = (
+                stream.image(paths[index])
+                if content.width() >= 8 and content.height() >= 8
+                else None
+            )
 
             if thumbnail is not None and not thumbnail.isNull():
                 iw = thumbnail.width()
@@ -532,15 +515,9 @@ def collect_collage_plan(pictures):
                     painter.drawImage(
                         target, thumbnail, source_rect
                     )
-            else:
-                painter.setPen(QColor("#ffffff"))
-                painter.drawText(
-                    content, Qt.AlignCenter,
-                    str(index + 1),
-                )
-
-            painter.setPen(QPen(QColor("#555555"), 0.6))
-            painter.drawRect(tile)
+            if tile.width() >= 4 and tile.height() >= 4:
+                painter.setPen(QPen(QColor("#555555"), 0.6))
+                painter.drawRect(tile)
 
         for index, slot in enumerate(slots):
             draw_tile(index, slot)
@@ -572,16 +549,16 @@ def collect_collage_plan(pictures):
     for widget in (
         design, canvas, placement, borders, background,
     ):
-        widget.currentIndexChanged.connect(refresh_preview)
+        widget.currentIndexChanged.connect(dialog.schedule_creation_preview)
 
     for widget in (spacing,):
-        widget.valueChanged.connect(refresh_preview)
+        widget.valueChanged.connect(dialog.schedule_creation_preview)
 
     for widget in (custom_canvas, custom_color):
-        widget.textChanged.connect(refresh_preview)
+        widget.textChanged.connect(dialog.schedule_creation_preview)
 
     for widget in (shadow, shuffle):
-        widget.toggled.connect(refresh_preview)
+        widget.toggled.connect(dialog.schedule_creation_preview)
 
     dialog.configure_responsive_preview(
         preview_image,
@@ -626,22 +603,54 @@ def collect_collage_plan(pictures):
             f"{blocked} blocked · "
             f"{pending} inspecting"
             + (
-                "\nRemove or replace blocked images."
+                "\n" + dialog.ordered.exclusion_message()
                 if blocked else ""
             )
         )
 
         dialog.create.setEnabled(
-            count > 0
-            and ready == count
-            and blocked == 0
+            ready > 0
             and pending == 0
             and dialog.ordered.worker is None
             and dialog.finish_result is None
         )
 
+        update_limit_status()
+
+        error = ""
+
+        if ready > 0 and pending == 0:
+            try:
+                collage_slots(current_settings(), ready)
+            except ValueError as exc:
+                error = str(exc)
+
+        settings_status.setText(error)
+        settings_status.setVisible(bool(error))
+
+        if (
+            error
+            or not displayed_target
+            or getattr(dialog.ordered, "_initial_admission", False)
+        ):
+            dialog.create.setEnabled(False)
+
+
     dialog.bind_creation_updates(update_selection)
-    dialog.ordered.add_paths(pictures)
+
+    for widget in (
+        design, canvas, placement, borders, background,
+    ):
+        widget.currentIndexChanged.connect(update_selection)
+
+    spacing.valueChanged.connect(update_selection)
+    custom_canvas.textChanged.connect(update_selection)
+    custom_color.textChanged.connect(update_selection)
+    shadow.toggled.connect(update_selection)
+    output.textChanged.connect(update_selection)
+
+    dialog.ordered.inventory_changed.connect(update_collision)
+    dialog.ordered.add_initial_paths(pictures)
     update_selection()
 
     def accept():
@@ -656,7 +665,7 @@ def collect_collage_plan(pictures):
             update_selection()
             return
 
-        selected_images = dialog.ordered.ordered_paths()
+        selected_images = dialog.ordered.eligible_paths()
 
         if not selected_images:
             return
@@ -734,28 +743,24 @@ def collect_collage_plan(pictures):
                     "Review their order before creating the collage."
                 )
 
-                # Move existing items without reinspecting originals.
-                widget = dialog.ordered.images
-                items = {}
-                while widget.count():
-                    item = widget.takeItem(0)
-                    items[item.data(Qt.UserRole)] = item
-                for path in paths:
-                    widget.addItem(items[path])
+                # Shuffle eligible positions, retaining blocked rows.
+                eligible = set(selected_images)
+                shuffled = iter(paths)
+
+                order = [
+                    next(shuffled) if path in eligible else path
+                    for path in dialog.ordered.ordered_paths()
+                ]
+
+                dialog.ordered.images.reorder(order)
 
                 shuffle.setChecked(False)
                 refresh_preview()
                 return
 
-            settings = freeze_collage_settings({
-                "layout": design.currentData(),
-                "canvas": dimensions,
-                "fit": placement.currentData(),
-                "gap": spacing.value(),
-                "frame": borders.currentData(),
-                "background": color,
-                "shadow": shadow.isChecked(),
-            }, len(selected_images))
+            settings = freeze_collage_settings(
+                current_settings(), len(selected_images)
+            )
 
             plan = dialog.review_creation_file(
                 "Collage", displayed_target, ("png",),
@@ -767,7 +772,7 @@ def collect_collage_plan(pictures):
                     ("Spacing:", str(spacing.value())),
                     ("Background:", color),
                     ("Shadow:", "Yes" if shadow.isChecked() else "No"),
-                    ("Order:", "As displayed"),
+                    ("Order:", "Composition order"),
                 ),
             )
 

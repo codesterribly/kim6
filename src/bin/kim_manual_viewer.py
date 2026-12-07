@@ -70,6 +70,22 @@ def current_guide_url(viewer, fallback):
     return fallback
 
 
+def guide_browser_button(parent, viewer, fallback, *, enabled=True):
+    button = QPushButton("Open in browser…")
+    button.setObjectName("manualOpenBrowser")
+    button.setAutoDefault(False)
+    button.setEnabled(enabled)
+
+    def launch():
+        if not QDesktopServices.openUrl(current_guide_url(viewer, fallback)):
+            QMessageBox.warning(
+                parent, "KIMng User Guide", "Could not launch a browser."
+            )
+
+    button.clicked.connect(launch)
+    return button
+
+
 def main():
     if len(sys.argv) != 2:
         return 2
@@ -113,20 +129,7 @@ def main():
     add_history_controls(controls, viewer)
     controls.addStretch()
 
-    open_browser = QPushButton("Open in browser…")
-    open_browser.setObjectName("manualOpenBrowser")
-    open_browser.setAutoDefault(False)
-
-    def launch_browser():
-        if not QDesktopServices.openUrl(current_guide_url(viewer, url)):
-            QMessageBox.warning(
-                dialog,
-                "KIMng User Guide",
-                "Could not launch a browser.",
-            )
-
-    open_browser.clicked.connect(launch_browser)
-    controls.addWidget(open_browser)
+    controls.addWidget(guide_browser_button(dialog, viewer, url))
 
     buttons = QDialogButtonBox(QDialogButtonBox.Close)
     style_button_box(buttons)

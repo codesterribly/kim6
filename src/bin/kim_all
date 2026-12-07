@@ -1852,14 +1852,21 @@ action_collage() {
     kimng_create_select_more files "Collage" || return 1
   fi
 
-  if ! collect_publication_inputs --preserve-logical files "${files[@]}"; then
-    kdialog --title "$(gettext 'KIMng')" --error "$(gettext 'Collage: select regular, unambiguous image files.')"
-    return 1
-  fi
+  # Interactive creation uses the shared Python inventory,
+  # inspection, Review Changes and protected composition plan.
+  # Do not repeat publication qualification in Bash before
+  # the native dialog can become visible.
   if [ -z "$layout" ] &&
      [ -z "$size$tile$overlap_percent$rotation$seed$border_ratio" ]; then
     python3 "$DISPATCHER_DIR/kim_composition.py" collage -- "${files[@]}"
     return $?
+  fi
+
+  # Explicit command-line rendering retains its existing
+  # source qualification before publication.
+  if ! collect_publication_inputs --preserve-logical files "${files[@]}"; then
+    kdialog --title "$(gettext 'KIMng')" --error "$(gettext 'Collage: select regular, unambiguous image files.')"
+    return 1
   fi
 
   # Modern layouts use the shared fixed-canvas renderer.
