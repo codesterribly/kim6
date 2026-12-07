@@ -334,7 +334,15 @@ def read_metadata(paths: Iterable[str | Path], *, executable: str = "exiftool",
     deadline = time.monotonic() + timeout
     records: dict[str, MetadataRecord] = {}
     input_errors: dict[str, str] = {}
-    for filename in inputs:
+    from kim_process import (
+        ProcessCancelled,
+        checkpoint,
+        inspection_worker_count,
+        ordered_inspections,
+    )
+
+    def inspect_input(filename):
+        checkpoint()
         descriptor = None
         try:
             try:
@@ -346,10 +354,9 @@ def read_metadata(paths: Iterable[str | Path], *, executable: str = "exiftool",
                 if _source_identity(os.fstat(descriptor)) != expected:
                     raise OSError("Source changed while opening metadata input.")
             except OSError as exc:
-                input_errors[filename] = (
+                return None, (
                     f"Cannot inspect {Path(filename).name} without risking a filesystem timestamp change: {exc}"
                 )
-                continue
 
             # -a/-G4 preserve duplicate identities, -D supplies tag IDs, -struct
             # retains arrays/structures, and -XMP:* retrieves lang-alt values.
@@ -360,6 +367,8 @@ def read_metadata(paths: Iterable[str | Path], *, executable: str = "exiftool",
                 completed = run_process(command, timeout=remaining, stdin=descriptor)
             except subprocess.TimeoutExpired as exc:
                 raise MetadataReadError("ExifTool took too long to inspect the selected images.") from exc
+            except ProcessCancelled:
+                raise
             except (OSError, ValueError) as exc:
                 raise MetadataReadError(f"Could not start ExifTool: {exc}") from exc
             try:
@@ -367,8 +376,7 @@ def read_metadata(paths: Iterable[str | Path], *, executable: str = "exiftool",
                         _source_identity(os.stat(filename, follow_symlinks=False)) != expected):
                     raise OSError("Source changed while extracting metadata.")
             except OSError as exc:
-                input_errors[filename] = str(exc)
-                continue
+                return None, str(exc)
         finally:
             if descriptor is not None:
                 os.close(descriptor)
@@ -399,7 +407,20 @@ def read_metadata(paths: Iterable[str | Path], *, executable: str = "exiftool",
                 record.error = detail or f"ExifTool reported an inspection error (exit {completed.returncode})."
             elif detail and detail not in record.warnings:
                 record.warnings.append(f"ExifTool batch warning: {detail}")
-        records[filename] = record
+        return record, None
+
+    with ordered_inspections(
+        inspect_input,
+        inputs,
+        workers=inspection_worker_count(len(inputs)),
+    ) as inspected:
+        for filename, (record, error) in zip(inputs, inspected):
+            checkpoint()
+
+            if error is not None:
+                input_errors[filename] = error
+            else:
+                records[filename] = record
 
     for image in images:
         record = records.setdefault(image, MetadataRecord(path=image))

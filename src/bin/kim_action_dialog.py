@@ -52,7 +52,7 @@ def configure_resize_dimension_table(table, settings=False):
             item.setFont(item_font)
             item.setTextAlignment(Qt.AlignCenter)
 
-    centered_columns = (1, 2) if settings else (2, 3, 4)
+    centered_columns = (1, 2, 3) if settings else (2, 3, 4)
 
     for row in range(table.rowCount()):
         for column in centered_columns:
@@ -477,15 +477,15 @@ class ActionDialog(QDialog):
             font.setBold(True)
             self.resize_heading.setFont(font)
             self.layout.addWidget(self.resize_heading)
-            self.resize_table = QTableWidget(0, 3, self)
+            self.resize_table = QTableWidget(0, 4, self)
             self.resize_table.setHorizontalHeaderLabels(
-                ['Image', 'Original', 'Planned']
+                ['Image', 'Original', 'Planned', 'State']
             )
             configure_image_review_table(
                 self.resize_table,
-                "ResizeSettingsColumnsV2",
-                [440, 100, 160],
-                compact_columns=(1, 2),
+                "ResizeSettingsColumnsV3",
+                [380, 120, 120, 90],
+                compact_columns=(1, 2, 3),
             )
 
             adaptive = self.resize_table._adaptive_columns
@@ -540,6 +540,9 @@ class ActionDialog(QDialog):
                 )
                 self.resize_table.setItem(
                     index, 2, QTableWidgetItem("Pending")
+                )
+                self.resize_table.setItem(
+                    index, 3, QTableWidgetItem("Inspecting")
                 )
 
             from kim_review_ui import fit_review_rows
@@ -1430,13 +1433,13 @@ class ActionDialog(QDialog):
         )
 
         combo = self.fields['format']
-        identify = shutil.which('identify')
+        magick = shutil.which('magick')
         registry = ''
 
-        if identify:
+        if magick:
             try:
                 result = subprocess.run(
-                    [identify, '-list', 'format'],
+                    [magick, 'identify', '-list', 'format'],
                     capture_output=True,
                     text=True,
                     timeout=12,
@@ -1978,6 +1981,13 @@ class ActionDialog(QDialog):
                     orig_item.setToolTip(problem)
                 orig_item.setTextAlignment(Qt.AlignCenter)
 
+            state_item = self.resize_table.item(row, 3)
+            if state_item is not None:
+                state_item.setText(
+                    "Blocked" if problem else "Inspecting"
+                )
+                state_item.setToolTip(problem or "")
+
     def headers_finished(self):
         worker, self.worker = self.worker, None
 
@@ -2159,6 +2169,7 @@ class ActionDialog(QDialog):
                 Path(filename).name,
                 f"{w} × {h}",
                 f"{new_w} × {new_h}",
+                "Skipped" if (w, h) == (new_w, new_h) else "Ready",
             ))
 
             if (w, h) == (new_w, new_h):
@@ -2181,6 +2192,15 @@ class ActionDialog(QDialog):
             source_path = str(row[0])
             item.setData(Qt.UserRole, source_path)
             item.setToolTip(source_path)
+
+            state_item = self.resize_table.item(index, 3)
+            if state_item is not None:
+                state_item.setToolTip(
+                    "Dimensions unchanged; image will be skipped."
+                    if state_item.text() == "Skipped"
+                    else "Planned dimensions calculated."
+                )
+
             if hasattr(self, "_resize_thumbnail_scheduler"):
                 self._resize_thumbnail_scheduler.bind_item(source_path, item)
 
@@ -2336,9 +2356,31 @@ class ActionDialog(QDialog):
 
             for row in range(self.resize_table.rowCount()):
                 item = self.resize_table.item(row, 2)
+                state_item = self.resize_table.item(row, 3)
+
+                path = self.files[row]
+                problem = getattr(
+                    self, "header_errors", {}
+                ).get(path, "")
+
+                if state_item is not None:
+                    if problem:
+                        state_item.setText("Blocked")
+                        state_item.setToolTip(problem)
+                    elif loading:
+                        if state_item.text() != "Blocked":
+                            state_item.setText("Inspecting")
+                            state_item.setToolTip("")
+                    else:
+                        state_item.setText("Blocked")
+                        state_item.setToolTip(text)
 
                 if item is not None:
-                    item.setText("Pending" if loading else "Unavailable")
+                    item.setText(
+                        "Pending"
+                        if loading and not problem
+                        else "Unavailable"
+                    )
 
                     from PySide6.QtGui import QBrush
 

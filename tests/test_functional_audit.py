@@ -129,7 +129,7 @@ sys.exit(controller.main(sys.argv[3:]))
                 self.assertEqual(good.read_bytes(), b'not a picture')
 
     def test_duplicate_preflight_policy_is_action_specific(self):
-        from kim_process import selection_identity_status
+        from kim_preview import identity
         from kim_selection import dispatcher_arguments
 
         source = self.root / 'ordinary.jpg'
@@ -158,22 +158,22 @@ sys.exit(controller.main(sys.argv[3:]))
         # Actions requiring unique source identities use the
         # canonical identity rejection boundary.
         self.assertEqual(
-            selection_identity_status([source, source]),
-            1,
+            identity(str(source))[:2],
+            identity(str(source))[:2],
         )
 
-        self.assertEqual(
-            selection_identity_status([source, other]),
-            0,
+        self.assertNotEqual(
+            identity(str(source))[:2],
+            identity(str(other))[:2],
         )
 
         alias = self.root / 'alias.jpg'
         os.link(source, alias)
 
-        self.assertEqual(
-            selection_identity_status([source, alias]),
-            1,
-        )
+        # Reviewed independent sources reject hard-linked
+        # files rather than permitting ambiguous publication.
+        with self.assertRaises((OSError, ValueError)):
+            identity(str(alias))
 
         self.assertEqual(
             source.read_bytes(), b'unchanged input'

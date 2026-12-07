@@ -150,6 +150,334 @@ unless a new defect is demonstrated.
 D03 concerns graphical invocations. It does not authorize
 changing the established noninteractive CLI policy.
 
+### Native acceptance corrections: December 7, 2026
+
+These defects were identified during native Dolphin acceptance
+of the GPS and backend consolidation work on natacha.
+
+They remain active until individually corrected and accepted.
+Passing automated tests does not close these entries.
+
+#### NA01: HEIC previews fail in GPS workflows
+
+Status: Confirmed defect. Root cause requires verification.
+
+Original HEIC images display correctly in Resize, Metadata
+Browser and PDF Album, but GPS Viewer shows placeholder icons
+and reports unavailable preview dimensions.
+
+Affected examples include 1.heic, 1_1.heic and 2_1.heic.
+Original dimensions include 5760 x 3840 pixels. Resized HEIC
+derivatives display successfully.
+
+The GPS dialog's explicit 64 MiB Qt image allocation limit is
+a suspected cause, not yet a verified root cause.
+
+Requirements:
+
+- Reproduce using the actual failing HEIC files.
+- Compare against the working shared preview consumers.
+- Reuse existing protected image decoding and thumbnail
+  infrastructure; do not introduce another HEIC decoder.
+- Retain bounded resource consumption and viewport scheduling.
+- Preserve original image hashes and filesystem attributes.
+- Apply any compatible correction across GPS preview consumers.
+
+Acceptance: Original and resized HEIC images display correctly
+in both inventory thumbnails and selected-image previews.
+
+Related campaign: BC02.
+
+#### NA02: Reduce GPS accuracy blocks some readable GPS images
+
+Status: Confirmed partial workflow failure.
+
+GPS Viewer successfully reads and displays location information
+from GoPro images with an ExifTool minor Unrecognized MakerNotes
+warning. Opening Reduce GPS accuracy for the same image blocks
+the operation because complete metadata inspection rejects
+that warning.
+
+Example: GP010489_1766533423050.JPG.
+
+Requirements:
+
+- Trace the difference between read-only GPS inspection and
+  complete metadata-preservation qualification.
+- Establish whether the specific warning prevents safe writing
+  or whether the operation can independently prove preservation.
+- Do not globally suppress ExifTool warnings or authorize
+  unsafe metadata modification.
+- Keep blocked images visible with concise states and precise
+  explanations in details.
+- Permit independently qualified images to proceed.
+- Preserve mandatory review, source identity, exact approved
+  destinations and collision-safe publication.
+
+Acceptance: Supported GoPro images can complete GPS reduction
+when preservation is provable. Genuinely unsafe images remain
+blocked with accurate explanations. Verify the resulting GPS
+precision and unrelated metadata preservation.
+
+Related campaign: BC02.
+
+#### NA03: Metadata Compare compresses the image inventory
+
+Status: Confirmed UI defect.
+
+Entering Compare mode can compress the left image inventory
+until filenames are heavily truncated, even in a maximized
+window.
+
+Requirements:
+
+- Maintain a practical image inventory width in Compare mode.
+- Keep the splitter adjustable.
+- Preserve user-adjusted geometry across mode changes.
+- Reuse established splitter persistence infrastructure.
+- Do not sacrifice readable filenames to provide unused
+  horizontal space to comparison controls.
+
+Acceptance: The inventory remains readable when entering,
+leaving, resizing and reopening Compare mode.
+
+#### NA04: Metadata Compare image previews are too small
+
+Status: Confirmed UI defect.
+
+Compare displays small fixed-looking previews surrounded by
+large amounts of unused space, even when maximized.
+
+Requirements:
+
+- Use available comparison panel space for larger previews.
+- Preserve aspect ratios and image clarity.
+- Reuse existing responsive preview rendering infrastructure.
+- Avoid enlarging low-resolution thumbnails as a substitute
+  for appropriately sized preview decoding.
+- Keep metadata comparison results visible and provide an
+  adjustable balance between previews and comparison fields.
+
+Acceptance: Both previews resize sensibly with the window
+and comparison splitter, remain sharp and are useful for
+visual comparison.
+
+#### NA05: Resize settings preview needs an explicit State column
+
+Status: Confirmed UI deficiency.
+
+The Resize settings preview currently relies on italicized
+planned dimensions to indicate unchanged images. This is
+insufficient to communicate whether an image will be processed.
+
+Requirements:
+
+- Retain Image, Original and Planned columns.
+- Add an explicit State column.
+- Use established concise states such as Inspecting, Ready,
+  Skipped and Blocked where applicable.
+- Make unchanged-image exclusion unambiguous.
+- Reuse compatible inventory state presentation and filtering
+  infrastructure rather than introducing a Resize-only system.
+- Keep settings preview states consistent with Review Changes
+  and execution eligibility.
+
+Acceptance: A mixed selection clearly distinguishes images
+that will be processed, skipped or blocked before Review Changes.
+
+Do not reopen the accepted Resize execution and review layout
+except where required to correct state consistency.
+
+#### NA06: Recipe Runner does not inherit preferred destination
+
+Status: Confirmed settings integration defect.
+
+Run a Recipe defaults to Beside each source despite a preferred
+output directory being configured in Settings.
+
+Recipe planning and normal execution otherwise work.
+
+Requirements:
+
+- Trace destination initialization through the existing
+  recipe runner and shared destination preference resolver.
+- Honor the configured preferred destination where applicable.
+- Preserve explicit user destination choices and intentional
+  Beside each source overrides.
+- Keep recipe definitions independent of machine-specific
+  output directory preferences.
+- Revalidate exact reviewed filenames whenever the destination
+  changes.
+- Reuse existing destination infrastructure.
+
+Acceptance: Recipe Runner inherits the configured destination
+and permits explicit overrides. Review and publication agree
+on the exact resulting output directory and filenames.
+
+#### NA07: PDF Album inspection state wording
+
+Status: Confirmed minor UI defect.
+
+PDF Album shows Ready with additional inspection-related text
+while image inspection is still in progress.
+
+Requirements:
+
+- Display Inspecting while an image is being inspected.
+- Do not describe an unqualified image as Ready.
+- Transition to Ready, Skipped or Blocked only after the
+  applicable qualification completes.
+- Put detailed explanations in tooltips or details panels.
+- Apply the same state semantics across compatible creation
+  workflows using the shared inventory infrastructure.
+
+Acceptance: Pending images display Inspecting, with accurate
+final states after qualification.
+
+PDF Album creation otherwise completed successfully and was
+reported fast. Do not reopen its accepted composition or
+publication behavior.
+
+#### NA08: PDF Extract does not inherit preferred destination
+
+Status: Confirmed settings integration defect.
+
+Extract embedded images from PDF defaults to Beside each source
+instead of inheriting the configured preferred output directory.
+
+Requirements:
+
+- Reuse the established shared destination resolver.
+- Honor the preferred destination where applicable.
+- Preserve explicit destination overrides.
+- Revalidate review immediately when destination changes.
+- Examine PDF Pages for the same initialization discrepancy
+  and correct compatible consumers through shared infrastructure.
+
+Acceptance: PDF extraction settings, Review Changes and
+publication consistently use the selected destination.
+
+Related campaign: BC04 and BC05.
+
+#### NA09: PDF Extract rejects a destination directory alias
+
+Status: Confirmed blocked workflow. Symbolic-link handling is
+the suspected cause and requires local verification.
+
+Observed error:
+
+    Review blocked: Destination unavailable: /home/coolian/down
+
+The user reports that /home/coolian/down is a symbolic link
+to /home/coolian/Downloads.
+
+Requirements:
+
+- Verify the actual directory alias and trace review admission.
+- Support legitimate directory aliases through canonical
+  destination resolution before approval.
+- Reuse compatible destination resolution across PDF workflows.
+- Bind the reviewed destination to its resolved directory
+  identity.
+- Reject unsafe, broken or inaccessible destinations.
+- Preserve destination replacement detection, exact approved
+  filenames, atomic no-replace publication and staging cleanup.
+- Never silently follow a changed alias to an unreviewed
+  destination.
+
+Acceptance: A valid directory alias works through review and
+publication. Broken or changed aliases cannot redirect an
+approved operation.
+
+Related campaign: BC05.
+
+#### NA10: PDF Extract settings and review presentation
+
+Status: Confirmed UI improvement requested during acceptance.
+
+Extract embedded images from PDF remains visually bare bones
+compared with the established KIMng review workflows.
+
+Requirements:
+
+- Audit the current settings and Review Changes surfaces
+  against accepted shared review components.
+- Improve inventory readability, state presentation, destination
+  controls and selected-output details.
+- Provide meaningful original/result visual information where
+  technically applicable to embedded raster extraction.
+- Show actual source page, embedded-image ordinal, encoding,
+  planned output filename and destination.
+- Keep masks and transparency components distinguishable.
+- Reuse existing review controls and bounded preview workers.
+- Avoid introducing competing PDF-only review infrastructure.
+- Preserve the existing range listing optimization, extraction
+  semantics and shared publication safety.
+
+Acceptance: The extraction workflow provides a coherent native
+KIMng settings and mandatory review experience, with accurate
+output information and clear validation.
+
+Related campaign: BC04 and BC05.
+
+### Native acceptance checkpoint
+
+December 7, 2026, natacha:
+
+- Convert: accepted during this session.
+- Compress: accepted during this session.
+- Metadata Browser: native inspection working.
+- Metadata Compare: comparison functioning; NA03 and NA04 open.
+- Resize: planning and review functioning; NA05 open.
+- Recipe Runner: normal execution working; NA06 open.
+- PDF Album: creation completed successfully; NA07 open.
+- GPS Viewer: NA01 open.
+- GPS reduction: NA02 open.
+- PDF Extract: NA08, NA09 and NA10 open.
+- PDF Pages: native publication acceptance remains outstanding.
+
+Backend consolidation qualification:
+
+- BC02: GPS consolidation implemented; remaining native defects
+  NA01 and NA02 prevent final closure.
+- BC03: obsolete process interfaces removed; nine focused
+  regression tests passed.
+- Shared Metadata Reader: 22 focused tests passed. Measured
+  selective inspection improvement 3.08x; complete metadata
+  inspection improvement 2.36x.
+- BC04: range listing qualified against the original per-page
+  implementation, including masks, empty pages and ordinals.
+  Measured 112.91x listing-stage improvement on a 20-page
+  synthetic fixture, with 20 subprocess invocations reduced
+  to one.
+- BC05: shared bounded execution, staging and publication
+  qualified. Native PDF acceptance and listed PDF defects remain.
+- BC06: runtime dependency migration implemented. Seventeen
+  images decoded without standalone identify, eight focused
+  image encoding tests passed, and source hashes and filesystem
+  attributes were preserved. Historical test adapter and test
+  dependency consumers remain to be reconciled before closure.
+
+Do not reopen accepted workflows merely to repeat qualification.
+Use focused regression tests appropriate to each actual fix.
+Do not run expansive historical test suites without a specific
+justification.
+
+### Native correction implementation groups
+
+1. NA01, NA03, NA04, NA05 and NA07:
+   Shared previews, responsive inventories and state presentation.
+2. NA06, NA08 and NA09:
+   Shared destination initialization and safe directory aliases.
+3. NA02:
+   GPS reduction inspection and preservation qualification.
+4. NA10:
+   PDF Extract shared review presentation, coordinated with
+   destination corrections.
+
+These groups organize the outstanding work without authorizing
+unrelated refactoring or bypassing individual acceptance gates.
+
 ## 3. Improvement candidates requiring verification
 
 These are investigation candidates, not confirmed missing

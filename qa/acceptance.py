@@ -328,32 +328,32 @@ def _dependencies(route: str) -> list[str]:
     if route == "gallery-choose":
         return ["python3", "PySide6", "magick", "exiftool"]
     deps = {"about": ["kdialog"], "license": ["xdg-open"], "manual": ["xdg-open"],
-            "compress": ["magick", "identify", "qdbus", "kdialog"],
-            "convert": ["magick", "identify", "qdbus", "kdialog"],
-            "resize": ["magick", "identify", "exiftool", "qdbus", "kdialog"],
-            "webexport": ["python3", "PySide6", "magick", "identify", "exiftool"],
-            "stripmeta": ["exiftool", "magick", "identify", "qdbus", "kdialog"],
-            "copyright": ["exiftool", "magick", "identify", "qdbus", "kdialog"],
-            "timeshift": ["exiftool", "magick", "identify", "qdbus", "kdialog"],
+            "compress": ["magick", "qdbus", "kdialog"],
+            "convert": ["magick", "qdbus", "kdialog"],
+            "resize": ["magick", "exiftool", "qdbus", "kdialog"],
+            "webexport": ["python3", "PySide6", "magick", "exiftool"],
+            "stripmeta": ["exiftool", "magick", "qdbus", "kdialog"],
+            "copyright": ["exiftool", "magick", "qdbus", "kdialog"],
+            "timeshift": ["exiftool", "magick", "qdbus", "kdialog"],
             "datesync": ["exiftool", "magick", "qdbus", "kdialog"],
             "rename": ["qdbus", "kdialog", "optional exiftool for EXIF-date mode"],
-            "gallery": ["magick", "identify", "qdbus", "kdialog", "optional xdg-open"],
+            "gallery": ["magick", "qdbus", "kdialog", "optional xdg-open"],
             "icons": ["python3", "PySide6", "magick", "exiftool"],
-            "collage": ["magick", "identify", "qdbus", "kdialog"],
-            "album": ["magick", "identify", "qdbus", "kdialog", "PDF delegate"],
-            "print": ["magick", "identify", "qdbus", "kdialog", "PDF delegate"],
-            "contactsheet": ["magick", "identify", "qdbus", "kdialog", "PDF delegate"],
-            "tiffjoin": ["magick", "identify", "qdbus", "kdialog"],
-            "animate": ["magick", "identify", "qdbus", "kdialog"],
+            "collage": ["magick", "qdbus", "kdialog"],
+            "album": ["magick", "qdbus", "kdialog", "PDF delegate"],
+            "print": ["magick", "qdbus", "kdialog", "PDF delegate"],
+            "contactsheet": ["magick", "qdbus", "kdialog", "PDF delegate"],
+            "tiffjoin": ["magick", "qdbus", "kdialog"],
+            "animate": ["magick", "qdbus", "kdialog"],
             "video": ["ffmpeg", "ffprobe", "qdbus", "kdialog", "selected optional encoder"],
             "videoframes": ["ffmpeg", "ffprobe", "magick for contact sheets", "qdbus", "kdialog"],
             "videoaudio": ["ffmpeg", "ffprobe", "qdbus", "kdialog", "audio encoder as requested"],
             "videogif": ["ffmpeg", "ffprobe", "qdbus", "kdialog"],
-            "slideshow": ["ffmpeg", "ffprobe", "magick", "identify", "libx264", "qdbus", "kdialog"],
+            "slideshow": ["ffmpeg", "ffprobe", "magick", "libx264", "qdbus", "kdialog"],
             "metadata-view": ["python3", "PySide6", "exiftool"],
             "metadata-edit": ["python3", "PySide6", "exiftool"]}
     if route in {"rotate", "rotatewithexif", "flipflop"}:
-        return ["magick", "identify", "exiftool", "qdbus", "kdialog"]
+        return ["magick", "exiftool", "qdbus", "kdialog"]
     if route in {"crop", "overlay", "recipe", "settings", "location-apply", "location-report",
                  "location-reduce", "capturedate", "checkextensions"}:
         return ["python3", "PySide6", "magick", "exiftool"]
@@ -910,7 +910,7 @@ def _run(argv: list[str], timeout: int = 30) -> subprocess.CompletedProcess[str]
 
 
 def _image_info(path: Path) -> tuple[str, list[tuple[int, int]]]:
-    identify = shutil.which("identify")
+    identify = shutil.which("magick")
     magick = shutil.which("magick")
     if not identify or not magick:
         raise FileNotFoundError("ImageMagick identify/magick is unavailable")
@@ -918,7 +918,7 @@ def _image_info(path: Path) -> tuple[str, list[tuple[int, int]]]:
     decoded = _run([magick, media_path, "null:"], timeout=60)
     if decoded.returncode:
         raise ValueError(f"ImageMagick full decode failed: {decoded.stderr.strip()}")
-    probe = _run([identify, "-regard-warnings", "-format", "%m|%w|%h\n", media_path], timeout=30)
+    probe = _run([identify, "identify", "-regard-warnings", "-format", "%m|%w|%h\n", media_path], timeout=30)
     if probe.returncode:
         raise ValueError(f"identify failed: {probe.stderr.strip()}")
     formats: set[str] = set()
@@ -977,10 +977,10 @@ def _rate_value(value: Any) -> float | None:
 
 
 def _image_signature(path: Path) -> list[str]:
-    identify = shutil.which("identify")
+    identify = shutil.which("magick")
     if not identify:
         raise FileNotFoundError("ImageMagick identify is unavailable")
-    proc = _run([identify, "-regard-warnings", "-format", "%#\\n", str(path.resolve(strict=True))], timeout=60)
+    proc = _run([identify, "identify", "-regard-warnings", "-format", "%#\\n", str(path.resolve(strict=True))], timeout=60)
     if proc.returncode:
         raise ValueError(f"image pixel signature failed: {proc.stderr.strip()}")
     signatures = [line for line in proc.stdout.splitlines() if line]
@@ -1336,7 +1336,7 @@ def _run_checked(argv: list[str], label: str, timeout: int = 60) -> None:
 
 
 def _capability_inventory() -> dict[str, Any]:
-    tools = ("magick", "identify", "exiftool", "ffmpeg", "ffprobe", "pdfinfo", "qdbus", "kdialog", "dolphin", "dbus-run-session", "intltool-merge")
+    tools = ("magick", "exiftool", "ffmpeg", "ffprobe", "pdfinfo", "qdbus", "kdialog", "dolphin", "dbus-run-session", "intltool-merge")
     inventory: dict[str, Any] = {"tools": {name: shutil.which(name) is not None for name in tools}}
     magick = shutil.which("magick")
     if magick:

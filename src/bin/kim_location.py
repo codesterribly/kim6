@@ -120,6 +120,63 @@ def location_process(args, *, stdin=None, limit=MAX_METADATA, timeout=120):
     )
 
 
+OPAQUE_MAKERNOTES_KEY = 'KIMngIntegrity:OpaqueMakerNotesSHA256'
+
+
+def opaque_makernotes_digest(path, expected):
+    """Verify an otherwise unrecognized MakerNotes payload."""
+    checkpoint()
+
+    if identity(path) != expected:
+        raise ValueError('Source changed before MakerNotes inspection')
+
+    with inspection_path(path) as (_, fd):
+        if descriptor_identity(fd) != expected:
+            raise ValueError('Source changed while opening MakerNotes')
+
+        atime = os.fstat(fd).st_atime_ns
+
+        result = run_bounded_process(
+            ['exiftool', '-b', '-MakerNotes', '--', '-'],
+            stdin=fd,
+            limit=MAX_METADATA,
+            timeout=120,
+        )
+
+        if (
+            descriptor_identity(fd) != expected
+            or identity(path) != expected
+            or os.fstat(fd).st_atime_ns != atime
+        ):
+            raise ValueError('Source changed during MakerNotes inspection')
+
+    diagnostics = [
+        line for line in result.stderr.decode(
+            'utf-8', errors='replace'
+        ).splitlines()
+        if line.strip() and not processing_summary(line)
+    ]
+
+    if result.returncode or not result.stdout:
+        raise ValueError(
+            'Opaque MakerNotes payload cannot be verified'
+        )
+
+    if any(
+        not line.startswith('Warning:')
+        or diagnostic_text(line, ('-',))
+        != '[minor] Unrecognized MakerNotes'
+        for line in diagnostics
+    ):
+        raise ValueError(
+            'Unexpected diagnostic during MakerNotes verification'
+        )
+
+    checkpoint()
+
+    return hashlib.sha256(result.stdout).hexdigest()
+
+
 def inspect_location_metadata(path, *, complete):
     """Read one source through protected bounded stdin."""
     checkpoint()
@@ -154,7 +211,7 @@ def inspect_location_metadata(path, *, complete):
                     if key.split(':')[-1] in ('Warning', 'Error')]
         problems.extend(line for line in response.stderr.splitlines() if line.strip() and not processing_summary(line))
         advisories = []
-        if not complete and response.returncode == 0:
+        if response.returncode == 0:
             advisories = [
                 line for line in problems
                 if diagnostic_text(line, ('-',)) == '[minor] Unrecognized MakerNotes'
@@ -167,6 +224,11 @@ def inspect_location_metadata(path, *, complete):
         if problems or response.returncode:
             return inspection_problem(problems, response.returncode, names=('-',))
         else:
+            if complete and advisories:
+                record[OPAQUE_MAKERNOTES_KEY] = (
+                    opaque_makernotes_digest(path, before)
+                )
+
             return {
                 'raw': record, 'identity': before,
                 'complete': complete,
@@ -1475,8 +1537,32 @@ def execute_location(
                 limit=1024 * 1024, timeout=150,
             )
 
+            stderr = result.stderr
+
+            if result.returncode == 0:
+                inspected = inspect_location_metadata(
+                    source, complete=True
+                )
+
+                if (
+                    not inspected.get('error')
+                    and inspected.get('identity') == identity(source)
+                    and OPAQUE_MAKERNOTES_KEY in inspected['raw']
+                    and metadata_digest(inspected['raw'])
+                    == entry['metadata_digest']
+                ):
+                    stderr = '\n'.join(
+                        line for line in stderr.splitlines()
+                        if not (
+                            line.startswith('Warning:')
+                            and diagnostic_text(
+                                line, (str(output),)
+                            ) == '[minor] Entries in IFD0 were out of sequence. Fixed.'
+                        )
+                    )
+
             diagnostic = metadata_diagnostics(
-                ['exiftool'], result.returncode, result.stderr
+                ['exiftool'], result.returncode, stderr
             )
 
             if result.returncode or diagnostic:

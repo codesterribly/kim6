@@ -1190,14 +1190,14 @@ class OrderedImages(QWidget):
         status, reason, _ = self.state(path)
 
         if status == "Inspecting":
-            return "Inspecting…"
+            return "Inspecting"
 
         if status == "Ready":
             if path in self.thumbnails:
                 return "Ready"
             if path in self.unavailable:
                 return "Ready · Preview unavailable"
-            return "Ready · Preview pending"
+            return "Inspecting"
 
         return status
 

@@ -7,7 +7,7 @@ import json
 import os
 
 from PySide6.QtCore import QThread, Signal, QTimer, Qt, QSize, QUrl
-from PySide6.QtGui import QDesktopServices, QIcon, QImageReader, QPixmap
+from PySide6.QtGui import QDesktopServices, QIcon, QPixmap
 from PySide6.QtWidgets import (QApplication, QDialog, QVBoxLayout, QHBoxLayout,
     QFormLayout, QGridLayout, QLabel, QLineEdit, QPushButton, QCheckBox, QComboBox,
     QDialogButtonBox, QStyle, QFileDialog, QWidget, QScrollArea,
@@ -331,6 +331,11 @@ class LocationDialog(QDialog):
                 QIcon.fromTheme('dialog-ok-apply', self.style().standardIcon(QStyle.SP_DialogApplyButton)),
                 'Review changes…' if self.selection_only else 'Apply changes'
             )
+            style_button(
+                self.apply_button,
+                'review' if self.selection_only else 'apply',
+                workflow_colors=True,
+            )
             self.apply_button.setEnabled(False)
             self.apply_button.clicked.connect(self.accept)
             buttons_row.addWidget(self.apply_button)
@@ -338,6 +343,10 @@ class LocationDialog(QDialog):
             self.cancel_button = QPushButton(
                 QIcon.fromTheme('dialog-cancel', self.style().standardIcon(QStyle.SP_DialogCancelButton)),
                 'Cancel'
+            )
+            style_button(
+                self.cancel_button, 'cancel',
+                workflow_colors=True,
             )
             self.cancel_button.clicked.connect(self.reject)
             buttons_row.addWidget(self.cancel_button)
@@ -409,9 +418,6 @@ class LocationDialog(QDialog):
                 self.inspector.metadata_button,
                 Qt.AlignLeft,
             )
-        # PNG cannot scale during Qt decoding. Allow ordinary camera-sized
-        # images (e.g. 3840 × 2560 RGB32 needs 37.5 MiB), retaining a finite cap.
-        QImageReader.setAllocationLimit(64)
         if self.proposal_only:
             self._init_proposal(files, initial)
             return
@@ -2624,7 +2630,7 @@ class GPSReviewDialog(QDialog):
         buttons.addStretch()
 
         apply = QPushButton('Apply Changes')
-        style_button(apply, 'apply')
+        style_button(apply, 'apply', workflow_colors=True)
         apply.setEnabled(
             any(e['status'] == 'change' for e in self.entries)
             and not any(
@@ -2636,7 +2642,7 @@ class GPSReviewDialog(QDialog):
         buttons.addWidget(apply)
 
         cancel = QPushButton('Cancel')
-        style_button(cancel, 'cancel')
+        style_button(cancel, 'cancel', workflow_colors=True)
         cancel.clicked.connect(self.reject)
         buttons.addWidget(cancel)
 

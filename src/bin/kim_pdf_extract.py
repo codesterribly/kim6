@@ -4,11 +4,8 @@
 import os
 import re
 import shutil
-import signal
 import subprocess
 import sys
-import tempfile
-import time
 from collections import defaultdict
 from pathlib import Path
 
@@ -23,11 +20,18 @@ from PySide6.QtWidgets import (
 )
 
 from kim_dialog_buttons import style_button
+from kim_process import ProcessError
 from kim_pdf_pages import (
-    PDFError, identity, inspect_pdf, open_source,
-    validate_pdf_selection,
+    PDFError, identity, inspect_pdf, execute_pdf,
+    publish_pdf_output, pdf_stage_workspace, validate_pdf_selection,
+    initial_pdf_destination, resolve_pdf_destination,
+    add_pdf_destination_controls,
+    configure_pdf_review_table,
+    add_pdf_review_details,
     KDialogBatchProgress,
 )
+from kim_pdf_pages import pdf_display_destination
+from kim_pdf_pages import add_pdf_visual_preview
 
 
 ACTION = "Extract embedded images from PDF"
@@ -64,86 +68,27 @@ def extension_for(record):
     return "png"
 
 
-def run_poppler(source, args, progress=None):
-    """Read via O_NOATIME stdin; stop owned processes on cancellation."""
-    fd = open_source(source["path"])
-
-    try:
-        with tempfile.TemporaryFile() as stdout:
-            with tempfile.TemporaryFile() as stderr:
-                process = subprocess.Popen(
-                    args,
-                    stdin=fd,
-                    stdout=stdout,
-                    stderr=stderr,
-                    start_new_session=True,
-                )
-
-                try:
-                    while process.poll() is None:
-                        QApplication.processEvents()
-
-                        if progress and progress.cancelled():
-                            raise PDFError("Operation cancelled.")
-
-                        time.sleep(0.08)
-
-                    stdout.seek(0)
-                    stderr.seek(0)
-
-                    output = stdout.read()
-                    errors = stderr.read(1200)
-
-                    if process.returncode:
-                        raise PDFError(
-                            errors.decode(
-                                "utf-8", "replace"
-                            ).strip()
-                            or "PDF extraction failed."
-                        )
-
-                    return output.decode(
-                        "utf-8", "replace"
-                    )
-
-                except BaseException:
-                    if process.poll() is None:
-                        try:
-                            os.killpg(
-                                process.pid, signal.SIGTERM
-                            )
-                        except ProcessLookupError:
-                            pass
-
-                        try:
-                            process.wait(timeout=2)
-                        except subprocess.TimeoutExpired:
-                            try:
-                                os.killpg(
-                                    process.pid, signal.SIGKILL
-                                )
-                            except ProcessLookupError:
-                                pass
-
-                    process.wait()
-                    raise
-
-    finally:
-        os.close(fd)
 
 
-def image_listing(source, page):
-    data = run_poppler(
-        source,
+def image_listing(source, first, last):
+    """Return ordered image records grouped by PDF page."""
+
+    if not 1 <= first <= last <= source["pages"]:
+        raise PDFError("Invalid PDF image listing page range.")
+
+    data = execute_pdf(
+        source["path"],
         [
             "pdfimages",
-            "-f", str(page),
-            "-l", str(page),
+            "-f", str(first),
+            "-l", str(last),
             "-list", "-",
         ],
+        expected=source["identity"],
     )
 
-    records = []
+    records = defaultdict(list)
+    previous_page = first
 
     for line in data.splitlines():
         match = IMAGE_LINE.match(line)
@@ -162,14 +107,18 @@ def image_listing(source, page):
             components, bpc, encoding,
         ) = match.groups()
 
-        if int(page_number) != page:
+        page = int(page_number)
+
+        if not first <= page <= last or page < previous_page:
             raise PDFError(
                 "Unexpected page in PDF image listing."
             )
 
-        records.append({
+        previous_page = page
+
+        records[page].append({
             "page": page,
-            "number": int(number),
+            "number": len(records[page]),
             "kind": kind,
             "width": int(width),
             "height": int(height),
@@ -182,6 +131,121 @@ def image_listing(source, page):
     return records
 
 
+
+def extract_pdf_page(
+    source, page, stage, records,
+    progress=None, *, background=False,
+):
+    """Extract and validate one ordered PDF page inventory."""
+    root = stage / "asset"
+
+    execute_pdf(
+        source["path"],
+        [
+            "pdfimages",
+            "-f", str(page),
+            "-l", str(page),
+            *EXTRACTION_OPTIONS,
+            "-", str(root),
+        ],
+        progress,
+        expected=source["identity"],
+        background=background,
+        timeout=30 if background else 300,
+    )
+
+    extracted = []
+
+    for candidate in stage.iterdir():
+        match = re.fullmatch(
+            r"asset-(\d+)\."
+            r"(png|tif|jpg|jp2)",
+            candidate.name,
+        )
+        if not match:
+            raise PDFError(
+                "Unexpected extracted artifact: "
+                + candidate.name
+            )
+
+        extracted.append((
+            int(match.group(1)),
+            candidate,
+        ))
+
+    extracted.sort(key=lambda item: item[0])
+
+    expected_records = records
+
+    if len(extracted) != len(expected_records):
+        raise PDFError(
+            "PDF image listing and extracted "
+            "image count disagree."
+        )
+
+    for ordinal, (_, candidate) in enumerate(extracted):
+        expected_ext = extension_for(
+            expected_records[ordinal]
+        )
+
+        if candidate.suffix.lower() != (
+            "." + expected_ext
+        ):
+            raise PDFError(
+                "PDF image encoding differed "
+                "from the approved review."
+            )
+
+    return extracted
+
+def render_embedded_preview(source, page, ordinal, records):
+    """Preview the actual selected embedded raster or mask."""
+    from tempfile import TemporaryDirectory
+    from PySide6.QtCore import QSize
+    from kim_photo_selection import read_thumbnail
+
+    if ordinal is None or not 0 <= ordinal < len(records):
+        raise PDFError("Invalid embedded-image selection.")
+
+    pixels = sum(
+        item["width"] * item["height"]
+        for item in records
+    )
+
+    if len(records) > 128 or pixels > 64_000_000:
+        raise PDFError(
+            "Page inventory exceeds preview resource limits."
+        )
+
+    with TemporaryDirectory(prefix="kimng-pdf-assets-") as scratch:
+        extracted = extract_pdf_page(
+            source, page, Path(scratch), records,
+            background=True,
+        )
+
+        if sum(
+            path.stat().st_size for _, path in extracted
+        ) > 256 * 1024**2:
+            raise PDFError(
+                "Extracted artifacts exceed preview resource limits."
+            )
+
+        artifact = extracted[ordinal][1]
+
+        if (
+            not artifact.is_file()
+            or artifact.is_symlink()
+            or artifact.stat().st_size == 0
+        ):
+            raise PDFError("Embedded preview unavailable.")
+
+        image, _ = read_thumbnail(
+            str(artifact),
+            QSize(1280, 1280),
+            allow_upscale=False,
+        )
+
+        return image
 class ExtractDialog(QDialog):
     def __init__(self, paths):
         super().__init__()
@@ -190,6 +254,7 @@ class ExtractDialog(QDialog):
         self.plan = []
         self.signature = None
         self.listing_cache = {}
+        self.shared_directory = initial_pdf_destination()
 
         self.setWindowTitle(
             f"KIMng - {ACTION} - Settings"
@@ -241,27 +306,19 @@ class ExtractDialog(QDialog):
         self.show_settings()
 
     def destination_controls(self, layout, review=False):
-        label = QLabel("Destination: Beside each source")
-        layout.addWidget(label)
+        current = "" if review else self.shared_directory
 
-        row = QHBoxLayout()
-        entry = QLineEdit()
-        entry.setPlaceholderText(
-            "Beside each source (leave empty)"
+        controls = add_pdf_destination_controls(
+            self, layout, current
         )
-        entry.setAccessibleName(
-            "Output directory for all selected documents"
-        )
-        row.addWidget(entry, 1)
 
-        browse = QPushButton("Change destination…")
-        browse.clicked.connect(
-            lambda: self.browse(entry, review)
-        )
-        row.addWidget(browse)
+        if review:
+            self.review_destination_controls = controls
+        else:
+            self.settings_destination_controls = controls
+            controls.submitted.connect(controls.set_current)
 
-        layout.addLayout(row)
-        return label, entry
+        return controls.feedback, controls.entry
 
     def build_settings(self):
         widget = QWidget()
@@ -333,50 +390,24 @@ class ExtractDialog(QDialog):
 
         self.table = QTableWidget(0, 6)
         self.table.setHorizontalHeaderLabels([
-            "Input", "Pages", "Output",
+            "Input", "Page / image", "Output",
             "Destination", "Action", "Status",
         ])
 
-        self.table.setEditTriggers(
-            QAbstractItemView.NoEditTriggers
+        configure_pdf_review_table(
+            self.table, "PDFExtractReviewColumns"
         )
-        self.table.setSelectionBehavior(
-            QAbstractItemView.SelectRows
-        )
-        self.table.setAlternatingRowColors(True)
-        self.table.setWordWrap(False)
-        self.table.verticalHeader().hide()
-
-        header = self.table.horizontalHeader()
-        header.setStretchLastSection(False)
-
-        for column in range(6):
-            header.setSectionResizeMode(
-                column, QHeaderView.Interactive
-            )
-
-        header.setSectionResizeMode(
-            0, QHeaderView.Stretch
-        )
-        header.setSectionResizeMode(
-            2, QHeaderView.Stretch
-        )
-
-        self.table.setColumnWidth(1, 75)
-        self.table.setColumnWidth(3, 170)
-        self.table.setColumnWidth(4, 115)
-        self.table.setColumnWidth(5, 125)
 
         self.table.currentCellChanged.connect(
             lambda row, *_: self.update_details(row)
         )
         layout.addWidget(self.table, 1)
 
-        self.details = QPlainTextEdit()
-        self.details.setReadOnly(True)
-        self.details.setMinimumHeight(95)
-        self.details.setMaximumHeight(120)
-        layout.addWidget(self.details)
+        add_pdf_visual_preview(
+            self, layout, render_embedded_preview,
+            'Extracted image preview',
+        )
+        add_pdf_review_details(self, layout)
 
         layout.addSpacing(14)
 
@@ -384,29 +415,27 @@ class ExtractDialog(QDialog):
             self.destination_controls(layout, review=True)
         )
 
+        self.review_destination_controls.edited.connect(
+            lambda: self.primary.setEnabled(False)
+            if self.stack.currentIndex() == 1 else None
+        )
+        self.review_destination_controls.submitted.connect(
+            self.submit_review_destination
+        )
         self.review_destination.editingFinished.connect(
-            self.destination_edited
+            self.review_destination_controls.submit
         )
 
         self.stack.addWidget(widget)
 
-    def browse(self, entry, review):
-        directory = QFileDialog.getExistingDirectory(
-            self,
-            "Choose output directory",
-            entry.text().strip() or str(Path.home()),
-        )
-        if directory:
-            entry.setText(directory)
-            if review:
-                self.destination_edited()
 
-    def destination_edited(self):
+    def submit_review_destination(self, directory):
         if self.stack.currentIndex() != 1:
             return
 
-        value = self.review_destination.text().strip()
-        self.destination.setText(value)
+        self.settings_destination_controls.set_current(
+            directory
+        )
         self.populate_review()
 
     def settings_signature(self):
@@ -419,6 +448,7 @@ class ExtractDialog(QDialog):
         )
 
     def show_settings(self):
+        self.visual_preview.clear()
         self.setWindowTitle(
             f"KIMng - {ACTION} - Settings"
         )
@@ -462,27 +492,15 @@ class ExtractDialog(QDialog):
                     f"PDF has {source['pages']} pages."
                 )
 
-            folder = (
-                Path(destination)
-                if destination else Path(path).parent
-            )
-
-            if (
-                folder.is_symlink()
-                or not folder.is_dir()
-                or not os.access(
-                    folder, os.W_OK | os.X_OK
-                )
-            ):
-                raise PDFError(
-                    f"Destination unavailable: {folder}"
-                )
+            folder = resolve_pdf_destination(destination, path)
 
             info = folder.stat()
             parent_id = (info.st_dev, info.st_ino)
 
+            listing = image_listing(source, start, end)
+
             for page in range(start, end + 1):
-                records = image_listing(source, page)
+                records = listing.get(page, [])
                 self.listing_cache[(path, page)] = records
 
                 for ordinal, record in enumerate(records):
@@ -549,10 +567,15 @@ class ExtractDialog(QDialog):
     def update_details(self, row):
         if row < 0 or row >= len(self.plan):
             self.details.clear()
+            self.visual_preview.clear()
             return
 
         source, page, ordinal, image, target, _ = (
             self.plan[row]
+        )
+        self.visual_preview.request(
+            source, page, ordinal,
+            self.listing_cache[(source["path"], page)],
         )
 
         details = [
@@ -562,6 +585,13 @@ class ExtractDialog(QDialog):
             f"Encoding: {image['encoding']}",
             f"Color space: {image['color']}",
             f"Type: {image['kind']}",
+            f"Output filename: {target.name}",
+            "Destination: " + pdf_display_destination(
+                self.destination.text().strip(),
+                source["path"],
+            ),
+            f"Resolved directory: {target.parent}",
+            f"Source: {source['path']}",
         ]
 
         if image["kind"] != "image":
@@ -584,6 +614,10 @@ class ExtractDialog(QDialog):
         self.details.setPlainText("\n".join(details))
 
     def populate_review(self):
+        self.visual_preview.clear()
+        current = self.destination.text().strip()
+        self.review_destination_controls.set_current(current)
+
         try:
             plan = self.create_plan()
         except (PDFError, OSError) as exc:
@@ -607,10 +641,17 @@ class ExtractDialog(QDialog):
 
             values = (
                 Path(source["path"]).name,
-                str(page),
+                f"{page} / {ordinal + 1}",
                 target.name,
-                str(target.parent),
-                "Extract image",
+                pdf_display_destination(
+                    self.destination.text().strip(),
+                    source["path"],
+                ),
+                (
+                    image["encoding"].upper() + " image"
+                    if image["kind"] == "image"
+                    else image["kind"].capitalize()
+                ),
                 (
                     "Ready (renamed)"
                     if str(target) in self.naming_warnings
@@ -621,27 +662,22 @@ class ExtractDialog(QDialog):
             for column, value in enumerate(values):
                 item = QTableWidgetItem(value)
                 item.setToolTip(value)
+
+                if column == 2:
+                    item.setData(Qt.UserRole, str(target))
+                elif column == 3:
+                    item.setToolTip(
+                        value + "\nResolved directory: "
+                        + str(target.parent)
+                    )
+
                 self.table.setItem(index, column, item)
 
         self.summary.setText(
             f"Selected: {len(self.sources)} PDF documents  |  "
             f"Ready: {len(plan)}  |  "
-            "Skipped: 0  |  "
-            f"Warnings: {len(self.naming_warnings)}  |  "
-            "Blocked: 0"
+            f"Warnings: {len(self.naming_warnings)}"
         )
-
-        current = self.destination.text().strip()
-
-        self.review_label.setText(
-            "Destination: " + (
-                current or "Beside each source"
-            )
-        )
-
-        self.review_destination.blockSignals(True)
-        self.review_destination.setText(current)
-        self.review_destination.blockSignals(False)
 
         self.primary.setEnabled(bool(plan))
 
@@ -668,10 +704,11 @@ class ExtractDialog(QDialog):
         self.primary.setText("Apply Changes")
         style_button(self.primary, "apply")
 
-        self.resize(1080, 530)
+        self.resize(1160, 740)
         self.populate_review()
 
     def apply_changes(self):
+        self.visual_preview.clear()
         progress = None
         published = 0
 
@@ -713,13 +750,7 @@ class ExtractDialog(QDialog):
                         "Destination directory changed."
                     )
 
-                stage = Path(tempfile.mkdtemp(
-                    prefix=".kimng-pdf-extract-",
-                    dir=parent,
-                ))
-
-                try:
-                    root = stage / "asset"
+                with pdf_stage_workspace(parent, rows[0][5]) as stage:
 
                     first_target = rows[0][4]
 
@@ -731,61 +762,11 @@ class ExtractDialog(QDialog):
                         "Extracting embedded images"
                     )
 
-                    run_poppler(
-                        source,
-                        [
-                            "pdfimages",
-                            "-f", str(page),
-                            "-l", str(page),
-                            *EXTRACTION_OPTIONS,
-                            "-", str(root),
-                        ],
+                    extracted = extract_pdf_page(
+                        source, page, stage,
+                        self.listing_cache[(path, page)],
                         progress,
                     )
-
-                    extracted = []
-
-                    for candidate in stage.iterdir():
-                        match = re.fullmatch(
-                            r"asset-(\d+)\."
-                            r"(png|tif|jpg|jp2)",
-                            candidate.name,
-                        )
-                        if not match:
-                            raise PDFError(
-                                "Unexpected extracted artifact: "
-                                + candidate.name
-                            )
-
-                        extracted.append((
-                            int(match.group(1)),
-                            candidate,
-                        ))
-
-                    extracted.sort(key=lambda item: item[0])
-
-                    expected_records = self.listing_cache[
-                        (path, page)
-                    ]
-
-                    if len(extracted) != len(expected_records):
-                        raise PDFError(
-                            "PDF image listing and extracted "
-                            "image count disagree."
-                        )
-
-                    for ordinal, (_, candidate) in enumerate(extracted):
-                        expected_ext = extension_for(
-                            expected_records[ordinal]
-                        )
-
-                        if candidate.suffix.lower() != (
-                            "." + expected_ext
-                        ):
-                            raise PDFError(
-                                "PDF image encoding differed "
-                                "from the approved review."
-                            )
 
                     for row in rows:
                         source, page, ordinal, image, target, parent_id = row
@@ -823,35 +804,15 @@ class ExtractDialog(QDialog):
                                 + candidate.name
                             )
 
-                        if identity(path) != source["identity"]:
-                            raise PDFError(
-                                "Source changed during extraction."
-                            )
-
-                        current = target.parent.stat()
-
-                        if (
-                            (current.st_dev, current.st_ino) != parent_id
-                            or os.path.lexists(target)
-                        ):
-                            raise PDFError(
-                                "Destination changed or "
-                                "output filename occupied: "
-                                + str(target)
-                            )
-
-                        if progress.cancelled():
-                            raise PDFError(
-                                "Operation cancelled."
-                            )
-
                         progress.stage(
                             source, page, target,
                             "Publishing extracted image"
                         )
 
-                        # Create-only, atomic visibility.
-                        os.link(candidate, target)
+                        publish_pdf_output(
+                            candidate, target, parent_id,
+                            source, progress,
+                        )
 
                         published += 1
                         progress.status.finish({
@@ -860,9 +821,6 @@ class ExtractDialog(QDialog):
                         })
                         progress.value(published)
 
-                finally:
-                    shutil.rmtree(stage)
-
             # Successful completion needs no additional
             # confirmation. Close progress and return to Dolphin.
             progress.close()
@@ -870,7 +828,7 @@ class ExtractDialog(QDialog):
             self.accept()
 
         except (
-            PDFError, OSError, subprocess.TimeoutExpired
+            PDFError, ProcessError, OSError, subprocess.TimeoutExpired
         ) as exc:
             cancelled = bool(
                 progress and progress.status.cancelling
@@ -902,7 +860,7 @@ def main():
 
     missing = [
         command for command in (
-            "pdfinfo", "pdfimages", "identify",
+            "pdfinfo", "pdfimages", "magick",
         )
         if not shutil.which(command)
     ]

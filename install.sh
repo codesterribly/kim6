@@ -348,7 +348,7 @@ kimng_report_dependencies() {
   kimng_suggest_package() {
     case "$manager:$1" in
       apt:pdftoppm) echo poppler-utils ;;
-      apt:magick|apt:identify) echo imagemagick-7.q16 ;;
+      apt:magick) echo imagemagick-7.q16 ;;
       apt:exiftool) echo libimage-exiftool-perl ;;
       apt:jpeg-xl) echo libjxl-tools ;;
       apt:jpegtran) echo libjpeg-turbo-progs ;;
@@ -366,11 +366,10 @@ kimng_report_dependencies() {
       apt:bwrap) echo bubblewrap ;;
       apt:prlimit) echo util-linux ;;
       apt:xdg-open) echo xdg-utils ;;
-      apt:pandoc) echo pandoc ;;
       apt:kbuildsycoca6) echo libkf6service-bin ;;
 
       dnf:pdftoppm) echo poppler-utils ;;
-      dnf:magick|dnf:identify) echo ImageMagick ;;
+      dnf:magick) echo ImageMagick ;;
       dnf:exiftool) echo perl-Image-ExifTool ;;
       dnf:jpeg-xl) echo libjxl-utils ;;
       dnf:jpegtran) echo libjpeg-turbo-utils ;;
@@ -387,11 +386,10 @@ kimng_report_dependencies() {
       dnf:bwrap) echo bubblewrap ;;
       dnf:prlimit) echo util-linux ;;
       dnf:xdg-open) echo xdg-utils ;;
-      dnf:pandoc) echo pandoc ;;
       dnf:kbuildsycoca6) echo kf6-kservice ;;
 
       pacman:pdftoppm) echo poppler ;;
-      pacman:magick|pacman:identify) echo imagemagick ;;
+      pacman:magick) echo imagemagick ;;
       pacman:exiftool) echo perl-image-exiftool ;;
       pacman:jpeg-xl) echo libjxl ;;
       pacman:jpegtran) echo libjpeg-turbo ;;
@@ -408,7 +406,6 @@ kimng_report_dependencies() {
       pacman:bwrap) echo bubblewrap ;;
       pacman:prlimit) echo util-linux ;;
       pacman:xdg-open) echo xdg-utils ;;
-      pacman:pandoc) echo pandoc ;;
       pacman:kbuildsycoca6) echo kservice ;;
 
       *) echo '' ;;
@@ -528,8 +525,7 @@ kimng_report_dependencies() {
     for entry in "${missing_required[@]}" "${missing_optional[@]}"; do
       IFS="|" read -r tool label <<< "$entry"
       case "$tool" in
-        magick) purpose='Image transformations and conversion' ;;
-        identify) purpose='Image inspection and output validation' ;;
+        magick) purpose='Image inspection, validation and transformations' ;;
         exiftool) purpose='Metadata inspection and editing' ;;
         kdialog) purpose='KDE selection and notification dialogs' ;;
         qdbus) purpose='Desktop integration' ;;
@@ -549,7 +545,6 @@ kimng_report_dependencies() {
         pdftoppm) purpose='PDF pages to images' ;;
         jpegtran) purpose='Lossless JPEG rotation and flipping' ;;
         jpeg-xl) purpose='Optional JPEG XL reference codec backend' ;;
-        pandoc) purpose='Regeneration of offline HTML documentation' ;;
         kbuildsycoca6) purpose='Automatic Dolphin menu refresh' ;;
         *) purpose='Associated KIMng functionality' ;;
       esac

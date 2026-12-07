@@ -1195,7 +1195,7 @@ def inspect_image_fields(
 
         # The existing adapter normalizes PSD resources only
         # when necessary, within the existing source session.
-        args = ["identify", operand]
+        args = ["magick", "identify", operand]
 
         with prepared_read(
             args, path, fd
@@ -1245,7 +1245,7 @@ def inspect_image_fields(
         )
 
         diagnostics = metadata_diagnostics(
-            ["identify"],
+            ["magick", "identify"],
             result.returncode,
             diagnostic,
         )

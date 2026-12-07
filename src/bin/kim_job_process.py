@@ -40,8 +40,6 @@ def main():
         return True
     stage_file=workspace/'job.stage'
     displayed = command
-    if len(displayed) >= 6 and Path(displayed[1]).name == 'kim_process.py' and displayed[2] == 'run-stdin':
-        displayed = displayed[5:]
     if len(displayed) >= 3 and Path(displayed[1]).name == 'kim_psd_source.py':
         displayed = displayed[2:]
     tool = Path(displayed[0]).name

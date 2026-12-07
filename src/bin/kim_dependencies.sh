@@ -3,8 +3,7 @@
 
 kimng_dependency_inventory() {
   cat <<'KIMNG_DEPENDENCIES'
-required|magick|ImageMagick|Image processing
-required|identify|identify (ImageMagick)|Image inspection
+required|magick|ImageMagick 7|Image inspection and processing
 required|exiftool|ExifTool|Metadata
 required|kdialog|KDialog|KDE dialogs
 required|qdbus|qdbus|Desktop integration
@@ -25,7 +24,6 @@ optional|qtwebenginewidgets|PySide6 QtWebEngineWidgets|Embedded User Guide
 optional|pdftoppm|pdftoppm (Poppler)|PDF rendering
 optional|jpegtran|jpegtran|Lossless JPEG transforms
 optional|jpeg-xl|JPEG XL tools|JPEG XL encoding/decoding
-optional|pandoc|Pandoc|Documentation generation
 optional|kbuildsycoca6|kbuildsycoca6|Dolphin menu refresh
 KIMNG_DEPENDENCIES
 }
@@ -34,6 +32,15 @@ kimng_probe_dependency() {
     found=''
 
     case "$tool" in
+      magick)
+        local version=''
+        if command -v magick >/dev/null 2>&1 &&
+           version="$(magick -version 2>/dev/null)" &&
+           [[ "$version" == "Version: ImageMagick 7."* ]] &&
+           magick identify -version >/dev/null 2>&1; then
+          found="$(command -v magick)"
+        fi
+        ;;
       qdbus)
         found="$(type -P qdbus 2>/dev/null || true)"
         [ -n "$found" ] ||

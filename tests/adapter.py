@@ -23,6 +23,16 @@ CONTROL = ROOT / ".control"
 EFFECTS = {}
 
 
+def real_inspection_command(args):
+    """Resolve the real ImageMagick inspection executable."""
+    executable = shutil.which("magick", path=os.defpath)
+
+    if not executable:
+        raise ValueError("ImageMagick 7 is unavailable")
+
+    return [executable, "identify", *args]
+
+
 def owned(value):
     path = Path(value)
     if not path.is_absolute():
@@ -70,13 +80,20 @@ def run_compress_preview_tool(tool, args, scratch):
         if not re.fullmatch(r'(?:-interlace (?:None|Plane) )?(?:-quality [0-9]{1,3})(?: -define jpeg:optimize-coding=true)?|-define png:compression-level=[0-9]',
                             flags):
             raise ValueError("invalid compression preview options")
-    executable = shutil.which(tool, path=os.defpath)
-    return subprocess.run([executable, *args], timeout=15,
+    command = (
+        real_inspection_command(args)
+        if tool == "identify"
+        else [shutil.which(tool, path=os.defpath), *args]
+    )
+    return subprocess.run(command, timeout=15,
                           env=dict(os.environ, PATH=os.defpath)).returncode
 
 
 def main():
     tool, args = Path(sys.argv[0]).name, sys.argv[1:]
+
+    if tool == "magick" and args[:1] == ["identify"]:
+        tool, args = "identify", args[1:]
     if tool == "setsid":
         executable = shutil.which("setsid", path=os.defpath)
         if not executable:
@@ -142,9 +159,7 @@ def main():
                 "Invalid Resize review fixture size"
             )
 
-        executable = shutil.which(
-            "identify", path=os.defpath
-        )
+        executable = shutil.which("magick", path=os.defpath)
 
         if not executable:
             raise ValueError(
@@ -152,15 +167,7 @@ def main():
             )
 
         result = subprocess.run(
-            [
-                executable,
-                "-limit", "width", "16384",
-                "-limit", "height", "16384",
-                "-limit", "memory", "768MiB",
-                "-limit", "map", "0",
-                "-limit", "disk", "0",
-                *args,
-            ],
+            real_inspection_command(["-limit", "width", "16384", "-limit", "height", "16384", "-limit", "memory", "768MiB", "-limit", "map", "0", "-limit", "disk", "0", *args]),
             input=payload,
             capture_output=True,
             timeout=60,
@@ -230,6 +237,13 @@ def main():
                 *args,
             ],
             timeout=60,
+            env=dict(os.environ, PATH=os.defpath),
+        ).returncode
+
+    if tool == "identify" and args == ["-list", "format"]:
+        return subprocess.run(
+            real_inspection_command(args),
+            timeout=12,
             env=dict(os.environ, PATH=os.defpath),
         ).returncode
 
@@ -350,7 +364,7 @@ def main():
         payload = sys.stdin.buffer.read(1048577)
         if len(payload) > 1048576:
             raise ValueError("slideshow image exceeds test bound")
-        result = subprocess.run([shutil.which("identify", path=os.defpath), *args], input=payload,
+        result = subprocess.run(real_inspection_command([*args]), input=payload,
                                 capture_output=True, env=dict(os.environ, PATH=os.defpath))
         sys.stdout.buffer.write(result.stdout)
         sys.stderr.buffer.write(result.stderr)
@@ -451,7 +465,7 @@ def main():
                 "Empty or oversized image inspection fixture"
             )
 
-        executable = shutil.which("identify", path=os.defpath)
+        executable = shutil.which("magick", path=os.defpath)
 
         if not executable:
             raise ValueError(
@@ -459,7 +473,7 @@ def main():
             )
 
         completed = subprocess.run(
-            [executable, *args],
+            real_inspection_command([*args]),
             input=payload,
             capture_output=True,
             timeout=10,
@@ -476,10 +490,10 @@ def main():
         return completed.returncode
 
     if tool == "identify" and response is None:
-        executable = shutil.which("identify", path=os.defpath)
+        executable = shutil.which("magick", path=os.defpath)
         if executable and args and "--" in args and args[-1] != "-":
             owned(args[-1])
-            return subprocess.run([executable, *args], timeout=15,
+            return subprocess.run(real_inspection_command([*args]), timeout=15,
                                   env=dict(os.environ, PATH=os.defpath)).returncode
     if tool == "magick" and "real_compression" in plan and response is None:
         return real_compression(plan["real_compression"], args)
@@ -737,7 +751,7 @@ def main():
             raise ValueError("unconfigured external command: identify")
         if len(payload) > limit:
             raise ValueError("validation fixture too large")
-        executable = shutil.which("identify", path=os.defpath)
+        executable = shutil.which("magick", path=os.defpath)
         if not executable:
             raise ValueError("test image validator is unavailable")
         with tempfile.TemporaryDirectory(dir=CONTROL) as folder:
@@ -748,7 +762,7 @@ def main():
             # Decoder delegates (e.g. Ghostscript) need their normal utility
             # PATH. Input remains a bounded, private synthetic fixture.
             environment = dict(os.environ, PATH=os.defpath)
-            return subprocess.call([executable, "-regard-warnings", "+ping", *options, "--", input_name],
+            return subprocess.call(real_inspection_command(["-regard-warnings", "+ping", *options, "--", input_name]),
                                    env=environment)
     elif tool == "mv" and args == ["--help"]:
         # Model a rename-only-capable installation; missing capability is tested
@@ -878,7 +892,7 @@ def real_contactsheet_tool(tools, tool, args):
         if not (len(args) == 5 and args[3] == '--' and args[0] in ('-ping', '-regard-warnings')):
             raise ValueError('unsupported contact-sheet inspection')
         owned(args[-1])
-        return subprocess.run([executable, *args], timeout=90,
+        return subprocess.run(real_inspection_command([*args]), timeout=90,
                               env=dict(os.environ, PATH=os.defpath,
                                        MAGICK_THREAD_LIMIT='1')).returncode
     raise ValueError('unsupported contact-sheet tool')
@@ -925,7 +939,7 @@ def real_publication_tool(tools, tool, args):
             fixture = owned(args[-1])
             if fixture.stat().st_size > 1048576:
                 raise ValueError('web/email image exceeds test bound')
-            return subprocess.run([executable, *args], timeout=20,
+            return subprocess.run(real_inspection_command([*args]), timeout=20,
                                   env=dict(os.environ, PATH=os.defpath)).returncode
         if (len(args) == 5 and args[0] in ('-ping', '-regard-warnings') and
                 args[1] == '-format' and args[3] == '--'):
@@ -936,7 +950,7 @@ def real_publication_tool(tools, tool, args):
             owned(args[2])
         else:
             raise ValueError('unsupported real publication identify query')
-        return subprocess.run([executable, *args], timeout=20,
+        return subprocess.run(real_inspection_command([*args]), timeout=20,
                               env=dict(os.environ, PATH=os.defpath)).returncode
     if tool == 'pdfinfo':
         if len(args) != 1:
@@ -956,7 +970,10 @@ def real_publication_tool(tools, tool, args):
 
 def real_gallery_collage_tool(tools, tool, args):
     """Use real ImageMagick only on small owned PPMs and private PNG/PPM stages."""
-    executable = tools[tool]
+    executable = (
+        shutil.which("magick", path=os.defpath)
+        if tool == "identify" else tools[tool]
+    )
     def is_private_stage(path):
         return any(parent.name.startswith('.kimng-stage.') for parent in path.parents)
     if tool == 'identify':
@@ -971,7 +988,7 @@ def real_gallery_collage_tool(tools, tool, args):
         path = owned(args[-1])
         if not path.is_file() or path.stat().st_size > 8388608:
             raise ValueError('gallery/collage inspection requires a small owned image')
-        return subprocess.run([executable, *args], timeout=20,
+        return subprocess.run(real_inspection_command([*args]), timeout=20,
                               env=dict(os.environ, PATH=os.defpath)).returncode
     # New KIMng collage layouts: permit only small, owned ImageMagick stages.
     # Keep the old collage producer's strict command grammar unchanged.
@@ -1081,14 +1098,14 @@ def real_web_email_tool(tools, tool, args):
             fixture = owned(args[3])
             if not fixture.is_file() or fixture.stat().st_size > 1048576:
                 raise ValueError('web/email ICC inspection exceeds test bound')
-            return subprocess.run([executable, *args], timeout=20,
+            return subprocess.run(real_inspection_command([*args]), timeout=20,
                                   env=dict(os.environ, PATH=os.defpath)).returncode
         if (len(args) == 5 and args[:2] == ['-regard-warnings', '-format']
                 and args[3] == '--'):
             fixture = owned(args[4])
             if fixture.stat().st_size > 1048576:
                 raise ValueError('web/email output exceeds test bound')
-            return subprocess.run([executable, *args], timeout=20,
+            return subprocess.run(real_inspection_command([*args]), timeout=20,
                                   env=dict(os.environ, PATH=os.defpath)).returncode
         if (len(args) == 4 and args[0] == '-ping' and args[1] == '-format'
                 and args[3] == '-'):
@@ -1102,7 +1119,7 @@ def real_web_email_tool(tools, tool, args):
             raise ValueError('unsupported web/email identify command')
         if len(payload) > 1048576:
             raise ValueError('web/email fixture exceeds test bound')
-        return subprocess.run([executable, *args], input=payload, timeout=20,
+        return subprocess.run(real_inspection_command([*args]), input=payload, timeout=20,
                               env=dict(os.environ, PATH=os.defpath)).returncode
     if (tool == 'exiftool' and len(args) == 4
             and args[0] == '-overwrite_original'

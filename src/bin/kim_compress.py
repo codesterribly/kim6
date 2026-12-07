@@ -85,7 +85,7 @@ def _show_error(title: str, message: str) -> None:
 
 
 def _check_required_tools(*, interactive: bool) -> str | None:
-    required = ["magick", "identify"]
+    required = ["magick"]
     if interactive:
         required.append("exiftool")
     missing = [tool for tool in required if shutil.which(tool) is None]

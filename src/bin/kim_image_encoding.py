@@ -1471,7 +1471,7 @@ def _decode_image_descriptor(
             "Image inspection requires a protected O_NOATIME descriptor"
         )
 
-    arguments = ["identify", *limits]
+    arguments = ["magick", "identify", *limits]
 
     if regard_warnings:
         arguments.append("-regard-warnings")
@@ -1704,7 +1704,7 @@ def inspect_image_descriptor(
         projected += "\n"
 
     return subprocess.CompletedProcess(
-        args=("identify", "<shared image observation>"),
+        args=("magick", "identify", "<shared image observation>"),
         returncode=0,
         stdout=projected.encode("ascii"),
         stderr=b"",

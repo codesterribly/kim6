@@ -171,34 +171,14 @@ preview_guard() {
   fi
 }
 
-job_run_tool() { job_read_tool '' "$@"; }
-
-# A nonempty source is opened inside the monitored group, before the optional
-# PSD adapter. Both wrappers exec their command and preserve streaming stdin.
-job_read_tool() {
-  local source="$1" tool="$2"; shift 2
-  local -a command=("$tool")
-  if [ -n "${KIM_PSD_CACHE:-}" ]; then command=(python3 "$DISPATCHER_DIR/kim_psd_source.py" "$tool"); fi
-  if [ -n "$source" ]; then
-    command=(python3 "$DISPATCHER_DIR/kim_process.py" run-stdin "$source" -- "${command[@]}")
-  fi
+# Video inspection retains owned progress monitoring.
+ffprobe() {
   if [ -n "${KIMDIR:-}" ] && [ -f "$KIMDIR/job.ref" ] && command -v python3 >/dev/null 2>&1; then
-    KIM_JOB_STAGE="$KIMDIR/job.stage" python3 "$DISPATCHER_DIR/kim_job_process.py" "$KIMDIR" "${command[@]}" "$@"
+    python3 "$DISPATCHER_DIR/kim_job_process.py" "$KIMDIR" ffprobe "$@"
   else
-    command "${command[@]}" "$@"
+    command ffprobe "$@"
   fi
 }
-job_run_command() {
-  if [ -n "${KIMDIR:-}" ] && [ -f "$KIMDIR/job.ref" ] && command -v python3 >/dev/null 2>&1; then
-    python3 "$DISPATCHER_DIR/kim_job_process.py" "$KIMDIR" "$@"
-  else
-    command "$@"
-  fi
-}
-magick() { job_run_tool magick "$@"; }
-identify() { job_run_tool identify "$@"; }
-exiftool() { job_run_tool exiftool "$@"; }
-ffprobe() { job_run_tool ffprobe "$@"; }
 
 # Print an error and exit.
 die() {
@@ -734,7 +714,7 @@ require_action_tools() {
   for tool in "$@"; do
     if ! type -P "$tool" >/dev/null 2>&1; then
       case "$tool" in
-        magick|identify) dependency='ImageMagick 7' ;;
+        magick) dependency='ImageMagick 7' ;;
         exiftool) dependency='ExifTool' ;;
         ffmpeg|ffprobe) dependency='FFmpeg' ;;
         *) dependency="$tool" ;;
@@ -4073,11 +4053,11 @@ main() {
 
   case "$cmd" in
     album|animate|contactsheet|gallery|collage|print|tiffjoin)
-      require_action_tools "$cmd" magick identify || exit 1 ;;
+      require_action_tools "$cmd" magick || exit 1 ;;
     crop|overlay)
-      require_action_tools "$cmd" magick identify exiftool || exit 1 ;;
+      require_action_tools "$cmd" magick exiftool || exit 1 ;;
     location-gpx|location-copy|location-apply|location-reduce)
-      require_action_tools "$cmd" magick identify exiftool || exit 1 ;;
+      require_action_tools "$cmd" magick exiftool || exit 1 ;;
     location-report)
       require_action_tools "$cmd" exiftool || exit 1 ;;
   esac

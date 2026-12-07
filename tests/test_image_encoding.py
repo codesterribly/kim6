@@ -158,10 +158,10 @@ class ConsumerIntegrationTests(unittest.TestCase):
         combo.model.return_value.item.side_effect = items.__getitem__
         settings = SimpleNamespace(fields={'format': combo}, apply=Mock(), message=Mock())
         listing = 'JPEG* rw- JPEG\nJXL* JXL r-- JPEG XL\nPNG PNG bad invalid entry\n'
-        with patch('shutil.which', side_effect={'identify': '/test/identify'}.get), patch(
+        with patch('shutil.which', side_effect={'magick': '/test/magick'}.get), patch(
                 'subprocess.run', return_value=CompletedProcess([], 0, listing, '')) as probe:
             self.assertTrue(ActionDialog.configure_convert_formats(settings))
-        self.assertEqual(probe.call_args.args[0], ['/test/identify', '-list', 'format'])
+        self.assertEqual(probe.call_args.args[0], ['/test/magick', 'identify', '-list', 'format'])
         self.assertEqual(probe.call_args.kwargs['timeout'], 12)
         combo.setCurrentIndex.assert_called_once_with(0)
         items[0].setEnabled.assert_not_called()

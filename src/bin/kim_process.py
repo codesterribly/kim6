@@ -537,27 +537,8 @@ def inspect_still_png(fd):
             raise PNGInspectionError('Invalid PNG end chunk')
 
 
-def _resize_source_stamp(info):
-    if not stat.S_ISREG(info.st_mode):
-        raise OSError('Expected a regular resize source')
-    return f'{info.st_dev}:{info.st_ino}:{info.st_size}:{info.st_mtime_ns}:{info.st_ctime_ns}'
 
 
-def _resize_apng_observation(source, previous):
-    """Reuse only a successful review observation of this exact file identity."""
-    if previous.startswith(('0 ', '1 ')):
-        if previous[2:] == _resize_source_stamp(os.lstat(source)):
-            return previous
-
-    fd = open_inspection_fd(source)
-    try:
-        stamp = _resize_source_stamp(os.fstat(fd))
-        animated = _apng_control(_png_chunks(fd)) is not None
-        if _resize_source_stamp(os.lstat(source)) != stamp:
-            raise OSError('Source changed during resize inspection')
-    finally:
-        os.close(fd)
-    return f'{0 if animated else 1} {stamp}'
 
 
 def _webp_read(fd, offset, size):
@@ -653,98 +634,13 @@ def webp_animation_signature(fd):
     return 1, None
 
 
-def selection_identity_status(paths):
-    """Follow aliases during selection only. Later authorization is independent."""
-    seen = set()
-    for path in paths:
-        try:
-            info = os.stat(path)
-            if not stat.S_ISREG(info.st_mode):
-                raise OSError('Expected a regular file')
-        except OSError as exc:
-            print(f'Selection inspection: {path}: {exc}', file=sys.stderr)
-            return 125
-        identity = info.st_dev, info.st_ino
-        if identity in seen:
-            return 1
-        seen.add(identity)
-    return 0
 
 
 def _cli(argv):
-    """Inspection exits: 0 match, 1 inspected nonmatch, 125 unavailable or malformed.
-
-    Value modes print only a complete result. Errors go to stderr.
-    run-stdin retains the executed command's exit status.
-    """
-    if len(argv) < 2:
+    """Dispatcher PSD inspection: match, nonmatch or unsafe input."""
+    if len(argv) < 2 or argv[0] != 'any-psd':
         return 2
-    mode, source = argv[0], argv[1]
-    if mode == 'webp-signature':
-        if len(argv) != 2:
-            return 2
-        try:
-            fd = open_inspection_fd(source)
-            try:
-                status, signature = webp_animation_signature(fd)
-            finally:
-                os.close(fd)
-        except (ValueError, OSError, MemoryError) as exc:
-            print(f'Source inspection: {source}: {exc}', file=sys.stderr)
-            return 125
-        if signature is not None:
-            print(signature)
-        return status
-    if mode == 'selection-identities':
-        return selection_identity_status(argv[1:])
-    if mode in ('is-psd', 'any-psd', 'all-psd'):
-        paths = [source] if mode == 'is-psd' else argv[1:]
-        return psd_selection_status(paths, require_all=mode == 'all-psd')
-    if mode == 'resize-apng-batch':
-        # argv preserves paths. stdin carries only prior, positional review records.
-        for path in argv[1:]:
-            previous = sys.stdin.readline().rstrip('\n')
-            try:
-                record = _resize_apng_observation(path, previous)
-            except (OSError, PNGInspectionError) as exc:
-                print(f'Source inspection: {path}: {exc}', file=sys.stderr)
-                record = '125'
-            sys.stdout.buffer.write(record.encode('ascii') + b'\0')
-        return 0
-    if mode in ('has-apng', 'apng-offset', 'apng-plays', 'apng-signature', 'apng-verified-plays'):
-        try:
-            fd = open_inspection_fd(source)
-            try:
-                value = _apng_result(fd, mode)
-            finally:
-                os.close(fd)
-        except (OSError, PNGInspectionError, MemoryError) as exc:
-            print(f'Source inspection: {source}: {exc}', file=sys.stderr)
-            return 125
-        if value is None:
-            return 1
-        if mode != 'has-apng':
-            print(value)
-        return 0
-    try:
-        fd = open_inspection_fd(source)
-    except OSError as exc:
-        print(str(exc), file=sys.stderr)
-        return 125
-    if mode == 'run-stdin':
-        if len(argv) < 4 or argv[2] != '--':
-            os.close(fd)
-            return 2
-        cmd = argv[3:]
-        try:
-            os.dup2(fd, 0)
-            os.set_inheritable(0, True)
-        finally:
-            if fd != 0:
-                os.close(fd)
-        os.execvp(cmd[0], cmd)
-    os.close(fd)
-    return 2
+    return psd_selection_status(argv[1:])
 
 
 

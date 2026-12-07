@@ -38,7 +38,7 @@ Each case has a disposable input copy under `qa/generated/cases/`. Actions must 
 - **Suggested choices:** The menu preset targets JPEG. If a destination or filename dialog appears, save in this case folder and keep the matching extension.
 - **Expected:** A readable JPEG file with a matching extension in this case folder.
 - **Source behavior:** `authorized_overwrite`. Inputs are case-local disposable copies.
-- **Dependencies:** magick, identify, qdbus, kdialog
+- **Dependencies:** magick, qdbus, kdialog
 - **Technical validation:** Actual format matches selected format; decode succeeds; frame count is not silently lost.
 - **Human inspection:** Check that the menu starts the operation named ‘Convert to JPEG’. Open the result beside its input; check framing, orientation and visible detail. Automated checks cannot judge subjective quality.
 
@@ -52,7 +52,7 @@ Each case has a disposable input copy under `qa/generated/cases/`. Actions must 
 - **Suggested choices:** The menu preset targets PNG. If a destination or filename dialog appears, save in this case folder and keep the matching extension.
 - **Expected:** A readable PNG file with a matching extension in this case folder.
 - **Source behavior:** `authorized_overwrite`. Inputs are case-local disposable copies.
-- **Dependencies:** magick, identify, qdbus, kdialog
+- **Dependencies:** magick, qdbus, kdialog
 - **Technical validation:** Actual format matches selected format; decode succeeds; frame count is not silently lost.
 - **Human inspection:** Check that the menu starts the operation named ‘Convert to PNG’. Open the result beside its input; check framing, orientation and visible detail. Automated checks cannot judge subjective quality.
 
@@ -66,7 +66,7 @@ Each case has a disposable input copy under `qa/generated/cases/`. Actions must 
 - **Suggested choices:** The menu preset targets WEBP. If a destination or filename dialog appears, save in this case folder and keep the matching extension.
 - **Expected:** A readable WEBP file with a matching extension in this case folder.
 - **Source behavior:** `authorized_overwrite`. Inputs are case-local disposable copies.
-- **Dependencies:** magick, identify, qdbus, kdialog
+- **Dependencies:** magick, qdbus, kdialog
 - **Technical validation:** Actual format matches selected format; decode succeeds; frame count is not silently lost.
 - **Human inspection:** Check that the menu starts the operation named ‘Convert to WebP’. Open the result beside its input; check framing, orientation and visible detail. Automated checks cannot judge subjective quality.
 
@@ -80,7 +80,7 @@ Each case has a disposable input copy under `qa/generated/cases/`. Actions must 
 - **Suggested choices:** The menu preset targets AVIF. If a destination or filename dialog appears, save in this case folder and keep the matching extension.
 - **Expected:** A readable AVIF file with a matching extension in this case folder.
 - **Source behavior:** `authorized_overwrite`. Inputs are case-local disposable copies.
-- **Dependencies:** magick, identify, qdbus, kdialog
+- **Dependencies:** magick, qdbus, kdialog
 - **Technical validation:** Actual format matches selected format; decode succeeds; frame count is not silently lost.
 - **Human inspection:** Check that the menu starts the operation named ‘Convert to AVIF’. Open the result beside its input; check framing, orientation and visible detail. Automated checks cannot judge subjective quality.
 
@@ -94,7 +94,7 @@ Each case has a disposable input copy under `qa/generated/cases/`. Actions must 
 - **Suggested choices:** The menu preset targets TIFF. If a destination or filename dialog appears, save in this case folder and keep the matching extension.
 - **Expected:** A readable TIFF file with a matching extension in this case folder.
 - **Source behavior:** `authorized_overwrite`. Inputs are case-local disposable copies.
-- **Dependencies:** magick, identify, qdbus, kdialog
+- **Dependencies:** magick, qdbus, kdialog
 - **Technical validation:** Actual format matches selected format; decode succeeds; frame count is not silently lost.
 - **Human inspection:** Check that the menu starts the operation named ‘Convert to TIFF’. Open the result beside its input; check framing, orientation and visible detail. Automated checks cannot judge subjective quality.
 
@@ -108,7 +108,7 @@ Each case has a disposable input copy under `qa/generated/cases/`. Actions must 
 - **Suggested choices:** The menu preset targets GIF. If a destination or filename dialog appears, save in this case folder and keep the matching extension.
 - **Expected:** A readable GIF file with a matching extension in this case folder.
 - **Source behavior:** `authorized_overwrite`. Inputs are case-local disposable copies.
-- **Dependencies:** magick, identify, qdbus, kdialog
+- **Dependencies:** magick, qdbus, kdialog
 - **Technical validation:** Actual format matches selected format; decode succeeds; frame count is not silently lost.
 - **Human inspection:** Check that the menu starts the operation named ‘Convert to GIF’. Open the result beside its input; check framing, orientation and visible detail. Automated checks cannot judge subjective quality.
 
@@ -122,7 +122,7 @@ Each case has a disposable input copy under `qa/generated/cases/`. Actions must 
 - **Suggested choices:** The menu preset targets HEIC/HEIF. If a destination or filename dialog appears, save in this case folder and keep the matching extension.
 - **Expected:** A readable HEIC/HEIF file with a matching extension in this case folder.
 - **Source behavior:** `authorized_overwrite`. Inputs are case-local disposable copies.
-- **Dependencies:** magick, identify, qdbus, kdialog
+- **Dependencies:** magick, qdbus, kdialog
 - **Technical validation:** Actual format matches selected format; decode succeeds; frame count is not silently lost.
 - **Human inspection:** Check that the menu starts the operation named ‘Convert to HEIC/HEIF’. Open the result beside its input; check framing, orientation and visible detail. Automated checks cannot judge subjective quality.
 
@@ -136,7 +136,7 @@ Each case has a disposable input copy under `qa/generated/cases/`. Actions must 
 - **Suggested choices:** The menu preset targets PDF. If a destination or filename dialog appears, save in this case folder and keep the matching extension.
 - **Expected:** A readable PDF file with a matching extension in this case folder.
 - **Source behavior:** `authorized_overwrite`. Inputs are case-local disposable copies.
-- **Dependencies:** magick, identify, qdbus, kdialog
+- **Dependencies:** magick, qdbus, kdialog
 - **Technical validation:** Actual format matches selected format; decode succeeds; frame count is not silently lost.
 - **Human inspection:** Check that the menu starts the operation named ‘Convert to PDF’. Open the result beside its input; check framing, orientation and visible detail. Automated checks cannot judge subjective quality.
 
@@ -150,7 +150,7 @@ Each case has a disposable input copy under `qa/generated/cases/`. Actions must 
 - **Suggested choices:** The menu preset targets JPEG XL. If a destination or filename dialog appears, save in this case folder and keep the matching extension.
 - **Expected:** A readable JPEG XL file with a matching extension in this case folder.
 - **Source behavior:** `authorized_overwrite`. Inputs are case-local disposable copies.
-- **Dependencies:** magick, identify, qdbus, kdialog
+- **Dependencies:** magick, qdbus, kdialog
 - **Technical validation:** Actual format matches selected format; decode succeeds; frame count is not silently lost.
 - **Human inspection:** Check that the menu starts the operation named ‘Convert to JPEG XL’. Open the result beside its input; check framing, orientation and visible detail. Automated checks cannot judge subjective quality.
 
@@ -164,7 +164,7 @@ Each case has a disposable input copy under `qa/generated/cases/`. Actions must 
 - **Suggested choices:** The menu preset targets JPEG 2000. If a destination or filename dialog appears, save in this case folder and keep the matching extension.
 - **Expected:** A readable JPEG 2000 file with a matching extension in this case folder.
 - **Source behavior:** `authorized_overwrite`. Inputs are case-local disposable copies.
-- **Dependencies:** magick, identify, qdbus, kdialog
+- **Dependencies:** magick, qdbus, kdialog
 - **Technical validation:** Actual format matches selected format; decode succeeds; frame count is not silently lost.
 - **Human inspection:** Check that the menu starts the operation named ‘Convert to JPEG 2000 (lossless)’. Open the result beside its input; check framing, orientation and visible detail. Automated checks cannot judge subjective quality.
 
@@ -178,7 +178,7 @@ Each case has a disposable input copy under `qa/generated/cases/`. Actions must 
 - **Suggested choices:** The menu preset targets JPEG 2000. If a destination or filename dialog appears, save in this case folder and keep the matching extension.
 - **Expected:** A readable JPEG 2000 file with a matching extension in this case folder.
 - **Source behavior:** `authorized_overwrite`. Inputs are case-local disposable copies.
-- **Dependencies:** magick, identify, qdbus, kdialog
+- **Dependencies:** magick, qdbus, kdialog
 - **Technical validation:** Actual format matches selected format; decode succeeds; frame count is not silently lost.
 - **Human inspection:** Check that the menu starts the operation named ‘Convert to JPEG 2000 (lossy)’. Open the result beside its input; check framing, orientation and visible detail. Automated checks cannot judge subjective quality.
 
@@ -192,7 +192,7 @@ Each case has a disposable input copy under `qa/generated/cases/`. Actions must 
 - **Suggested choices:** The menu preset targets BMP. The BMP5 preset should produce a BMP5 bitmap. If a destination or filename dialog appears, save in this case folder and keep the matching extension.
 - **Expected:** A readable BMP file with a matching extension in this case folder.
 - **Source behavior:** `authorized_overwrite`. Inputs are case-local disposable copies.
-- **Dependencies:** magick, identify, qdbus, kdialog
+- **Dependencies:** magick, qdbus, kdialog
 - **Technical validation:** Actual format matches selected format; decode succeeds; frame count is not silently lost.
 - **Human inspection:** Check that the menu starts the operation named ‘Convert to BMP’. Open the result beside its input; check framing, orientation and visible detail. Automated checks cannot judge subjective quality.
 
@@ -206,7 +206,7 @@ Each case has a disposable input copy under `qa/generated/cases/`. Actions must 
 - **Suggested choices:** The menu preset targets THE FORMAT YOU CHOOSE. If a destination or filename dialog appears, save in this case folder and keep the matching extension.
 - **Expected:** A readable THE FORMAT YOU CHOOSE file with a matching extension in this case folder.
 - **Source behavior:** `authorized_overwrite`. Inputs are case-local disposable copies.
-- **Dependencies:** magick, identify, qdbus, kdialog
+- **Dependencies:** magick, qdbus, kdialog
 - **Technical validation:** Actual format matches selected format; decode succeeds; frame count is not silently lost.
 - **Human inspection:** Check that the menu starts the operation named ‘Convert custom…’. Open the result beside its input; check framing, orientation and visible detail. Automated checks cannot judge subjective quality.
 
@@ -248,7 +248,7 @@ Each case has a disposable input copy under `qa/generated/cases/`. Actions must 
 - **Suggested choices:** Use the Recommended compression preset; review its format-specific settings and choose create mode.
 - **Expected:** A derivative tagged `_compressed` (normally `photo_compressed.jpg` for this JPEG fixture); the selected source remains unchanged.
 - **Source behavior:** `authorized_overwrite`. Inputs are case-local disposable copies.
-- **Dependencies:** magick, identify, qdbus, kdialog
+- **Dependencies:** magick, qdbus, kdialog
 - **Technical validation:** JPEG bytes decode; actual format and dimensions are valid; source is unchanged in create mode.
 - **Human inspection:** Check that the menu starts the operation named ‘Compress recommended’. Open the result beside its input; check framing, orientation and visible detail. Automated checks cannot judge subjective quality.
 
@@ -262,7 +262,7 @@ Each case has a disposable input copy under `qa/generated/cases/`. Actions must 
 - **Suggested choices:** Use the Maximum compression preset; review its format-specific settings and choose create mode.
 - **Expected:** A derivative tagged `_compressed` (normally `photo_compressed.jpg` for this JPEG fixture); the selected source remains unchanged.
 - **Source behavior:** `authorized_overwrite`. Inputs are case-local disposable copies.
-- **Dependencies:** magick, identify, qdbus, kdialog
+- **Dependencies:** magick, qdbus, kdialog
 - **Technical validation:** JPEG bytes decode; actual format and dimensions are valid; source is unchanged in create mode.
 - **Human inspection:** Check that the menu starts the operation named ‘Compress maximum’. Open the result beside its input; check framing, orientation and visible detail. Automated checks cannot judge subjective quality.
 
@@ -276,7 +276,7 @@ Each case has a disposable input copy under `qa/generated/cases/`. Actions must 
 - **Suggested choices:** Enter a JPEG quality from 1 to 100 when prompted; use 50 for this check.
 - **Expected:** A JPEG derivative tagged `_compressed`, or the explicitly selected overwrite result.
 - **Source behavior:** `authorized_overwrite`. Inputs are case-local disposable copies.
-- **Dependencies:** magick, identify, qdbus, kdialog
+- **Dependencies:** magick, qdbus, kdialog
 - **Technical validation:** JPEG bytes decode; actual format and dimensions are valid; source is unchanged in create mode.
 - **Human inspection:** Check that the menu starts the operation named ‘Compress custom…’. Open the result beside its input; check framing, orientation and visible detail. Automated checks cannot judge subjective quality.
 
@@ -318,7 +318,7 @@ Each case has a disposable input copy under `qa/generated/cases/`. Actions must 
 - **Suggested choices:** Use the defaults shown: 400x400 image size, 5x4 grid, 15% overlap and grey background; save in this case folder.
 - **Expected:** A PNG collage containing all three colored source images.
 - **Source behavior:** `derived`. Inputs are case-local disposable copies.
-- **Dependencies:** magick, identify, qdbus, kdialog
+- **Dependencies:** magick, qdbus, kdialog
 - **Technical validation:** Image decodes and selected tile ordering/layout is visible.
 - **Human inspection:** Check that the menu starts the operation named ‘Create a collage…’. Open the result beside its input; check framing, orientation and visible detail. Automated checks cannot judge subjective quality.
 
@@ -332,7 +332,7 @@ Each case has a disposable input copy under `qa/generated/cases/`. Actions must 
 - **Suggested choices:** Choose A4, a 3x3 grid and filename labels; save the PDF in this case folder.
 - **Expected:** A readable PDF contact sheet showing all selected images and their filename labels; compare order, grid and page size visually.
 - **Source behavior:** `derived`. Inputs are case-local disposable copies.
-- **Dependencies:** magick, identify, qdbus, kdialog, PDF delegate
+- **Dependencies:** magick, qdbus, kdialog, PDF delegate
 - **Technical validation:** Automated: pdfinfo reports readable pages and correct physical size. Human: inspect image order, number/filename labels, grid and pagination.
 - **Human inspection:** Check that the menu starts the operation named ‘Create a contact sheet…’. Check that the result matches the expected behavior below.
 
@@ -346,7 +346,7 @@ Each case has a disposable input copy under `qa/generated/cases/`. Actions must 
 - **Suggested choices:** Choose `2x2 landscape album` (the default), then accept the suggested output name in this case folder.
 - **Expected:** A multi-page PDF album with the three selected images in order.
 - **Source behavior:** `derived`. Inputs are case-local disposable copies.
-- **Dependencies:** magick, identify, qdbus, kdialog, PDF delegate
+- **Dependencies:** magick, qdbus, kdialog, PDF delegate
 - **Technical validation:** Automated: pdfinfo can read the PDF and reports a positive page count and physical page size. Human: compare page count, image order and layout to the selected options.
 - **Human inspection:** Check that the menu starts the operation named ‘Create a PDF album…’. Open the PDF and check page orientation, image order and layout; automated page counts do not judge layout quality.
 
@@ -360,7 +360,7 @@ Each case has a disposable input copy under `qa/generated/cases/`. Actions must 
 - **Suggested choices:** Choose `11.5x15 cm: 1x2 images, portrait` (the default), then save the PDF in this case folder.
 - **Expected:** A print-layout PDF with portrait physical pages and the selected images.
 - **Source behavior:** `derived`. Inputs are case-local disposable copies.
-- **Dependencies:** magick, identify, qdbus, kdialog, PDF delegate
+- **Dependencies:** magick, qdbus, kdialog, PDF delegate
 - **Technical validation:** Automated: pdfinfo can read the PDF and reports a positive page count and physical page size. Human: compare page orientation and print layout to the chosen options.
 - **Human inspection:** Check that the menu starts the operation named ‘Create a print-layout PDF…’. Open the PDF and check page orientation, image order and layout; automated page counts do not judge layout quality.
 
@@ -374,7 +374,7 @@ Each case has a disposable input copy under `qa/generated/cases/`. Actions must 
 - **Suggested choices:** Use 3 seconds per photo, 1280x720, 25 fps, black background and the natural filename ordering; save as `slideshow.mp4` in this case folder.
 - **Expected:** A silent H.264 MP4 showing red, green, then blue slides, each for about 3 seconds.
 - **Source behavior:** `derived`. Inputs are case-local disposable copies.
-- **Dependencies:** ffmpeg, ffprobe, magick, identify, libx264, qdbus, kdialog
+- **Dependencies:** ffmpeg, ffprobe, magick, libx264, qdbus, kdialog
 - **Technical validation:** Automated: ffprobe confirms H.264 MP4, observed dimensions, selected frame rate, approximate duration, frame count when reported, no audio, and full decode. Human: compare image order and dimensions to the interactive choices.
 - **Human inspection:** Check that the menu starts the operation named ‘Create a video slideshow…’. Play or open the result; check the requested motion, orientation, audio, timing and sequence. Automated checks cannot judge subjective quality.
 
@@ -388,7 +388,7 @@ Each case has a disposable input copy under `qa/generated/cases/`. Actions must 
 - **Suggested choices:** Use a 100-centisecond frame delay and loop count 0 (infinite); save the GIF in this case folder.
 - **Expected:** An animated GIF showing red, green, then blue frames and looping continuously.
 - **Source behavior:** `derived`. Inputs are case-local disposable copies.
-- **Dependencies:** magick, identify, qdbus, kdialog
+- **Dependencies:** magick, qdbus, kdialog
 - **Technical validation:** Automated: GIF fully decodes and frame count matches selected input frame count. Human: inspect frame order, delay and loop behavior.
 - **Human inspection:** Check that the menu starts the operation named ‘Create an animated image…’. Open the GIF in an animation-capable viewer and check red, green, blue order, delay and looping.
 
@@ -402,7 +402,7 @@ Each case has a disposable input copy under `qa/generated/cases/`. Actions must 
 - **Suggested choices:** Accept the suggested TIFF output name and choose this case folder if a destination is requested.
 - **Expected:** A multi-page TIFF whose pages follow the selected red, green, blue order.
 - **Source behavior:** `derived`. Inputs are case-local disposable copies.
-- **Dependencies:** magick, identify, qdbus, kdialog
+- **Dependencies:** magick, qdbus, kdialog
 - **Technical validation:** Automated: TIFF fully decodes and page count matches selected input frame count. Human: inspect page order.
 - **Human inspection:** Check that the menu starts the operation named ‘Create a multi-page TIFF…’. Open the TIFF as pages and check that red, green, then blue appear in that order.
 
@@ -447,7 +447,7 @@ Each case has a disposable input copy under `qa/generated/cases/`. Actions must 
 - **Suggested choices:** The menu requests a maximum size of 1600x1600; keep the aspect ratio when the prompt offers geometry choices.
 - **Expected:** A smaller image tagged `_resized`, within 1600x1600 bounds.
 - **Source behavior:** `authorized_overwrite`. Inputs are case-local disposable copies.
-- **Dependencies:** magick, identify, exiftool, qdbus, kdialog
+- **Dependencies:** magick, exiftool, qdbus, kdialog
 - **Technical validation:** Decode, actual format, frame count and dimensions are plausible for chosen geometry.
 - **Human inspection:** Check that the menu starts the operation named ‘Resize to fit 1600 × 1600’. Open the result beside its input; check framing, orientation and visible detail. Automated checks cannot judge subjective quality.
 
@@ -461,7 +461,7 @@ Each case has a disposable input copy under `qa/generated/cases/`. Actions must 
 - **Suggested choices:** The menu requests a maximum size of 1280x1280; keep the aspect ratio when the prompt offers geometry choices.
 - **Expected:** A smaller image tagged `_resized`, within 1280x1280 bounds.
 - **Source behavior:** `authorized_overwrite`. Inputs are case-local disposable copies.
-- **Dependencies:** magick, identify, exiftool, qdbus, kdialog
+- **Dependencies:** magick, exiftool, qdbus, kdialog
 - **Technical validation:** Decode, actual format, frame count and dimensions are plausible for chosen geometry.
 - **Human inspection:** Check that the menu starts the operation named ‘Resize to fit 1280 × 1280’. Open the result beside its input; check framing, orientation and visible detail. Automated checks cannot judge subjective quality.
 
@@ -475,7 +475,7 @@ Each case has a disposable input copy under `qa/generated/cases/`. Actions must 
 - **Suggested choices:** The menu requests a maximum size of 1024x1024; keep the aspect ratio when the prompt offers geometry choices.
 - **Expected:** A smaller image tagged `_resized`, within 1024x1024 bounds.
 - **Source behavior:** `authorized_overwrite`. Inputs are case-local disposable copies.
-- **Dependencies:** magick, identify, exiftool, qdbus, kdialog
+- **Dependencies:** magick, exiftool, qdbus, kdialog
 - **Technical validation:** Decode, actual format, frame count and dimensions are plausible for chosen geometry.
 - **Human inspection:** Check that the menu starts the operation named ‘Resize to fit 1024 × 1024’. Open the result beside its input; check framing, orientation and visible detail. Automated checks cannot judge subjective quality.
 
@@ -489,7 +489,7 @@ Each case has a disposable input copy under `qa/generated/cases/`. Actions must 
 - **Suggested choices:** Choose a custom size such as 800x600, or choose 50% for the percentage action.
 - **Expected:** A correctly sized image tagged `_resized`; check dimensions in the file properties.
 - **Source behavior:** `authorized_overwrite`. Inputs are case-local disposable copies.
-- **Dependencies:** magick, identify, exiftool, qdbus, kdialog
+- **Dependencies:** magick, exiftool, qdbus, kdialog
 - **Technical validation:** Decode, actual format, frame count and dimensions are plausible for chosen geometry.
 - **Human inspection:** Check that the menu starts the operation named ‘Resize custom…’. Open the result beside its input; check framing, orientation and visible detail. Automated checks cannot judge subjective quality.
 
@@ -517,7 +517,7 @@ Each case has a disposable input copy under `qa/generated/cases/`. Actions must 
 - **Suggested choices:** Choose automatic EXIF orientation correction. Confirm the direction by comparing the asymmetric fixture.
 - **Expected:** The disposable image is changed in place and its visible orientation is corrected.
 - **Source behavior:** `in_place`. Inputs are case-local disposable copies.
-- **Dependencies:** magick, identify, exiftool, qdbus, kdialog
+- **Dependencies:** magick, exiftool, qdbus, kdialog
 - **Technical validation:** Decode, dimensions, frame count and source replacement are checked; visually confirm direction.
 - **Human inspection:** Check that the menu starts the operation named ‘Auto-rotate using EXIF’. Open the result beside its input; check framing, orientation and visible detail. Automated checks cannot judge subjective quality.
 
@@ -531,7 +531,7 @@ Each case has a disposable input copy under `qa/generated/cases/`. Actions must 
 - **Suggested choices:** Use the 90 degree rotation. Confirm the direction by comparing the asymmetric fixture.
 - **Expected:** The disposable image is changed in place and its visible orientation is corrected.
 - **Source behavior:** `in_place`. Inputs are case-local disposable copies.
-- **Dependencies:** magick, identify, exiftool, qdbus, kdialog
+- **Dependencies:** magick, exiftool, qdbus, kdialog
 - **Technical validation:** Decode, dimensions, frame count and source replacement are checked; visually confirm direction.
 - **Human inspection:** Check that the menu starts the operation named ‘Rotate 90° clockwise’. Open the result beside its input; check framing, orientation and visible detail. Automated checks cannot judge subjective quality.
 
@@ -545,7 +545,7 @@ Each case has a disposable input copy under `qa/generated/cases/`. Actions must 
 - **Suggested choices:** Use the 270 degree rotation. Confirm the direction by comparing the asymmetric fixture.
 - **Expected:** The disposable image is changed in place and its visible orientation is corrected.
 - **Source behavior:** `in_place`. Inputs are case-local disposable copies.
-- **Dependencies:** magick, identify, exiftool, qdbus, kdialog
+- **Dependencies:** magick, exiftool, qdbus, kdialog
 - **Technical validation:** Decode, dimensions, frame count and source replacement are checked; visually confirm direction.
 - **Human inspection:** Check that the menu starts the operation named ‘Rotate 90° counterclockwise’. Open the result beside its input; check framing, orientation and visible detail. Automated checks cannot judge subjective quality.
 
@@ -559,7 +559,7 @@ Each case has a disposable input copy under `qa/generated/cases/`. Actions must 
 - **Suggested choices:** Use the 180 degree rotation. Confirm the direction by comparing the asymmetric fixture.
 - **Expected:** The disposable image is changed in place and its visible orientation is corrected.
 - **Source behavior:** `in_place`. Inputs are case-local disposable copies.
-- **Dependencies:** magick, identify, exiftool, qdbus, kdialog
+- **Dependencies:** magick, exiftool, qdbus, kdialog
 - **Technical validation:** Decode, dimensions, frame count and source replacement are checked; visually confirm direction.
 - **Human inspection:** Check that the menu starts the operation named ‘Rotate 180°’. Open the result beside its input; check framing, orientation and visible detail. Automated checks cannot judge subjective quality.
 
@@ -573,7 +573,7 @@ Each case has a disposable input copy under `qa/generated/cases/`. Actions must 
 - **Suggested choices:** Choose a custom angle such as 17 degrees. Confirm the direction by comparing the asymmetric fixture.
 - **Expected:** The disposable image is changed in place and its visible orientation is corrected.
 - **Source behavior:** `in_place`. Inputs are case-local disposable copies.
-- **Dependencies:** magick, identify, exiftool, qdbus, kdialog
+- **Dependencies:** magick, exiftool, qdbus, kdialog
 - **Technical validation:** Decode, dimensions, frame count and source replacement are checked; visually confirm direction.
 - **Human inspection:** Check that the menu starts the operation named ‘Rotate custom…’. Open the result beside its input; check framing, orientation and visible detail. Automated checks cannot judge subjective quality.
 
@@ -587,7 +587,7 @@ Each case has a disposable input copy under `qa/generated/cases/`. Actions must 
 - **Suggested choices:** Use the requested operation: horizontally flop (left and right exchange). Compare the asymmetric colored shapes.
 - **Expected:** The selected disposable image is transformed in place: horizontally flop (left and right exchange).
 - **Source behavior:** `in_place`. Inputs are case-local disposable copies.
-- **Dependencies:** magick, identify, exiftool, qdbus, kdialog
+- **Dependencies:** magick, exiftool, qdbus, kdialog
 - **Technical validation:** Decode and dimensions are valid; compare asymmetric shapes to confirm axis.
 - **Human inspection:** Check that the menu starts the operation named ‘Flop horizontally’. Open the result beside its input and use the asymmetric colored shapes to confirm which axis changed.
 
@@ -601,7 +601,7 @@ Each case has a disposable input copy under `qa/generated/cases/`. Actions must 
 - **Suggested choices:** Use the requested operation: vertically flip (top and bottom exchange). Compare the asymmetric colored shapes.
 - **Expected:** The selected disposable image is transformed in place: vertically flip (top and bottom exchange).
 - **Source behavior:** `in_place`. Inputs are case-local disposable copies.
-- **Dependencies:** magick, identify, exiftool, qdbus, kdialog
+- **Dependencies:** magick, exiftool, qdbus, kdialog
 - **Technical validation:** Decode and dimensions are valid; compare asymmetric shapes to confirm axis.
 - **Human inspection:** Check that the menu starts the operation named ‘Flip vertically’. Open the result beside its input and use the asymmetric colored shapes to confirm which axis changed.
 
@@ -652,7 +652,7 @@ Each case has a disposable input copy under `qa/generated/cases/`. Actions must 
 - **Suggested choices:** Confirm the requested GPS/location fields only removal when prompted. Choose create mode for this check if offered.
 - **Expected:** A result with GPS/location fields only removed; image pixels and unrelated metadata should follow the action's documented policy.
 - **Source behavior:** `authorized_overwrite`. Inputs are case-local disposable copies.
-- **Dependencies:** exiftool, magick, identify, qdbus, kdialog
+- **Dependencies:** exiftool, magick, qdbus, kdialog
 - **Technical validation:** Decode, pixel/frame integrity and requested tag scope are checked.
 - **Human inspection:** Check that the menu starts the operation named ‘Remove GPS metadata…’. Open the result and confirm it still looks the same; compare the exact metadata/date fields requested in this case.
 
@@ -736,7 +736,7 @@ Each case has a disposable input copy under `qa/generated/cases/`. Actions must 
 - **Suggested choices:** Confirm the requested all metadata removal when prompted. Choose create mode for this check if offered.
 - **Expected:** A result with all metadata removed; image pixels and unrelated metadata should follow the action's documented policy.
 - **Source behavior:** `authorized_overwrite`. Inputs are case-local disposable copies.
-- **Dependencies:** exiftool, magick, identify, qdbus, kdialog
+- **Dependencies:** exiftool, magick, qdbus, kdialog
 - **Technical validation:** Decode, pixel/frame integrity and requested tag scope are checked.
 - **Human inspection:** Check that the menu starts the operation named ‘Strip metadata…’. Open the result and confirm it still looks the same; compare the exact metadata/date fields requested in this case.
 
@@ -750,7 +750,7 @@ Each case has a disposable input copy under `qa/generated/cases/`. Actions must 
 - **Suggested choices:** Enter a short creator and copyright notice, leave usage rights blank, and select only the fields you intend to update. Save in this case folder if asked.
 - **Expected:** The chosen rights tags are present; the image pixels and unrelated metadata are unchanged.
 - **Source behavior:** `authorized_overwrite`. Inputs are case-local disposable copies.
-- **Dependencies:** exiftool, magick, identify, qdbus, kdialog
+- **Dependencies:** exiftool, magick, qdbus, kdialog
 - **Technical validation:** Creator/copyright fields read back; unrelated metadata and pixels remain.
 - **Human inspection:** Check that the menu starts the operation named ‘Set creator/copyright/usage…’. Open the result and confirm it still looks the same; compare the exact metadata/date fields requested in this case.
 
@@ -1317,7 +1317,7 @@ Each case has a disposable input copy under `qa/generated/cases/`. Actions must 
 - **Suggested choices:** Use the JPEG preset with a maximum dimension of 2048 pixels. Keep the destination in this case folder. Inspect the planned filename, format, dimensions and status in Review Changes before applying.
 - **Expected:** A distinct readable JPEG derivative within the 2048-pixel bounds; the selected source remains unchanged.
 - **Source behavior:** `derived`. Inputs are case-local disposable copies.
-- **Dependencies:** python3, PySide6, magick, identify, exiftool
+- **Dependencies:** python3, PySide6, magick, exiftool
 - **Technical validation:** Actual output format, dimensions and profile are checked; source remains byte-identical.
 - **Human inspection:** Check that the menu starts the operation named ‘JPEG · Large (2048 px)’. Open the result beside its input; check framing, orientation and visible detail. Automated checks cannot judge subjective quality.
 
@@ -1331,7 +1331,7 @@ Each case has a disposable input copy under `qa/generated/cases/`. Actions must 
 - **Suggested choices:** Use the JPEG preset with a maximum dimension of 1200 pixels. Keep the destination in this case folder. Inspect the planned filename, format, dimensions and status in Review Changes before applying.
 - **Expected:** A distinct readable JPEG derivative within the 1200-pixel bounds; the selected source remains unchanged.
 - **Source behavior:** `derived`. Inputs are case-local disposable copies.
-- **Dependencies:** python3, PySide6, magick, identify, exiftool
+- **Dependencies:** python3, PySide6, magick, exiftool
 - **Technical validation:** Actual output format, dimensions and profile are checked; source remains byte-identical.
 - **Human inspection:** Check that the menu starts the operation named ‘JPEG · Medium (1200 px)’. Open the result beside its input; check framing, orientation and visible detail. Automated checks cannot judge subjective quality.
 
@@ -1345,7 +1345,7 @@ Each case has a disposable input copy under `qa/generated/cases/`. Actions must 
 - **Suggested choices:** Use the JPEG preset with a maximum dimension of 640 pixels. Keep the destination in this case folder. Inspect the planned filename, format, dimensions and status in Review Changes before applying.
 - **Expected:** A distinct readable JPEG derivative within the 640-pixel bounds; the selected source remains unchanged.
 - **Source behavior:** `derived`. Inputs are case-local disposable copies.
-- **Dependencies:** python3, PySide6, magick, identify, exiftool
+- **Dependencies:** python3, PySide6, magick, exiftool
 - **Technical validation:** Actual output format, dimensions and profile are checked; source remains byte-identical.
 - **Human inspection:** Check that the menu starts the operation named ‘JPEG · Small (640 px)’. Open the result beside its input; check framing, orientation and visible detail. Automated checks cannot judge subjective quality.
 
@@ -1359,7 +1359,7 @@ Each case has a disposable input copy under `qa/generated/cases/`. Actions must 
 - **Suggested choices:** Use the PNG preset with a maximum dimension of 2048 pixels. Keep the destination in this case folder. Inspect the planned filename, format, dimensions and status in Review Changes before applying.
 - **Expected:** A distinct readable PNG derivative within the 2048-pixel bounds; the selected source remains unchanged.
 - **Source behavior:** `derived`. Inputs are case-local disposable copies.
-- **Dependencies:** python3, PySide6, magick, identify, exiftool
+- **Dependencies:** python3, PySide6, magick, exiftool
 - **Technical validation:** Actual output format, dimensions and profile are checked; source remains byte-identical.
 - **Human inspection:** Check that the menu starts the operation named ‘PNG · Large (2048 px)’. Open the result beside its input; check framing, orientation and visible detail. Automated checks cannot judge subjective quality.
 
@@ -1373,7 +1373,7 @@ Each case has a disposable input copy under `qa/generated/cases/`. Actions must 
 - **Suggested choices:** Use the PNG preset with a maximum dimension of 1200 pixels. Keep the destination in this case folder. Inspect the planned filename, format, dimensions and status in Review Changes before applying.
 - **Expected:** A distinct readable PNG derivative within the 1200-pixel bounds; the selected source remains unchanged.
 - **Source behavior:** `derived`. Inputs are case-local disposable copies.
-- **Dependencies:** python3, PySide6, magick, identify, exiftool
+- **Dependencies:** python3, PySide6, magick, exiftool
 - **Technical validation:** Actual output format, dimensions and profile are checked; source remains byte-identical.
 - **Human inspection:** Check that the menu starts the operation named ‘PNG · Medium (1200 px)’. Open the result beside its input; check framing, orientation and visible detail. Automated checks cannot judge subjective quality.
 
@@ -1387,7 +1387,7 @@ Each case has a disposable input copy under `qa/generated/cases/`. Actions must 
 - **Suggested choices:** Use the PNG preset with a maximum dimension of 640 pixels. Keep the destination in this case folder. Inspect the planned filename, format, dimensions and status in Review Changes before applying.
 - **Expected:** A distinct readable PNG derivative within the 640-pixel bounds; the selected source remains unchanged.
 - **Source behavior:** `derived`. Inputs are case-local disposable copies.
-- **Dependencies:** python3, PySide6, magick, identify, exiftool
+- **Dependencies:** python3, PySide6, magick, exiftool
 - **Technical validation:** Actual output format, dimensions and profile are checked; source remains byte-identical.
 - **Human inspection:** Check that the menu starts the operation named ‘PNG · Small (640 px)’. Open the result beside its input; check framing, orientation and visible detail. Automated checks cannot judge subjective quality.
 
@@ -1401,7 +1401,7 @@ Each case has a disposable input copy under `qa/generated/cases/`. Actions must 
 - **Suggested choices:** Use the WEBP preset with a maximum dimension of 2048 pixels. Keep the destination in this case folder. Inspect the planned filename, format, dimensions and status in Review Changes before applying.
 - **Expected:** A distinct readable WEBP derivative within the 2048-pixel bounds; the selected source remains unchanged.
 - **Source behavior:** `derived`. Inputs are case-local disposable copies.
-- **Dependencies:** python3, PySide6, magick, identify, exiftool
+- **Dependencies:** python3, PySide6, magick, exiftool
 - **Technical validation:** Actual output format, dimensions and profile are checked; source remains byte-identical.
 - **Human inspection:** Check that the menu starts the operation named ‘WebP · Large (2048 px)’. Open the result beside its input; check framing, orientation and visible detail. Automated checks cannot judge subjective quality.
 
@@ -1415,7 +1415,7 @@ Each case has a disposable input copy under `qa/generated/cases/`. Actions must 
 - **Suggested choices:** Use the WEBP preset with a maximum dimension of 1200 pixels. Keep the destination in this case folder. Inspect the planned filename, format, dimensions and status in Review Changes before applying.
 - **Expected:** A distinct readable WEBP derivative within the 1200-pixel bounds; the selected source remains unchanged.
 - **Source behavior:** `derived`. Inputs are case-local disposable copies.
-- **Dependencies:** python3, PySide6, magick, identify, exiftool
+- **Dependencies:** python3, PySide6, magick, exiftool
 - **Technical validation:** Actual output format, dimensions and profile are checked; source remains byte-identical.
 - **Human inspection:** Check that the menu starts the operation named ‘WebP · Medium (1200 px)’. Open the result beside its input; check framing, orientation and visible detail. Automated checks cannot judge subjective quality.
 
@@ -1429,7 +1429,7 @@ Each case has a disposable input copy under `qa/generated/cases/`. Actions must 
 - **Suggested choices:** Use the WEBP preset with a maximum dimension of 640 pixels. Keep the destination in this case folder. Inspect the planned filename, format, dimensions and status in Review Changes before applying.
 - **Expected:** A distinct readable WEBP derivative within the 640-pixel bounds; the selected source remains unchanged.
 - **Source behavior:** `derived`. Inputs are case-local disposable copies.
-- **Dependencies:** python3, PySide6, magick, identify, exiftool
+- **Dependencies:** python3, PySide6, magick, exiftool
 - **Technical validation:** Actual output format, dimensions and profile are checked; source remains byte-identical.
 - **Human inspection:** Check that the menu starts the operation named ‘WebP · Small (640 px)’. Open the result beside its input; check framing, orientation and visible detail. Automated checks cannot judge subjective quality.
 
@@ -1443,7 +1443,7 @@ Each case has a disposable input copy under `qa/generated/cases/`. Actions must 
 - **Suggested choices:** Use the AVIF preset with a maximum dimension of 2048 pixels. Keep the destination in this case folder. Inspect the planned filename, format, dimensions and status in Review Changes before applying.
 - **Expected:** A distinct readable AVIF derivative within the 2048-pixel bounds; the selected source remains unchanged.
 - **Source behavior:** `derived`. Inputs are case-local disposable copies.
-- **Dependencies:** python3, PySide6, magick, identify, exiftool
+- **Dependencies:** python3, PySide6, magick, exiftool
 - **Technical validation:** Actual output format, dimensions and profile are checked; source remains byte-identical.
 - **Human inspection:** Check that the menu starts the operation named ‘AVIF · Large (2048 px)’. Open the result beside its input; check framing, orientation and visible detail. Automated checks cannot judge subjective quality.
 
@@ -1457,7 +1457,7 @@ Each case has a disposable input copy under `qa/generated/cases/`. Actions must 
 - **Suggested choices:** Use the AVIF preset with a maximum dimension of 1200 pixels. Keep the destination in this case folder. Inspect the planned filename, format, dimensions and status in Review Changes before applying.
 - **Expected:** A distinct readable AVIF derivative within the 1200-pixel bounds; the selected source remains unchanged.
 - **Source behavior:** `derived`. Inputs are case-local disposable copies.
-- **Dependencies:** python3, PySide6, magick, identify, exiftool
+- **Dependencies:** python3, PySide6, magick, exiftool
 - **Technical validation:** Actual output format, dimensions and profile are checked; source remains byte-identical.
 - **Human inspection:** Check that the menu starts the operation named ‘AVIF · Medium (1200 px)’. Open the result beside its input; check framing, orientation and visible detail. Automated checks cannot judge subjective quality.
 
@@ -1471,7 +1471,7 @@ Each case has a disposable input copy under `qa/generated/cases/`. Actions must 
 - **Suggested choices:** Use the AVIF preset with a maximum dimension of 640 pixels. Keep the destination in this case folder. Inspect the planned filename, format, dimensions and status in Review Changes before applying.
 - **Expected:** A distinct readable AVIF derivative within the 640-pixel bounds; the selected source remains unchanged.
 - **Source behavior:** `derived`. Inputs are case-local disposable copies.
-- **Dependencies:** python3, PySide6, magick, identify, exiftool
+- **Dependencies:** python3, PySide6, magick, exiftool
 - **Technical validation:** Actual output format, dimensions and profile are checked; source remains byte-identical.
 - **Human inspection:** Check that the menu starts the operation named ‘AVIF · Small (640 px)’. Open the result beside its input; check framing, orientation and visible detail. Automated checks cannot judge subjective quality.
 

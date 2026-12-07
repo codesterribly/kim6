@@ -3080,7 +3080,7 @@ def slideshow_dependencies():
     import shutil
 
     for command in (
-        "magick", "identify", "exiftool", "ffmpeg", "ffprobe",
+        "magick", "exiftool", "ffmpeg", "ffprobe",
     ):
         if not shutil.which(command):
             raise ValueError(

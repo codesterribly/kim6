@@ -52,7 +52,7 @@ def _show_error(title: str, message: str) -> None:
 
 
 def _require_tools() -> str | None:
-    missing = [t for t in ("magick", "identify") if shutil.which(t) is None]
+    missing = [t for t in ("magick",) if shutil.which(t) is None]
     if missing:
         return "Required tools are unavailable: " + ", ".join(missing)
     return None

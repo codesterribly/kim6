@@ -440,21 +440,25 @@ raise SystemExit(core.main())
         link = self.work_dir / 'sym_link.jpg'
         link.symlink_to(src)
 
-        for mode in ('is-psd', 'has-apng'):
-            proc = subprocess.run(
-                [sys.executable, str(ROOT / 'src/bin/kim_process.py'), mode, str(link)],
-                capture_output=True,
-                text=True,
-                timeout=10,
-            )
-            self.assertEqual(proc.returncode, 125)
+        from kim_process import open_inspection_fd
+
         proc = subprocess.run(
-            [sys.executable, str(ROOT / 'src/bin/kim_process.py'), 'run-stdin', str(link), '--', 'cat'],
+            [
+                sys.executable,
+                str(ROOT / 'src/bin/kim_process.py'),
+                'any-psd',
+                str(link),
+            ],
             capture_output=True,
             text=True,
             timeout=10,
         )
+
         self.assertEqual(proc.returncode, 125)
+
+        with self.assertRaises(OSError):
+            open_inspection_fd(link)
+
         self.assertEqual(signature(src), before)
 
 

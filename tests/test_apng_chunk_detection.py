@@ -1,9 +1,6 @@
 """APNG control must be a PNG chunk type, not incidental metadata bytes."""
 
 import struct
-import subprocess
-import sys
-from pathlib import Path
 import unittest
 import zlib
 
@@ -39,19 +36,18 @@ class ApngChunkDetectionTests(unittest.TestCase):
         self.source = self.w.png("input/still.png")
 
     def probe(self, mode):
-        runtime = Path(__file__).resolve().parents[1] / "src/bin"
-        return subprocess.run(
-            [
-                sys.executable,
-                "-B",
-                str(runtime / "kim_process.py"),
-                mode,
-                str(self.source),
-            ],
-            capture_output=True,
-            text=True,
-            timeout=30,
+        import os
+        from kim_process import (
+            open_inspection_fd,
+            _apng_result,
         )
+
+        fd = open_inspection_fd(self.source)
+
+        try:
+            return _apng_result(fd, mode)
+        finally:
+            os.close(fd)
 
     def test_png_text_value_containing_acTL_is_not_animation(self):
         insert_after_ihdr(
@@ -64,8 +60,7 @@ class ApngChunkDetectionTests(unittest.TestCase):
 
         result = self.probe("has-apng")
 
-        self.assertEqual(result.returncode, 1, result.stderr)
-        self.assertEqual(result.stdout.strip(), "")
+        self.assertIsNone(result)
 
     def test_real_chunk_type_is_found_after_text_with_same_marker(self):
         insert_after_ihdr(
@@ -79,8 +74,7 @@ class ApngChunkDetectionTests(unittest.TestCase):
 
         result = self.probe("apng-plays")
 
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(result.stdout.strip(), "3")
+        self.assertEqual(result, 3)
 
     def test_control_chunk_after_image_data_is_not_apng(self):
         image = self.source.read_bytes()
@@ -96,8 +90,7 @@ class ApngChunkDetectionTests(unittest.TestCase):
 
         result = self.probe("has-apng")
 
-        self.assertEqual(result.returncode, 1, result.stderr)
-        self.assertEqual(result.stdout.strip(), "")
+        self.assertIsNone(result)
 
 
     def test_actl_after_large_metadata_chunk_is_detected(self):
@@ -109,12 +102,10 @@ class ApngChunkDetectionTests(unittest.TestCase):
         )
 
         result = self.probe("apng-offset")
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertGreater(int(result.stdout.strip()), 1_048_576)
+        self.assertGreater(result, 1_048_576)
 
         result = self.probe("apng-plays")
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(result.stdout.strip(), "3")
+        self.assertEqual(result, 3)
 
     def test_large_metadata_text_containing_actl_stays_still(self):
         insert_after_ihdr(
@@ -127,8 +118,7 @@ class ApngChunkDetectionTests(unittest.TestCase):
 
         result = self.probe("has-apng")
 
-        self.assertEqual(result.returncode, 1, result.stderr)
-        self.assertEqual(result.stdout.strip(), "")
+        self.assertIsNone(result)
 
 
 if __name__ == "__main__":

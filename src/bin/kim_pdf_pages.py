@@ -2,18 +2,25 @@
 """KIMng PDF page conversion. Sources remain unchanged."""
 
 import os
+from contextlib import contextmanager
 import re
 import shutil
 import stat
 import subprocess
 import sys
-import tempfile
-import time
 from pathlib import Path
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QLineEdit, QAbstractItemView, QPlainTextEdit
 from kim_dialog_buttons import style_button
+from kim_review_ui import (
+    DestinationControls,
+    configure_image_review_table,
+)
+from kim_destination import (
+    preferred_destination_from_settings,
+    validate_shared_directory,
+)
 from kim_job import JobStatus
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import (
@@ -23,7 +30,17 @@ from PySide6.QtWidgets import (
     QSpinBox, QStackedWidget, QTableWidget, QHBoxLayout,
     QTableWidgetItem, QVBoxLayout, QWidget, QHeaderView,
 )
-from kim_process import open_inspection_fd
+from kim_process import (
+    ProcessError,
+    ProcessCancelled,
+    inspection_context,
+    open_inspection_fd,
+    run_bounded_process,
+    descriptor_identity,
+    private_stage_workspace,
+    publish_completed_file,
+    _open_directory_chain,
+)
 
 
 class PDFError(Exception):
@@ -55,39 +72,146 @@ def open_source(path):
         ) from exc
 
 
-def execute_pdf(source, arguments, progress=None):
-    fd = open_source(source)
-    try:
-        # Feed the O_NOATIME descriptor directly to Poppler.
-        # Reopening /proc/self/fd can update source atime.
-        command = [*arguments, "-"]
-        process = subprocess.Popen(
-            command,
-            stdin=fd,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-        )
-        while process.poll() is None:
-            QApplication.processEvents()
-            if progress and progress.wasCanceled():
-                process.terminate()
-                try:
-                    process.wait(timeout=2)
-                except subprocess.TimeoutExpired:
-                    process.kill()
-                process.communicate()
-                raise PDFError("Operation cancelled.")
-            time.sleep(0.05)
+def execute_pdf(
+    source, arguments, progress=None, *,
+    expected=None, background=False, timeout=300,
+):
+    """Run Poppler through protected stdin and bounded shared execution."""
+    before = identity(source)
 
-        output, errors = process.communicate()
-        if process.returncode:
+    if expected is not None and before != expected:
+        raise PDFError("Source changed before PDF processing: " + source)
+
+    def cancelled():
+        if progress is None:
+            QApplication.processEvents()
+            return False
+        return progress.cancelled()
+
+    fd = open_source(source)
+
+    try:
+        stamp = descriptor_identity(fd)
+        if identity(source) != before:
+            raise PDFError("Source changed while opening PDF: " + source)
+
+        opened = os.fstat(fd)
+        if (opened.st_dev, opened.st_ino) != before[:2]:
+            raise PDFError("Source identity changed while opening PDF.")
+
+        from contextlib import nullcontext
+        context = (
+            nullcontext() if background
+            else inspection_context(cancelled=cancelled)
+        )
+        with context:
+            try:
+                result = run_bounded_process(
+                    arguments,
+                    stdin=fd,
+                    limit=16 * 1024 * 1024,
+                    timeout=timeout,
+                )
+            except ProcessCancelled as exc:
+                if background:
+                    raise
+                raise PDFError("Operation cancelled.") from exc
+            except ProcessError as exc:
+                raise PDFError(str(exc)) from exc
+            except subprocess.TimeoutExpired as exc:
+                raise PDFError("PDF processing exceeded its time limit.") from exc
+
+        if descriptor_identity(fd) != stamp or identity(source) != before:
+            raise PDFError("Source changed during PDF processing: " + source)
+
+        if result.returncode:
             raise PDFError(
-                errors.decode("utf-8", "replace")[:700]
+                result.stderr.decode("utf-8", "replace")[:1200].strip()
                 or "PDF processing failed."
             )
-        return output.decode("utf-8", "replace")
+
+        return result.stdout.decode("utf-8", "replace")
     finally:
         os.close(fd)
+
+
+@contextmanager
+def pdf_stage_workspace(parent, parent_id):
+    directory_fd = _open_directory_chain(parent.absolute())
+
+    try:
+        current = os.fstat(directory_fd)
+
+        if (current.st_dev, current.st_ino) != parent_id:
+            raise PDFError("Destination directory changed after review.")
+
+        pinned = Path(f"/proc/{os.getpid()}/fd/{directory_fd}")
+
+        with private_stage_workspace(pinned) as stage:
+            yield stage
+    finally:
+        os.close(directory_fd)
+
+
+def publish_pdf_output(stage, target, parent_id, source, progress):
+    """Publish a completed raster into its approved destination."""
+    directory_fd = _open_directory_chain(target.parent.absolute())
+
+    def cancelled():
+        if progress.cancelled():
+            return True
+
+        current = target.parent.stat()
+
+        if (current.st_dev, current.st_ino) != parent_id:
+            raise PDFError("Destination directory changed before publication.")
+
+        if identity(source["path"]) != source["identity"]:
+            raise PDFError("Source changed before publication.")
+
+        return False
+
+    try:
+        current = os.fstat(directory_fd)
+
+        if (current.st_dev, current.st_ino) != parent_id:
+            raise PDFError("Destination directory changed before publication.")
+
+        with inspection_context(cancelled=cancelled):
+            try:
+                publish_completed_file(
+                    stage, directory_fd, target.name,
+                    error_type=PDFError,
+                )
+            except ProcessCancelled as exc:
+                raise PDFError("Operation cancelled.") from exc
+    finally:
+        os.close(directory_fd)
+
+
+def initial_pdf_destination():
+    """Read Settings once, retaining editable unavailable preferences."""
+    try:
+        return preferred_destination_from_settings(validate=False)
+    except ValueError as exc:
+        raise PDFError(str(exc)) from exc
+
+
+def pdf_display_destination(destination, source):
+    """Preserve the selected directory spelling for review."""
+    return destination or str(Path(source).parent)
+
+
+def resolve_pdf_destination(destination, source):
+    """Canonicalize output directories before review."""
+    selected = destination or str(Path(source).parent)
+
+    try:
+        return Path(validate_shared_directory(selected))
+    except ValueError as exc:
+        raise PDFError(
+            f"Destination unavailable: {selected}: {exc}"
+        ) from exc
 
 
 def validate_pdf_source(path):
@@ -167,7 +291,9 @@ def inspect_pdf(path):
         raise PDFError("Filenames containing line breaks are unsupported.")
 
     before = validate_pdf_source(path)
-    information = execute_pdf(path, ["pdfinfo"])
+    information = execute_pdf(
+        path, ["pdfinfo", "-"], expected=before
+    )
     match = re.search(
         r"^Pages:\s+(\d+)\s*$", information, re.MULTILINE
     )
@@ -370,6 +496,293 @@ class KDialogBatchProgress:
                 pass
 
 
+def add_pdf_destination_controls(dialog, layout, directory):
+    """Shared PDF destination presentation and validation."""
+    controls = DestinationControls(
+        directory,
+        str(Path(dialog.sources[0]["path"]).parent),
+        "Choose output directory",
+        parent=dialog,
+        preserve_alias=True,
+    )
+    layout.addWidget(controls)
+    return controls
+
+
+def configure_pdf_review_table(table, settings_name):
+    """Use established adaptive review columns for PDF outputs."""
+    configure_image_review_table(
+        table,
+        settings_name,
+        [270, 90, 290, 240, 120, 105],
+        compact_columns=(1, 4, 5),
+    )
+
+
+def add_pdf_review_details(dialog, layout):
+    """Selected-output details, collapsed by default."""
+    from PySide6.QtCore import Qt
+    from PySide6.QtWidgets import QToolButton
+
+    toggle = QToolButton(dialog)
+    toggle.setText("Show details")
+    toggle.setCheckable(True)
+    toggle.setChecked(False)
+    toggle.setArrowType(Qt.RightArrow)
+    toggle.setToolButtonStyle(
+        Qt.ToolButtonTextBesideIcon
+    )
+
+    dialog.details = QPlainTextEdit()
+    dialog.details.setReadOnly(True)
+    dialog.details.setMinimumHeight(100)
+    dialog.details.setMaximumHeight(180)
+    dialog.details.hide()
+
+    def changed(visible):
+        dialog.details.setVisible(visible)
+        toggle.setText(
+            "Hide details" if visible else "Show details"
+        )
+        toggle.setArrowType(
+            Qt.DownArrow if visible else Qt.RightArrow
+        )
+
+    toggle.toggled.connect(changed)
+
+    layout.addWidget(toggle)
+    layout.addWidget(dialog.details)
+
+
+
+def render_pdf_page_preview(source, page, ordinal=None, records=()):
+    """Render a representative page without publishing an output."""
+    from tempfile import TemporaryDirectory
+    from PySide6.QtCore import QSize
+    from kim_photo_selection import read_thumbnail
+
+    with TemporaryDirectory(prefix="kimng-pdf-preview-") as scratch:
+        prefix = Path(scratch) / "page"
+
+        execute_pdf(
+            source["path"],
+            [
+                "pdftoppm",
+                "-f", str(page),
+                "-l", str(page),
+                "-singlefile",
+                "-scale-to", "1280",
+                "-png", "-", str(prefix),
+            ],
+            expected=source["identity"],
+            background=True,
+            timeout=30,
+        )
+
+        artifact = prefix.with_suffix(".png")
+
+        if (
+            not artifact.is_file()
+            or artifact.is_symlink()
+            or artifact.stat().st_size > 32 * 1024**2
+        ):
+            raise PDFError("Page preview unavailable.")
+
+        image, _ = read_thumbnail(
+            str(artifact),
+            QSize(1280, 1280),
+            allow_upscale=False,
+        )
+
+        return image
+
+class PDFReviewPreview(QWidget):
+    """Selected-output preview with bounded caching and cancellation."""
+
+    def __init__(self, parent, render, caption):
+        super().__init__(parent)
+
+        from collections import OrderedDict
+        from PySide6.QtCore import QTimer
+        from kim_photo_selection import ImageCanvas
+
+        self.render = render
+        self.cache = OrderedDict()
+        self.requested = None
+        self.generation = 0
+        self.worker = None
+        self.closed = False
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.addWidget(QLabel(caption))
+
+        self.canvas = ImageCanvas(self)
+        self.canvas.setMinimumHeight(160)
+        self.canvas.setAccessibleName(caption)
+        layout.addWidget(self.canvas, 1)
+
+        self.timer = QTimer(self)
+        self.timer.setSingleShot(True)
+        self.timer.setInterval(120)
+        self.timer.timeout.connect(self.start)
+
+        parent.finished.connect(self.shutdown)
+        self.clear()
+
+    def display(self, image=None, message=""):
+        from PySide6.QtGui import QImage
+
+        self.canvas.image = (
+            QImage(image) if image is not None else QImage()
+        )
+        self.canvas.message = message
+        self.canvas.update()
+
+    def clear(self, message="Select an output"):
+        self.generation += 1
+        self.requested = None
+        self.timer.stop()
+
+        if self.worker is not None:
+            self.worker.requestInterruption()
+
+        self.display(message=message)
+
+    def request(self, source, page, ordinal=None, records=()):
+        if self.closed:
+            return
+
+        key = (
+            source["path"],
+            tuple(source["identity"]),
+            page,
+            ordinal,
+        )
+
+        if self.requested and self.requested[0] == key:
+            return
+
+        self.clear("Preparing preview…")
+
+        self.requested = (
+            key, dict(source), page, ordinal,
+            tuple(dict(item) for item in records),
+        )
+
+        self.timer.start()
+
+    def start(self):
+        from kim_review_ui import ReviewPreviewTask
+
+        if (
+            self.closed
+            or self.requested is None
+            or self.worker is not None
+        ):
+            return
+
+        key, source, page, ordinal, records = self.requested
+        generation = self.generation
+
+        try:
+            if identity(source["path"]) != source["identity"]:
+                raise PDFError("Source changed since review.")
+        except (OSError, PDFError) as exc:
+            self.cache.pop(key, None)
+            self.clear(str(exc))
+            return
+
+        if key in self.cache:
+            self.cache.move_to_end(key)
+            self.display(self.cache[key])
+            return
+
+        render = self.render
+
+        def operation():
+            image = render(source, page, ordinal, records)
+
+            if identity(source["path"]) != source["identity"]:
+                raise PDFError("Source changed during preview.")
+
+            if image.isNull():
+                raise PDFError("Preview unavailable.")
+
+            return image
+
+        def completed(task, image, error, cancelled):
+            if self.worker is not task:
+                return
+
+            self.worker = None
+
+            if self.closed:
+                return
+
+            if generation != self.generation:
+                if self.requested is not None:
+                    self.timer.start()
+                return
+
+            if cancelled:
+                return
+
+            if error or image is None:
+                self.display(
+                    message=error or "Preview unavailable."
+                )
+                return
+
+            try:
+                if identity(source["path"]) != source["identity"]:
+                    raise PDFError("Source changed during preview.")
+            except (OSError, PDFError) as exc:
+                self.clear(str(exc))
+                return
+
+            self.cache[key] = image
+            self.cache.move_to_end(key)
+
+            while len(self.cache) > 4:
+                self.cache.popitem(last=False)
+
+            self.display(image)
+
+        self.worker = ReviewPreviewTask(
+            operation, completed, self
+        )
+        self.worker.start()
+
+    def shutdown(self, *_):
+        self.closed = True
+        self.clear()
+        self.cache.clear()
+
+        if self.worker is not None:
+            worker, self.worker = self.worker, None
+            worker.discard(wait=True)
+
+
+def add_pdf_visual_preview(dialog, layout, renderer, caption):
+    from PySide6.QtWidgets import QSplitter
+
+    layout.removeWidget(dialog.table)
+
+    splitter = QSplitter(Qt.Vertical)
+    splitter.setChildrenCollapsible(False)
+    splitter.addWidget(dialog.table)
+
+    dialog.visual_preview = PDFReviewPreview(
+        dialog, renderer, caption
+    )
+
+    splitter.addWidget(dialog.visual_preview)
+    splitter.setStretchFactor(0, 3)
+    splitter.setStretchFactor(1, 2)
+    splitter.setSizes([320, 240])
+
+    layout.addWidget(splitter, 1)
 class PDFPagesDialog(QDialog):
     ACTION = "Convert PDF pages to images"
 
@@ -378,7 +791,7 @@ class PDFPagesDialog(QDialog):
         self.sources = [inspect_pdf(p) for p in paths]
         self.plan = []
         self.review_signature = None
-        self.shared_directory = ""
+        self.shared_directory = initial_pdf_destination()
 
         self.setWindowTitle(f"KIMng - {self.ACTION} - Settings")
         self.resize(860, 380)
@@ -507,26 +920,21 @@ class PDFPagesDialog(QDialog):
         layout.addStretch(1)
         layout.addSpacing(14)
 
-        layout.addWidget(QLabel("Destination: Beside each source"))
-
-        self.destination_entry = QLineEdit()
-        self.destination_entry.setPlaceholderText(
-            "Beside each source (leave empty)"
+        self.settings_destination_controls = (
+            add_pdf_destination_controls(
+                self, layout, self.shared_directory
+            )
         )
-        self.destination_entry.setAccessibleName(
-            "Shared destination directory"
+        self.destination_entry = (
+            self.settings_destination_controls.entry
+        )
+        self.destination_label = (
+            self.settings_destination_controls.feedback
+        )
+        self.settings_destination_controls.submitted.connect(
+            self.settings_destination_controls.set_current
         )
 
-        destination_row = QHBoxLayout()
-        destination_row.addWidget(self.destination_entry, 1)
-
-        browse = QPushButton("Change destination…")
-        browse.clicked.connect(
-            lambda: self.choose_destination(self.destination_entry)
-        )
-        destination_row.addWidget(browse)
-
-        layout.addLayout(destination_row)
         self.stack.addWidget(widget)
 
     def create_review(self):
@@ -542,36 +950,9 @@ class PDFPagesDialog(QDialog):
             "Input", "Pages", "Output",
             "Destination", "Action", "Status",
         ])
-        self.table.setEditTriggers(
-            QAbstractItemView.NoEditTriggers
+        configure_pdf_review_table(
+            self.table, "PDFPagesReviewColumns"
         )
-        self.table.setSelectionBehavior(
-            QAbstractItemView.SelectRows
-        )
-        self.table.setAlternatingRowColors(True)
-        self.table.setWordWrap(False)
-        self.table.verticalHeader().hide()
-
-        header = self.table.horizontalHeader()
-        header.setStretchLastSection(False)
-        header.setMinimumSectionSize(60)
-
-        for index in range(6):
-            header.setSectionResizeMode(
-                index, QHeaderView.Interactive
-            )
-
-        header.setSectionResizeMode(0, QHeaderView.Stretch)
-        header.setSectionResizeMode(2, QHeaderView.Stretch)
-        header.setSectionResizeMode(
-            1, QHeaderView.ResizeToContents
-        )
-        header.setSectionResizeMode(
-            5, QHeaderView.ResizeToContents
-        )
-
-        self.table.setColumnWidth(3, 180)
-        self.table.setColumnWidth(4, 105)
 
         self.table.currentCellChanged.connect(
             lambda row, *_: self.update_details(row)
@@ -579,54 +960,39 @@ class PDFPagesDialog(QDialog):
 
         layout.addWidget(self.table, 1)
 
-        self.details = QPlainTextEdit()
-        self.details.setReadOnly(True)
-        self.details.setMaximumHeight(100)
-        self.details.setMinimumHeight(78)
-        layout.addWidget(self.details)
+        add_pdf_visual_preview(
+            self, layout, render_pdf_page_preview,
+            'Planned page preview',
+        )
+        add_pdf_review_details(self, layout)
 
         layout.addSpacing(12)
 
-        self.review_destination_label = QLabel()
-        layout.addWidget(self.review_destination_label)
-
-        destination_row = QHBoxLayout()
-
-        self.review_entry = QLineEdit()
-        self.review_entry.setPlaceholderText(
-            "Beside each source (leave empty)"
+        self.review_destination_controls = (
+            add_pdf_destination_controls(self, layout, "")
         )
-        self.review_entry.setAccessibleName(
-            "Shared destination directory"
+
+        self.review_entry = self.review_destination_controls.entry
+        self.review_destination_label = (
+            self.review_destination_controls.feedback
         )
-        self.review_entry.textChanged.connect(
-            lambda _: self.primary.setEnabled(False)
+
+        self.review_destination_controls.edited.connect(
+            lambda: self.primary.setEnabled(False)
             if self.stack.currentIndex() == 1 else None
         )
-        self.review_entry.editingFinished.connect(
-            self.update_review_destination
+
+        self.review_destination_controls.submitted.connect(
+            self.submit_review_destination
         )
-        destination_row.addWidget(self.review_entry, 1)
 
-        choose = QPushButton("Change destination…")
-        choose.clicked.connect(self.choose_review_destination)
-        destination_row.addWidget(choose)
+        self.review_entry.editingFinished.connect(
+            self.review_destination_controls.submit
+        )
 
-        layout.addLayout(destination_row)
         self.stack.addWidget(widget)
 
-    def choose_destination(self, entry):
-        folder = QFileDialog.getExistingDirectory(
-            self,
-            "Choose output directory",
-            entry.text().strip() or str(Path.home()),
-        )
-        if folder:
-            entry.setText(folder)
 
-    def choose_review_destination(self):
-        self.choose_destination(self.review_entry)
-        self.update_review_destination()
 
     def settings_signature(self):
         return (
@@ -640,6 +1006,7 @@ class PDFPagesDialog(QDialog):
         )
 
     def show_settings(self):
+        self.visual_preview.clear()
         self.setWindowTitle(f"KIMng - {self.ACTION} - Settings")
         self.stack.setCurrentIndex(0)
         self.back.hide()
@@ -681,16 +1048,7 @@ class PDFPagesDialog(QDialog):
                     f"Document has {source['pages']} pages."
                 )
 
-            folder = Path(destination) if destination else Path(path).parent
-
-            if (
-                folder.is_symlink()
-                or not folder.is_dir()
-                or not os.access(folder, os.W_OK | os.X_OK)
-            ):
-                raise PDFError(
-                    f"Output directory unavailable: {folder}"
-                )
+            folder = resolve_pdf_destination(destination, path)
 
             directory = folder.stat()
             parent_id = (directory.st_dev, directory.st_ino)
@@ -743,21 +1101,23 @@ class PDFPagesDialog(QDialog):
 
         return rows
 
-    def update_review_destination(self):
+    def submit_review_destination(self, directory):
         if self.stack.currentIndex() != 1:
             return
 
-        self.destination_entry.setText(
-            self.review_entry.text().strip()
+        self.settings_destination_controls.set_current(
+            directory
         )
         self.populate_review()
 
     def update_details(self, index):
         if index < 0 or index >= len(self.plan):
             self.details.clear()
+            self.visual_preview.clear()
             return
 
         source, page, output, _, extension = self.plan[index]
+        self.visual_preview.request(source, page)
         format_name = {
             "png": "PNG, lossless",
             "jpg": "JPEG, lossy",
@@ -768,6 +1128,12 @@ class PDFPagesDialog(QDialog):
             f"PDF page: {page} of {source['pages']}",
             f"Rendering: {self.dpi.value()} DPI",
             f"Output format: {format_name}",
+            f"Output filename: {output.name}",
+            "Destination: " + pdf_display_destination(
+                self.destination_entry.text().strip(),
+                source["path"],
+            ),
+            f"Resolved directory: {output.parent}",
         ]
 
         if extension == "jpg":
@@ -782,6 +1148,10 @@ class PDFPagesDialog(QDialog):
         self.details.setPlainText("\n".join(details))
 
     def populate_review(self):
+        self.visual_preview.clear()
+        current = self.destination_entry.text().strip()
+        self.review_destination_controls.set_current(current)
+
         try:
             plan = self.create_plan()
         except (PDFError, OSError) as exc:
@@ -808,35 +1178,37 @@ class PDFPagesDialog(QDialog):
                 Path(source["path"]).name,
                 f"{page} / {source['pages']}",
                 output.name,
-                str(output.parent),
+                pdf_display_destination(
+                    self.destination_entry.text().strip(),
+                    source["path"],
+                ),
                 "PDF → " + names[extension],
-                "Ready",
+                (
+                    "Ready (renamed)"
+                    if str(output) in self.naming_warnings
+                    else "Ready"
+                ),
             ]
 
             for column, value in enumerate(values):
                 item = QTableWidgetItem(value)
                 item.setToolTip(value)
+
+                if column == 2:
+                    item.setData(Qt.UserRole, str(output))
+                elif column == 3:
+                    item.setToolTip(
+                        value + "\nResolved directory: "
+                        + str(output.parent)
+                    )
+
                 self.table.setItem(index, column, item)
 
         self.summary.setText(
             f"Selected: {len(self.sources)} PDF documents  |  "
             f"Ready: {len(plan)}  |  "
-            "Skipped: 0  |  Warnings: 0  |  Blocked: 0"
+            f"Warnings: {len(self.naming_warnings)}"
         )
-
-        description = (
-            self.destination_entry.text().strip()
-            or "Beside each source"
-        )
-        self.review_destination_label.setText(
-            "Destination: " + description
-        )
-
-        self.review_entry.blockSignals(True)
-        self.review_entry.setText(
-            self.destination_entry.text().strip()
-        )
-        self.review_entry.blockSignals(False)
 
         self.primary.setEnabled(True)
         self.table.selectRow(0)
@@ -855,11 +1227,12 @@ class PDFPagesDialog(QDialog):
         self.back.show()
         self.primary.setText("Apply Changes")
         style_button(self.primary, "apply")
-        self.resize(1080, min(720, max(430, 280 + 28 * len(self.sources))))
+        self.resize(1160, 740)
 
         self.populate_review()
 
     def apply_changes(self):
+        self.visual_preview.clear()
         progress = None
         published = 0
 
@@ -899,11 +1272,7 @@ class PDFPagesDialog(QDialog):
                         + str(output)
                     )
 
-                stage = Path(tempfile.mkdtemp(
-                    prefix=".kimng-pdf-", dir=parent
-                ))
-
-                try:
+                with pdf_stage_workspace(parent, parent_id) as stage:
                     prefix = stage / "render"
                     option = {
                         "png": "-png",
@@ -915,9 +1284,9 @@ class PDFPagesDialog(QDialog):
                         source, page, output, "Rendering PDF page"
                     )
 
-                    fd = open_source(source["path"])
-                    try:
-                        command = [
+                    execute_pdf(
+                        source["path"],
+                        [
                             "pdftoppm",
                             "-f", str(page),
                             "-l", str(page),
@@ -926,42 +1295,10 @@ class PDFPagesDialog(QDialog):
                             option,
                             "-",
                             str(prefix),
-                        ]
-
-                        with tempfile.TemporaryFile() as errors:
-                            process = subprocess.Popen(
-                                command,
-                                stdin=fd,
-                                stdout=subprocess.DEVNULL,
-                                stderr=errors,
-                                start_new_session=True,
-                            )
-
-                            try:
-                                while process.poll() is None:
-                                    QApplication.processEvents()
-                                    if progress.cancelled():
-                                        process.terminate()
-                                        try:
-                                            process.wait(timeout=2)
-                                        except subprocess.TimeoutExpired:
-                                            process.kill()
-                                        raise PDFError("Operation cancelled.")
-                                    time.sleep(0.15)
-
-                                if process.returncode:
-                                    errors.seek(0)
-                                    raise PDFError(
-                                        errors.read(700).decode(
-                                            "utf-8", "replace"
-                                        ) or "PDF rendering failed."
-                                    )
-                            finally:
-                                if process.poll() is None:
-                                    process.kill()
-                                process.wait()
-                    finally:
-                        os.close(fd)
+                        ],
+                        progress,
+                        expected=source["identity"],
+                    )
 
                     if progress.cancelled():
                         raise PDFError("Operation cancelled.")
@@ -1001,30 +1338,14 @@ class PDFPagesDialog(QDialog):
                             "Rendered image validation failed."
                         )
 
-                    if identity(source["path"]) != source["identity"]:
-                        raise PDFError(
-                            "Source changed during rendering."
-                        )
-
-                    current = parent.stat()
-                    if (
-                        (current.st_dev, current.st_ino) != parent_id
-                        or os.path.lexists(output)
-                    ):
-                        raise PDFError(
-                            "Destination changed before publication."
-                        )
-
-                    if progress.cancelled():
-                        raise PDFError("Operation cancelled.")
-
                     progress.stage(
                         source, page, output, "Publishing output image"
                     )
 
-                    # Atomic create-only publication. Never replace an
-                    # existing destination, including a late collision.
-                    os.link(rendered, output)
+                    publish_pdf_output(
+                        rendered, output, parent_id,
+                        source, progress,
+                    )
                     published += 1
 
                     progress.status.finish({
@@ -1032,15 +1353,12 @@ class PDFPagesDialog(QDialog):
                     })
                     progress.value(published)
 
-                finally:
-                    shutil.rmtree(stage)
-
             progress.close()
             progress = None
 
             self.accept()
 
-        except (PDFError, OSError, subprocess.TimeoutExpired) as exc:
+        except (PDFError, ProcessError, OSError, subprocess.TimeoutExpired) as exc:
             cancelled = bool(
                 progress and progress.status.cancelling
             )
@@ -1403,6 +1721,7 @@ def build_pdf_selection_settings(results, action, valid_factory):
             if row < ready_rows:
                 return original_details(row)
 
+            dialog.visual_preview.clear()
             index = row - ready_rows
 
             if 0 <= index < len(blocked):
@@ -1444,7 +1763,12 @@ def build_pdf_selection_settings(results, action, valid_factory):
                 if index >= len(dialog.plan):
                     break
 
-                output = dialog.plan[index][2]
+                output_item = dialog.table.item(index, 2)
+
+                if output_item is None:
+                    continue
+
+                output = output_item.data(Qt.UserRole)
                 warning = renamed.get(str(output))
 
                 if warning:
@@ -1594,7 +1918,7 @@ def main():
     ]
 
     missing = [
-        name for name in ("pdfinfo", "pdftoppm", "identify")
+        name for name in ("pdfinfo", "pdftoppm", "magick")
         if not shutil.which(name)
     ]
     if missing:

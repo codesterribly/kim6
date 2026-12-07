@@ -503,13 +503,13 @@ class ComparisonPreview(PreviewLabel):
     swapped = Signal()
 
     def __init__(self, side, parent):
-        super().__init__(parent)
+        super().__init__(parent, responsive=True)
         self.side = side
         self.path = None
         self.setAcceptDrops(True)
         self.setAccessibleName('Left image' if side == 0 else 'Right image')
         self.setMinimumSize(100, 140)
-        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+        self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Expanding)
 
     def resizeEvent(self, event):
         QLabel.resizeEvent(self, event)
@@ -2379,6 +2379,22 @@ class MetadataBrowser(QMainWindow, OverviewPresentation, ListThumbnails):
         details = QPushButton('Details…')
         details.setIcon(QIcon.fromTheme('dialog-information'))
         details.clicked.connect(self.show_comparison_details)
+        details.setEnabled(self.comparison_model.rowCount() > 0)
+
+        def update_details_enabled(*_args):
+            details.setEnabled(
+                self.comparison_model.rowCount() > 0
+            )
+
+        self.comparison_model.modelReset.connect(
+            update_details_enabled
+        )
+        self.comparison_model.rowsInserted.connect(
+            update_details_enabled
+        )
+        self.comparison_model.rowsRemoved.connect(
+            update_details_enabled
+        )
         content_layout.addWidget(details, 0, Qt.AlignRight)
         self.comparison_tree.doubleClicked.connect(lambda _index: self.show_comparison_details())
         self.comparison_content.hide()
@@ -2662,17 +2678,11 @@ class MetadataBrowser(QMainWindow, OverviewPresentation, ListThumbnails):
             self._single_splitter_sizes = self.splitter.sizes()
             self.selection_heading.hide()
             self.selection_count.hide()
-            minimum = self.left_panel.minimumSizeHint().width()
-            self.left_panel.setMaximumWidth(max(minimum, self.fontMetrics().horizontalAdvance('Thumbnail and image filename') + 40))
-            self.splitter.setSizes([minimum, sum(self._single_splitter_sizes) - minimum])
+            self._limit_metadata_sidebar()
         elif index != 2 and self._single_splitter_sizes is not None:
             self._limit_metadata_sidebar()
             self.selection_heading.show()
             self.selection_count.show()
-            self.splitter.setSizes(
-                self._single_splitter_sizes
-            )
-            self._limit_metadata_sidebar()
             self._single_splitter_sizes = None
         self._cancel_tag_filter()
         if index != 1:
@@ -2875,7 +2885,14 @@ class MetadataBrowser(QMainWindow, OverviewPresentation, ListThumbnails):
             self._populate_comparison()
 
     def show_comparison_details(self):
-        row = self.comparison_tree.currentIndex().data(Qt.UserRole)
+        index = self.comparison_tree.currentIndex()
+        if not index.isValid():
+            index = self.comparison_model.index(0, 0)
+            if not index.isValid():
+                return
+            self.comparison_tree.selectRow(0)
+            self.comparison_tree.setCurrentIndex(index)
+        row = index.siblingAtColumn(0).data(Qt.UserRole)
         if row:
             entries = [row.reference, row.comparison]
             if row.identity.startswith('Overview field '):

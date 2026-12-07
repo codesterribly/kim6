@@ -906,11 +906,13 @@ def verify_editor_handoff(recipe, baseline):
 class RunRecipeDialog(QDialog):
     def __init__(
         self, recipe, files, folders=(), parent=None,
-        chosen=None, operation_title=None, *, saved_baseline=None
+        chosen=None, operation_title=None, *, saved_baseline=None,
+        direct_launch=False
     ):
         super().__init__(parent)
         self.recipe = copy.deepcopy(recipe)
         self.operation_title = operation_title
+        self.direct_launch = bool(direct_launch)
         self.omit_overlay_metadata = False
         self.files = list(files)
         self.authored_recipe = None
@@ -965,6 +967,14 @@ class RunRecipeDialog(QDialog):
         self.default_chosen = chosen
         self.destination_mode = 'default'
         self.override_directory = ''
+        self.preferred_run_directory = ''
+        if not operation_title:
+            from kim_destination import preferred_destination_from_settings
+
+            self.preferred_run_directory = (
+                preferred_destination_from_settings(validate=False)
+            )
+
         self.preflight_worker = None; self.worker = None
         self.ready_count = self.problem_count = self.repair_count = 0
         self.problem_messages = {}; self._last_problem_index = -1; self._selected_presentation = None
@@ -1719,6 +1729,10 @@ class RunRecipeDialog(QDialog):
             [650, 430] if operation_title else [380, 680]
         )
         self.finished.connect(self.save_display_preferences)
+
+        if not self.operation_title and self.runner_phase == 'review':
+            self.apply_destination_override()
+
         self._sync_settings_example_source()
         self.update_recipe_review_presentation()
         self.update_summary()
@@ -1855,7 +1869,7 @@ class RunRecipeDialog(QDialog):
                 'directory', directory
             )
         else:
-            self.restore_recipe_destination()
+            self.use_beside_source_destination()
 
     def set_recipe_destination_mode(
         self, mode, directory=None
@@ -1874,7 +1888,8 @@ class RunRecipeDialog(QDialog):
         )
 
         if self.destination_mode == 'default':
-            self.default_chosen = self.chosen
+            if self.base_execution_recipe['destination']['mode'] != 'beside':
+                self.default_chosen = self.chosen
 
         self.destination_mode = mode
 
@@ -3479,6 +3494,25 @@ class RunRecipeDialog(QDialog):
         # Change only the private resolved snapshot. Both review and execution
         # consume this definition and the same chosen directory.
         self.execution_recipe = copy.deepcopy(self.base_execution_recipe)
+
+        if not self.operation_title and self.destination_mode == 'default':
+            self.chosen = self.default_chosen
+
+        if (
+            not self.operation_title
+            and self.destination_mode == 'default'
+            and self.base_execution_recipe['destination']['mode'] == 'beside'
+        ):
+            directory = self.default_chosen or self.preferred_run_directory
+
+            if directory:
+                self.execution_recipe['destination'] = {
+                    'mode': 'directory', 'ask': True,
+                }
+                self.chosen = directory
+            else:
+                self.chosen = None
+
         if self.destination_mode == 'beside':
             self.execution_recipe['destination'] = {'mode': 'beside'}
         elif self.destination_mode == 'directory':
@@ -3943,7 +3977,11 @@ class RunRecipeDialog(QDialog):
         return True
 
     def cancel_or_close(self):
-        if self.leave_recipe_review():
+        if self.direct_launch:
+            self.reject()
+            return
+
+        if not self.direct_launch and self.leave_recipe_review():
             return
         if (
             not self.operation_title
@@ -3980,7 +4018,7 @@ class RunRecipeDialog(QDialog):
         self.start_preflight()
 
     def reject(self):
-        if self.leave_recipe_review():
+        if not self.direct_launch and self.leave_recipe_review():
             return
         if self.filters_worker is not None:
             self._closing=True; self._pending_picker=False; self.filters_worker.requestInterruption()
@@ -4005,7 +4043,7 @@ class RunRecipeDialog(QDialog):
         super().reject()
 
     def closeEvent(self, event):
-        if self.leave_recipe_review():
+        if not self.direct_launch and self.leave_recipe_review():
             event.ignore()
             return
         if self.worker is not None or self.preflight_worker is not None or self.add_worker is not None or self.editor_dialog is not None or self.filters_worker is not None:
@@ -4019,7 +4057,10 @@ def launch_run(recipe_id, files):
     app = QApplication.instance() or QApplication(sys.argv[:1])
     try:
         recipe = lookup_recipe(recipe_id) if recipe_id else None
-        dialog = RunRecipeDialog(recipe, files, load_library().folders)
+        dialog = RunRecipeDialog(
+            recipe, files, load_library().folders,
+            direct_launch=bool(recipe_id),
+        )
         dialog.exec()
         return 0
     except (OSError, RecipeError, UnicodeError) as exc:
