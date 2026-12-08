@@ -165,7 +165,7 @@ sys.exit(controller.main(sys.argv[3:]))
         self.assertEqual(source.read_bytes(), b'unchanged input')
         self.assertEqual(other.read_bytes(), b'distinct input')
 
-    @unittest.skipUnless(shutil.which('magick') and shutil.which('identify'),
+    @unittest.skipUnless(shutil.which('magick'),
                          'ImageMagick 7 is required for the resize fixture')
     def test_duplicate_overwrite_percent_resize_is_rejected_without_changes(self):
         source = self.root / 'photo.png'
@@ -176,7 +176,7 @@ sys.exit(controller.main(sys.argv[3:]))
             policy='overwrite',
         )
         self.assertNotEqual(result.returncode, 0, result.stderr + result.stdout)
-        output = subprocess.run([shutil.which('identify'), '-format', '%wx%h', str(source)],
+        output = subprocess.run([shutil.which('magick'), 'identify', '-format', '%wx%h', str(source)],
                                 check=True, capture_output=True, text=True).stdout
         self.assertEqual(output, '100x100')
 
@@ -197,7 +197,7 @@ sys.exit(controller.main(sys.argv[3:]))
                 self.assertNotEqual(result.returncode, 0, (module, result.stdout, result.stderr))
                 self.assertEqual(corrupt.read_bytes(), b'not an actual image')
 
-    @unittest.skipUnless(shutil.which('magick') and shutil.which('identify'),
+    @unittest.skipUnless(shutil.which('magick'),
                          'ImageMagick 7 is required for the mixed-batch fixture')
     def test_mixed_batch_keeps_successful_output_but_returns_failure(self):
         import kim_image_encoding as kie
@@ -236,7 +236,7 @@ sys.exit(controller.main(sys.argv[3:]))
         output = self.root / 'good_resized.png'
         self.assertTrue(output.is_file(), outcome)
         self.assertEqual(correct.read_bytes(), before)
-        dimensions = subprocess.run([shutil.which('identify'), '-format', '%wx%h',
+        dimensions = subprocess.run([shutil.which('magick'), 'identify', '-format', '%wx%h',
                                      str(output)], check=True, capture_output=True,
                                     text=True).stdout
         self.assertEqual(dimensions, '50x50')

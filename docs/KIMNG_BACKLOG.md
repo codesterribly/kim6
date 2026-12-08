@@ -355,7 +355,8 @@ recipe/preset backup functionality are not active proposals.
 These are not new feature development.
 
 - Perform installed KDE/Dolphin acceptance.
-- Reconcile public documentation and the User Guide.
+- Replace outdated public-documentation screenshots and make
+  final release-related documentation updates.
 - Verify public installation and distribution.
 - Address legacy test failures only when they expose a
   real runtime defect or obstruct meaningful development.
@@ -390,6 +391,26 @@ historical backlog entries from being resurrected.
 An implemented feature may still require installed acceptance
 of subsequent shared-runtime changes. That does not make the
 feature unimplemented.
+
+### Consolidation test maintenance
+
+- BC-Q01: Active Rename planning test preserves repeated dispatcher
+  inputs, blocks duplicate and hard-linked sources, admits distinct
+  sources and preserves original contents; focused regression passed.
+- BC-Q02: Logical `magick identify` format-list tests verify configured
+  default and routed responses before the real fallback. The directly
+  affected functional audit tests use `magick identify`; focused tests
+  and Python compilation passed. The adapter required no further edit.
+
+### Public documentation
+
+- Initial public documentation and offline User Guide reconciliation
+  accepted. Prior qualification: 10 documentation contract tests,
+  15 isolated manual installation tests, 94 reconciled Dolphin
+  actions and nine generated HTML reference pages. Installer crew
+  artwork and its offline packaging were also accepted.
+- Outdated screenshots and final release documentation updates remain.
+  Installed KDE/Dolphin qualification remains separate.
 
 ### Metadata and GPS
 
@@ -536,7 +557,8 @@ Recommended sequence, subject to separate scope approval:
 5. Extend Apple Live Photo processing.
 6. Address individually approved improvement and compatibility
    candidates.
-7. Complete remaining release qualification and documentation.
+7. Complete remaining release qualification and final
+   documentation updates.
 
 The existing Metadata/GPS integration and Recipe implementations
 are not prerequisite development projects because they already
@@ -793,34 +815,12 @@ without measuring the relevant implementation boundaries.
 
 Remaining consolidation maintenance:
 
-#### BC-Q01: Duplicate-source admission test coverage
-
-Restore meaningful coverage of duplicate-source admission
-in tests/test_functional_audit.py.
-
-The obsolete selection identity interface was removed.
-The replacement test must exercise the active admission
-contract rather than merely comparing equivalent identities.
-
-Preserve or strengthen the original behavioral assertion
-without restoring an obsolete internal compatibility API.
-
-#### BC-Q02: Test adapter fault-injection precedence
-
-Inspect tests/adapter.py and ensure that the logical identify
-format-list handling does not bypass explicitly configured
-fault-injection responses.
-
-Complete the migration of affected active test consumers
-to magick identify where required.
-
-Do not launch an unrelated historical test-repair campaign.
-
 #### BC-Q03: Documentation reconciliation
 
-Reconcile KIMNG_ARCHITECTURE.md, KIMNG_UI_DESIGN.md and
-applicable public documentation with actual consolidated
-execution, preview, destination and dependency ownership.
+Reconcile KIMNG_ARCHITECTURE.md and KIMNG_UI_DESIGN.md
+with actual consolidated execution, preview, destination
+and dependency ownership. Public documentation's accepted
+initial reconciliation is recorded in Section 7.
 
 Existing architectural requirements remain authoritative.
 No additional policy framework is necessary.

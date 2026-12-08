@@ -28,6 +28,35 @@ class IdentifyAdapterTests(unittest.TestCase):
         self.assertEqual(result.returncode, 37)
         self.assertEqual(result.stdout, 'injected format failure\n')
 
+    def test_routed_logical_identify_format_list_overrides_default(self):
+        from support import Workspace
+
+        workspace = Workspace()
+        self.addCleanup(workspace.close)
+        workspace.respond('identify', stdout='default response\n', status=37)
+        workspace.respond_to('identify', '-list',
+                             {'stdout': 'routed response\n', 'status': 38})
+
+        result = subprocess.run(
+            [str(workspace.bin / 'magick'), 'identify', '-list', 'format'],
+            env=workspace.env, capture_output=True, text=True,
+        )
+        self.assertEqual(result.returncode, 38)
+        self.assertEqual(result.stdout, 'routed response\n')
+
+    @unittest.skipUnless(shutil.which('magick'), 'ImageMagick 7 is required')
+    def test_unconfigured_logical_identify_uses_real_format_list(self):
+        from support import Workspace
+
+        workspace = Workspace()
+        self.addCleanup(workspace.close)
+        result = subprocess.run(
+            [str(workspace.bin / 'magick'), 'identify', '-list', 'format'],
+            env=workspace.env, capture_output=True, text=True,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('JPEG', result.stdout)
+
 
 class RegistryTests(unittest.TestCase):
     def test_layouts_coder_markers_read_write_and_malformed_rows(self):
