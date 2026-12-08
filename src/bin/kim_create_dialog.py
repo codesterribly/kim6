@@ -101,6 +101,32 @@ class ImageSourceInspector(QThread):
 
                         signature = os.pread(fd, 8, 0)
 
+                        gif_canvas = None
+
+                        if (
+                            self.mode == 'animation'
+                            and signature[:6] in (
+                                b'GIF87a', b'GIF89a'
+                            )
+                        ):
+                            import struct
+
+                            header = os.pread(fd, 13, 0)
+
+                            if len(header) != 13:
+                                raise ValueError(
+                                    'Truncated GIF logical canvas'
+                                )
+
+                            gif_canvas = struct.unpack_from(
+                                '<HH', header, 6
+                            )
+
+                            if not all(gif_canvas):
+                                raise ValueError(
+                                    'Invalid GIF logical canvas'
+                                )
+
                         psd_composite = (
                             self.mode == 'animation'
                             and signature.startswith(b'8BPS')
@@ -154,6 +180,9 @@ class ImageSourceInspector(QThread):
                     geometry = [(int(row[2]), int(row[1]))
                                 if row[4] in ('LeftTop', 'RightTop', 'RightBottom', 'LeftBottom')
                                 else (int(row[1]), int(row[2])) for row in records]
+                    if gif_canvas is not None:
+                        geometry = [gif_canvas] * len(records)
+
                     details = dict(stamp=before, frames=len(records),
                                    width=max(w for w, _ in geometry),
                                    height=max(h for _, h in geometry),
@@ -3765,10 +3794,8 @@ class AnimatedImageDialog(OrderedImageDialog):
         self.canvas_mode.setCurrentIndex(max(0, self.canvas_mode.findData(canvas_mode)))
         self.canvas_mode.setToolTip('Fit and Fill use the first image’s oriented size. '
                                    'Preserve uses the largest required canvas without resizing.')
-        self.canvas_mode_label = QLabel('APNG canvas:')
+        self.canvas_mode_label = QLabel('Canvas:')
         form.addRow(self.canvas_mode_label, self.canvas_mode)
-        self.canvas_mode_label.setVisible(animation_format == 'apng')
-        self.canvas_mode.setVisible(animation_format == 'apng')
         self.delay = QSpinBox()
         self.delay.setRange(0, 65535)
         self.delay.setValue(int(delay))
@@ -3991,8 +4018,9 @@ class AnimatedImageDialog(OrderedImageDialog):
                 self.canvas.message = reason
             elif thumbnail is not None and not thumbnail.isNull():
                 self.canvas.image = thumbnail
-                if self.format.currentData() == 'apng':
-                    self.canvas.image = self.apng_preview(self.canvas.image, details)
+                self.canvas.image = self.animation_canvas_preview(
+                    self.canvas.image, details
+                )
             elif self.ordered.preview_is_unavailable(path):
                 self.canvas.message = 'Preview unavailable.\nNo safe thumbnail decoder; export validation is independent.'
             else:
@@ -4017,19 +4045,24 @@ class AnimatedImageDialog(OrderedImageDialog):
             )
         self.canvas.update()
 
-    def apng_canvas_size(self):
+    def animation_canvas_size(self):
         """One oriented output canvas, shared by preview and approval limits."""
         details = [self.ordered.states[p][2] for p in self.sequence]
         if not details or any(d is None for d in details):
             return QSize()
-        if self.canvas_mode.currentData() == 'preserve':
-            return QSize(max(d['width'] for d in details), max(d['height'] for d in details))
-        return QSize(details[0]['width'], details[0]['height'])
+        from kim_composition import animation_canvas_geometry
 
-    def apng_preview(self, thumbnail, details):
+        width, height = animation_canvas_geometry(
+            [(d['width'], d['height']) for d in details],
+            self.canvas_mode.currentData(),
+        )
+
+        return QSize(width, height)
+
+    def animation_canvas_preview(self, thumbnail, details):
         # Only transform the cached, asynchronously decoded thumbnail. Header
         # geometry avoids accumulating rounding errors from thumbnail dimensions.
-        canvas = self.apng_canvas_size()
+        canvas = self.animation_canvas_size()
         if not canvas.isValid() or details is None:
             return QImage()
         size = canvas.scaled(self.canvas.size(), Qt.KeepAspectRatio)
@@ -4088,9 +4121,6 @@ class AnimatedImageDialog(OrderedImageDialog):
         self.show_frame()
 
     def change_format(self):
-        is_apng = self.format.currentData() == 'apng'
-        self.canvas_mode_label.setVisible(is_apng)
-        self.canvas_mode.setVisible(is_apng)
         name, extension = os.path.splitext(self.output.text())
         if extension.lower() in ('.gif', '.png'):
             self.output.setText(name + ('.gif' if self.format.currentData() == 'gif' else '.png'))
@@ -4149,15 +4179,43 @@ class AnimatedImageDialog(OrderedImageDialog):
             if not 2 <= count <= 360 or self.delay.value() < 1:
                 problem = 'APNG needs 2–360 single-frame images and a nonzero frame delay.'
             else:
-                canvas = self.apng_canvas_size()
+                canvas = self.animation_canvas_size()
                 if max(canvas.width(), canvas.height()) > 4096:
                     problem = 'APNG canvas dimensions cannot exceed 4096 pixels.'
                 elif canvas.width() * canvas.height() * count > 200000000:
                     problem = 'APNG exceeds the 200-million pixel-frame limit.'
-        self.create.setEnabled(not problem and ready == count and self.finish_result is None)
-        duration = count * self.delay.value() / 100
+        frame_count = sum(
+            self.ordered.state(path)[2]['frames']
+            for path in self.sequence
+            if self.ordered.state(path)[2] is not None
+        )
+
+        canvas = self.animation_canvas_size()
+
+        if not problem and self.format.currentData() == 'gif':
+            from kim_composition import gif_canvas_problem
+
+            problem = gif_canvas_problem(
+                (canvas.width(), canvas.height()),
+                frame_count,
+            )
+
+        admitting = (
+            self.ordered._initial_admission
+            or self.ordered.admission_worker is not None
+        )
+
+        self.create.setEnabled(
+            not problem
+            and not admitting
+            and ready == count
+            and self.finish_result is None
+        )
+
+        duration = frame_count * self.delay.value() / 100
         self.summary.setText(
-            f'{count} frames · {duration:.2f} s per loop · '
+            f'{frame_count} frames · {duration:.2f} s per loop · '
+            f'{canvas.width()} × {canvas.height()} canvas · '
             f'{ready} ready · {blocked} blocked · '
             f'{pending} inspecting'
             + (
@@ -4214,10 +4272,18 @@ class AnimatedImageDialog(OrderedImageDialog):
                 ('Images:', len(self.sequence)),
                 ('Frame delay:', f'{self.delay.value() / 100:.2f} seconds'),
                 ('Loops:', self.loops.value() or 'Infinite'),
+                ('Canvas:', self.canvas_mode.currentText()),
                 (
-                    ('Canvas:', self.canvas_mode.currentText())
-                    if settings["format"] == "apng"
-                    else ('Canvas:', 'Original frame geometry')
+                    'Canvas size:',
+                    f'{self.animation_canvas_size().width()} × '
+                    f'{self.animation_canvas_size().height()}',
+                ),
+                (
+                    'Frames:',
+                    sum(
+                        self.ordered.state(path)[2]['frames']
+                        for path in self.sequence
+                    ),
                 ),
             ),
         )

@@ -2777,8 +2777,14 @@ def validate_animation_settings(settings):
     ):
         raise ValueError("Invalid animation canvas mode.")
 
+    import shutil
+
+    if settings["format"] == "gif" and not shutil.which("ffmpeg"):
+        raise ValueError(
+            "GIF creation requires FFmpeg for bounded validation."
+        )
+
     if settings["format"] == "apng":
-        import shutil
 
         if settings["delay"] < 1:
             raise ValueError(
@@ -2805,10 +2811,136 @@ def animation_has_apng(path):
     return has_apng_control_chunk(open_inspection_fd(path))
 
 
-def verify_animation_gif(output, geometry, delay, loops):
-    stage("Verifying animated GIF")
 
-    records = identify_records_bytes(output, '%m|%w|%h|%T|%n\n', full_decode=True).decode().splitlines()
+def animation_canvas_geometry(dimensions, mode):
+    """Calculate the same canvas for preview, review and execution."""
+    if not dimensions:
+        raise ValueError("No animation frames found.")
+
+    if mode not in ("fit", "fill", "preserve"):
+        raise ValueError("Invalid animation canvas mode.")
+
+    if mode == "preserve":
+        return (
+            max(width for width, _ in dimensions),
+            max(height for _, height in dimensions),
+        )
+
+    return dimensions[0]
+
+
+def animation_frame_options(canvas, mode):
+    width, height = canvas
+    geometry = f"{width}x{height}"
+
+    resize = {
+        "fit": ["-resize", geometry],
+        "fill": ["-resize", geometry + "^"],
+        "preserve": [],
+    }[mode]
+
+    return [
+        "-auto-orient",
+        "-colorspace", "sRGB",
+        *resize,
+        "+repage",
+        "-background", "none",
+        "-gravity", "center",
+        "-extent", geometry,
+        "+repage",
+        "-strip",
+        "-depth", "8",
+    ]
+
+
+def gif_canvas_problem(canvas, count):
+    """Limit individual decoded canvases, not aggregate frame count."""
+    width, height = canvas
+
+    if count < 1 or width < 1 or height < 1:
+        return "No animation frames found."
+
+    if max(width, height) > 8192 or width * height > 32000000:
+        return (
+            "GIF canvas exceeds the 8192-pixel dimension or "
+            "32-million-pixel canvas limit."
+        )
+
+    return ""
+
+
+def gif_source_inventory(path):
+    """Inspect actual source frames and oriented canvas dimensions."""
+    import struct
+
+    records = identify_records_bytes(
+        path, "%m|%w|%h|%n|%[orientation]\\n"
+    ).decode().splitlines()
+
+    geometry = []
+    coders = set()
+
+    for record in records:
+        fields = record.split("|")
+
+        if (
+            len(fields) != 5
+            or not all(
+                re.fullmatch(r"[1-9][0-9]*", value)
+                for value in fields[1:4]
+            )
+        ):
+            raise ValueError("Invalid animation source geometry.")
+
+        coder, width, height, count, orientation = fields
+
+        if int(count) != len(records):
+            raise ValueError("Inconsistent animation frame count.")
+
+        width, height = int(width), int(height)
+
+        if orientation in (
+            "LeftTop", "RightTop", "RightBottom", "LeftBottom"
+        ):
+            width, height = height, width
+
+        geometry.append((width, height))
+        coders.add(coder)
+
+    if not geometry or len(coders) != 1:
+        raise ValueError("Invalid animation source inventory.")
+
+    coder = next(iter(coders))
+
+    if coder == "GIF":
+        # The input is an already protected private snapshot.
+        # Partial image descriptors do not define the logical canvas.
+        with open(path, "rb") as stream:
+            header = stream.read(13)
+
+        if (
+            len(header) != 13
+            or header[:6] not in (b"GIF87a", b"GIF89a")
+        ):
+            raise ValueError("Invalid GIF logical canvas.")
+
+        width, height = struct.unpack_from("<HH", header, 6)
+
+        if not width or not height:
+            raise ValueError("Invalid GIF logical canvas.")
+
+        geometry = [(width, height)] * len(geometry)
+
+    return coder, geometry
+
+
+
+def verify_animation_gif(output, geometry, delay, loops):
+    stage("Verifying GIF frame geometry and timing")
+
+    records = identify_records_bytes(
+        output, "%m|%w|%h|%T|%n\\n"
+    ).decode().splitlines()
 
     expected = [
         f"GIF|{width}|{height}|{delay}|{len(geometry)}"
@@ -2831,54 +2963,224 @@ def verify_animation_gif(output, geometry, delay, loops):
             f"expected {loops}, got {actual_loops}."
         )
 
+    stage("Decoding completed GIF")
+
+    checked_tool([
+        "ffmpeg", "-hide_banner", "-v", "error",
+        "-xerror", "-nostdin",
+        "-ignore_loop", "1",
+        "-i", str(output),
+        "-f", "null", "-",
+    ], timeout=1800)
+
+
 
 def render_animation_gif(
     inputs, output, settings, *, checked_paths=(),
 ):
-    geometry = []
+    import shutil
+    from kim_gif_metadata import (
+        append_animation_frame,
+        write_animation_header,
+    )
 
-    total = len(inputs)
+    inventory = []
+    dimensions = []
+    total_sources = len(inputs)
 
     for index, source in enumerate(inputs, 1):
         checkpoint()
+
         composition_stage(
-            f'Inspecting GIF source {index} of {total}',
-            index - 1, total,
+            f"Inspecting GIF source {index} of {total_sources}",
+            index - 1, total_sources,
         )
 
-        if Path(source) not in checked_paths and animation_has_apng(source):
+        if (
+            Path(source) not in checked_paths
+            and animation_has_apng(source)
+        ):
             raise ValueError(
                 "Animated PNG sources cannot be silently flattened."
             )
 
-        geometry.extend(frame_geometry(source))
+        coder, geometry = gif_source_inventory(source)
+
+        inventory.append((source, coder, geometry))
+        dimensions.extend(geometry)
 
     composition_stage(
-        'GIF source inspection complete', total, total
+        "GIF source inspection complete",
+        total_sources, total_sources,
     )
 
-    if not geometry:
-        raise ValueError("No animation frames found.")
-
-    stage(
-        f"Encoding animated GIF: {len(geometry)} frames"
+    canvas = animation_canvas_geometry(
+        dimensions, settings["canvas_mode"]
     )
 
-    checked_tool([
-        "magick", "--", *inputs,
-        "-set", "delay", str(settings["delay"]),
-        "-loop", str(settings["loops"]),
-        str(output),
-    ], timeout=1800)
+    total_frames = len(dimensions)
 
-    stage("Verifying animated GIF")
+    problem = gif_canvas_problem(canvas, total_frames)
 
-    verify_animation_gif(
-        output,
-        geometry,
-        settings["delay"],
-        settings["loops"],
-    )
+    if problem:
+        raise ValueError(problem)
+
+    width, height = canvas
+
+    frames_dir = Path(output).parent / "gif-frames"
+    frames_dir.mkdir(mode=0o700)
+
+    prepared = frames_dir / "prepared.gif"
+    completed = 0
+
+    try:
+        with Path(output).open("xb") as stream:
+            write_animation_header(
+                stream, width, height, settings["loops"]
+            )
+
+            for source_index, (
+                source, coder, geometry
+            ) in enumerate(inventory, 1):
+
+                checkpoint()
+
+                source_dir = None
+
+                if len(geometry) == 1:
+                    frames = (Path(source),)
+
+                else:
+                    source_dir = (
+                        frames_dir / f"source-{source_index:06d}"
+                    )
+                    source_dir.mkdir(mode=0o700)
+
+                    # Bound temporary extraction to one source.
+                    # GIF and animated WebP need disposal-aware
+                    # reconstruction before frame transformation.
+                    pixels = sum(w * h for w, h in geometry)
+
+                    if coder == "GIF":
+                        # PNG extraction may require up to four
+                        # uncompressed bytes per pixel, plus overhead.
+                        available = shutil.disk_usage(
+                            source_dir
+                        ).free
+
+                        if pixels * 5 > available:
+                            raise ValueError(
+                                "Insufficient staging space for "
+                                "animated GIF source."
+                            )
+
+                        stage(
+                            f"Decoding GIF source "
+                            f"{source_index} of {total_sources}: "
+                            f"{len(geometry)} frames"
+                        )
+
+                        checked_tool([
+                            "ffmpeg", "-hide_banner",
+                            "-v", "error", "-xerror",
+                            "-nostdin", "-ignore_loop", "1",
+                            "-i", str(source),
+                            "-fps_mode", "passthrough",
+                            "-start_number", "0",
+                            "-pix_fmt", "rgba",
+                            str(source_dir / "frame-%08d.png"),
+                        ], timeout=1800)
+
+                    else:
+                        # Keep existing non-GIF multi-frame source
+                        # support, but bound this source's decoded
+                        # inventory before using ImageMagick coalescing.
+                        if pixels > 64000000:
+                            raise ValueError(
+                                "A multi-frame non-GIF source exceeds "
+                                "the bounded decoding budget."
+                            )
+
+                        stage(
+                            f"Preparing multi-frame source "
+                            f"{source_index} of {total_sources}"
+                        )
+
+                        checked_tool([
+                            "magick", "--", str(source),
+                            "-coalesce",
+                            "-auto-orient",
+                            "+repage",
+                            str(source_dir / "frame-%08d.png"),
+                        ], timeout=1800)
+
+                    frames = sorted(
+                        source_dir.glob("frame-*.png")
+                    )
+
+                    if len(frames) != len(geometry):
+                        raise ValueError(
+                            "Decoded source frame count changed."
+                        )
+
+                try:
+                    for frame in frames:
+                        checkpoint()
+
+                        composition_stage(
+                            f"Preparing and encoding GIF frame "
+                            f"{completed + 1} of {total_frames}",
+                            completed, total_frames,
+                        )
+
+                        checked_tool([
+                            "magick", "--", str(frame),
+                            *animation_frame_options(
+                                canvas, settings["canvas_mode"]
+                            ),
+                            "-colors", "256",
+                            str(prepared),
+                        ])
+
+                        append_animation_frame(
+                            stream,
+                            prepared.read_bytes(),
+                            canvas,
+                            settings["delay"],
+                        )
+
+                        prepared.unlink()
+
+                        if source_dir is not None:
+                            frame.unlink()
+
+                        completed += 1
+
+                finally:
+                    if source_dir is not None:
+                        shutil.rmtree(source_dir)
+
+            if completed != total_frames:
+                raise ValueError(
+                    "GIF assembly frame count changed."
+                )
+
+            stream.write(bytes((0x3b,)))
+
+        composition_stage(
+            "GIF frame assembly complete",
+            completed, total_frames,
+        )
+
+        verify_animation_gif(
+            output,
+            [canvas] * total_frames,
+            settings["delay"],
+            settings["loops"],
+        )
+
+    finally:
+        shutil.rmtree(frames_dir)
 
 
 def animation_canvas(inputs, canvas_mode, *, checked_paths=()):
@@ -2914,11 +3216,9 @@ def animation_canvas(inputs, canvas_mode, *, checked_paths=()):
         'APNG source inspection complete', total, total
     )
 
-    if canvas_mode == "preserve":
-        width = max(item[0] for item in dimensions)
-        height = max(item[1] for item in dimensions)
-    else:
-        width, height = dimensions[0]
+    width, height = animation_canvas_geometry(
+        dimensions, canvas_mode
+    )
 
     if max(width, height) > 4096:
         raise ValueError(
@@ -3037,14 +3337,6 @@ def render_animation_apng(
         inputs, canvas_mode, checked_paths=checked_paths
     )
 
-    geometry = f"{width}x{height}"
-
-    resize = {
-        "fit": ["-resize", geometry],
-        "fill": ["-resize", geometry + "^"],
-        "preserve": [],
-    }[canvas_mode]
-
     frames_dir = Path(output).parent / "animation-frames"
     frames_dir.mkdir(mode=0o700)
 
@@ -3057,16 +3349,9 @@ def render_animation_apng(
 
         checked_tool([
             "magick", "--", str(source),
-            "-auto-orient",
-            "-colorspace", "sRGB",
-            *resize,
-            "+repage",
-            "-background", "none",
-            "-gravity", "center",
-            "-extent", geometry,
-            "+repage",
-            "-strip",
-            "-depth", "8",
+            *animation_frame_options(
+                (width, height), canvas_mode
+            ),
             "PNG32:" + str(frame),
         ])
 

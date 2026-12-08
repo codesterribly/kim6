@@ -3368,3 +3368,97 @@ work under the authoritative backlog.
 Historical Qt smoke-test incompatibilities remain qualification
 debt. They are not justification for another standalone broad
 test-maintenance campaign.
+
+## December 8, 2026: GoPro metadata preservation and bounded GIF assembly
+
+### Qualified GoPro GPS preservation
+
+D04 production publication and native acceptance completed
+December 8, 2026.
+
+The qualified GoPro camera representation contains a primary JPEG,
+dependent MPF large-thumbnail JPEG and proprietary APP6 payload.
+It is not an HDR gain-map representation.
+
+The existing JPEG marker scanner and MPF parser provide structural
+inspection. The GoPro-specific parsing policy does not extend
+HDR transformation eligibility.
+
+The preservation path validates primary encoded image content,
+secondary JPEG boundaries and exact bytes, proprietary APP6,
+retained MPF attributes and dependencies, embedded EXIF thumbnail
+content, opaque MakerNotes, decoded image fingerprints, ICC
+profiles, approved GPS assignments and unrelated metadata.
+
+Regenerated EXIF thumbnail offsets are accepted only after
+independent validation of identical addressed thumbnail content.
+
+The observed camera-generated MPF primary length exceeds the
+actual JPEG EOI boundary. The private derivative receives a
+corrected primary length before verification and publication.
+The original is not modified.
+
+Shared helpers reside in kim_jpeg_gainmap.py,
+kim_jpeg_webp_metadata.py and kim_metadata_execution.py.
+GPS execution invokes staged normalization in kim_location.py.
+
+Other metadata writers must explicitly integrate normalization
+where applicable. Shared helpers alone do not qualify every
+metadata write path.
+
+Preserved opaque MakerNotes and GoPro APP6 content are not
+certified free of additional location information.
+
+### Incremental GIF rendering
+
+D01, D05 and F06 were implemented together and accepted on
+natacha December 8, 2026.
+
+The previous GIF renderer accumulated decoded pixel caches
+across all selected images in one ImageMagick invocation.
+Output verification also required aggregate decoding.
+
+The replacement prepares indexed-color frames individually
+and assembles complete logical-canvas frames incrementally
+through the existing GIF container module.
+
+Exact centisecond delays, zero-delay frames and the established
+total-iteration loop convention remain supported.
+
+Existing animated GIF inputs use disposal-aware FFmpeg decoding.
+Temporary extracted frames are scoped to one source.
+Other multi-frame inputs retain bounded ImageMagick preparation.
+
+GIF and APNG share canvas geometry and preparation options:
+
+- Fit: first oriented source canvas, proportional scaling
+  and transparent padding.
+- Fill: first oriented source canvas, proportional scaling
+  and centered cropping.
+- Preserve: largest required canvas, padding without resizing.
+
+GIF inspection uses the logical canvas rather than optimized
+partial-frame descriptor dimensions.
+
+The provisional GIF resource bound is 8192 pixels per dimension
+and 32 million pixels per canvas. Other multi-frame preparation
+uses a separate decoded-pixel budget. These are implementation
+limits, not GIF format limits.
+
+Output verification checks exact geometry, frame count, delay
+and loops, followed by complete FFmpeg decoding before
+publication.
+
+No system-wide ImageMagick limits were increased. FFmpeg was
+already installed on natacha and is explicitly required by
+GIF creation.
+
+Representative qualification covered 70-frame assembly,
+finite and infinite loops, zero delay, transparency,
+multi-frame sources, production canvas modes and retained APNG
+rendering. Reused prepared frames in the initial qualification
+do not constitute a full-resolution performance benchmark.
+
+The accepted implementation retains shared composition
+progress, cancellation, review and publication ownership.
+Native acceptance is recorded for natacha, not homebase.

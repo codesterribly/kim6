@@ -1428,7 +1428,76 @@ def verify_output(plan, source, output, *, entry):
     for key in list(after):
         canonical = key.split(':')[0] + ':' + key.split(':')[-1]
         if key not in before and canonical in defaults and after[key] == defaults[canonical]: after.pop(key)
-    if before != after: raise ValueError('Unrelated descriptive, date, orientation or rights metadata changed during GPS staging')
+    if before != after and Path(source).suffix.lower() in (
+        '.jpg', '.jpeg', '.jpe'
+    ):
+        from kim_metadata_execution import (
+            is_jpeg_thumbnail_offset,
+            verify_thumbnail_relocation,
+            qualify_gopro_source,
+            jpeg_preservation_data,
+        )
+        from kim_jpeg_gainmap import inspect_gopro_thumbnail_mpf
+        from kim_jpeg_webp_metadata import verify_gopro_metadata_edit
+
+        changed = {
+            key for key in before.keys() | after.keys()
+            if key not in before
+            or key not in after
+            or before[key] != after[key]
+        }
+
+        offsets = {
+            key for key in changed
+            if key in before
+            and key in after
+            and is_jpeg_thumbnail_offset(key)
+        }
+
+        if offsets:
+            verify_thumbnail_relocation(source, output)
+
+            for key in offsets:
+                before.pop(key)
+                after.pop(key)
+
+        # The qualified MPF index can contain an incorrect
+        # camera-generated primary size. Authorize only the
+        # exact independently validated structural correction.
+        original_mpf = qualify_gopro_source(source)
+
+        if original_mpf is not None:
+            original_bytes = jpeg_preservation_data(source)
+            updated_bytes = jpeg_preservation_data(output)
+
+            verify_gopro_metadata_edit(
+                original_bytes, updated_bytes
+            )
+
+            updated_mpf = inspect_gopro_thumbnail_mpf(
+                updated_bytes, require_exact_primary=True
+            )
+
+            for key in list(before.keys() & after.keys()):
+                groups = key.split(':')
+                name = groups[-1]
+
+                if (
+                    name == 'MPImageLength'
+                    and groups[0] == 'MPF'
+                    and str(before[key]) == str(
+                        original_mpf['primary_length']
+                    )
+                    and str(after[key]) == str(
+                        updated_mpf['primary_end']
+                    )
+                ):
+                    before.pop(key)
+                    after.pop(key)
+
+    if before != after: raise ValueError(
+        'Unrelated descriptive, date, orientation or rights metadata changed during GPS staging'
+    )
     if Path(source).suffix.lower() == '.png' and png_core(source) != png_core(output): raise ValueError('PNG encoded pixels, ICC or presentation data changed')
 
 
@@ -1569,6 +1638,11 @@ def execute_location(
                 raise ValueError(
                     'ExifTool GPS staging failed: ' + diagnostic.strip()
                 )
+
+            if coder == 'JPEG':
+                from kim_metadata_execution import normalize_staged_gopro_mpf
+
+                normalize_staged_gopro_mpf(snapshot, output)
 
             stage('Verifying approved GPS assignments')
 

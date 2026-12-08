@@ -66,11 +66,104 @@ def color_profiles(path):
     return sorted(profiles)
 
 
+
+def jpeg_preservation_data(path):
+    from kim_jpeg_gainmap import protected_read
+
+    return protected_read(path)
+
+
+def is_jpeg_thumbnail_offset(key):
+    parts = key.split(":")
+
+    return (
+        parts[-1] == "ThumbnailOffset"
+        and "IFD1" in parts[:-1]
+        and (
+            "JPEG-APP1-IFD1" in parts[:-1]
+            or parts[:2] == ["EXIF", "IFD1"]
+        )
+    )
+
+
+def verify_thumbnail_relocation(before, after):
+    from kim_jpeg_webp_metadata import verify_exif_jpeg_thumbnail
+
+    verify_exif_jpeg_thumbnail(
+        jpeg_preservation_data(before),
+        jpeg_preservation_data(after),
+    )
+
+
+def qualify_gopro_source(path):
+    from kim_jpeg_gainmap import (
+        scan, locate, inspect_gopro_thumbnail_mpf,
+    )
+
+    data = jpeg_preservation_data(path)
+    end, segments = scan(data)
+
+    if end == len(data):
+        return None
+
+    if locate(data, segments, 0xe2, b'MPF\x00') is None:
+        return None
+
+    if not any(
+        s.marker == 0xe6
+        and data[s.payload:s.end].startswith(b'GoPro\x00DEVC')
+        for s in segments
+    ):
+        return None
+
+    return inspect_gopro_thumbnail_mpf(data)
+
+
+def normalize_staged_gopro_mpf(snapshot, output):
+    """Normalize only an already qualified GoPro derivative."""
+    from kim_jpeg_gainmap import normalize_gopro_thumbnail_mpf
+    from kim_jpeg_webp_metadata import verify_gopro_metadata_edit
+
+    if qualify_gopro_source(snapshot) is None:
+        return False
+
+    original = jpeg_preservation_data(snapshot)
+    staged = jpeg_preservation_data(output)
+
+    normalized = normalize_gopro_thumbnail_mpf(staged)
+
+    # Validate the complete candidate before writing anything.
+    verify_gopro_metadata_edit(original, normalized)
+
+    if normalized != staged:
+        # Only the existing private staged file may be modified.
+        output = Path(output)
+
+        with output.open("r+b") as stream:
+            stream.write(normalized)
+            stream.truncate()
+
+    return True
+
+
 def verify_encoded_data(before, after, coder):
     if coder in ("JPEG", "WEBP"):
         from kim_jpeg_webp_metadata import verify_selective
 
-        verify_selective(before.read_bytes(), after.read_bytes(), coder.lower())
+        if coder == "JPEG":
+            original = jpeg_preservation_data(before)
+            updated = jpeg_preservation_data(after)
+
+            if qualify_gopro_source(before) is not None:
+                from kim_jpeg_webp_metadata import verify_gopro_metadata_edit
+
+                verify_gopro_metadata_edit(original, updated)
+            else:
+                verify_selective(original, updated, "jpeg")
+        else:
+            verify_selective(
+                before.read_bytes(), after.read_bytes(), "webp"
+            )
     elif coder in ("PNG", "APNG"):
         from kim_png_metadata import IMAGE, PRESENTATION, selected_chunks
 
@@ -215,6 +308,16 @@ def verify_metadata_scope(snapshot, output, assignments, *, removal=False, encod
                 continue
 
             if previous != current:
+                if (
+                    encoded_format == "JPEG"
+                    and is_jpeg_thumbnail_offset(key)
+                    and previous is not None
+                    and current is not None
+                    and len(previous) == len(current) == 1
+                ):
+                    verify_thumbnail_relocation(snapshot, output)
+                    continue
+
                 raise ValueError('Unapproved embedded metadata change: ' + key)
             continue
         values = after.get(key, [])

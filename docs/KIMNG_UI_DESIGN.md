@@ -1649,3 +1649,46 @@ were accepted December 8, 2026.
 ### Terminology
 
 Use Image Gallery for the existing gallery creation action.
+
+## December 8, 2026: Accepted GPS and animation presentation corrections
+
+### GPS workflows
+
+NA11 is accepted. GPS Review and Apply actions use shared green
+checkmarks; Cancel uses the established red X.
+
+D04 GoPro GPS publication is accepted. Camera-specific
+preservation verification remains in the backend, with the
+existing review and destination contracts retained.
+
+### Animated image canvas controls
+
+D01, D05 and F06 are accepted.
+
+GIF and APNG expose the same Canvas control:
+
+- Fit entire image.
+- Fill canvas (center crop).
+- Preserve original pixels (pad).
+
+The representative preview follows the selected canvas geometry.
+Existing multi-frame sources retain their preview availability
+notice; representative previews do not reproduce every internal
+source frame.
+
+The configuration summary reports actual frame count, canvas
+dimensions, duration and source readiness.
+
+Review Changes discloses canvas mode, dimensions, actual frame
+count, timing and loops alongside the existing ordered inventory,
+preview and approved destination.
+
+GIF progress identifies the current frame during preparation
+and incremental assembly. Final verification is a distinct
+execution stage.
+
+Invalid canvas dimensions disable review with specific feedback.
+Existing APNG limits and source eligibility remain in force.
+
+No separate GIF dialog, competing review lifecycle or new
+destination-selection implementation was introduced.

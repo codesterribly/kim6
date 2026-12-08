@@ -278,7 +278,9 @@ def _is_minimal_gain_mpf(segment_payload):
     )
 
 
-def _mp_index_with_offset(data, segments):
+def _mp_index_with_offset(
+    data, segments, *, gopro_thumbnail=False
+):
     s = locate(data, segments, 0xe2, MPF, True)
     t = s.payload + len(MPF)
     b = data[t:s.end]
@@ -345,7 +347,19 @@ def _mp_index_with_offset(data, segments):
     a = unpack("IIIHH", entry_offset)
     g = unpack("IIIHH", entry_offset + 16)
 
-    if (
+    if gopro_thumbnail:
+        # This is a dependent large-thumbnail representation,
+        # not an HDR gain map. Require the qualified attributes.
+        if (
+            a[0] != 0xa0030000
+            or a[2:] != (0, 2, 0)
+            or g[0] != 0x40010001
+            or g[3:] != (0, 0)
+        ):
+            raise GainMapError(
+                "Unsupported GoPro MPF thumbnail attributes."
+            )
+    elif (
         (a[0] & 0x00ffffff) != 0x030000
         or a[2] != 0 or a[3] != 0 or a[4] != 0
         or (g[0] & 0x00ffffff) not in (0x000000, 0x050000)
@@ -359,6 +373,106 @@ def _mp_index_with_offset(data, segments):
 def mp_index(data, segments):
     s, t, order, a, g, _ = _mp_index_with_offset(data, segments)
     return s, t, order, a, g
+
+
+
+def inspect_gopro_thumbnail_mpf(data, *, require_exact_primary=False):
+    """Qualify the observed GoPro dependent-thumbnail container.
+
+    Never use this policy to qualify HDR transformations.
+    """
+    end, segments = scan(data)
+
+    proprietary = [
+        data[s.payload:s.end]
+        for s in segments
+        if s.marker == 0xe6
+    ]
+
+    if (
+        len(proprietary) != 1
+        or not proprietary[0].startswith(b'GoPro\x00DEVC')
+    ):
+        raise GainMapError(
+            "Qualified GoPro APP6 payload is missing."
+        )
+
+    segment, base, order, primary, secondary, table = (
+        _mp_index_with_offset(
+            data, segments, gopro_thumbnail=True
+        )
+    )
+
+    start = base + secondary[2]
+    stop = start + secondary[1]
+
+    if (
+        start != end
+        or secondary[1] <= 0
+        or stop != len(data)
+        or primary[1] <= 0
+        or primary[1] > len(data)
+    ):
+        raise GainMapError(
+            "GoPro MPF references disagree with JPEG boundaries."
+        )
+
+    appended = data[start:stop]
+
+    if scan(appended)[0] != len(appended):
+        raise GainMapError(
+            "GoPro secondary JPEG length is invalid."
+        )
+
+    if require_exact_primary and primary[1] != end:
+        raise GainMapError(
+            "GoPro primary MPF length is not normalized."
+        )
+
+    # Compare the entire index, allowing only the primary size
+    # and secondary relative offset to reflect validated geometry.
+    normalized = bytearray(data[segment.payload:segment.end])
+
+    entry = base + table - segment.payload
+
+    struct.pack_into(order + "I", normalized, entry + 4, 0)
+    struct.pack_into(order + "I", normalized, entry + 16 + 8, 0)
+
+    return {
+        "primary_end": end,
+        "primary_length": primary[1],
+        "secondary_offset": secondary[2],
+        "secondary": appended,
+        "index": bytes(normalized),
+        "primary_length_position": base + table + 4,
+        "byte_order": order,
+        "app6": tuple(proprietary),
+    }
+
+
+def normalize_gopro_thumbnail_mpf(data):
+    """Correct primary length in a private derivative only."""
+    info = inspect_gopro_thumbnail_mpf(data)
+
+    if info["primary_length"] == info["primary_end"]:
+        return data
+
+    updated = bytearray(data)
+
+    struct.pack_into(
+        info["byte_order"] + "I",
+        updated,
+        info["primary_length_position"],
+        info["primary_end"],
+    )
+
+    result = bytes(updated)
+
+    inspect_gopro_thumbnail_mpf(
+        result, require_exact_primary=True
+    )
+
+    return result
 
 
 def _validate_motion_video(video):

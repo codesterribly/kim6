@@ -515,6 +515,142 @@ def selective_jpeg_core(data):
     raise UnsafeImage('JPEG scan missing')
 
 
+
+def exif_jpeg_thumbnail(data):
+    """Extract the JPEG addressed by a qualified EXIF IFD1."""
+    from kim_jpeg_gainmap import locate, payload, scan
+
+    _, segments = scan(data)
+
+    segment = locate(
+        data, segments, 0xe1, b'Exif\x00\x00'
+    )
+
+    if segment is None:
+        return None
+
+    tiff = payload(data, segment, b'Exif\x00\x00')
+
+    if len(tiff) < 8:
+        raise UnsafeImage("Truncated EXIF header")
+
+    endian = {b"II": "<", b"MM": ">"}.get(tiff[:2])
+
+    if endian is None:
+        raise UnsafeImage("Invalid EXIF byte order")
+
+    def unpack(fmt, offset):
+        size = struct.calcsize(endian + fmt)
+
+        if offset < 0 or offset + size > len(tiff):
+            raise UnsafeImage("Invalid EXIF offset")
+
+        return struct.unpack_from(endian + fmt, tiff, offset)
+
+    magic, ifd0 = unpack("HI", 2)
+
+    if magic != 42 or ifd0 < 8:
+        raise UnsafeImage("Invalid EXIF TIFF header")
+
+    def directory(offset):
+        if offset < 8:
+            raise UnsafeImage("Invalid EXIF directory pointer")
+
+        count, = unpack("H", offset)
+        end = offset + 2 + count * 12 + 4
+        following, = unpack("I", end - 4)
+
+        return count, end, following
+
+    _, ifd0_end, ifd1 = directory(ifd0)
+
+    if not ifd1:
+        return None
+
+    count, ifd1_end, following = directory(ifd1)
+
+    if following or (ifd1 < ifd0_end and ifd1_end > ifd0):
+        raise UnsafeImage("Ambiguous EXIF thumbnail directories")
+
+    values = {}
+
+    for index in range(count):
+        pos = ifd1 + 2 + index * 12
+        tag, kind, number = unpack("HHI", pos)
+
+        if tag not in (0x0201, 0x0202):
+            continue
+
+        if tag in values or kind != 4 or number != 1:
+            raise UnsafeImage("Ambiguous EXIF thumbnail pointer")
+
+        values[tag], = unpack("I", pos + 8)
+
+    if not values:
+        return None
+
+    if set(values) != {0x0201, 0x0202}:
+        raise UnsafeImage("Incomplete EXIF thumbnail pointers")
+
+    offset = values[0x0201]
+    length = values[0x0202]
+    end = offset + length
+
+    if length < 4 or offset < 8 or end > len(tiff):
+        raise UnsafeImage("Invalid EXIF thumbnail bounds")
+
+    for start, stop in (
+        (ifd0, ifd0_end),
+        (ifd1, ifd1_end),
+    ):
+        if offset < stop and end > start:
+            raise UnsafeImage("Thumbnail overlaps EXIF directory")
+
+    thumbnail = tiff[offset:end]
+
+    if scan(thumbnail)[0] != len(thumbnail):
+        raise UnsafeImage("Invalid EXIF thumbnail JPEG boundary")
+
+    return thumbnail
+
+
+def verify_exif_jpeg_thumbnail(before, after):
+    original = exif_jpeg_thumbnail(before)
+    updated = exif_jpeg_thumbnail(after)
+
+    if original is None or updated is None:
+        raise UnsafeImage("Cannot qualify EXIF thumbnail relocation")
+
+    if original != updated:
+        raise UnsafeImage("Embedded EXIF JPEG thumbnail changed")
+
+
+def verify_gopro_metadata_edit(before, after):
+    """Compare both JPEG resources and proprietary container data."""
+    from kim_jpeg_gainmap import inspect_gopro_thumbnail_mpf
+
+    original = inspect_gopro_thumbnail_mpf(before)
+
+    updated = inspect_gopro_thumbnail_mpf(
+        after, require_exact_primary=True
+    )
+
+    for key in ("secondary", "app6", "index"):
+        if original[key] != updated[key]:
+            raise UnsafeImage(
+                "GoPro container preservation failed: " + key
+            )
+
+    if selective_jpeg_core(
+        before[:original["primary_end"]]
+    ) != selective_jpeg_core(
+        after[:updated["primary_end"]]
+    ):
+        raise UnsafeImage("Primary encoded JPEG content changed")
+
+    verify_exif_jpeg_thumbnail(before, after)
+
+
 def selective_webp_core(data):
     """Extract image, color and animation chunks without metadata."""
     if (

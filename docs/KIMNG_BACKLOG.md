@@ -114,31 +114,9 @@ Remaining work is qualified processing and preservation
 of reliably associated resources, with explicit review
 and publication safeguards.
 
-### F06: GIF canvas controls
-
-Correct inherited clipping when selected images have
-different dimensions.
-
-Provide Fit, Fill and Preserve canvas behavior using
-existing compatible animation infrastructure.
-
-Preserve existing animated GIF inputs and avoid silently
-flattening multiple frames.
-
-Review must disclose intended canvas geometry and any
-resizing or cropping.
-
-Validate frame count, timing, loop behavior, canvas
-boundaries and complete decoding.
-
-This item also resolves D01. It is one development task,
-not two independent projects.
-
 ## 2. Confirmed product defects
 
-| ID | Defect | Required correction |
-|---|---|---|
-| D01 | GIF clipping with heterogeneous dimensions | Resolve through F06. |
+No unresolved product defects are currently recorded in this table.
 
 Preserve already accepted behavior.
 
@@ -149,55 +127,6 @@ unless a new defect is demonstrated.
 D03 graphical Collage review enforcement is implemented and
 qualified. Preserve the established noninteractive CLI policy.
 
-### D04: GoPro GPS derivative preservation verification
-
-Status: Confirmed runtime defect; production correction outstanding.
-
-The December 8, 2026 C03 real-fixture qualification admitted the
-previously blocked GoPro JPEG and constructed the approved GPS
-precision-reduction plan.
-
-Production staging produced the approved coordinates and retained
-the opaque MakerNotes digest, decoded image fingerprint and ICC
-profile. Publication was refused.
-
-Two independent verification problems were identified:
-
-1. ExifTool regenerated the IFD1 ThumbnailOffset from 3769 to 3716.
-   The unrelated-metadata verifier treated that structural offset
-   change as a preservation failure.
-2. Direct encoded-data verification rejected trailing bytes after
-   JPEG EOI. Production publication did not reach this check
-   because the earlier metadata verification had already failed.
-
-The original SHA-256, size, atime, mtime, ctime and filesystem
-identity remained unchanged. Collision refusal and private staging
-cleanup passed. No derivative was published.
-
-Required correction:
-
-- Distinguish regenerated structural offsets from meaningful
-  metadata changes without weakening preservation guarantees.
-- Identify the exact trailing JPEG content and preserve or reject
-  it according to its qualified container semantics.
-- Do not simply ignore trailing bytes or suppress validation.
-- Reuse the existing GPS and shared metadata execution backend.
-- Rerun the real fixture and verify approved coordinates, encoded
-  image preservation, opaque MakerNotes, thumbnail content,
-  ICC profiles, unrelated metadata and source attributes.
-- Preserve late-collision refusal and staging cleanup.
-
-Opaque MakerNotes internal semantics remain unknown. Do not
-declare opaque retained content location-free.
-
-The portable regression and 23-test GPS source-integrity suite
-passed. This does not establish real-fixture publication success.
-
-Evidence: natacha audit directory
-/home/coolian/audits/kimng-C03-20261208 and its progress record.
-
-Production correction requires separate scope approval.
-
 ### Native stabilization: December 7, 2026
 
 The previous native correction batch has been implemented
@@ -207,7 +136,8 @@ the principal workflow corrections.
 Accepted or functioning in native testing:
 
 - NA01: Full-resolution HEIC previews in GPS workflows.
-- NA02: GPS reduction of previously blocked GoPro images.
+- NA02: GPS reduction of previously blocked GoPro images;
+  real derivative publication qualified and accepted through D04.
 - NA03: Metadata Compare inventory layout.
 - NA04: Metadata Compare preview size and responsiveness.
 - NA05: Explicit Resize inventory states and ordinary
@@ -223,23 +153,6 @@ evidence. The remaining exceptions and qualification
 obligations are recorded below.
 
 Convert and Compress remain accepted.
-
-#### NA11: GPS workflow action button colors
-
-Status: Implemented; native confirmation outstanding.
-
-Use the established shared workflow button styling for
-Review Changes, Apply Changes and Cancel.
-
-The correction enables workflow_colors in the existing
-GPS dialog consumers. No separate icon implementation
-was introduced.
-
-Acceptance:
-
-- Enabled Review and Apply actions use the green checkmark.
-- Cancel uses the established red X.
-- Existing action behavior and Back navigation remain intact.
 
 #### NA12: Metadata Compare Details action
 
@@ -308,11 +221,7 @@ do not guess which alternative spelling the user intended.
 
 #### Remaining stabilization qualification
 
-- Confirm NA11 through NA14 in installed KDE/Dolphin.
-- Complete real GoPro GPS derivative publication qualification
-  after resolving the separately recorded D04 preservation defects.
-  The portable MakerNotes regression and ordinary GPS integrity
-  checks pass, but the real fixture has not published successfully.
+- Confirm NA12 through NA14 in installed KDE/Dolphin.
 - Confirm PDF review and execution agree for alias
   destinations, masks, mixed eligible/blocked selections
   and exact approved filenames.
@@ -484,6 +393,17 @@ feature unimplemented.
 
 ### Metadata and GPS
 
+- D04: GoPro GPS derivative preservation and publication.
+  Real-fixture production publication and native acceptance
+  completed December 8, 2026. Preserved primary and dependent
+  MPF JPEG content, embedded EXIF thumbnail, proprietary APP6,
+  opaque MakerNotes, ICC profiles, decoded image content and
+  original filesystem attributes. Corrected the invalid primary
+  MPF length only in the private derivative.
+  Opaque retained content is not certified location-free.
+- NA11: Shared GPS workflow action button colors accepted
+  December 8, 2026.
+
 - Metadata Browser.
 - Metadata Compare.
 - Metadata Editor read-only change planner.
@@ -521,6 +441,17 @@ Do not reopen obsolete Recipe schema migrations, earlier
 catalog expansion proposals or existing exchange functionality.
 
 ### Image processing and composition
+
+- D01 / F06: GIF canvas clipping corrected using shared
+  Fit, Fill and Preserve geometry for GIF and APNG.
+  Canvas mode, dimensions and actual frame count are disclosed
+  before publication. Native acceptance completed December 8, 2026.
+- D05: GIF aggregate pixel-cache exhaustion corrected using
+  incremental indexed-frame preparation and assembly.
+  Exact centisecond delays, loop semantics, multi-frame GIF
+  input handling and full-stream validation retained.
+  Focused production rendering and native acceptance
+  completed December 8, 2026.
 
 - D03: Mandatory graphical modern and legacy Collage review.
   Legacy representative preview and approval/cancellation
@@ -568,8 +499,8 @@ catalog expansion proposals or existing exchange functionality.
 - PSD normalization in GIF, APNG and Slideshow.
 - Shared composition cancellation and publication safety.
 
-Outstanding GIF and Collage defects are explicitly listed
-in sections 1 and 2. Do not infer additional feature work
+Previously recorded GIF and graphical Collage defects
+have been resolved. Do not infer additional feature work
 from historical migration milestones.
 
 ### Settings and installation
@@ -596,16 +527,16 @@ Do not reopen these completed implementation programs.
 
 Recommended sequence, subject to separate scope approval:
 
-1. Resolve GIF canvas handling.
-2. Resolve graphical Collage review enforcement.
-3. Implement Metadata Editor writing.
-4. Extend metadata writing to batch operations and qualified
+1. Complete CREATE-03 bounded PDF assembly and compatible
+   CREATE-05 rendering and preparation consolidation.
+2. Implement Metadata Editor writing.
+3. Extend metadata writing to batch operations and qualified
    RAW/XMP sidecar targets.
-5. Restore safe overwrite-originals functionality.
-6. Extend Apple Live Photo processing.
-7. Address individually approved improvement and compatibility
+4. Restore safe overwrite-originals functionality.
+5. Extend Apple Live Photo processing.
+6. Address individually approved improvement and compatibility
    candidates.
-8. Complete remaining release qualification and documentation.
+7. Complete remaining release qualification and documentation.
 
 The existing Metadata/GPS integration and Recipe implementations
 are not prerequisite development projects because they already
@@ -665,7 +596,9 @@ changes before implementation.
 
 ### BC02: Consolidate GPS execution into Python
 
-Status: Implemented and native GPS workflows functioning. Complete GoPro preservation qualification remains under the stabilization acceptance obligations.
+Status: Implemented and native GPS workflows accepted.
+Real GoPro derivative publication qualified and accepted
+through D04 on December 8, 2026.
 
 Move remaining action_location and metadata_publish_one
 processing from kim_all into existing Python metadata
@@ -846,8 +779,10 @@ Measured focused qualification:
 - PDF previews and extraction inventory qualified using a
   two-page synthetic fixture, including cancellation and
   source-attribute preservation.
-- Previously blocked GoPro metadata inspection now succeeds
+- Previously blocked GoPro metadata inspection succeeds
   and retains the expected opaque MakerNotes digest.
+- Subsequent D04 production publication and native acceptance
+  confirmed qualified GoPro GPS derivative preservation.
 - Modified Python compilation, Bash syntax and diff checks
   passed before the stabilization checkpoint.
 
@@ -1086,10 +1021,10 @@ presentation corrections are complete implementation scope.
 
 Remaining development sequence, subject to approval:
 
-1. CREATE-06: isolate and eliminate measured GUI inventory stalls.
-2. CREATE-03: bounded PDF composition and assembly.
-3. CREATE-05: consolidate individually demonstrated compatible
-   rendering and preparation work.
+1. CREATE-03: bounded PDF composition and assembly.
+2. CREATE-05: consolidate individually demonstrated compatible
+   rendering and preparation work alongside CREATE-03.
+3. CREATE-06: isolate and eliminate measured GUI inventory stalls.
 
 Coordinate overlapping cleanup within those assignments.
 Do not implement the same consolidation twice.
@@ -1097,10 +1032,10 @@ Do not implement the same consolidation twice.
 I03 remains the general investigation category for performance
 issues outside these verified creation paths.
 
-The separate D04 GPS publication defect remains outside this
-creation scope.
+D04 GPS publication and NA11 GPS workflow styling have
+been accepted. Neither is outstanding creation work.
 
-Outstanding NA11 through NA14 installed acceptance obligations
+Outstanding NA12 through NA14 installed acceptance obligations
 remain valid until individually confirmed.
 
 Do not initiate another broad automated qualification campaign
