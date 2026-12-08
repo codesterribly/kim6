@@ -767,7 +767,20 @@ deferred unless explicitly authorized.
 
 Metadata Reader, GPS and compatible image-processing consumers
 reuse protected descriptor-opening infrastructure in
-`kim_process.py`.
+`kim_process.py`. Metadata Reader schedules bounded, ordered
+inspections through the shared process helper; each ExifTool
+input uses a protected descriptor and source revalidation.
+Reviewed metadata and GPS writes use the shared staged
+metadata executor and batch accounting in
+`kim_metadata_execution.py`, with operation-specific planners
+and preservation checks remaining in their respective workflows.
+GPS inspection records an opaque MakerNotes digest when ExifTool
+cannot decode the payload; publication must verify preservation.
+The previously blocked GoPro reduction case has focused
+inspection evidence, while full coordinate, pixel, profile and
+unrelated-metadata preservation qualification remains pending.
+HEIC source previews use the shared protected thumbnail path;
+this does not imply general HEIC auxiliary-content preservation.
 
 Compatible eight-field descriptor identities share common
 implementation helpers. Other identity schemas remain distinct
@@ -1495,6 +1508,16 @@ Distinguish source documents, pages and generated outputs.
 Validate all reviewed output mappings, document structure
 and applicable page inventory.
 
+PDF Pages and PDF Extract use `kim_pdf_pages.py` for protected
+PDF input, bounded Poppler execution, cancellation, directory
+identity checks, private staging and collision-safe publication.
+PDF Extract lists embedded images once per selected page range
+and reuses the shared selection, destination and selected-output
+preview controls. Review presents the selected logical directory
+spelling, while planning and publication bind its canonical
+target and directory identity. The NA14 alias presentation
+correction is implemented but awaits native confirmation.
+
 Album, collage, contact sheet and slideshow composition
 retain intentional sequence and layout semantics.
 Partial approval must not invalidate a composed deliverable.
@@ -1610,6 +1633,14 @@ JPEG lossless tools, PDF utilities, SVG renderers, tinycss2,
 bubblewrap and prlimit.
 
 Candidate names are not a verified mandatory dependency list.
+
+The current runtime inventory requires ImageMagick 7 `magick`;
+shared raster inspection invokes `magick identify`, without a
+standalone `identify` executable requirement. Pandoc is a
+maintainer HTML-manual generation tool, not a runtime action
+dependency; installation can use the prebuilt manual without it.
+The former selection-identity process interface is retired;
+current admission uses the active Python planning contract.
 
 ### Addition approval
 
@@ -2906,8 +2937,9 @@ before the installed architecture status is updated.
 
 ### DEV-D existing metadata actions
 
-The implementation candidate routes Strip Metadata and Set creator/copyright/usage
-through the in-process metadata workflow. The existing review planners freeze
+The committed Python implementation routes Strip Metadata and Set
+creator/copyright/usage through the in-process metadata workflow.
+The existing review planners freeze
 the removal mode or field assignments, source and destination. Date writes
 reuse protected copying, stage verification and publication. The original-file
 replacement operation and derivative no-replace publisher remain separate.
@@ -3164,3 +3196,175 @@ repository dead-code removal, or homebase acceptance.
 
 The authoritative outstanding-work inventory is
 `docs/KIMNG_BACKLOG.md`.
+
+## Accepted creation integration: December 8, 2026
+
+This section records the implemented creation integration and
+native stabilization checkpoint. Existing architecture requirements
+remain authoritative; no additional framework is introduced.
+
+### Dispatcher and processing ownership
+
+The creation actions use Python-owned argument handling, source
+qualification, configuration, review, execution and publication.
+
+The shared Bash dispatcher remains a thin entry point for Album,
+Collage, Contact Sheet, Print PDF, TIFF Join, Image Gallery,
+animated GIF/APNG and MP4 Slideshow.
+
+Superseded substantive Bash Collage and Slideshow processing
+routes have been removed.
+
+Headless and graphical invocations retain their respective
+approved execution contracts. Graphical modern and legacy Collage
+invocations require Review Changes.
+
+### Shared creation inventory
+
+InventoryAdmissionWorker performs initial and subsequent filesystem
+admission outside the GUI thread.
+
+Admission uses bounded batches with one outstanding unacknowledged
+batch. Cancellation interrupts worker processing and prevents late
+admission after the owning dialog has stopped.
+
+Source deduplication uses the source filesystem device and inode,
+not destination-entry identity. Existing source identities are
+rechecked for subsequent admission so replaced files and retargeted
+aliases do not leave stale deduplication keys.
+
+Duplicate-only admission avoids unnecessary membership refresh.
+Inspection, thumbnail generation and preview ownership remain
+with the existing shared creation inventory.
+
+CreationInventory owns composition order independently of
+presentation sorting and filtering.
+
+Custom drag initiation and drop handling have one move owner.
+Qt's default post-move source-row cleanup must not remove rows
+already reordered by the inventory.
+
+Reordering retains source membership, inspection results,
+thumbnail identity and the approved composition order.
+
+Native drag-and-drop correction accepted December 8, 2026.
+
+### Readiness and review
+
+Collage and Album consume the established shared creation
+readiness, destination validation and approval infrastructure.
+
+Operation-specific validation remains with the consuming action.
+Blocked sources remain visible but excluded from execution.
+
+Legacy Collage freezes eligible source order and rotation
+assignments before review. Destination changes must not regenerate
+those assignments.
+
+Legacy Collage representative previews reuse the actual production
+renderer with reduced tile dimensions, bounded preview geometry,
+protected source staging and cancellable processing.
+
+Preview rendering does not publish a derivative. Fixed-pixel
+effects can differ proportionally at reduced preview dimensions.
+
+Full-source staging remains part of the preview implementation;
+its aggregate I/O cost has not been qualified at large scale.
+
+### Thumbnail and picker ownership
+
+The shared image picker retains a bounded cache of up to 192
+qualified thumbnails for repeated openings by the same caller.
+
+Compatible creation thumbnails seed that cache. Custom thumbnail
+readers retain isolated cache ownership.
+
+Previously cached pixels must be identity-qualified before display
+in a new picker view. Changed source identities invalidate cached
+pixels; directory navigation does not discard otherwise valid
+cached thumbnails.
+
+Picker cache retention and filename caption presentation received
+native acceptance December 8, 2026.
+
+### Composition progress
+
+Existing composition_stage() and the shared job progress lifecycle
+report completed/total work for measurable processing stages.
+
+Coverage includes TIFF frame inspection, PDF source inspection,
+Contact Sheet geometry planning, Image Gallery image rendering,
+Slideshow preparation and GIF/APNG source inspection.
+
+APNG frame preparation reports actual progress. GIF/APNG encoding
+and verification present explicit stages and available frame
+counts. Opaque encoder operations remain indeterminate rather
+than presenting invented percentages.
+
+Legacy Collage preparation and representative preview rendering
+use cancellable shared progress controls.
+
+Progress callbacks accept both structured percentages and
+message-only indeterminate notifications.
+
+### Shared review presentation
+
+Read-only filenames and destination values remain selectable and
+copyable but do not use editable input-field presentation.
+
+The shared DestinationControls widget sizes read-only path fields
+to their displayed values, subject to available space, and places
+Change Destination adjacent to the path.
+
+Destination changes refresh path geometry even when existing
+signal-blocking behavior is required.
+
+Editable destination controls retain their established layout.
+Destination validation, logical path presentation, source identity
+checks, reviewed target verification and publication contracts
+remain unchanged.
+
+### Qualification and remaining constraints
+
+Native corrections N01 through N06 were accepted on natacha on
+December 8, 2026:
+
+- N01: shared creation drag-and-drop membership preservation.
+- N02: image picker thumbnail cache retention.
+- N03: bounded multiline filename caption presentation.
+- N04: meaningful GIF/APNG progress reporting.
+- N05: selectable read-only review field presentation.
+- N06: compact shared destination layout.
+
+Earlier focused qualification passed 25 Gallery/Collage tests,
+eight Slideshow tests and 23 GPS source-integrity tests. These
+results are not a fresh comprehensive run against every
+subsequent native UI correction.
+
+Legacy graphical Collage approval and cancellation during
+preparation, preview and review passed focused Qt qualification.
+
+Physical source identity deduplication passed focused checks for
+initial admission, subsequent admission, hard links, aliases,
+retargeted aliases and source attribute preservation.
+
+An admission-only measurement before the final deduplication
+correction admitted 5,000 initial and 5,000 additional images.
+Dispatch returned in less than one millisecond, but GUI event-loop
+gaps reached approximately 334 and 612 milliseconds respectively.
+
+The duplicate-only measurement exposed a source-identity defect
+that has since been corrected. Repeat large-scale measurements
+remain outstanding.
+
+These measurements exclude actual image decoding and thumbnail
+generation. They do not establish complete 10,000-image workflow
+qualification.
+
+Bounded PDF assembly, further demonstrated rendering reuse and
+measured large-inventory GUI stalls remain active development
+work under the authoritative backlog.
+
+Historical Qt smoke-test incompatibilities remain qualification
+debt. They are not justification for another standalone broad
+test-maintenance campaign.

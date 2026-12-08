@@ -34,14 +34,14 @@ def pump_until(predicate, message, seconds=8):
 
 
 def inspected(dialog):
-    pump_until(lambda: dialog.ordered.worker is None and not dialog.ordered.counts()[2],
+    pump_until(lambda: (not dialog.ordered._initial_admission and dialog.ordered.admission_worker is None and (dialog.ordered.worker is None and not dialog.ordered.counts()[2])),
                'Source inspection did not settle')
 
 
 def close(dialog):
     dialog.close()
-    pump_until(lambda: dialog.ordered.worker is None and dialog.ordered.thumbnail_worker is None
-               and not dialog.isVisible(), 'Dialog did not close cleanly')
+    pump_until(lambda: (not dialog.ordered._initial_admission and dialog.ordered.admission_worker is None and (dialog.ordered.worker is None and dialog.ordered.thumbnail_worker is None
+               and not dialog.isVisible())), 'Dialog did not close cleanly')
     assert not dialog.ordered.thumbnail_timer.isActive()
     if isinstance(dialog, ui.AnimatedImageDialog):
         assert not dialog.preview_timer.isActive()
@@ -162,10 +162,10 @@ def main():
             widget = dialog.ordered
             assert widget.images.dragDropMode() == QAbstractItemView.InternalMove
             initial = widget.ordered_paths()
-            widget.images.setCurrentRow(0)
+            widget.images.select_path(widget.ordered_paths()[0])
             for event_type in (QEvent.KeyPress, QEvent.KeyRelease):
                 app.sendEvent(widget.images, QKeyEvent(event_type, Qt.Key_Down, Qt.NoModifier))
-            assert widget.images.currentRow() == 1  # keyboard selection
+            assert widget.ordered_paths().index(widget.images.current_path()) == 1  # keyboard selection
             widget.up_button.click()
             assert widget.ordered_paths() == initial[::-1]
             widget.down_button.click()
@@ -183,15 +183,17 @@ def main():
                 ui.choose_images = original_picker
             inspected(dialog)
             assert picker_calls and widget.ordered_paths() == [*initial, paths[2]]
-            widget.images.setCurrentRow(1)
+            widget.images.select_path(widget.ordered_paths()[1])
             widget.remove_button.click()
             assert widget.ordered_paths() == [initial[0], paths[2]]
             # The view's internal drag/drop uses this model move and rowsMoved.
             model = widget.images.model()
             assert model.moveRows(QModelIndex(), 1, 1, QModelIndex(), 0)
             assert widget.ordered_paths() == [paths[2], initial[0]]
-            assert all(widget.images.item(i).toolTip().startswith(widget.ordered_paths()[i])
-                       for i in range(widget.images.count()))
+            assert all(
+                widget.items[path].toolTip(0).startswith(path)
+                for path in widget.ordered_paths()
+            )
 
         # Sequence, decoded pixels, interval changes and controls.
         a.delay.setValue(600)  # deterministic manual ticks below, no wall-clock races
@@ -323,7 +325,9 @@ def main():
         # Removed/re-added paths must not receive results belonging to old rows.
         race = ui.AnimatedImageDialog(directory, paths[:1])
         race.show()
-        race.ordered.images.setCurrentRow(0)
+        pump_until(lambda: not race.ordered._initial_admission and race.ordered.admission_worker is None,
+                   'Initial race-test admission did not settle')
+        race.ordered.images.select_path(race.ordered.ordered_paths()[0])
         race.ordered.remove_button.click()
         race.ordered.add_paths(paths[:1])
         inspected(race)

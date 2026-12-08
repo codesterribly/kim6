@@ -1,6 +1,6 @@
 # KIMng development backlog
 
-Last reconciled: December 7, 2026
+Last reconciled: December 8, 2026
 
 ## Authority and maintenance
 
@@ -139,7 +139,6 @@ not two independent projects.
 | ID | Defect | Required correction |
 |---|---|---|
 | D01 | GIF clipping with heterogeneous dimensions | Resolve through F06. |
-| D03 | Graphical Collage CLI review bypass | Route graphical modern and legacy Collage invocations through mandatory Review Changes. |
 
 Preserve already accepted behavior.
 
@@ -147,8 +146,57 @@ Collage shuffle ordering and frozen execution have received
 focused qualification. Do not reopen shuffle implementation
 unless a new defect is demonstrated.
 
-D03 concerns graphical invocations. It does not authorize
-changing the established noninteractive CLI policy.
+D03 graphical Collage review enforcement is implemented and
+qualified. Preserve the established noninteractive CLI policy.
+
+### D04: GoPro GPS derivative preservation verification
+
+Status: Confirmed runtime defect; production correction outstanding.
+
+The December 8, 2026 C03 real-fixture qualification admitted the
+previously blocked GoPro JPEG and constructed the approved GPS
+precision-reduction plan.
+
+Production staging produced the approved coordinates and retained
+the opaque MakerNotes digest, decoded image fingerprint and ICC
+profile. Publication was refused.
+
+Two independent verification problems were identified:
+
+1. ExifTool regenerated the IFD1 ThumbnailOffset from 3769 to 3716.
+   The unrelated-metadata verifier treated that structural offset
+   change as a preservation failure.
+2. Direct encoded-data verification rejected trailing bytes after
+   JPEG EOI. Production publication did not reach this check
+   because the earlier metadata verification had already failed.
+
+The original SHA-256, size, atime, mtime, ctime and filesystem
+identity remained unchanged. Collision refusal and private staging
+cleanup passed. No derivative was published.
+
+Required correction:
+
+- Distinguish regenerated structural offsets from meaningful
+  metadata changes without weakening preservation guarantees.
+- Identify the exact trailing JPEG content and preserve or reject
+  it according to its qualified container semantics.
+- Do not simply ignore trailing bytes or suppress validation.
+- Reuse the existing GPS and shared metadata execution backend.
+- Rerun the real fixture and verify approved coordinates, encoded
+  image preservation, opaque MakerNotes, thumbnail content,
+  ICC profiles, unrelated metadata and source attributes.
+- Preserve late-collision refusal and staging cleanup.
+
+Opaque MakerNotes internal semantics remain unknown. Do not
+declare opaque retained content location-free.
+
+The portable regression and 23-test GPS source-integrity suite
+passed. This does not establish real-fixture publication success.
+
+Evidence: natacha audit directory
+/home/coolian/audits/kimng-C03-20261208 and its progress record.
+
+Production correction requires separate scope approval.
 
 ### Native stabilization: December 7, 2026
 
@@ -261,11 +309,10 @@ do not guess which alternative spelling the user intended.
 #### Remaining stabilization qualification
 
 - Confirm NA11 through NA14 in installed KDE/Dolphin.
-- Complete automated GPS reduction preservation
-  qualification using the previously blocked GoPro fixture.
-  Verify approved coordinates, opaque MakerNotes digest,
-  encoded image content, ICC profiles, unrelated metadata,
-  original source attributes and safe publication.
+- Complete real GoPro GPS derivative publication qualification
+  after resolving the separately recorded D04 preservation defects.
+  The portable MakerNotes regression and ordinary GPS integrity
+  checks pass, but the real fixture has not published successfully.
 - Confirm PDF review and execution agree for alias
   destinations, masks, mixed eligible/blocked selections
   and exact approved filenames.
@@ -409,6 +456,15 @@ Existing deferred test maintenance:
 - Historical Compression navigation presentation assertions.
 - Six verified pre-existing Settings test failures.
 - Remaining obsolete Bash-oriented test fixtures.
+- December 8, 2026 creation Qt smoke-test debt:
+  ordered-animation model.moveRows assertion, creation-workflow
+  selection-count assertion and PSD advisory filtering assertion.
+  The PSD case suppresses a stale IPTC digest diagnostic;
+  determine whether this reflects an intended existing policy
+  or a runtime defect before changing either code or assertions.
+- Retain the passing focused Gallery/Collage, Slideshow and
+  GPS qualification evidence. Do not represent it as a fresh
+  complete-suite pass after subsequent native UI edits.
 
 Do not schedule standalone test-repair campaigns merely
 to clear historical failures.
@@ -465,6 +521,27 @@ Do not reopen obsolete Recipe schema migrations, earlier
 catalog expansion proposals or existing exchange functionality.
 
 ### Image processing and composition
+
+- D03: Mandatory graphical modern and legacy Collage review.
+  Legacy representative preview and approval/cancellation
+  lifecycles received focused Qt qualification.
+- CREATE-01: Python-owned creation dispatch and processing;
+  superseded substantive Bash Collage and Slideshow routes removed.
+- CREATE-02: Shared creation readiness and destination validation,
+  including Collage and Album integration.
+- CREATE-04: Structured composition progress for the identified
+  measurable stages, including GIF/APNG native acceptance.
+- CREATE-06 admission component: asynchronous initial and
+  subsequent admission, bounded batch delivery, cancellation,
+  physical source identity deduplication and duplicate-only
+  refresh elimination. Remaining measured GUI stalls are
+  retained in the active CREATE-06 assignment.
+- December 8, 2026 native corrections N01 through N06:
+  shared drag-and-drop membership preservation, picker thumbnail
+  cache retention, long filename captions, animation progress,
+  selectable read-only review values and compact destination
+  presentation. All six accepted on natacha.
+
 
 - BC01: Obsolete conversion preview removed. 163 runtime lines eliminated.
   Active conversion encoder preserved byte-for-byte.
@@ -819,10 +896,12 @@ only concise completion records in Section 7.
 
 ## 11. Remaining creation architecture work
 
-Reconciled December 7, 2026 against committed source on
-recovery/kim-all at:
+Reconciled December 8, 2026 against the accumulated
+natacha working-tree implementation, focused qualification
+reports and native acceptance of corrections N01 through N06.
 
-89df1feabf41c726665348e749285805ad15867b
+Committed recovery/kim-all remains the shared baseline;
+the accepted working-tree changes have not yet been checkpointed.
 
 The complete working tree on natacha remains authoritative.
 Revalidate definitions, callers and concurrent edits before
@@ -844,95 +923,13 @@ required.
 
 | ID | Work | Implementation status |
 |---|---|---|
-| CREATE-01 | Dispatcher consolidation | Required |
-| CREATE-02 | Shared readiness and validation | Partial |
 | CREATE-03 | Scalable PDF processing | Required |
-| CREATE-04 | Structured progress reporting | Partial |
 | CREATE-05 | Preview and image preparation reuse | Partial |
-| CREATE-06 | Redundant processing and dead code | Required |
+| CREATE-06 | Measured GUI stalls and remaining redundant processing | Partial |
 
-### CREATE-01: Complete dispatcher consolidation
 
-Status: Required.
 
-Verified committed source:
 
-- kim_all:1334 onward retains substantial Collage argument
-  processing and legacy rendering routes.
-- kim_all:3728 onward retains Slideshow argument parsing,
-  source qualification, validation, sorting and destination
-  handling.
-- kim_all:3784 invokes collect_publication_inputs() before
-  Slideshow dispatch.
-- kim_all:4034-4056 synchronously invokes the common
-  kim_selection.py inspection process before dispatch.
-
-Interactive Collage already bypasses redundant Bash
-publication qualification. Preserve that working correction.
-
-The claim that the interactive route still creates an
-unnecessary workspace requires execution-path verification
-before any workspace-related removal.
-
-Remaining work:
-
-- Move substantive creation processing into existing Python
-  entry points.
-- Consolidate compatible argument validation, selection
-  admission, destination handling and source qualification.
-- Eliminate redundant pre-dialog work without removing
-  authoritative source validation.
-- Preserve selection ordering, explicit options and
-  established noninteractive CLI behavior.
-- Enforce mandatory review for graphical invocations.
-- Coordinate with D03 rather than implementing a second
-  graphical Collage review fix.
-
-Acceptance:
-
-- Bash dispatches; Python owns processing.
-- Native first-paint and admission latency are measured
-  separately.
-- No duplicate synchronous qualification remains where the
-  existing Python inventory already provides that contract.
-- Approved ordering, options, output and source safety remain.
-
-### CREATE-02: Consolidate readiness and validation
-
-Status: Partially implemented.
-
-Existing shared infrastructure in kim_create_dialog.py:
-
-- update_creation_readiness(), line 2067.
-- approve_creation_target(), line 2154.
-- review_creation_file(), line 2175.
-
-Album and Contact Sheet already consume shared creation
-infrastructure.
-
-Collage still independently handles selection readiness,
-geometry errors, destination availability and action
-enablement in kim_collage_dialog.py:update_selection(),
-beginning at line 595 in the inspected revision.
-
-Remaining work:
-
-- Integrate Collage and any other verified compatible
-  consumers with established shared readiness and
-  destination validation.
-- Remove superseded local readiness logic.
-- Preserve operation-specific geometry requirements,
-  inline errors, inspection states and exclusion handling.
-- Retain the approved 200-image Collage limit.
-- Preserve exact approved composition order.
-
-Acceptance:
-
-- Compatible readiness behavior has one shared owner.
-- Blocked images remain visible and excluded.
-- Eligible images can proceed independently.
-- Pending inspection and invalid destinations block review.
-- No extra readiness framework or one-off dialog is added.
 
 ### CREATE-03: Scalable PDF processing
 
@@ -985,43 +982,7 @@ Acceptance:
 This is not the already implemented PDF Pages/PDF Extract
 process-consolidation work under BC04 and BC05.
 
-### CREATE-04: Complete structured progress reporting
 
-Status: Partially implemented.
-
-Existing composition_stage() and shared job progress
-infrastructure already support measurable progress.
-
-The committed implementation retains supplied progress
-and already reports counts for several preparation and
-rendering stages.
-
-Remaining text-only stages verified in kim_composition.py:
-
-- TIFF input frame inspection: line 503.
-- PDF input frame inspection: line 972.
-- Contact Sheet geometry planning: line 1307.
-- Web Gallery image rendering: line 2247.
-- Slideshow image preparation: line 3372.
-
-Remaining work:
-
-- Report completed and total sources or images for these
-  measurable stages using the existing adapter.
-- Preserve stage transitions, cancellation and completion
-  accounting.
-- Coalesce progress events for large selections.
-- Keep genuinely unmeasurable stages indeterminate.
-- Do not invent percentages from elapsed time.
-
-Acceptance:
-
-- Correct completed/total values for each measurable stage.
-- Progress does not regress or falsely report completion.
-- Existing shared job dialog and Slideshow encoding
-  progress remain intact.
-
-No progress-dialog redesign is authorized.
 
 ### CREATE-05: Preview and image preparation reuse
 
@@ -1058,75 +1019,93 @@ Acceptance:
 - No competing preview framework is introduced.
 - Measure actual avoided processing and runtime changes.
 
-### CREATE-06: Remove redundant processing and dead code
+### CREATE-06: Measured GUI stalls and remaining redundant processing
 
-Status: Required.
+Status: Partially implemented.
 
-Confirmed initial admission issue:
+Completed:
 
-kim_create_dialog.py:add_initial_paths(), line 997,
-schedules admission through QTimer.singleShot(0, self, admit).
+- Shared asynchronous initial and subsequent admission.
+- Bounded outstanding batch delivery and cancellation.
+- Source device/inode identity deduplication.
+- Revalidation of existing identities during subsequent admission.
+- Duplicate-only admission avoids membership refresh.
+- Native drag-and-drop and picker cache corrections.
 
-The callback still invokes synchronous add_paths(), beginning
-at line 1020, on the GUI thread.
+Measured remaining issue:
 
-add_paths() performs filesystem identity checks, inventory
-admission, row insertion and membership refresh.
+An admission-only measurement on December 8, 2026, before the
+final source-identity correction, recorded:
 
-Deferring work until after construction does not make
-admission asynchronous.
+| Operation | Admission duration | Maximum GUI event-loop gap |
+|---|---:|---:|
+| Initial 5,000 images | 752 ms | 334 ms |
+| Additional 5,000 images | 1,062 ms | 612 ms |
+| Duplicate admission | 732 ms | 669 ms |
+
+Dispatch returned in approximately 0.09 to 0.30 milliseconds.
+
+The duplicate admission also exposed incorrect use of a
+destination-entry identity helper for source deduplication.
+That defect has been corrected and focused identity checks pass.
+Duplicate-only full membership refresh has also been removed.
+
+Repeat scale measurements are outstanding. The earlier results
+exclude image decoding, thumbnail preparation and actual rendering.
 
 Remaining work:
 
-- Move expensive filesystem admission into compatible
-  bounded worker infrastructure.
-- Keep GUI inventory insertion incremental and coalesced.
-- Preserve source ordering and physical identity
-  deduplication.
-- Avoid repeated full-inventory scans and unnecessary
-  recalculation on individual image state changes.
-- Identify and remove redundant source verification and
-  destination qualification only where the existing
-  authoritative observations remain sufficient.
-- Investigate large mixed-format batches, native HEIC
-  decoding and protected preview memory consumption.
-- Audit legacy creation helpers and superseded startup
-  corrections.
-- Retain independently useful changes.
-- Remove unsuccessful corrections that accumulated without
-  solving the measured problem.
-- Include creation modules in targeted runtime duplication,
-  dead-code and dependency review.
+- Measure final sorting, row insertion and membership refresh
+  independently before making further performance changes.
+- Eliminate demonstrated full-inventory GUI stalls.
+- Keep incremental counters, bounded viewport work and
+  coalesced presentation updates.
+- Avoid repeated full-inventory scans where authoritative
+  transaction-local observations remain sufficient.
+- Investigate measured large mixed-format processing costs.
+- Audit remaining redundant processing and dead helpers only
+  within the approved creation scope.
+- Preserve source identity, inspection, cancellation and review
+  guarantees.
+- Remove superseded code rather than accumulating competing
+  implementations.
 
 Acceptance:
 
-- Measure dispatch, first paint, admission and inspection
-  separately.
-- Demonstrate responsive large-inventory admission and
-  cancellation.
-- Record actual runtime code and subprocess reductions.
-- No unsafe removal of source integrity, late destination
-  verification or publication checks.
+- Responsive initial and subsequent large-inventory admission.
+- Correct order, membership and deduplication.
+- Measured GUI event-loop responsiveness, not merely fast dispatch.
+- Safe cancellation and no late worker updates.
+- Native KDE/Dolphin acceptance.
 - No unrelated refactoring.
 
 ### Creation work sequencing and scope boundaries
 
-Recommended implementation sequence, subject to approval:
+The accepted dispatcher, readiness, progress and native
+presentation corrections are complete implementation scope.
 
-1. CREATE-01 and the related D03 graphical dispatch boundary.
-2. CREATE-02 shared readiness integration.
-3. CREATE-06 measured admission and redundant-work correction.
-4. CREATE-03 bounded PDF composition.
-5. CREATE-04 remaining measurable progress stages.
-6. CREATE-05 individually demonstrated rendering reuse.
+Remaining development sequence, subject to approval:
 
-CREATE-06 cleanup findings may be resolved within the
-other approved CREATE assignments when they concern the
-same execution path. Avoid implementing the same cleanup
-twice.
+1. CREATE-06: isolate and eliminate measured GUI inventory stalls.
+2. CREATE-03: bounded PDF composition and assembly.
+3. CREATE-05: consolidate individually demonstrated compatible
+   rendering and preparation work.
 
-I03 remains the general investigation category for
-performance issues outside these verified creation paths.
+Coordinate overlapping cleanup within those assignments.
+Do not implement the same consolidation twice.
 
-These entries are not authorization for a system-wide
-optimization campaign or wholesale creation UI redesign.
+I03 remains the general investigation category for performance
+issues outside these verified creation paths.
+
+The separate D04 GPS publication defect remains outside this
+creation scope.
+
+Outstanding NA11 through NA14 installed acceptance obligations
+remain valid until individually confirmed.
+
+Do not initiate another broad automated qualification campaign
+solely to repair historical test infrastructure.
+
+These entries do not authorize a system-wide optimization
+campaign, wholesale UI redesign, unrelated development,
+commits or pushes.

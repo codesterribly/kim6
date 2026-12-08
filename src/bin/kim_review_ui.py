@@ -11,10 +11,24 @@ from kim_destination import validate_shared_directory
 from kim_dialog_buttons import style_button, style_button_box
 
 
+def style_read_only_field(field):
+    """Keep exact values selectable without suggesting editability."""
+    field.setReadOnly(True)
+    field.setFrame(False)
+    field.setStyleSheet(
+        "QLineEdit {"
+        " background: transparent;"
+        " border: none;"
+        " padding: 3px 4px;"
+        "}"
+    )
+    field.setCursor(Qt.IBeamCursor)
+    return field
+
+
 def exact_field(layout, caption):
     label = QLabel(caption)
-    field = QLineEdit()
-    field.setReadOnly(True)
+    field = style_read_only_field(QLineEdit())
     field.setAccessibleName(caption)
     label.setBuddy(field)
     layout.addWidget(label)
@@ -463,16 +477,48 @@ class DestinationControls(QWidget):
 
         path_row = QHBoxLayout()
         self.entry = QLineEdit()
-        self.entry.setReadOnly(not editable)
+        if not editable:
+            style_read_only_field(self.entry)
         self.entry.setAccessibleName('Shared destination directory')
         self.feedback.setBuddy(self.entry)
-        path_row.addWidget(self.entry, 1)
+        if editable:
+            path_row.addWidget(self.entry, 1)
+        else:
+            from PySide6.QtWidgets import QSizePolicy
+
+            self.entry.setMinimumWidth(0)
+            self.entry.setSizePolicy(
+                QSizePolicy.Expanding,
+                QSizePolicy.Fixed,
+            )
+            path_row.addWidget(self.entry, 1)
+
+            def fit_read_only_path(*_):
+                metrics = self.entry.fontMetrics()
+                margins = self.entry.textMargins()
+
+                width = (
+                    metrics.horizontalAdvance(self.entry.text())
+                    + margins.left()
+                    + margins.right()
+                    + 20
+                )
+
+                self.entry.setMaximumWidth(max(0, width))
+                self.entry.updateGeometry()
+
+            self.entry.textChanged.connect(fit_read_only_path)
+            self._fit_read_only_path = fit_read_only_path
 
         self.choose = QPushButton('Change Destination…')
         self.choose.setAutoDefault(False)
         self.choose.setIcon(QIcon.fromTheme('document-open-folder'))
         self.choose.clicked.connect(self.choose_directory)
         path_row.addWidget(self.choose)
+
+        if not editable:
+            path_row.addStretch(0)
+
         layout.addLayout(path_row)
 
         self.set_current(directory)
@@ -491,6 +537,10 @@ class DestinationControls(QWidget):
                 set_exact(self.entry, directory)
             finally:
                 self.entry.blockSignals(blocked)
+        fit_path = getattr(self, '_fit_read_only_path', None)
+        if fit_path is not None:
+            fit_path()
+
         self.beside.setVisible(self.allow_beside and bool(directory))
         self.feedback.setText(
             'Destination:' if directory
@@ -528,6 +578,10 @@ class DestinationControls(QWidget):
                     set_exact(self.entry, selected)
                 finally:
                     self.entry.blockSignals(blocked)
+                fit_path = getattr(self, '_fit_read_only_path', None)
+                if fit_path is not None:
+                    fit_path()
+
                 self.beside.setVisible(self.allow_beside and bool(selected))
                 # Always invalidate prior approval before validation/submit.
                 self.edited.emit()

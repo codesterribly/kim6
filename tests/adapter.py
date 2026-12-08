@@ -240,13 +240,6 @@ def main():
             env=dict(os.environ, PATH=os.defpath),
         ).returncode
 
-    if tool == "identify" and args == ["-list", "format"]:
-        return subprocess.run(
-            real_inspection_command(args),
-            timeout=12,
-            env=dict(os.environ, PATH=os.defpath),
-        ).returncode
-
     response = plan["responses"].get(tool)
     counter_name = tool
     for argument, routed in plan.get("routes", {}).get(tool, {}).items():
@@ -254,6 +247,12 @@ def main():
             response = routed
             counter_name += "." + hashlib.sha256(argument.encode()).hexdigest()[:12]
             break
+    if tool == "identify" and args == ["-list", "format"] and response is None:
+        return subprocess.run(
+            real_inspection_command(args),
+            timeout=12,
+            env=dict(os.environ, PATH=os.defpath),
+        ).returncode
     # Profile validation is independent of scripted metadata producers.
     profile_query = ["-j", "-b", "-f", "-a", "-G1:4", "-ICC_Profile", "--"]
     if tool == "exiftool" and args[:-1] == profile_query and "-ICC_Profile" not in plan.get("routes", {}).get(tool, {}):
@@ -434,6 +433,8 @@ def main():
     # Protected Convert and Compression image inspection.
     # Accept only the canonical stdin command. Preserve explicit
     # decoder fault injection and reject unrelated invocations.
+    # Shared protected ImageMagick inspection transport.
+    # Scripted responses retain precedence over real inspection.
     if (
         tool == "identify"
         and response is None
@@ -441,19 +442,48 @@ def main():
         and args[0] == "-regard-warnings"
         and args[1] in ("-ping", "+ping")
         and args[2] == "-format"
-        and args[3] in ("%m|%w|%h\n", "%m|%w|%h\\n")
+        and args[3].replace("\\n", "\n") in (
+            "%m|%w|%h\n",
+            "%m|%w|%h|%n\n",
+            "%m|%w|%h|%n|%[orientation]\n",
+        )
         and args[4] == "-"
     ):
-        fixture = owned(os.readlink("/proc/self/fd/0"))
+        import fcntl
+        import stat
 
-        if not fixture.is_file():
+        descriptor = sys.stdin.fileno()
+        info = os.fstat(descriptor)
+
+        if not stat.S_ISREG(info.st_mode):
+            raise ValueError(
+                "Image inspection requires a regular fixture"
+            )
+
+        if not (
+            hasattr(os, "O_NOATIME")
+            and fcntl.fcntl(descriptor, fcntl.F_GETFL)
+                & os.O_NOATIME
+        ):
+            raise ValueError(
+                "Image inspection requires protected stdin"
+            )
+
+        fixture = owned(
+            os.readlink("/proc/self/fd/0")
+        )
+
+        if (
+            not fixture.is_file()
+            or not os.path.samestat(info, fixture.stat())
+        ):
             raise ValueError(
                 "Image inspection requires an owned regular fixture"
             )
 
         limit = 8 * 1024**2
 
-        if fixture.stat().st_size > limit:
+        if info.st_size > limit:
             raise ValueError(
                 "Image inspection fixture exceeds test bound"
             )
@@ -465,18 +495,19 @@ def main():
                 "Empty or oversized image inspection fixture"
             )
 
-        executable = shutil.which("magick", path=os.defpath)
-
-        if not executable:
-            raise ValueError(
-                "Installed ImageMagick identify is unavailable"
-            )
-
         completed = subprocess.run(
-            real_inspection_command([*args]),
+            real_inspection_command([
+                "-limit", "width", "16384",
+                "-limit", "height", "16384",
+                "-limit", "memory", "192MiB",
+                "-limit", "map", "0",
+                "-limit", "disk", "0",
+                "-limit", "thread", "1",
+                *args,
+            ]),
             input=payload,
             capture_output=True,
-            timeout=10,
+            timeout=20,
             env=dict(
                 os.environ,
                 PATH=os.defpath,
@@ -976,6 +1007,7 @@ def real_gallery_collage_tool(tools, tool, args):
     )
     def is_private_stage(path):
         return any(parent.name.startswith('.kimng-stage.') for parent in path.parents)
+
     if tool == 'identify':
         valid = (len(args) == 5 and args[:3] == ['-regard-warnings', '-format', '%m|%w|%h|%T|%n|%#\\n']
                  and args[3] == '--')

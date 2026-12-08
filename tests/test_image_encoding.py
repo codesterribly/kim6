@@ -13,6 +13,22 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src/bin'))
 from kim_image_encoding import FormatRegistry
 
 
+class IdentifyAdapterTests(unittest.TestCase):
+    def test_scripted_logical_identify_format_list_takes_precedence(self):
+        from support import Workspace
+
+        workspace = Workspace()
+        self.addCleanup(workspace.close)
+        workspace.respond('identify', stdout='injected format failure\n', status=37)
+
+        result = subprocess.run(
+            [str(workspace.bin / 'magick'), 'identify', '-list', 'format'],
+            env=workspace.env, capture_output=True, text=True,
+        )
+        self.assertEqual(result.returncode, 37)
+        self.assertEqual(result.stdout, 'injected format failure\n')
+
+
 class RegistryTests(unittest.TestCase):
     def test_layouts_coder_markers_read_write_and_malformed_rows(self):
         registry = FormatRegistry.parse(

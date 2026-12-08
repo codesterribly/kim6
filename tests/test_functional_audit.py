@@ -129,59 +129,41 @@ sys.exit(controller.main(sys.argv[3:]))
                 self.assertEqual(good.read_bytes(), b'not a picture')
 
     def test_duplicate_preflight_policy_is_action_specific(self):
-        from kim_preview import identity
+        from kim_preview import build_plan
         from kim_selection import dispatcher_arguments
 
         source = self.root / 'ordinary.jpg'
         other = self.root / 'other.jpg'
-
         source.write_bytes(b'unchanged input')
         other.write_bytes(b'distinct input')
 
-        # The ordered selection boundary must preserve deliberate
-        # repetitions and their original positions.
-        arguments = [
-            '--',
-            str(source),
-            str(other),
-            str(source),
-        ]
-
-        status, selected = dispatcher_arguments(
-            'animate', arguments
-        )
-
+        # The dispatcher preserves repetitions and their original positions.
+        arguments = ['--', str(source), str(other), str(source)]
+        status, selected = dispatcher_arguments('animate', arguments)
         self.assertEqual(status, 'ok')
         self.assertEqual(selected, arguments)
-        self.assertEqual(selected.count(str(source)), 2)
 
-        # Actions requiring unique source identities use the
-        # canonical identity rejection boundary.
-        self.assertEqual(
-            identity(str(source))[:2],
-            identity(str(source))[:2],
-        )
+        # Rename admission requires independent physical sources. The first
+        # source remains eligible, while its repeated selection is blocked.
+        config = {'method': 'addprefix', 'value': 'new-'}
+        plan = build_plan('rename', 'create', selected[1:], config)
+        self.assertEqual([entry['status'] for entry in plan['entries']],
+                         ['change', 'change', 'error'])
+        self.assertIn('same source identity', plan['entries'][2]['error'])
 
-        self.assertNotEqual(
-            identity(str(source))[:2],
-            identity(str(other))[:2],
-        )
+        distinct = build_plan('rename', 'create', [str(source), str(other)], config)
+        self.assertEqual([entry['status'] for entry in distinct['entries']],
+                         ['change', 'change'])
 
         alias = self.root / 'alias.jpg'
         os.link(source, alias)
-
-        # Reviewed independent sources reject hard-linked
-        # files rather than permitting ambiguous publication.
-        with self.assertRaises((OSError, ValueError)):
-            identity(str(alias))
-
-        self.assertEqual(
-            source.read_bytes(), b'unchanged input'
-        )
-
-        self.assertEqual(
-            other.read_bytes(), b'distinct input'
-        )
+        aliased = build_plan('rename', 'create', [str(source), str(alias)], config)
+        self.assertEqual([entry['status'] for entry in aliased['entries']],
+                         ['error', 'error'])
+        self.assertTrue(all('hard links' in entry['error']
+                            for entry in aliased['entries']))
+        self.assertEqual(source.read_bytes(), b'unchanged input')
+        self.assertEqual(other.read_bytes(), b'distinct input')
 
     @unittest.skipUnless(shutil.which('magick') and shutil.which('identify'),
                          'ImageMagick 7 is required for the resize fixture')

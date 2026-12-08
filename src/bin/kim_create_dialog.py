@@ -671,6 +671,7 @@ class CreationInventory(QTreeWidget):
     def can_reorder(self):
         return (
             self.editable
+            and not getattr(self.owner, "_initial_admission", False)
             and self.sort_kind == "composition"
             and not self.status_filter.currentData()
         )
@@ -700,8 +701,37 @@ class CreationInventory(QTreeWidget):
         self.configure_reordering()
         self.order_changed.emit()
 
+
+    def startDrag(self, supported_actions):
+        """The inventory owns the move; Qt must not delete source rows."""
+        from PySide6.QtGui import QDrag
+
+        if not self.can_reorder() or not self.selected_paths():
+            return
+
+        indexes = self.selectedIndexes()
+
+        if not indexes:
+            return
+
+        mime = self.model().mimeData(indexes)
+
+        if mime is None:
+            return
+
+        drag = QDrag(self)
+        drag.setMimeData(mime)
+
+        # The custom dropEvent updates composition order directly.
+        # Do not invoke QAbstractItemView.startDrag, whose successful
+        # MoveAction cleanup can remove the already-reordered rows.
+        drag.exec(Qt.MoveAction, Qt.MoveAction)
+
     def dropEvent(self, event):
-        if not self.can_reorder():
+        if (
+            not self.can_reorder()
+            or event.source() is not self
+        ):
             event.ignore()
             return
 
@@ -881,6 +911,112 @@ class CreationInventory(QTreeWidget):
         return visible
 
 
+class InventoryAdmissionWorker(QThread):
+    """Resolve admission identities with one outstanding GUI batch."""
+
+    batch_ready = Signal(object)
+    failed = Signal(str)
+
+    def __init__(
+        self, paths, existing_paths, *,
+        limit=None, batch_size=128, parent=None,
+    ):
+        super().__init__(parent)
+
+        from threading import Event
+
+        self.paths = tuple(paths)
+        self.existing_paths = set(existing_paths)
+        self.limit = limit
+        self.batch_size = max(1, int(batch_size))
+        self._batch_consumed = Event()
+
+    def acknowledge_batch(self):
+        self._batch_consumed.set()
+
+    def emit_batch(self, batch):
+        if self.isInterruptionRequested():
+            return False
+
+        self._batch_consumed.clear()
+        self.batch_ready.emit(tuple(batch))
+
+        while not self._batch_consumed.wait(0.025):
+            if self.isInterruptionRequested():
+                return False
+
+        return not self.isInterruptionRequested()
+
+    def run(self):
+        from kim_preview import logical_absolute
+
+        def source_key(path):
+            info = os.stat(path)
+            return info.st_dev, info.st_ino
+
+        known_keys = set()
+        admitted = 0
+        batch = []
+
+        try:
+            # Identities belong to this admission transaction.
+            # Recheck existing entries off the GUI thread so a
+            # replaced file or retargeted alias cannot leave a
+            # persistent stale deduplication key.
+            for path in self.existing_paths:
+                if self.isInterruptionRequested():
+                    return
+
+                try:
+                    known_keys.add(source_key(path))
+                except (OSError, ValueError):
+                    continue
+
+            for input_path in self.paths:
+                if self.isInterruptionRequested():
+                    return
+
+                if (
+                    self.limit is not None
+                    and admitted >= self.limit
+                ):
+                    break
+
+                path = logical_absolute(input_path)
+
+                if path in self.existing_paths:
+                    continue
+
+                try:
+                    key = source_key(path)
+                except (OSError, ValueError):
+                    key = None
+
+                if key is not None and key in known_keys:
+                    continue
+
+                self.existing_paths.add(path)
+
+                if key is not None:
+                    known_keys.add(key)
+
+                batch.append(path)
+                admitted += 1
+
+                if len(batch) >= self.batch_size:
+                    if not self.emit_batch(batch):
+                        return
+
+                    batch.clear()
+
+            if batch:
+                self.emit_batch(batch)
+
+        except Exception as exc:
+            if not self.isInterruptionRequested():
+                self.failed.emit(str(exc))
+
+
 class OrderedImages(QWidget):
     """One ordered selection with inspection and bounded asynchronous thumbnails.
 
@@ -922,6 +1058,9 @@ class OrderedImages(QWidget):
         self.preview_items = {}
         self.loading_large_preview = False
         self.unavailable = set()
+        self.admission_worker = None
+        self._initial_admission = False
+        self.admission_error = None
         self.worker = None
         self.thumbnail_worker = None
         self.stopped = False
@@ -994,77 +1133,148 @@ class OrderedImages(QWidget):
             "will not be included in the output."
         ) if blocked else ""
 
+    def _admit_batch(self, batch):
+        worker = self.admission_worker
+
+        try:
+            if self.stopped or not batch:
+                return
+
+            from PySide6.QtCore import QSignalBlocker
+
+            added = []
+            self.images.setUpdatesEnabled(False)
+
+            try:
+                with QSignalBlocker(self.images):
+                    for path in batch:
+                        if path in self.items:
+                            continue
+
+                        if (
+                            self.max_images is not None
+                            and len(self.items) >= self.max_images
+                        ):
+                            break
+
+                        self.states[path] = (
+                            "Inspecting",
+                            "Checking image format",
+                            None,
+                        )
+                        self.items[path] = self.images.add_source(path)
+                        added.append(path)
+
+                for path in added:
+                    self.refresh_item(path)
+
+            finally:
+                self.images.setUpdatesEnabled(True)
+
+            if added:
+                self.resize_image_list()
+                self.update_controls()
+                self.changed.emit()
+
+        finally:
+            if worker is not None:
+                worker.acknowledge_batch()
+
+    def _admission_finished(self):
+        worker, self.admission_worker = (
+            self.admission_worker, None
+        )
+
+        if worker is not None:
+            worker.wait()
+            worker.deleteLater()
+
+        self._initial_admission = False
+
+        if self.stopped:
+            self.notify_idle()
+            return
+
+        membership_changed = (
+            len(self.items) != self._admission_initial_count
+        )
+
+        if membership_changed:
+            self.resize_image_list()
+            self.images.sort_current()
+
+        self.images.configure_reordering()
+        self.update_controls()
+
+        if membership_changed:
+            self.inventory_changed.emit()
+            self.queue_thumbnails()
+            self.start_inspection()
+
+        self.changed.emit()
+
+        if self.admission_error:
+            QMessageBox.warning(
+                self,
+                "Image admission",
+                self.admission_error,
+            )
+
     def add_initial_paths(self, paths):
-        """Show the dialog before admitting its initial inventory."""
+        """Use the same asynchronous admission route as Add images."""
+        self.add_paths(paths)
+
+    def add_paths(self, paths):
+        """Admit an ordered selection using one owned worker."""
+        if (
+            self.stopped
+            or self._initial_admission
+            or self.admission_worker is not None
+        ):
+            return
+
         pending = tuple(paths)
 
         if not pending:
             return
 
         self._initial_admission = True
+        self.admission_error = None
+        self._admission_initial_count = len(self.items)
+        self.images.configure_reordering()
+        self.update_controls()
+        self.changed.emit()
 
-        def admit():
+        def start_worker():
             if self.stopped:
                 self._initial_admission = False
+                self.notify_idle()
                 return
 
-            try:
-                self.add_paths(pending)
-            finally:
-                self._initial_admission = False
+            remaining = (
+                max(0, self.max_images - len(self.items))
+                if self.max_images is not None
+                else None
+            )
 
-            self.changed.emit()
+            worker = InventoryAdmissionWorker(
+                pending,
+                self.items.keys(),
+                limit=remaining,
+                parent=self,
+            )
 
-        QTimer.singleShot(0, self, admit)
+            self.admission_worker = worker
 
-    def add_paths(self, paths):
-        from kim_preview import (
-            logical_absolute,
-            physical_target_key,
-        )
+            worker.batch_ready.connect(self._admit_batch)
+            worker.failed.connect(self._admission_failed)
+            worker.finished.connect(self._admission_finished)
+            worker.start()
 
-        known_entries = set()
+        QTimer.singleShot(0, self, start_worker)
 
-        for existing in self.items:
-            try:
-                known_entries.add(
-                    physical_target_key(existing)
-                )
-            except OSError:
-                # Stale entries remain in the ordered inventory
-                # and cannot authorize a new publication.
-                continue
-
-        from PySide6.QtCore import QSignalBlocker
-
-        self.images.setUpdatesEnabled(False)
-        try:
-            with QSignalBlocker(self.images):
-                for input_path in paths:
-                    path = logical_absolute(input_path)
-
-                    if path in self.items:
-                        continue
-
-                    key = physical_target_key(path)
-
-                    if key in known_entries:
-                        continue
-
-                    known_entries.add(key)
-                    if self.max_images is not None and len(self.items) >= self.max_images:
-                        break
-
-                    self.states[path] = (
-                        'Inspecting', 'Checking image format', None
-                    )
-                    self.items[path] = self.images.add_source(path)
-        finally:
-            self.images.setUpdatesEnabled(True)
-
-        self.resize_image_list()
-        self.refresh_items(membership=True)
-        self.start_inspection()
+    def _admission_failed(self, message):
+        self.admission_error = message
 
     def choose_images(self):
         paths = self.ordered_paths()
@@ -1078,6 +1288,9 @@ class OrderedImages(QWidget):
             self.add_paths(paths)
 
     def remove_images(self):
+        if self._initial_admission or self.stopped:
+            return
+
         paths = self.images.selected_paths()
         self.images.remove_sources(paths)
 
@@ -1256,7 +1469,10 @@ class OrderedImages(QWidget):
         selected = self.images.selected_paths()
         count = len(self.items)
 
-        self.remove_button.setEnabled(bool(selected))
+        admitting = self._initial_admission
+        self.remove_button.setEnabled(
+            bool(selected) and not admitting
+        )
         reorder = (
             len(selected) == 1 and self.images.can_reorder()
         )
@@ -1268,7 +1484,12 @@ class OrderedImages(QWidget):
             reorder and row < count - 1
         )
         self.add_button.setEnabled(
-            self.max_images is None or count < self.max_images
+            not admitting
+            and not self.stopped
+            and (
+                self.max_images is None
+                or count < self.max_images
+            )
         )
 
     def start_inspection(self):
@@ -1312,7 +1533,12 @@ class OrderedImages(QWidget):
 
     def validate_sources(self):
         """Requalify ready sources without silently changing a plan."""
-        if self.worker is not None or self.counts()[2]:
+        if (
+            self.admission_worker is not None
+            or self._initial_admission
+            or self.worker is not None
+            or self.counts()[2]
+        ):
             return False
 
         eligible = self.eligible_paths()
@@ -1623,13 +1849,18 @@ class OrderedImages(QWidget):
         self.stopped = True
         self.thumbnail_timer.stop()
         self.inspection_notify_timer.stop()
-        for worker in (self.worker, self.thumbnail_worker):
+        for worker in (self.admission_worker, self.worker, self.thumbnail_worker):
             if worker is not None:
                 worker.requestInterruption()
         self.notify_idle()
 
     def notify_idle(self):
-        if self.worker is None and self.thumbnail_worker is None:
+        if (
+            not self._initial_admission
+            and self.admission_worker is None
+            and self.worker is None
+            and self.thumbnail_worker is None
+        ):
             self.idle.emit()
 
 
@@ -1836,6 +2067,7 @@ class OrderedImageDialog(QDialog):
 
         if (
             self.ordered.worker is not None
+            or getattr(self.ordered, "admission_worker", None) is not None
             or getattr(self.ordered, "_initial_admission", False)
         ) and not pending:
             pending = 1
@@ -2174,7 +2406,7 @@ class OrderedImageDialog(QDialog):
 
     def review_creation_file(
         self, action, target, extensions, details=(),
-        *, directory_output=False
+        *, directory_output=False, frozen_settings=None
     ):
         from PySide6.QtWidgets import (
             QDialog,
@@ -2195,7 +2427,7 @@ class OrderedImageDialog(QDialog):
         selected_paths = self.ordered.images.paths()
         paths = self.ordered.eligible_paths()
 
-        if not paths or self.ordered.counts()[2]:
+        if not paths or not self.ordered.validate_sources():
             return None
 
         dialog = QDialog(self)
@@ -2445,7 +2677,11 @@ class OrderedImageDialog(QDialog):
 
             elif self.render_creation_preview(review_preview):
                 preview_heading.setText(
-                    "Output layout preview"
+                    getattr(
+                        self,
+                        "_creation_preview_heading",
+                        "Output layout preview",
+                    )
                 )
 
             else:
@@ -2501,7 +2737,10 @@ class OrderedImageDialog(QDialog):
         form = QFormLayout()
 
         filename = QLineEdit(Path(target).name)
-        filename.setReadOnly(True)
+        from kim_review_ui import style_read_only_field
+
+        style_read_only_field(filename)
+        filename.setToolTip(filename.text())
         form.addRow(
             'Folder name:' if directory_output else 'Filename:',
             filename,
@@ -2607,6 +2846,13 @@ class OrderedImageDialog(QDialog):
 
                     if directory_output:
                         reviewed_plan["output_kind"] = "directory"
+
+                    if frozen_settings is not None:
+                        from copy import deepcopy
+
+                        reviewed_plan["settings"] = deepcopy(
+                            frozen_settings
+                        )
                 else:
                     verify_composition(reviewed_plan)
 
@@ -2733,7 +2979,12 @@ class OrderedImageDialog(QDialog):
 
     def closeEvent(self, event):
         self.reject()
-        if self.ordered.worker is not None or self.ordered.thumbnail_worker is not None:
+        if (
+            self.ordered._initial_admission
+            or self.ordered.admission_worker is not None
+            or self.ordered.worker is not None
+            or self.ordered.thumbnail_worker is not None
+        ):
             event.ignore()
         else:
             event.accept()
@@ -4613,14 +4864,10 @@ class GalleryDialog(OrderedImageDialog):
     def accept(self):
         if self.finish_result is not None:
             return
-        previous = self.displayed_target
-        self.update_controls()
-        if not self.create.isEnabled() or not self.ordered.validate_sources():
+        approved = self.approve_creation_target()
+        if approved is None:
             return
-        if self.displayed_target != previous:
-            self.status.setText('Destination changed. Check the proposed folder name and review again.')
-            return
-        target = Path(self.displayed_target)
+        target = Path(approved)
         paths = self.ordered.eligible_paths()
 
         from kim_composition import validate_gallery_settings

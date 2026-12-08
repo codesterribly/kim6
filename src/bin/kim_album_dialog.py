@@ -449,20 +449,8 @@ class AlbumDialog(OrderedImageDialog):
         if self.finish_result is not None:
             return
 
-        previous_target = self.displayed_target
-        self.update_controls()
-
-        if (
-            not self.create.isEnabled()
-            or not self.ordered.validate_sources()
-        ):
-            return
-
-        if self.displayed_target != previous_target:
-            self.status.setText(
-                "Destination changed. Review the new "
-                "numbered filename, then Create."
-            )
+        target = self.approve_creation_target()
+        if target is None:
             return
 
         paths = self.ordered.eligible_paths()
@@ -492,7 +480,7 @@ class AlbumDialog(OrderedImageDialog):
 
         plan = self.review_creation_file(
             "PDF Album",
-            self.displayed_target,
+            target,
             ("pdf",),
             (
                 ("Layout:", self.album_layout.currentText()),

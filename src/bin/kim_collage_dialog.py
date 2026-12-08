@@ -17,13 +17,13 @@ from PySide6.QtGui import QColor, QImage, QPainter, QPixmap, QPen
 from PySide6.QtCore import Qt, QRectF
 
 from kim_create_dialog import (
-    CreationImages, OrderedImageDialog, creation_output,
+    CreationImages, OrderedImageDialog,
 )
 
 
 
 
-def collect_collage_plan(pictures):
+def collect_collage_plan(pictures, initial=None):
     from kim_composition import (
         COLLAGE_MAX_IMAGES,
         COLLAGE_MAX_SPACING,
@@ -32,6 +32,7 @@ def collect_collage_plan(pictures):
     )
 
     approved = None
+    initial = dict(initial or {})
 
     pictures = list(pictures)
     original_count = len(pictures)
@@ -226,9 +227,46 @@ def collect_collage_plan(pictures):
     output_layout.setContentsMargins(0, 0, 0, 0)
 
     initial_dir = os.path.dirname(os.path.abspath(pictures[0]))
-    output = QLineEdit(os.path.join(initial_dir, "collage.png"))
+    output = QLineEdit(
+        initial.get("output") or os.path.join(initial_dir, "collage.png")
+    )
     output.setCursorPosition(0)
     browse = QPushButton("Browse…")
+
+    if initial:
+        layout_idx = design.findData(initial.get("layout"))
+        if layout_idx >= 0:
+            design.setCurrentIndex(layout_idx)
+        canvas_val = initial.get("canvas")
+        if canvas_val:
+            canvas_idx = canvas.findData(canvas_val)
+            if canvas_idx >= 0:
+                canvas.setCurrentIndex(canvas_idx)
+            else:
+                canvas.setCurrentIndex(canvas.findData("custom"))
+                custom_canvas.setText(str(canvas_val))
+        fit_idx = placement.findData(initial.get("fit"))
+        if fit_idx >= 0:
+            placement.setCurrentIndex(fit_idx)
+        if initial.get("gap") is not None:
+            spacing.setValue(int(initial["gap"]))
+        frame_idx = borders.findData(initial.get("frame"))
+        if frame_idx >= 0:
+            borders.setCurrentIndex(frame_idx)
+        bg_val = initial.get("background")
+        if bg_val:
+            bg_idx = background.findData(bg_val)
+            if bg_idx >= 0:
+                background.setCurrentIndex(bg_idx)
+            else:
+                background.setCurrentIndex(background.findData("custom"))
+                custom_color.setText(str(bg_val))
+        if "shadow" in initial:
+            shadow.setChecked(bool(initial["shadow"]))
+        if "shuffle" in initial:
+            shuffle.setChecked(bool(initial["shuffle"]))
+        sync_canvas()
+        sync_color()
 
     output_layout.addWidget(output)
     output_layout.addWidget(browse)
@@ -237,29 +275,10 @@ def collect_collage_plan(pictures):
     collision.setAccessibleName('Planned collage filename collision')
     form.addRow('', collision)
 
-    displayed_target = None
-
-    def update_collision():
-        nonlocal displayed_target
-        displayed_target = None
-        message = ''
-        try:
-            requested, candidate = creation_output(
-                output.text(), ('png',), dialog.ordered.ordered_paths()
-            )
-            displayed_target = str(candidate)
-            message = (
-                f'Output exists. Proposed filename: {candidate}'
-                if requested != candidate
-                else ''
-            )
-        except (OSError, ValueError) as exc:
-            message = str(exc)
-        collision.setText(message)
-        collision.setVisible(bool(message))
-
-    output.textChanged.connect(update_collision)
-    update_collision()
+    dialog.selection_status = selection_status
+    dialog.output = output
+    dialog.status = collision
+    dialog.displayed_target = None
 
     def browse_output():
         filename, _ = QFileDialog.getSaveFileName(
@@ -267,6 +286,7 @@ def collect_collage_plan(pictures):
             "Save Collage",
             output.text(),
             "PNG Images (*.png)",
+            options=QFileDialog.DontConfirmOverwrite,
         )
         if filename:
             output.setText(filename)
@@ -291,15 +311,6 @@ def collect_collage_plan(pictures):
     )
     preview_note.setWordWrap(True)
     layout.addWidget(preview_note)
-
-    settings_status = QLabel()
-    settings_status.setWordWrap(True)
-    settings_status.setAccessibleName("Collage settings validation")
-    settings_status.hide()
-    layout.insertWidget(
-        layout.indexOf(preview_heading),
-        settings_status,
-    )
 
     def current_settings():
         return {
@@ -592,142 +603,62 @@ def collect_collage_plan(pictures):
     dialog.add_source_notice(outer)
     outer.addWidget(buttons)
 
-    def update_selection(*_):
-        paths = dialog.ordered.ordered_paths()
-        ready, blocked, pending = dialog.ordered.counts()
-        count = len(paths)
+    def validate_collage_settings():
+        settings = current_settings()
+        dimensions = settings["canvas"]
+        if not re.fullmatch(r"[1-9][0-9]{0,5}x[1-9][0-9]{0,5}", dimensions):
+            raise ValueError("Enter dimensions as WIDTHxHEIGHT.")
 
-        selection_status.setText(
-            f"{count} selected images · "
-            f"{ready} ready · "
-            f"{blocked} blocked · "
-            f"{pending} inspecting"
-            + (
-                "\n" + dialog.ordered.exclusion_message()
-                if blocked else ""
-            )
-        )
-
-        dialog.create.setEnabled(
-            ready > 0
-            and pending == 0
-            and dialog.ordered.worker is None
-            and dialog.finish_result is None
-        )
-
-        update_limit_status()
-
-        error = ""
-
-        if ready > 0 and pending == 0:
-            try:
-                collage_slots(current_settings(), ready)
-            except ValueError as exc:
-                error = str(exc)
-
-        settings_status.setText(error)
-        settings_status.setVisible(bool(error))
-
+        color = settings["background"]
         if (
-            error
-            or not displayed_target
-            or getattr(dialog.ordered, "_initial_admission", False)
+            not re.fullmatch(r"[A-Za-z0-9#(),._%+ -]{1,64}", color)
+            or ".." in color
         ):
+            raise ValueError(
+                "Use a valid ImageMagick color name or hex color."
+            )
+
+        ready = dialog.ordered.counts()[0]
+        if ready > 0:
+            collage_slots(settings, ready)
+
+    def update_controls(*_):
+        update_limit_status()
+        dialog.update_creation_readiness(
+            ("png",), validate_collage_settings
+        )
+        if dialog.finish_result is not None:
             dialog.create.setEnabled(False)
 
-
-    dialog.bind_creation_updates(update_selection)
+    dialog.update_controls = update_controls
+    dialog.bind_creation_updates(update_controls)
 
     for widget in (
         design, canvas, placement, borders, background,
     ):
-        widget.currentIndexChanged.connect(update_selection)
+        widget.currentIndexChanged.connect(update_controls)
 
-    spacing.valueChanged.connect(update_selection)
-    custom_canvas.textChanged.connect(update_selection)
-    custom_color.textChanged.connect(update_selection)
-    shadow.toggled.connect(update_selection)
-    output.textChanged.connect(update_selection)
+    spacing.valueChanged.connect(update_controls)
+    custom_canvas.textChanged.connect(update_controls)
+    custom_color.textChanged.connect(update_controls)
+    shadow.toggled.connect(update_controls)
+    output.textChanged.connect(update_controls)
 
-    dialog.ordered.inventory_changed.connect(update_collision)
     dialog.ordered.add_initial_paths(pictures)
-    update_selection()
+    update_controls()
 
     def accept():
         nonlocal approved
-        previous_target = displayed_target
-        update_selection()
-
-        if not dialog.create.isEnabled():
+        if dialog.finish_result is not None:
             return
 
-        if not dialog.ordered.validate_sources():
-            update_selection()
+        target = dialog.approve_creation_target()
+        if target is None:
             return
 
         selected_images = dialog.ordered.eligible_paths()
-
         if not selected_images:
             return
-        dimensions = (
-            custom_canvas.text().strip()
-            if canvas.currentData() == "custom"
-            else canvas.currentData()
-        )
-
-        if not re.fullmatch(r"[1-9][0-9]{0,5}x[1-9][0-9]{0,5}", dimensions):
-            QMessageBox.warning(
-                dialog, "Invalid canvas",
-                "Enter dimensions as WIDTHxHEIGHT."
-            )
-            return
-
-        name = output.text().strip()
-        if not name:
-            QMessageBox.warning(
-                dialog, "Missing output",
-                "Choose an output filename."
-            )
-            return
-
-        if not name.lower().endswith(".png"):
-            name += ".png"
-
-        if not os.path.isdir(os.path.dirname(os.path.abspath(name))):
-            QMessageBox.warning(
-                dialog, "Invalid destination",
-                "The selected output directory does not exist."
-            )
-            return
-
-        color = (
-            custom_color.text().strip()
-            if background.currentData() == "custom"
-            else background.currentData()
-        )
-
-        if not re.fullmatch(r"[A-Za-z0-9#(),._%+ -]{1,64}", color):
-            QMessageBox.warning(
-                dialog, "Invalid background",
-                "Use a valid ImageMagick color name or hex color."
-            )
-            return
-
-        update_collision()
-
-        if not displayed_target:
-            QMessageBox.warning(
-                dialog, 'Invalid destination', collision.text()
-            )
-            return
-
-        if displayed_target != previous_target:
-            collision.setText(
-                'Destination changed. Review the new filename, then Create:\n'
-                + displayed_target
-            )
-            return
-
 
         import random
         from kim_composition import freeze_collage_settings
@@ -758,19 +689,20 @@ def collect_collage_plan(pictures):
                 refresh_preview()
                 return
 
+            active = current_settings()
             settings = freeze_collage_settings(
-                current_settings(), len(selected_images)
+                active, len(selected_images)
             )
 
             plan = dialog.review_creation_file(
-                "Collage", displayed_target, ("png",),
+                "Collage", target, ("png",),
                 (
                     ("Layout:", design.currentText()),
-                    ("Canvas:", dimensions),
+                    ("Canvas:", active["canvas"]),
                     ("Placement:", placement.currentText()),
                     ("Frame:", borders.currentText()),
                     ("Spacing:", str(spacing.value())),
-                    ("Background:", color),
+                    ("Background:", active["background"]),
                     ("Shadow:", "Yes" if shadow.isChecked() else "No"),
                     ("Order:", "Composition order"),
                 ),
@@ -795,3 +727,239 @@ def collect_collage_plan(pictures):
 
 
     return approved if accepted else None
+
+
+def review_legacy_collage_plan(pictures, target, args):
+    """Qualify, preview and review a frozen legacy collage."""
+    from PySide6.QtCore import QEventLoop, QTimer, QThread, Signal
+    from kim_composition import (
+        COLLAGE_MAX_IMAGES,
+        _validate_legacy_collage_settings,
+        freeze_composition,
+        render_legacy_collage_preview,
+    )
+    from kim_job import (
+        create_job_progress_dialog,
+        run_progress_worker,
+    )
+    from kim_process import ProcessCancelled
+
+    pictures = list(pictures)
+
+    if len(pictures) > COLLAGE_MAX_IMAGES:
+        raise ValueError(
+            f"Collage supports at most {COLLAGE_MAX_IMAGES} images."
+        )
+
+    app = QApplication.instance() or QApplication(sys.argv)
+
+    dialog = OrderedImageDialog()
+    dialog.ordered = CreationImages(dialog, "Collage")
+    ordered = dialog.ordered
+
+    def busy():
+        return (
+            ordered._initial_admission
+            or ordered.admission_worker is not None
+            or ordered.worker is not None
+        )
+
+    try:
+        preparation = create_job_progress_dialog(
+            "Inspecting selected images",
+            "Cancel",
+            0,
+            0,
+            parent=dialog,
+        )
+
+        cancelled = False
+
+        def cancel_preparation():
+            nonlocal cancelled
+
+            cancelled = True
+            ordered.stop()
+
+        def check_ready(*_):
+            if cancelled:
+                if (
+                    not busy()
+                    and ordered.thumbnail_worker is None
+                ):
+                    preparation.complete()
+                return
+
+            ready, blocked, pending = ordered.counts()
+
+            preparation.setLabelText(
+                f"Inspecting images: {ready} ready, "
+                f"{blocked} blocked, {pending} pending"
+            )
+
+            if not busy() and not pending:
+                preparation.complete()
+
+        preparation.canceled.connect(cancel_preparation)
+        ordered.changed.connect(check_ready)
+        ordered.idle.connect(check_ready)
+
+        ordered.add_paths(pictures)
+
+        QTimer.singleShot(0, check_ready)
+
+        try:
+            preparation.exec()
+        finally:
+            ordered.changed.disconnect(check_ready)
+            ordered.idle.disconnect(check_ready)
+            preparation.canceled.disconnect(cancel_preparation)
+            preparation.deleteLater()
+
+        if cancelled or not ordered.validate_sources():
+            return None
+
+        paths = ordered.eligible_paths()
+
+        settings = _validate_legacy_collage_settings(
+            args, len(paths)
+        )
+
+        observations = {
+            path: ordered.states[path][2]["stamp"]
+            for path in paths
+        }
+
+        preview_plan = freeze_composition(
+            paths,
+            target,
+            observations=observations,
+        )
+
+        preview_plan["settings"] = settings
+
+        class MontagePreviewWorker(QThread):
+            progressed = Signal(str, int)
+
+            def run(self):
+                self.payload = None
+                self.error = None
+
+                try:
+                    self.payload = render_legacy_collage_preview(
+                        preview_plan,
+                        cancelled=self.isInterruptionRequested,
+                        progress=lambda message, percent=-1: self.progressed.emit(message, percent),
+                    )
+                except ProcessCancelled:
+                    pass
+                except Exception as exc:
+                    self.error = str(exc)
+
+        progress = create_job_progress_dialog(
+            "Preparing collage preview",
+            "Cancel",
+            0,
+            0,
+            parent=dialog,
+        )
+
+        worker = MontagePreviewWorker(progress)
+
+        def update_progress(message, percent):
+            if progress.cancelling:
+                return
+
+            progress.setLabelText(message)
+
+            if percent < 0:
+                progress.bar.setRange(0, 0)
+            else:
+                progress.bar.setRange(0, 100)
+                progress.bar.setValue(percent)
+
+        worker.progressed.connect(update_progress)
+
+        run_progress_worker(progress, worker)
+
+        was_cancelled = (
+            progress.cancelling
+            or worker.isInterruptionRequested()
+        )
+
+        payload = worker.payload
+        error = worker.error
+
+        progress.deleteLater()
+
+        if was_cancelled:
+            return None
+
+        if error or not payload:
+            QMessageBox.warning(
+                dialog,
+                "Cannot preview collage",
+                error or "The collage preview could not be rendered.",
+            )
+            return None
+
+        preview = QPixmap()
+
+        if not preview.loadFromData(payload, "PNG"):
+            QMessageBox.warning(
+                dialog,
+                "Cannot preview collage",
+                "The rendered collage preview is invalid.",
+            )
+            return None
+
+        def show_preview(widget):
+            width, height = dialog.preview_canvas_size(widget)
+
+            widget.setPixmap(
+                preview.scaled(
+                    width,
+                    height,
+                    Qt.KeepAspectRatio,
+                    Qt.SmoothTransformation,
+                )
+            )
+
+            widget.setToolTip(
+                "Representative collage rendered using the "
+                "approved image order, rotations and layout. "
+                "Tile dimensions are reduced for preview."
+            )
+
+        dialog.configure_creation_renderer(show_preview)
+        dialog._creation_preview_heading = "Representative collage preview"
+
+        details = (
+            ("Style:", "Legacy scattered tiles"),
+            ("Tile size:", settings["size"]),
+            ("Tile grid:", settings["tile"]),
+            ("Overlap:", f"{settings['overlap']}%"),
+            ("Border:", f"{settings['border']}%"),
+            ("Background:", settings["background"]),
+            ("Shadow:", "Yes" if settings["shadow"] else "No"),
+            ("Images:", len(paths)),
+            ("Rotation:", "Fixed rotation assignments"),
+        )
+
+        return dialog.review_creation_file(
+            "Collage",
+            target,
+            ("png",),
+            details,
+            frozen_settings=settings,
+        )
+
+    finally:
+        ordered.stop()
+
+        if busy() or ordered.thumbnail_worker is not None:
+            shutdown = QEventLoop(dialog)
+            ordered.idle.connect(shutdown.quit)
+            shutdown.exec()
+
+        dialog.deleteLater()

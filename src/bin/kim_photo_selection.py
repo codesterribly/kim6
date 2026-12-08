@@ -307,7 +307,10 @@ class ImageTileDelegate(QStyledItemDelegate):
         if kind == 'directory':
             icon = option.widget.style().standardIcon(QStyle.SP_DirIcon)
             icon.paint(painter, preview, Qt.AlignCenter)
-        elif cached is not None:
+        elif (
+            cached is not None
+            and path in picker.validated_thumbnails
+        ):
             image = cached[1]
             size = image.size().scaled(preview.size(), Qt.KeepAspectRatio)
             target = QRect(0, 0, size.width(), size.height())
@@ -316,9 +319,70 @@ class ImageTileDelegate(QStyledItemDelegate):
         else:
             message = 'Preview unavailable' if path in picker.unavailable else 'Loading preview…'
             painter.drawText(preview, Qt.AlignCenter | Qt.TextWordWrap, message)
-        caption = QRect(rect.x(), rect.y() + 111, rect.width(), rect.height() - 111)
-        painter.drawText(caption, Qt.AlignHCenter | Qt.AlignTop | Qt.TextWordWrap,
-                         option.fontMetrics.elidedText(Path(path).name, Qt.ElideMiddle, rect.width() * 2))
+        caption = QRect(
+            rect.x(), rect.y() + 111,
+            rect.width(), rect.height() - 111,
+        )
+
+        filename = Path(path).name
+        metrics = option.fontMetrics
+        width = max(1, caption.width() - 6)
+        line_height = metrics.lineSpacing()
+
+        # Explicitly fit each line, including filenames without
+        # whitespace. Preserve the extension in the last line.
+        remaining = filename
+        line_count = max(
+            1, min(3, caption.height() // max(1, line_height))
+        )
+
+        painter.setClipRect(caption, Qt.IntersectClip)
+
+        for row in range(line_count):
+            if not remaining:
+                break
+
+            if row == line_count - 1:
+                text = metrics.elidedText(
+                    remaining, Qt.ElideMiddle, width
+                )
+                remaining = ""
+
+            elif metrics.horizontalAdvance(remaining) <= width:
+                text = remaining
+                remaining = ""
+
+            else:
+                low, high = 1, len(remaining)
+
+                while low < high:
+                    middle = (low + high + 1) // 2
+
+                    if metrics.horizontalAdvance(
+                        remaining[:middle]
+                    ) <= width:
+                        low = middle
+                    else:
+                        high = middle - 1
+
+                text = remaining[:low]
+                remaining = remaining[low:]
+
+                # A single unusually wide glyph must also fit.
+                text = metrics.elidedText(
+                    text, Qt.ElideRight, width
+                )
+
+            line = QRect(
+                caption.x() + 3,
+                caption.y() + row * line_height,
+                width,
+                line_height,
+            )
+
+            painter.drawText(
+                line, Qt.AlignHCenter | Qt.AlignVCenter, text
+            )
         painter.restore()
 
 
@@ -346,9 +410,48 @@ class ImagePicker(QDialog):
         self.pending_directory = None
         self.current_directory = None
         self.image_items = {}
-        self.thumbnail_cache = OrderedDict()
+        # Reuse qualified pixels for repeated opens by the
+        # same caller. Custom thumbnail readers remain isolated.
+        if parent is not None and thumbnail_reader is None:
+            cache = getattr(parent, "_image_picker_thumbnail_cache", None)
+
+            if cache is None:
+                cache = OrderedDict()
+                parent._image_picker_thumbnail_cache = cache
+
+            self.thumbnail_cache = cache
+        else:
+            self.thumbnail_cache = OrderedDict()
+
+        # Cached pixels are not displayed until their source
+        # identity has been checked for this picker view.
+        self.validated_thumbnails = set()
         self.unavailable = set()
         self.cache_limit = 192
+
+        # Creation inventories already own qualified thumbnails.
+        # Seed the picker with those pixels where available.
+        if parent is not None and thumbnail_reader is None:
+            thumbnails = getattr(parent, "thumbnails", {})
+            states = getattr(parent, "states", {})
+
+            for path, image in thumbnails.items():
+                state = states.get(path)
+
+                if (
+                    state is not None
+                    and state[0] == "Ready"
+                    and state[2] is not None
+                    and state[2].get("stamp") is not None
+                    and not image.isNull()
+                ):
+                    self.thumbnail_cache[path] = (
+                        state[2]["stamp"], image
+                    )
+                    self.thumbnail_cache.move_to_end(path)
+
+            while len(self.thumbnail_cache) > self.cache_limit:
+                self.thumbnail_cache.popitem(last=False)
         self.timer = QTimer(self)
         self.timer.setSingleShot(True)
         self.timer.setInterval(40)
@@ -375,7 +478,7 @@ class ImagePicker(QDialog):
         self.grid.setMovement(QListView.Static)
         self.grid.setWrapping(True)
         self.grid.setSelectionMode(QAbstractItemView.ExtendedSelection if multiple else QAbstractItemView.SingleSelection)
-        self.grid.setGridSize(QSize(170, 174))
+        self.grid.setGridSize(QSize(170, 188))
         self.grid.setSpacing(5)
         self.grid.setUniformItemSizes(True)
         self.grid.setWordWrap(True)
@@ -515,12 +618,13 @@ class ImagePicker(QDialog):
         self.grid.clear()
         self.image_items.clear()
         self.unavailable.clear()
+        self.validated_thumbnails.clear()
         for directory, name in sorted(rows, key=lambda row: (not row[0], row[1].casefold())):
             path = str(folder / name)
             item = QListWidgetItem(name)
             item.setData(Qt.UserRole, ('directory' if directory else 'file', path))
             item.setToolTip(('Open folder: ' if directory else '') + path)
-            item.setSizeHint(QSize(160, 168))
+            item.setSizeHint(QSize(160, 182))
             self.grid.addItem(item)
             if not directory:
                 self.image_items[path] = item
@@ -574,10 +678,18 @@ class ImagePicker(QDialog):
                 try:
                     if identity(path) == cached[0]:
                         self.thumbnail_cache.move_to_end(path)
+
+                        if path not in self.validated_thumbnails:
+                            self.validated_thumbnails.add(path)
+                            self.grid.viewport().update(
+                                self.grid.visualItemRect(item)
+                            )
+
                         continue
                 except (OSError, ValueError):
                     pass
                 del self.thumbnail_cache[path]
+            self.validated_thumbnails.discard(path)
             if path not in self.unavailable:
                 paths.append(path)
         if not paths:
@@ -599,9 +711,12 @@ class ImagePicker(QDialog):
             self.unavailable.add(path)
         else:
             self.thumbnail_cache[path] = (stamp, image)
+            self.validated_thumbnails.add(path)
             self.thumbnail_cache.move_to_end(path)
+
             while len(self.thumbnail_cache) > self.cache_limit:
-                self.thumbnail_cache.popitem(last=False)
+                removed, _ = self.thumbnail_cache.popitem(last=False)
+                self.validated_thumbnails.discard(removed)
         self.grid.viewport().update(self.grid.visualItemRect(self.image_items[path]))
 
     def thumbnails_finished(self):

@@ -499,12 +499,21 @@ def frame_geometry(path, *, verify_output=False):
 def render_tiff(inputs, output):
     """Join all input frames in order and verify every resulting page."""
     expected = []
+    total = len(inputs)
 
-    stage("Inspecting input frames")
-
-    for path in inputs:
-        checkpoint()
+    for index, path in enumerate(inputs, 1):
+        composition_stage(
+            f"Inspecting input frame {index} of {total}",
+            index - 1,
+            total,
+        )
         expected.extend(frame_geometry(path))
+
+    composition_stage(
+        'Input frame inspection complete',
+        total,
+        total,
+    )
 
     stage("Rendering multi-page TIFF")
 
@@ -545,6 +554,14 @@ def graphical_session():
         os.environ.get("DISPLAY")
         or os.environ.get("WAYLAND_DISPLAY")
     )
+
+
+def filter_headless_composition_sources(paths):
+    """Exclude PDFs in-process for noninteractive CLI compositions."""
+    from kim_selection import selected_images
+
+    kept = selected_images(paths)
+    return kept if kept else None
 
 
 def run_composition_job(
@@ -603,10 +620,30 @@ def run_composition_job(
             progressed = Signal(str, int)
 
             def run(self):
+                import time
+
+                last_emit = [0.0, None, None]
+
+                def emit_progress(message, percent=-1):
+                    now = time.monotonic()
+                    if (
+                        percent >= 0
+                        and percent not in (0, 100)
+                        and percent == last_emit[2]
+                        and now - last_emit[0] < 0.04
+                    ):
+                        return
+                    if (message, percent) == (last_emit[1], last_emit[2]):
+                        return
+                    last_emit[0] = now
+                    last_emit[1] = message
+                    last_emit[2] = percent
+                    self.progressed.emit(message, percent)
+
                 self.result = execute(
                     self.isInterruptionRequested,
-                    lambda message, percent=-1: self.progressed.emit(message, percent),
-                    lambda value: self.progressed.emit(
+                    emit_progress,
+                    lambda value: emit_progress(
                         "Encoding MP4 slideshow", value
                     ),
                 )
@@ -968,11 +1005,14 @@ def render_pdf_composition(inputs, output, plan, operation):
     )
 
     frames = 0
+    total = len(inputs)
 
-    stage("Inspecting input frames")
-
-    for path in inputs:
-        checkpoint()
+    for index, path in enumerate(inputs, 1):
+        composition_stage(
+            f"Inspecting input frame {index} of {total}",
+            index - 1,
+            total,
+        )
         count = len(frame_geometry(path))
 
         if annotated and count != 1:
@@ -981,6 +1021,12 @@ def render_pdf_composition(inputs, output, plan, operation):
             )
 
         frames += count
+
+    composition_stage(
+        'Input frame inspection complete',
+        total,
+        total,
+    )
 
     capacity = columns * rows
     expected_pages = (frames + capacity - 1) // capacity
@@ -1304,11 +1350,22 @@ def render_contactsheet(inputs, output, plan):
     background = settings["background"]
     foreground = "white" if background == "black" else "black"
 
-    stage("Planning contact-sheet pages")
+    total = len(inputs)
+    dimensions = []
 
-    dimensions = [
-        contact_input_geometry(path) for path in inputs
-    ]
+    for index, path in enumerate(inputs, 1):
+        composition_stage(
+            f"Planning contact-sheet image {index} of {total}",
+            index - 1,
+            total,
+        )
+        dimensions.append(contact_input_geometry(path))
+
+    composition_stage(
+        'Contact-sheet geometry inspection complete',
+        total,
+        total,
+    )
 
     pages = contact_page_plans(
         dimensions, settings, width, height
@@ -1566,6 +1623,10 @@ def run_contactsheet_action(arguments):
                     "Contact Sheet requires a graphical review "
                     "or an explicit command-line output."
                 )
+
+            paths = filter_headless_composition_sources(paths)
+            if paths is None:
+                return 0
 
             validate_contact_settings(settings)
 
@@ -1887,86 +1948,254 @@ def render_collage(inputs, output, plan):
     verify_collage_png(output, width, height)
 
 
-def run_modern_collage(arguments):
-    from kim_collage_dialog import collect_collage_plan
+def _parse_collage_arguments(arguments):
+    parser = argparse.ArgumentParser(description="KIMng Collage")
+    parser.add_argument("--size")
+    parser.add_argument("--tile")
+    parser.add_argument("--overlap", type=int)
+    parser.add_argument("--background")
+    parser.add_argument("--border", type=int)
+    parser.add_argument("--rotation", type=int)
+    parser.add_argument("--random-rotation", type=int)
+    parser.add_argument("--seed", type=int)
+    parser.add_argument("--output")
+    parser.add_argument("--layout")
+    parser.add_argument("--canvas")
+    parser.add_argument("--fit")
+    parser.add_argument("--gap", type=int)
+    parser.add_argument("--frame")
+    parser.add_argument("--shuffle", action="store_true")
+    shadow_group = parser.add_mutually_exclusive_group()
+    shadow_group.add_argument("--shadow", dest="shadow", action="store_true", default=True)
+    shadow_group.add_argument("--no-shadow", dest="shadow", action="store_false")
+    parser.add_argument("files", nargs="+")
+    return parser.parse_args(arguments)
 
-    app = composition_application()
+
+def _validate_legacy_collage_settings(args, count):
+    import random
+
+    size = args.size or "400x400"
+    tile = args.tile or "5x4"
+    overlap = 15 if args.overlap is None else args.overlap
+    border = 2 if args.border is None else args.border
+    random_rotation = 15 if args.random_rotation is None else args.random_rotation
+    background = args.background or "grey"
+
+    for value in (size, tile):
+        if not re.fullmatch(r"[1-9][0-9]{0,8}x[1-9][0-9]{0,8}", value):
+            raise ValueError("Invalid legacy collage geometry.")
+
+    if not 0 <= overlap <= 90:
+        raise ValueError("Overlap must be from 0 to 90 percent.")
+
+    if not 0 <= border <= 50:
+        raise ValueError("Border must be from 0 to 50 percent.")
+
+    if not 0 <= random_rotation <= 180:
+        raise ValueError("Random rotation must be from 0 to 180 degrees.")
+
+    if args.rotation is not None and not -180 <= args.rotation <= 180:
+        raise ValueError("Rotation must be from -180 to 180 degrees.")
+
+    if args.seed is not None and not 0 <= args.seed <= 999999999:
+        raise ValueError("Seed must be a non-negative integer.")
+
+    if (
+        "\n" in background
+        or "\r" in background
+        or not re.fullmatch(r"[A-Za-z0-9#(),._%+ \t-]{1,64}", background)
+        or ".." in background
+    ):
+        raise ValueError("Invalid background color.")
+
+    if args.rotation is not None:
+        angles = tuple(args.rotation for _ in range(count))
+    else:
+        rng = (
+            random.Random(args.seed)
+            if args.seed is not None
+            else random.SystemRandom()
+        )
+        angles = tuple(
+            rng.randint(-random_rotation, random_rotation)
+            for _ in range(count)
+        )
+
+    return {
+        "size": size,
+        "tile": tile,
+        "overlap": overlap,
+        "border": border,
+        "background": background,
+        "shadow": bool(args.shadow),
+        "angles": angles,
+    }
+
+
+def run_collage_action(arguments):
+    import random
+
+    args = _parse_collage_arguments(arguments)
+    graphical = graphical_session()
+    app = None
+
+    has_legacy_opts = any(
+        value is not None
+        for value in (
+            args.size,
+            args.tile,
+            args.overlap,
+            args.border,
+            args.rotation,
+            args.random_rotation,
+            args.seed,
+        )
+    )
+    has_modern_opts = bool(args.layout) or any(
+        value is not None
+        for value in (args.canvas, args.fit, args.gap, args.frame)
+    )
 
     try:
-        paths = list(arguments)
-        if paths and paths[0] == "--":
-            paths.pop(0)
+        paths = [logical_absolute(path) for path in args.files]
 
-        plan = collect_collage_plan(paths)
+        # 1. Interactive modern collage (default graphical service-menu route,
+        #    or graphical modern CLI routed through settings + mandatory review).
+        if not has_legacy_opts and (not has_modern_opts or graphical):
+            if not graphical:
+                raise ValueError(
+                    "Interactive collage requires a graphical session "
+                    "or explicit layout/tile options."
+                )
 
-        if plan is None:
-            return 130
+            if args.layout and args.layout not in (
+                "grid", "mosaic", "hero", "scattered", "filmstrip"
+            ):
+                raise ValueError("Invalid collage layout.")
 
-        verify_composition(plan)
+            from kim_collage_dialog import collect_collage_plan
+
+            app = composition_application()
+
+            initial = None
+            if has_modern_opts or args.background or args.output or args.shuffle or not args.shadow:
+                initial = {
+                    "layout": args.layout or "grid",
+                    "canvas": args.canvas or "3840x2560",
+                    "fit": args.fit or "fit",
+                    "gap": 24 if args.gap is None else args.gap,
+                    "frame": args.frame or "none",
+                    "background": args.background or "white",
+                    "shadow": bool(args.shadow),
+                    "shuffle": bool(args.shuffle),
+                    "output": args.output or "",
+                }
+
+            plan = collect_collage_plan(paths, initial=initial)
+            if plan is None:
+                return 130
+
+            verify_composition(plan)
+
+            return run_composition_job(
+                plan,
+                lambda inputs, output: render_collage(inputs, output, plan),
+                "Collage",
+                graphical=True,
+            )
+
+        # 2. Modern noninteractive CLI collage.
+        if not has_legacy_opts and has_modern_opts:
+            paths = filter_headless_composition_sources(paths)
+            if paths is None:
+                return 0
+
+            layout = args.layout or "grid"
+            if layout not in ("grid", "mosaic", "hero", "scattered", "filmstrip"):
+                raise ValueError("Invalid collage layout.")
+
+            if args.shuffle:
+                random.SystemRandom().shuffle(paths)
+
+            settings = freeze_collage_settings({
+                "layout": layout,
+                "canvas": args.canvas or "3840x2560",
+                "fit": args.fit or "fit",
+                "gap": 24 if args.gap is None else args.gap,
+                "frame": args.frame or "none",
+                "background": args.background or "white",
+                "shadow": bool(args.shadow),
+            }, len(paths))
+
+            if not args.output:
+                raise ValueError("Output path is required for noninteractive collage.")
+
+            target = choose_cli_target(args.output, paths, extensions=(".png",))
+            plan = freeze_composition(paths, target)
+            plan["settings"] = settings
+
+            return run_composition_job(
+                plan,
+                lambda inputs, output: render_collage(inputs, output, plan),
+                "Collage",
+                graphical=False,
+            )
+
+        # 3. Legacy scattered-tile collage (graphical requires mandatory Review Changes;
+        #    noninteractive preserves established CLI execution policy).
+        if args.layout and args.layout != "scattered":
+            raise ValueError("Invalid collage layout.")
+
+        if graphical:
+            from kim_collage_dialog import review_legacy_collage_plan
+
+            app = composition_application()
+
+            requested = args.output or str(Path(paths[0]).parent / "collage.png")
+            target = choose_cli_target(requested, paths, extensions=(".png",))
+
+            plan = review_legacy_collage_plan(
+                paths, target, args
+            )
+
+            if plan is None:
+                return 130
+
+            if len(plan["settings"]["angles"]) != len(plan["sources"]):
+                raise ValueError(
+                    "Incomplete reviewed rotation inventory."
+                )
+
+            verify_composition(plan)
+        else:
+            if not args.output:
+                raise ValueError("Output path is required for noninteractive collage.")
+
+            paths = filter_headless_composition_sources(paths)
+            if paths is None:
+                return 0
+
+            settings = _validate_legacy_collage_settings(
+                args, len(paths)
+            )
+
+            target = choose_cli_target(args.output, paths, extensions=(".png",))
+            plan = freeze_composition(paths, target)
+            plan["settings"] = settings
 
         return run_composition_job(
             plan,
-            lambda inputs, output: render_collage(inputs, output, plan),
+            lambda inputs, output: render_legacy_collage(inputs, output, plan),
             "Collage",
-            graphical=True,
+            graphical=graphical,
         )
 
     except Exception as exc:
         return composition_error(
             f'Collage: {exc}', 'KIMng: Collage', exc,
-            graphical=True,
+            graphical=app is not None,
         )
-
-
-def run_modern_collage_cli(arguments):
-    import random
-
-    parser = argparse.ArgumentParser()
-    parser.add_argument("layout")
-    parser.add_argument("canvas")
-    parser.add_argument("fit")
-    parser.add_argument("gap", type=int)
-    parser.add_argument("frame")
-    parser.add_argument("background")
-    parser.add_argument("shadow", choices=("true", "false"))
-    parser.add_argument("output")
-    parser.add_argument("shuffle", choices=("true", "false"))
-    parser.add_argument("files", nargs="+")
-    args = parser.parse_args(arguments)
-
-    paths = [logical_absolute(path) for path in args.files]
-
-    if args.shuffle == "true":
-        random.SystemRandom().shuffle(paths)
-
-    settings = freeze_collage_settings({
-        "layout": args.layout,
-        "canvas": args.canvas,
-        "fit": args.fit,
-        "gap": args.gap,
-        "frame": args.frame,
-        "background": args.background,
-        "shadow": args.shadow == "true",
-    }, len(paths))
-
-    target = choose_cli_target(
-        args.output, paths, extensions=(".png",)
-    )
-
-    plan = freeze_composition(paths, target)
-    plan["settings"] = settings
-
-    graphical = graphical_session()
-
-    if graphical:
-        app = composition_application()
-
-    return run_composition_job(
-        plan,
-        lambda inputs, output: render_collage(inputs, output, plan),
-        "Collage",
-        graphical=graphical,
-    )
 
 
 def render_legacy_collage(inputs, output, plan):
@@ -2037,91 +2266,92 @@ def render_legacy_collage(inputs, output, plan):
     verify_collage_png(output)
 
 
-def run_legacy_collage_cli(arguments):
-    parser = argparse.ArgumentParser(
-        description="KIMng scattered-tile collage"
+def render_legacy_collage_preview(
+    plan, *, cancelled=lambda: False, progress=lambda *_: None,
+):
+    """Render a private, bounded representative of the frozen collage."""
+    import math
+    import tempfile
+    from copy import deepcopy
+
+    from kim_process import private_stage_workspace
+
+    preview = deepcopy(plan)
+    settings = preview["settings"]
+    count = len(preview["sources"])
+
+    if not 1 <= count <= COLLAGE_MAX_IMAGES:
+        raise ValueError("Collage preview exceeds the image limit.")
+
+    width, height = map(int, settings["size"].split("x"))
+    columns, rows = map(int, settings["tile"].split("x"))
+
+    # Bound aggregate tile pixels, including rotation and frame
+    # expansion. Retain the original tile aspect ratio.
+    factor = min(
+        1.0,
+        384 / max(width, height),
+        math.sqrt(
+            (2 * 1024 * 1024)
+            / max(1, count * width * height)
+        ),
     )
 
-    parser.add_argument("size")
-    parser.add_argument("tile")
-    parser.add_argument("overlap", type=int)
-    parser.add_argument("border", type=int)
-    parser.add_argument("background")
-    parser.add_argument("shadow", choices=("true", "false"))
-    parser.add_argument("output")
-    parser.add_argument("angles")
-    parser.add_argument("files", nargs="+")
+    pw = max(1, int(width * factor))
+    ph = max(1, int(height * factor))
 
-    args = parser.parse_args(arguments)
+    settings["size"] = f"{pw}x{ph}"
 
-    graphical = graphical_session()
+    # Account conservatively for borders, rotation and shadows.
+    border = pw * settings["border"] // 100
+    extent = pw + ph + 4 * border + 32
 
-    app = None
+    # Montage can allocate a complete grid even if only a few
+    # positions are occupied. Reject pathological preview grids.
+    if (
+        columns * extent > 16384
+        or rows * extent > 16384
+        or columns * rows * extent * extent > 32 * 1024**2
+    ):
+        raise ValueError("Collage grid exceeds the preview resource limit.")
 
-    try:
-        if graphical:
-            app = composition_application()
+    with inspection_context(
+        cancelled=cancelled,
+        progress=progress,
+    ):
+        verify_composition(plan)
 
-        for value in (args.size, args.tile):
-            if not re.fullmatch(
-                r"[1-9][0-9]{0,8}x[1-9][0-9]{0,8}",
-                value,
-            ):
-                raise ValueError("Invalid legacy collage geometry.")
+        with private_stage_workspace(
+            Path(tempfile.gettempdir()).resolve(strict=True),
+            report_cleanup=True,
+        ) as workspace:
+            inputs = prepare_composition_inputs(plan, workspace)
 
-        if not 0 <= args.overlap <= 90:
-            raise ValueError("Invalid overlap percentage.")
+            output = workspace / "representative.png"
 
-        if not 0 <= args.border <= 50:
-            raise ValueError("Invalid border percentage.")
-
-        if (
-            not re.fullmatch(
-                r"[A-Za-z0-9#(),._%+ \t-]{1,64}",
-                args.background,
+            render_legacy_collage(
+                inputs, output, preview
             )
-            or ".." in args.background
-        ):
-            raise ValueError("Invalid background color.")
 
-        paths = [logical_absolute(path) for path in args.files]
-        angles = tuple(map(int, args.angles.split(",")))
+            checkpoint()
 
-        if len(angles) != len(paths):
-            raise ValueError("Incomplete rotation inventory.")
+            display = workspace / "display.png"
 
-        if any(not -180 <= angle <= 180 for angle in angles):
-            raise ValueError("Invalid rotation.")
+            checked_tool([
+                "magick", "--", str(output),
+                "-resize", "1280x1280>",
+                "PNG:" + str(display),
+            ], timeout=60)
 
-        target = choose_cli_target(
-            args.output, paths, extensions=(".png",)
-        )
+            verify_collage_png(display)
 
-        plan = freeze_composition(paths, target)
+            checkpoint()
+            verify_composition(plan)
 
-        plan["settings"] = {
-            "size": args.size,
-            "tile": args.tile,
-            "overlap": args.overlap,
-            "border": args.border,
-            "background": args.background,
-            "shadow": args.shadow == "true",
-            "angles": angles,
-        }
+            if display.stat().st_size > 16 * 1024**2:
+                raise ValueError("Collage preview exceeds its byte limit.")
 
-        return run_composition_job(
-            plan,
-            lambda inputs, output:
-                render_legacy_collage(inputs, output, plan),
-            "Collage",
-            graphical=graphical,
-        )
-
-    except Exception as exc:
-        return composition_error(
-            f'Collage: {exc}', 'KIMng: Collage', exc,
-            graphical=app is not None,
-        )
+            return display.read_bytes()
 
 
 def validate_gallery_settings(settings, count):
@@ -2239,14 +2469,16 @@ def render_gallery(inputs, output, plan):
 
     expected = {"index.html"}
 
-    for index, source in enumerate(inputs, 1):
-        checkpoint()
+    total = len(inputs)
 
+    for index, source in enumerate(inputs, 1):
         original = Path(plan["sources"][index - 1]["source"])
 
-        stage(
-            f"Rendering gallery image {index} of {len(inputs)}: "
-            + original.name
+        composition_stage(
+            f"Rendering gallery image {index} of {total}: "
+            + original.name,
+            index - 1,
+            total,
         )
 
         records = gallery_image_records(source)
@@ -2344,6 +2576,12 @@ def render_gallery(inputs, output, plan):
             f'<figcaption>{escape(caption)}</figcaption>'
             f'</figure>\n'
         )
+
+    composition_stage(
+        'Gallery image rendering complete',
+        total,
+        total,
+    )
 
     sections.append(last)
 
@@ -2599,8 +2837,14 @@ def render_animation_gif(
 ):
     geometry = []
 
-    for source in inputs:
+    total = len(inputs)
+
+    for index, source in enumerate(inputs, 1):
         checkpoint()
+        composition_stage(
+            f'Inspecting GIF source {index} of {total}',
+            index - 1, total,
+        )
 
         if Path(source) not in checked_paths and animation_has_apng(source):
             raise ValueError(
@@ -2609,10 +2853,16 @@ def render_animation_gif(
 
         geometry.extend(frame_geometry(source))
 
+    composition_stage(
+        'GIF source inspection complete', total, total
+    )
+
     if not geometry:
         raise ValueError("No animation frames found.")
 
-    stage("Rendering animated GIF")
+    stage(
+        f"Encoding animated GIF: {len(geometry)} frames"
+    )
 
     checked_tool([
         "magick", "--", *inputs,
@@ -2620,6 +2870,8 @@ def render_animation_gif(
         "-loop", str(settings["loops"]),
         str(output),
     ], timeout=1800)
+
+    stage("Verifying animated GIF")
 
     verify_animation_gif(
         output,
@@ -2638,8 +2890,14 @@ def animation_canvas(inputs, canvas_mode, *, checked_paths=()):
 
     dimensions = []
 
-    for source in inputs:
+    total = len(inputs)
+
+    for index, source in enumerate(inputs, 1):
         checkpoint()
+        composition_stage(
+            f'Inspecting APNG source {index} of {total}',
+            index - 1, total,
+        )
 
         if Path(source) not in checked_paths and animation_has_apng(source):
             raise ValueError(
@@ -2651,6 +2909,10 @@ def animation_canvas(inputs, canvas_mode, *, checked_paths=()):
         dimensions.append(
             contact_input_geometry(source)
         )
+
+    composition_stage(
+        'APNG source inspection complete', total, total
+    )
 
     if canvas_mode == "preserve":
         width = max(item[0] for item in dimensions)
@@ -2817,9 +3079,16 @@ def render_animation_apng(
                 "Prepared APNG frame failed validation."
             )
 
+    composition_stage(
+        'APNG frame preparation complete',
+        len(inputs), len(inputs),
+    )
+
     delay = settings["delay"]
 
-    stage("Encoding animated PNG")
+    stage(
+        f"Encoding animated PNG: {len(inputs)} frames"
+    )
 
     checked_tool([
         "ffmpeg", "-hide_banner", "-v", "error",
@@ -2837,6 +3106,8 @@ def render_animation_apng(
         str(output),
     ], timeout=1800)
 
+    stage("Verifying animated PNG")
+
     verify_animation_apng(
         output, width, height, len(inputs),
         delay, settings["loops"],
@@ -2852,7 +3123,13 @@ def render_animation(inputs, output, plan):
     # normalized inputs. Reuse only checks for identical paths.
     checked_paths = set()
 
+    total = len(plan["sources"])
+
     for index, entry in enumerate(plan["sources"], 1):
+        composition_stage(
+            f'Checking animation source {index} of {total}',
+            index - 1, total,
+        )
         snapshot = (
             Path(output).parent
             / f"input-{index:06d}"
@@ -2865,6 +3142,10 @@ def render_animation(inputs, output, plan):
             )
 
         checked_paths.add(snapshot)
+
+    composition_stage(
+        'Animation source checks complete', total, total
+    )
 
     if settings["format"] == "gif":
         render_animation_gif(
@@ -2947,6 +3228,10 @@ def run_animation_action(arguments):
                     "Headless animation requires --delay, "
                     "--loop and --output."
                 )
+
+            paths = filter_headless_composition_sources(paths)
+            if paths is None:
+                return 0
 
             extension = (
                 ".gif" if args.format == "gif" else ".png"
@@ -3369,9 +3654,11 @@ def render_slideshow(
                 "Animated PNG cannot be flattened into a slideshow."
             )
 
-        stage(
+        composition_stage(
             f"Preparing slideshow image {index} of {len(inputs)}: "
-            + original.name
+            + original.name,
+            index - 1,
+            len(inputs),
         )
 
         slideshow_source_record(
@@ -3397,6 +3684,12 @@ def render_slideshow(
 
         verify_collage_png(frame, width, height)
         frame_paths.append(str(frame))
+
+    composition_stage(
+        'Slideshow image preparation complete',
+        len(inputs),
+        len(inputs),
+    )
 
     checkpoint()
 
@@ -3463,6 +3756,93 @@ def render_slideshow(
     )
 
 
+def _slideshow_order(paths):
+    """Preserve the established GNU version-order CLI contract."""
+    import subprocess
+
+    records = []
+
+    for path in paths:
+        raw = os.fsencode(path)
+
+        name = os.fsencode(Path(path).name)
+        name = name.replace(b"%", b"%25").replace(b"\t", b"%09")
+
+        records.append(name + b"\t" + raw)
+
+    result = subprocess.run(
+        ["sort", "-z", "-t", "\t", "-k1,1V", "-k2,2V"],
+        input=b"\0".join(records) + b"\0",
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        env=dict(os.environ, LC_ALL="C"),
+        check=True,
+        timeout=10,
+    )
+
+    ordered = [
+        os.fsdecode(record.split(b"\t", 1)[1])
+        for record in result.stdout.split(b"\0")
+        if record
+    ]
+
+    if len(ordered) != len(paths):
+        raise ValueError("Incomplete slideshow ordering.")
+
+    return ordered
+
+
+def _default_slideshow_target(first_source):
+    from kim_destination import reserve_numbered_destination
+    from kim_preview import physical_target_key, split_name
+
+    source = Path(first_source)
+    stem, _ = split_name(source.name)
+    position = os.environ.get("NAME_AFFIX_POSITION", "suffix")
+    if position not in ("prefix", "suffix"):
+        position = "suffix"
+
+    base = (
+        f"slideshow_{stem}"
+        if position == "prefix"
+        else f"{stem}_slideshow"
+    )
+
+    target, _ = reserve_numbered_destination(
+        lambda number: str(
+            source.parent / (
+                f"{base}.mp4" if number == 0 else f"{base}_{number}.mp4"
+            )
+        ),
+        physical_target_key,
+        set(),
+    )
+    return target
+
+
+def _validate_explicit_slideshow_output(
+    requested, paths, *, require_unoccupied=True
+):
+    if Path(requested).suffix.lower() != ".mp4":
+        raise ValueError("Slideshow output must use the .mp4 extension.")
+
+    target = logical_absolute(Path(requested).expanduser())
+    parent = Path(target).parent
+
+    if not parent.is_dir() or not os.access(parent, os.W_OK | os.X_OK):
+        raise ValueError("Slideshow output directory is unavailable.")
+
+    if target in paths:
+        raise ValueError("Slideshow output cannot alias a selected source.")
+
+    if require_unoccupied and os.path.lexists(target):
+        raise ValueError(
+            "Slideshow destination is occupied; choose a new path."
+        )
+
+    return target
+
+
 def run_slideshow_action(arguments):
     parser = argparse.ArgumentParser(
         description="KIMng Slideshow"
@@ -3472,7 +3852,7 @@ def run_slideshow_action(arguments):
     parser.add_argument("--size", default="1280x720")
     parser.add_argument("--fps", type=int, default=25)
     parser.add_argument("--background", default="black")
-    parser.add_argument("--output", required=True)
+    parser.add_argument("--output", default="")
     parser.add_argument("--interactive", action="store_true")
     parser.add_argument("files", nargs="+")
 
@@ -3507,12 +3887,22 @@ def run_slideshow_action(arguments):
 
             app = composition_application()
 
+            if args.output:
+                initial_output = _validate_explicit_slideshow_output(
+                    args.output, paths, require_unoccupied=False
+                )
+            else:
+                try:
+                    initial_output = _default_slideshow_target(paths[0])
+                except OSError:
+                    initial_output = ""
+
             dialog = SlideshowDialog(
                 settings["seconds"],
                 settings["size"],
                 settings["fps"],
                 settings["background"],
-                args.output,
+                initial_output,
                 paths,
             )
 
@@ -3527,12 +3917,21 @@ def run_slideshow_action(arguments):
                     "Interactive slideshow requires a graphical session."
                 )
 
-            if Path(args.output).suffix.lower() != ".mp4":
-                raise ValueError("Slideshow output must end in .mp4.")
+            paths = filter_headless_composition_sources(paths)
+            if paths is None:
+                return 0
 
-            # Bash has already retained the established version sort
-            # and automatic naming behavior.
-            plan = freeze_composition(paths, args.output)
+            validate_slideshow_settings(settings, len(paths))
+            ordered = _slideshow_order(paths)
+
+            if args.output:
+                target = _validate_explicit_slideshow_output(
+                    args.output, ordered, require_unoccupied=True
+                )
+            else:
+                target = _default_slideshow_target(ordered[0])
+
+            plan = freeze_composition(ordered, target)
             plan["settings"] = settings
 
         verify_composition(plan)
@@ -3570,13 +3969,7 @@ def main(argv=None):
         return run_gallery_action(arguments[1:])
 
     if arguments and arguments[0] == "collage":
-        return run_modern_collage(arguments[1:])
-
-    if arguments and arguments[0] == "collage-legacy":
-        return run_legacy_collage_cli(arguments[1:])
-
-    if arguments and arguments[0] == "collage-cli":
-        return run_modern_collage_cli(arguments[1:])
+        return run_collage_action(arguments[1:])
 
     if arguments and arguments[0] == "contactsheet":
         return run_contactsheet_action(arguments[1:])
@@ -3646,6 +4039,10 @@ def main(argv=None):
 
         else:
             # Preserve the existing explicit headless CLI contract.
+            paths = filter_headless_composition_sources(paths)
+            if paths is None:
+                return 0
+
             target = choose_cli_target(args.output, paths)
             plan = freeze_composition(paths, target)
 

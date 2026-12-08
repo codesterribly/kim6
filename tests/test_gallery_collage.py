@@ -16,16 +16,24 @@ class GalleryCollageTests(unittest.TestCase):
         shutil.copytree(Path(__file__).resolve().parents[1] / 'src/gallery', self.w.path('gallery'))
 
     def test_gallery_never_reuses_or_overwrites_an_occupied_output_directory(self):
-        self.w.use_real_gallery_collage()
-        self.w.respond('xdg-open', status=0)
-        sentinel = self.w.path('out/index.html')
-        sentinel.write_text('user-owned gallery index')
+        occupied = self.w.path("out/gallery")
+        occupied.mkdir()
+        sentinel = occupied / "index.html"
+        sentinel.write_text("user-owned gallery index")
         before = self.w.observe(sentinel)
-        result = self.w.dispatch('gallery', self.w.root, self.source)
+
+        target = self._gallery_target("gallery")
+
+        self.assertNotEqual(target, occupied)
+        self.assertEqual(target.name, "gallery_1")
+
+        plan = self._gallery_plan(target)
+
+        self._execute_gallery(plan)
+
         self.assertEqual(self.w.observe(sentinel), before)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertTrue(any(path.is_dir() and path.name.startswith('kim-gallery-')
-                            for path in self.w.path('out').iterdir()))
+        self.assertTrue((target / "index.html").is_file())
+        self._assert_no_stages()
 
     def test_modern_grid_layout_retains_sources_and_exact_canvas(self):
         self.w.use_real_gallery_collage()
@@ -75,64 +83,235 @@ class GalleryCollageTests(unittest.TestCase):
         self._assert_modern_layout('filmstrip')
 
     def test_grid_failure_does_not_replace_existing_output_or_leave_staging(self):
-        self.w.use_real_gallery_collage()
-        target = self.w.path('out/previous.png')
-        target.write_bytes(b'previous content')
-        old = self.w.observe(target)
-        self.w.approve_overwrite()
-        self.w.respond('magick', status=1)
-        result = self.w.dispatch('collage', '--layout', 'grid', '--canvas', '400x300',
-                                 '--no-shadow', '--output', target, '--', self.source)
-        self.assertNotEqual(result.returncode, 0)
-        self.assertEqual(self.w.observe(target), old)
-        self.assertFalse(any(path.name.startswith('.kimng-stage.') for path in
-                             self.w.path('out').iterdir()))
+        from unittest.mock import patch
+        import kim_composition as composition
+
+        occupied = self.w.path("out/previous.png")
+        occupied.write_bytes(b"previous content")
+
+        before = self.w.observe(occupied)
+        original = self.w.observe(self.source)
+
+        target = self.w.path("out/new-grid.png")
+
+        plan = composition.freeze_composition(
+            [str(self.source)],
+            str(target),
+        )
+
+        plan["settings"] = composition.freeze_collage_settings(
+            {
+                "layout": "grid",
+                "canvas": "400x300",
+                "fit": "fit",
+                "gap": 12,
+                "frame": "none",
+                "background": "white",
+                "shadow": False,
+            },
+            1,
+        )
+
+        reached = []
+
+        def fail(arguments, *args, **kwargs):
+            # The first actual grid canvas-rendering command.
+            self.assertIn("-size", arguments)
+            self.assertIn("400x300", arguments)
+            reached.append(True)
+            raise RuntimeError("Injected grid renderer failure")
+
+        with patch.object(
+            composition, "checked_tool", side_effect=fail
+        ) as renderer:
+            with self.assertRaisesRegex(
+                RuntimeError, "Injected grid renderer failure"
+            ):
+                composition.execute_composition(
+                    plan,
+                    lambda inputs, output:
+                        composition.render_collage(inputs, output, plan),
+                )
+
+            renderer.assert_called_once()
+
+        self.assertEqual(reached, [True])
+        self.assertEqual(self.w.observe(occupied), before)
+        self.assertEqual(self.w.observe(self.source), original)
+        self.assertFalse(target.exists())
+        self._assert_no_stages()
 
     def test_collage_interactive_options_are_exposed(self):
-        self.w.use_real_gallery_collage()
-        target = self.w.path('out/interactive.png')
-        # Cancel at custom canvas selection to check the full layout UI up to
-        # that point without performing a large 3840px encode.
-        self.w.respond_to('kdialog', 'Choose a collage layout:', {'stdout': 'grid\n'})
-        self.w.respond_to('kdialog', 'Collage canvas size:', {'stdout': 'custom\n'})
-        self.w.respond_to('kdialog', 'Canvas dimensions (WIDTHxHEIGHT):', {'stdout': '400x300\n'})
-        self.w.respond_to('kdialog', 'Drop shadows:', {'stdout': 'false\n'})
-        self.w.respond_to('kdialog', 'Photo order:', {'stdout': 'selected\n'})
-        self.w.respond_to('kdialog', '--getsavefilename', {'stdout': str(target) + '\n'})
-        result = self.w.dispatch('collage', '--', self.source)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertTrue(target.is_file())
-        dialogs = [call['argv'] for call in result.calls if call['tool'] == 'kdialog']
-        self.assertTrue(any('Drop shadows:' in argv for argv in dialogs))
-        self.assertTrue(any('Photo order:' in argv for argv in dialogs))
-        self.assertTrue(any('Collage background:' in argv for argv in dialogs))
-        self.assertTrue(any('Custom canvas size' in repr(argv) for argv in dialogs))
+        from unittest.mock import patch
 
-    def test_gallery_template_fallback_has_offline_lightbox(self):
-        self.w.use_real_gallery_collage()
-        gallery_resources = self.w.path('gallery')
-        (gallery_resources / 'index.part1').unlink()
-        (gallery_resources / 'index.part2').unlink()
-        self.w.respond('xdg-open', status=0)
-        result = self.w.dispatch('gallery', self.w.root, self.source)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        directories = [path for path in self.w.path('out').iterdir()
-                       if path.name.startswith('kim-gallery-') and path.is_dir()]
-        self.assertEqual(len(directories), 1)
-        html = (directories[0] / 'index.html').read_text()
+        from PySide6.QtWidgets import (
+            QApplication,
+            QCheckBox,
+            QComboBox,
+            QDialog,
+            QLabel,
+        )
+
+        from kim_create_dialog import OrderedImageDialog
+        from kim_collage_dialog import collect_collage_plan
+
+        app = QApplication.instance() or QApplication([])
+        self._qt_application = app
+
+        inspected = []
+
+        def inspect(dialog):
+            try:
+                combos = dialog.findChildren(QComboBox)
+
+                self.assertTrue(
+                    any(
+                        widget.findData("grid") >= 0
+                        and widget.findData("mosaic") >= 0
+                        for widget in combos
+                    )
+                )
+
+                labels = [
+                    widget.text().lower()
+                    for widget in dialog.findChildren(QLabel)
+                ]
+
+                controls = [
+                    widget.text().lower()
+                    for widget in dialog.findChildren(QCheckBox)
+                ]
+
+                options = [
+                    widget.itemText(index).lower()
+                    for widget in combos
+                    for index in range(widget.count())
+                ]
+
+                self.assertTrue(
+                    any("background" in text for text in labels),
+                    labels,
+                )
+
+                self.assertTrue(
+                    any("shadow" in text for text in controls),
+                    controls,
+                )
+
+                self.assertTrue(
+                    any("shuffle" in text for text in controls),
+                    controls,
+                )
+
+                self.assertTrue(
+                    any("custom color" in text for text in options),
+                    options,
+                )
+
+                inspected.append(True)
+
+                return QDialog.Rejected
+
+            finally:
+                self._close_dialog(dialog)
+
+        with patch.object(
+            OrderedImageDialog,
+            "exec",
+            inspect,
+        ):
+            result = collect_collage_plan(
+                [str(self.source)]
+            )
+
+        self.assertIsNone(result)
+        self.assertEqual(inspected, [True])
+
+    def test_gallery_installed_templates_have_offline_lightbox_and_missing_templates_fail_closed(self):
+        target = self.w.path("out/gallery")
+        plan = self._gallery_plan(target)
+
+        self._execute_gallery(plan)
+
+        html = (target / "index.html").read_text()
+
         self.assertIn('class="lightbox"', html)
-        self.assertIn('ArrowLeft', html)
-        self.assertIn('ArrowRight', html)
-        self.assertNotIn('https://cdn.', html)
+        self.assertIn("ArrowLeft", html)
+        self.assertIn("ArrowRight", html)
+        self.assertNotIn("https://cdn.", html)
+
+        # Simulate an incomplete installation without touching
+        # the actual repository or installed templates.
+        missing = self.w.path("out/missing-templates")
+        plan = self._gallery_plan(missing)
+
+        import kim_composition as composition
+        from unittest.mock import patch
+
+        original_read = Path.read_text
+
+        def missing_template(resource, *args, **kwargs):
+            if resource.name in ("index.part1", "index.part2"):
+                raise FileNotFoundError("Injected missing gallery template")
+            return original_read(resource, *args, **kwargs)
+
+        with patch.object(Path, "read_text", missing_template):
+            with self.assertRaises(FileNotFoundError):
+                self._execute_gallery(plan)
+
+        self.assertFalse(missing.exists())
+        self._assert_no_stages()
 
     def test_gallery_resolution_selector_supports_high_resolution(self):
-        self.w.use_real_gallery_collage()
-        self.w.respond_to('kdialog', 'Gallery image resolution:', {'stdout': '3840\n'})
-        self.w.respond('xdg-open', status=0)
-        result = self.w.dispatch('gallery', self.w.root, self.source)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertTrue(any(call['tool'] == 'magick' and '3840x3840>' in call['argv']
-                            for call in result.calls))
+            from kim_create_dialog import GalleryDialog
+
+            self._application()
+
+            dialog = GalleryDialog(
+                str(self.w.path("out")), []
+            )
+
+            try:
+                index = dialog.resolution.findData("3840")
+                self.assertGreaterEqual(index, 0)
+
+                dialog.resolution.setCurrentIndex(index)
+
+                self.assertEqual(
+                    dialog.resolution.currentData(), "3840"
+                )
+            finally:
+                self._close_dialog(dialog)
+
+            import kim_composition as composition
+            from unittest.mock import patch
+
+            plan = self._gallery_plan(
+                self.w.path("out/high-resolution"),
+                resolution=3840,
+            )
+
+            commands = []
+            original = composition.run_process
+
+            def record(arguments, *args, **kwargs):
+                commands.append(tuple(map(str, arguments)))
+                return original(arguments, *args, **kwargs)
+
+            with patch.object(
+                composition, "run_process", record
+            ):
+                self._execute_gallery(plan)
+
+            self.assertTrue(
+                any("3840x3840>" in command for command in commands),
+                commands,
+            )
+
+            self.assertTrue(
+                (Path(plan["target"]) / "index.html").is_file()
+            )
+            self._assert_no_stages()
 
     def test_modern_collage_rejects_invalid_canvas_before_publication(self):
         self.w.use_real_gallery_collage()
@@ -156,95 +335,285 @@ class GalleryCollageTests(unittest.TestCase):
         self.assertIn('PNG', self.w.command('identify', '-regard-warnings', '-format', '%m|%w|%h|%T|%n|%#\\n', '--', output).stdout)
 
     def test_gallery_builds_escaped_relative_assets_from_mixed_sources(self):
-        self.w.use_real_gallery_collage()
+        import html as html_module
+        import subprocess
+
         first = self.w.path('left/ <&"雪>.ppm')
         second = self.w.path('right/ <&"雪>.ppm')
-        first.parent.mkdir(); second.parent.mkdir()
+
+        first.parent.mkdir()
+        second.parent.mkdir()
+
         first.write_bytes(self.source.read_bytes())
         second.write_bytes(self.source.read_bytes())
-        first_before, second_before = self.w.observe(first), self.w.observe(second)
-        self.w.respond_to('kdialog', 'Kim - Title:', {'stdout': 'A <title> & "show"\n'})
-        self.w.respond_to('kdialog', 'Kim - Author:', {'stdout': "O'Neil & Co\n"})
-        self.w.respond_to('kdialog', 'Kim - Number of columns:', {'stdout': '1\n'})
-        self.w.sequence('date', [{'stdout': '20261020-123456\n'}, {'stdout': '20261020\n'}])
-        self.w.respond('xdg-open', status=0)
-        result = self.w.dispatch('gallery', self.w.root, first, second)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        gallery = self.w.path('out/kim-gallery-20261020-123456')
-        html = (gallery / 'index.html').read_text()
-        self.assertIn('A &lt;title&gt; &amp; &quot;show&quot;', html)
-        self.assertIn('O&#39;Neil &amp; Co', html)
-        self.assertIn('&lt;&amp;&quot;雪&gt;.ppm', html)
+
+        before = tuple(
+            self.w.observe(path)
+            for path in (first, second)
+        )
+
+        target = self.w.path("out/gallery")
+
+        plan = self._gallery_plan(
+            target,
+            sources=[first, second],
+            title='A <title> & "show"',
+            author="O'Neil & Co",
+            columns=1,
+            captions=[first.name, second.name],
+        )
+
+        self._execute_gallery(plan)
+
+        html = (target / "index.html").read_text()
+
+        self.assertIn(
+            'A &lt;title&gt; &amp; &quot;show&quot;',
+            html,
+        )
+
+        self.assertIn(
+            html_module.escape("O'Neil & Co"), html
+        )
+
+        self.assertIn(
+            '&lt;&amp;&quot;雪&gt;.ppm',
+            html,
+        )
+
         self.assertIn('href="images/image_1.ppm"', html)
         self.assertIn('src="thumbs/image_2.png"', html)
         self.assertIn('<main class="gallery"', html)
         self.assertIn('class="lightbox"', html)
-        self.assertTrue((gallery / 'images/image_1.ppm').is_file())
-        self.assertTrue((gallery / 'thumbs/image_1.png').is_file())
-        dims = self.w.command('identify', '-regard-warnings', '-format', '%m|%w|%h|%T|%n|%#\\n', '--', gallery / 'images/image_1.ppm')
-        self.assertIn('|3|2|', dims.stdout)
-        self.assertEqual(len(list((gallery / 'images').iterdir())), 2)
-        self.assertEqual(self.w.observe(first), first_before)
-        self.assertEqual(self.w.observe(second), second_before)
-        thumb_dims = self.w.command('identify', '-regard-warnings', '-format', '%m|%w|%h|%T|%n|%#\\n', '--', gallery / 'thumbs/image_1.png')
-        self.assertIn('PNG|3|2|', thumb_dims.stdout)
-        browser_calls = [call for call in result.calls if call['tool'] == 'xdg-open']
-        self.assertEqual(len(browser_calls), 1)
-        self.assertIn(str(gallery / 'index.html'), browser_calls[0]['argv'])
+
+        self.assertEqual(
+            sorted(p.name for p in (target / "images").iterdir()),
+            ["image_1.ppm", "image_2.ppm"],
+        )
+
+        self.assertEqual(
+            sorted(p.name for p in (target / "thumbs").iterdir()),
+            ["image_1.png", "image_2.png"],
+        )
+
+        for relative, expected in (
+            ("images/image_1.ppm", "PPM|3|2"),
+            ("thumbs/image_1.png", "PNG|3|2"),
+        ):
+            result = subprocess.run(
+                [
+                    shutil.which("magick"), "identify",
+                    "-regard-warnings", "+ping",
+                    "-format", "%m|%w|%h",
+                    str(target / relative),
+                ],
+                capture_output=True,
+                text=True,
+                check=True,
+                timeout=20,
+            )
+
+            self.assertEqual(result.stdout, expected)
+
+        self.assertEqual(
+            tuple(self.w.observe(p) for p in (first, second)),
+            before,
+        )
+
+        self._assert_no_stages()
 
     def test_gallery_suffix_collision_and_symlink_are_never_replaced(self):
-        self.w.use_real_gallery_collage()
-        self.w.sequence('date', [{'stdout': '20261020-123456\n'}, {'stdout': '20261020\n'}])
-        occupied = self.w.path('out/kim-gallery-20261020-123456')
-        occupied.mkdir(); (occupied / 'sentinel').write_text('mine')
-        linked = self.w.path('out/kim-gallery-20261020-123456_1')
-        linked.symlink_to(occupied, target_is_directory=True)
-        self.w.respond('xdg-open', status=0)
-        result = self.w.dispatch('gallery', self.w.root, self.source)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual((occupied / 'sentinel').read_text(), 'mine')
+        occupied = self.w.path("out/gallery")
+        occupied.mkdir()
+        (occupied / "sentinel").write_text("mine")
+
+        linked = self.w.path("out/gallery_1")
+        linked.symlink_to(
+            occupied, target_is_directory=True
+        )
+
+        target = self._gallery_target("gallery")
+
+        self.assertEqual(target.name, "gallery_2")
+
+        self._execute_gallery(
+            self._gallery_plan(target)
+        )
+
+        self.assertEqual(
+            (occupied / "sentinel").read_text(),
+            "mine",
+        )
         self.assertTrue(linked.is_symlink())
-        self.assertTrue(self.w.path('out/kim-gallery-20261020-123456_2/index.html').is_file())
+        self.assertEqual(linked.resolve(), occupied)
+        self.assertTrue((target / "index.html").is_file())
+
+        self._assert_no_stages()
 
     def test_gallery_partial_producer_failure_publishes_nothing_and_cleans_stage(self):
-        self.w.use_real_gallery_collage()
-        self.w.respond('magick', status=1, output_base64=base64.b64encode(b'partial').decode())
-        result = self.w.dispatch('gallery', self.w.root, self.source)
-        self.assertNotEqual(result.returncode, 0)
-        self.assertFalse(any(path.name.startswith('kim-gallery-') for path in self.w.path('out').iterdir()))
-        self.assertFalse(any(path.name.startswith('.kimng-stage.') for path in self.w.path('out').iterdir()))
+        import kim_composition as composition
+        from unittest.mock import patch
+
+        target = self.w.path("out/gallery")
+        plan = self._gallery_plan(target)
+
+        original = composition.checked_tool
+        failures = []
+
+        def fail_after_asset(arguments, *args, **kwargs):
+            result = original(arguments, *args, **kwargs)
+
+            if any(
+                "/images/image_" in str(arg)
+                or "/thumbs/image_" in str(arg)
+                for arg in arguments
+            ):
+                failures.append(True)
+                raise RuntimeError(
+                    "Injected failure after asset production"
+                )
+
+            return result
+
+        with patch.object(
+            composition, "checked_tool", fail_after_asset
+        ):
+            with self.assertRaisesRegex(
+                RuntimeError, "Injected failure"
+            ):
+                self._execute_gallery(plan)
+
+        self.assertEqual(len(failures), 1)
+        self.assertFalse(target.exists())
+
+        self._assert_no_stages()
 
     def test_gallery_directory_publication_failure_leaves_no_partial_public_tree(self):
-        self.w.use_real_gallery_collage()
-        self.w.respond('xdg-open', status=0)
-        self.w.respond('mv', status=1)
-        result = self.w.dispatch('gallery', self.w.root, self.source)
-        self.assertNotEqual(result.returncode, 0)
-        self.assertFalse(any(path.name.startswith('kim-gallery-') for path in self.w.path('out').iterdir()))
-        self.assertFalse(any(path.name.startswith('.kimng-stage.') for path in self.w.path('out').iterdir()))
+        import kim_composition as composition
+        from unittest.mock import patch
+
+        target = self.w.path("out/gallery")
+        plan = self._gallery_plan(target)
+
+        def fail_publication(approved, stage):
+            self.assertIs(approved, plan)
+            self.assertTrue(
+                (Path(stage) / "index.html").is_file()
+            )
+            self.assertTrue(
+                (Path(stage) / "images").is_dir()
+            )
+            self.assertTrue(
+                (Path(stage) / "thumbs").is_dir()
+            )
+            raise OSError("Injected directory publication failure")
+
+        with patch.object(
+            composition,
+            "publish_composition_directory",
+            side_effect=fail_publication,
+        ) as publisher:
+            with self.assertRaisesRegex(
+                OSError, "Injected directory publication failure"
+            ):
+                self._execute_gallery(plan)
+
+            publisher.assert_called_once()
+
+        self.assertFalse(target.exists())
+        self._assert_no_stages()
 
     def test_gallery_no_clobber_publication_preserves_directory_created_during_processing(self):
-        self.w.use_real_gallery_collage()
-        self.w.sequence('date', [{'stdout': '20261020-123456\n'}, {'stdout': '20261020\n'}])
-        target = self.w.path('out/kim-gallery-20261020-123456')
-        self.w.respond('magick', passthrough=True,
-                       writes={'out/kim-gallery-20261020-123456/sentinel': 'concurrent owner'})
-        result = self.w.dispatch('gallery', self.w.root, self.source)
-        self.assertNotEqual(result.returncode, 0)
-        self.assertEqual((target / 'sentinel').read_text(), 'concurrent owner')
-        self.assertFalse((target / 'index.html').exists())
-        self.assertFalse(any(path.name.startswith('.kimng-stage.') for path in self.w.path('out').iterdir()))
+        import kim_composition as composition
+        from unittest.mock import patch
+
+        target = self.w.path("out/gallery")
+        plan = self._gallery_plan(target)
+
+        original = composition.render_gallery
+
+        def competing_writer(inputs, output, approved):
+            original(inputs, output, approved)
+
+            target.mkdir()
+            (target / "sentinel").write_text(
+                "concurrent owner"
+            )
+
+        with patch.object(
+            composition,
+            "render_gallery",
+            competing_writer,
+        ):
+            with self.assertRaises((ValueError, OSError)):
+                self._execute_gallery(plan)
+
+        self.assertEqual(
+            (target / "sentinel").read_text(),
+            "concurrent owner",
+        )
+
+        self.assertEqual(
+            sorted(p.name for p in target.iterdir()),
+            ["sentinel"],
+        )
+
+        self._assert_no_stages()
 
     def test_gallery_cancellation_after_asset_generation_prevents_directory_publication(self):
-        self.w.use_real_gallery_collage()
-        second = self.w.path('source/second.ppm')
-        second.write_bytes(self.source.read_bytes())
-        self.w.respond('magick', passthrough=True, interrupt='gone')
-        result = self.w.dispatch('gallery', self.w.root, self.source, second)
-        self.assertNotEqual(result.returncode, 0)
-        self.assertFalse(any(path.name.startswith('kim-gallery-') for path in self.w.path('out').iterdir()))
-        self.assertFalse(any(call['tool'] in ('mv', 'ln') for call in result.calls))
-        self.assertEqual(len([call for call in result.calls if call['tool'] == 'magick']), 1)
+        import kim_composition as composition
+        from kim_process import ProcessCancelled
+        from unittest.mock import patch
+
+        second = self.w.ppm("source/second.ppm")
+        target = self.w.path("out/gallery")
+
+        plan = self._gallery_plan(
+            target, sources=[self.source, second]
+        )
+
+        cancelled = False
+        generated = []
+
+        original = composition.checked_tool
+
+        def cancel_after_asset(arguments, *args, **kwargs):
+            nonlocal cancelled
+
+            result = original(arguments, *args, **kwargs)
+
+            if any(
+                "/images/image_" in str(arg)
+                or "/thumbs/image_" in str(arg)
+                for arg in arguments
+            ):
+                generated.append(True)
+                cancelled = True
+
+            return result
+
+        with (
+            patch.object(
+                composition,
+                "checked_tool",
+                cancel_after_asset,
+            ),
+            patch.object(
+                composition,
+                "publish_composition_directory",
+            ) as publisher,
+        ):
+            with self.assertRaises(ProcessCancelled):
+                self._execute_gallery(
+                    plan,
+                    cancelled=lambda: cancelled,
+                )
+
+            publisher.assert_not_called()
+
+        self.assertEqual(len(generated), 1)
+        self.assertFalse(target.exists())
+        self._assert_no_stages()
 
     def test_collage_invalid_producer_output_and_service_loss_are_never_published(self):
         self.w.use_real_gallery_collage()
@@ -259,35 +628,93 @@ class GalleryCollageTests(unittest.TestCase):
         self.assertEqual(self.w.observe(target), original)
         self.assertFalse(any(call['tool'] == 'mv' for call in result.calls))
 
-    def test_collage_stops_before_publication_when_service_disappears_after_production(self):
-        self.w.use_real_gallery_collage()
-        second = self.w.path('source/second.ppm')
-        second.write_bytes(self.source.read_bytes())
-        target = self.w.path('out/collage.png')
-        target.write_bytes(b'authorized existing output')
-        original = self.w.observe(target)
-        self.w.approve_overwrite()
-        self.w.respond('magick', passthrough=True, interrupt='gone')
-        result = self.w.dispatch('collage', '--size', '40x40', '--tile', '1x1',
-                                 '--rotation', '0', '--no-shadow', '--output', target, '--', self.source, second)
-        self.assertNotEqual(result.returncode, 0)
-        self.assertEqual(self.w.observe(target), original)
-        self.assertFalse(any(call['tool'] in ('mv', 'ln') for call in result.calls))
-        self.assertTrue(any(call['tool'] == 'qdbus' and call['argv'][2] == 'close' for call in result.calls))
-        self.assertEqual(len([call for call in result.calls if call['tool'] == 'magick' and call['argv'][:1] == ['--']]), 1)
+    def test_collage_cancellation_after_production_prevents_publication(self):
+        import kim_composition as composition
+        from kim_process import ProcessCancelled
+        from unittest.mock import patch
+
+        occupied = self.w.path("out/collage.png")
+        occupied.write_bytes(b"authorized existing output")
+
+        before = self.w.observe(occupied)
+        target = self.w.path("out/collage_1.png")
+        plan = self._collage_plan(target)
+
+        cancelled = False
+        rendered = []
+
+        def render(inputs, output):
+            nonlocal cancelled
+
+            composition.render_legacy_collage(
+                inputs, output, plan
+            )
+
+            self.assertTrue(Path(output).is_file())
+
+            rendered.append(True)
+            cancelled = True
+
+        with patch.object(
+            composition, "publish_reviewed_derivative"
+        ) as publisher:
+            with self.assertRaises(ProcessCancelled):
+                composition.execute_composition(
+                    plan,
+                    render,
+                    cancelled=lambda: cancelled,
+                )
+
+            publisher.assert_not_called()
+
+        self.assertEqual(rendered, [True])
+        self.assertEqual(self.w.observe(occupied), before)
+        self.assertFalse(target.exists())
+
+        self._assert_no_stages()
 
     def test_collage_publication_failure_preserves_authorized_destination(self):
-        self.w.use_real_gallery_collage()
-        target = self.w.path('out/collage.png')
-        target.write_bytes(b'authorized prior collage')
-        before = self.w.observe(target)
-        self.w.approve_overwrite()
-        self.w.respond_to('mv', str(target), {'status': 73, 'stderr': 'injected publication failure'})
-        result = self.w.dispatch('collage', '--size', '40x40', '--tile', '1x1',
-                                 '--rotation', '0', '--no-shadow', '--output', target, '--', self.source)
-        self.assertNotEqual(result.returncode, 0)
-        self.assertEqual(self.w.observe(target), before)
-        self.assertFalse(any(call['tool'] == 'cp' for call in result.calls))
+        import kim_composition as composition
+        from unittest.mock import patch
+
+        occupied = self.w.path("out/collage.png")
+        occupied.write_bytes(b"authorized prior collage")
+
+        before = self.w.observe(occupied)
+        target = self.w.path("out/collage_1.png")
+
+        plan = self._collage_plan(target)
+
+        def fail_publication(entry, stage, **kwargs):
+            self.assertEqual(entry["target"], str(target))
+            self.assertTrue(Path(stage).is_file())
+
+            composition.verify_collage_png(stage)
+
+            raise OSError("Injected file publication failure")
+
+        with patch.object(
+            composition,
+            "publish_reviewed_derivative",
+            side_effect=fail_publication,
+        ) as publisher:
+            with self.assertRaisesRegex(
+                OSError, "Injected file publication failure"
+            ):
+                composition.execute_composition(
+                    plan,
+                    lambda inputs, output:
+                        composition.render_legacy_collage(
+                            inputs, output, plan
+                        ),
+                )
+
+            publisher.assert_called_once()
+
+        self.assertEqual(self.w.observe(occupied), before)
+        self.assertFalse(target.exists())
+
+        self._assert_no_stages()
 
     def test_collage_random_rotation_is_seeded_and_preserves_shadow_setting(self):
         self.w.use_real_gallery_collage()
@@ -383,6 +810,143 @@ class GalleryCollageTests(unittest.TestCase):
                                 '--', selected_png)
         self.assertNotEqual(alias.returncode, 0)
         self.assertEqual(self.w.observe(selected_png), before)
+
+    def _application(self):
+        from PySide6.QtWidgets import QApplication
+
+        app = QApplication.instance()
+
+        if app is None:
+            app = QApplication([])
+
+        self._qt_application = app
+        return app
+
+
+    def _close_dialog(self, dialog):
+        import time
+
+        app = self._application()
+
+        dialog.ordered.stop()
+
+        deadline = time.monotonic() + 15
+
+        while (
+            dialog.ordered._initial_admission
+            or dialog.ordered.admission_worker is not None
+            or dialog.ordered.worker is not None
+            or dialog.ordered.thumbnail_worker is not None
+        ):
+            app.processEvents()
+
+            if time.monotonic() >= deadline:
+                raise AssertionError(
+                    "Owned dialog worker failed to stop"
+                )
+
+            time.sleep(0.005)
+
+        dialog.deleteLater()
+        app.processEvents()
+
+
+    def _gallery_target(self, name):
+        self._application()
+
+        from kim_create_dialog import GalleryDialog
+
+        dialog = GalleryDialog(
+            str(self.w.path("out")), []
+        )
+
+        try:
+            dialog.folder_name.setText(name)
+
+            target, collision = dialog.gallery_target()
+
+            return Path(target)
+
+        finally:
+            self._close_dialog(dialog)
+
+
+    def _gallery_plan(self, target, sources=None, **changes):
+        import kim_composition as composition
+
+        paths = [
+            str(path)
+            for path in (
+                [self.source] if sources is None else sources
+            )
+        ]
+
+        plan = composition.freeze_composition(
+            paths, str(target)
+        )
+
+        plan["output_kind"] = "directory"
+
+        plan["settings"] = dict(
+            title="Test Gallery",
+            author="Test Author",
+            columns=4,
+            theme="dark",
+            resolution=1920,
+            captions=[Path(p).name for p in paths],
+        )
+
+        plan["settings"].update(changes)
+
+        composition.validate_gallery_settings(
+            plan["settings"], len(paths)
+        )
+
+        return plan
+
+
+    def _execute_gallery(self, plan, **kwargs):
+        import kim_composition as composition
+
+        return composition.execute_composition(
+            plan,
+            lambda inputs, output:
+                composition.render_gallery(
+                    inputs, output, plan
+                ),
+            **kwargs,
+        )
+
+
+    def _collage_plan(self, target):
+        import kim_composition as composition
+
+        arguments = composition._parse_collage_arguments([
+            "--size", "40x40",
+            "--tile", "1x1",
+            "--rotation", "0",
+            "--no-shadow",
+            "--output", str(target),
+            "--", str(self.source),
+        ])
+
+        plan = composition.freeze_composition(
+            [str(self.source)], str(target)
+        )
+
+        plan["settings"] = (
+            composition._validate_legacy_collage_settings(
+                arguments, 1
+            )
+        )
+
+        return plan
+
+
+    def _assert_no_stages(self):
+        self.assertFalse(
+            list(self.w.root.rglob(".kimng-stage.*"))
+        )
 
 
 if __name__ == '__main__':

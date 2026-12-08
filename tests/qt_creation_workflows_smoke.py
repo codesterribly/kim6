@@ -38,12 +38,14 @@ def pump_until(predicate):
 
 
 def inspected(dialog):
-    pump_until(lambda: not dialog.ordered.counts()[2] and dialog.ordered.worker is None)
+    pump_until(lambda: (not dialog.ordered._initial_admission and dialog.ordered.admission_worker is None and (not dialog.ordered.counts()[2] and dialog.ordered.worker is None)))
 
 
 
 
 def no_workers(dialog):
+    assert not dialog.ordered._initial_admission
+    assert dialog.ordered.admission_worker is None
     assert dialog.ordered.worker is None
     assert dialog.ordered.thumbnail_worker is None
     assert not dialog.ordered.thumbnail_timer.isActive()
@@ -258,13 +260,13 @@ def main():
                 kind, dialog.height(), limits["total"]
             )
             assert dialog.ordered.images.height() > 0
-            dialog.ordered.images.setCurrentRow(0)
+            dialog.ordered.images.select_path(dialog.ordered.ordered_paths()[0])
             dialog.ordered.remove_button.click()
             assert dialog.ordered.ordered_paths() == paths[1:2]
             add_with_picker(dialog, paths[0])
             assert '2 selected' in dialog.count.text()
             # Button reorder and internal Qt model move (drag/drop's order path).
-            dialog.ordered.images.setCurrentRow(1)
+            dialog.ordered.images.select_path(dialog.ordered.ordered_paths()[1])
             dialog.ordered.up_button.click()
             assert dialog.ordered.ordered_paths() == paths[:2]
             model = dialog.ordered.images.model()

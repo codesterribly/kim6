@@ -168,6 +168,13 @@ Use the applicable shared review/layout components for navigation.
 - UI05-006 MUST support large selections without treating
   ordinary batch sizes as exceptional conditions.
 
+The implemented Resize inventory distinguishes Ready, Skipped
+and Blocked sources. Metadata Compare retains its ordered source
+inventory and usable responsive previews. PDF Album shows
+inspection readiness and per-source blocking reasons before
+composition review. Remaining mixed-state native qualification
+is tracked separately.
+
 ## UI06: Settings and presets
 
 - UI06-001 MUST route presets through their common workflow.
@@ -182,6 +189,11 @@ Use the applicable shared review/layout components for navigation.
   supported. Do not equate unlike encoder quality scales.
 - UI06-005 MUST validate settings and explain invalid fields
   inline where practical.
+
+Direct Recipe Runner launches inherit the preferred destination
+from Settings while preserving explicit review and cancellation.
+The NA13 direct-launch cancellation correction is implemented;
+native confirmation remains outstanding.
 
 Ordinary settings layout:
 
@@ -231,6 +243,13 @@ Ordinary settings layout:
 
 A representative preview is not proof of successful final encoding.
 The architecture standard governs rendering and validation fidelity.
+
+GPS workflows use the protected asynchronous image preview path,
+including supported HEIC inputs. Metadata Compare keeps selected
+previews responsive to inventory changes. PDF Pages and PDF Extract
+render a selected output preview without publishing it. These
+previews do not certify final output preservation or arbitrary
+JPEG auxiliary-content handling; HDR-aware Resize remains deferred.
 
 ## UI08: Destination
 
@@ -282,7 +301,11 @@ Ordinary explicit destination presentation:
     [/home/user/images]             [Change Destination…]
 
 The displayed path may be a valid symbolic directory alias.
-Its physical identity is verified internally.
+Its physical identity is verified internally. PDF Pages and PDF
+Extract now retain that logical spelling in review while binding
+a canonical publication target and directory identity. The NA14
+presentation correction is implemented; native confirmation is
+still outstanding.
 
 Do not replace an established editable field with an
 unnecessarily restrictive label.
@@ -714,6 +737,11 @@ Settings acceptance remain separate verification requirements.
   writes and retain independent per-image location drafts.
 - UI15-005 MUST respect map-loading preferences, privacy
   controls and system/metric unit settings.
+
+Shared GPS action button styling (NA11) and Metadata Compare's
+Details selection behavior (NA12) are implemented but still
+await native confirmation. Metadata Editor writing remains
+separately authorized work.
 
 ## UI16: Dialog archetypes
 
@@ -1517,3 +1545,107 @@ external work remains indeterminate.
 Do not reopen accepted presentation solely to pursue
 cosmetic uniformity. Remaining architectural work is
 tracked in `docs/KIMNG_BACKLOG.md`.
+
+## Accepted creation stabilization: December 8, 2026
+
+The following shared creation and review presentation corrections
+were accepted in installed natacha testing.
+
+### Ordered image inventories
+
+Dragging one or more selected images changes composition order
+without removing images from the inventory.
+
+Move up and Move down remain available under the existing
+composition-order rules.
+
+Presentation sorting and filtering do not silently redefine
+composition order. Reordering is unavailable while an incompatible
+sort, filter or admission operation is active.
+
+The shared inventory retains inspection states and valid preview
+pixels during reorder operations.
+
+### Add images picker
+
+Repeated opening of Add images retains compatible cached
+thumbnails for the same caller.
+
+Previously inspected and cached images should not needlessly
+return to a loading state when unchanged.
+
+Thumbnail storage remains bounded and source identities must
+be checked before reusing cached pixels.
+
+Filename captions fit inside their thumbnail cells, including
+long filenames without whitespace.
+
+Captions may occupy multiple lines. Use measured elision when
+the complete filename cannot fit. The full path remains available
+through the existing tooltip.
+
+Do not increase caption width beyond the actual tile or permit
+horizontal clipping.
+
+### Creation progress
+
+Use the existing shared native job progress dialog.
+
+Report actual completed/total work during measurable inspection,
+preparation and rendering stages.
+
+Include the current source or frame count where useful.
+Distinguish preparation, encoding and final verification.
+
+Opaque encoder stages remain indeterminate. Never invent
+percentages merely to animate the progress bar.
+
+GIF/APNG progress presentation was accepted December 8, 2026.
+
+### Legacy Collage review
+
+Graphical legacy Collage invocations use mandatory Review Changes.
+
+The representative montage preserves approved source order,
+rotation assignments, tile arrangement, overlap, border,
+background and shadow settings.
+
+Representative previews use reduced tile dimensions and may
+differ in proportional fixed-pixel effects. Do not claim an
+exact full-resolution output preview.
+
+Preview preparation is cancellable and never publishes output.
+
+### Read-only review values
+
+Display fixed review filenames and destinations as clearly
+read-only, selectable values rather than editable-looking boxes.
+
+Retain text selection, copying and complete path tooltips.
+
+For read-only destinations:
+
+- Place Change Destination immediately beside the displayed path.
+- Allocate path width according to its displayed text, subject
+  to available horizontal space.
+- Expand and contract the path field when the destination changes.
+- Leave unused horizontal space after the button.
+- Preserve the existing destination heading.
+- Preserve Beside each source behavior and its blank path.
+- Keep the button available for long or horizontally clipped paths.
+
+Editable destination fields retain their established appearance
+and interaction.
+
+Do not alter review validation, filename approval, destination
+selection or publication semantics as part of presentation work.
+
+Back, Apply Changes and Cancel retain their established positions,
+icons and behavior.
+
+The read-only field appearance and compact destination placement
+were accepted December 8, 2026.
+
+### Terminology
+
+Use Image Gallery for the existing gallery creation action.

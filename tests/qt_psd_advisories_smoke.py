@@ -47,7 +47,7 @@ def pump(predicate):
 
 def close(dialog):
     dialog.reject()
-    pump(lambda: dialog.ordered.worker is None and dialog.ordered.thumbnail_worker is None)
+    pump(lambda: (not dialog.ordered._initial_admission and dialog.ordered.admission_worker is None and (dialog.ordered.worker is None and dialog.ordered.thumbnail_worker is None)))
     assert not dialog.isVisible()
 
 
@@ -93,7 +93,7 @@ def filtering(root, sources):
         for diagnostic in new:
             warnings(cache, [records[0], dict(records[0], warning=diagnostic)])
             report = result(cache)
-            assert diagnostic in report and str(sources[0]) in report
+            assert diagnostic in report and str(sources[0]) in report, (diagnostic, str(sources[0]), report)
             assert WARNING not in report
         # Keep the existing compact graphical report for genuinely new diagnostics.
         with patch.object(QApplication, 'exec', return_value=0):
@@ -325,11 +325,12 @@ def ordered_dialogs(root, jpg, png, first, second):
             cancelled.show()
             assert cancelled.source_notice.isHidden()
             cancelled.ordered.add_paths([str(first)])
+            pump(lambda: not cancelled.ordered._initial_admission and cancelled.ordered.admission_worker is None)
             assert not cancelled.source_notice.isHidden()
             close(cancelled)
             assert not (cache / advisory.ACKNOWLEDGMENTS).exists()
             dialog = factory(); dialog.show()
-            pump(lambda: dialog.ordered.worker is None and not dialog.ordered.counts()[2])
+            pump(lambda: (not dialog.ordered._initial_admission and dialog.ordered.admission_worker is None and (dialog.ordered.worker is None and not dialog.ordered.counts()[2])))
             errors = []
             def pick():
                 try:
@@ -343,16 +344,18 @@ def ordered_dialogs(root, jpg, png, first, second):
                     QApplication.activeModalWidget().reject()
             QTimer.singleShot(0, pick)
             dialog.ordered.add_button.click()
+            pump(lambda: not dialog.ordered._initial_admission and dialog.ordered.admission_worker is None)
             assert not errors, errors
             assert first.name in dialog.source_notice.toolTip()
             dialog.ordered.add_paths([str(png), str(second)])
+            pump(lambda: not dialog.ordered._initial_admission and dialog.ordered.admission_worker is None)
             assert '2 Photoshop files' in dialog.source_notice.text()
             dialog.ordered.images.clearSelection()
             dialog.ordered.items[str(first)].setSelected(True)
             dialog.ordered.remove_button.click()
             assert second.name in dialog.source_notice.toolTip()
             assert first.name not in dialog.source_notice.toolTip()
-            pump(lambda: dialog.ordered.worker is None and not dialog.ordered.counts()[2])
+            pump(lambda: (not dialog.ordered._initial_admission and dialog.ordered.admission_worker is None and (dialog.ordered.worker is None and not dialog.ordered.counts()[2])))
             assert dialog.create.isEnabled(), getattr(dialog, 'status', dialog.summary if hasattr(dialog, 'summary') else None).text()
             dialog.layout().activate()
             assert dialog.source_notice.y() < dialog.create.parentWidget().y()
@@ -372,8 +375,8 @@ def ordered_dialogs(root, jpg, png, first, second):
             assert dialog.ordered.images.height() > 0
             approved = dialog.ordered.ordered_paths()
             approve_review(dialog)
-            pump(lambda: dialog.ordered.worker is None and dialog.ordered.thumbnail_worker is None
-                 and not dialog.isVisible())
+            pump(lambda: (not dialog.ordered._initial_admission and dialog.ordered.admission_worker is None and (dialog.ordered.worker is None and dialog.ordered.thumbnail_worker is None
+                 and not dialog.isVisible())))
             records = json.loads((cache / advisory.ACKNOWLEDGMENTS).read_text())
             assert records == advisory.source_advisories([second])
             plan = dialog.approved_composition
@@ -391,6 +394,7 @@ def ordered_dialogs(root, jpg, png, first, second):
         d = ui.SlideshowDialog(3, '1920x1080', 25, 'black', '', [str(jpg)])
         d.show()
         d.ordered.add_paths([str(first)])
+        pump(lambda: not d.ordered._initial_admission and d.ordered.admission_worker is None)
         assert first.name in d.source_notice.toolTip()
         close(d)
         assert not (cache / advisory.ACKNOWLEDGMENTS).exists()

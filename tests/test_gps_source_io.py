@@ -284,6 +284,55 @@ class GPSSourceIOTests(unittest.TestCase):
                 self.assertEqual(0, published.returncode, published.stderr)
                 self.assertEqual(before, signature(source))
 
+    def test_opaque_makernotes_advisory_is_admitted_and_bound_to_reduction(self):
+        import struct
+        from kim_location import OPAQUE_MAKERNOTES_KEY, preserved_metadata
+
+        prepared = self.control / 'opaque-prepared.jpg'
+        subprocess.run(['magick', '-size', '16x16', 'xc:red', str(prepared)],
+                       check=True, capture_output=True)
+        maker_notes = b'UnknownMaker\0' + bytes(range(64))
+        ifd0 = (struct.pack('<H', 1)
+                + struct.pack('<HHII', 0x8769, 4, 1, 26)
+                + struct.pack('<I', 0))
+        exif_ifd = (struct.pack('<H', 1)
+                    + struct.pack('<HHII', 0x927c, 7, len(maker_notes), 44)
+                    + struct.pack('<I', 0))
+        payload = (b'Exif\0\0II*\0' + struct.pack('<I', 8)
+                   + ifd0 + exif_ifd + maker_notes)
+        segment = b'\xff\xe1' + struct.pack('>H', len(payload) + 2) + payload
+        jpeg = prepared.read_bytes()
+        prepared.write_bytes(jpeg[:2] + segment + jpeg[2:])
+        subprocess.run([
+            'exiftool', '-overwrite_original',
+            '-GPSLatitude=24.656316', '-GPSLatitudeRef=N',
+            '-GPSLongitude=81.2793626', '-GPSLongitudeRef=W',
+            str(prepared),
+        ], check=True, capture_output=True)
+
+        source = self.folder / 'opaque-source.jpg'
+        protected_copy(prepared, source)
+        before = signature(source)
+        inspected = read_many([str(source)])[str(source)]
+        self.assertNotIn('error', inspected, inspected)
+        self.assertEqual(inspected['inspection_warnings'],
+                         ['Warning: [minor] Unrecognized MakerNotes'])
+        digest = hashlib.sha256(maker_notes).hexdigest()
+        self.assertEqual(inspected['raw'][OPAQUE_MAKERNOTES_KEY], digest)
+        self.assertEqual(preserved_metadata(inspected['raw'], True)
+                         [OPAQUE_MAKERNOTES_KEY], digest)
+
+        target = self.folder / 'opaque-reduced.jpg'
+        plan = build_plan('reduce', 'create', [str(source)],
+                          {'grid': 1000}, [str(target)])
+        entry = plan['entries'][0]
+        self.assertEqual(entry['status'], 'change', entry)
+        self.assertTrue(entry['approved_location']['reduce'])
+        self.assertNotEqual(summarize(inspected['raw'])['position'],
+                            entry['approved_location']['position'])
+        self.assertFalse(target.exists())
+        self.assertEqual(signature(source), before)
+
     def test_precision_publication_uses_approved_grid_position(self):
         source, data = self.fixture()
         _plan_path, output, plan = self.plan(source, data, 'reduce', grid=1000)
