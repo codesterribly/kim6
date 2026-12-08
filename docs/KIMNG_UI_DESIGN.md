@@ -1692,3 +1692,49 @@ Existing APNG limits and source eligibility remain in force.
 
 No separate GIF dialog, competing review lifecycle or new
 destination-selection implementation was introduced.
+
+## Shared video derivative dialogs
+
+Audio extraction, audio removal, animated GIF creation and
+video conversion share native settings and Review Changes.
+
+Video conversion presets populate editable settings rather
+than bypassing graphical review. Review identifies exact
+output paths, operation parameters, blocked entries and
+applicable stream-omission warnings.
+
+Single-output filenames can be edited in Settings.
+Individual batch filenames can be edited and reset in
+Review Changes. Custom names survive destination changes
+and Back navigation, subject to validation.
+
+Source information uses readable media durations and
+orientation-aware dimensions. Settings and review sizes
+are persisted.
+
+Encoding progress is determinate where FFmpeg reports a
+meaningful timeline position. Validation and publication
+do not falsely claim completed encoding or publication
+percentages. Overall batch accounting advances on terminal
+item results.
+
+Specialized frame and Contact Sheet dialogs retain their
+sampling and preview requirements.
+
+Original-video replacement is not offered.
+
+## Samsung descriptive SEF operation qualification
+
+Qualified descriptive Samsung SEF JPEGs may participate in
+Resize, Compression, orthogonal transformation, custom-angle
+rotation and JPEG Crop workflows.
+
+The existing Review Changes and create-only publication contracts
+remain authoritative. Lossless JPEG transformations must not be
+presented as equivalent to full-frame re-encoding.
+
+Unknown or unsupported auxiliary representations retain their
+existing blocked or explicitly disclosed behavior.
+
+Backend qualification does not constitute native KDE/Dolphin
+acceptance of the installed dialogs.

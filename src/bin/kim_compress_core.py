@@ -297,7 +297,12 @@ def collect_valid_sources(raw_paths: list[str] | tuple[str, ...]) -> list[str]:
 MAX_AUX_INSPECTION_BYTES = 128 * 1024 * 1024
 
 
-def _verify_jpeg_has_no_auxiliary_payload(fd: int, size: int) -> None:
+def _verify_jpeg_has_no_auxiliary_payload(
+    fd: int,
+    size: int,
+    *,
+    allow_descriptive_sef: bool = False,
+) -> bytes:
     """Fail-closed check ensuring a JPEG has no HDR, SEF, Motion Photo or unknown trailer.
 
     Uses bounded reads with cancellation checkpoints, reuses kim_jpeg_gainmap.scan,
@@ -382,10 +387,6 @@ def _verify_jpeg_has_no_auxiliary_payload(fd: int, size: int) -> None:
         raise ValueError(
             "Compression cannot safely preserve Motion Photo embedded video"
         )
-    if has_sef:
-        raise ValueError(
-            "Compression cannot safely preserve Samsung SEF auxiliary content"
-        )
     if has_mpf:
         raise ValueError(
             "Compression cannot safely preserve MPF auxiliary JPEG images"
@@ -399,6 +400,29 @@ def _verify_jpeg_has_no_auxiliary_payload(fd: int, size: int) -> None:
             "Compression cannot safely preserve embedded container directory auxiliary content"
         )
 
+    if has_sef:
+        if not allow_descriptive_sef:
+            raise ValueError(
+                "Compression cannot safely preserve Samsung SEF auxiliary content"
+            )
+
+        from kim_samsung_sef import (
+            qualify_descriptive_sef_data,
+            SEFError,
+        )
+
+        try:
+            return qualify_descriptive_sef_data(
+                data,
+                end=end,
+                segments=segments,
+            )
+        except SEFError as exc:
+            raise ValueError(
+                "Compression cannot safely preserve "
+                f"Samsung SEF auxiliary content: {exc}"
+            ) from exc
+
     if trailer:
         if not any(trailer):
             description = "zero-byte padding"
@@ -411,6 +435,8 @@ def _verify_jpeg_has_no_auxiliary_payload(fd: int, size: int) -> None:
             "Compression cannot safely preserve "
             f"{description} after JPEG end-of-image"
         )
+
+    return b""
 
 
 def check_compression_eligibility(
@@ -498,7 +524,11 @@ def check_compression_eligibility(
             raise ValueError("Animated PNG cannot be compressed as a still image")
 
         if coder == "JPEG":
-            _verify_jpeg_has_no_auxiliary_payload(stream.fileno(), info.st_size)
+            _verify_jpeg_has_no_auxiliary_payload(
+                stream.fileno(),
+                info.st_size,
+                allow_descriptive_sef=True,
+            )
 
         if source_token(os.fstat(stream.fileno())) != token:
             raise ValueError("Source changed during compression inspection")
@@ -563,6 +593,38 @@ def encode_compression_image(
 ) -> None:
     """Encode using the common protected image encoder."""
     from kim_image_encoding import run_protected_image_encoder
+    from kim_samsung_sef import restore_descriptive_sef_file
+
+    sef_suffix = b""
+
+    if coder == "JPEG":
+        checkpoint()
+        check_source(source, expected_token)
+
+        with os.fdopen(
+            open_inspection_fd(source), "rb"
+        ) as stream:
+            info = os.fstat(stream.fileno())
+
+            if source_token(info) != expected_token:
+                raise ValueError(
+                    "JPEG source changed before compression"
+                )
+
+            sef_suffix = _verify_jpeg_has_no_auxiliary_payload(
+                stream.fileno(),
+                info.st_size,
+                allow_descriptive_sef=True,
+            )
+
+            if source_token(
+                os.fstat(stream.fileno())
+            ) != expected_token:
+                raise ValueError(
+                    "JPEG source changed during compression inspection"
+                )
+
+        check_source(source, expected_token)
 
     arguments = [
         "magick",
@@ -593,8 +655,70 @@ def encode_compression_image(
             detail or "Compression encoder failed"
         )
 
+    if sef_suffix:
+        checkpoint()
+        restore_descriptive_sef_file(output_path, sef_suffix)
+
+    check_source(source, expected_token)
 
 
+
+
+
+
+def verify_compression_descriptive_sef(
+    source,
+    expected_token,
+    output_path,
+):
+    """Verify the approved descriptive SEF payload in final staging."""
+
+    from kim_jpeg_gainmap import protected_read, scan
+    from kim_samsung_sef import descriptive_sef_suffix
+
+    checkpoint()
+    check_source(source, expected_token)
+
+    with os.fdopen(
+        open_inspection_fd(source), "rb"
+    ) as stream:
+        info = os.fstat(stream.fileno())
+
+        if source_token(info) != expected_token:
+            raise ValueError(
+                "JPEG source changed before SEF verification"
+            )
+
+        expected = _verify_jpeg_has_no_auxiliary_payload(
+            stream.fileno(),
+            info.st_size,
+            allow_descriptive_sef=True,
+        )
+
+        if source_token(
+            os.fstat(stream.fileno())
+        ) != expected_token:
+            raise ValueError(
+                "JPEG source changed during SEF verification"
+            )
+
+    if expected:
+        data = protected_read(str(output_path))
+        end, _ = scan(data)
+
+        actual = descriptive_sef_suffix(
+            data,
+            jpeg_end=end,
+        )
+
+        if actual != expected:
+            raise ValueError(
+                "Compression output did not preserve "
+                "the approved Samsung SEF trailer"
+            )
+
+    check_source(source, expected_token)
+    checkpoint()
 
 
 def _format_settings_summary(
@@ -813,6 +937,14 @@ def execute_compression(
 
                 report_stage("Verifying output")
                 verify_encoded_still_image(stage_path, coder, width, height)
+
+                if coder == "JPEG":
+                    verify_compression_descriptive_sef(
+                        source_path,
+                        expected_token,
+                        stage_path,
+                    )
+
                 os.chmod(stage_path, source_mode)
 
                 # Capture verified staged output size BEFORE publication (R13).

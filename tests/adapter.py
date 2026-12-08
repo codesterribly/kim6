@@ -1438,25 +1438,88 @@ def real_transform(executable, args):
 
 def real_video_tool(tools, tool, args, plan):
     executable = tools[tool]
+
+    def video_input(value):
+        if value != "fd:":
+            return owned(value)
+
+        import fcntl
+        import stat
+
+        descriptor = sys.stdin.fileno()
+        info = os.fstat(descriptor)
+
+        if not stat.S_ISREG(info.st_mode):
+            raise ValueError(
+                "Protected video input must be a regular file"
+            )
+
+        if not (
+            hasattr(os, "O_NOATIME")
+            and fcntl.fcntl(descriptor, fcntl.F_GETFL)
+                & os.O_NOATIME
+        ):
+            raise ValueError(
+                "Protected video input requires O_NOATIME"
+            )
+
+        fixture = owned(os.readlink("/proc/self/fd/0"))
+
+        if (
+            not fixture.is_file()
+            or not os.path.samestat(info, fixture.stat())
+        ):
+            raise ValueError(
+                "Protected video descriptor identity mismatch"
+            )
+
+        if info.st_size > 2 * 1024 * 1024:
+            raise ValueError(
+                "Protected video fixture exceeds test bound"
+            )
+
+        return fixture
     if tool == "ffmpeg" and args == ["-hide_banner", "-encoders"]:
         return subprocess.run([executable, *args], timeout=10,
                               env=dict(os.environ, PATH=os.defpath)).returncode
     if tool == "ffmpeg" and plan.get("video_fail_encoding"):
-        progress_path = Path(args[args.index("-progress") + 1])
-        progress_fd = os.open(progress_path, os.O_WRONLY)
-        os.write(progress_fd, b"out_time_ms=100000\nprogress=continue\n")
-        os.close(progress_fd)
+        if "-progress" in args:
+            progress_path = Path(
+                args[args.index("-progress") + 1]
+            )
+            progress_fd = os.open(
+                progress_path, os.O_WRONLY
+            )
+            os.write(
+                progress_fd,
+                b"out_time_ms=100000\nprogress=continue\n",
+            )
+            os.close(progress_fd)
+
         return 19
     if tool == "ffmpeg" and plan.get("video_fail_before_progress"):
         return 19
     if tool == "ffprobe":
         if "-i" not in args:
             raise ValueError("real ffprobe requires an explicit input")
-        source = owned(args[args.index("-i") + 1])
+        source = video_input(args[args.index("-i") + 1])
         if source.stat().st_size > 2 * 1024 * 1024:
             raise ValueError("video fixture exceeds test bound")
         result = subprocess.run([executable, *args], timeout=10,
                                 env=dict(os.environ, PATH=os.defpath), capture_output=True)
+        if (
+            plan.get("video_force_output_format")
+            and source.parent.name.startswith(".kimng-stage.")
+            and "json" in args
+            and result.returncode == 0
+        ):
+            import json as structured_json
+            data = structured_json.loads(result.stdout)
+            data.setdefault("format", {})["format_name"] = (
+                plan["video_force_output_format"]
+            )
+            result.stdout = structured_json.dumps(data).encode("utf-8")
+
         if (plan.get("video_force_output_format") and
                 source.parent.name.startswith(".kimng-stage.") and
                 any(value.startswith("format=format_name") for value in args)):
@@ -1470,6 +1533,23 @@ def real_video_tool(tools, tool, args, plan):
             dimensions = plan["video_force_input_dimensions"]
             result.stdout = result.stdout.replace(b"width=96", f"width={dimensions['width']}".encode())
             result.stdout = result.stdout.replace(b"height=64", f"height={dimensions['height']}".encode())
+        if (
+            plan.get("video_force_input_dimensions")
+            and not source.parent.name.startswith(".kimng-stage.")
+            and "json" in args
+        ):
+            import json
+
+            data = json.loads(result.stdout)
+
+            dimensions = plan["video_force_input_dimensions"]
+
+            for stream in data.get("streams", []):
+                if "width" in stream and "height" in stream:
+                    stream.update(dimensions)
+
+            result.stdout = json.dumps(data).encode("utf-8")
+
         if plan.get("video_interrupt_on_probe_output") and source.parent.name.startswith(".kimng-stage."):
             (CONTROL / "progress-state").write_text(plan["video_interrupt_on_probe_output"])
         sys.stdout.buffer.write(result.stdout)
@@ -1477,12 +1557,76 @@ def real_video_tool(tools, tool, args, plan):
         return result.returncode
     else:
         decoding_validation = args[-3:] == ["-f", "null", "-"]
-        if "-nostdin" not in args or ("-progress" not in args and not decoding_validation):
-            raise ValueError("real ffmpeg must be noninteractive and monitored or a decode validation")
-        input_paths = [owned(args[index + 1]) for index, value in enumerate(args[:-1]) if value == "-i"]
+        protected_frame = (
+            args.count("-i") == 1
+            and args[args.index("-i") + 1] == "fd:"
+            and "-frames:v" in args
+            and args[args.index("-frames:v") + 1] == "1"
+        )
+
+        pipe_frame = (
+            protected_frame
+            and args[-5:] == [
+                "-f", "image2pipe", "-vcodec", "png", "pipe:1"
+            ]
+        )
+
+        staged_frame = (
+            protected_frame
+            and args[-3:-1] == ["-f", "image2"]
+            and "-n" in args
+        )
+
+        protected_audio = (
+            args.count("-i") == 1
+            and args[args.index("-i") + 1] == "fd:"
+            and "-n" in args
+            and (
+                (
+                    "-c:a" in args
+                    and "0:a:0" in args
+                )
+                or (
+                    "-c" in args
+                    and args[args.index("-c") + 1] == "copy"
+                    and "-0:a" in args
+                )
+            )
+        )
+
+        protected_gif = (
+            args.count("-i") == 1
+            and args[args.index("-i") + 1] == "fd:"
+            and args[-3:-1] == ["-f", "gif"]
+            and "-n" in args
+            and "-vf" in args
+            and "-loop" in args
+            and "-t" in args
+        )
+
+        if (
+            "-nostdin" not in args
+            or (
+                "-progress" not in args
+                and not decoding_validation
+                and not pipe_frame
+                and not staged_frame
+                and not protected_audio
+                and not protected_gif
+            )
+        ):
+            raise ValueError(
+                "Unsupported or unmonitored FFmpeg operation"
+            )
+
+        input_paths = [
+            video_input(args[index + 1])
+            for index, value in enumerate(args[:-1])
+            if value == "-i"
+        ]
         if not input_paths or any(path.stat().st_size > 2 * 1024 * 1024 for path in input_paths):
             raise ValueError("real ffmpeg requires bounded test-owned inputs")
-        if decoding_validation:
+        if decoding_validation or pipe_frame:
             output = None
         else:
             if "-n" not in args:
@@ -1500,9 +1644,19 @@ def real_video_tool(tools, tool, args, plan):
             (CONTROL / "video-child.pid").write_text(str(child.pid))
             if plan.get("video_interrupt_during_encode"):
                 (CONTROL / "progress-state").write_text(plan["video_interrupt_during_encode"])
-            progress_path = Path(args[args.index("-progress") + 1])
-            progress_fd = os.open(progress_path, os.O_WRONLY)
-            os.write(progress_fd, b"out_time_ms=100000\nprogress=continue\n")
+            progress_fd = None
+
+            if "-progress" in args:
+                progress_path = Path(
+                    args[args.index("-progress") + 1]
+                )
+                progress_fd = os.open(
+                    progress_path, os.O_WRONLY
+                )
+                os.write(
+                    progress_fd,
+                    b"out_time_ms=100000\nprogress=continue\n",
+                )
 
             def stop_child(_signum, _frame):
                 child.terminate()
@@ -1511,7 +1665,8 @@ def real_video_tool(tools, tool, args, plan):
                 except subprocess.TimeoutExpired:
                     child.kill()
                     child.wait()
-                os.close(progress_fd)
+                if progress_fd is not None:
+                    os.close(progress_fd)
                 raise SystemExit(143)
 
             signal.signal(signal.SIGTERM, stop_child)

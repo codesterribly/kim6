@@ -60,13 +60,13 @@ KIMng uses different file-handling rules depending on the operation.
 - **Create new:** Generates a separate file, normally using an action-specific filename suffix. Existing filenames are handled without silently replacing them.
 - **Overwrite:** Replaces an existing file only when the operation supports it and replacement is authorized.
 - **Derived output:** Always creates a separate result, regardless of `KIM_POLICY`.
-- **In-place operation:** Replaces or renames a selected original after explicit authorization, only for operations that support original modification (such as Rename, metadata, date, GPS, and video actions where supported). Image transformation workflows (Convert, Resize, Rotate, Flip/Flop, and Compression) are create-only and publish reviewed derivative copies without overwriting selected originals.
+- **In-place operation:** Replaces or renames a selected original after explicit authorization, only for operations that support original modification (such as Rename, metadata, date, and GPS actions where supported). Image transformation workflows (Convert, Resize, Rotate, Flip/Flop, and Compression) are create-only and publish reviewed derivative copies without overwriting selected originals.
 
 The output-policy prompt defaults to **Create new files (originals untouched)**. Selecting **Overwrite originals (confirmation required)** requires a second, action-specific warning identifying the selected-file count. Canceling either dialog or losing access to KDialog refuses replacement. Authorization applies to the selected batch.
 
 Some metadata and timestamp operations have additional rules. Each command section describes its applicable behavior.
 
-**Interactive Review Changes policies:** Image transformation workflows (Convert, Resize, Rotate, Flip/Flop, and Compression) use create-only reviewed derivative publication. Web Export, PDF page conversion, PDF embedded-image extraction, and Photo story publication also create separate outputs. Interactive Rename has its own copy-versus-rename controls, and explicitly authorized original updates remain available for supported metadata, date, GPS, and video workflows. Do not interpret `KIM_POLICY=create` as a universal prohibition enforced by every interactive dialog; inspect that operation's controls and approved review plan. No saved preference alone authorizes original-file replacement.
+**Interactive Review Changes policies:** Image transformation workflows (Convert, Resize, Rotate, Flip/Flop, and Compression) use create-only reviewed derivative publication. Web Export, PDF page conversion, PDF embedded-image extraction, and Photo story publication also create separate outputs. Interactive Rename has its own copy-versus-rename controls, and explicitly authorized original updates remain available for supported metadata, date, and GPS workflows. Do not interpret `KIM_POLICY=create` as a universal prohibition enforced by every interactive dialog; inspect that operation's controls and approved review plan. No saved preference alone authorizes original-file replacement.
 
 See [File preservation details](#file-preservation-details) below for operation-specific preservation and overwrite protections.
 
@@ -81,7 +81,7 @@ the source and destination before writing.
 
 ### File preservation details
 
-Convert, Resize, Rotate, Flip/Flop, and Compression publish reviewed derivative copies without overwriting selected originals. Metadata, date, GPS, and Rename workflows support Create or explicitly authorized original updates according to the action. Rename preflights conflicts before moving or copying files. Exports, extracted video media, slideshows, galleries, and other derived publications preserve selected sources. Video transcoding can replace a selected original after explicit confirmation.
+Convert, Resize, Rotate, Flip/Flop, and Compression publish reviewed derivative copies without overwriting selected originals. Metadata, date, GPS, and Rename workflows support Create or explicitly authorized original updates according to the action. Rename preflights conflicts before moving or copying files. Exports, extracted video media, slideshows, galleries, and other derived publications preserve selected sources. Video transcoding always creates a reviewed derivative and preserves the selected original.
 
 Metadata-only edits do not recompress image pixels. Rotation preserves source modification time, while flipping gives the changed file a fresh modification time. EXIF-to-filesystem date synchronization deliberately changes filesystem modification time; file-to-EXIF synchronization edits embedded timestamps instead. There is no global promise to preserve every metadata field or filesystem timestamp.
 
@@ -898,6 +898,18 @@ Private embedded metadata is removed while retaining the appropriate ICC color p
 
 ## Video actions
 
+
+Existing video actions create separate derivative outputs.
+Graphical workflows require approval of the planned changes
+before publication. Video conversion presets prefill settings;
+they do not authorize original replacement.
+
+Automatic filename allocation occurs before approval.
+An occupied reviewed target is rejected if a collision occurs
+during processing. Headless invocations use the same validated
+planning and publication infrastructure without graphical dialogs.
+
+
 ### `slideshow`
 
 ```sh
@@ -915,23 +927,23 @@ kim_all video --size hd720|hd1080 --crf 17|23|29 --codec libx264|libx265 --conta
 kim_all video --size hd720|hd1080 --codec av1 --av1-quality high|balanced|smallest|custom --container orig|mp4 -- VIDEO...
 ```
 
-Dolphin exposes six MP4 presets for each of H.264 and H.265 (720p/1080p with three quality choices). Original-container output remains available through the CLI. For AV1 encoding, KIMng uses `libsvtav1` when available or `libaom-av1` otherwise. If neither encoder is available, the operation fails rather than substituting H.264 or H.265. AV1 High uses CRF 28 with speed 6, Balanced uses CRF 35 with speed 8, and Smallest File uses CRF 42 with speed 8. For `libsvtav1`, KIMng passes the speed as `-preset`; for `libaom-av1`, it uses `-cpu-used` with `-b:v 0`. Lower speed values generally favor encoding efficiency over speed, but processing time and output size depend on the input and encoder. AV1 CRFs are not directly comparable to H.264/H.265 CRFs. `custom` prompts for AV1 quality and speed through the CLI; the Dolphin AV1 menu offers six MP4 presets. Original-container mode fails when codecs/streams are incompatible instead of forcing MP4. Aspect ratio and orientation are handled; no unnecessary upscaling.
+Dolphin exposes six MP4 presets for each of H.264 and H.265 (720p/1080p with three quality choices). The graphical presets populate editable conversion settings. Original-container output is also available in Settings and through the CLI. For AV1 encoding, KIMng uses `libsvtav1` when available or `libaom-av1` otherwise. If neither encoder is available, the operation fails rather than substituting H.264 or H.265. AV1 High uses CRF 28 with speed 6, Balanced uses CRF 35 with speed 8, and Smallest File uses CRF 42 with speed 8. For `libsvtav1`, KIMng passes the speed as `-preset`; for `libaom-av1`, it uses `-cpu-used` with `-b:v 0`. Lower speed values generally favor encoding efficiency over speed, but processing time and output size depend on the input and encoder. AV1 CRFs are not directly comparable to H.264/H.265 CRFs. `custom` exposes AV1 quality and encoder speed controls in the graphical settings; headless invocations can specify `--custom-crf` and `--custom-speed`; the Dolphin AV1 menu offers six MP4 presets. Original-container mode fails when codecs/streams are incompatible instead of forcing MP4. Aspect ratio and orientation are handled; no unnecessary upscaling.
 
 ### `videoaudio`
 
 ```sh
 kim_all videoaudio --mode extract --format m4a|mp3|flac|wav -- VIDEO...
 kim_all videoaudio --mode mute -- VIDEO...
-kim_all videoaudio --interactive -- VIDEO...
+kim_all videoaudio --mode extract --interactive -- VIDEO...
 ```
 
 Extracts the first audio stream to the selected container; additional audio streams are not silently claimed as exported. **M4A** stream-copies compatible AAC, otherwise encodes AAC at 192 kb/s. **MP3** uses `libmp3lame` at variable-bitrate quality `-q:a 2`; **FLAC** uses lossless FLAC; **WAV** uses 16-bit uncompressed PCM (`pcm_s16le`). These are output settings, not a promise of a particular file size.
 
 In **Remove audio** mode, KIMng creates a separate video without audio tracks. The video stream is copied without re-encoding, preserving its original quality. If the source video has no audio, no new file is created.
 
-The Remove audio workflow opens **KIMng - Review remove audio** before publication. The review presents the planned outputs and allows a shared destination directory or **Beside each source**. Changing the destination updates the reviewed plan. The selected source videos are preserved.
+Both audio workflows open native Settings and Review Changes before graphical publication. The review presents the planned outputs and allows a shared destination directory or **Beside each source**. Changing the destination updates the reviewed plan. The selected source videos are preserved.
 
-Use `--interactive` to open the available audio settings workflow. Extract audio and Remove audio have different publication behavior; do not assume the Remove audio review dialog also applies to audio extraction.
+Both audio workflows share filename editing, destination selection, mandatory graphical review and exact reviewed publication. Headless invocations process the validated derivative plan without a graphical dialog.
 
 ### `videoframes`
 
@@ -939,10 +951,10 @@ Use `--interactive` to open the available audio settings workflow. Extract audio
 kim_all videoframes --mode single --at HH:MM:SS[.sss] [--format png|jpg] -- VIDEO...
 kim_all videoframes --mode thumbnail [--format png|jpg] -- VIDEO...
 kim_all videoframes --mode contact [--grid 3x3|4x4|5x5] [--format png|jpg] -- VIDEO...
-kim_all videoframes --interactive -- VIDEO...
+kim_all videoframes --mode contact --interactive -- VIDEO...
 ```
 
-Extracts one frame, a representative midpoint thumbnail (not frame zero), or one labeled contact sheet. Contact sheets use 320×180 fit/pad tiles, sample evenly over duration, and may repeat positions for short videos. Display rotation is applied.
+Extracts one frame, a representative midpoint thumbnail (not frame zero), or one labeled contact sheet. Contact sheets provide configurable layout and appearance settings, sample across the video duration, and may repeat positions for short videos. Display rotation is applied.
 
 The interactive single-frame workflow opens **KIMng - Extract frame options**, a Qt dialog with per-video timestamps, a shared output format, and an option to apply one timestamp to all selected videos. It is not a standalone timestamp prompt. Video contact sheets have a separate Qt settings dialog for grid and image format.
 
@@ -957,7 +969,7 @@ kim_all videogif --interactive -- VIDEO...
 
 Creates a palette-optimized GIF for the requested interval. Duration is greater than zero and at most 15 seconds, with at most 360 nominal frames and a 200-million output pixel-frame work bound. Width is a maximum and does not upscale; height follows aspect ratio. At least two output frames are required. Infinite uses GIF loop extension 0; once omits looping.
 
-Use `--interactive` to open **KIMng - Animated GIF**, the Qt settings dialog for start time, duration, frame rate, output width, and looping. This is separate from the video frame-extraction Review Changes workflow.
+The graphical Animated GIF workflow opens Settings for start time, duration, frame rate, maximum width, looping, filename and destination. Review Changes is mandatory before publication. Individual batch filenames can be edited in review.
 
 ## Information actions
 
@@ -995,7 +1007,7 @@ Opens the graphical KIMng settings dialog. No selected files are required.
 
 ## Troubleshooting
 
-If an action fails, check the final KDialog report. Confirm that the source is readable, the destination is writable, and the required ImageMagick coder, FFmpeg encoder, or other dependency is installed.
+If an action fails, check its error message or completion report. Confirm that the source is readable, the destination is writable, and the required ImageMagick coder, FFmpeg encoder, or other dependency is installed.
 
 When running `kim_all` directly, inspect the terminal output for diagnostics. Previously completed outputs remain available if a later batch item fails.
 

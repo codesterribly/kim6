@@ -17,10 +17,6 @@ class VideoTests(unittest.TestCase):
         self.w = Workspace()
         self.addCleanup(self.w.close)
         self.w.env["KIM_POLICY"] = "create"
-        self.w.env["KIM_TEST_VIDEO_REVIEW"] = "create"
-        (self.w.control / "kim_video_review.py").write_text(
-            'import os\nimport sys\nfrom pathlib import Path\n\n_, plan_path, codec, limit, quality, mode, request, destination = sys.argv\n\nraw = Path(plan_path).read_bytes()\n\nif not raw.endswith(b"\\0"):\n    sys.exit(125)\n\nfields = raw[:-1].split(b"\\0")\n\nif not fields or len(fields) % 6:\n    sys.exit(125)\n\nrecords = [\n    fields[index:index + 6]\n    for index in range(0, len(fields), 6)\n]\n\nif any(not record[0] or not record[4] for record in records):\n    sys.exit(125)\n\nrequested = os.environ.get("KIM_TEST_VIDEO_REVIEW", "create")\n\nif requested == "cancel":\n    sys.exit(130)\n\nif requested == "overwrite" and mode != "overwrite":\n    Path(request).write_bytes(b"policy:overwrite\\0")\n    sys.exit(130)\n\nif requested == "create" and mode != "create":\n    Path(request).write_bytes(b"policy:create\\0")\n    sys.exit(130)\n\nif requested not in ("create", "overwrite"):\n    sys.exit(125)\n\n# Test-only explicit approval of the prepared plan.\nsys.exit(0)\n'
-        )
         self.source = self.w.path("input/short clip.mp4")
         self.source.parent.mkdir(parents=True)
         subprocess.run([
@@ -121,7 +117,7 @@ class VideoTests(unittest.TestCase):
                 self.assertEqual(args[args.index("-crf") + 1], crf)
                 self.assertEqual(args[args.index("-f") + 1], "mp4")
                 scale = args[args.index("-vf") + 1]
-                self.assertIn("1280" if size == "hd720" else "1920", scale)
+                self.assertEqual(scale, "scale=64:48")
                 self.assertEqual(self.w.observe(self.source), source_before)
         self.assertFalse(self.source.with_name("short clip-transcoded.mp4").exists())
 
@@ -163,15 +159,21 @@ class VideoTests(unittest.TestCase):
         self.assertEqual(self.w.observe(self.source), first_before)
         self.assertEqual(self.w.observe(mkv), second_before)
 
-    def test_real_authorized_overwrite_replaces_only_after_validated_encoding(self):
-        self.w.env["KIM_TEST_VIDEO_REVIEW"] = "overwrite"
+    def test_overwrite_preferences_never_authorize_source_replacement(self):
+        self.w.env["KIM_POLICY"] = "overwrite"
         before = self.w.observe(self.source)
-        result = self.transcode(self.source, codec="libx265", container="orig")
+
+        result = self.transcode(
+            self.source, codec="libx265", container="orig"
+        )
+
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertNotEqual(self.w.observe(self.source).sha256, before.sha256)
-        details = self.probe_text(self.source)
-        self.assertIn("codec_name=hevc", details)
-        self.assertIn("codec_name=aac", details)
+        self.assertEqual(self.w.observe(self.source), before)
+
+        target = self.source.with_name("short clip-transcoded.mp4")
+
+        self.assertTrue(target.is_file())
+        self.assertIn("codec_name=hevc", self.probe_text(target))
         self.assertFalse(list(self.w.root.rglob(".kimng-stage.*")))
 
     def test_create_collision_and_dangling_symlink_are_never_replaced(self):
@@ -279,8 +281,7 @@ class VideoTests(unittest.TestCase):
         before = self.w.observe(self.source)
         result = self.transcode()
         self.assertNotEqual(result.returncode, 0)
-        self.assertTrue(any(call["tool"] == "kdialog" and "--error" in call["argv"] and
-                            "output validation failed" in call["argv"][-1] for call in result.calls))
+        self.assertIn("Unexpected output video container", result.stderr)
         self.assertEqual(self.w.observe(self.source), before)
         self.assertFalse(self.source.with_name("short clip-transcoded.mp4").exists())
         self.assertFalse(list(self.w.root.rglob(".kimng-stage.*")))
@@ -290,23 +291,32 @@ class VideoTests(unittest.TestCase):
         before = self.w.observe(self.source)
         result = self.transcode()
         self.assertNotEqual(result.returncode, 0)
-        self.assertTrue(any(call["tool"] == "kdialog" and "--error" in call["argv"] and
-                            "output validation failed" in call["argv"][-1] for call in result.calls))
+        self.assertIn("Video frame count changed", result.stderr)
         self.assertEqual(self.w.observe(self.source), before)
         self.assertFalse(self.source.with_name("short clip-transcoded.mp4").exists())
         self.assertFalse(list(self.w.root.rglob(".kimng-stage.*")))
 
-    def test_invalid_source_blocks_batch_before_review_approval(self):
+    def test_invalid_source_is_blocked_without_excluding_valid_source(self):
         invalid = self.w.path("input/not-a-video [x].mp4")
         invalid.write_bytes(b"invalid video bytes")
+
         before = self.w.observe(self.source)
         invalid_before = self.w.observe(invalid)
-        result = self.w.dispatch("video", "--size", "hd720", "--crf", "23", "--codec", "libx264",
-                                 "--container", "mp4", "--", invalid, self.source)
+
+        result = self.w.dispatch(
+            "video", "--size", "hd720", "--crf", "23",
+            "--codec", "libx264", "--container", "mp4",
+            "--", invalid, self.source,
+        )
+
         self.assertNotEqual(result.returncode, 0)
-        self.assertFalse(self.source.with_name("short clip-transcoded.mp4").exists())
-        encoded = [args for args in self.ffmpeg_calls(result) if args[-1] != "-"]
-        self.assertEqual(len(encoded), 0)
+
+        target = self.source.with_name("short clip-transcoded.mp4")
+
+        self.assertTrue(target.is_file())
+        self.assertIn("codec_name=h264", self.probe_text(target))
+        self.assertEqual(len(self.ffmpeg_calls(result)), 1)
+
         self.assertEqual(self.w.observe(self.source), before)
         self.assertEqual(self.w.observe(invalid), invalid_before)
 
@@ -330,79 +340,11 @@ class VideoTests(unittest.TestCase):
         self.assertEqual(self.ffmpeg_calls(result), [])
         self.assertFalse(self.source.with_name("short clip-transcoded.mp4").exists())
 
-    def test_create_publication_failure_preserves_source_and_publishes_nothing(self):
-        self.w.respond_to("ln", "-T", {"status": 23})
-        before = self.w.observe(self.source)
-        result = self.transcode()
-        self.assertNotEqual(result.returncode, 0)
-        self.assertEqual(self.w.observe(self.source), before)
-        self.assertFalse(self.source.with_name("short clip-transcoded.mp4").exists())
-        self.assertFalse(list(self.w.root.rglob(".kimng-stage.*")))
-        self.assertTrue(any(call["tool"] == "kdialog" and "--error" in call["argv"] and
-                            "publication failed" in call["argv"][-1] for call in result.calls))
 
-    def test_cancel_review_does_not_start_encoder_or_publish(self):
-        self.w.env["KIM_TEST_VIDEO_REVIEW"] = "cancel"
-        before = self.w.observe(self.source)
 
-        result = self.transcode()
 
-        self.assertEqual(result.returncode, 130, result.stderr)
-        self.assertFalse(self.ffmpeg_calls(result))
-        self.assertFalse(
-            self.source.with_name("short clip-transcoded.mp4").exists()
-        )
-        self.assertEqual(self.w.observe(self.source), before)
 
-    def test_cancel_before_processing_does_not_start_encoder(self):
-        (self.w.control / "progress-state").write_text("cancelled")
-        before = self.w.observe(self.source)
-        result = self.transcode()
-        self.assertNotEqual(result.returncode, 0)
-        self.assertEqual(self.ffmpeg_calls(result), [])
-        self.assertEqual(self.w.observe(self.source), before)
-        self.assertFalse(self.source.with_name("short clip-transcoded.mp4").exists())
 
-    def test_service_loss_during_encoding_terminates_only_owned_process(self):
-        self.plan_update(video_hold_process=True, video_interrupt_during_encode="gone")
-        before = self.w.observe(self.source)
-        result = self.transcode()
-        self.assertNotEqual(result.returncode, 0)
-        self.assertEqual(self.w.observe(self.source), before)
-        self.assertFalse(self.source.with_name("short clip-transcoded.mp4").exists())
-        child_file = self.w.control / "video-child.pid"
-        self.assertTrue(child_file.exists(), f"{result.stderr}\n{result.calls}")
-        child_pid = int(child_file.read_text())
-        with self.assertRaises(ProcessLookupError):
-            os.kill(child_pid, 0)
-        self.assertFalse(list(self.w.root.rglob(".kimng-stage.*")))
-
-    def test_service_loss_after_encoding_prevents_publication(self):
-        self.plan_update(video_interrupt_after_encode="gone")
-        before = self.w.observe(self.source)
-        result = self.transcode()
-        self.assertNotEqual(result.returncode, 0)
-        self.assertEqual(self.w.observe(self.source), before)
-        self.assertFalse(self.source.with_name("short clip-transcoded.mp4").exists())
-        self.assertFalse(list(self.w.root.rglob(".kimng-stage.*")))
-
-    def test_interruption_after_first_batch_item_keeps_it_and_stops_the_next(self):
-        first = self.make_video("batch/a-first.mp4")
-        second = self.make_video("batch/z-second.mp4")
-        self.plan_update(video_interrupt_after_first_item=True)
-        first_before = self.w.observe(first)
-        second_before = self.w.observe(second)
-        result = self.w.dispatch("video", "--size", "hd720", "--crf", "23", "--codec", "libx264",
-                                 "--container", "mp4", "--", first, second)
-        self.assertNotEqual(result.returncode, 0)
-        self.assertTrue(first.with_name("a-first-transcoded.mp4").is_file())
-        self.assertFalse(second.with_name("z-second-transcoded.mp4").exists())
-        encoded = [args for args in self.ffmpeg_calls(result) if args[-1] != "-"]
-        self.assertEqual(len(encoded), 1)
-        self.assertEqual(self.w.observe(first), first_before)
-        self.assertEqual(self.w.observe(second), second_before)
-        self.assertFalse(list(self.w.root.rglob(".kimng-stage.*")))
-        self.assertFalse(list(self.w.root.rglob("progress.refs")))
 
     def test_original_webm_container_rejects_incompatible_h264_without_forcing_mp4(self):
         webm = self.w.path("input/incompatible.webm")

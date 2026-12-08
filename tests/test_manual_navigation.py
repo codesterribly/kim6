@@ -198,28 +198,80 @@ class ManualHelpTests(unittest.TestCase):
         ):
             self.assertIn("  " + route + " --", self.usage)
 
-    def test_flip_and_tiff_are_create_only(self):
-        self.assertIn(
-            "never overwritten",
-            self.section("flipflop")
-        )
-
+    def test_dispatcher_derivatives_are_create_only(self):
         self.assertIn(
             "Always creates a new file",
-            self.section("tiffjoin")
+            self.section("tiffjoin"),
+        )
+        self.assertIn(
+            "selected originals are never replaced",
+            self.section("video"),
+        )
+        self.assertIn(
+            "always create derived files",
+            self.section("videoaudio"),
+        )
+        self.assertIn(
+            "preserve selected source media",
+            self.section("videogif"),
+        )
+        self.assertNotIn(
+            "create versus authorized overwrite",
+            self.section("video"),
         )
 
-    def test_webexport_help_is_not_duplicated(self):
-        self.assertEqual(
-            self.usage.count("  webexport [--"),
-            1
+    def test_retired_dispatcher_help_is_not_advertised(self):
+        for route in (
+            "compress",
+            "resize",
+            "rotate",
+            "flipflop",
+            "webexport",
+        ):
+            self.assertFalse(
+                any(
+                    line.startswith("  " + route + " ")
+                    for line in self.usage.splitlines()
+                ),
+                route,
+            )
+
+        self.assertIn(
+            "dedicated Python entry points",
+            self.usage,
         )
+        self.assertNotIn("[--jpeg-optimize]", self.usage)
 
-        help_text = self.section("webexport")
+    def test_active_dispatcher_help_entries(self):
+        for route in (
+            "contactsheet",
+            "crop",
+            "overlay",
+            "pdf-pages",
+            "pdf-extract",
+            "video",
+            "videoframes",
+            "videoaudio",
+            "videogif",
+        ):
+            self.assertTrue(self.section(route), route)
 
-        self.assertIn("--custom", help_text)
-        self.assertIn("Review Changes", help_text)
-        self.assertIn("beside each source", help_text)
+        self.assertIn("  settings\n", self.usage)
+        self.assertIn("  help\n", self.usage)
+
+    def test_retired_actions_remain_documented(self):
+        reference = (
+            ROOT / "docs/commandconfig.md"
+        ).read_text()
+
+        self.assertIn("### `flipflop`", reference)
+        self.assertIn("### `webexport`", reference)
+
+        web = reference.split(
+            "### `webexport`", 1
+        )[1].split("\n### ", 1)[0]
+
+        self.assertIn("Review Changes", web)
 
 
 if __name__ == "__main__":

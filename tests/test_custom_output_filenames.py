@@ -1,211 +1,528 @@
-"""Focused tests for configurable output filename labels."""
+"""Regression coverage for authoritative Python filename preferences and allocation."""
 
-import ast
 import os
 from pathlib import Path
-import re
-import subprocess
+import sys
 import tempfile
 import unittest
+from unittest.mock import patch
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 ROOT = Path(__file__).resolve().parents[1]
-RUNTIME = ROOT / "src/bin/kim_all"
-UI = ROOT / "src/bin/kim_settings_dialog.py"
+SRC_BIN = ROOT / "src/bin"
 
+sys.path.insert(0, str(SRC_BIN))
 
-def function(name):
-    lines = RUNTIME.read_text().splitlines(keepends=True)
-    i = lines.index(name + "() {\n")
-    j = lines.index("}\n", i + 1)
-    return "".join(lines[i:j + 1])
+from kim_preview import (
+    allocate_derivative,
+    derivative_filename_seed,
+)
+from kim_settings_dialog import (
+    AFFIX_ITEMS,
+    DEFAULTS,
+    load_settings,
+    save_settings,
+)
+from kim_settings_file import (
+    affix_position,
+    read_affix_preferences,
+    validated_affix,
+)
 
-
-HELPERS = "\n".join(map(function, (
-    "kimng_known_affix_key",
-    "kimng_affix_value",
-    "affixed_filename",
-    "kimng_load_user_settings",
-    "video_utility_target",
-)))
-
-
-def run(command, **env):
-    p = subprocess.run(
-        ["bash", "-c", "set -e\n" + HELPERS + "\n" + command],
-        env={**os.environ, **env},
-        text=True,
-        capture_output=True,
-        timeout=10,
-    )
-    if p.returncode:
-        raise AssertionError(p.stderr)
-    return p.stdout.strip().splitlines()
-
-
-def settings():
-    """Exercise the real Settings module and its shared file reader."""
-    import importlib.util
-    import sys
-
-    source_directory = str(UI.parent)
-    spec = importlib.util.spec_from_file_location(
-        "kimng_filename_settings_test", UI
-    )
-    if spec is None or spec.loader is None:
-        raise RuntimeError("Cannot load real Settings module")
-
-    module = importlib.util.module_from_spec(spec)
-    sys.path.insert(0, source_directory)
-    try:
-        spec.loader.exec_module(module)
-    finally:
-        sys.path.remove(source_directory)
-
-    return vars(module)
 
 class OutputFilenameTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory(
+            prefix="kimng-filename-test-"
+        )
+        self.addCleanup(temporary.cleanup)
+
+        self.root = Path(temporary.name)
+        self.config = self.root / "config"
+
+        self.settings_path = (
+            self.config / "kimng/settings.conf"
+        )
+
+        self.defaults = {
+            "KIM_AFFIX_" + tag.upper().replace("-", "_"):
+                DEFAULTS["KIM_AFFIX_" + tag.upper().replace("-", "_")]
+            for tag, _, _, _ in AFFIX_ITEMS
+        }
+
+    def preferences(self, **overrides):
+        return read_affix_preferences(
+            self.defaults,
+            env={
+                "XDG_CONFIG_HOME": str(self.config),
+                **overrides,
+            },
+        )
+
+    def save_preferences(self, **overrides):
+        values = {
+            **DEFAULTS,
+            **overrides,
+        }
+
+        self.settings_path.parent.mkdir(
+            parents=True,
+            exist_ok=True,
+        )
+
+        save_settings(
+            self.settings_path,
+            values,
+        )
+
+    def allocate(self, source, seed, reserved=None, **kwargs):
+        if reserved is None:
+            reserved = set()
+
+        return allocate_derivative(
+            str(source),
+            seed,
+            str(source.parent),
+            reserved,
+            **kwargs,
+        )
 
     def test_all_defaults_and_positions(self):
-        config = settings()
-        self.assertEqual(len(config["AFFIX_ITEMS"]), 21)
+        self.assertEqual(len(AFFIX_ITEMS), 21)
 
-        for tag, _, ext, joiner in config["AFFIX_ITEMS"]:
-            key = "KIM_AFFIX_" + tag.upper().replace("-", "_")
-            self.assertEqual(config["DEFAULTS"][key], tag)
+        preferences = self.preferences()
 
-            for pos, name in (
-                ("suffix", f"photo{joiner}{tag}.{ext}"),
-                ("prefix", f"{tag}{joiner}photo.{ext}"),
-            ):
-                self.assertEqual(
-                    run(
-                        f'affixed_filename photo "{tag}" "{ext}" "" "_" "{joiner}"',
-                        **{key: tag, "KIM_NAME_AFFIX_POSITION": pos}
-                    ),
-                    [name],
+        self.assertEqual(preferences["KIM_NAME_AFFIX_POSITION"], "suffix",)
+
+        for tag, _, extension, separator in AFFIX_ITEMS:
+            key = (
+                "KIM_AFFIX_"
+                + tag.upper().replace("-", "_")
+            )
+
+            with self.subTest(tag=tag):
+                expected_affix = (
+                    "flopped_horizontal"
+                    if tag == "flipped_horizontal"
+                    else tag
                 )
 
-    def test_custom_numbers_compounds_and_frames(self):
+                self.assertEqual(DEFAULTS[key], expected_affix)
+                self.assertEqual(preferences[key], expected_affix)
+
+                for position in ("prefix", "suffix"):
+                    selected = self.preferences(
+                        **{
+                            key: expected_affix,
+                            "KIM_NAME_AFFIX_POSITION": position,
+                        }
+                    )
+
+                    self.assertEqual(selected[key], expected_affix,)
+
+                    self.assertEqual(selected["KIM_NAME_AFFIX_POSITION"], position,)
+
+                    # Ordinary image derivatives use the shared
+                    # underscore naming helper. Video separators
+                    # are exercised through their real planners.
+                    if separator != "_":
+                        continue
+
+                    source = (
+                        self.root
+                        / f"photo.{extension}"
+                    )
+
+                    expected = (
+                        f"{expected_affix}_photo.{extension}"
+                        if position == "prefix"
+                        else f"photo_{expected_affix}.{extension}"
+                    )
+
+                    self.assertEqual(
+                        derivative_filename_seed(
+                            str(source),
+                            selected[key],
+                            position,
+                        ),
+                        expected,
+                    )
+
+    def test_flop_filename_default_and_custom_override(self):
+        preferences = self.preferences()
+
         self.assertEqual(
-            run(
-                "affixed_filename photo compressed jpg 2",
-                KIM_AFFIX_COMPRESSED="com"
-            ),
-            ["photo_com_2.jpg"],
+            preferences["KIM_AFFIX_FLIPPED_HORIZONTAL"],
+            "flopped_horizontal",
         )
 
         self.assertEqual(
-            run(
-                "affixed_filename photo compressed jpg 2",
-                KIM_AFFIX_COMPRESSED="com",
-                KIM_NAME_AFFIX_POSITION="prefix",
+            derivative_filename_seed(
+                str(self.root / "photo.jpg"),
+                preferences["KIM_AFFIX_FLIPPED_HORIZONTAL"],
+                "suffix",
             ),
-            ["com_photo_2.jpg"],
+            "photo_flopped_horizontal.jpg",
+        )
+
+        custom = self.preferences(
+            KIM_AFFIX_FLIPPED_HORIZONTAL="mirrored",
         )
 
         self.assertEqual(
-            run(
-                "affixed_filename photo gps_ai png",
-                KIM_AFFIX_GPS="loc",
-                KIM_AFFIX_AI="gen",
+            derivative_filename_seed(
+                str(self.root / "photo.jpg"),
+                custom["KIM_AFFIX_FLIPPED_HORIZONTAL"],
+                "prefix",
             ),
-            ["photo_loc_gen.png"],
+            "mirrored_photo.jpg",
         )
 
-        self.assertEqual(
-            run(
-                "affixed_filename clip frame-00-01-30 png",
-                KIM_AFFIX_FRAME="snap",
-            ),
-            ["clip_snap-00-01-30.png"],
-        )
+    def test_custom_numbers_and_positions(self):
+        source = self.root / "photo.jpg"
+        source.write_bytes(b"original")
+
+        for position, expected in (
+            ("suffix", "photo_com_2.jpg"),
+            ("prefix", "com_photo_2.jpg"),
+        ):
+            with self.subTest(position=position):
+                preferences = self.preferences(
+                    KIM_AFFIX_COMPRESSED="com",
+                    KIM_NAME_AFFIX_POSITION=position,
+                )
+
+                seed = derivative_filename_seed(
+                    str(source),
+                    preferences["KIM_AFFIX_COMPRESSED"],
+                    position,
+                )
+
+                occupied = source.with_name(seed)
+
+                first_numbered = source.with_name(
+                    occupied.stem
+                    + "_1"
+                    + occupied.suffix
+                )
+
+                occupied.write_bytes(b"existing")
+                first_numbered.write_bytes(b"existing one")
+
+                target, snapshot = self.allocate(
+                    source,
+                    seed,
+                )
+
+                self.assertEqual(
+                    Path(target).name,
+                    expected,
+                )
+
+                self.assertIsNone(snapshot["entry"])
+
+                self.assertEqual(
+                    occupied.read_bytes(),
+                    b"existing",
+                )
+
+                self.assertEqual(
+                    first_numbered.read_bytes(),
+                    b"existing one",
+                )
+
+                self.assertEqual(
+                    source.read_bytes(),
+                    b"original",
+                )
 
     def test_rejects_unicode_and_unsafe_labels(self):
         for value in (
-            "é", "../evil", "/tmp", "a.b", "a b", "", "x" * 33
+            "é",
+            "../evil",
+            "/tmp",
+            "a.b",
+            "a b",
+            "",
+            "x" * 33,
+            "$(false)",
+            "line\nbreak",
         ):
-            self.assertEqual(
-                run(
-                    "affixed_filename photo compressed jpg",
+            with self.subTest(value=value):
+                preferences = self.preferences(
                     KIM_AFFIX_COMPRESSED=value,
-                ),
-                ["photo_compressed.jpg"],
-            )
-
-    def test_saved_settings_validation_and_precedence(self):
-        config = settings()
-
-        with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory) / "kimng/settings.conf"
-            values = config["DEFAULTS"].copy()
-            values["KIM_AFFIX_COMPRESSED"] = "com"
-            values["KIM_AFFIX_AUDIO"] = "sound"
-
-            config["save_settings"](path, values)
-
-            self.assertEqual(
-                config["load_settings"](path)["KIM_AFFIX_COMPRESSED"],
-                "com",
-            )
-            self.assertEqual(path.stat().st_mode & 0o777, 0o600)
-
-            self.assertEqual(
-                run(
-                    "kimng_load_user_settings; "
-                    "affixed_filename photo compressed jpg; "
-                    'affixed_filename clip audio mp3 "" "_" "-"',
-                    XDG_CONFIG_HOME=directory,
-                ),
-                ["photo_com.jpg", "clip-sound.mp3"],
-            )
-
-            self.assertEqual(
-                run(
-                    "kimng_load_user_settings; "
-                    "affixed_filename photo compressed jpg",
-                    XDG_CONFIG_HOME=directory,
-                    KIM_AFFIX_COMPRESSED="zip",
-                ),
-                ["photo_zip.jpg"],
-            )
-
-            with path.open("a") as f:
-                f.write(
-                    "KIM_AFFIX_WEB=é\n"
-                    "KIM_AFFIX_AUDIO=$(false)\n"
                 )
 
-            self.assertEqual(
-                run(
-                    "kimng_load_user_settings; "
-                    "affixed_filename clip web jpg; "
-                    'affixed_filename clip audio mp3 "" "_" "-"',
-                    XDG_CONFIG_HOME=directory,
-                ),
-                ["clip_web.jpg", "clip-sound.mp3"],
-            )
+                self.assertEqual(preferences["KIM_AFFIX_COMPRESSED"], "compressed",)
 
-    def test_video_separators_and_defaults(self):
-        with tempfile.TemporaryDirectory() as directory:
-            source = Path(directory) / "clip.mp4"
-            source.write_bytes(b"data")
+                self.assertEqual(
+                    validated_affix(value, "compressed"),
+                    "compressed",
+                )
 
-            self.assertEqual(
-                run(
-                    f'video_utility_target "{source}" audio mp3 "-"; '
-                    'printf "%s\n" "$VIDEO_UTILITY_TARGET"'
-                ),
-                [str(source.with_name("clip-audio.mp3"))],
-            )
+                self.assertEqual(
+                    derivative_filename_seed(
+                        str(self.root / "photo.jpg"),
+                        preferences["KIM_AFFIX_COMPRESSED"],
+                        "suffix",
+                    ),
+                    "photo_compressed.jpg",
+                )
+
+                with self.assertRaises(ValueError):
+                    derivative_filename_seed(
+                        str(self.root / "photo.jpg"),
+                        value,
+                        "suffix",
+                    )
+
+    def test_valid_custom_affixes(self):
+        for value in (
+            "com",
+            "sound",
+            "web-export",
+            "camera_2",
+            "x" * 32,
+        ):
+            with self.subTest(value=value):
+                self.assertEqual(
+                    validated_affix(value, "default"),
+                    value,
+                )
+
+    def test_saved_settings_validation_and_precedence(self):
+        self.save_preferences(
+            KIM_AFFIX_COMPRESSED="com",
+            KIM_AFFIX_AUDIO="sound",
+            KIM_NAME_AFFIX_POSITION="prefix",
+        )
+
+        loaded = load_settings(self.settings_path)
+
+        self.assertEqual(loaded["KIM_AFFIX_COMPRESSED"], "com",)
 
         self.assertEqual(
-            run('affixed_filename clip transcoded mp4 "" "_" "-"'),
-            ["clip-transcoded.mp4"],
+            self.settings_path.stat().st_mode & 0o777,
+            0o600,
+        )
+
+        preferences = self.preferences()
+
+        self.assertEqual(preferences["KIM_AFFIX_COMPRESSED"], "com",)
+
+        self.assertEqual(preferences["KIM_AFFIX_AUDIO"], "sound",)
+
+        self.assertEqual(preferences["KIM_NAME_AFFIX_POSITION"], "prefix",)
+
+        overridden = self.preferences(
+            KIM_AFFIX_COMPRESSED="zip",
+            KIM_NAME_AFFIX_POSITION="suffix",
+        )
+
+        self.assertEqual(overridden["KIM_AFFIX_COMPRESSED"], "zip",)
+
+        self.assertEqual(overridden["KIM_NAME_AFFIX_POSITION"], "suffix",)
+
+        self.assertEqual(overridden["KIM_AFFIX_AUDIO"], "sound",)
+
+        self.assertEqual(
+            derivative_filename_seed(
+                str(self.root / "photo.jpg"),
+                overridden["KIM_AFFIX_COMPRESSED"],
+                overridden["KIM_NAME_AFFIX_POSITION"],
+            ),
+            "photo_zip.jpg",
+        )
+
+    def test_invalid_saved_duplicate_values_are_safe(self):
+        self.save_preferences(
+            KIM_AFFIX_AUDIO="sound",
+        )
+
+        marker = self.root / "shell-expression-executed"
+
+        with self.settings_path.open("a") as stream:
+            stream.write(
+                "KIM_AFFIX_WEB=é\n"
+                f"KIM_AFFIX_AUDIO=$(touch {marker})\n"
+            )
+
+        preferences = self.preferences()
+
+        # The Python reader validates the final effective value,
+        # rather than retaining an earlier valid duplicate.
+        self.assertEqual(preferences["KIM_AFFIX_WEB"], "web",)
+
+        self.assertEqual(preferences["KIM_AFFIX_AUDIO"], "audio",)
+
+        self.assertFalse(marker.exists())
+
+    def test_invalid_environment_override_is_safe(self):
+        self.save_preferences(
+            KIM_AFFIX_COMPRESSED="com",
+            KIM_NAME_AFFIX_POSITION="prefix",
+        )
+
+        preferences = self.preferences(
+            KIM_AFFIX_COMPRESSED="../unsafe",
+            KIM_NAME_AFFIX_POSITION="invalid",
+        )
+
+        self.assertEqual(preferences["KIM_AFFIX_COMPRESSED"], "compressed",)
+
+        self.assertEqual(preferences["KIM_NAME_AFFIX_POSITION"], "suffix",)
+
+        self.assertEqual(
+            affix_position("invalid"),
+            "suffix",
+        )
+
+    def test_invalid_filename_position_is_rejected(self):
+        with self.assertRaises(ValueError):
+            derivative_filename_seed(
+                str(self.root / "photo.jpg"),
+                "compressed",
+                "invalid",
+            )
+
+    def test_batch_reservations_are_unique(self):
+        source = self.root / "photo.jpg"
+        source.write_bytes(b"original")
+
+        reserved = set()
+
+        first, first_snapshot = self.allocate(
+            source,
+            "photo_compressed.jpg",
+            reserved,
+        )
+
+        second, second_snapshot = self.allocate(
+            source,
+            "photo_compressed.jpg",
+            reserved,
         )
 
         self.assertEqual(
-            run("affixed_filename garden web jpg"),
-            ["garden_web.jpg"],
+            Path(first).name,
+            "photo_compressed.jpg",
+        )
+
+        self.assertEqual(
+            Path(second).name,
+            "photo_compressed_1.jpg",
+        )
+
+        self.assertIsNone(first_snapshot["entry"])
+        self.assertIsNone(second_snapshot["entry"])
+
+        self.assertFalse(Path(first).exists())
+        self.assertFalse(Path(second).exists())
+
+    def test_dangling_symlink_is_not_an_available_name(self):
+        source = self.root / "photo.jpg"
+        source.write_bytes(b"original")
+
+        occupied = self.root / "photo_compressed.jpg"
+
+        occupied.symlink_to(
+            self.root / "missing-target"
+        )
+
+        target, snapshot = self.allocate(
+            source,
+            occupied.name,
+        )
+
+        self.assertEqual(
+            Path(target).name,
+            "photo_compressed_1.jpg",
+        )
+
+        self.assertIsNone(snapshot["entry"])
+        self.assertTrue(occupied.is_symlink())
+
+    def test_unsafe_filename_seed_is_rejected(self):
+        source = self.root / "photo.jpg"
+
+        for seed in (
+            "",
+            "../outside.jpg",
+            "/tmp/outside.jpg",
+            "subfolder/photo.jpg",
+        ):
+            with self.subTest(seed=seed):
+                with self.assertRaises(ValueError):
+                    self.allocate(source, seed)
+
+    def test_unicode_source_and_complete_stem_are_preserved(self):
+        source = (
+            self.root / "family.photo 雪.jpg"
+        )
+
+        self.assertEqual(
+            derivative_filename_seed(
+                str(source),
+                "web",
+                "suffix",
+            ),
+            "family.photo 雪_web.jpg",
+        )
+
+        self.assertEqual(
+            derivative_filename_seed(
+                str(source),
+                "web",
+                "prefix",
+            ),
+            "web_family.photo 雪.jpg",
+        )
+
+
+    def test_compound_gps_and_ai_affixes(self):
+        from kim_metadata_workflow import output_seeds
+
+        sources = [
+            str(self.root / "photo.png"),
+            str(self.root / "second.jpg"),
+        ]
+
+        cases = (
+            ("suffix", False, ["photo_loc.png", "second_loc.jpg"]),
+            ("suffix", True, ["photo_loc_gen.png", "second_loc_gen.jpg"]),
+            ("prefix", False, ["loc_photo.png", "loc_second.jpg"]),
+            ("prefix", True, ["loc_gen_photo.png", "loc_gen_second.jpg"]),
+        )
+
+        for position, remove_ai, expected in cases:
+            with self.subTest(position=position, remove_ai=remove_ai):
+                settings = self.preferences(
+                    KIM_AFFIX_GPS="loc",
+                    KIM_AFFIX_AI="gen",
+                    KIM_NAME_AFFIX_POSITION=position,
+                )
+
+                result = output_seeds(
+                    "stripmeta", sources, settings,
+                    remove_ai=remove_ai,
+                )
+
+                self.assertEqual(
+                    result["strip_seeds"]["gps"],
+                    [str(self.root / name) for name in expected],
+                )
+
+    def test_web_export_default_name(self):
+        preferences = self.preferences()
+
+        self.assertEqual(
+            derivative_filename_seed(
+                str(self.root / "garden.jpg"),
+                preferences["KIM_AFFIX_WEB"],
+                "suffix",
+            ),
+            "garden_web.jpg",
         )
 
 

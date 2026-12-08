@@ -18,14 +18,12 @@ from PySide6.QtWidgets import (
 
 from kim_dialog_buttons import style_button_box
 
-# Interactive video contact sheets share one compositor between preview
-# and production. The legacy command-line renderer remains independent.
+# Video contact sheets share one compositor between preview and production.
 
 import json
 import math
 import os
 import subprocess
-import time
 
 from PySide6.QtCore import (
     Qt, QRectF, QThread, Signal, QTimer, QSettings,
@@ -36,13 +34,17 @@ from PySide6.QtGui import (
     QPixmap, QIcon,
 )
 from PySide6.QtWidgets import (
-    QCheckBox, QColorDialog, QGroupBox, QHBoxLayout,
+    QCheckBox, QColorDialog, QHBoxLayout,
     QPushButton, QScrollArea, QSizePolicy, QSpinBox,
     QSplitter, QWidget,
 )
 
 from kim_preview import identity
-from kim_process import stop_owned_group
+from kim_process import (
+    ProcessCancelled,
+    inspection_context,
+    run_bounded_process,
+)
 
 
 CONTACT_DEFAULTS = {
@@ -169,52 +171,62 @@ def check_contact_source(config, source):
         )
 
 
-def contact_command(args, cancelled=lambda: False, own_group=True):
-    if cancelled():
-        raise RuntimeError("Contact sheet cancelled")
+def contact_command(
+    args, cancelled=lambda: False, own_group=True,
+    *, source=None, expected=None,
+):
+    """Use shared bounded execution for inspection and frame capture."""
+    from kim_process import cancelled as inherited_cancelled
 
-    process = subprocess.Popen(
-        args,
-        stdin=subprocess.DEVNULL,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        start_new_session=own_group,
-    )
+    # Capture the parent context before installing the
+    # child callback. Calling cancelled() recursively
+    # from the new callback would be incorrect.
+    from contextvars import copy_context
 
-    started = time.monotonic()
+    parent_context = copy_context()
 
-    try:
-        while True:
-            if cancelled():
-                raise RuntimeError("Contact sheet cancelled")
+    def combined_cancelled():
+        return (
+            cancelled()
+            or parent_context.run(inherited_cancelled)
+        )
 
-            if time.monotonic() - started > 90:
-                raise RuntimeError("Video inspection or extraction timed out")
-
-            try:
-                output, errors = process.communicate(timeout=0.1)
-                break
-            except subprocess.TimeoutExpired:
-                continue
-
-        if process.returncode:
-            raise RuntimeError(
-                errors.decode("utf-8", errors="replace").strip()
-                or "Video processing failed"
-            )
-
-        return output
-
-    except BaseException:
-        if process.returncode is None:
-            if own_group:
-                stop_owned_group(process)
+    with inspection_context(cancelled=combined_cancelled):
+        try:
+            if source is None:
+                result = run_bounded_process(
+                    args,
+                    stdin=subprocess.DEVNULL,
+                    limit=32 * 1024 * 1024,
+                    timeout=90,
+                    own_group=own_group,
+                )
             else:
-                process.kill()
+                from kim_video_process import protected_video_command
 
-            process.communicate()
+                result = protected_video_command(
+                    source,
+                    args,
+                    expected=expected,
+                    own_group=own_group,
+                )
+        except ProcessCancelled:
+            raise
+        except subprocess.TimeoutExpired as exc:
+            raise RuntimeError(
+                "Video inspection or extraction timed out"
+            ) from exc
 
-        raise
+        if combined_cancelled():
+            raise ProcessCancelled("Contact sheet cancelled")
+
+    if result.returncode:
+        raise RuntimeError(
+            result.stderr.decode("utf-8", errors="replace").strip()
+            or "Video processing failed"
+        )
+
+    return result.stdout
 
 
 def contact_probe(source, cancelled=lambda: False, own_group=True):
@@ -225,9 +237,9 @@ def contact_probe(source, cancelled=lambda: False, own_group=True):
         "-select_streams", "v:0",
         "-show_entries",
         "format=duration,size:stream=width,height,codec_name,"
-        "avg_frame_rate,duration",
+        "avg_frame_rate,duration:stream_side_data=rotation",
         "-of", "json", "-i", str(source),
-    ], cancelled, own_group)
+    ], cancelled, own_group, source=source, expected=before)
 
     data = json.loads(output)
 
@@ -269,6 +281,34 @@ def contact_probe(source, cancelled=lambda: False, own_group=True):
     except (ValueError, ZeroDivisionError):
         fps = 0
 
+    rotation = 0.0
+
+    for side_data in stream.get("side_data_list", []):
+        if "rotation" not in side_data:
+            continue
+
+        rotation = float(side_data["rotation"])
+
+        if not math.isfinite(rotation):
+            raise ValueError("Invalid video display rotation.")
+
+        break
+
+    normalized_rotation = rotation % 360
+
+    if math.isclose(
+        normalized_rotation % 90, 0, abs_tol=0.001
+    ):
+        display_width, display_height = (
+            (height, width)
+            if round(normalized_rotation / 90) % 2
+            else (width, height)
+        )
+    else:
+        # Arbitrary display transforms must not produce
+        # an inaccurate reviewed geometry.
+        display_width = display_height = None
+
     if contact_stamp(source) != before:
         raise ValueError("Video changed during inspection")
 
@@ -276,6 +316,9 @@ def contact_probe(source, cancelled=lambda: False, own_group=True):
         "duration": duration,
         "width": width,
         "height": height,
+        "rotation": rotation,
+        "display_width": display_width,
+        "display_height": display_height,
         "codec": stream.get("codec_name", "Unknown"),
         "fps": fps,
         "size": before[2],
@@ -326,8 +369,12 @@ def contact_extract(source, config, info, edge,
     frames = []
 
     for timestamp in contact_times(config, info):
+        from kim_process import checkpoint, ProcessCancelled
+
+        checkpoint()
+
         if cancelled():
-            raise RuntimeError("Contact sheet cancelled")
+            raise ProcessCancelled("Contact sheet cancelled")
 
         # Filter expressions contain numeric settings only.
         # Source filenames are ordinary subprocess arguments.
@@ -344,7 +391,8 @@ def contact_extract(source, config, info, edge,
                 "force_original_aspect_ratio=decrease",
                 "-threads", "1",
                 "-f", "image2pipe", "-vcodec", "png", "pipe:1",
-            ], cancelled, own_group)
+            ], cancelled, own_group,
+                source=source, expected=info["identity"])
 
         payload = extract_at(timestamp)
 
@@ -541,9 +589,7 @@ def contact_compose(config, info, frames, preview=False):
     return canvas
 
 
-def load_contact_config(path):
-    config = json.loads(Path(path).read_text())
-    return validate_contact_settings(config)
+
 
 
 def write_contact_image(path, config, image):
@@ -779,11 +825,13 @@ class ContactPreview(QWidget):
             self.fit_preview()
 
             self.status.setText(
-                f'{len(frames)} sampled frames. '
-                "Preview uses reduced-resolution source frames. "
-                "Timestamp labels indicate seek positions."
+                f'{len(frames)} sampled frames'
             )
 
+            self.status.setToolTip(
+                "Reduced-resolution preview. "
+                "Timestamps indicate requested seek positions."
+            )
             self.changed.emit(True)
 
         except Exception as exc:
@@ -814,10 +862,23 @@ class ContactPreview(QWidget):
 
 
 class VideoContactDesigner(QDialog):
-    def __init__(self, output, grid, fmt, sources):
+    def __init__(self, grid, fmt, sources, *,
+                 previous=None, destination="", naming=None):
         super().__init__()
 
-        self.output = Path(output)
+        from kim_video_frames import video_naming_preferences
+
+        self.naming = (
+            video_naming_preferences()
+            if naming is None
+            else {
+                "naming_position": naming["naming_position"],
+                "affixes": dict(naming["affixes"]),
+            }
+        )
+
+        self.approved_settings = None
+        self.approved_observations = {}
         self.sources = list(sources)
         self.preferences = QSettings("KIMng", "VideoContactSheet")
         self.controls = {}
@@ -843,8 +904,7 @@ class VideoContactDesigner(QDialog):
                 for key in CONTACT_DEFAULTS if key in saved
             })
 
-            if self.output.exists():
-                previous = load_contact_config(self.output)
+            if previous is not None:
                 config.update({
                     key: previous[key]
                     for key in CONTACT_DEFAULTS
@@ -857,13 +917,19 @@ class VideoContactDesigner(QDialog):
 
         self.ratio = config["width"] / config["height"]
 
-        self.setWindowTitle("KIMng - Video contact sheet")
+        from kim_review_ui import DestinationControls
+        from kim_dialog_buttons import configure_review_button
+        from kim_destination import validate_shared_directory
+        from PySide6.QtWidgets import QTabWidget, QFrame, QLineEdit
+
+        self.setWindowTitle("KIMng - Create Video Contact Sheet - Settings")
         self.resize(1160, 780)
 
         outer = QVBoxLayout(self)
 
         outer.addWidget(QLabel(
-            f"{len(sources)} selected video(s). "
+            f"{len(sources)} selected "
+            f"{'video' if len(sources) == 1 else 'videos'}. "
             "Original videos are not modified."
         ))
 
@@ -871,19 +937,20 @@ class VideoContactDesigner(QDialog):
         splitter.setChildrenCollapsible(False)
         outer.addWidget(splitter, 1)
 
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
-        scroll.setMinimumWidth(350)
-
-        panel = QWidget()
-        left = QVBoxLayout(panel)
-        scroll.setWidget(panel)
-        splitter.addWidget(scroll)
+        self.settings_tabs = QTabWidget()
+        self.settings_tabs.setMinimumWidth(390)
+        self.settings_tabs.setAccessibleName(
+            "Contact sheet settings"
+        )
+        splitter.addWidget(self.settings_tabs)
+        self.settings_splitter = splitter
 
         preview_panel = QWidget()
         right = QVBoxLayout(preview_panel)
         splitter.addWidget(preview_panel)
-        splitter.setSizes([390, 750])
+        splitter.setStretchFactor(0, 1)
+        splitter.setStretchFactor(1, 2)
+        splitter.setSizes([430, 730])
 
         self.source_selector = QComboBox()
 
@@ -904,9 +971,30 @@ class VideoContactDesigner(QDialog):
         right.addWidget(self.estimate)
 
         def group(title):
-            box = QGroupBox(title)
-            form = QFormLayout(box)
-            left.addWidget(box)
+            scroll = QScrollArea()
+            scroll.setWidgetResizable(True)
+            scroll.setFrameShape(QFrame.NoFrame)
+            scroll.setHorizontalScrollBarPolicy(
+                Qt.ScrollBarAlwaysOff
+            )
+
+            panel = QWidget()
+            outer_form = QVBoxLayout(panel)
+            outer_form.setContentsMargins(12, 12, 12, 12)
+
+            form = QFormLayout()
+            form.setFieldGrowthPolicy(
+                QFormLayout.AllNonFixedFieldsGrow
+            )
+            form.setRowWrapPolicy(
+                QFormLayout.WrapLongRows
+            )
+
+            outer_form.addLayout(form)
+            outer_form.addStretch(1)
+            scroll.setWidget(panel)
+
+            self.settings_tabs.addTab(scroll, title)
             return form
 
         def spin(form, key, label, minimum, maximum, suffix=""):
@@ -914,6 +1002,7 @@ class VideoContactDesigner(QDialog):
             widget.setRange(minimum, maximum)
             widget.setValue(config[key])
             widget.setSuffix(suffix)
+            widget.setMaximumWidth(150)
             widget.setAccessibleName(label)
             form.addRow(label + ":", widget)
             self.controls[key] = widget
@@ -1027,15 +1116,111 @@ class VideoContactDesigner(QDialog):
         spin(form, "quality", "JPEG quality", 1, 100)
         spin(form, "compression", "PNG compression", 0, 9)
 
-        left.addStretch(1)
+        separator = QFrame()
+        separator.setFrameShape(QFrame.HLine)
+        outer.addWidget(separator)
 
-        destination = QLabel(
-            "Destination: Beside each source\n"
-            "You can change the destination during Review Changes."
+        self.destination_controls = DestinationControls(
+            destination,
+            str(Path(sources[0]).parent),
+            "Choose contact sheet destination",
+            parent=self,
+            preserve_alias=True,
         )
 
-        destination.setWordWrap(True)
-        outer.addWidget(destination)
+        self.filename_overrides = dict(
+            (previous or {}).get("filenames", {})
+        )
+
+        self.filename_custom = (
+            len(self.sources) == 1
+            and self.sources[0] in self.filename_overrides
+        )
+
+        self.filename_format = config["format"]
+        self.filename_editor = None
+
+        if len(self.sources) == 1:
+            self.filename_editor = QLineEdit()
+            self.filename_editor.setAccessibleName(
+                "Contact sheet output filename"
+            )
+
+            if self.filename_custom:
+                self.filename_editor.setText(
+                    self.filename_overrides[self.sources[0]]
+                )
+
+            filename_form = QFormLayout()
+            filename_form.addRow(
+                "Filename:", self.filename_editor
+            )
+            outer.addLayout(filename_form)
+
+        else:
+            filename_notice = QLabel(
+                "Filenames: Generated individually. "
+                "Edit filenames in Review Changes."
+            )
+            filename_notice.setWordWrap(True)
+            outer.addWidget(filename_notice)
+
+        outer.addWidget(self.destination_controls)
+
+        self.destination_error = QLabel()
+        self.destination_error.setWordWrap(True)
+        self.destination_error.setVisible(False)
+        outer.addWidget(self.destination_error)
+
+        self.preview_ready = False
+
+        def update_destination(*_):
+            try:
+                directory = validate_shared_directory(
+                    self.destination_controls.entry.text(),
+                    preserve_alias=True,
+                )
+                self.refresh_filename(directory)
+                self.destination_error.clear()
+                self.destination_error.hide()
+                valid = True
+            except ValueError as exc:
+                self.destination_error.setText(str(exc))
+                self.destination_error.show()
+                valid = False
+
+            self.review_button.setEnabled(
+                self.preview_ready and valid
+            )
+
+        def destination_submitted(directory):
+            self.destination_controls.set_current(directory)
+            update_destination()
+
+        def preview_changed(ready):
+            self.preview_ready = ready
+            update_destination()
+
+        self.update_output_controls = update_destination
+
+        if self.filename_editor is not None:
+            def filename_edited(_):
+                self.filename_custom = True
+                update_destination()
+
+            self.filename_editor.textEdited.connect(
+                filename_edited
+            )
+
+        self.destination_controls.edited.connect(
+            update_destination
+        )
+        self.destination_controls.submitted.connect(
+            destination_submitted
+        )
+        self.destination_controls.entry.editingFinished.connect(
+            self.destination_controls.submit
+        )
 
         buttons = QDialogButtonBox(
             QDialogButtonBox.Ok | QDialogButtonBox.Cancel
@@ -1044,7 +1229,7 @@ class VideoContactDesigner(QDialog):
         style_button_box(buttons)
 
         self.review_button = buttons.button(QDialogButtonBox.Ok)
-        self.review_button.setText("Review Changes")
+        configure_review_button(self.review_button)
         self.review_button.setEnabled(False)
 
         buttons.accepted.connect(self.accept_settings)
@@ -1082,12 +1267,17 @@ class VideoContactDesigner(QDialog):
                 widget.valueChanged.connect(self.refresh)
 
         self.source_selector.currentIndexChanged.connect(self.refresh)
-        self.preview.changed.connect(self.review_button.setEnabled)
+        self.preview.changed.connect(preview_changed)
 
         geometry = self.preferences.value("geometry")
 
         if geometry is not None:
             self.restoreGeometry(geometry)
+
+        splitter_state = self.preferences.value("splitter")
+
+        if splitter_state is not None:
+            splitter.restoreState(splitter_state)
 
         self.refresh()
 
@@ -1125,10 +1315,11 @@ class VideoContactDesigner(QDialog):
             width, height = contact_dimensions(config)
 
             self.estimate.setText(
-                f'{config["columns"] * config["rows"]} frames per video | '
                 f'{width:,} × {height:,} px | '
                 f'{width * height / 1000000:.2f} megapixels'
             )
+
+            self.update_output_controls()
 
             self.preview.request(
                 self.source_selector.currentData(), config
@@ -1138,7 +1329,68 @@ class VideoContactDesigner(QDialog):
             self.estimate.setText(str(exc))
             self.preview.invalidate(str(exc))
 
+    def refresh_filename(self, directory):
+        """Keep the filename editor synchronized with the output format."""
+        from kim_video_frames import (
+            filename_seed,
+            validate_output_filename,
+        )
+        from kim_preview import allocate_derivative
+
+        fmt = self.controls["format"].currentData()
+        previous_format = self.filename_format
+        self.filename_format = fmt
+
+        if self.filename_editor is None:
+            # Preserve custom names when returning from review
+            # and changing the selected output format.
+            if fmt != previous_format:
+                for source, name in self.filename_overrides.items():
+                    if Path(name).suffix.lower() == "." + previous_format:
+                        self.filename_overrides[source] = (
+                            str(Path(name).with_suffix("." + fmt))
+                        )
+            return
+
+        source = self.sources[0]
+
+        if self.filename_custom:
+            name = self.filename_editor.text()
+
+            if (
+                fmt != previous_format
+                and Path(name).suffix.lower() == "." + previous_format
+            ):
+                name = str(Path(name).with_suffix("." + fmt))
+                self.filename_editor.setText(name)
+
+            validate_output_filename(name, fmt)
+
+            # A custom name must never be silently numbered.
+            allocate_derivative(
+                source, name, directory, set(),
+                collision_policy="block",
+            )
+
+        else:
+            seed = filename_seed(
+                source, "contact", fmt, "",
+                self.naming["naming_position"],
+                self.naming["affixes"],
+            )
+
+            target, _ = allocate_derivative(
+                source, seed, directory, set(),
+            )
+
+            self.filename_editor.setText(Path(target).name)
+
     def accept_settings(self):
+        self.update_output_controls()
+
+        if not self.review_button.isEnabled():
+            return
+
         try:
             config = validate_contact_settings(self.settings())
 
@@ -1152,11 +1404,35 @@ class VideoContactDesigner(QDialog):
             if contact_stamp(source) != preview_info["identity"]:
                 raise ValueError("Video changed; refresh the preview")
 
+            from kim_destination import validate_shared_directory
+
+            config["destination"] = validate_shared_directory(
+                self.destination_controls.entry.text(),
+                preserve_alias=True,
+            )
+
             config["sources"] = {
                 path: contact_stamp(path) for path in self.sources
             }
 
-            self.output.write_text(json.dumps(config))
+            filenames = dict(self.filename_overrides)
+
+            if self.filename_editor is not None:
+                source = self.sources[0]
+
+                if self.filename_custom:
+                    filenames[source] = (
+                        self.filename_editor.text()
+                    )
+                else:
+                    filenames.pop(source, None)
+
+            config["filenames"] = filenames
+
+            self.approved_settings = config
+            self.approved_observations = {
+                source: preview_info,
+            }
 
             self.preferences.setValue(
                 "settings",
@@ -1176,89 +1452,7 @@ class VideoContactDesigner(QDialog):
     def done(self, result):
         self.preview.shutdown()
         self.preferences.setValue("geometry", self.saveGeometry())
+        self.preferences.setValue(
+            "splitter", self.settings_splitter.saveState()
+        )
         super().done(result)
-
-
-def contact_designer(output, grid, fmt, sources):
-    if not sources:
-        return 2
-
-    app = QApplication.instance() or QApplication(sys.argv)
-
-    dialog = VideoContactDesigner(output, grid, fmt, sources)
-
-    try:
-        return 0 if dialog.exec() == QDialog.Accepted else 130
-    finally:
-        dialog.preview.shutdown()
-
-
-def contact_cli(arguments):
-    mode = arguments[0]
-
-    try:
-        if mode == "contact-designer":
-            if len(arguments) < 6 or arguments[4] != "--":
-                return 2
-
-            return contact_designer(
-                arguments[1], arguments[2],
-                arguments[3], arguments[5:],
-            )
-
-        config = load_contact_config(arguments[1])
-
-        if mode == "contact-config":
-            print(f'{config["columns"]}x{config["rows"]}')
-            print(config["format"])
-            return 0
-
-        source = arguments[2]
-        check_contact_source(config, source)
-
-        if mode == "contact-check":
-            return 0
-
-        if mode == "contact-plan":
-            info = contact_probe(source)
-            start, end = contact_interval(config, info)
-            width, height = contact_dimensions(config)
-
-            print(
-                f"{width}x{height}\t"
-                f"{contact_time_label(start)} to "
-                f"{contact_time_label(end)}\t"
-                f'{config["columns"] * config["rows"]} frames; '
-                f'{config["fit"]} placement; '
-                "evenly spaced sampling positions."
-            )
-            return 0
-
-        if mode == "contact-render":
-            app = QApplication.instance() or QApplication([])
-
-            # The shell's monitored publication runner owns the
-            # renderer and its FFmpeg descendants as one group.
-            info = contact_probe(source, own_group=False)
-
-            frames = contact_extract(
-                source, config, info,
-                max(config["width"], config["height"]),
-                own_group=False,
-            )
-
-            image = contact_compose(config, info, frames)
-
-            check_contact_source(config, source)
-
-            write_contact_image(arguments[3], config, image)
-
-            check_contact_source(config, source)
-
-            return 0
-
-        return 2
-
-    except Exception as exc:
-        print(f"KIMng: {exc}", file=sys.stderr)
-        return 1

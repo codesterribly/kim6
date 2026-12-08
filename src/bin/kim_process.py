@@ -247,7 +247,7 @@ def run_process(args, timeout=150, *, on_poll=None,
 
 
 def run_bounded_process(args, *, stdin=None, limit, timeout=120,
-                        own_group=None):
+                        own_group=None, on_poll=None):
     """Capture bounded binary output with cancellation and owned cleanup."""
     if not isinstance(limit, int) or limit < 0:
         raise ValueError('Invalid process output limit')
@@ -278,6 +278,9 @@ def run_bounded_process(args, *, stdin=None, limit, timeout=120,
             selector.register(process.stderr, selectors.EVENT_READ, 1)
 
             while selector.get_map():
+                if on_poll is not None:
+                    on_poll()
+
                 for key, _ in selector.select(min(.1, remaining())):
                     checkpoint()
                     chunk = os.read(key.fileobj.fileno(), 65536)
@@ -298,6 +301,8 @@ def run_bounded_process(args, *, stdin=None, limit, timeout=120,
                 status = process.wait(timeout=min(.1, remaining()))
                 break
             except subprocess.TimeoutExpired:
+                if on_poll is not None:
+                    on_poll()
                 continue
 
         return subprocess.CompletedProcess(

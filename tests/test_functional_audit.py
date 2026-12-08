@@ -31,31 +31,6 @@ class FunctionalAuditTests(unittest.TestCase):
         self.library = self.root / "kim-library.sh"
         self.library.write_text(script.replace(ENTRYPOINT, "\n"), encoding="utf-8")
 
-    def run_action(self, action, *inputs, extra='', policy='create', extra_env=None):
-        harness = r'''
-source "$1"
-set +e
-shift
-KIM_POLICY="${KIM_TEST_POLICY:-create}"
-KIM_NAME_AFFIX_POSITION=suffix
-gettext(){ printf '%s' "$1"; }
-kdialog(){ case " $* " in *--radiolist*) printf 'review\n' ;; esac; return 0; }
-progress_error(){ printf 'ERROR:%s\n' "$1"; }
-progress_open(){ printf 'fake'; }
-progress_begin_item(){ return 0; }
-progress_cancelled(){ return 1; }
-progress_value(){ return 0; }
-progress_close(){ return 0; }
-report_finish_dialog(){ printf 'summary ok=%s fail=%s\n' "$REPORT_OK" "$REPORT_FAIL"; }
-mk_workdir
-'''
-        result = subprocess.run(
-            ["bash", "-c", harness + extra + "\n" + action + "\nexit $?\n",
-             "bash", str(self.library), *map(str, inputs)],
-            cwd=self.root, env={**os.environ, "KIM_TEST_POLICY": policy, **(extra_env or {})},
-            capture_output=True, text=True, timeout=30,
-        )
-        return result
 
     def run_controller(self, module, *args, policy='create', extra_env=None):
         env = {

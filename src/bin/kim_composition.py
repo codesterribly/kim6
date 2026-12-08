@@ -25,6 +25,7 @@ from kim_process import (
     validate_workflow_component,
 )
 from kim_process import composition_stage
+from kim_video_process import run_ffmpeg_progress
 
 
 def freeze_composition(paths, target, *, observations=None):
@@ -3831,75 +3832,6 @@ def verify_slideshow(output, settings, count):
     ], timeout=1800)
 
 
-def encode_slideshow(arguments, output, duration, progress):
-    """Report encoded media time without replacing process ownership."""
-    progress_path = Path(output).parent / "ffmpeg-progress.txt"
-    expected_us = duration * 1_000_000
-    offset = 0
-    pending_time = None
-    last = 0
-
-    progress_path.touch(exist_ok=False)
-
-    def poll():
-        nonlocal offset, pending_time, last
-
-        with progress_path.open("rb") as stream:
-            stream.seek(offset)
-
-            while True:
-                line = stream.readline()
-
-                if not line or not line.endswith(b"\n"):
-                    break
-
-                offset = stream.tell()
-                key, _, value = line.strip().partition(b"=")
-
-                if key == b"out_time_us":
-                    try:
-                        pending_time = int(value)
-                    except ValueError:
-                        pending_time = None
-
-                elif key == b"progress":
-                    if pending_time is not None:
-                        percent = max(
-                            0,
-                            min(99, pending_time * 100 // expected_us),
-                        )
-
-                        if percent > last:
-                            last = percent
-                            progress(percent)
-
-                    pending_time = None
-
-    command = [
-        arguments[0],
-        "-progress", "file:" + str(progress_path),
-        "-stats_period", "0.2",
-        "-nostats",
-        *arguments[1:],
-    ]
-
-    try:
-        progress(0)
-
-        checked_tool(
-            command,
-            timeout=1800,
-            on_poll=poll,
-        )
-
-        poll()
-        checkpoint()
-        progress(100)
-
-    finally:
-        progress_path.unlink(missing_ok=True)
-
-
 def render_slideshow(
     inputs, output, plan, encoding_progress=lambda _: None,
 ):
@@ -4032,7 +3964,7 @@ def render_slideshow(
 
     stage("Encoding MP4 slideshow")
 
-    encode_slideshow(
+    run_ffmpeg_progress(
         arguments, output, duration, encoding_progress
     )
 

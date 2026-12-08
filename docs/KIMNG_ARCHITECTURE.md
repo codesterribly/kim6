@@ -364,8 +364,9 @@ handoffs and unused constructor parameters have been removed.
 
 The Bash dispatcher retains invocation routing, applicable
 CLI argument processing and remaining specialized orchestration.
-Broader video migration remains deferred. The dispatcher is not
-yet a completely transport-only launcher.
+Existing video processing has migrated to protected Python
+workflows. Broader video editing and metadata features remain
+separately deferred.
 
 Implementation and focused qualification are established for
 the consolidated composition architecture. Installed graphical
@@ -1020,7 +1021,7 @@ that workflow and subsequently adopted by other actions.
 | PY-13 | Image composition and creation workflows |
 | PY-14 | Retired: Resize and Send |
 | PY-15 | Shared Recipe and ordinary processing services |
-| PY-16 | Existing video orchestration; deferred |
+| PY-16 | Existing video orchestration; implemented and accepted on natacha |
 | PY-17 | Remove superseded Bash implementations and adapters |
 | PY-18 | Complete thin-launcher dispatcher architecture |
 
@@ -3462,3 +3463,161 @@ do not constitute a full-resolution performance benchmark.
 The accepted implementation retains shared composition
 progress, cancellation, review and publication ownership.
 Native acceptance is recorded for natacha, not homebase.
+
+## Protected camera compatibility fixture library
+
+Established December 8, 2026.
+
+The authoritative local camera compatibility fixture library
+on natacha is:
+
+    /home/coolian/tmp/picexamples/
+
+This directory contains representative GoPro, Apple iPhone,
+Samsung, Google Pixel and DJI images and video resources.
+
+The entire directory is strictly read-only for development,
+testing, diagnostics and qualification purposes.
+
+Mandatory rules:
+
+- Never modify, overwrite, rename, move or delete fixtures.
+- Never create output, sidecar, cache, temporary or diagnostic
+  files inside the fixture directory.
+- Never change fixture permissions, ownership or timestamps.
+- Preserve directory membership and original filenames.
+- Use protected no-atime source inspection when reading
+  original fixtures.
+- Use protected source copying into separate private
+  workspaces for transformation and destructive tests.
+- Verify original content and filesystem integrity.
+- Never restore timestamps to conceal an unsafe inspection.
+- Do not include fixture files in Git, installation packages
+  or public release artifacts without explicit authorization.
+
+These restrictions apply equally to images, RAW resources,
+videos, sidecars and any subsequently added fixtures.
+
+Ordinary native Dolphin testing of publication workflows
+must use disposable copies outside this directory.
+
+Camera compatibility qualification must distinguish genuine
+camera originals from mobile-application exports and other
+previously processed derivatives.
+
+A successful decode does not independently establish safe
+metadata, auxiliary-content or color-profile preservation.
+
+## Shared video derivative architecture
+
+Existing video orchestration is implemented in Python and
+has received native KDE/Dolphin acceptance on natacha.
+
+`kim_video_process.py` provides protected FFmpeg input and
+shared encoding progress. `kim_video_workflow.py` owns
+source admission, bounded inspection, reviewed execution,
+private staging, publication, cancellation and batch
+completion reporting.
+
+`kim_video_workflow_ui.py` provides common settings, review
+and workflow navigation for audio extraction, audio removal,
+animated GIF creation and video conversion. These operations
+share the same settings/review/execution lifecycle rather
+than maintaining independent orchestration loops.
+
+Frame extraction, thumbnails and Contact Sheets use their
+specialized sampling and preview interfaces and share
+the common reviewed execution and batch lifecycle.
+Slideshow encoding uses the common FFmpeg progress
+implementation through the composition workflow.
+
+All existing video derivative actions preserve originals.
+A reviewed destination and filename are authoritative.
+An occupied approved target blocks publication rather than
+triggering silent renumbering or replacement.
+
+Encoding completion is distinct from output validation and
+publication. Current-item progress and batch accounting
+communicate these separate boundaries.
+
+Broader video metadata writing, additional editing features,
+hardware acceleration and unsupported camera preservation
+capabilities require separate qualification and approval.
+
+### Dispatcher runtime sanitation
+
+The Bash dispatcher contains runtime initialization, dependency
+diagnostics, specialized argument adapters, installed resource
+launchers, command help and routing.
+
+Python owns operation settings, protected inspection, review,
+processing, cancellation, validation and publication.
+
+Legacy Bash progress dialogs, publication process monitoring,
+stage registries, filename-affix validation and saved-preference
+parsing are no longer dispatcher responsibilities.
+
+Extension checking retains a private invocation-scoped advisory
+directory for compatibility with shared source inspection. It
+does not initialize the former Bash publication or D-Bus progress
+lifecycle.
+
+The metadata launcher retains installed companion checks and
+startup diagnostics. Intentional cancellation is not reported
+as an application-opening failure.
+
+Command help documents active dispatcher routes. Operations using
+dedicated Python entry points are documented separately.
+
+## Qualified Samsung descriptive SEF preservation
+
+Qualified descriptive Samsung SEF is distinct from Samsung HDR
+gain-map containers and Motion Photo representations.
+
+The qualified descriptive representation contains a primary JPEG
+followed by a version-107 SEF directory with exactly three supported
+capture records: Image_UTC_Data, MCC_Data and
+Camera_Capture_Mode_Info.
+
+Resize, Compression, orthogonal transforms, EXIF orientation
+correction, custom-angle rotation and JPEG Crop support this
+qualified representation.
+
+The descriptive trailer must be retained byte-for-byte. Unknown
+records, malformed directories and additional unqualified
+auxiliary representations must not be admitted as descriptive SEF.
+
+Orthogonal transformations retain the existing lossless JPEG
+eligibility rules. Where MCU alignment prevents a complete
+lossless transformation, reviewed full-frame JPEG re-encoding
+preserves the descriptive trailer without cropping edge pixels.
+
+Custom-angle rotation and JPEG Crop use re-encoding. Existing
+embedded thumbnails are regenerated to represent the resulting
+image. Crop uses the shared Recipe image execution and publication
+path.
+
+Explicit metadata removal and non-JPEG conversion retain their
+existing metadata policies. Descriptive SEF preservation does
+not imply preservation support for every Samsung container.
+
+Real-camera backend qualification covered six Samsung JPEGs,
+including landscape and EXIF-oriented portrait sources.
+All 36 orthogonal transformation cases passed. Positive and
+negative fractional custom-angle rotation passed. Six reviewed
+JPEG Crop derivatives passed independent verification.
+
+Crop's existing EXIF tag-copy mechanism can reconstruct GPS
+rational values. Numerical GPS equivalence was accepted for
+these samples; exact rational representation preservation
+remains a separate shared metadata concern.
+
+Original camera fixtures were not modified. Qualification used
+verified disposable source copies.
+
+Native installed acceptance remains separate from backend
+qualification.
+
+Remaining consolidation concerns include repeated JPEG inspection,
+shared thumbnail regeneration, auxiliary-classification ownership
+and explicit signed Content Credentials handling.

@@ -36,69 +36,6 @@ unrelated refactoring, commits or pushes.
 
 ## 1. New functionality
 
-### F01: Metadata Editor writing
-
-Implement actual execution of the existing Metadata Editor
-change plans.
-
-The existing Editor already provides protected inspection,
-editable proposals, explicit storage representations,
-language selection, pending changes, GPS integration and
-combined read-only Review Changes.
-
-Reuse that implementation. Do not build another Editor.
-
-Remaining work:
-
-- Execute explicitly approved metadata proposals.
-- Validate exact requested metadata assignments.
-- Preserve unrelated metadata and encoded image content.
-- Implement transactional publication and rollback protection.
-- Retain mandatory review and source identity verification.
-
-Metadata writing requires its established separate
-implementation authorization.
-
-### F02: Batch metadata writing
-
-Execute the existing batch metadata change plans.
-
-Batch planning and controls already exist, including
-Leave unchanged, Fill empty, Replace and Clear.
-
-Remaining work is safe execution, validation, transaction
-handling and accurate per-image result accounting.
-
-Depends on F01.
-
-### F03: RAW and XMP sidecar writing
-
-Extend qualified metadata writing to supported RAW resources
-and associated XMP sidecars.
-
-Preserve explicit storage and language targeting.
-Never silently retarget an assignment or modify unrelated
-sidecars.
-
-Qualify source protection, supported representations,
-transaction handling and rollback.
-
-Depends on F01.
-
-### F04: Overwrite originals
-
-Restore safe original replacement for image transformation
-workflows where overwrite is currently disabled.
-
-This does not mean rebuilding existing original-update
-support for Rename, Dates or dedicated metadata actions.
-
-Implement separately approved replacement authorization,
-verified staging, source identity checks, transactional
-replacement and failure handling.
-
-Recipes remain derivative-only.
-
 ### F05: Apple Live Photo processing
 
 Extend existing read-only Apple Live Photo recognition
@@ -273,6 +210,7 @@ for future support.
 | C04 | Motion Photo | Additional unqualified container layouts. |
 | C05 | Portrait and depth images | Qualified preservation of currently blocked auxiliary layouts. |
 | C06 | HDR/Motion Photo compression | Preserve auxiliary content during compression where technically possible. |
+| C07 | DJI Osmo Action 6 | Qualify actual camera images and video against existing workflows. |
 
 Do not reopen native HEIC transformation, ordinary Samsung
 HDR, qualified Pixel HDR or qualified Motion Photo support
@@ -280,6 +218,62 @@ as new foundational features.
 
 Unsupported representations remain fail-closed until
 individually qualified.
+
+### C07: DJI Osmo Action 6 compatibility
+
+Status: Approved compatibility qualification.
+Prioritize after remaining native stabilization.
+
+Qualify DJI Osmo Action 6 images and videos using the
+protected local camera fixture library:
+
+    /home/coolian/tmp/picexamples/
+
+The fixture library is strictly read-only. All publication
+and transformation tests use protected disposable copies
+outside the fixture directory.
+
+Initial scope:
+
+- JPEG recognition, inspection, decoding and previews.
+- RAW recognition and supported read-only inspection.
+- Metadata Browser and Compare.
+- EXIF, XMP, ICC and proprietary metadata inspection.
+- Existing image conversion and compression workflows.
+- Resize, Crop, Rotate, Flip and Flop.
+- GPS inspection and qualified preservation.
+- HEVC video in MP4 containers.
+- Existing video conversion and compression actions.
+- Video frame extraction and animated GIF creation.
+- Video dimensions, aspect ratio, orientation and timing.
+- Audio stream preservation where required by the action.
+- Qualification of 10-bit and D-Log M color handling.
+- Inspection of proprietary telemetry and auxiliary content.
+
+Reuse existing ImageMagick, ExifTool, FFmpeg, protected
+inspection, preview and publication infrastructure.
+
+First establish existing support and identify actual
+compatibility gaps. Introduce DJI-specific processing
+only where demonstrated container or metadata behavior
+requires it.
+
+Distinguish camera-original resources from DJI Mimo
+exports. Do not infer original-camera container semantics
+from application-generated derivatives.
+
+Unsupported preservation requirements remain fail-closed.
+Do not silently discard telemetry, auxiliary resources,
+color information or proprietary metadata when preservation
+is required by the selected operation.
+
+This assignment does not reactivate deferred general
+metadata writing, direct RAW writing or overwrite-originals
+functionality.
+
+Broader video editing and general video metadata writing
+remain deferred. Existing video actions are included only
+for camera compatibility qualification.
 
 ### NA15: Pixel Ultra HDR-aware Resize
 
@@ -340,8 +334,12 @@ Implementation requires separate scope approval.
 | CSV metadata import | Deferred |
 | Broader video processing | Deferred |
 | Video metadata editing | Deferred |
-| Remaining video orchestration migration | Deferred |
 | Dedicated color-management settings | Shelved |
+| F01: Metadata Editor writing | Deferred; lowest priority |
+| F02: Batch metadata writing | Deferred; lowest priority |
+| F03: RAW and XMP sidecar writing | Deferred; lowest priority |
+| F04: Safe overwrite originals | Deferred; lowest priority |
+| CREATE-03E: Extreme-scale PDF optimization | Deferred; lowest priority |
 
 These items must not be automatically moved into the
 active development queue.
@@ -349,6 +347,115 @@ active development queue.
 Previously declined dedicated storage protection settings,
 separate preferred measurement-unit settings and separate
 recipe/preset backup functionality are not active proposals.
+
+### Deferred implementation policy
+
+The following assignments were explicitly deferred on
+December 8, 2026.
+
+They remain valid future functionality but must follow
+active stabilization, ordinary workflow improvements,
+compatibility development and release preparation.
+
+Do not treat their existing specifications as authorization
+to implement them.
+
+Existing Metadata Editor planning, batch planning, GPS
+execution, derivative creation and original-preservation
+behavior remain supported and unchanged.
+
+### F01: Metadata Editor writing
+
+Status: Deferred; lowest development priority. Requires renewed approval.
+
+Implement actual execution of the existing Metadata Editor
+change plans.
+
+The existing Editor already provides protected inspection,
+editable proposals, explicit storage representations,
+language selection, pending changes, GPS integration and
+combined read-only Review Changes.
+
+Reuse that implementation. Do not build another Editor.
+
+Remaining work:
+
+- Execute explicitly approved metadata proposals.
+- Validate exact requested metadata assignments.
+- Preserve unrelated metadata and encoded image content.
+- Implement transactional publication and rollback protection.
+- Retain mandatory review and source identity verification.
+
+Metadata writing requires its established separate
+implementation authorization.
+
+### F02: Batch metadata writing
+
+Status: Deferred; lowest development priority. Requires renewed approval.
+
+Execute the existing batch metadata change plans.
+
+Batch planning and controls already exist, including
+Leave unchanged, Fill empty, Replace and Clear.
+
+Remaining work is safe execution, validation, transaction
+handling and accurate per-image result accounting.
+
+Depends on F01.
+
+### F03: RAW and XMP sidecar writing
+
+Status: Deferred; lowest development priority. Requires renewed approval.
+
+Extend qualified metadata writing to supported RAW resources
+and associated XMP sidecars.
+
+Preserve explicit storage and language targeting.
+Never silently retarget an assignment or modify unrelated
+sidecars.
+
+Qualify source protection, supported representations,
+transaction handling and rollback.
+
+Depends on F01.
+
+### F04: Overwrite originals
+
+Status: Deferred; lowest development priority. Requires renewed approval.
+
+Restore safe original replacement for image transformation
+workflows where overwrite is currently disabled.
+
+This does not mean rebuilding existing original-update
+support for Rename, Dates or dedicated metadata actions.
+
+Implement separately approved replacement authorization,
+verified staging, source identity checks, transactional
+replacement and failure handling.
+
+Recipes remain derivative-only.
+
+### CREATE-03E: Extreme-scale PDF optimization
+
+Status: Deferred; lowest development priority.
+Requires renewed approval.
+
+Optimization specifically targeting PDF documents containing
+10,000 or more source images is not an active requirement.
+
+Retain the future objective of bounded resource consumption,
+responsive cancellation, complete document verification
+and exact publication for extreme-scale documents.
+
+Ordinary PDF reliability remains active under CREATE-03.
+This deferral does not authorize unbounded image decoding,
+unsafe resource usage or weakened output verification.
+
+Do not remove the existing Album image-count limit until
+ordinary supported resource bounds have been demonstrated.
+
+Do not introduce another document-processing framework
+solely to support extreme-scale workloads.
 
 ## 6. Maintenance and release readiness
 
@@ -441,8 +548,9 @@ feature unimplemented.
 - Apple Live Photo read-only association recognition.
 - Live Photo shared identity-helper migration.
 
-Only actual metadata writing and additional explicitly listed
-processing capabilities remain under F01 through F05.
+Actual metadata writing under F01 through F03 is deferred.
+Other explicitly listed processing capabilities remain subject
+to their respective active or deferred assignments.
 
 ### Recipes
 
@@ -548,21 +656,36 @@ Do not reopen these completed implementation programs.
 
 Recommended sequence, subject to separate scope approval:
 
-1. Complete CREATE-03 bounded PDF assembly and compatible
-   CREATE-05 rendering and preparation consolidation.
-2. Implement Metadata Editor writing.
-3. Extend metadata writing to batch operations and qualified
-   RAW/XMP sidecar targets.
-4. Restore safe overwrite-originals functionality.
-5. Extend Apple Live Photo processing.
-6. Address individually approved improvement and compatibility
-   candidates.
-7. Complete remaining release qualification and final
-   documentation updates.
+1. Complete outstanding NA12 through NA14 native acceptance.
+   Then qualify DJI camera compatibility under C07.
+2. Complete CREATE-03 reliable bounded PDF processing.
+3. Resolve demonstrated CREATE-06 GUI responsiveness problems.
+4. Apply CREATE-05 rendering and preparation consolidation
+   where it provides concrete benefits within approved work.
+5. Qualify Pixel Ultra HDR-aware Resize.
+6. Qualify HDR-preserving compression.
+7. Address individually approved compatibility improvements.
+8. Extend Apple Live Photo processing where justified by
+   concrete user workflows.
+9. Complete remaining release qualification, screenshots
+   and final documentation updates.
+10. Reconsider deferred functionality only after active
+    priorities are complete and explicit approval is renewed.
+
+Lowest-priority deferred implementation sequence:
+
+1. F01: Metadata Editor writing.
+2. F02: Batch metadata writing.
+3. F03: RAW and XMP sidecar writing.
+4. F04: Safe overwrite originals.
+5. CREATE-03E: Extreme-scale PDF optimization.
 
 The existing Metadata/GPS integration and Recipe implementations
 are not prerequisite development projects because they already
 exist.
+
+Deferred features are not release-blocking requirements for
+the current development sequence.
 
 ## 9. Backlog change discipline
 
@@ -858,7 +981,7 @@ required.
 
 | ID | Work | Implementation status |
 |---|---|---|
-| CREATE-03 | Scalable PDF processing | Required |
+| CREATE-03 | Reliable bounded PDF processing | Required |
 | CREATE-05 | Preview and image preparation reuse | Partial |
 | CREATE-06 | Measured GUI stalls and remaining redundant processing | Partial |
 
@@ -866,18 +989,18 @@ required.
 
 
 
-### CREATE-03: Scalable PDF processing
+### CREATE-03: Reliable bounded PDF processing
 
 Status: Required.
 
 Verified constraints:
 
-- kim_composition.py:788 enforces a 200-image Album limit.
-- kim_album_dialog.py:254 retains the matching UI limit.
-- kim_composition.py:1036 invokes montage for Album/Print.
-- kim_composition.py:1484-1487 assembles all Contact Sheet
+- kim_composition.py enforces a 200-image Album limit.
+- kim_album_dialog.py retains the matching UI limit.
+- kim_composition.py invokes montage for Album/Print.
+- kim_composition.py assembles all Contact Sheet
   page files in one ImageMagick invocation.
-- kim_composition.py:820-842 performs complete document
+- kim_composition.py performs complete document
   decoding and verifies page count and geometry.
 
 Album, Print PDF and Contact Sheet should share bounded
@@ -901,8 +1024,10 @@ Remaining work:
   and layout.
 - Replace the Album cap only after measured qualification
   establishes safe supported resource limits.
-- Support large inventories, including 10,000 or more
-  images where measured resource constraints permit.
+- Support practical photographic workloads within
+  demonstrated resource constraints.
+- Extreme-scale optimization targeting 10,000 or more
+  images is deferred under CREATE-03E.
 
 Acceptance:
 
@@ -911,7 +1036,7 @@ Acceptance:
 - Complete document validation without header-only
   substitution.
 - Correct publication and no source changes.
-- Representative large-document qualification.
+- Representative practical-document qualification.
 - Existing PDF layout behavior retained.
 
 This is not the already implemented PDF Pages/PDF Extract
@@ -921,7 +1046,9 @@ process-consolidation work under BC04 and BC05.
 
 ### CREATE-05: Preview and image preparation reuse
 
-Status: Partially implemented.
+Status: Partially implemented; integrate with approved development
+where concrete duplication, performance or correctness benefits
+are demonstrated. Not an independent open-ended cleanup campaign.
 
 Collage already uses collage_slots() for shared preview
 and execution geometry. Preserve this correction.
@@ -1021,10 +1148,13 @@ presentation corrections are complete implementation scope.
 
 Remaining development sequence, subject to approval:
 
-1. CREATE-03: bounded PDF composition and assembly.
-2. CREATE-05: consolidate individually demonstrated compatible
-   rendering and preparation work alongside CREATE-03.
-3. CREATE-06: isolate and eliminate measured GUI inventory stalls.
+1. CREATE-03: reliable bounded PDF composition and assembly
+   for practical photographic workloads.
+2. CREATE-06: isolate and eliminate demonstrated GUI inventory stalls.
+3. CREATE-05: consolidate individually demonstrated compatible
+   rendering and preparation work within approved assignments.
+
+CREATE-03E extreme-scale PDF optimization is deferred.
 
 Coordinate overlapping cleanup within those assignments.
 Do not implement the same consolidation twice.
@@ -1044,3 +1174,58 @@ solely to repair historical test infrastructure.
 These entries do not authorize a system-wide optimization
 campaign, wholesale UI redesign, unrelated development,
 commits or pushes.
+
+### Existing video orchestration modernization
+
+Status: Implemented and accepted on natacha.
+
+Completed:
+
+- Shared protected FFmpeg transport and progress.
+- Video Slideshow orchestration.
+- Frame extraction and automatic thumbnails.
+- Video Contact Sheets.
+- Audio extraction and removal.
+- Animated GIF creation.
+- H.264, H.265 and AV1 video conversion/compression.
+- Shared reviewed derivative publication.
+- Shared video settings, filename editing and review.
+- Shared current-item progress and batch reporting.
+- Removal of superseded Bash video implementations.
+
+Do not reopen these completed workflows as new migration
+assignments. Address demonstrated defects through ordinary
+stabilization.
+
+Broader video editing, video metadata writing and hardware
+acceleration remain separate deferred functionality.
+DJI compatibility work under C07 remains independently active.
+
+### C08: Samsung descriptive SEF compatibility
+
+Backend implementation and real-camera qualification completed
+for the supported descriptive SEF representation:
+
+- Resize: accepted.
+- Compression: backend-qualified.
+- Orthogonal rotation, Flip, Flop and orientation correction:
+  all 36 real-camera cases passed.
+- Custom-angle rotation: positive and negative fractional
+  rotation qualified.
+- JPEG Crop: six reviewed derivatives independently verified.
+- Exact descriptive SEF trailer retention verified.
+- All 21 disposable camera source resources remained unchanged.
+
+Remaining obligations:
+
+- Installed KDE/Dolphin acceptance where outstanding.
+- Focused synthetic regression coverage.
+- Shared JPEG inspection and thumbnail-regeneration consolidation.
+- Explicit signed Content Credentials policy qualification.
+- Exact GPS rational representation preservation through shared
+  metadata infrastructure, separately from accepted numerical
+  equivalence.
+
+C09 GoPro/DJI dependent-thumbnail MPF processing remains separate.
+Four representative MPF containers have been structurally
+inspected; implementation has not begun.

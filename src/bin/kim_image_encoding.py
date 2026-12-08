@@ -844,7 +844,8 @@ def reject_unqualified_jxl_metadata(
 
     if signature.startswith(bytes((255, 216, 255))):
         inspect_resize_preservation(
-            source, expected_identity
+            source, expected_identity,
+            descriptive_sef=False,
         )
     elif not protected_jxl_signature(
         source, expected_identity
@@ -3518,9 +3519,21 @@ def inspect_conversion_auxiliary_warnings(source, source_format):
     return warnings
 
 
-def verify_raster_transform_input(source, source_format):
+
+
+
+
+
+def verify_raster_transform_input(source, source_format, *, descriptive_sef=False):
     """Block auxiliary layouts that the ordinary raster encoder cannot preserve."""
     if source_format == "JPEG":
+        if descriptive_sef:
+            from kim_samsung_sef import (
+                qualified_descriptive_sef_suffix,
+            )
+
+            return qualified_descriptive_sef_suffix(source)
+
         from kim_jpeg_lossless import _has_jpeg_auxiliary_content
 
         if _has_jpeg_auxiliary_content(str(source)):
@@ -3540,7 +3553,7 @@ def verify_raster_transform_input(source, source_format):
             raise ValueError("Raster processing cannot safely preserve linked images or HDR")
 
 
-def inspect_resize_preservation(source, expected_identity):
+def inspect_resize_preservation(source, expected_identity, *, descriptive_sef=True):
     """Apply the ordinary raster preservation contract during planning.
 
     Use content identification, not the filename suffix.
@@ -3622,6 +3635,7 @@ def inspect_resize_preservation(source, expected_identity):
         verify_raster_transform_input(
             source,
             coder,
+            descriptive_sef=descriptive_sef,
         )
 
     checkpoint()
@@ -3668,7 +3682,11 @@ def encode_resized_image(source, identity, destination, config):
     originals = _decode_raster_frame_records(inspected)
     source_format = originals[0][0]
     expected_format = expected_format or source_format
-    verify_raster_transform_input(source, source_format)
+    sef_suffix = verify_raster_transform_input(
+        source,
+        source_format,
+        descriptive_sef=True,
+    )
 
     options = ["-auto-orient"] if config["auto_orient"] else []
     if resize_filter != "auto":
@@ -3686,6 +3704,12 @@ def encode_resized_image(source, identity, destination, config):
     if result.returncode:
         raise ValueError("ImageMagick could not resize the image")
     dimensions = result.stdout.decode("ascii").splitlines()
+
+    if sef_suffix:
+        stage("Preserving Samsung capture metadata")
+        from kim_samsung_sef import restore_descriptive_sef_file
+
+        restore_descriptive_sef_file(destination, sef_suffix)
 
     stage("Verifying resized image")
     read_output = "TGA:-" if expected_format == "TGA" else "-"
@@ -3827,6 +3851,15 @@ def encode_reviewed_transform(plan, entry, destination):
     profiles = _transform_profiles(run_protected_image_encoder(source, identity, [*profile_args, "-"]))
     stage("Transforming image")
     if method == "preserved":
+        if entry["preservation"].get("container_type") == "samsung_descriptive_sef_custom":
+            if arguments != [
+                "-rotate",
+                entry["preservation"].get("angle"),
+            ]:
+                raise ValueError(
+                    "Custom Samsung rotation differs from review."
+                )
+
         width, height = execute_preserved_transform(
             source, destination, entry["preservation"], entry.get("exif_orientation", 1),
             expected_identity=tuple(entry["identity"]),

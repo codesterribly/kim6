@@ -804,6 +804,81 @@ def create_job_progress_dialog(
                 self._fit_visible_progress()
         def setValue(self,value): self.bar.setValue(value)
 
+        def configureItemProgress(self, total, *, determinate=True):
+            """Enable optional per-item progress for a derivative batch."""
+            from PySide6.QtWidgets import QLabel, QProgressBar
+
+            self._item_progress_total = max(1, int(total))
+            self._item_progress_determinate = bool(determinate)
+
+            layout = self.bar.parentWidget().layout()
+            index = layout.indexOf(self.bar)
+
+            if index < 0:
+                raise RuntimeError("Shared progress bar layout unavailable")
+
+            self._item_progress_label = QLabel("Current video")
+            self._item_progress_bar = QProgressBar()
+
+            self._item_progress_bar.setRange(0, 100)
+            self._item_progress_bar.setValue(0)
+            self._item_progress_bar.setFormat("%p%")
+
+            layout.insertWidget(index, self._item_progress_label)
+            layout.insertWidget(index + 1, self._item_progress_bar)
+
+            if self._item_progress_total == 1:
+                self.bar.hide()
+                self._item_progress_label.hide()
+            else:
+                self.bar.setRange(0, self._item_progress_total)
+                self.bar.setValue(0)
+                self.bar.setFormat("%v of %m completed")
+
+            if not determinate:
+                self._item_progress_bar.setRange(0, 0)
+
+            if hasattr(self, "_fit_visible_progress"):
+                self._fit_visible_progress()
+
+        def setCurrentItemProgress(self, percent):
+            """Update the current stage without claiming job completion."""
+            if not hasattr(self, "_item_progress_bar"):
+                return
+
+            if percent is None:
+                self._item_progress_bar.setRange(0, 0)
+                return
+
+            self._item_progress_bar.setRange(0, 100)
+            self._item_progress_bar.setValue(
+                max(0, min(100, int(percent)))
+            )
+
+        def setVideoBatchAccounting(
+            self, completed, succeeded, failed, cancelled, skipped,
+        ):
+            """Use the existing shared accounting presentation."""
+            remaining = max(
+                0, self._item_progress_total - completed
+            )
+
+            if self._item_progress_total > 1:
+                self.bar.setValue(completed)
+
+            for key, value in (
+                ("succeeded", succeeded),
+                ("failed", failed),
+                ("cancelled", cancelled),
+                ("skipped", skipped),
+                ("remaining", remaining),
+            ):
+                self.count_labels[key].setText(f"{value:,}")
+
+            self.accounting.setVisible(
+                self._item_progress_total > 1
+            )
+
         def setBatchStatus(self, job):
             succeeded, failed, cancelled, skipped, remaining = (
                 job.counts()

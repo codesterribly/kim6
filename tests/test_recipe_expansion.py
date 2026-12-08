@@ -325,47 +325,87 @@ w.reject();timer.stop()
 ''')
 
 
-class PublicationProgressExpansionTests(unittest.TestCase):
-    def fixture(self,action):
-        import test_album_progress as album
-        f=album.AlbumProgressTests('test_progress_opens_before_psd_decode_and_source_inspection')
-        f.setUp();self.addCleanup(f.doCleanups)
-        code=f.probe.read_text()
-        code=code.replace("'render' if tool=='magick' and args and args[0]=='montage'", "'render' if tool=='magick' and args and (args[0]=='montage' or (args[0]=='--' and args[-1].endswith(('.gif','.tiff'))))")
-        f.probe.write_text(code)
-        extension={'contactsheet':'pdf','print':'pdf','tiffjoin':'tiff','animate':'gif'}[action]
-        f.output=f.w.path('out/result.'+extension)
-        files=[str(f.psd),str(f.jpg)]
-        if action=='contactsheet': args=[action,'--dpi','150','--output',str(f.output),'--',*files]
-        elif action=='print':
-            f.w.respond_to('kdialog','Kim - Select print layout:',{'stdout':'1\n'})
-            f.w.respond_to('kdialog','--getsavefilename',{'stdout':str(f.output)+'\n'})
-            args=[action,str(f.w.root),*files]
-        elif action=='animate': args=[action,'--delay','25','--loop','0','--output',str(f.output),'--',*files]
-        else: args=[action,'--output',str(f.output),'--',*files]
-        return f,args
+from test_album_progress import CompositionFixture
 
-    def start(self,f,args):
-        f.process=subprocess.Popen([str(f.w.dispatcher),*args],cwd=f.w.root,env=f.w.env,
-                                   stdout=subprocess.PIPE,stderr=subprocess.PIPE,start_new_session=True)
 
-    def test_each_existing_action_opens_early_and_publishes_valid_output(self):
-        for action in ('contactsheet','print','tiffjoin','animate'):
-            with self.subTest(action=action):
-                f,args=self.fixture(action);self.start(f,args);f.finish()
-                self.assertTrue(f.output.is_file())
-                self.assertTrue(all(e['progress_open'] for e in f.events()))
-                labels=[c['argv'][-1] for c in f.calls() if c['tool']=='qdbus' and 'setLabelText' in c['argv']]
-                self.assertTrue(any('2 / 2:' in label for label in labels))
-                self.assertTrue(any('Verifying' in label for label in labels))
-                self.assertTrue(any('Publishing' in label for label in labels))
-                if action in ('animate','tiffjoin'):
-                    self.assertEqual(subprocess.run(['magick','identify','-format','%n\n',str(f.output)],capture_output=True,check=True).stdout.splitlines(),[b'2',b'2'])
+class PublicationProgressExpansionTests(CompositionFixture):
+    def operations(self):
+        import kim_composition as composition
 
-    def test_each_existing_action_cancels_owned_rendering_without_publication(self):
-        for action in ('contactsheet','print','tiffjoin','animate'):
-            with self.subTest(action=action):
-                f,args=self.fixture(action);f.w.env['ALBUM_HOLD_STAGE']='render'
-                self.start(f,args);f.wait_for_stage()
-                f.w.respond_to('qdbus','wasCancelled',{'stdout':'true\n'})
-                f.finish(False);f.assert_child_gone();self.assertFalse(f.output.exists())
+        for name, extension in (
+            ("contactsheet", ".pdf"),
+            ("animate", ".gif"),
+            ("tiffjoin", ".tiff"),
+        ):
+            target = self.root / (name + extension)
+            plan = self.plan(target)
+
+            if name == "contactsheet":
+                plan["settings"] = dict(composition.CONTACT_DEFAULTS)
+
+                def renderer(inputs, output, plan=plan):
+                    return composition.render_contactsheet(
+                        inputs, output, plan
+                    )
+
+            elif name == "animate":
+                plan["settings"] = {
+                    "format": "gif",
+                    "delay": 25,
+                    "loops": 0,
+                    "canvas_mode": "fit",
+                }
+
+                def renderer(inputs, output, plan=plan):
+                    return composition.render_animation(
+                        inputs, output, plan
+                    )
+
+            else:
+                renderer = composition.render_tiff
+
+            yield name, plan, renderer
+
+    def test_each_creation_renderer_publishes_valid_output(self):
+        for name, plan, renderer in self.operations():
+            with self.subTest(action=name):
+                self.messages.clear()
+                self.execute(plan, renderer)
+                target = Path(plan["target"])
+
+                self.assertTrue(target.is_file())
+                self.assertGreater(target.stat().st_size, 0)
+
+                labels = [message[0] for message in self.messages]
+
+                self.assertTrue(any(
+                    "Preparing image" in label for label in labels
+                ))
+                self.assertTrue(any(
+                    "Publishing approved output" in label for label in labels
+                ))
+
+                if name == "contactsheet":
+                    self.assertIn(b"Pages:", self.command("pdfinfo", target))
+                else:
+                    result = self.command(
+                        "magick", "identify", "-format", "%n\\n", target
+                    )
+                    self.assertEqual(result.splitlines(), [b"2", b"2"])
+
+    def test_each_creation_renderer_cancels_before_publication(self):
+        from kim_process import ProcessCancelled
+        import threading
+
+        for name, plan, renderer in self.operations():
+            with self.subTest(action=name):
+                cancelled = threading.Event()
+
+                def render(inputs, output):
+                    renderer(inputs, output)
+                    cancelled.set()
+
+                with self.assertRaises(ProcessCancelled):
+                    self.execute(plan, render, cancelled.is_set)
+
+                self.assertFalse(Path(plan["target"]).exists())

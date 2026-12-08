@@ -6,6 +6,7 @@ Every component remains bound to verified offsets in its source.
 
 from dataclasses import dataclass
 import hashlib
+import re
 
 MAX_DIRECTORY_ENTRIES = 256
 MAX_DIRECTORY_SIZE = 1 << 20
@@ -145,6 +146,143 @@ def inspect_sef(data: bytes, *, jpeg_end: int) -> SEFInventory:
         version=version,
         components=tuple(components),
     )
+
+
+
+def descriptive_sef_suffix(data, *, jpeg_end):
+    """Return a strictly qualified descriptive-only Samsung trailer.
+
+    This is not the Samsung HDR representation. No auxiliary
+    image or video payload is permitted in the qualified layout.
+    """
+
+    inventory = inspect_sef(data, jpeg_end=jpeg_end)
+
+    if inventory.version != 107:
+        raise SEFError(
+            "Unqualified descriptive SEF directory version."
+        )
+
+    if (
+        len(inventory.components) != 3
+        or inventory.directory_length != 48
+    ):
+        raise SEFError(
+            "Unqualified descriptive SEF record inventory."
+        )
+
+    if len(data) - jpeg_end != 143:
+        raise SEFError(
+            "Unqualified descriptive SEF trailer length."
+        )
+
+    expected = {
+        (0x0a01, "Image_UTC_Data"):
+            rb"[0-9]{13}",
+        (0x0aa1, "MCC_Data"):
+            rb"[0-9]{3}",
+        (0x0c61, "Camera_Capture_Mode_Info"):
+            rb"1",
+    }
+
+    seen = set()
+    cursor = jpeg_end
+
+    ordered = sorted(
+        inventory.components,
+        key=lambda item: item.record_offset,
+    )
+
+    for component in ordered:
+        key = (component.tag, component.name)
+
+        if key not in expected or key in seen:
+            raise SEFError(
+                "Unqualified descriptive SEF component."
+            )
+
+        seen.add(key)
+
+        if component.record_offset != cursor:
+            raise SEFError(
+                "Unaccounted descriptive SEF payload bytes."
+            )
+
+        expected_record_header = (
+            b"\0\0"
+            + component.tag.to_bytes(2, "little")
+        )
+
+        actual_record_header = data[
+            component.record_offset:
+            component.record_offset + 4
+        ]
+
+        if actual_record_header != expected_record_header:
+            raise SEFError(
+                "Descriptive SEF record identifier mismatch."
+            )
+
+        end = (
+            component.record_offset
+            + component.record_length
+        )
+
+        value = data[component.value_offset:end]
+
+        if not re.fullmatch(expected[key], value):
+            raise SEFError(
+                "Unqualified descriptive SEF value."
+            )
+
+        cursor = end
+
+    if (
+        seen != set(expected)
+        or cursor != inventory.directory_offset
+    ):
+        raise SEFError(
+            "Incomplete descriptive SEF component coverage."
+        )
+
+    for index in range(len(inventory.components)):
+        entry = (
+            inventory.directory_offset
+            + 12
+            + 12 * index
+        )
+
+        if data[entry:entry + 2] != b"\0\0":
+            raise SEFError(
+                "Unqualified descriptive SEF directory flags."
+            )
+
+    return data[jpeg_end:]
+
+
+def restore_descriptive_sef(primary, suffix):
+    """Reassemble a private JPEG derivative and validate its trailer."""
+
+    from kim_jpeg_gainmap import scan
+
+    end, _ = scan(primary)
+
+    if end != len(primary):
+        raise SEFError(
+            "Rebuilt primary JPEG already has trailing data."
+        )
+
+    result = primary + suffix
+
+    if descriptive_sef_suffix(
+        result,
+        jpeg_end=end,
+    ) != suffix:
+        raise SEFError(
+            "Descriptive SEF reconstruction verification failed."
+        )
+
+    return result
 
 
 @dataclass(frozen=True)
@@ -509,3 +647,150 @@ def rebuild_samsung_rotated_hdr(
         )
 
     return assembled
+
+
+def qualify_descriptive_sef_data(data, *, end=None, segments=None):
+    """Qualify descriptive SEF using one authoritative JPEG inspection."""
+
+    from kim_jpeg_gainmap import (
+        scan, payload, XMP, EXTENDED_XMP, ISO, MPF,
+    )
+
+    if end is None or segments is None:
+        end, segments = scan(data)
+
+    if end == len(data):
+        from kim_jpeg_lossless import (
+            _jpeg_primary_has_auxiliary_content,
+        )
+
+        if _jpeg_primary_has_auxiliary_content(data, segments):
+            raise SEFError(
+                "Raster processing cannot safely preserve "
+                "JPEG auxiliary content"
+            )
+
+        return b""
+
+    if not data.endswith(b"SEFT"):
+        raise SEFError(
+            "Raster processing cannot safely preserve "
+            "JPEG auxiliary content"
+        )
+
+    for segment in segments:
+        packet = payload(data, segment)
+
+        if segment.marker == 0xe2 and packet.startswith((ISO, MPF)):
+            raise SEFError(
+                "Descriptive SEF contains additional JPEG auxiliaries."
+            )
+
+        if segment.marker != 0xe1:
+            continue
+
+        if packet.startswith(EXTENDED_XMP):
+            raise SEFError(
+                "Descriptive SEF with extended XMP is unqualified."
+            )
+
+        if packet.startswith(XMP) and any(
+            marker in packet
+            for marker in (
+                b"GainMap", b"hdrgm:", b"MotionPhoto",
+                b"MicroVideo", b"Container:Directory",
+                b"DepthMap", b"GDepth:",
+            )
+        ):
+            raise SEFError(
+                "Descriptive SEF contains additional "
+                "unqualified auxiliary references."
+            )
+
+    return descriptive_sef_suffix(data, jpeg_end=end)
+
+
+def qualified_descriptive_sef_suffix(source):
+    """Inspect a protected source using the shared qualification."""
+
+    from kim_jpeg_gainmap import protected_read
+
+    return qualify_descriptive_sef_data(
+        protected_read(str(source))
+    )
+
+
+def restore_descriptive_sef_file(destination, suffix):
+    """Restore a qualified trailer in a private JPEG derivative."""
+
+    if not suffix:
+        return
+
+    from pathlib import Path
+    from kim_jpeg_gainmap import protected_read, scan
+    destination = Path(destination)
+
+    data = protected_read(str(destination))
+    end, _ = scan(data)
+
+    # A backend may retain the trailer itself. Accept that
+    # only if it is exactly the qualified original trailer.
+    if end < len(data):
+        if descriptive_sef_suffix(
+            data,
+            jpeg_end=end,
+        ) != suffix:
+            raise ValueError(
+                "JPEG output contains unexpected SEF data."
+            )
+
+        return
+
+    result = restore_descriptive_sef(data, suffix)
+
+    # The destination is caller-owned private staging,
+    # not an original or public output path.
+    destination.write_bytes(result)
+
+    verified = protected_read(str(destination))
+    verified_end, _ = scan(verified)
+
+    if descriptive_sef_suffix(
+        verified,
+        jpeg_end=verified_end,
+    ) != suffix:
+        raise ValueError(
+            "JPEG output did not retain descriptive SEF data."
+        )
+
+
+def inspect_descriptive_sef_candidate(source, *, data=None):
+    """Recognize descriptive SEF without rereading supplied source bytes."""
+
+    from kim_jpeg_gainmap import protected_read, scan
+
+    if data is None:
+        data = protected_read(str(source))
+
+    if not data.endswith(b"SEFT"):
+        return None
+
+    end, segments = scan(data)
+
+    try:
+        descriptive_sef_suffix(data, jpeg_end=end)
+    except SEFError:
+        return None
+
+    suffix = qualify_descriptive_sef_data(
+        data,
+        end=end,
+        segments=segments,
+    )
+
+    if not suffix:
+        raise SEFError(
+            "Missing qualified descriptive SEF trailer."
+        )
+
+    return suffix

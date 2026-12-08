@@ -1,4 +1,5 @@
 """Image operation handler. External tools receive fixed argument arrays only."""
+from pathlib import Path
 import copy
 import contextlib
 import contextvars
@@ -3036,7 +3037,49 @@ class ImageHandler:
                               for tag, value in copyright_values.items())
         if fmt == 'png' and any(value is not None for tag, value in copyright_values.items() if tag.startswith('IPTC:')):
             final_metadata.append('IPTC storage: PNG raw profile (nonstandard, supported by ExifTool)')
-        return {'orientation': orientation_tag, 'profile': profile, 'expected': expected, 'strip_all': strip_all, 'strip_gps': strip_gps, 'name': name, 'extension': FORMATS[fmt], 'format': fmt,
+        descriptive_sef_sha256 = None
+
+        active_operations = [
+            step['op']
+            for step in steps
+            if step.get('enabled', True)
+        ]
+
+        if (
+            encode
+            and fmt == 'jpeg'
+            and info.get('FileType') == 'JPEG'
+            and not omit_source_metadata
+            and not strip_all
+            and not lossless_plan
+            and active_operations.count('image.crop') == 1
+            and all(
+                op in (
+                    'image.crop',
+                    'image.auto_orient',
+                    'image.convert',
+                    'file.rename_output',
+                )
+                for op in active_operations
+            )
+        ):
+            from kim_samsung_sef import (
+                inspect_descriptive_sef_candidate,
+            )
+
+            suffix = inspect_descriptive_sef_candidate(source)
+
+            if suffix:
+                descriptive_sef_sha256 = hashlib.sha256(
+                    suffix
+                ).hexdigest()
+
+                final_metadata.append(
+                    'Samsung capture metadata: retained byte-for-byte'
+                )
+
+        return {'descriptive_sef_sha256': descriptive_sef_sha256,
+                'orientation': orientation_tag, 'profile': profile, 'expected': expected, 'strip_all': strip_all, 'strip_gps': strip_gps, 'name': name, 'extension': FORMATS[fmt], 'format': fmt,
                 'properties': {'original_width': original_width, 'original_height': original_height,
                                'original_display_width': original_height if info.get('Orientation', 1) in (5, 6, 7, 8) else original_width,
                                'original_display_height': original_width if info.get('Orientation', 1) in (5, 6, 7, 8) else original_height,
@@ -3080,7 +3123,13 @@ class ImageHandler:
                     [LOSSLESS_AUXILIARY_WARNING]
                     if lossless_plan and lossless_plan.get('remove_auxiliary')
                     else []
-                ) + _recipe_auxiliary_warnings(source, info, encode, fmt, lossless_plan) + (
+                ) + (
+                    []
+                    if descriptive_sef_sha256 else
+                    _recipe_auxiliary_warnings(
+                        source, info, encode, fmt, lossless_plan
+                    )
+                ) + (
                     [
                         'Signed C2PA Content Credentials will be removed '
                         'from the derivative because this image operation '
@@ -3342,6 +3391,7 @@ else [])
 
                 crop_eligible = (
                     _CROP_OPTIONAL_METADATA.get()
+                    and not state.get('descriptive_sef_sha256')
                     and not state['omit_source_metadata']
                     and state['format'] == 'jpeg'
                     and active.count('image.crop') == 1
@@ -3447,8 +3497,106 @@ else [])
             run(['exiftool', '-overwrite_original'] + state['gps_reduce_args'] + [str(output)],
                 allow_png_iptc=state['format'] == 'png' and any(arg.startswith('-IPTC:') for arg in state['gps_reduce_args']))
 
+        if state.get('descriptive_sef_sha256'):
+            from kim_samsung_sef import (
+                inspect_descriptive_sef_candidate,
+                restore_descriptive_sef_file,
+            )
+
+            suffix = inspect_descriptive_sef_candidate(source)
+
+            if (
+                not suffix
+                or hashlib.sha256(suffix).hexdigest()
+                    != state['descriptive_sef_sha256']
+            ):
+                raise RecipeError(
+                    'Samsung SEF source changed after review.'
+                )
+
+            # Crop changes the image composition. Regenerate any
+            # existing thumbnail from the resulting primary image.
+            thumbnail_args = [
+                'exiftool', '-b', '-ThumbnailImage', '-',
+            ]
+
+            try:
+                with prepared_read(
+                    thumbnail_args, source
+                ) as (resolved, stdin):
+                    thumbnail_result = run_process(
+                        resolved,
+                        timeout=TOOL_TIMEOUT,
+                        stdin=stdin,
+                    )
+            except (OSError, subprocess.TimeoutExpired, PSDError) as exc:
+                raise RecipeError(
+                    'Cannot inspect embedded JPEG thumbnail: '
+                    + str(exc)
+                ) from exc
+
+            diagnostic = thumbnail_result.stderr.decode(
+                errors='replace'
+            ).strip()
+
+            if thumbnail_result.returncode or diagnostic:
+                raise RecipeError(
+                    'Cannot inspect embedded JPEG thumbnail: '
+                    + diagnostic
+                )
+
+            thumbnail = thumbnail_result.stdout
+
+            if thumbnail and not thumbnail.startswith(b'\xff\xd8'):
+                raise RecipeError(
+                    'Unqualified embedded JPEG thumbnail.'
+                )
+
+            if thumbnail:
+                with tempfile.TemporaryDirectory(
+                    prefix='.kimng-crop-thumbnail-',
+                    dir=output.parent,
+                ) as workspace:
+
+                    thumb = Path(workspace) / 'thumbnail.jpg'
+
+                    run([
+                        'magick', str(output),
+                        '-thumbnail', '160x160',
+                        '-strip',
+                        'JPEG:' + str(thumb),
+                    ])
+
+                    run([
+                        'exiftool',
+                        '-overwrite_original',
+                        '-ThumbnailImage<=' + str(thumb),
+                        str(output),
+                    ])
+
+            restore_descriptive_sef_file(output, suffix)
+
     def verify(self, output, state):
         stage('Verifying output')
+
+        if state.get('descriptive_sef_sha256'):
+            from kim_jpeg_gainmap import protected_read, scan
+            from kim_samsung_sef import descriptive_sef_suffix
+
+            data = protected_read(str(output))
+            end, _ = scan(data)
+
+            suffix = descriptive_sef_suffix(
+                data, jpeg_end=end
+            )
+
+            if (
+                hashlib.sha256(suffix).hexdigest()
+                != state['descriptive_sef_sha256']
+            ):
+                raise RecipeError(
+                    'Output Samsung SEF trailer failed verification.'
+                )
         hdr = (state.get('lossless_plan') or {}).get('hdr')
 
         if hdr:

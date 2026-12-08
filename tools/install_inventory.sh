@@ -126,6 +126,12 @@ src/bin/kim_collage_dialog.py|bin/kim_collage_dialog.py|0644
 src/bin/kim_contactsheet_dialog.py|bin/kim_contactsheet_dialog.py|0644
 src/bin/kim_video_dialog.py|bin/kim_video_dialog.py|0644
 src/bin/kim_video_contactsheet.py|bin/kim_video_contactsheet.py|0644
+src/bin/kim_video_process.py|bin/kim_video_process.py|0644
+src/bin/kim_video_frames.py|bin/kim_video_frames.py|0644
+src/bin/kim_video_workflow.py|bin/kim_video_workflow.py|0644
+src/bin/kim_video_audio.py|bin/kim_video_audio.py|0644
+src/bin/kim_video_gif.py|bin/kim_video_gif.py|0644
+src/bin/kim_video_workflow_ui.py|bin/kim_video_workflow_ui.py|0644
 src/bin/kim_album_dialog.py|bin/kim_album_dialog.py|0644
 src/bin/kim_settings_dialog.py|bin/kim_settings_dialog.py|0644
 src/bin/kim_settings_reporting.py|bin/kim_settings_reporting.py|0644
@@ -189,7 +195,7 @@ src/bin/kim_photo_story_preview.py|bin/kim_photo_story_preview.py|0644
 src/bin/kim_story_publication.py|bin/kim_story_publication.py|0644
 src/bin/kim_gallery_viewer.py|bin/kim_gallery_viewer.py|0644
 src/bin/kim_story_publish.py|bin/kim_story_publish.py|0644
-src/bin/kim_video_review.py|bin/kim_video_review.py|0644
+src/bin/kim_video_convert.py|bin/kim_video_convert.py|0644
 src/bin/kim_pdf_pages.py|bin/kim_pdf_pages.py|0644
 src/bin/kim_pdf_extract.py|bin/kim_pdf_extract.py|0644
 src/bin/kim_convert.py|bin/kim_convert.py|0644

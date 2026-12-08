@@ -195,7 +195,7 @@ The shared **Settings/About** submenu remains available.
 
 Each video codec submenu provides six MP4 presets: 1080p or 720p
 combined with High quality, Balanced, or Smallest file. These are
-encoding choices, not promises of particular output sizes.
+encoding choices, not promises of particular output sizes. Each preset opens editable Settings and mandatory Review Changes before creating a separate video.
 
 H.264 generally provides the broadest compatibility. H.265 and AV1
 can provide greater compression efficiency, subject to source

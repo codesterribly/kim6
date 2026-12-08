@@ -1,237 +1,343 @@
-"""Real PDF album pipeline with desktop feedback and owned-child probes."""
-import json
+"""Shared composition execution, progress and publication safety."""
+
+import hashlib
 import os
 from pathlib import Path
 import shutil
-import signal
 import subprocess
 import sys
+import tempfile
+import threading
 import time
 import unittest
-
-from support import Workspace
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
-NOTE = ('Originals are never overwritten. KIMng saves new files and adds a number when names collide, '
-        'so nothing gets clobbered. Finished results stay put if you cancel or something fails.')
+sys.path.insert(0, str(ROOT / "src/bin"))
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-CODEC_PROBE = r'''
-import json, os, signal, subprocess, sys, time
-from pathlib import Path
-control = Path(os.environ['ALBUM_CONTROL'])
-tool = Path(sys.argv[0]).name
-args = sys.argv[1:]
-calls = [json.loads(line) for line in (control/'calls.jsonl').read_text().splitlines()]
-opens = [c['argv'] for c in calls if c['tool']=='kdialog' and '--progressbar' in c['argv']]
-labels = [c['argv'][-1] for c in calls if c['tool']=='qdbus' and 'setLabelText' in c['argv']]
-maxima = [int(c['argv'][-1]) for c in calls if c['tool']=='qdbus' and c['argv'][-2]=='maximum']
-record = {'tool':tool,'args':args,'pid':os.getpid(),'label':labels[-1] if labels else '',
-          'maximum':maxima[-1] if maxima else int(opens[-1][-1]) if opens else None,
-          'progress_open':any(c['tool']=='kdialog' and '--progressbar' in c['argv'] for c in calls)}
-with (control/'album-events.jsonl').open('a') as log: log.write(json.dumps(record)+'\n')
-stage = ('render' if tool=='magick' and args and args[0]=='montage' else
-         'prepare' if tool=='magick' and 'psd:-[0]' in args else
-         'verify' if tool=='identify' and any(a.endswith('.pdf') for a in args) else '')
-if stage and os.environ.get('ALBUM_FAIL_STAGE')==stage: sys.exit(17)
-if stage=='render' and os.environ.get('ALBUM_INVALID_PDF'):
-    Path(args[-1]).write_bytes(b'invalid PDF'); sys.exit(0)
-if stage and os.environ.get('ALBUM_HOLD_STAGE')==stage:
-    child=subprocess.Popen(['/bin/sleep','60'])
-    (control/'owned-child').write_text(str(child.pid))
-    (control/'held-stage').write_text(stage)
-    def stopped(*_):
-        child.terminate()
-        child.wait(timeout=3)
-        sys.exit(143)
-    signal.signal(signal.SIGTERM,stopped)
-    while not (control/'release-stage').exists(): time.sleep(.05)
-    child.terminate(); child.wait()
-os.execv(json.loads(os.environ['ALBUM_REAL_TOOLS'])[tool], [tool,*args])
-'''
+from PySide6.QtCore import QTimer
+from PySide6.QtWidgets import QApplication
+
+import kim_composition as composition
+import kim_job as job
+from kim_process import (
+    ProcessCancelled,
+    checkpoint,
+    open_inspection_fd,
+    run_process,
+    stage,
+)
+
+NOTE = 'Originals are not being changed. KIMng saves only the exact reviewed filenames. A collision blocks publication and requires a new review. Finished results stay put if you cancel or something fails.'
 
 
-class AlbumProgressTests(unittest.TestCase):
+def protected_signature(path):
+    with os.fdopen(open_inspection_fd(path), "rb") as stream:
+        digest = hashlib.file_digest(stream, "sha256").digest()
+
+    info = Path(path).stat()
+
+    return (
+        info.st_dev, info.st_ino, info.st_size,
+        info.st_atime_ns, info.st_mtime_ns, info.st_ctime_ns,
+        info.st_mode, digest,
+    )
+
+
+class CompositionFixture(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QApplication.instance() or QApplication([])
+
     def setUp(self):
-        required = ('magick','identify','exiftool','pdfinfo','setsid')
-        self.real = {tool:shutil.which(tool) for tool in required}
-        if not all(self.real.values()): self.skipTest('ImageMagick, ExifTool, PDF tools and setsid required')
-        self.w=Workspace(); self.addCleanup(self.w.close)
-        self.w.env.update(KIM_POLICY='create',KIMNG_CREATE_PICK_MORE='0',MAGICK_THREAD_LIMIT='1',
-                          ALBUM_CONTROL=str(self.w.control),ALBUM_REAL_TOOLS=json.dumps(self.real))
-        self.w.env['PATH'] += os.pathsep+os.defpath
-        self.probe = self.w.control/'album-codec.py'
-        self.probe.write_text('#!'+sys.executable+'\n'+CODEC_PROBE); self.probe.chmod(0o700)
-        for tool in ('magick','identify','exiftool'):
-            (self.w.bin/tool).unlink(); (self.w.bin/tool).symlink_to(self.probe)
-        (self.w.bin/'setsid').unlink(); (self.w.bin/'setsid').symlink_to(self.real['setsid'])
-        self.w.path('out').mkdir(); self.w.path('in').mkdir()
-        self.jpg=self.w.path('in/photo 雪.jpg'); self.psd=self.w.path('in/layered.psd')
-        self.encode('-size','32x24','xc:red',self.jpg)
-        self.encode('-size','32x24','xc:red','-size','32x24','xc:blue',self.psd)
-        self.output=self.w.path('out/album.pdf')
-        self.w.env['ALBUM_OUTPUT']=str(self.output)
-        (self.w.control/'kim_album_dialog.py').write_text(
-            "import os,sys\nopen(sys.argv[1],'wb').write(('1\\0'+os.environ['ALBUM_OUTPUT']+'\\0').encode())\n")
-        self.before=[self.w.observe(p) for p in (self.jpg,self.psd)]
-        self.process=None
-        self.addCleanup(self.stop_job)
+        required = ("magick", "identify", "exiftool", "pdfinfo")
+        if not all(shutil.which(tool) for tool in required):
+            self.skipTest("Image and PDF dependencies required")
 
-    def encode(self,*args):
-        subprocess.run([self.real['magick'],*map(str,args)],check=True,capture_output=True,timeout=10)
+        temp = tempfile.TemporaryDirectory(prefix="kimng-native-composition-")
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
 
-    def start(self,files=None):
-        self.process=subprocess.Popen([str(self.w.dispatcher),'album',str(self.w.root),
-                                       *map(str,files if files is not None else [self.psd,self.jpg])],
-                                      env=self.w.env,cwd=self.w.root,stdout=subprocess.PIPE,
-                                      stderr=subprocess.PIPE,start_new_session=True)
+        self.jpg = self.root / "photo 雪.jpg"
+        self.psd = self.root / "layered.psd"
 
-    def finish(self,success=True,closed=True):
-        stdout,stderr=self.process.communicate(timeout=30)
-        if success: self.assertEqual(self.process.returncode,0,stderr.decode())
-        else: self.assertNotEqual(self.process.returncode,0,stderr.decode())
-        self.assertEqual([self.w.observe(p) for p in (self.jpg,self.psd)],self.before)
-        self.assertFalse(list(self.w.root.rglob('.kimng-stage.*')))
-        self.assertEqual(list((self.w.control/'tmp').iterdir()),[])
-        if closed: self.assertTrue(any(c['tool']=='qdbus' and c['argv'][-1]=='close' for c in self.calls()))
-        return stdout,stderr
+        self.command("magick", "-size", "32x24", "xc:red", self.jpg)
 
-    def stop_job(self):
-        if self.process is not None and self.process.poll() is None:
-            # Let the real EXIT/signal cleanup stop its separately owned codec
-            # group first. Never signal an already reaped/reusable job PID.
-            self.process.terminate()
-            try:
-                self.process.communicate(timeout=5)
-            except subprocess.TimeoutExpired:
-                os.killpg(self.process.pid,signal.SIGKILL)
-                self.process.communicate()
+        self.command(
+            "magick", "-size", "32x24", "xc:red",
+            "-size", "32x24", "xc:blue", self.psd,
+        )
 
-    def calls(self):
-        return [json.loads(line) for line in self.w.log.read_text().splitlines()]
+        self.sources = [str(self.psd), str(self.jpg)]
 
-    def events(self):
-        path=self.w.control/'album-events.jsonl'
-        return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
+        self.before = {
+            source: protected_signature(source)
+            for source in self.sources
+        }
 
-    def test_progress_opens_before_psd_decode_and_source_inspection(self):
-        self.start(); self.finish()
-        self.assertTrue(self.events())
-        self.assertTrue(all(e['progress_open'] for e in self.events()),
-                        'Source inspection / PSD decoding ran before any progress window existed')
+        self.messages = []
+        self.output = self.root / "result.tiff"
 
-    def assert_pdf(self,path=None,pages=2):
-        info=subprocess.run([self.real['pdfinfo'],str(path or self.output)],check=True,capture_output=True,text=True).stdout
-        self.assertIn('Pages:           '+str(pages),info)
-        self.assertIn('595 x 842',info)
+    def command(self, *arguments):
+        return subprocess.run(
+            list(map(str, arguments)),
+            check=True, capture_output=True, timeout=30,
+        ).stdout
 
-    def wait_for_stage(self):
-        deadline=time.monotonic()+8
-        while time.monotonic()<deadline:
-            if (self.w.control/'held-stage').exists(): return
-            if self.process.poll() is not None: break
-            time.sleep(.02)
-        self.fail('Owned codec did not enter the held stage: '+repr(self.events()))
+    def plan(self, target=None, sources=None):
+        return composition.freeze_composition(
+            self.sources if sources is None else sources,
+            str(target or self.output),
+        )
 
-    def assert_child_gone(self):
-        pid=int((self.w.control/'owned-child').read_text())
-        path=Path('/proc')/str(pid)/'stat'
-        self.assertTrue(not path.exists() or path.read_text().split()[2]=='Z', 'Owned child survived cancellation')
+    def assert_clean(self):
+        self.assertFalse(list(self.root.rglob(".kimng-stage.*")))
 
-    def assert_error(self,text):
-        self.assertTrue(any(c['tool']=='kdialog' and '--error' in c['argv'] and
-                            text in c['argv'][-1] for c in self.calls()),self.calls())
+        for source, signature in self.before.items():
+            self.assertEqual(protected_signature(source), signature)
 
-    def test_jpeg_psd_and_mixed_stages_use_real_counts_and_busy_rendering(self):
-        for files in ([self.jpg],[self.psd],[self.psd,self.jpg]):
-            with self.subTest(inputs=[p.suffix for p in files]):
-                self.w.log.write_text(''); (self.w.control/'album-events.jsonl').unlink(missing_ok=True)
-                self.output.unlink(missing_ok=True)
-                self.start(files); self.finish(); self.assert_pdf(pages=len(files))
-                calls=self.calls()
-                opened=next(c['argv'] for c in calls if c['tool']=='kdialog' and '--progressbar' in c['argv'])
-                self.assertEqual(opened[-1],str(len(files)))
-                labels=[c['argv'][-1] for c in calls if c['tool']=='qdbus' and 'setLabelText' in c['argv']]
-                positions=[next(i for i,label in enumerate(labels) if stage in label)
-                           for stage in ('Preparing PDF output','Rendering PDF','Verifying resulting PDF','Publishing completed PDF')]
-                self.assertEqual(positions,sorted(positions))
-                for index,source in enumerate(files,1):
-                    self.assertTrue(any(f'{index} / {len(files)}: {source.name}' in label for label in labels))
-                for event in self.events():
-                    if 'montage' in event['args'] or (event['tool']=='identify' and any(a.endswith('.pdf') for a in event['args'])):
-                        self.assertEqual(event['maximum'],0,event)
-                self.assertFalse(any('percent' in label.casefold() for label in labels))
+    def execute(self, plan, renderer, cancelled=lambda: False):
+        try:
+            return composition.execute_composition(
+                plan, renderer, cancelled=cancelled,
+                progress=lambda *args: self.messages.append(args),
+            )
+        finally:
+            self.assert_clean()
 
-    def test_slow_render_remains_visible_and_cancellable_then_completes(self):
-        self.w.env['ALBUM_HOLD_STAGE']='render'; self.start(); self.wait_for_stage()
-        self.assertIsNone(self.process.poll())
-        event=next(e for e in self.events() if e['tool']=='magick' and e['args'][0]=='montage')
-        self.assertTrue(event['progress_open']); self.assertEqual(event['maximum'],0)
-        self.assertIn('Rendering PDF document',event['label'])
-        before=len([c for c in self.calls() if 'wasCancelled' in c['argv']])
-        time.sleep(.35)
-        self.assertGreater(len([c for c in self.calls() if 'wasCancelled' in c['argv']]),before)
-        self.assertFalse(self.output.exists())
-        (self.w.control/'release-stage').touch(); self.finish(); self.assert_pdf(); self.assert_child_gone()
+    def assert_ordered_tiff(self, output=None, count=2):
+        output = output or self.output
 
-    def cancel_stage(self,stage,ui_failure=False,signal_job=False):
-        unrelated=subprocess.Popen(['/bin/sleep','60'])
-        self.addCleanup(lambda: (unrelated.terminate(),unrelated.wait()))
-        self.w.env['ALBUM_HOLD_STAGE']=stage; self.start(); self.wait_for_stage()
-        started=time.monotonic()
-        if signal_job: self.process.send_signal(signal.SIGTERM)
-        elif ui_failure: self.w.respond_to('qdbus','wasCancelled',{'status':7})
-        else: self.w.respond_to('qdbus','wasCancelled',{'stdout':'true\n'})
-        self.finish(False); self.assertLess(time.monotonic()-started,5)
-        self.assertFalse(self.output.exists()); self.assert_child_gone()
-        self.assertIsNone(unrelated.poll(),'An unrelated process was affected')
-        if stage=='prepare': self.assertFalse(any(e['args'] and e['args'][0]=='montage' for e in self.events()))
-        if ui_failure: self.assert_error('Cannot check progress cancellation')
+        result = self.command(
+            "magick", "identify", "-format", "%n\n", output
+        )
 
-    def test_cancel_during_source_preparation_before_rendering(self): self.cancel_stage('prepare')
-    def test_cancel_during_rendering_stops_only_owned_group(self): self.cancel_stage('render')
-    def test_cancel_during_pdf_verification(self): self.cancel_stage('verify')
-    def test_progress_query_failure_stops_owned_renderer(self): self.cancel_stage('render',ui_failure=True)
-    def test_signal_during_rendering_cleans_owned_children(self): self.cancel_stage('render',signal_job=True)
+        self.assertEqual(
+            result.splitlines(),
+            [str(count).encode()] * count,
+        )
+
+    def cancel_owned_renderer(self, renderer, target=None):
+        plan = self.plan(target)
+        entered = threading.Event()
+        cancelled = threading.Event()
+        pidfile = self.root / "owned-child"
+
+        unrelated = subprocess.Popen(["/bin/sleep", "30"])
+
+        def stop_unrelated():
+            if unrelated.poll() is None:
+                unrelated.terminate()
+            unrelated.wait(timeout=5)
+
+        self.addCleanup(stop_unrelated)
+
+        def held(inputs, output):
+            entered.set()
+            script = (
+                "import os,subprocess,sys,time\n"
+                "from pathlib import Path\n"
+                "child=subprocess.Popen(['/bin/sleep','30'])\n"
+                "Path(sys.argv[1]).write_text(str(child.pid))\n"
+                "time.sleep(30)\n"
+            )
+            run_process(
+                [sys.executable, "-c", script, str(pidfile)],
+                timeout=10,
+            )
+            renderer(inputs, output)
+
+        def request_cancel():
+            deadline = time.monotonic() + 5
+            while not pidfile.exists() and time.monotonic() < deadline:
+                time.sleep(.01)
+            cancelled.set()
+
+        waiter = threading.Thread(target=request_cancel)
+        waiter.start()
+
+        try:
+            with self.assertRaises(ProcessCancelled):
+                self.execute(plan, held, cancelled.is_set)
+        finally:
+            cancelled.set()
+            waiter.join(timeout=6)
+
+        self.assertFalse(waiter.is_alive())
+        self.assertTrue(entered.is_set())
+        self.assertTrue(pidfile.exists())
+        self.assertIsNone(unrelated.poll())
+        self.assertFalse(Path(plan["target"]).exists())
+
+        child = Path("/proc") / pidfile.read_text() / "stat"
+
+        if child.exists():
+            self.assertEqual(child.read_text().split()[2], "Z")
+
+
+class AlbumProgressTests(CompositionFixture):
+    def test_real_mixed_psd_jpeg_composition_and_stage_order(self):
+        self.execute(self.plan(), composition.render_tiff)
+        self.assert_ordered_tiff()
+
+        labels = [message[0] for message in self.messages]
+
+        for name in ("layered.psd", "photo 雪.jpg"):
+            self.assertTrue(any(name in label for label in labels), labels)
+
+        positions = [
+            next(i for i, label in enumerate(labels) if text in label)
+            for text in (
+                "Preparing image",
+                "Rendering multi-page TIFF",
+                "Verifying multi-page TIFF",
+                "Publishing approved output",
+            )
+        ]
+        self.assertEqual(positions, sorted(positions))
+
+    def test_single_jpeg_and_psd_each_publish_valid_tiff(self):
+        for source in self.sources:
+            with self.subTest(source=source):
+                target = self.root / (Path(source).stem + ".tiff")
+                self.execute(
+                    self.plan(target, [source]),
+                    composition.render_tiff,
+                )
+                self.assert_ordered_tiff(target, 1)
 
     def test_cancel_before_source_work(self):
-        self.w.respond_to('qdbus','wasCancelled',{'stdout':'true\n'})
-        self.start(); self.finish(False)
-        self.assertFalse(self.events()); self.assertFalse(self.output.exists())
+        with patch.object(
+            composition, "prepare_composition_inputs"
+        ) as prepare:
+            with self.assertRaises(ProcessCancelled):
+                self.execute(
+                    self.plan(), composition.render_tiff,
+                    cancelled=lambda: True,
+                )
 
-    def test_source_render_and_verification_failure_never_publish(self):
-        for stage in ('prepare','render','verify'):
-            with self.subTest(stage=stage):
-                self.w.env['ALBUM_FAIL_STAGE']=stage
-                self.start(); self.finish(False)
-                self.assertFalse(self.output.exists())
-        self.w.env.pop('ALBUM_FAIL_STAGE')
-        self.w.env['ALBUM_INVALID_PDF']='1'; self.start(); self.finish(False)
-        self.assertFalse(self.output.exists()); self.assert_error('invalid PDF')
+            prepare.assert_not_called()
 
-    def test_destination_collision_is_numbered(self):
-        self.output.write_bytes(b'unrelated destination')
-        before=self.w.observe(self.output)
-        self.start(); self.finish()
-        self.assertEqual(self.w.observe(self.output),before)
-        self.assert_pdf(self.output.with_stem('album_1'))
+        self.assertFalse(self.output.exists())
 
-    def test_progress_initialization_failure_stops_before_codecs(self):
-        self.w.respond_to('kdialog','--progressbar',{'status':1,'stdout':''})
-        self.start(); self.finish(False,closed=False)
-        self.assertFalse(self.events()); self.assertFalse(self.output.exists())
-        self.assert_error('invalid progress reference')
+    def test_cancel_during_source_preparation(self):
+        cancelled = threading.Event()
+        actual = composition.prepare_composition_inputs
 
-    def test_busy_range_failure_stops_before_rendering(self):
-        self.w.respond_to('qdbus','maximum',{'status':1})
-        self.start(); self.finish(False)
-        self.assertFalse(any(e['args'] and e['args'][0]=='montage' for e in self.events()))
-        self.assert_error('progress range'); self.assertFalse(self.output.exists())
+        def stop(plan, workspace):
+            cancelled.set()
+            return actual(plan, workspace)
 
-    def test_failed_close_reports_saved_result_and_retries_cleanup(self):
-        self.w.respond_to('qdbus','close',[{'status':1},{'status':0}])
-        self.start(); self.finish(False); self.assert_pdf()
-        self.assert_error('Album saved, but its progress window could not be closed')
-        self.assertEqual(len([c for c in self.calls() if c['tool']=='qdbus' and c['argv'][-1]=='close']),2)
+        with patch.object(
+            composition, "prepare_composition_inputs",
+            side_effect=stop,
+        ):
+            with self.assertRaises(ProcessCancelled):
+                self.execute(
+                    self.plan(), composition.render_tiff,
+                    cancelled.is_set,
+                )
+
+        self.assertFalse(self.output.exists())
+
+    def test_cancel_during_rendering_stops_owned_process_group(self):
+        self.cancel_owned_renderer(composition.render_tiff)
+
+    def test_cancel_after_valid_render_never_publishes(self):
+        cancelled = threading.Event()
+
+        def render(inputs, output):
+            composition.render_tiff(inputs, output)
+            cancelled.set()
+
+        with self.assertRaises(ProcessCancelled):
+            self.execute(self.plan(), render, cancelled.is_set)
+
+        self.assertFalse(self.output.exists())
+
+    def test_render_failure_never_publishes(self):
+        def render(inputs, output):
+            output.write_bytes(b"incomplete output")
+            raise RuntimeError("Synthetic renderer failure")
+
+        with self.assertRaisesRegex(RuntimeError, "renderer failure"):
+            self.execute(self.plan(), render)
+
+        self.assertFalse(self.output.exists())
+
+    def test_verification_failure_never_publishes(self):
+        actual = composition.frame_geometry
+
+        def verify(path, **kwargs):
+            if kwargs.get("verify_output"):
+                raise ValueError("Synthetic verification failure")
+            return actual(path, **kwargs)
+
+        with patch.object(
+            composition, "frame_geometry", side_effect=verify
+        ):
+            with self.assertRaisesRegex(ValueError, "verification failure"):
+                self.execute(self.plan(), composition.render_tiff)
+
+        self.assertFalse(self.output.exists())
+
+    def test_collision_before_review_can_allocate_new_name(self):
+        self.output.write_bytes(b"existing destination")
+
+        selected = composition.choose_cli_target(
+            str(self.output), self.sources
+        )
+
+        self.assertNotEqual(selected, str(self.output))
+
+        self.execute(
+            self.plan(selected), composition.render_tiff
+        )
+
+        self.assertEqual(self.output.read_bytes(), b"existing destination")
+        self.assert_ordered_tiff(Path(selected))
+
+    def test_late_collision_is_preserved_without_renumbering(self):
+        plan = self.plan()
+
+        def render(inputs, output):
+            composition.render_tiff(inputs, output)
+            self.output.write_bytes(b"late contender")
+
+        with self.assertRaises((ValueError, OSError)):
+            self.execute(plan, render)
+
+        self.assertEqual(self.output.read_bytes(), b"late contender")
+        self.assertFalse((self.root / "result_1.tiff").exists())
+
+    def test_graphical_progress_exists_before_execution(self):
+        actual = composition.execute_composition
+        observed = []
+
+        def inspect(*args, **kwargs):
+            observed.append(True)
+            return actual(*args, **kwargs)
+
+        with patch.object(
+            composition, "execute_composition", side_effect=inspect
+        ), patch.object(
+            job, "present_batch_completion"
+        ) as report:
+            result = composition.run_composition_job(
+                self.plan(), composition.render_tiff,
+                "TIFF document", graphical=True,
+            )
+
+        self.assertEqual(result, 0)
+        self.assertEqual(observed, [True])
+        self.assert_ordered_tiff()
+        self.assert_clean()
+
+        report.assert_called_once()
+        self.assertEqual(
+            report.call_args.kwargs["outputs"], (str(self.output),)
+        )
 
 
 class RunNoteTests(unittest.TestCase):

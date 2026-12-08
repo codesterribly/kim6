@@ -3036,7 +3036,7 @@ class SlideshowDialog(OrderedImageDialog):
         from PySide6.QtCore import QTimer
 
         self.setWindowTitle(
-            'KIMng - Create a video slideshow - Settings'
+            'KIMng - Create Video Slideshow - Settings'
         )
         self.resize(1080, 690)
         self.setMinimumWidth(820)
@@ -3148,7 +3148,7 @@ class SlideshowDialog(OrderedImageDialog):
         self.seconds.setRange(1, 30)
         self.seconds.setValue(int(seconds))
         self.seconds.setSuffix(' seconds')
-        form.addRow('Slide duration', self.seconds)
+        form.addRow('Slide duration:', self.seconds)
 
         self.size = QComboBox()
 
@@ -3166,13 +3166,13 @@ class SlideshowDialog(OrderedImageDialog):
             size_index = self.size.count() - 1
 
         self.size.setCurrentIndex(size_index)
-        form.addRow('Video size', self.size)
+        form.addRow('Video size:', self.size)
 
         self.fps = QSpinBox()
         self.fps.setRange(1, 30)
         self.fps.setValue(int(fps))
         self.fps.setSuffix(' FPS')
-        form.addRow('Frame rate', self.fps)
+        form.addRow('Frame rate:', self.fps)
 
         self.background = QComboBox()
 
@@ -3201,7 +3201,7 @@ class SlideshowDialog(OrderedImageDialog):
             max(0, bg_index)
         )
 
-        form.addRow('Background', self.background)
+        form.addRow('Background:', self.background)
 
         self.custom_color = QLineEdit(
             background
@@ -3233,19 +3233,34 @@ class SlideshowDialog(OrderedImageDialog):
             self.background.currentData() == 'custom',
         )
 
-        output_row = QHBoxLayout()
-        self.output = QLineEdit()
-        self.output.setCursorPosition(0)
-        self.output.setPlaceholderText(
-            'Choose a new MP4 filename'
+        preview_layout.addLayout(form)
+
+        from kim_review_ui import DestinationControls
+
+        self.output = QLineEdit(self)
+        self.output.hide()
+
+        self.output_filename = QLineEdit()
+        self.output_filename.setAccessibleName(
+            "Slideshow output filename"
         )
 
-        self.browse_button = QPushButton('Browse…')
-        output_row.addWidget(self.output, 1)
-        output_row.addWidget(self.browse_button)
+        initial_folder = (
+            str(Path(output).parent) if output
+            else str(Path(paths[0]).parent) if paths
+            else str(Path.home())
+        )
 
-        form.addRow('Save video as', output_row)
-        preview_layout.addLayout(form)
+        self.destination_controls = DestinationControls(
+            initial_folder,
+            initial_folder,
+            "Choose slideshow destination",
+            allow_beside=False,
+            parent=self,
+            preserve_alias=True,
+        )
+
+        self._syncing_output = False
 
         self.summary = QLabel()
         self.summary.setWordWrap(True)
@@ -3264,10 +3279,34 @@ class SlideshowDialog(OrderedImageDialog):
         self.create.setEnabled(False)
 
         self.add_source_notice(layout)
+
+        separator = QFrame()
+        separator.setFrameShape(QFrame.HLine)
+        layout.addWidget(separator)
+
+        output_form = QFormLayout()
+        output_form.addRow(
+            "Filename:", self.output_filename
+        )
+        layout.addLayout(output_form)
+        layout.addWidget(self.destination_controls)
+
         layout.addWidget(buttons)
 
-        self.browse_button.clicked.connect(
-            self.choose_output
+        self.output_filename.textChanged.connect(
+            self.sync_output_path
+        )
+        self.destination_controls.edited.connect(
+            self.sync_output_path
+        )
+        self.destination_controls.submitted.connect(
+            self.set_output_directory
+        )
+        self.destination_controls.entry.editingFinished.connect(
+            self.destination_controls.submit
+        )
+        self.output.textChanged.connect(
+            self.sync_output_fields
         )
 
         buttons.accepted.connect(self.accept)
@@ -3349,6 +3388,7 @@ class SlideshowDialog(OrderedImageDialog):
 
             self.output.setText(str(initial))
 
+        self.sync_output_path()
         self.update_controls()
         self.refresh_slide_preview()
 
@@ -3581,16 +3621,62 @@ class SlideshowDialog(OrderedImageDialog):
     def ordered_paths(self):
         return self.ordered.ordered_paths()
 
-    def choose_output(self):
-        filename, _filter = QFileDialog.getSaveFileName(
-            self,
-            'Save MP4 Slideshow',
-            self.output.text(),
-            'MP4 video (*.mp4)',
-        )
+    def sync_output_fields(self, value):
+        if self._syncing_output or not value:
+            return
 
-        if filename:
-            self.output.setText(filename)
+        self._syncing_output = True
+
+        try:
+            path = Path(value)
+
+            self.output_filename.setText(path.name)
+            self.destination_controls.set_current(
+                str(path.parent)
+            )
+        finally:
+            self._syncing_output = False
+
+    def sync_output_path(self, *_):
+        if self._syncing_output:
+            return
+
+        from kim_destination import validate_shared_directory
+
+        self._syncing_output = True
+
+        try:
+            filename = self.output_filename.text()
+
+            try:
+                directory = validate_shared_directory(
+                    self.destination_controls.entry.text(),
+                    preserve_alias=True,
+                )
+
+                if (
+                    not directory or not filename
+                    or filename in (".", "..")
+                    or "/" in filename
+                    or any(c in filename for c in ("\\r", "\\n", "\\0"))
+                ):
+                    raise ValueError("Invalid output filename")
+
+                target = str(Path(directory) / filename)
+
+            except ValueError:
+                target = ""
+
+            self.output.setText(target)
+
+        finally:
+            self._syncing_output = False
+
+        self.update_controls()
+
+    def set_output_directory(self, directory):
+        self.destination_controls.set_current(directory)
+        self.sync_output_path()
 
     def update_controls(self, *_):
         paths = self.ordered.eligible_paths()
@@ -3634,7 +3720,7 @@ class SlideshowDialog(OrderedImageDialog):
             or Path(target).suffix.lower() != '.mp4'
         ):
             problem = (
-                'Choose an absolute MP4 output filename.'
+                'Choose a writable destination and an MP4 filename.'
             )
 
         elif (
@@ -3681,9 +3767,9 @@ class SlideshowDialog(OrderedImageDialog):
         self.summary.setText(
             f'{ready + blocked + pending} selected · '
             f'{ready} ready · '
-            f'{blocked} blocked · '
-            f'{pending} inspecting · '
-            f'Duration: {duration} seconds'
+            + (f'{blocked} blocked · ' if blocked else '')
+            + (f'{pending} inspecting · ' if pending else '')
+            + f'Duration: {duration} seconds'
             + (
                 '\n' + self.ordered.exclusion_message()
                 if blocked else ''
@@ -3735,7 +3821,7 @@ class SlideshowDialog(OrderedImageDialog):
         self.stop_slideshow_preview()
 
         plan = self.review_creation_file(
-            'Slideshow',
+            'Create Video Slideshow',
             self.output.text().strip(),
             ('mp4',),
             (

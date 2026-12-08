@@ -322,22 +322,38 @@ _D4_MAGICK_THUMB_ARGS = {
 }
 
 
+def _jpeg_primary_has_auxiliary_content(data, segments):
+    """Inspect auxiliary references within the primary JPEG."""
+    from kim_jpeg_gainmap import ISO, MPF, XMP, locate, payload
+
+    if (
+        locate(data, segments, 0xe2, MPF) is not None
+        or locate(data, segments, 0xe2, ISO) is not None
+    ):
+        return True
+
+    xmp_seg = locate(data, segments, 0xe1, XMP)
+
+    if xmp_seg is not None:
+        pkt = payload(data, xmp_seg, XMP)
+
+        if b"Container:Directory" in pkt or b"MicroVideo" in pkt:
+            return True
+
+    return False
+
+
 def _has_jpeg_auxiliary_content(source: str) -> bool:
-    """Return True if a JPEG has any auxiliary HDR/MPF/SEF/Motion Photo markers or trailer."""
-    from kim_jpeg_gainmap import ISO, MPF, XMP, locate, payload, protected_read, scan
+    """Retain strict auxiliary-content policy for existing callers."""
+    from kim_jpeg_gainmap import protected_read, scan
 
     data = protected_read(source)
     end, segments = scan(data)
-    if end < len(data):
-        return True
-    if locate(data, segments, 0xe2, MPF) is not None or locate(data, segments, 0xe2, ISO) is not None:
-        return True
-    xmp_seg = locate(data, segments, 0xe1, XMP)
-    if xmp_seg is not None:
-        pkt = payload(data, xmp_seg, XMP)
-        if b"Container:Directory" in pkt or b"MicroVideo" in pkt:
-            return True
-    return False
+
+    return (
+        end < len(data)
+        or _jpeg_primary_has_auxiliary_content(data, segments)
+    )
 
 
 def _preservation_summary(pres: dict) -> str:
@@ -364,6 +380,114 @@ def plan_lossless_transform(path: str | Path, operation: str, angle: str = "", *
             header = None
         if header is not None and inspect_preservation:
             try:
+                from kim_samsung_sef import (
+                    inspect_descriptive_sef_candidate,
+                )
+
+                descriptive = inspect_descriptive_sef_candidate(source)
+
+                if descriptive is not None:
+                    import math
+                    import re
+
+                    from kim_jpeg_gainmap import (
+                        protected_read,
+                        digest,
+                        GAIN_REENCODE_QUALITY,
+                    )
+
+                    value = str(angle).strip()
+
+                    if (
+                        operation.lstrip("-") != "rotate"
+                        or not re.fullmatch(
+                            r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)",
+                            value,
+                        )
+                        or not math.isfinite(float(value))
+                        or abs(float(value)) > 360
+                    ):
+                        raise ValueError(
+                            "Invalid reviewed custom rotation angle."
+                        )
+
+                    if (
+                        not shutil.which("magick")
+                        or not shutil.which("exiftool")
+                    ):
+                        raise ValueError(
+                            "Custom Samsung rotation requires "
+                            "ImageMagick and ExifTool."
+                        )
+
+                    exif_orientation, _ = read_exif_orientation(source)
+
+                    width, height = header.width, header.height
+
+                    if exif_orientation in (5, 6, 7, 8):
+                        width, height = height, width
+
+                    observed = run_process(
+                        [
+                            "magick",
+                            "-size", f"{width}x{height}",
+                            "xc:white",
+                            "-rotate", value,
+                            "+repage",
+                            "-format", "%w %h",
+                            "info:",
+                        ],
+                        timeout=120,
+                    )
+
+                    if observed.returncode:
+                        raise ValueError(
+                            "Could not establish custom rotation geometry."
+                        )
+
+                    target_w, target_h = map(
+                        int, observed.stdout.split()
+                    )
+
+                    reason = (
+                        "Custom-angle rotation requires full-frame JPEG "
+                        "re-encoding. Samsung capture metadata is retained."
+                    )
+
+                    preservation = {
+                        "container_type": "samsung_descriptive_sef_custom",
+                        "representation": "Samsung descriptive SEF",
+                        "source_sha256": digest(protected_read(source)),
+                        "sef_sha256": digest(descriptive),
+                        "angle": value,
+                        "primary_method": "reencode",
+                        "primary_quality": GAIN_REENCODE_QUALITY,
+                        "gain_method": None,
+                        "base_dimensions": [target_w, target_h],
+                        "disclosures": [reason],
+                    }
+
+                    return LosslessPlan(
+                        source=source,
+                        operation=f"rotate {value}",
+                        eligible=False,
+                        method="preserved",
+                        reason=reason,
+                        summary=_preservation_summary(preservation),
+                        is_jpeg=True,
+                        exif_orientation=exif_orientation,
+                        raw_width=header.width,
+                        raw_height=header.height,
+                        target_width=target_w,
+                        target_height=target_h,
+                        mcu_width=header.mcu_width,
+                        mcu_height=header.mcu_height,
+                        sampling=header.sampling,
+                        preservation=preservation,
+                        preservation_class="Ready",
+                        warnings=(reason,),
+                    )
+
                 if _has_jpeg_auxiliary_content(source):
                     reason = (
                         "Custom angle rotation cannot safely preserve HDR gain-map, "
@@ -433,14 +557,24 @@ def plan_lossless_transform(path: str | Path, operation: str, angle: str = "", *
     target_w = header.height if swaps else header.width
     target_h = header.width if swaps else header.height
 
+    descriptive_sef = None
+
     if inspect_preservation:
         from kim_jpeg_gainmap import GainMapError, plan as plan_gainmap
+        from kim_samsung_sef import inspect_descriptive_sef_candidate
 
         try:
-            pres = plan_gainmap(
-                source, composed, reported_auxiliary=False, allow_primary_reencode=True
-            )
-        except GainMapError as exc:
+            descriptive_sef = inspect_descriptive_sef_candidate(source)
+
+            if descriptive_sef is not None:
+                pres = None
+            else:
+                pres = plan_gainmap(
+                    source, composed,
+                    reported_auxiliary=False,
+                    allow_primary_reencode=True,
+                )
+        except (GainMapError, ValueError) as exc:
             reason = str(exc)
             return LosslessPlan(
                 source=source, operation=canonical, eligible=False, method="blocked",
@@ -496,6 +630,24 @@ def plan_lossless_transform(path: str | Path, operation: str, angle: str = "", *
 
     jpegtran = jpegtran_path if jpegtran_path is not None else shutil.which("jpegtran")
     if not jpegtran:
+        if descriptive_sef is not None:
+            reason = (
+                "Descriptive Samsung SEF transformation "
+                "requires lossless JPEG support."
+            )
+
+            return LosslessPlan(
+                source=source,
+                operation=canonical,
+                eligible=False,
+                method="blocked",
+                reason=reason,
+                summary="Blocked (jpegtran unavailable)",
+                is_jpeg=True,
+                preservation_class="Blocked",
+                blocked_reason=reason,
+            )
+
         return LosslessPlan(
             source=source, operation=canonical, eligible=False, method="reencode",
             reason="Lossless JPEG support is unavailable.",
@@ -508,6 +660,72 @@ def plan_lossless_transform(path: str | Path, operation: str, angle: str = "", *
         composed, header.width, header.height, header.mcu_width, header.mcu_height
     )
     if not ok:
+        if descriptive_sef is not None:
+            from kim_jpeg_gainmap import (
+                protected_read,
+                digest,
+                GAIN_REENCODE_QUALITY,
+            )
+
+            if not shutil.which("magick") or not shutil.which("exiftool"):
+                reason = (
+                    "Samsung SEF full-frame transformation "
+                    "requires ImageMagick and ExifTool."
+                )
+
+                return LosslessPlan(
+                    source=source,
+                    operation=canonical,
+                    eligible=False,
+                    method="blocked",
+                    reason=reason,
+                    summary="Blocked (required backend unavailable)",
+                    is_jpeg=True,
+                    preservation_class="Blocked",
+                    blocked_reason=reason,
+                )
+
+            reason = (
+                "The primary JPEG will be re-encoded at full "
+                "resolution to retain every pixel without "
+                "cropping. Samsung capture metadata will be preserved."
+            )
+
+            preservation = {
+                "container_type": "samsung_descriptive_sef",
+                "representation": "Samsung descriptive SEF",
+                "source_sha256": digest(protected_read(source)),
+                "sef_sha256": digest(descriptive_sef),
+                "operation": composed,
+                "primary_method": "reencode",
+                "primary_quality": GAIN_REENCODE_QUALITY,
+                "gain_method": None,
+                "base_dimensions": [target_w, target_h],
+                "disclosures": [reason],
+            }
+
+            return LosslessPlan(
+                source=source,
+                operation=canonical,
+                eligible=False,
+                method="preserved",
+                reason=reason,
+                summary=_preservation_summary(preservation),
+                is_jpeg=True,
+                jpegtran_op=composed,
+                exif_orientation=exif_orient,
+                raw_width=header.width,
+                raw_height=header.height,
+                target_width=target_w,
+                target_height=target_h,
+                mcu_width=header.mcu_width,
+                mcu_height=header.mcu_height,
+                sampling=header.sampling,
+                preservation=preservation,
+                preservation_class="Ready",
+                warnings=(reason,),
+            )
+
         return LosslessPlan(
             source=source, operation=canonical, eligible=False, method="reencode",
             reason="Image dimensions prevent lossless transformation. Re-encoding avoids cropping.",
@@ -521,7 +739,11 @@ def plan_lossless_transform(path: str | Path, operation: str, angle: str = "", *
     return LosslessPlan(
         source=source, operation=canonical, eligible=True, method="lossless",
         reason="",
-        summary="Lossless JPEG",
+        summary=(
+            "Samsung SEF (Lossless JPEG)"
+            if descriptive_sef is not None
+            else "Lossless JPEG"
+        ),
         is_jpeg=True, jpegtran_op=composed, exif_orientation=exif_orient,
         raw_width=header.width, raw_height=header.height,
         target_width=target_w, target_height=target_h,
@@ -678,6 +900,20 @@ def execute_lossless_transform(source: str | Path, tmp_output: str | Path,
     if not plan.eligible or plan.method != "lossless":
         raise ValueError(f"Approved lossless transformation is unavailable: {plan.reason}")
 
+    from kim_samsung_sef import (
+        inspect_descriptive_sef_candidate,
+        restore_descriptive_sef_file,
+    )
+
+    descriptive_sef = inspect_descriptive_sef_candidate(
+        source_str
+    )
+
+    if tuple(identity(source_str)) != before:
+        raise ValueError(
+            "Source changed during SEF qualification"
+        )
+
     jpegtran = jpegtran_path if jpegtran_path is not None else shutil.which("jpegtran")
     if not jpegtran:
         raise RuntimeError("jpegtran is unavailable; approved lossless transformation cannot run")
@@ -701,6 +937,17 @@ def execute_lossless_transform(source: str | Path, tmp_output: str | Path,
         _normalize_jpeg_metadata(
             tmp_path, plan.jpegtran_op, plan.target_width, plan.target_height, plan.exif_orientation
         )
+
+        if descriptive_sef is not None:
+            restore_descriptive_sef_file(
+                tmp_path,
+                descriptive_sef,
+            )
+
+        if tuple(identity(source_str)) != before:
+            raise ValueError(
+                "Source changed during metadata normalization"
+            )
     except Exception:
         tmp_path.unlink(missing_ok=True)
         raise
@@ -711,6 +958,337 @@ def execute_lossless_transform(source: str | Path, tmp_output: str | Path,
         raise RuntimeError("Lossless JPEG output failed dimension verification")
 
     return out_header.width, out_header.height
+
+
+
+def _execute_descriptive_sef_transform(
+    source,
+    destination,
+    preservation,
+    exif_orientation,
+):
+    """Execute the exact reviewed descriptive SEF transformation."""
+
+    from kim_jpeg_gainmap import (
+        protected_read,
+        scan,
+        digest,
+        reencode_primary,
+        GAIN_REENCODE_QUALITY,
+    )
+    from kim_samsung_sef import (
+        inspect_descriptive_sef_candidate,
+        descriptive_sef_suffix,
+        restore_descriptive_sef_file,
+    )
+    from kim_process import checkpoint
+
+    destination = Path(destination)
+
+    checkpoint()
+
+    data = protected_read(source)
+
+    suffix = inspect_descriptive_sef_candidate(
+        source,
+        data=data,
+    )
+
+    if not suffix:
+        raise ValueError(
+            "Reviewed descriptive Samsung SEF source is unavailable."
+        )
+
+    if (
+        digest(data) != preservation.get("source_sha256")
+        or digest(suffix) != preservation.get("sef_sha256")
+    ):
+        raise ValueError(
+            "Samsung SEF source differs from the reviewed plan."
+        )
+
+    operation = preservation.get("operation")
+
+    if (
+        operation not in D4_JPEGTRAN_ARGS
+        or preservation.get("primary_method") != "reencode"
+        or preservation.get("primary_quality") != GAIN_REENCODE_QUALITY
+        or preservation.get("gain_method") is not None
+    ):
+        raise ValueError(
+            "Invalid reviewed descriptive SEF transformation."
+        )
+
+    end, _ = scan(data)
+
+    if descriptive_sef_suffix(
+        data,
+        jpeg_end=end,
+    ) != suffix:
+        raise ValueError(
+            "Descriptive SEF component verification failed."
+        )
+
+    primary = data[:end]
+
+    original_header = _parse_jpeg_header_bytes(primary)
+
+    if original_header is None:
+        raise ValueError(
+            "Cannot establish reviewed primary JPEG geometry."
+        )
+
+    expected = (
+        (
+            original_header.height,
+            original_header.width,
+        )
+        if operation in SWAPS_DIMENSIONS
+        else (
+            original_header.width,
+            original_header.height,
+        )
+    )
+
+    if tuple(
+        preservation.get("base_dimensions") or ()
+    ) != expected:
+        raise ValueError(
+            "Samsung SEF geometry differs from reviewed plan."
+        )
+
+    with tempfile.TemporaryDirectory(
+        prefix=".kimng-sef-",
+        dir=str(destination.parent),
+    ) as workspace:
+
+        encoded = reencode_primary(
+            primary,
+            operation,
+            workspace,
+        )
+
+    checkpoint()
+
+    destination.write_bytes(encoded)
+
+    _normalize_jpeg_metadata(
+        destination,
+        operation,
+        expected[0],
+        expected[1],
+        exif_orientation,
+    )
+
+    restore_descriptive_sef_file(
+        destination,
+        suffix,
+    )
+
+    checked = protected_read(str(destination))
+    checked_end, _ = scan(checked)
+
+    if descriptive_sef_suffix(
+        checked,
+        jpeg_end=checked_end,
+    ) != suffix:
+        raise ValueError(
+            "Transformed JPEG failed descriptive SEF verification."
+        )
+
+    checkpoint()
+
+
+
+def _execute_custom_descriptive_sef(
+    source,
+    destination,
+    preservation,
+):
+    """Apply an approved custom angle using protected JPEG encoding."""
+
+    import math
+    import re
+
+    from kim_jpeg_gainmap import (
+        protected_read,
+        digest,
+        GAIN_REENCODE_QUALITY,
+    )
+    from kim_samsung_sef import (
+        inspect_descriptive_sef_candidate,
+        restore_descriptive_sef_file,
+    )
+    from kim_image_encoding import (
+        run_protected_image_encoder,
+        inspect_image_source,
+    )
+    from kim_process import (
+        checkpoint,
+        source_token,
+    )
+
+    source = Path(source)
+    destination = Path(destination)
+
+    data = protected_read(str(source))
+
+    suffix = inspect_descriptive_sef_candidate(
+        source,
+        data=data,
+    )
+
+    if (
+        not suffix
+        or digest(data) != preservation.get("source_sha256")
+        or digest(suffix) != preservation.get("sef_sha256")
+        or preservation.get("primary_method") != "reencode"
+        or preservation.get("primary_quality") != GAIN_REENCODE_QUALITY
+        or preservation.get("gain_method") is not None
+    ):
+        raise ValueError(
+            "Custom SEF transformation differs from review."
+        )
+
+    angle = preservation.get("angle")
+
+    if (
+        not isinstance(angle, str)
+        or not re.fullmatch(
+            r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)",
+            angle,
+        )
+        or not math.isfinite(float(angle))
+        or abs(float(angle)) > 360
+    ):
+        raise ValueError(
+            "Invalid reviewed custom rotation angle."
+        )
+
+    token = source_token(source.lstat())
+
+    result = run_protected_image_encoder(
+        source,
+        token,
+        [
+            "magick", "JPEG:-",
+            "-auto-orient",
+            "-rotate", angle,
+            "+repage",
+            "-quality", str(GAIN_REENCODE_QUALITY),
+            "JPEG:" + str(destination),
+        ],
+        timeout=180,
+    )
+
+    if result.returncode:
+        raise ValueError(
+            "Custom Samsung JPEG rotation failed."
+        )
+
+    checkpoint()
+
+    observed = inspect_image_source(
+        destination,
+        source_token(destination.lstat()),
+        fields="%m|%w|%h\\n",
+        full_decode=True,
+    )
+
+    if observed.returncode:
+        raise ValueError(
+            "Custom Samsung JPEG failed complete decoding."
+        )
+
+    expected = tuple(
+        preservation.get("base_dimensions") or ()
+    )
+
+    if observed.stdout.decode().splitlines() != [
+        f"JPEG|{expected[0]}|{expected[1]}"
+    ]:
+        raise ValueError(
+            "Custom Samsung JPEG dimensions differ from review."
+        )
+
+    # The primary pixels have already been oriented.
+    # Do not retain a thumbnail representing the old geometry.
+    result = run_process(
+        [
+            "exiftool",
+            "-overwrite_original",
+            "-n",
+            "-EXIF:Orientation#=1",
+            f"-EXIF:ExifImageWidth={expected[0]}",
+            f"-EXIF:ExifImageHeight={expected[1]}",
+            "-ThumbnailImage=",
+            str(destination),
+        ],
+        timeout=60,
+    )
+
+    if result.returncode:
+        raise ValueError(
+            "Could not normalize custom rotation metadata."
+        )
+
+    # Regenerate any previously present embedded thumbnail
+    # from the transformed primary image, not the old thumbnail.
+    original_thumbnail = run_protected_image_encoder(
+        source,
+        token,
+        ["exiftool", "-b", "-ThumbnailImage", "-"],
+        timeout=60,
+    )
+
+    if original_thumbnail.returncode:
+        raise ValueError(
+            "Could not inspect the original JPEG thumbnail."
+        )
+
+    if original_thumbnail.stdout:
+        with tempfile.TemporaryDirectory(
+            prefix=".kimng-sef-thumbnail-",
+            dir=str(destination.parent),
+        ) as workspace:
+
+            thumbnail = Path(workspace) / "thumbnail.jpg"
+
+            result = run_process(
+                [
+                    "magick", str(destination),
+                    "-thumbnail", "160x160",
+                    "-strip",
+                    "JPEG:" + str(thumbnail),
+                ],
+                timeout=60,
+            )
+
+            if result.returncode:
+                raise ValueError(
+                    "Could not regenerate rotated thumbnail."
+                )
+
+            result = run_process(
+                [
+                    "exiftool", "-overwrite_original",
+                    "-ThumbnailImage<=" + str(thumbnail),
+                    str(destination),
+                ],
+                timeout=60,
+            )
+
+            if result.returncode:
+                raise ValueError(
+                    "Could not restore regenerated thumbnail."
+                )
+
+    restore_descriptive_sef_file(
+        destination,
+        suffix,
+    )
+
+    checkpoint()
 
 
 def execute_preserved_transform(source: str | Path, tmp_output: str | Path,
@@ -729,7 +1307,26 @@ def execute_preserved_transform(source: str | Path, tmp_output: str | Path,
         raise ValueError("Missing frozen preservation plan")
 
     try:
-        execute_gainmap(source_str, tmp_path, preservation, exif_orientation)
+        if preservation.get("container_type") == "samsung_descriptive_sef_custom":
+            _execute_custom_descriptive_sef(
+                source_str,
+                tmp_path,
+                preservation,
+            )
+        elif preservation.get("container_type") == "samsung_descriptive_sef":
+            _execute_descriptive_sef_transform(
+                source_str,
+                tmp_path,
+                preservation,
+                exif_orientation,
+            )
+        else:
+            execute_gainmap(
+                source_str,
+                tmp_path,
+                preservation,
+                exif_orientation,
+            )
     except Exception:
         tmp_path.unlink(missing_ok=True)
         raise

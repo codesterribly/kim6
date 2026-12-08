@@ -25,6 +25,8 @@ import kim_recipe_image as image
 import kim_recipe_run as run
 import kim_recipe_dialog as editor
 import kim_job as job
+import kim_composition as composition
+from test_album_progress import CompositionFixture
 from kim_psd_source import WARNING
 from kim_process import stage, run_process, DIGEST_WARNING
 from test_recipe_correctness import step
@@ -53,9 +55,9 @@ class RecipeDiagnosticTests(unittest.TestCase):
         self.files=list(map(str,(self.jpg,self.psd,self.other)))
         self.before=[(p.read_bytes(),p.stat().st_mtime_ns) for p in (self.jpg,self.psd,self.other)]
         self.r=recipe([{'op':'file.rename_output','pattern':'{stem}_recipe'}])
-        self.r.update(id='user-rename',folder='work')
+        self.r.update(id='user-rename',folder='work',dolphin_shortcut=False)
         self.r['destination']={'mode':'directory','ask':False,'path':str(self.out)}
-        core.save_library(core.RecipeLibrary([self.r],[{'id':'work','name':'Work'}]))
+        core.save_library(core.RecipeLibrary([self.r],[{'id':'work','name':'Work','parent_id':None}]))
         self.dialogs=[]; self.addCleanup(self.close_dialogs)
 
     def cmd(self,*args): return subprocess.run(list(map(str,args)),check=True,capture_output=True,timeout=30).stdout
@@ -274,72 +276,110 @@ class CompletionTests(unittest.TestCase):
             self.assertFalse(any('unprofiled' in caption.lower() for caption,_ in groups))
             self.assertEqual(groups[0][1].count(str(source)),1)
             output=io.StringIO()
-            with contextlib.redirect_stderr(output): job.publication_result(root,'PDF Album',['/photos/album.pdf'],'success',graphical=False)
+            with patch.object(
+                job, 'completion_preferences_or_default',
+                return_value=job.CompletionPreferences(report_mode='always'),
+            ), contextlib.redirect_stderr(output):
+                job.publication_result(
+                    root, 'PDF Album', ['/photos/album.pdf'],
+                    'success', graphical=False,
+                )
             self.assertIn('PDF Album created successfully',output.getvalue()); self.assertNotIn('Source notices',output.getvalue())
 
 
-class PublicationIntegrationTests(unittest.TestCase):
-    def setUp(self):
-        import test_album_progress
-        self.h=test_album_progress.AlbumProgressTests('test_destination_collision_is_numbered')
-        self.h.setUp(); self.addCleanup(self.h.doCleanups)
 
-    def test_real_pdf_mixed_sources_has_one_primary_result_and_grouped_notices(self):
-        h=self.h; h.start(); stdout,stderr=h.finish(); h.assert_pdf()
-        text=stderr.decode(); self.assertIn('PDF Album created successfully',text); self.assertIn(str(h.output),text)
-        self.assertEqual(text.count('1 PSD file(s)'),1); self.assertEqual(text.count('1 unprofiled RGB/grayscale'),1)
-        self.assertFalse(any('Source notices' in ' '.join(call['argv']) for call in h.calls()))
+class PublicationIntegrationTests(CompositionFixture):
+    def test_real_composition_reports_exact_saved_output(self):
+        with patch.object(job, "present_batch_completion") as report:
+            status = composition.run_composition_job(
+                self.plan(), composition.render_tiff,
+                "TIFF document", graphical=False,
+            )
 
-    def test_real_pdf_without_notices_keeps_success_and_no_empty_warning(self):
-        h=self.h; h.start([h.jpg]); stdout,stderr=h.finish(); h.assert_pdf(pages=1)
-        self.assertIn('PDF Album created successfully',stderr.decode()); self.assertNotIn('source file(s)',stderr.decode())
-        self.assertFalse(any('Source notices' in ' '.join(call['argv']) for call in h.calls()))
+        self.assertEqual(status, 0)
+        self.assert_ordered_tiff()
+        self.assert_clean()
 
-    def test_real_render_failure_and_invalid_output_never_claim_success(self):
-        h=self.h
-        for mode in ('ALBUM_FAIL_STAGE','ALBUM_INVALID_PDF'):
-            h.w.env[mode]='render' if mode=='ALBUM_FAIL_STAGE' else '1'
-            h.start(); stdout,stderr=h.finish(False)
-            self.assertFalse(h.output.exists()); self.assertNotIn('created successfully',stderr.decode())
-            h.w.env.pop(mode)
+        report.assert_called_once()
+        result = report.call_args.args[0]
 
-    def test_cancelled_render_keeps_no_incomplete_output_or_success(self):
-        h=self.h; h.w.env['ALBUM_HOLD_STAGE']='render'; h.start(); h.wait_for_stage()
-        h.w.respond_to('qdbus','wasCancelled',{'stdout':'true\n'})
-        stdout,stderr=h.finish(False); h.assert_child_gone()
-        self.assertFalse(h.output.exists()); self.assertNotIn('created successfully',stderr.decode())
+        self.assertEqual(result["succeeded"], 1)
+        self.assertEqual(result["failed"], 0)
+        self.assertEqual(
+            report.call_args.kwargs["outputs"], (str(self.output),)
+        )
 
-    def test_shared_publication_exit_routes_reuse_compact_result(self):
-        # Exercise the actual shell adapter functions and Python CLI for each
-        # shared path without repeating every already validated renderer.
-        source=Path(__file__).resolve().parents[1]/'src/bin/kim_all'
-        text=source.read_text(); functions=text[text.index('job_show_warnings() {'):text.index('job_cleanup() {')]
-        with tempfile.TemporaryDirectory() as directory:
-            root=Path(directory); original=root/'source.psd'; original.write_bytes(b'source identity')
-            cache=root/'psd'; cache.mkdir()
-            (cache/'warnings.jsonl').write_text(json.dumps({'source':str(original),'warning':WARNING})+'\n')
-            actions={'album':'PDF Album','contactsheet':'Contact Sheet','collage':'020Collage','print':'Print PDF',
-                     'tiffjoin':'TIFF Document','animate':'Animated GIF','gallery':'Web Gallery','slideshow':'060Slideshow','convert':'PDF files'}
-            env=os.environ.copy(); env.pop('DISPLAY',None); env.pop('WAYLAND_DISPLAY',None)
-            env.update(KIMDIR=str(root),KIM_PSD_CACHE=str(cache),DISPATCHER_DIR=str(source.parent),REPORT_FAIL='0',REPORT_CANCELLED='0')
-            for action,label in actions.items():
-                with self.subTest(action=action):
-                    manifest=root/'published.outputs'
-                    if manifest.exists(): manifest.unlink()
-                    script=functions+'\ncmd="$1"; publication_record_output "$2"; job_show_warnings 0'
-                    result=subprocess.run(['bash','-c',script,'publication-test',action,str(root/'saved.pdf')],env=env,capture_output=True,text=True)
-                    self.assertEqual(result.returncode,0,result.stderr)
-                    self.assertIn(label+' created successfully',result.stderr); self.assertNotIn('Source notices',result.stderr)
-            env['REPORT_FAIL']='1'
-            result=subprocess.run(['bash','-c',functions+'\ncmd=gallery; job_show_warnings 0'],env=env,capture_output=True,text=True)
-            self.assertEqual(result.returncode,0,result.stderr); self.assertNotIn('created successfully',result.stderr)
-            self.assertIn(str(root/'saved.pdf'),result.stderr)
+    def test_failed_renderer_never_reports_success(self):
+        def fail(inputs, output):
+            output.write_bytes(b"incomplete result")
+            raise ValueError("Synthetic rendering failure")
 
-    def test_published_result_is_named_even_if_progress_close_fails(self):
-        h=self.h; h.w.respond_to('qdbus','close',[{'status':1},{'status':0}]); h.start()
-        stdout,stderr=h.finish(False); h.assert_pdf()
-        self.assertIn(str(h.output),stderr.decode()); self.assertNotIn('created successfully',stderr.decode())
-        h.assert_error('Album saved, but its progress window could not be closed')
+        with patch.object(job, "present_batch_completion") as report:
+            status = composition.run_composition_job(
+                self.plan(), fail, "TIFF document", graphical=False,
+            )
+
+        self.assertEqual(status, 1)
+        self.assertFalse(self.output.exists())
+        self.assert_clean()
+
+        result = report.call_args.args[0]
+
+        self.assertEqual(result["succeeded"], 0)
+        self.assertEqual(result["failed"], 1)
+        self.assertEqual(report.call_args.kwargs["outputs"], ())
+
+    def test_cancelled_renderer_never_reports_success(self):
+        from kim_process import ProcessCancelled
+
+        def cancel(inputs, output):
+            output.write_bytes(b"incomplete result")
+            raise ProcessCancelled("Synthetic cancellation")
+
+        with patch.object(job, "present_batch_completion") as report:
+            status = composition.run_composition_job(
+                self.plan(), cancel, "TIFF document", graphical=False,
+            )
+
+        self.assertEqual(status, 130)
+        self.assertFalse(self.output.exists())
+        self.assert_clean()
+
+        result = report.call_args.args[0]
+
+        self.assertEqual(result["succeeded"], 0)
+        self.assertEqual(result["cancelled"], 1)
+        self.assertEqual(report.call_args.kwargs["outputs"], ())
+
+    def test_successful_output_with_warning_is_retained(self):
+        def render(inputs, output):
+            composition.render_tiff(inputs, output)
+
+        actual = composition.execute_composition
+
+        def execute(*args, **kwargs):
+            actual(*args, **kwargs)
+            return ["Synthetic post-publication diagnostic"]
+
+        with patch.object(
+            composition, "execute_composition", side_effect=execute
+        ), patch.object(job, "present_batch_completion") as report:
+            status = composition.run_composition_job(
+                self.plan(), render, "TIFF document", graphical=False,
+            )
+
+        self.assertEqual(status, 0)
+        self.assert_ordered_tiff()
+        self.assert_clean()
+
+        result = report.call_args.args[0]
+
+        self.assertEqual(result["succeeded"], 1)
+        self.assertTrue(result["groups"]["diagnostic"])
+        self.assertEqual(
+            report.call_args.kwargs["outputs"], (str(self.output),)
+        )
 
 
-if __name__=='__main__': unittest.main()
+if __name__ == "__main__":
+    unittest.main()
