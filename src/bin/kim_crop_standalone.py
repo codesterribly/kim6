@@ -51,10 +51,9 @@ class CropPreflight(QThread):
 
     def run(self):
         try:
-            import contextvars
-            from concurrent.futures import ThreadPoolExecutor
-
-            from kim_process import inspection_context, checkpoint
+            from kim_process import (
+                inspection_context, checkpoint, ordered_inspections,
+            )
             from kim_recipe_core import (
                 number_review_outputs,
                 block_output_collisions,
@@ -74,7 +73,8 @@ class CropPreflight(QThread):
 
                 rows = [None] * len(self.files)
 
-                def inspect_one(position, source):
+                def inspect_one(item):
+                    position, source = item
                     checkpoint()
                     result = preview(
                         self.recipe,
@@ -90,29 +90,12 @@ class CropPreflight(QThread):
 
                     return position, result[0]
 
-                # Each task receives its own contextvars context.
-                # No mutable inspection context is shared between tasks.
-                with ThreadPoolExecutor(
-                    max_workers=min(3, len(self.files)),
-                    thread_name_prefix="kimng-crop-review",
-                ) as pool:
-                    futures = []
-
-                    for position, source in enumerate(self.files):
-                        checkpoint()
-                        context = contextvars.copy_context()
-                        futures.append(
-                            pool.submit(
-                                context.run,
-                                inspect_one,
-                                position,
-                                source,
-                            )
-                        )
-
-                    for future in futures:
-                        checkpoint()
-                        position, row = future.result()
+                with ordered_inspections(
+                    inspect_one,
+                    enumerate(self.files),
+                    workers=min(3, len(self.files)),
+                ) as inspected:
+                    for position, row in inspected:
                         rows[position] = row
 
                 checkpoint()

@@ -1620,26 +1620,35 @@ the historical architecture-quality inventory.
 
 ### ARCH-01: Bounded Crop preflight scheduling
 
-Priority: High. Pending.
+Status: Implemented, qualified and accepted December 9, 2026.
 
-CropPreflight eagerly submits all selected inspections despite
-using only three workers.
+CropPreflight reuses kim_process.ordered_inspections with the
+existing three-worker limit. The superseded eager submission
+loop and local executor management have been removed.
 
-Compare the existing ordered inspection services and Recipe
-Runner preflight, and reuse the appropriate shared scheduler.
-
-Preserve ordered results, source-specific recipe indices,
+Preserves ordered results, source-specific recipe indices,
 review numbering, collision detection, protected inspection
-context and cancellation.
+context, cancellation and exact approved output behavior.
 
-The 10,000-task synthetic benchmark reduced peak Python
-allocations from 16.194 MiB to 0.407 MiB, with scheduling
-time increasing from 68.43 ms to 194.69 ms.
+The focused admission regression measured 64 outstanding
+submissions before the change and three afterward.
+
+The representative 10,000-task synthetic Crop preflight
+measurement reduced peak traced Python allocations from
+22.665 MiB to 5.958 MiB (73.7 percent), with scheduling
+time increasing from 359.07 ms to 530.14 ms.
 
 This is a resource-bound improvement, not an established
-Crop rendering speedup.
+Crop rendering speedup. Retained review records remain
+proportional to the selection size.
 
-Qualify bounded admission and native Crop behavior.
+Three focused scheduling tests and five Crop publication
+safety tests passed. Seven existing Crop UI correction test
+failures reproduced against the unchanged baseline and
+remain outside this assignment.
+
+Native Dolphin acceptance completed on natacha.
+Do not reopen as pending work.
 
 ### ARCH-02: Parallel Extension Check inspection
 
@@ -1846,10 +1855,11 @@ or change global path policy without qualification.
 
 ### Architecture program sequencing
 
-ARCH-02 and ARCH-06 are accepted.
+ARCH-01, ARCH-02 and ARCH-06 are accepted.
 
-Recommended next assignment: ARCH-01 bounded Crop scheduling,
-followed by the measured ARCH-05 dependency investigations.
+Recommended remaining investigation: measured ARCH-05
+dependency investigations, subject to current assignment
+scope and approval.
 
 ARCH-03 and ARCH-04 require separate qualification and native
 acceptance. Broader architecture work remains investigation-led.
