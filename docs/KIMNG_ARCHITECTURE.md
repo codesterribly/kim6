@@ -11,7 +11,7 @@
 > implementation and authoritative backlog.
 
 
-Version 1.3 | December 3, 2026
+Version 1.4 | December 9, 2026
 
 This is the sole authoritative KIMng architecture, dependency,
 processing, safety, performance and engineering standard.
@@ -247,9 +247,11 @@ Major performance engineering follows consolidation.
 
 - A02A-001 MUST make Python the primary runtime
   implementation language.
-- A02A-002 MUST reduce kim_all incrementally to a thin
-  launcher and dispatcher, retaining the established
-  installed command and necessary desktop integration.
+- A02A-002 MUST retain kim_all as a thin launcher and
+  dispatcher, preserving the established installed command
+  and necessary desktop integration. Further consolidation
+  must address demonstrated remaining responsibilities or
+  defects rather than arbitrary dispatcher line-count targets.
 - A02A-003 MUST place processing, planning, validation,
   resource ownership, batch execution, caching and
   publication in cohesive Python services.
@@ -301,8 +303,10 @@ Major performance engineering follows consolidation.
 
 ### Migration discipline
 
-- A02A-019 MUST migrate complete vertical workflows,
-  beginning with Compression.
+- A02A-019 MUST migrate remaining implementation responsibilities
+  through complete, qualified vertical workflows. Preserve the
+  accepted Compression reference migration and other completed
+  workflow migrations; do not reopen them without new evidence.
 - A02A-020 MUST extract shared components in response to
   demonstrated existing or imminent consumers.
 - A02A-021 MUST favor cohesive interfaces that hide
@@ -583,12 +587,25 @@ Do not remove final safety checks merely to improve speed.
   transformations (Compress, Resize, Rotate, Flip/Flop) and metadata
   modifications retain their strict fail-closed preservation contracts.
   Actual animated image contracts (GIF, WebP, APNG) remain fail-closed.
-- A04A-011 MUST retain explicit Review Changes approval for
+- A04A-012 MUST retain explicit Review Changes approval for
   partial preservation and must never treat warnings as permission
   to ignore corruption, inconsistent references or unsafe output.
-- A04A-012 MUST retain the existing atomic publication, collision,
+- A04A-013 MUST retain the existing atomic publication, collision,
   cancellation and original-integrity requirements for every
   preservation class.
+- A04A-014 MUST distinguish standalone Crop from transformations
+  that promise complete auxiliary-content preservation. Standalone
+  Crop may create a qualified primary-image derivative with explicitly
+  reviewed omission of unsupported auxiliary representations,
+  including HDR gain maps, dependent images and embedded video,
+  even when the output format matches the source format.
+  Preserve safely supported metadata and color information.
+  Any consequential metadata reduction or auxiliary-content loss
+  must be disclosed before approval. Unsupported, malformed or
+  inconsistent representations remain blocked when safe processing
+  and the reviewed preservation contract cannot be established.
+  This policy does not authorize general diagnostic suppression,
+  unsafe metadata restoration or weaker publication verification.
 
 Implemented production support and automated qualification as of
 December 3, 2026:
@@ -3575,7 +3592,14 @@ a protected, locally configured collection of representative
 media resources. Its filesystem location is environment-specific.
 
 This directory contains representative GoPro, Apple iPhone,
-Samsung, Google Pixel and DJI images and video resources.
+Samsung, Google Pixel, DJI and Canon EOS 90D media resources.
+
+Native camera JPEG and associated RAW resources, where available,
+provide distinct qualification inputs. RAW identification,
+protected metadata inspection and preview support do not establish
+authorization for RAW transformation or writing. Embedded JPEG
+previews must not be represented as decoded full-resolution RAW
+images.
 
 The entire directory is strictly read-only for development,
 testing, diagnostics and qualification purposes.
@@ -3877,13 +3901,12 @@ validation and collision reservation.
 Do not introduce competing path abstractions or globally alter
 alias policy without qualifying every affected consumer.
 
-### ARCH-03A: Shared approved Recipe execution worker
+### Shared approved Recipe execution and Crop review
 
-Crop, Recipe Runner and Web Export use the same
-kim_recipe_execution.RecipeWorker lifecycle.
-
-The headless kim_recipe_core.execute engine remains the
-authoritative processing and reviewed publication service.
+Crop, Recipe Runner and Web Export share the approved execution
+worker in `kim_recipe_execution.py`. The headless
+`kim_recipe_core.execute` engine remains the authoritative
+Recipe processing and reviewed publication service.
 
 The shared worker owns recipe and selection snapshots,
 approved-plan enforcement, protected inspection context,
@@ -3891,158 +3914,51 @@ execution signals, result collection, interruption and
 exception handling.
 
 Standalone Crop explicitly selects its metadata fallback
-and stop-on-error policy.
+and stop-on-error policy. Ordinary Recipe execution retains
+its overlay metadata policy, automatic Watermark fallback
+and logo inspection context.
 
-Ordinary Recipe execution retains its overlay metadata
-policy, automatic Watermark fallback and logo inspection
-context.
+Web Export imports the shared worker without loading the
+complete Recipe Runner application.
 
-Web Export imports the shared worker directly, without
-loading the complete Recipe Runner application.
+Standalone Crop uses the shared progress controller,
+completion reporting and worker termination infrastructure
+in `kim_job.py`. Independent Crop execution and progress
+implementations have been removed.
 
-The unused Recipe Editor worker import was removed.
+Crop Review Changes uses:
 
-Existing Crop preflight, processing and publication
-implementations remain unchanged. Existing progress
-presentation is retained for separate ARCH-03B work.
+- Bounded background inspection with incremental observations.
+- Complete selection inventories, including blocked inputs.
+- Stable source indices and identity-validated inspection reuse.
+- Destination-only replanning without unnecessary reinspection.
+- Batch-wide filename numbering and collision qualification
+  before Apply becomes available.
+- Explicit approval of the eligible subset.
+- Exact approved output filenames and destinations.
+- Shared thumbnail scheduling and selected-image comparisons.
+- Reviewed pixel arguments for original/planned crop geometry.
+- Stale-preview rejection and bounded preview processing.
+- Expandable inventory and comparison presentation.
+- Consistent thumbnail row heights, blocked-row italics and
+  palette-derived shading.
+- Grouped diagnostics retaining affected source paths and
+  exact reviewed output paths.
 
-Automated qualification:
+Standalone Crop destination selection belongs exclusively
+to Review Changes. Preview generation cannot authorize
+publication or replace output verification.
 
-- Seven focused shared-worker tests passed.
-- Six existing GUI publication-safety tests passed.
-- Five existing headless publication-safety tests passed.
-- 1 migrated Crop UI tests passed.
-- 4 existing test failures were reproduced against
-  unchanged source with matching assertion failure signatures.
+Crop's shared execution, progress and integrated review
+presentation received native acceptance on December 9, 2026.
 
-Known existing failures:
-
-- test_recipe_publication_safety.RecipePublicationGui.test_runner_blocks_all_duplicate_rows_before_apply
-- test_recipe_ui_corrections.RealReviewUsabilityTests.test_crop_output_label_shows_complete_filename_and_executes_approved_name
-- test_recipe_ui_corrections.RealReviewUsabilityTests.test_crop_review_accepts_new_shared_web_directory
-- test_recipe_ui_corrections.RealReviewUsabilityTests.test_crop_preserves_directory_alias_destination
-
-Existing failing assertions were not weakened or rewritten.
-The duplicate-output test is a separate preflight-policy
-discrepancy, outside shared execution worker consolidation.
-
-Native ARCH-03A acceptance completed in the native development environment, December 9, 2026.
-
-### Crop stabilization: Group 1 and ARCH-03B
-
-ARCH-03A native acceptance completed in the native development environment on
-December 9, 2026. Crop, Recipe Runner, Web Export and
-cancellation were accepted before this assignment.
-
-The previously proposed ARCH-03B implementation had not
-been applied. Its progress lifecycle migration was combined
-with Crop Group 1.
-
-CROP-01, CROP-02 and CROP-06:
-
-- Complete reviewed inventory retained.
-- Eligible subset approved using original selection indices.
-- Exact reviewed output names and destinations retained.
-- Blocked inputs excluded from execution and reported separately.
-- Expandable inventory uses available vertical space.
-- Identical warnings and reasons grouped by affected images.
-- Exact individual output paths remain available.
-- Source filenames visible during inspection.
-
-ARCH-03B:
-
-- Independent CropProgress implementation removed.
-- Existing shared progress controller and worker termination used.
-- Shared completion reporting and preferences adopted.
-- Execution-level errors and incomplete batches receive accurate
-  completion headings through the shared reporting implementation.
-
-The accepted RecipeWorker, Crop preflight scheduler, camera
-qualification, headless Recipe processing engine and concurrent
-path-control-character validation remain unchanged.
-
-All 19 combined Crop qualification tests passed, including
-real mixed-eligibility publication and original SHA-256,
-size, atime, mtime and ctime preservation checks.
-
-Existing shared-worker, progress, review UI, path validation,
-Crop publication safety and bounded preflight regression
-checks passed.
-
-The new real-publication fixture initially specified the
-obsolete Recipe schema 3. It now uses the authoritative
-RECIPE_SCHEMA constant. No production change or weakened
-test assertion was required to correct this fixture.
-
-Native Group 1 and ARCH-03B acceptance remain outstanding.
-
-Group 2 remains pending: incremental inspection and
-original/planned comparison previews.
-
-Group 3 remains pending: camera metadata eligibility and
-preservation reconciliation.
-
-Previously recorded legacy Crop UI failures warrant separate
-fixture-schema reconciliation. Their existing assertions
-remain unchanged.
-
-### Crop stabilization: Integrated review qualification
-
-Group 1 native mixed-selection Crop execution passed.
-
-The integrated review implementation adds bounded
-incremental observations, shared identity-validated
-destination-only inspection reuse, inventory thumbnails,
-selected-image original/planned comparisons and
-palette-derived blocked-row italics and shading.
-
-The comparison uses the approved pixel operation
-arguments. Preview geometry cannot authorize publication.
-Batch-wide output allocation must finish before Apply.
-
-The original inventory expansion test initially failed
-after introducing the comparison splitter. Its default
-allocation was corrected without weakening the assertion.
-
-Camera qualification result:
-
-Camera correction failed qualification and was removed.
-
-The existing strict RAW processing restriction remains.
-IMG_2962.CR3 was identified as Canon EOS 90D but rejected
-as unsupported for Recipe image processing.
-
-IMG_2962-colors-001.jpg and IMG_2962-colors.jpg have no
-recognized Make or Model fields and were explicitly
-included in disposable JPEG qualification.
-
-Outstanding separate defect: the Apple HEIC sample
-iphone IMG_1382.HEIC passes Crop planning but failed
-output format or dimensions verification with the
-manual 80-percent crop fixture. Publication was blocked.
-The verification safeguard has not been relaxed.
-
-Focused automated qualification completed.
-Native integrated review acceptance remains outstanding.
-
-### Crop stabilization: Native acceptance, December 9, 2026
-
-Integrated Crop review and presentation accepted in the native development environment.
-
-Accepted behavior includes mixed-selection processing, incremental
-inspection, destination-only inspection reuse, stable thumbnail rows,
-original/planned comparisons, blocked-row styling, expandable review,
-shared execution and progress, and destination selection exclusively
-within Review Changes.
-
-Outstanding camera defects remain separate:
-- DJI and GoPro JPEG MakerNote diagnostics during metadata inspection
-  and restoration.
-- Pixel JPEG GainMap trailer diagnostics during metadata restoration.
-- Apple HEIC orientation and output dimension discrepancy.
+Camera metadata restoration and HEIC orientation defects
+remain independently tracked in the authoritative backlog.
+Failed metadata compatibility experiments were removed.
 
 Native Canon EOS 90D JPEG derivative qualification passed.
 CR3 remains unsupported for Crop.
 
-Unqualified camera metadata experiments were removed.
-Original-image protection and publication verification remain intact.
+Original-image protection, exact approved publication,
+operation-specific eligibility and output verification
+remain mandatory.

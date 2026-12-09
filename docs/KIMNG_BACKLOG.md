@@ -834,6 +834,13 @@ Inspect actual container and metadata representations.
 Do not infer camera-original behavior from application
 exports.
 
+Include native Canon EOS 90D JPEG and associated CR3
+resources where available. Use the JPEG for applicable
+preservation qualification and the CR3 for protected
+identification, read-only inspection and supported preview
+qualification. This does not authorize RAW transformation
+or writing.
+
 Unsupported preservation requirements remain fail-closed.
 
 ### Compatibility expansion candidates
@@ -1413,23 +1420,25 @@ with concurrent development.
 
 1. Resolve or separately qualify outstanding correctness
    and native acceptance obligations.
-2. I03: Shared destination allocation scalability.
-3. ARCH-11: Verified ordinary obsolete adapter removal.
-4. ARCH-07 and ARCH-05D: Foundational planning boundaries.
-5. PY-CACHE-01: Resize cache redundancy.
-6. ARCH-04: Asynchronous transformation previews.
+2. CLI-01: Opt-in execution tracing and profiling, with
+   the applicable shared reporting contract.
+3. I03: Shared destination allocation scalability.
+4. ARCH-11: Verified ordinary obsolete adapter removal.
+5. ARCH-07 and ARCH-05D: Foundational planning boundaries.
+6. PY-CACHE-01: Resize cache redundancy.
+7. ARCH-04: Asynchronous transformation previews.
 
 ### Subsequent performance and consolidation
 
-7. PY-CAP-01 and PY-CAP-02: Shared capability discovery.
-8. CREATE-06 and Resize inventory responsiveness.
-9. ARCH-08 and UI-CONSISTENCY: Remaining review reuse.
-10. PY-WORKER-01: Remaining worker consolidation.
-11. ARCH-10: Shared startup diagnostics.
-12. ARCH-13: Directory alias consistency.
-13. ARCH-05A/B/C, ARCH-09 and ARCH-12: Dependency ownership.
-14. CREATE-05: Demonstrated preview and preparation reuse.
-15. Remaining inspection, sorting and video bootstrap work.
+8. PY-CAP-01 and PY-CAP-02: Shared capability discovery.
+9. CREATE-06 and Resize inventory responsiveness.
+10. ARCH-08 and UI-CONSISTENCY: Remaining review reuse.
+11. PY-WORKER-01: Remaining worker consolidation.
+12. ARCH-10: Shared startup diagnostics.
+13. ARCH-13: Directory alias consistency.
+14. ARCH-05A/B/C, ARCH-09 and ARCH-12: Dependency ownership.
+15. CREATE-05: Demonstrated preview and preparation reuse.
+16. Remaining inspection, sorting and video bootstrap work.
 
 ### Compatibility and future development
 
