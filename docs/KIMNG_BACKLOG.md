@@ -1241,9 +1241,6 @@ runtime defects.
 
 Outstanding candidates:
 
-- Recipe Runner duplicate-output preflight discrepancy.
-- Legacy Crop fixture schema and review assertions,
-  where still applicable after integrated Crop acceptance.
 - Historical Compression navigation and adapter tests.
 - Previously identified Settings failures.
 - Obsolete Bash-oriented test fixtures.
