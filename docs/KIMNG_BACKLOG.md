@@ -7,7 +7,7 @@ Last reconciled: December 9, 2026
 This is the sole active development backlog. It contains
 outstanding work, not implementation history.
 
-The complete working tree on natacha is authoritative.
+The complete local development working tree is authoritative.
 Inspect current source and concurrent changes before each
 assignment.
 
@@ -43,8 +43,9 @@ abstractions or file-length-driven restructuring.
 
 Bash dispatches; Python owns processing.
 
-Native acceptance is performed exclusively on natacha
-unless another host is explicitly requested.
+Native acceptance is performed in the designated local
+KDE Plasma 6 and Dolphin environment. Additional testing
+environments require explicit approval.
 
 Backlog inclusion does not authorize implementation,
 unrelated changes, commits or pushes.
@@ -121,8 +122,9 @@ Preserve preferred destination inheritance.
 
 Status: Implementation present; native acceptance outstanding.
 
-Qualify PDF Pages and PDF Extract with logical directory
-aliases, including /home/coolian/down.
+Qualify PDF Pages and PDF Extract with representative
+logical directory aliases, including aliases to mounted
+filesystems where available.
 
 Verify:
 
@@ -812,7 +814,7 @@ before implementation.
 | I02 | Convert large-batch layout | Reproduce spacing and scrolling problems with representative selections. |
 | I04 | Filesystem alias compatibility | Specific unsupported scenarios outside ARCH-13. |
 | I05 | PSD-derived JPEG recognition | Reproduce incorrect content-format recognition. |
-| I06 | Native dialog geometry | Specific current natacha presentation defects. |
+| I06 | Native dialog geometry | Specific current the development environment presentation defects. |
 
 Remove candidates that no longer reproduce.
 
@@ -821,9 +823,9 @@ from this table.
 
 ## 6. Camera compatibility and preservation
 
-Use the protected camera fixture library:
-
-    /home/coolian/tmp/picexamples/
+Use the locally configured protected camera fixture library.
+Its filesystem location is environment-specific and is not
+part of the public development specification.
 
 The fixture library is strictly read-only. All processing
 and publication qualification uses disposable copies.
@@ -973,6 +975,16 @@ identity verification and collision-safe publication.
 
 Reject ambiguous or unsupported associations.
 
+Qualify still-image identifier preservation and companion
+resource integrity before enabling paired processing.
+
+Allocate and review the complete output pair together.
+Stage and validate both resources before publication
+wherever the operation contract permits.
+
+Define pair-level collision, cancellation and partial-failure
+behavior without claiming unsupported multi-file atomicity.
+
 Do not rebuild association detection.
 
 ## 8. CLI and developer tooling
@@ -1018,6 +1030,14 @@ Tracing must impose negligible overhead when inactive.
 Support readable and structured reports, representative
 large selections and privacy-conscious output.
 
+Omit sensitive filenames, full paths and metadata values
+from default tracing reports. Distinguish complete aggregate
+counts from sampled detailed events.
+
+Disclose instrumentation boundaries and uncounted subprocess
+paths. Measure disabled-tracing overhead rather than assuming
+it is negligible.
+
 Consider compatible Chrome Trace Event or Perfetto exports.
 
 ### CLI-02: Protected media inspection
@@ -1041,7 +1061,13 @@ representations.
 
 Preserve original SHA-256, size, atime, mtime and ctime.
 
-Avoid precise GPS disclosure by default.
+Avoid precise GPS disclosure by default, including
+location-bearing metadata structures and alternate
+representations.
+
+Use an explicitly permitted default reporting inventory.
+Do not rely solely on suppressing latitude and longitude
+fields.
 
 Do not introduce a competing metadata reader, detector
 or eligibility engine.
@@ -1087,6 +1113,9 @@ Do not mutate originals, create outputs or establish
 a competing execution policy.
 
 Initial scope is derivative workflows.
+
+Exported plans are informational reports, not independent
+execution or publication authorization.
 
 Serialized-plan execution, metadata writing and
 original replacement require separate authorization.

@@ -27,11 +27,12 @@ Do not create competing design specifications.
 
 ## A01: Source of truth and scope
 
-- A01-001 MUST treat natacha, /home/coolian/tmp/kim6, including
-  uncommitted work, as the authoritative working tree.
+- A01-001 MUST treat the complete local development working
+  tree, including uncommitted work, as authoritative.
   Repository: https://github.com/codesterribly/kim6
   Branch: recovery/kim-all.
-  Homebase is the installed KDE/Dolphin acceptance host.
+  Native acceptance uses an installed KDE Plasma 6 and Dolphin
+  environment. Additional environments require explicit approval.
 - A01-002 MUST inspect branch, status, checkpoint and overlapping
   changes before editing. Preserve uncommitted work and back
   up before risky operations. No casual reset, clean, pull,
@@ -40,7 +41,7 @@ Do not create competing design specifications.
   No unauthorized commits, pushes, issues, pull requests or
   private design publication. Stage only intended changes.
 - A01-004 MUST distinguish proposed, implemented, automatically
-  qualified, homebase-tested and explicitly accepted work.
+  qualified, native-tested and explicitly accepted work.
 - A01-005 MUST use Git history for historical design versions,
   not retained competing specifications or compatibility stubs.
 
@@ -491,6 +492,47 @@ prepared attachments or other user files.
   files, directories or desktop processes.
 - A04-015 MUST retain independent publication authorization
   even when earlier immutable planning observations are reused.
+- A04-016 MUST distinguish cached inspection observations,
+  preview artifacts, capability observations and exported
+  read-only plans from execution and publication authorization.
+  These observations may inform planning but must not
+  independently authorize processing or publication.
+
+  Reuse requires compatible source identity, observation
+  scope, backend capabilities and valid cache lifetime.
+  Execution must consume the explicitly approved operation
+  plan and perform required safety-boundary revalidation.
+
+  Exported CLI plans are reports, not executable approval
+  tokens. Serialized-plan execution requires separate
+  authorization and a qualified execution contract.
+
+- A04-017 MUST treat explicitly associated multi-resource
+  operations, including Apple Live Photo pairs, as complete
+  reviewed resource groups.
+
+  Qualification and approval must identify every required
+  resource, association, operation, exact output filename
+  and destination. Ambiguous, incomplete or unsupported
+  associations must not silently qualify.
+
+  Before publishing any resource, stage and validate all
+  required outputs wherever the operation contract permits.
+  Verify resource identity, association consistency,
+  preservation requirements and destination authorization.
+
+  Define group-level collision, cancellation and failure
+  behavior before implementing publication. Preserve
+  previously published outputs under the established
+  publication contract.
+
+  Report incomplete groups explicitly. Independent
+  per-resource atomic publication must not be described
+  as an atomic multi-resource transaction.
+
+  This requirement does not authorize new multi-resource
+  processing capabilities or weaken existing fail-closed
+  representation restrictions.
 
 Verified atomic primitives may include same-filesystem
 no-replace rename or hard-link publication of a completed
@@ -605,7 +647,7 @@ Remaining blocked representations (fail closed):
 - Unsupported or corrupt SEF structures and truncated MP4 boxes.
 
 Native Dolphin acceptance still required:
-- Installed homebase KDE/Dolphin graphical acceptance for ordinary
+- Installed KDE/Dolphin graphical acceptance for ordinary
   Rotate and Flip (Ready, Partial, Blocked, directory-alias create
   mode, overwrite mode, Samsung S24 SEF HDR, Pixel HDR, and Motion
   Photo derivatives) has NOT yet been performed. No unverified
@@ -832,8 +874,12 @@ does not authorize new metadata-writing capabilities.
 - A06-011 MUST preserve exact accepted output characteristics
   when optimizing. Compare bytes, pixels, metadata or other
   appropriate equivalence evidence.
-- A06-012 MUST qualify compatible workflows at selection
-  sizes of 1, 10, 100, 500 and 1,000 images.
+- A06-012 MUST qualify compatible workflows at representative
+  selection sizes of 1, 10, 100, 500, 1,000, 5,000 and
+  10,000 images, subject to genuine operation constraints.
+  Choose focused sizes for individual changes and complete
+  the applicable scale matrix at performance or release
+  qualification checkpoints.
 - A06-013 MUST distinguish measured wall-clock improvements
   from static work counts and extrapolated savings.
 - A06-014 SHOULD target demonstrated bottlenecks rather than
@@ -947,13 +993,27 @@ performance regressions.
   operational instructions unless otherwise requested.
 - A07-005 MUST preserve the user's control of scope,
   acceptance, commits and pushes.
-- A07-006 MUST include in substantial Codex prompts:
-  inventory installed Matt Pocock skills, select relevant
-  skills, read before editing, follow applicable workflows,
-  and report exactly which skills were used and why.
+- A07-006 MUST apply equivalent engineering and scope
+  discipline to Codex, OpenCode, Antigravity and other
+  authorized development agents. Substantial assignments
+  must inventory installed Matt Pocock skills, select
+  relevant skills, load their instructions before editing,
+  follow applicable workflows and report exactly which
+  skills were used and why.
+
+  Distinguish installed skills, automatically advertised
+  skills and explicitly invokable skills. Absence from an
+  advertised inventory does not establish unavailability.
+  Explicitly attempt invocation of required skills through
+  the supported mechanism when appropriate.
+
+  Report actual invocation failures and unavailable
+  capabilities. Do not claim skills were applied when
+  their instructions were not obtained.
+
   Include scope, protected files, acceptance criteria,
-  verification and prohibition of unauthorized commits/pushes.
-  Apply equivalent scope discipline to other development agents.
+  verification requirements and prohibition of unauthorized
+  commits, pushes and unrelated changes.
 - A07-007 MUST NOT perform overlapping edits in the same
   working tree or overload shared inference hardware.
 - A07-008 SHOULD use deterministic inventories for mechanical
@@ -1021,7 +1081,7 @@ that workflow and subsequently adopted by other actions.
 | PY-13 | Image composition and creation workflows |
 | PY-14 | Retired: Resize and Send |
 | PY-15 | Shared Recipe and ordinary processing services |
-| PY-16 | Existing video orchestration; implemented and accepted on natacha |
+| PY-16 | Existing video orchestration; implemented and accepted in the native development environment |
 | PY-17 | Remove superseded Bash implementations and adapters |
 | PY-18 | Complete thin-launcher dispatcher architecture |
 
@@ -1252,12 +1312,12 @@ already complies.
 **FS-01: Filesystem alias compatibility**
 
 - FS-01A: Recipe and Web Export directory alias support.
-  Native natacha Web Export verification and logical
+  Native Web Export verification and logical
   destination presentation accepted. Automated regression
-  reconciliation and homebase qualification remain open.
+  reconciliation and additional-environment qualification were open at this checkpoint.
 - FS-01B: Shared destination validation and presentation.
   Web Export's logical path and concise destination label
-  accepted on natacha. Qualify remaining consumers before
+  accepted in the native environment. Qualify remaining consumers before
   declaring shared migration complete.
 - FS-01C: Audit and migrate dispatcher destination handling,
   particularly Convert and Compress.
@@ -1276,7 +1336,7 @@ already complies.
   acceptance reconciliation.
 - UI-C02: Shared Review Changes adaptive columns and
   visible blocking diagnostics. Web Export's revised
-  presentation exercised on natacha; broader qualification
+  presentation exercised in the native environment; broader qualification
   remains open.
 - UI-C03: Image action settings and review dialogs.
 - UI-C04: Metadata Browser, Compare, Editor and GPS.
@@ -1305,7 +1365,7 @@ Status: Approved; pending migration outside Recipe Review Changes.
   Icon Generator, Web Export/Gallery, Watermark,
   Rename/Set Dates/Organize Metadata and other applicable
   review dialogs.
-- Perform focused widget tests and actual homebase Dolphin
+- Perform focused widget tests and actual native Dolphin
   acceptance incrementally, one workflow at a time.
 - Preserve approved Recipe behavior as a regression baseline.
 
@@ -1321,7 +1381,7 @@ real S24 originals; native Dolphin acceptance pending.
 - Lossless (`flip_h`, `rotate_270`) and full-frame re-encoding
   fallback (`rotate_90`, `rotate_180`, `flip_v`) with Partial
   disclosure are implemented and automatically qualified.
-- Native homebase Dolphin acceptance remains open.
+- Additional native Dolphin qualification was open at this checkpoint.
 
 **Priority 3: Older Pixel HDR, dual ISO/XMP and Motion Photo compatibility**
 
@@ -1339,7 +1399,7 @@ derivatives; native Dolphin acceptance pending.
 - Multi-image Portrait/depth MPF, multi-channel ISO/XMP conflicts,
   detached/stale MPF headers, `aecDebug` trailers and aspect
   mismatches remain fail-closed Blocked.
-- Native homebase Dolphin acceptance remains open.
+- Additional native Dolphin qualification was open at this checkpoint.
 
 **Priority 4: Native HEIC and iPhone Live Photo handling**
 
@@ -1696,8 +1756,10 @@ dependencies.
   --check for changed files.
 - A12-007 MUST run broader regression qualification at
   designated stabilization and release checkpoints.
-- A12-008 MUST perform installed graphical acceptance on
-  homebase for runtime and UI changes.
+- A12-008 MUST perform installed graphical acceptance in the
+  designated local KDE Plasma 6 and Dolphin environment for
+  runtime and UI changes. Additional testing environments
+  require explicit approval.
 - A12-009 MUST obtain explicit user acceptance before
   closing implementation milestones.
 - A12-010 MUST distinguish component benchmarks from
@@ -1705,14 +1767,16 @@ dependencies.
 
 Standard live qualification:
 
-1. Check complete natacha Git status.
-2. Synchronize the complete working tree, including
-   uncommitted changes, normally excluding only .git/.
-3. Run bash install.sh on homebase.
-4. Run kbuildsycoca6.
-5. Launch homebase-dolphin from natacha.
-6. Test the actual affected workflow in KDE/Dolphin.
-7. Obtain acceptance.
+1. Inspect the complete local working-tree Git status.
+2. Verify the intended changes and preserve unrelated work.
+3. Run bash install.sh from the authoritative working tree.
+4. Run kbuildsycoca6 in the native acceptance environment.
+5. Open Dolphin in that environment.
+6. Test the actual affected installed workflow.
+7. Obtain explicit user acceptance.
+
+Do not synchronize, install or execute on additional
+systems without explicit authorization.
 
 Documentation-only changes do not require unrelated
 graphical runtime testing.
@@ -1768,7 +1832,7 @@ publication is independently approved and qualified.
 ### PY-01C accepted consolidation checkpoint
 
 Accepted December 3, 2026, following focused automated
-qualification, installation on natacha and homebase, and
+qualification, installation in two local test environments, and
 native KDE/Dolphin user acceptance.
 
 Removed obsolete internal Compression planning, review,
@@ -1847,7 +1911,7 @@ for content-identified JPEG sources. Protected identity verification,
 full auxiliary-content classification and fail-closed behavior remain
 mandatory.
 
-On natacha, the synthetic 100-image JPEG benchmark measured median
+In the development environment, the synthetic 100-image JPEG benchmark measured median
 inspection time of 9.132 seconds before optimization and 0.478 seconds
 after optimization, a 94.77 percent reduction across three rounds.
 Inspection subprocesses decreased from 200 to 100.
@@ -1945,10 +2009,10 @@ Compression startup qualification on December 3, 2026:
 
 | Environment | Selected images | Time to first Qt paint |
 | --- | ---: | ---: |
-| Homebase, synthetic, offscreen | 500 | 0.3268 seconds |
-| Homebase, synthetic, offscreen | 1000 | 0.3671 seconds |
-| Natacha, native Dolphin invocation | Approximately 884 | 0.3601 seconds from dispatcher entry |
-| Natacha, direct native invocation | 1533 | 0.4391 seconds including process creation |
+| Secondary test environment, synthetic, offscreen | 500 | 0.3268 seconds |
+| Secondary test environment, synthetic, offscreen | 1000 | 0.3671 seconds |
+| Native Dolphin invocation | Approximately 884 | 0.3601 seconds from dispatcher entry |
+| Direct native invocation | 1533 | 0.4391 seconds including process creation |
 
 A minimal Dolphin service-menu diagnostic received 1533
 selected files but exhibited substantial launch delay and
@@ -2228,6 +2292,12 @@ publication paths remain authoritative.
 
 ### PY-02 retained custom Convert workflow
 
+Historical migration checkpoint. References below to shell-based
+Convert execution describe the implementation at the time of
+this checkpoint. The former shell Convert controller has since
+been retired. Current Convert execution uses the direct Python
+controller and shared verified encoding infrastructure.
+
 Custom Convert Settings and mandatory Review Changes
 share a single Python-controlled invocation.
 
@@ -2387,6 +2457,12 @@ inspection caches remain unchanged.
 
 ### Shared ordinary-action reporting policy
 
+Historical migration checkpoint. References below to shell-based
+Convert execution describe the implementation at the time of
+this checkpoint. The former shell Convert controller has since
+been retired. Current Convert execution uses the direct Python
+controller and shared verified encoding infrastructure.
+
 The actionable-result policy in kim_job.py separates
 complete batch accounting from the decision to display
 a result dialog.
@@ -2518,6 +2594,12 @@ implementation is preserved without runtime allocation.
 
 ### Consolidation campaign: qualified Python Convert execution
 
+Historical migration checkpoint. References below to shell-based
+Convert execution describe the implementation at the time of
+this checkpoint. The former shell Convert controller has since
+been retired. Current Convert execution uses the direct Python
+controller and shared verified encoding infrastructure.
+
 Reviewed single-frame JPEG, PNG and BMP conversion batches
 can execute directly through the approved Python plan.
 
@@ -2570,6 +2652,12 @@ Native acceptance of the corrected executor remains pending.
 
 
 ### Shared execution progress and accounting
+
+Historical migration checkpoint. References below to shell-based
+Convert execution describe the implementation at the time of
+this checkpoint. The former shell Convert controller has since
+been retired. Current Convert execution uses the direct Python
+controller and shared verified encoding infrastructure.
 
 Compression, Web Export and qualified Python-first Convert
 consume the common native progress widget, JobStatus
@@ -2641,6 +2729,12 @@ No additional format is admitted by this extraction alone.
 
 ### Expanded ordinary still-image execution
 
+Historical migration checkpoint. References below to shell-based
+Convert execution describe the implementation at the time of
+this checkpoint. The former shell Convert controller has since
+been retired. Current Convert execution uses the direct Python
+controller and shared verified encoding infrastructure.
+
 The Python ordinary conversion contract includes JPEG,
 PNG, BMP, TIFF and WebP single-frame images.
 
@@ -2666,6 +2760,12 @@ remain active for unqualified formats and batches.
 
 
 ### Expanded Python Convert source adapters
+
+Historical migration checkpoint. References below to shell-based
+Convert execution describe the implementation at the time of
+this checkpoint. The former shell Convert controller has since
+been retired. Current Convert execution uses the direct Python
+controller and shared verified encoding infrastructure.
 
 Reviewed create-only still-image conversion consumes the
 existing qualified SVG renderer and Photoshop normalization
@@ -2805,7 +2905,7 @@ No comparison rendering or publication capability is removed.
 ### Execution qualification checkpoint
 
 The generated still-image matrix completed 56 of 63
-attempted conversions successfully on natacha.
+attempted conversions successfully in the native development environment.
 
 All seven failed attempts targeted JPEG XL. Independent
 generation of a JPEG XL fixture also failed on that host.
@@ -2906,7 +3006,7 @@ Isolated installation, reinstallation, obsolete managed menu cleanup,
 and uninstallation passed. The installed inventory contains twelve
 service menus, 135 runtime files, and 85 Python helpers.
 
-Native Dolphin acceptance on natacha is complete, including menu
+Native Dolphin acceptance in the native development environment is complete, including menu
 organization, icons, direct Compression and Recipe entry points,
 Icon Generator integration, dynamic Recipe shortcuts, and the
 Recipe Editor context-menu shortcut toggle.
@@ -3057,7 +3157,7 @@ an approvable result.
 
 ## Accepted creation architecture checkpoint
 
-Accepted on natacha, December 7, 2026.
+Accepted in the native development environment, December 7, 2026.
 
 The creation workflows share Python-first composition planning,
 execution and publication infrastructure through
@@ -3084,7 +3184,10 @@ execution and publication infrastructure through
   common decoder observations and encoded-image validation.
 - `kim_preview.py`: source and destination identity,
   preview support and shared publication primitives.
-- `kim_destination.py`: destination policy and controls.
+- `kim_destination.py`: destination validation, preference
+  resolution and numbered-destination reservation policy.
+- `kim_review_ui.py`: shared destination controls, review
+  lifecycle and compatible review presentation infrastructure.
 - `kim_process.py` and `kim_job.py`: process ownership,
   cancellation and structured execution progress.
 - `kim_dialog_buttons.py`: shared workflow button styling.
@@ -3181,7 +3284,7 @@ interfaces. Tests must follow the current supported contracts.
 
 ### Qualification boundaries
 
-Native creation UI acceptance was performed on natacha.
+Native creation UI acceptance was performed in the native development environment.
 
 Focused qualification exercised real asynchronous JPEG/PNG
 decoding, selective resolution upgrades, cache reuse,
@@ -3193,7 +3296,7 @@ sources. It was not a real 655-image decoding benchmark.
 
 This checkpoint does not establish exhaustive mixed-format
 performance, universal renderer consolidation, complete
-repository dead-code removal, or homebase acceptance.
+repository dead-code removal, or additional-environment acceptance.
 
 The authoritative outstanding-work inventory is
 `docs/KIMNG_BACKLOG.md`.
@@ -3327,7 +3430,7 @@ remain unchanged.
 
 ### Qualification and remaining constraints
 
-Native corrections N01 through N06 were accepted on natacha on
+Native corrections N01 through N06 were accepted in the native development environment on
 December 8, 2026:
 
 - N01: shared creation drag-and-drop membership preservation.
@@ -3412,8 +3515,7 @@ certified free of additional location information.
 
 ### Incremental GIF rendering
 
-D01, D05 and F06 were implemented together and accepted on
-natacha December 8, 2026.
+D01, D05 and F06 were implemented together and accepted in the native development environment December 8, 2026.
 
 The previous GIF renderer accumulated decoded pixel caches
 across all selected images in one ImageMagick invocation.
@@ -3451,7 +3553,7 @@ and loops, followed by complete FFmpeg decoding before
 publication.
 
 No system-wide ImageMagick limits were increased. FFmpeg was
-already installed on natacha and is explicitly required by
+already installed in the native development environment and is explicitly required by
 GIF creation.
 
 Representative qualification covered 70-frame assembly,
@@ -3462,16 +3564,15 @@ do not constitute a full-resolution performance benchmark.
 
 The accepted implementation retains shared composition
 progress, cancellation, review and publication ownership.
-Native acceptance is recorded for natacha, not homebase.
+Native acceptance is recorded for the primary test environment only.
 
 ## Protected camera compatibility fixture library
 
 Established December 8, 2026.
 
-The authoritative local camera compatibility fixture library
-on natacha is:
-
-    /home/coolian/tmp/picexamples/
+The authoritative camera compatibility fixture library is
+a protected, locally configured collection of representative
+media resources. Its filesystem location is environment-specific.
 
 This directory contains representative GoPro, Apple iPhone,
 Samsung, Google Pixel and DJI images and video resources.
@@ -3511,7 +3612,7 @@ metadata, auxiliary-content or color-profile preservation.
 ## Shared video derivative architecture
 
 Existing video orchestration is implemented in Python and
-has received native KDE/Dolphin acceptance on natacha.
+has received native KDE/Dolphin acceptance in the native development environment.
 
 `kim_video_process.py` provides protected FFmpeg input and
 shared encoding progress. `kim_video_workflow.py` owns
@@ -3752,7 +3853,7 @@ Protected inspection preserved source identity, content,
 size and timestamps.
 
 The subsequent model-backed UI, filename correction and logical
-directory alias handling were accepted natively on natacha on
+directory alias handling were accepted natively in the native development environment on
 December 9, 2026 using a 3,108-file selection.
 
 ### Acceptance toolkit
@@ -3825,11 +3926,11 @@ Existing failing assertions were not weakened or rewritten.
 The duplicate-output test is a separate preflight-policy
 discrepancy, outside shared execution worker consolidation.
 
-Native ARCH-03A acceptance completed on natacha, December 9, 2026.
+Native ARCH-03A acceptance completed in the native development environment, December 9, 2026.
 
 ### Crop stabilization: Group 1 and ARCH-03B
 
-ARCH-03A native acceptance completed on natacha on
+ARCH-03A native acceptance completed in the native development environment on
 December 9, 2026. Crop, Recipe Runner, Web Export and
 cancellation were accepted before this assignment.
 
@@ -3926,7 +4027,7 @@ Native integrated review acceptance remains outstanding.
 
 ### Crop stabilization: Native acceptance, December 9, 2026
 
-Integrated Crop review and presentation accepted on natacha.
+Integrated Crop review and presentation accepted in the native development environment.
 
 Accepted behavior includes mixed-selection processing, incremental
 inspection, destination-only inspection reuse, stable thumbnail rows,
