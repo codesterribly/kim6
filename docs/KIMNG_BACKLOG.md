@@ -148,6 +148,39 @@ derivative publication.
 Do not reopen accepted ordinary Resize processing without
 new evidence.
 
+### VIDEO-PRESERVATION: Bit depth and color fidelity
+
+Priority: High. Investigation candidate.
+
+Investigate whether existing video conversion workflows
+silently reduce source bit depth or alter color representation.
+
+The current AV1 encoding path requests yuv420p.
+Establish actual output behavior across supported encoders
+and installed FFmpeg builds.
+
+Compare Review Changes disclosures and output verification
+with observed source and derivative properties:
+
+- Pixel format and bit depth.
+- Color primaries, transfer characteristics and color space.
+- Color range and applicable HDR information.
+- Dimensions, orientation, timing and audio preservation.
+
+Reuse existing protected video inspection, capability
+discovery and verification infrastructure.
+
+Distinguish intentional, disclosed conversion from
+unapproved preservation loss.
+
+Use representative disposable fixtures, including 10-bit
+HEVC and DJI D-Log M where available.
+
+Do not introduce broader video editing or video metadata
+writing under this assignment.
+
+Coordinate with C07 and PY-CAP-02.
+
 ## 2. Performance and runtime consolidation
 
 ### I03: Destination allocation scalability
@@ -213,8 +246,21 @@ them solely for historical subprocess tests.
 Migrate tests protecting active behavioral contracts.
 Do not weaken or discard meaningful safety assertions.
 
-Specialized HDR JPEG, Samsung SEF and Live Photo dead-code
-candidates require separate camera-aware caller verification.
+Specialized camera implementation candidates require
+separate camera-aware caller verification:
+
+- kim_samsung_sef.rebuild_samsung_rotated_hdr: apparently
+  superseded by the shared gain-map execution backend.
+- kim_jpeg_lossless legacy CLI: main, _find_plan_entry
+  and run_source_read, subject to installed, public and
+  manual invocation verification.
+
+Reconcile Settings capability detection, installer
+inventories and historical existence-guard tests with
+the active implementation before removing superseded code.
+
+Preserve kim_live_photo.py as the existing F05 recognition
+foundation.
 
 Do not remove a function merely because a static import
 inventory reports no callers.
@@ -813,6 +859,7 @@ Establish actual remaining support gaps in:
 - EXIF, XMP, ICC and proprietary metadata.
 - Convert, Compress, Resize, Crop and transformations.
 - GPS inspection and preservation.
+- GPS metadata changes and dependent-thumbnail MPF integrity.
 - HEVC MP4 video, existing transcode and compression actions.
 - Frame extraction and GIF creation.
 - Dimensions, orientation, timing and audio preservation.
@@ -824,6 +871,14 @@ services.
 
 Do not silently discard telemetry, auxiliary content or
 color information when preservation is required.
+
+Specifically qualify GPS metadata changes on disposable
+dependent-thumbnail JPEG copies. Determine whether EXIF
+rewriting changes MPF offsets, proprietary segment placement
+or required container alignment without detection.
+
+Reuse existing dependent-thumbnail inspection and verification.
+Treat this as an investigation until reproduced.
 
 This assignment does not authorize broader video editing,
 direct RAW writing or metadata-writing expansion.
@@ -847,40 +902,61 @@ without a demonstrated defect.
 
 ### C09: GoPro/DJI dependent-thumbnail MPF processing
 
-Status: Implementation pending.
+Status: Compression and proportional Resize implemented
+for qualified dependent-thumbnail representations.
 
-Qualify dependent-thumbnail MPF reconstruction and
-preservation using structurally inspected camera resources.
+The existing kim_jpeg_gainmap backend provides container
+inspection, reconstruction and independent verification.
 
-Reuse existing JPEG, MPF, thumbnail and metadata
-infrastructure.
+Do not rebuild these implementations.
+
+Remaining obligations:
+
+- Reconcile existing backend and native qualification.
+- Add focused regression coverage for qualified positive
+  processing paths and unsupported container rejection.
+- Investigate remaining Rotate, Flip, Flop, custom-angle
+  and Crop preservation requirements.
+- Qualify additional camera representations only from
+  actual inspected resources.
+- Verify metadata-only changes preserve dependent-image
+  relationships, MPF offsets and proprietary alignment.
 
 Preserve primary and dependent image relationships,
 geometry, metadata, profiles and container validity.
 
-Coordinate with CROP-CAMERA.
+Reuse existing JPEG, MPF, thumbnail and metadata
+infrastructure.
+
+Coordinate with C07, CROP-CAMERA and PY-INSPECT-01.
 
 ### NA15: Pixel Ultra HDR-aware Resize
 
-Status: Deferred capability extension; separate approval required.
+Status: Implementation present; remaining qualification
+and regression coverage outstanding.
 
-Extend existing kim_jpeg_gainmap infrastructure to qualified
-primary-image and corresponding gain-map resizing.
+Qualified proportional Resize of still Ultra HDR JPEGs
+already uses the shared kim_jpeg_gainmap backend,
+review-bound authorization, primary and gain-map
+reconstruction and output verification.
 
-Preserve compatible geometry, spatial alignment, HDR
-parameters, applicable metadata and profiles.
+Do not rebuild the implemented processing path.
 
-Correct MPF and container offsets and lengths.
+Remaining obligations:
 
-Disclose re-encoding in Review Changes.
-
-Verify exact approved dimensions, retained HDR structure
-and source-preserving publication.
-
-Do not create a competing HDR container encoder.
+- Reconcile existing camera-fixture and native acceptance
+  evidence before scheduling additional qualification.
+- Add focused regression coverage for reviewed authorization,
+  gain-map reconstruction and fail-closed rejection.
+- Verify exact approved dimensions, HDR parameters,
+  spatial alignment, applicable metadata and profiles.
+- Verify MPF and container offsets and lengths.
+- Preserve reviewed re-encoding and Content Credentials
+  removal disclosures where applicable.
 
 Motion Photo, Samsung-specific auxiliary resizing and
-arbitrary auxiliary layouts remain outside initial scope.
+arbitrary auxiliary layouts remain separately scoped
+compatibility extensions.
 
 ## 7. Approved future functionality
 
@@ -1174,6 +1250,10 @@ Outstanding candidates:
 - Creation ordered-animation moveRows assertion.
 - Creation selection-count assertion.
 - PSD advisory filtering and stale IPTC digest policy.
+- Installer inventory regression coverage: verify and
+  correct the obsolete retired_documentation_files
+  reference in tests/test_installation_inventory.py
+  against the authoritative retired_runtime_files inventory.
 
 Reproduce against current source before treating any
 historical failure as outstanding.
@@ -1181,6 +1261,29 @@ historical failure as outstanding.
 Preserve meaningful behavioral and safety assertions.
 Do not initiate a broad test-repair campaign merely
 to clear old failure counts.
+
+### Installer and Doctor policy reconciliation
+
+Priority: Normal. Investigation.
+
+Reconcile dependency severity between the installer and
+Doctor, specifically missing isolated-resvg support.
+
+Distinguish required installation dependencies from
+capabilities that may safely remain unavailable.
+
+Verify jpegtran automatic provisioning behavior against
+the accepted package-installation consent policy and
+public installation documentation.
+
+Distinguish explicit environment authorization from
+implicit noninteractive or privileged execution.
+
+Do not introduce automatic repairs, broaden privileged
+operations or change accepted installation behavior
+without separate approval.
+
+Reuse existing dependency inventories and diagnostics.
 
 ### Release readiness
 
