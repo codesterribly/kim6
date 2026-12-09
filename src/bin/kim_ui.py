@@ -19,6 +19,17 @@ def N_(text):
 
 
 HELP = {
+    'extensions': (
+        N_('Check extensions'),
+        N_(
+            "KIMng identifies formats from file content, not filename "
+            "extensions. Search or filter the results to find specific "
+            "images. Review Changes includes every extension mismatch, "
+            "regardless of the current filter. Corrected copies keep "
+            "the original image content. Original files are not "
+            "overwritten. Unknown formats are not necessarily corrupt."
+        ),
+    ),
     'capture': (N_('Image Capture Date'), N_("The date and time the image was taken, stored inside the image as metadata. This is different from the file's modification date.")),
     'timezone': (N_('Camera Timezone'), N_("The timezone where the image was taken. If you don't know it, choose Unknown. KIMng won't guess based on your computer's timezone.")),
     'dates': (N_('Date Fields / All Dates'), N_("Choose which dates inside the image to update. This doesn't change the file's modification date unless you also select that operation.")),

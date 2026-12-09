@@ -4,6 +4,31 @@ This is Desktop Entry syntax, never a shell command or a replacement string.
 """
 
 
+DIRECT_MODULES = frozenset({
+    "kim_composition.py",
+    "kim_compress.py",
+    "kim_convert.py",
+    "kim_date_dialog.py",
+    "kim_extensions_dialog.py",
+    "kim_gallery_chooser.py",
+    "kim_icon_dialog.py",
+    "kim_image_ops_dialog.py",
+    "kim_location_dialog.py",
+    "kim_metadata_launch.py",
+    "kim_metadata_workflow.py",
+    "kim_pdf_extract.py",
+    "kim_pdf_pages.py",
+    "kim_recipe_core.py",
+    "kim_rename.py",
+    "kim_resize.py",
+    "kim_transform.py",
+    "kim_video_audio.py",
+    "kim_video_convert.py",
+    "kim_video_frames.py",
+    "kim_video_gif.py",
+})
+
+
 def exec_argument(text):
     if any(ord(c) < 32 or 127 <= ord(c) < 160 for c in text):
         raise ValueError('Control character in dispatcher path')

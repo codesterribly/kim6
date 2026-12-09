@@ -308,7 +308,7 @@ class StoryReviewDialog(QDialog):
 
         self.output_toggle.toggled.connect(toggle_output)
 
-        destination_title = QLabel("Destination")
+        destination_title = QLabel("Destination:")
         destination_title.setStyleSheet("font-weight: 700;")
         layout.addWidget(destination_title)
 
@@ -323,13 +323,12 @@ class StoryReviewDialog(QDialog):
         self.destination_edit.hide()
 
         self.change_destination_button = QPushButton(
-            "Change destination…")
+            "Change Destination…")
         self.change_destination_button.setIcon(
             QIcon.fromTheme("folder-open"))
         self.change_destination_button.clicked.connect(
             self.change_review_destination)
-        layout.addWidget(
-            self.change_destination_button, 0, Qt.AlignLeft)
+        destination_row = QHBoxLayout()
 
         self.destination_path = QLabel(self.destination)
         self.destination_path.setObjectName(
@@ -339,7 +338,11 @@ class StoryReviewDialog(QDialog):
         self.destination_path.setTextInteractionFlags(
             Qt.TextSelectableByMouse)
         self.destination_path.setToolTip(self.destination)
-        layout.addWidget(self.destination_path)
+        destination_row.addWidget(self.destination_path, 1)
+        destination_row.addWidget(
+            self.change_destination_button, 0, Qt.AlignRight
+        )
+        layout.addLayout(destination_row)
 
         self.destination_feedback = QLabel()
         self.destination_feedback.setWordWrap(True)
@@ -368,18 +371,18 @@ class StoryReviewDialog(QDialog):
         self.buttons = QDialogButtonBox()
         style_button_box(self.buttons)
 
-        self.apply_button = QPushButton("Apply")
+        self.apply_button = QPushButton("Apply Changes")
         self.apply_button.setObjectName("primaryAction")
         self.apply_button.setIcon(QIcon.fromTheme("dialog-ok-apply"))
         self.apply_button.setEnabled(False)
-        style_button(self.apply_button)
+        style_button(self.apply_button, "apply", workflow_colors=True)
         self.buttons.addButton(self.apply_button, QDialogButtonBox.AcceptRole)
         self.apply_button.clicked.connect(self.apply)
 
         self.cancel_button = QPushButton("Cancel")
         self.cancel_button.setIcon(QIcon.fromTheme("dialog-cancel"))
         self.cancel_button.clicked.connect(self.cancel_story)
-        style_button(self.cancel_button)
+        style_button(self.cancel_button, "cancel", workflow_colors=True)
         self.buttons.addButton(self.cancel_button, QDialogButtonBox.RejectRole)
 
         actions.addWidget(self.buttons)

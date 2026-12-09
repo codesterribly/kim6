@@ -3503,7 +3503,14 @@ else [])
                 restore_descriptive_sef_file,
             )
 
-            suffix = inspect_descriptive_sef_candidate(source)
+            from kim_jpeg_gainmap import protected_read
+            from kim_jpeg_webp_metadata import regenerate_exif_jpeg_thumbnail
+
+            source_data = protected_read(str(source))
+
+            suffix = inspect_descriptive_sef_candidate(
+                source, data=source_data
+            )
 
             if (
                 not suffix
@@ -3514,65 +3521,7 @@ else [])
                     'Samsung SEF source changed after review.'
                 )
 
-            # Crop changes the image composition. Regenerate any
-            # existing thumbnail from the resulting primary image.
-            thumbnail_args = [
-                'exiftool', '-b', '-ThumbnailImage', '-',
-            ]
-
-            try:
-                with prepared_read(
-                    thumbnail_args, source
-                ) as (resolved, stdin):
-                    thumbnail_result = run_process(
-                        resolved,
-                        timeout=TOOL_TIMEOUT,
-                        stdin=stdin,
-                    )
-            except (OSError, subprocess.TimeoutExpired, PSDError) as exc:
-                raise RecipeError(
-                    'Cannot inspect embedded JPEG thumbnail: '
-                    + str(exc)
-                ) from exc
-
-            diagnostic = thumbnail_result.stderr.decode(
-                errors='replace'
-            ).strip()
-
-            if thumbnail_result.returncode or diagnostic:
-                raise RecipeError(
-                    'Cannot inspect embedded JPEG thumbnail: '
-                    + diagnostic
-                )
-
-            thumbnail = thumbnail_result.stdout
-
-            if thumbnail and not thumbnail.startswith(b'\xff\xd8'):
-                raise RecipeError(
-                    'Unqualified embedded JPEG thumbnail.'
-                )
-
-            if thumbnail:
-                with tempfile.TemporaryDirectory(
-                    prefix='.kimng-crop-thumbnail-',
-                    dir=output.parent,
-                ) as workspace:
-
-                    thumb = Path(workspace) / 'thumbnail.jpg'
-
-                    run([
-                        'magick', str(output),
-                        '-thumbnail', '160x160',
-                        '-strip',
-                        'JPEG:' + str(thumb),
-                    ])
-
-                    run([
-                        'exiftool',
-                        '-overwrite_original',
-                        '-ThumbnailImage<=' + str(thumb),
-                        str(output),
-                    ])
+            regenerate_exif_jpeg_thumbnail(source_data, output)
 
             restore_descriptive_sef_file(output, suffix)
 

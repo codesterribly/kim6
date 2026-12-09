@@ -224,6 +224,38 @@ def payload(data, segment, prefix=b""):
     return data[segment.payload+len(prefix):segment.end]
 
 
+def jpeg_primary_has_auxiliary_content(data, segments):
+    """Inspect auxiliary references within the primary JPEG."""
+
+    if (
+        locate(data, segments, 0xe2, MPF) is not None
+        or locate(data, segments, 0xe2, ISO) is not None
+    ):
+        return True
+
+    xmp_seg = locate(data, segments, 0xe1, XMP)
+
+    if xmp_seg is not None:
+        pkt = payload(data, xmp_seg, XMP)
+
+        if b"Container:Directory" in pkt or b"MicroVideo" in pkt:
+            return True
+
+    return False
+
+
+def has_jpeg_auxiliary_content(source: str) -> bool:
+    """Retain strict auxiliary-content policy for existing callers."""
+
+    data = protected_read(source)
+    end, segments = scan(data)
+
+    return (
+        end < len(data)
+        or jpeg_primary_has_auxiliary_content(data, segments)
+    )
+
+
 def _is_minimal_gain_exif(segment_payload):
     """Return True iff payload is a minimal geometry-free EXIF segment (ExifVersion only)."""
     if not segment_payload.startswith(EXIF):
@@ -279,7 +311,8 @@ def _is_minimal_gain_mpf(segment_payload):
 
 
 def _mp_index_with_offset(
-    data, segments, *, gopro_thumbnail=False
+    data, segments, *, gopro_thumbnail=False,
+    dji_thumbnail=False,
 ):
     s = locate(data, segments, 0xe2, MPF, True)
     t = s.payload + len(MPF)
@@ -347,17 +380,21 @@ def _mp_index_with_offset(
     a = unpack("IIIHH", entry_offset)
     g = unpack("IIIHH", entry_offset + 16)
 
-    if gopro_thumbnail:
+    if gopro_thumbnail or dji_thumbnail:
+        dependencies = (
+            (0, 0, 2) if dji_thumbnail else (0, 2, 0)
+        )
+
         # This is a dependent large-thumbnail representation,
         # not an HDR gain map. Require the qualified attributes.
         if (
             a[0] != 0xa0030000
-            or a[2:] != (0, 2, 0)
+            or a[2:] != dependencies
             or g[0] != 0x40010001
             or g[3:] != (0, 0)
         ):
             raise GainMapError(
-                "Unsupported GoPro MPF thumbnail attributes."
+                "Unsupported dependent MPF thumbnail attributes."
             )
     elif (
         (a[0] & 0x00ffffff) != 0x030000
@@ -473,6 +510,585 @@ def normalize_gopro_thumbnail_mpf(data):
     )
 
     return result
+
+
+def inspect_dependent_thumbnail_mpf(data):
+    """Inspect a qualified GoPro or DJI dependent-thumbnail container.
+
+    This qualification is distinct from HDR gain-map processing.
+    """
+    end, segments = scan(data)
+
+    camera_segments = [
+        (s.marker, payload(data, s))
+        for s in segments
+        if s.marker in (0xe6, 0xe7, 0xe8)
+    ]
+
+    if (
+        len(camera_segments) == 1
+        and camera_segments[0][0] == 0xe6
+        and camera_segments[0][1].startswith(b"GoPro\0DEVC")
+    ):
+        camera = "gopro"
+
+    elif (
+        len(camera_segments) == 2
+        and {marker for marker, _ in camera_segments} == {0xe7, 0xe8}
+        and all(
+            packet.startswith(
+                b"DJI-DBG\0" if marker == 0xe7 else b"PADDING\0"
+            )
+            for marker, packet in camera_segments
+        )
+    ):
+        camera = "dji"
+
+    else:
+        raise GainMapError(
+            "Unqualified dependent-thumbnail camera metadata."
+        )
+
+    # Only admit the application segment representations
+    # observed in these camera families.
+    exif_count = 0
+    xmp_count = 0
+    mpf_count = 0
+
+    for segment in segments:
+        marker = segment.marker
+
+        if marker == 0xfe:
+            raise GainMapError(
+                "Unqualified JPEG comment in camera container."
+            )
+
+        if not 0xe0 <= marker <= 0xef:
+            continue
+
+        packet = payload(data, segment)
+
+        if marker == 0xe1 and packet.startswith(EXIF):
+            exif_count += 1
+
+        elif (
+            camera == "dji"
+            and marker == 0xe1
+            and packet.startswith(XMP)
+        ):
+            xmp_count += 1
+
+            if any(
+                value in packet
+                for value in (
+                    b"GainMap",
+                    b"hdrgm:",
+                    b"MotionPhoto",
+                    b"MicroVideo",
+                    b"Container:Directory",
+                    b"DepthMap",
+                    b"GDepth:",
+                )
+            ):
+                raise GainMapError(
+                    "Unqualified camera auxiliary XMP."
+                )
+
+        elif marker == 0xe2 and packet.startswith(MPF):
+            mpf_count += 1
+
+        elif (marker, packet) in camera_segments:
+            continue
+
+        else:
+            raise GainMapError(
+                "Unqualified application segment in camera container."
+            )
+
+    if (
+        exif_count != 1
+        or mpf_count != 1
+        or xmp_count != (1 if camera == "dji" else 0)
+    ):
+        raise GainMapError(
+            "Unexpected camera metadata segment inventory."
+        )
+
+    segment, base, order, primary, secondary, table = (
+        _mp_index_with_offset(
+            data,
+            segments,
+            gopro_thumbnail=camera == "gopro",
+            dji_thumbnail=camera == "dji",
+        )
+    )
+
+    if order != (">" if camera == "gopro" else "<"):
+        raise GainMapError("Unexpected camera MPF byte order.")
+
+    start = base + secondary[2]
+    stop = start + secondary[1]
+
+    if (
+        not end <= start < stop
+        or stop != len(data)
+    ):
+        raise GainMapError(
+            "Dependent MPF references disagree with file boundaries."
+        )
+
+    appended = data[start:stop]
+    secondary_end, secondary_segments = scan(appended)
+
+    if any(
+        0xe0 <= item.marker <= 0xef or item.marker == 0xfe
+        for item in secondary_segments
+    ):
+        raise GainMapError(
+            "Unqualified secondary JPEG metadata."
+        )
+
+    secondary_jpeg = appended[:secondary_end]
+
+    if camera == "gopro":
+        if (
+            start != end
+            or secondary_end != len(appended)
+            or primary[1] not in (end, end + 40263)
+            or primary[1] > len(data)
+        ):
+            raise GainMapError(
+                "Unqualified GoPro JPEG boundaries."
+            )
+
+    else:
+        if (
+            start % 4096
+            or secondary[1] % 4096
+            or not 0 <= start - end <= 4097
+            or not 0 <= len(appended) - secondary_end < 4096
+            or primary[1] not in (end, start - 2)
+            or any(data[end:start])
+            or any(appended[secondary_end:])
+        ):
+            raise GainMapError(
+                "Unqualified DJI JPEG alignment or padding."
+            )
+
+    primary_header = header(data[:end])
+    secondary_header = header(secondary_jpeg)
+
+    if not primary_header or not secondary_header:
+        raise GainMapError(
+            "Cannot determine dependent-thumbnail dimensions."
+        )
+
+    expected_secondary = (
+        (960, 840)
+        if camera == "gopro"
+        else (1280, 720)
+    )
+
+    if (
+        secondary_header.width,
+        secondary_header.height,
+    ) != expected_secondary:
+        raise GainMapError(
+            "Unqualified dependent-thumbnail geometry."
+        )
+
+    # Freeze the complete MPF packet apart from the three
+    # fields that necessarily change during reconstruction.
+    index = bytearray(payload(data, segment))
+    relative = base + table - segment.payload
+
+    for offset in (4, 20, 24):
+        struct.pack_into(
+            order + "I", index, relative + offset, 0
+        )
+
+    return {
+        "camera": camera,
+        "primary_end": end,
+        "primary_dimensions": (
+            primary_header.width,
+            primary_header.height,
+        ),
+        "secondary_dimensions": expected_secondary,
+        "secondary": secondary_jpeg,
+        "proprietary": tuple(camera_segments),
+        "index": bytes(index),
+        "mpf_packet": payload(data, segment),
+        "entry_table_relative": relative,
+        "byte_order": order,
+        "secondary_start": start,
+        "primary_length": primary[1],
+        "secondary_length": secondary[1],
+    }
+
+
+def dependent_thumbnail_resize_exif(packet, old_dimensions, new_dimensions):
+    """Update qualified EXIF image geometry without relocating TIFF data."""
+
+    if not packet.startswith(EXIF):
+        raise GainMapError("Missing camera EXIF packet.")
+
+    data = bytearray(packet[len(EXIF):])
+
+    order = {b"II": "<", b"MM": ">"}.get(bytes(data[:2]))
+
+    if order is None:
+        raise GainMapError("Invalid camera EXIF byte order.")
+
+    def unpack(fmt, offset):
+        size = struct.calcsize(order + fmt)
+
+        if offset < 0 or offset + size > len(data):
+            raise GainMapError("Invalid camera EXIF offset.")
+
+        return struct.unpack_from(order + fmt, data, offset)
+
+    magic, ifd0 = unpack("HI", 2)
+
+    if magic != 42 or ifd0 < 8:
+        raise GainMapError("Invalid camera EXIF header.")
+
+    def entries(offset):
+        if offset < 8:
+            raise GainMapError("Invalid camera EXIF directory.")
+
+        count, = unpack("H", offset)
+
+        end = offset + 2 + count * 12 + 4
+
+        if end > len(data):
+            raise GainMapError("Truncated camera EXIF directory.")
+
+        found = {}
+
+        for index in range(count):
+            position = offset + 2 + index * 12
+
+            tag, kind, length = unpack("HHI", position)
+
+            if tag in found:
+                raise GainMapError("Duplicate camera EXIF tag.")
+
+            found[tag] = (kind, length, position + 8)
+
+        return found
+
+    primary = entries(ifd0)
+
+    def integer(entry):
+        kind, count, offset = entry
+
+        if count != 1 or kind not in (3, 4):
+            raise GainMapError("Unqualified camera EXIF integer.")
+
+        fmt = "H" if kind == 3 else "I"
+
+        return unpack(fmt, offset)[0], fmt, offset
+
+    if 0x0112 not in primary:
+        raise GainMapError("Camera EXIF orientation is unavailable.")
+
+    orientation, _, _ = integer(primary[0x0112])
+
+    if orientation != 1:
+        raise GainMapError(
+            "Dependent-thumbnail Resize requires normal EXIF orientation."
+        )
+
+    if 0x8769 not in primary:
+        raise GainMapError("Camera ExifIFD pointer is missing.")
+
+    exif_offset, _, _ = integer(primary[0x8769])
+
+    exif = entries(exif_offset)
+
+    def update(directory, tag, old, new, *, required=False):
+        if tag not in directory:
+            if required:
+                raise GainMapError(
+                    "Required camera EXIF image dimension is missing."
+                )
+            return
+
+        value, fmt, position = integer(directory[tag])
+
+        if value != old:
+            raise GainMapError(
+                "Camera EXIF dimension disagrees with primary JPEG."
+            )
+
+        maximum = 65535 if fmt == "H" else 4294967295
+
+        if not 0 < new <= maximum:
+            raise GainMapError("Camera EXIF dimension exceeds field capacity.")
+
+        struct.pack_into(order + fmt, data, position, new)
+
+    old_w, old_h = old_dimensions
+    new_w, new_h = new_dimensions
+
+    update(primary, 0x0100, old_w, new_w)
+    update(primary, 0x0101, old_h, new_h)
+
+    update(exif, 0xa002, old_w, new_w, required=True)
+    update(exif, 0xa003, old_h, new_h, required=True)
+
+    return EXIF + bytes(data)
+
+
+def require_proportional_thumbnail_resize(old_dimensions, new_dimensions):
+    """Allow proportional geometry with at most normal pixel rounding."""
+
+    old_w, old_h = old_dimensions
+    new_w, new_h = new_dimensions
+
+    if min(old_w, old_h, new_w, new_h) <= 0:
+        raise GainMapError("Invalid dependent-thumbnail Resize geometry.")
+
+    # Permit ordinary integer rounding of the shorter axis.
+    discrepancy = abs(new_w * old_h - new_h * old_w)
+
+    if discrepancy > max(old_w, old_h):
+        raise GainMapError(
+            "Dependent-thumbnail Resize must retain the original aspect ratio."
+        )
+
+
+def rebuild_dependent_thumbnail_mpf(
+    source_data, encoded_primary, *, observed=None,
+    proportional_resize=False,
+):
+    """Reassemble a same-geometry JPEG derivative.
+
+    Retain the original application packets and dependent JPEG.
+    Only the primary image encoding and MPF size/offset fields change.
+    """
+    if observed is None:
+        observed = inspect_dependent_thumbnail_mpf(source_data)
+
+    source_end, source_segments = scan(source_data)
+    encoded_end, encoded_segments = scan(encoded_primary)
+
+    if encoded_end != len(encoded_primary):
+        raise GainMapError(
+            "Encoded primary contains unexpected trailing data."
+        )
+
+    encoded_header = header(encoded_primary)
+
+    dimensions = (
+        encoded_header.width,
+        encoded_header.height,
+    )
+
+    if proportional_resize:
+        require_proportional_thumbnail_resize(
+            observed["primary_dimensions"],
+            dimensions,
+        )
+    elif dimensions != observed["primary_dimensions"]:
+        raise GainMapError(
+            "Dependent-thumbnail reconstruction requires unchanged geometry."
+        )
+
+    # Remove encoder-generated application segments. Restore
+    # the exact original metadata packets instead.
+    clean = encoded_primary
+
+    for segment in reversed(encoded_segments):
+        if 0xe0 <= segment.marker <= 0xef or segment.marker == 0xfe:
+            clean = clean[:segment.start] + clean[segment.end:]
+
+    original_apps = []
+
+    for segment in source_segments:
+        if not 0xe0 <= segment.marker <= 0xef:
+            continue
+
+        packet = payload(source_data, segment)
+
+        if (
+            proportional_resize
+            and segment.marker == 0xe1
+            and packet.startswith(EXIF)
+        ):
+            packet = dependent_thumbnail_resize_exif(
+                packet,
+                observed["primary_dimensions"],
+                dimensions,
+            )
+
+            original_apps.append(
+                bytes((255, segment.marker))
+                + (len(packet) + 2).to_bytes(2, "big")
+                + packet
+            )
+
+        else:
+            original_apps.append(
+                source_data[segment.start:segment.end]
+            )
+
+    original_apps = b"".join(original_apps)
+
+    primary = clean[:2] + original_apps + clean[2:]
+
+    end, segments = scan(primary)
+
+    if end != len(primary):
+        raise GainMapError(
+            "Reconstructed primary JPEG is invalid."
+        )
+
+    camera = observed["camera"]
+
+    segment, base, order, _, _, table = (
+        _mp_index_with_offset(
+            primary,
+            segments,
+            gopro_thumbnail=camera == "gopro",
+            dji_thumbnail=camera == "dji",
+        )
+    )
+
+    secondary = observed["secondary"]
+
+    if camera == "dji":
+        # Match the observed camera convention: align the
+        # second SOI, leave two bytes outside the declared
+        # primary size, and align the secondary allocation.
+        start = ((end + 2 + 4095) // 4096) * 4096
+        primary_length = start - 2
+
+        secondary_length = (
+            (len(secondary) + 4095) // 4096
+        ) * 4096
+
+    else:
+        start = end
+        primary_length = end
+        secondary_length = len(secondary)
+
+    updated = bytearray(primary)
+
+    for offset, value in (
+        (4, primary_length),
+        (20, secondary_length),
+        (24, start - base),
+    ):
+        struct.pack_into(
+            order + "I",
+            updated,
+            base + table + offset,
+            value,
+        )
+
+    result = (
+        bytes(updated)
+        + b"\0" * (start - end)
+        + secondary
+        + b"\0" * (secondary_length - len(secondary))
+    )
+
+    verify_dependent_thumbnail_mpf(
+        source_data,
+        result,
+        original=observed,
+        resized_dimensions=dimensions if proportional_resize else None,
+    )
+
+    return result
+
+
+def verify_dependent_thumbnail_mpf(
+    source_data, result, *, original=None,
+    resized_dimensions=None,
+):
+    """Verify complete same-geometry camera container preservation."""
+
+    if original is None:
+        original = inspect_dependent_thumbnail_mpf(source_data)
+
+    actual = inspect_dependent_thumbnail_mpf(result)
+
+    expected_dimensions = original["primary_dimensions"]
+
+    if resized_dimensions is not None:
+        expected_dimensions = tuple(resized_dimensions)
+
+        require_proportional_thumbnail_resize(
+            original["primary_dimensions"],
+            expected_dimensions,
+        )
+
+    if actual["primary_dimensions"] != expected_dimensions:
+        raise GainMapError(
+            "Dependent-thumbnail primary geometry differs from review."
+        )
+
+    for field in (
+        "camera",
+        "secondary_dimensions",
+        "secondary",
+        "proprietary",
+        "index",
+    ):
+        if actual[field] != original[field]:
+            raise GainMapError(
+                "Dependent-thumbnail preservation failed: " + field
+            )
+
+    def application_packets(data):
+        _, segments = scan(data)
+
+        return [
+            (segment.marker, payload(data, segment))
+            for segment in segments
+            if 0xe0 <= segment.marker <= 0xef
+            and not (
+                segment.marker == 0xe2
+                and payload(data, segment).startswith(MPF)
+            )
+        ]
+
+    expected_packets = application_packets(source_data)
+
+    if resized_dimensions is not None:
+        expected_packets = [
+            (
+                marker,
+                dependent_thumbnail_resize_exif(
+                    packet,
+                    original["primary_dimensions"],
+                    expected_dimensions,
+                )
+                if marker == 0xe1 and packet.startswith(EXIF)
+                else packet,
+            )
+            for marker, packet in expected_packets
+        ]
+
+    if expected_packets != application_packets(result):
+        raise GainMapError(
+            "Complete camera application metadata was not preserved."
+        )
+
+    if actual["camera"] == "gopro":
+        if actual["primary_length"] != actual["primary_end"]:
+            raise GainMapError(
+                "GoPro primary MPF length is not normalized."
+            )
+
+    elif actual["camera"] == "dji":
+        if actual["primary_length"] != actual["secondary_start"] - 2:
+            raise GainMapError(
+                "DJI primary MPF allocation is invalid."
+            )
 
 
 def _validate_motion_video(video):
@@ -1615,20 +2231,15 @@ def _update_gainmap_xmp_length(packet, old_gain_length, new_gain_length):
     raise GainMapError("Ambiguous gain-map XMP length.")
 
 
-def plan(source, operation, reported_auxiliary=False, *, allow_primary_reencode=False):
-    data = protected_read(source)
+def plan(source, operation, reported_auxiliary=False, *,
+         allow_primary_reencode=False, data=None):
+    if data is None:
+        data = protected_read(source)
+
     end, segments = scan(data)
 
-    xmp_seg = locate(data, segments, 0xe1, XMP)
-    xmp_pkt = payload(data, xmp_seg, XMP) if xmp_seg else b""
-
-    has_markers = (
-        any(
-            locate(data, segments, marker, prefix) is not None
-            for marker, prefix in ((0xe2, MPF), (0xe2, ISO))
-        )
-        or b"Container:Directory" in xmp_pkt
-        or b"MicroVideo" in xmp_pkt
+    has_markers = jpeg_primary_has_auxiliary_content(
+        data, segments
     )
 
     if end == len(data) and not has_markers:
@@ -1947,6 +2558,50 @@ def gain_fallback_mae(original, transformed, operation, workspace):
     return error
 
 
+def _reencode_jpeg_pixels(data, application, arguments, workspace, basename):
+    """Encode JPEG pixels and restore qualified application segments."""
+
+    encoded = _magick_gain(
+        data,
+        [
+            *arguments,
+            "-strip",
+            "-quality",
+            str(GAIN_REENCODE_QUALITY),
+            "jpeg:-",
+        ],
+        workspace,
+        basename,
+    )
+
+    end, segments = scan(encoded)
+
+    if end != len(encoded):
+        raise GainMapError(
+            "Re-encoded JPEG has an unexpected trailer."
+        )
+
+    for segment in reversed(segments):
+        if 0xe0 <= segment.marker <= 0xef:
+            encoded = (
+                encoded[:segment.start]
+                + encoded[segment.end:]
+            )
+
+    encoded = (
+        encoded[:2]
+        + b"".join(application)
+        + encoded[2:]
+    )
+
+    if scan(encoded)[0] != len(encoded):
+        raise GainMapError(
+            "Reconstructed JPEG is incomplete."
+        )
+
+    return encoded
+
+
 def reencode_gainmap(data, operation, workspace):
     """Transform only a gain-map JPEG, preserving qualified APP metadata."""
 
@@ -1980,46 +2635,13 @@ def reencode_gainmap(data, operation, workspace):
 
         application.append(data[segment.start:segment.end])
 
-    encoded = _magick_gain(
+    encoded = _reencode_jpeg_pixels(
         data,
-        [
-            *_GAIN_D4_MAGICK[operation],
-            "-strip",
-            "-quality",
-            str(GAIN_REENCODE_QUALITY),
-            "jpeg:-",
-        ],
+        application,
+        _GAIN_D4_MAGICK[operation],
         workspace,
         "gain-input.jpg",
     )
-
-    encoded_end, encoded_segments = scan(encoded)
-
-    if encoded_end != len(encoded):
-        raise GainMapError(
-            "Re-encoded gain map has an unexpected trailer."
-        )
-
-    # Remove encoder-generated APP metadata and restore the
-    # qualified source APP segments, including gain-map XMP,
-    # ISO parameters, minimal version-only MPF, and applicable ICC.
-    for segment in reversed(encoded_segments):
-        if 0xe0 <= segment.marker <= 0xef:
-            encoded = (
-                encoded[:segment.start]
-                + encoded[segment.end:]
-            )
-
-    encoded = (
-        encoded[:2]
-        + b"".join(application)
-        + encoded[2:]
-    )
-
-    if scan(encoded)[0] != len(encoded):
-        raise GainMapError(
-            "Reconstructed gain-map JPEG is incomplete."
-        )
 
     output_header = header(encoded)
 
@@ -2074,43 +2696,13 @@ def reencode_primary(data, operation, workspace, *, samsung_sef=False):
             continue
         application.append(data[segment.start:segment.end])
 
-    encoded = _magick_gain(
+    encoded = _reencode_jpeg_pixels(
         data,
-        [
-            *_GAIN_D4_MAGICK[operation],
-            "-strip",
-            "-quality",
-            str(GAIN_REENCODE_QUALITY),
-            "jpeg:-",
-        ],
+        application,
+        _GAIN_D4_MAGICK[operation],
         workspace,
         "primary-input.jpg",
     )
-
-    encoded_end, encoded_segments = scan(encoded)
-
-    if encoded_end != len(encoded):
-        raise GainMapError(
-            "Re-encoded primary JPEG has an unexpected trailer."
-        )
-
-    for segment in reversed(encoded_segments):
-        if 0xe0 <= segment.marker <= 0xef:
-            encoded = (
-                encoded[:segment.start]
-                + encoded[segment.end:]
-            )
-
-    encoded = (
-        encoded[:2]
-        + b"".join(application)
-        + encoded[2:]
-    )
-
-    if scan(encoded)[0] != len(encoded):
-        raise GainMapError(
-            "Reconstructed primary JPEG is incomplete."
-        )
 
     output_header = header(encoded)
 
@@ -2139,6 +2731,352 @@ def reencode_primary(data, operation, workspace, *, samsung_sef=False):
 
     checkpoint()
     return encoded
+
+
+def inspect_hdr_resize(data, *, allow_c2pa_removal=False):
+    """Qualify a still Ultra HDR JPEG for proportional Resize."""
+
+    observed = inspect_container_full(
+        data,
+        allow_iso_xmp_reconcile=False,
+    )
+
+    layout = observed.layout
+
+    if (
+        layout.gain is None
+        or layout.video
+        or layout.sef_suffix
+        or layout.container_type != "ultrahdr"
+    ):
+        raise GainMapError(
+            "HDR Resize requires a qualified still Ultra HDR JPEG."
+        )
+
+    for stream in (layout.primary, layout.gain):
+        _, segments = scan(stream)
+
+        if not allow_c2pa_removal and any(
+            segment.marker == 0xeb
+            and _is_c2pa_app11(payload(stream, segment))
+            for segment in segments
+        ):
+            raise GainMapError(
+                "HDR Resize requires approval to remove invalidated C2PA Content Credentials."
+            )
+
+    _, primary_segments = scan(layout.primary)
+
+    primary_exif = locate(
+        layout.primary, primary_segments, 0xe1, EXIF
+    )
+
+    if primary_exif is not None:
+        # Reuse the qualified dimension-field updater introduced
+        # for dependent-thumbnail proportional Resize.
+        original_dimensions = (
+            observed.base_header.width,
+            observed.base_header.height,
+        )
+
+        dependent_thumbnail_resize_exif(
+            payload(layout.primary, primary_exif),
+            original_dimensions,
+            original_dimensions,
+        )
+
+    return observed
+
+
+HDR_RESIZE_C2PA_DISCLOSURE = (
+    "C2PA Content Credentials are invalidated by transformation "
+    "and will be removed from the new image. The original file "
+    "is unchanged."
+)
+
+
+def hdr_resize_gain_dimensions(observed, dimensions):
+    """Calculate proportional gain-map sampling dimensions."""
+
+    width, height = dimensions
+
+    old_width = observed.base_header.width
+    old_height = observed.base_header.height
+
+    return (
+        max(
+            1,
+            (
+                observed.gain_header.width * width
+                + old_width // 2
+            ) // old_width,
+        ),
+        max(
+            1,
+            (
+                observed.gain_header.height * height
+                + old_height // 2
+            ) // old_height,
+        ),
+    )
+
+
+def hdr_resize_authorization(
+    data, observed, dimensions, geometry, resize_filter,
+):
+    """Freeze the qualified HDR representation and reviewed geometry."""
+
+    if resize_filter not in ("auto", "Lanczos", "Cubic", "Point"):
+        raise GainMapError("Unsupported HDR Resize filter.")
+
+    if any(flag in geometry for flag in ("!", "^", "@", "+", "-")):
+        raise GainMapError(
+            "HDR Resize requires proportional geometry."
+        )
+
+    dimensions = tuple(dimensions)
+
+    original = (
+        observed.base_header.width,
+        observed.base_header.height,
+    )
+
+    require_proportional_thumbnail_resize(
+        original, dimensions
+    )
+
+    gain_dimensions = hdr_resize_gain_dimensions(
+        observed, dimensions
+    )
+
+    width, height = dimensions
+    gain_width, gain_height = gain_dimensions
+
+    if (
+        gain_width > width
+        or gain_height > height
+        or abs(width * gain_height - height * gain_width)
+        > max(width, height)
+    ):
+        raise GainMapError(
+            "Planned HDR gain-map geometry is unsupported."
+        )
+
+    base = observed.layout.primary
+    _, segments = scan(base)
+
+    exif = locate(base, segments, 0xe1, EXIF)
+
+    if exif is not None:
+        dependent_thumbnail_resize_exif(
+            payload(base, exif),
+            original,
+            dimensions,
+        )
+
+    c2pa_removed = any(
+        segment.marker == 0xeb
+        and _is_c2pa_app11(payload(base, segment))
+        for segment in segments
+    )
+
+    return {
+        "source_sha256": digest(data),
+        "representation": observed.representation,
+        "base_dimensions": list(dimensions),
+        "gain_dimensions": list(gain_dimensions),
+        "geometry": geometry,
+        "resize_filter": resize_filter,
+        "c2pa_removed": c2pa_removed,
+    }
+
+
+def resize_hdr_jpeg(
+    data, dimensions, workspace, *,
+    resize_filter="auto",
+    allow_c2pa_removal=False,
+):
+    """Resize a qualified still HDR primary and its gain map together."""
+
+    checkpoint()
+
+    if resize_filter not in ("auto", "Lanczos", "Cubic", "Point"):
+        raise GainMapError("Unsupported HDR Resize filter.")
+
+    observed = inspect_hdr_resize(
+        data,
+        allow_c2pa_removal=allow_c2pa_removal,
+    )
+
+    layout = observed.layout
+
+    base = layout.primary
+    gain = layout.gain
+
+    old_dimensions = (
+        observed.base_header.width,
+        observed.base_header.height,
+    )
+
+    dimensions = tuple(dimensions)
+
+    require_proportional_thumbnail_resize(
+        old_dimensions,
+        dimensions,
+    )
+
+    width, height = dimensions
+
+    gain_dimensions = hdr_resize_gain_dimensions(
+        observed, dimensions
+    )
+
+    filters = (
+        [] if resize_filter == "auto"
+        else ["-filter", resize_filter]
+    )
+
+    def encode(stream, target, basename, *, primary):
+        _, segments = scan(stream)
+
+        application = []
+
+        for segment in segments:
+            if not 0xe0 <= segment.marker <= 0xef:
+                continue
+
+            packet = payload(stream, segment)
+
+            if (
+                segment.marker == 0xeb
+                and _is_c2pa_app11(packet)
+            ):
+                if not allow_c2pa_removal:
+                    raise GainMapError(
+                        "C2PA removal was not approved."
+                    )
+                continue
+
+            if not primary:
+                if (
+                    packet.startswith(EXIF)
+                    and not _is_minimal_gain_exif(packet)
+                ) or (
+                    packet.startswith(MPF)
+                    and not _is_minimal_gain_mpf(packet)
+                ):
+                    raise GainMapError(
+                        "Unsupported gain-map metadata relocation."
+                    )
+
+            application.append(
+                stream[segment.start:segment.end]
+            )
+
+        result = _reencode_jpeg_pixels(
+            stream,
+            application,
+            [
+                *filters,
+                "-resize",
+                f"{target[0]}x{target[1]}!",
+            ],
+            workspace,
+            basename,
+        )
+
+        actual = header(result)
+
+        if (actual.width, actual.height) != target:
+            raise GainMapError(
+                "HDR JPEG Resize produced incorrect dimensions."
+            )
+
+        return result
+
+    new_base = encode(
+        base,
+        dimensions,
+        "resize-primary-input.jpg",
+        primary=True,
+    )
+
+    new_gain = encode(
+        gain,
+        gain_dimensions,
+        "resize-gain-input.jpg",
+        primary=False,
+    )
+
+    validate_gainmap_geometry(
+        header(new_base),
+        header(new_gain),
+    )
+
+    # Correct EXIF dimensions without passing stale MPF
+    # references or container-directory packets to ExifTool.
+    _, segments = scan(new_base)
+
+    exif = locate(
+        new_base, segments, 0xe1, EXIF
+    )
+
+    if exif is not None:
+        packet = dependent_thumbnail_resize_exif(
+            payload(new_base, exif),
+            old_dimensions,
+            dimensions,
+        )
+
+        new_base = (
+            new_base[:exif.start]
+            + b"\xff\xe1"
+            + struct.pack(">H", len(packet) + 2)
+            + packet
+            + new_base[exif.end:]
+        )
+
+        # Preserve the embedded thumbnail and all remaining
+        # EXIF bytes. Only qualified primary dimensions change.
+
+    result = rebuild(
+        new_base,
+        new_gain,
+        len(gain),
+        layout=layout,
+    )
+
+    approved = {
+        "representation": observed.representation,
+        "base_dimensions": list(dimensions),
+        "gain_dimensions": list(gain_dimensions),
+        "metadata": [
+            list(value)
+            for value in metadata_signature(base, gain)
+        ],
+        "motion_length": 0,
+        "motion_sha256": None,
+        "samsung_sef": False,
+        "iso_xmp_reconciled": False,
+    }
+
+    verify(result, approved)
+
+    # Reuse the existing cancellable file-backed JPEG decoder.
+    for label, stream in (
+        ("primary", new_base),
+        ("gain", new_gain),
+    ):
+        _magick_gain(
+            stream,
+            ["null:"],
+            workspace,
+            f"resize-verify-{label}.jpg",
+        )
+
+    checkpoint()
+
+    return result
 
 
 def transform_jpeg(data, operation, workspace, copy="all"):

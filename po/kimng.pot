@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: KIMng development\n"
 "Report-Msgid-Bugs-To: https://github.com/codesterribly/kim6/issues\n"
-"POT-Creation-Date: 2026-12-08 17:26+0000\n"
+"POT-Creation-Date: 2026-12-08 22:18+0000\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -16,7 +16,7 @@ msgstr ""
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
 
-#: src/bin/kim_compress_core.py:735
+#: src/bin/kim_compress_core.py:797
 msgid "(adjusted)"
 msgstr ""
 
@@ -50,7 +50,7 @@ msgstr ""
 msgid "720p • Smallest file • MP4"
 msgstr ""
 
-#: src/bin/kim_compress_core.py:756
+#: src/bin/kim_compress_core.py:818
 msgid "AVIF lossy quality:"
 msgstr ""
 
@@ -66,7 +66,7 @@ msgstr ""
 msgid "AVIF · Small (640 px)"
 msgstr ""
 
-#: src/bin/kim_all:251
+#: src/bin/kim_all:136
 msgid "About KIMng"
 msgstr ""
 
@@ -78,6 +78,10 @@ msgstr ""
 msgid "Add watermark…"
 msgstr ""
 
+#: src/bin/kim_extensions_dialog.py:627
+msgid "All statuses"
+msgstr ""
+
 #: src/bin/kim_contactsheet_dialog.py:73
 msgid "Auto (recommended)"
 msgstr ""
@@ -86,11 +90,11 @@ msgstr ""
 msgid "Auto-rotate using EXIF"
 msgstr ""
 
-#: src/bin/kim_compress_core.py:741
+#: src/bin/kim_compress_core.py:803
 msgid "Automatic"
 msgstr ""
 
-#: src/bin/kim_compress_core.py:742
+#: src/bin/kim_compress_core.py:804
 msgid "Baseline"
 msgstr ""
 
@@ -102,7 +106,7 @@ msgstr ""
 msgid "Bytes saved:"
 msgstr ""
 
-#: src/bin/kim_ui.py:23
+#: src/bin/kim_ui.py:34
 msgid "Camera Timezone"
 msgstr ""
 
@@ -118,7 +122,7 @@ msgstr ""
 msgid "Cancelled files:"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:791
+#: src/bin/kim_extensions_dialog.py:1216
 msgid "Cancelling inspection…"
 msgstr ""
 
@@ -138,27 +142,31 @@ msgstr ""
 msgid "Captions beneath each image"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:320
+#: src/bin/kim_extensions_dialog.py:341
 msgid "Change destination"
+msgstr ""
+
+#: src/bin/kim_ui.py:23
+msgid "Check extensions"
 msgstr ""
 
 #: src/kim_metadataorganize.desktop.in:48
 msgid "Check extensions…"
 msgstr ""
 
-#: src/bin/kim_ui.py:24
+#: src/bin/kim_ui.py:35
 msgid "Choose which dates inside the image to update. This doesn't change the file's modification date unless you also select that operation."
 msgstr ""
 
-#: src/bin/kim_ui.py:26
+#: src/bin/kim_ui.py:37
 msgid "Color Profile / sRGB"
 msgstr ""
 
-#: src/bin/kim_ui.py:26
+#: src/bin/kim_ui.py:37
 msgid "Color profiles tell applications how colors should appear. sRGB is a good choice for web sharing and general compatibility. KIMng converts colors using the original profile when available."
 msgstr ""
 
-#: src/bin/kim_all:152
+#: src/kim_metadataorganize.desktop.in:18
 msgid "Compare metadata"
 msgstr ""
 
@@ -182,7 +190,7 @@ msgstr ""
 msgid "Compressing selected images…"
 msgstr ""
 
-#: src/bin/kim_ui.py:27
+#: src/bin/kim_ui.py:38
 msgid "Compression Quality"
 msgstr ""
 
@@ -198,7 +206,7 @@ msgstr ""
 msgid "Compression failed"
 msgstr ""
 
-#: src/bin/kim_compress_core.py:752
+#: src/bin/kim_compress_core.py:814
 msgid "Compression level:"
 msgstr ""
 
@@ -270,16 +278,13 @@ msgstr ""
 msgid "Convert to WebP"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:62
+#: src/bin/kim_extensions_dialog.py:62 src/bin/kim_extensions_dialog.py:628
+#: src/bin/kim_extensions_dialog.py:875
 msgid "Correct"
 msgstr ""
 
-#: src/bin/kim_all:263
+#: src/bin/kim_all:148
 msgid "Could not open the KIMng license."
-msgstr ""
-
-#: src/bin/kim_all:206
-msgid "Could not open the metadata application. Check the diagnostic below and reinstall KIMng if an installed component is missing."
 msgstr ""
 
 #: src/kim_createpublish.desktop.in:28
@@ -330,15 +335,15 @@ msgstr ""
 msgid "Crop image…"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:289
+#: src/bin/kim_extensions_dialog.py:308
 msgid "Current"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:573
-msgid "Current extension"
+#: src/bin/kim_extensions_dialog.py:647
+msgid "Current suffix"
 msgstr ""
 
-#: src/bin/kim_compress_core.py:223 src/bin/kim_compress_core.py:734
+#: src/bin/kim_compress_core.py:223 src/bin/kim_compress_core.py:796
 msgid "Custom"
 msgstr ""
 
@@ -346,20 +351,20 @@ msgstr ""
 msgid "Custom per-image captions"
 msgstr ""
 
-#: src/bin/kim_ui.py:24
+#: src/bin/kim_ui.py:35
 msgid "Date Fields / All Dates"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:572
+#: src/bin/kim_extensions_dialog.py:646
 msgid "Detected format"
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:787 src/bin/kim_extensions_dialog.py:1084
+msgid "Discovering selected files…"
 msgstr ""
 
 #: src/kim_locationgps.desktop.in:18
 msgid "Edit GPS metadata…"
-msgstr ""
-
-#: src/bin/kim_all:153
-msgid "Edit metadata"
 msgstr ""
 
 #: src/kim_metadataorganize.desktop.in:23
@@ -370,7 +375,8 @@ msgstr ""
 msgid "Embedded caption"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:62
+#: src/bin/kim_extensions_dialog.py:62 src/bin/kim_extensions_dialog.py:629
+#: src/bin/kim_extensions_dialog.py:875
 msgid "Extension mismatch"
 msgstr ""
 
@@ -394,7 +400,7 @@ msgstr ""
 msgid "Failed files (first 10):"
 msgstr ""
 
-#: src/bin/kim_album_dialog.py:79 src/bin/kim_extensions_dialog.py:571
+#: src/bin/kim_album_dialog.py:79 src/bin/kim_extensions_dialog.py:645
 msgid "Filename"
 msgstr ""
 
@@ -414,6 +420,10 @@ msgstr ""
 msgid "Files successfully processed:"
 msgstr ""
 
+#: src/bin/kim_extensions_dialog.py:816
+msgid "Filter inspection status"
+msgstr ""
+
 #: src/kim_cropresizerotateflipflop.desktop.in:68
 msgid "Flip vertically"
 msgstr ""
@@ -422,16 +432,12 @@ msgstr ""
 msgid "Flop horizontally"
 msgstr ""
 
-#: src/bin/kim_ui.py:27
+#: src/bin/kim_ui.py:38
 msgid "Higher quality generally preserves more detail but creates larger files. Lower quality generally makes smaller files but may lose detail. Results vary by image and format."
 msgstr ""
 
-#: src/bin/kim_contactsheet_dialog.py:68 src/bin/kim_ui.py:22
+#: src/bin/kim_contactsheet_dialog.py:68 src/bin/kim_ui.py:33
 msgid "Image Capture Date"
-msgstr ""
-
-#: src/bin/kim_all:544
-msgid "Image selection inspection returned no result. Reinstall KIMng if the problem persists."
 msgstr ""
 
 #: src/bin/kim_album_dialog.py:90
@@ -442,27 +448,40 @@ msgstr ""
 msgid "Include image capture date"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:561
-msgid "Inspecting selected images…"
+#: src/bin/kim_extensions_dialog.py:1111
+msgid "Inspecting: "
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:73
+#: src/bin/kim_extensions_dialog.py:1086 src/bin/kim_extensions_dialog.py:1162
+msgid "Inspection could not be completed."
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:73 src/bin/kim_extensions_dialog.py:631
+#: src/bin/kim_extensions_dialog.py:639
 msgid "Inspection failure"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:601
+#: src/bin/kim_extensions_dialog.py:618
+msgid "Inspection interrupted."
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:795
+msgid "Inspection progress"
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:947
 msgid "Inspection uses file content. Unknown formats are not necessarily corrupt."
 msgstr ""
 
-#: src/bin/kim_compress_core.py:749
+#: src/bin/kim_compress_core.py:811
 msgid "JPEG Huffman optimization:"
 msgstr ""
 
-#: src/bin/kim_compress_core.py:748
+#: src/bin/kim_compress_core.py:810
 msgid "JPEG encoding mode:"
 msgstr ""
 
-#: src/bin/kim_compress_core.py:747
+#: src/bin/kim_compress_core.py:809
 msgid "JPEG quality:"
 msgstr ""
 
@@ -482,7 +501,7 @@ msgstr ""
 msgid "KIMng"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:555 src/bin/kim_extensions_dialog.py:844
+#: src/bin/kim_extensions_dialog.py:781 src/bin/kim_extensions_dialog.py:1274
 msgid "KIMng - Check extensions"
 msgstr ""
 
@@ -542,11 +561,15 @@ msgstr ""
 msgid "KIMng - Web Export"
 msgstr ""
 
-#: src/bin/kim_ui.py:32
+#: src/bin/kim_ui.py:25
+msgid "KIMng identifies formats from file content, not filename extensions. Search or filter the results to find specific images. Review Changes includes every extension mismatch, regardless of the current filter. Corrected copies keep the original image content. Original files are not overwritten. Unknown formats are not necessarily corrupt."
+msgstr ""
+
+#: src/bin/kim_ui.py:43
 msgid "KIMng saves new files without replacing existing ones. If a filename is taken, it adds a number. The final name is checked again when saving."
 msgstr ""
 
-#: src/bin/kim_ui.py:33
+#: src/bin/kim_ui.py:44
 msgid "KIMng uses Photoshop's saved composite when available, or ImageMagick's best-effort reconstruction. Complex layers and effects may look different. Your original PSD is never modified."
 msgstr ""
 
@@ -574,7 +597,7 @@ msgstr ""
 msgid "Medium"
 msgstr ""
 
-#: src/bin/kim_compress_core.py:745
+#: src/bin/kim_compress_core.py:807
 msgid "No"
 msgstr ""
 
@@ -590,7 +613,7 @@ msgstr ""
 msgid "Not applicable (zero original size)"
 msgstr ""
 
-#: src/bin/kim_ui.py:29
+#: src/bin/kim_ui.py:40
 msgid "Optimize JPEG Huffman Coding"
 msgstr ""
 
@@ -598,11 +621,11 @@ msgstr ""
 msgid "Original total size:"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:279
+#: src/bin/kim_extensions_dialog.py:298
 msgid "Originals will be kept."
 msgstr ""
 
-#: src/bin/kim_ui.py:32
+#: src/bin/kim_ui.py:43
 msgid "Output Filename / Location"
 msgstr ""
 
@@ -622,7 +645,7 @@ msgstr ""
 msgid "PNG · Small (640 px)"
 msgstr ""
 
-#: src/bin/kim_ui.py:33
+#: src/bin/kim_ui.py:44
 msgid "PSD Compatibility"
 msgstr ""
 
@@ -634,23 +657,19 @@ msgstr ""
 msgid "Percentage saved:"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:290
-msgid "Planned"
-msgstr ""
-
-#: src/bin/kim_compress_core.py:743
+#: src/bin/kim_compress_core.py:805
 msgid "Progressive"
 msgstr ""
 
-#: src/bin/kim_ui.py:28
+#: src/bin/kim_ui.py:39
 msgid "Progressive JPEG"
 msgstr ""
 
-#: src/bin/kim_all:194
-msgid "Python 3 with PySide6 is required. Install PySide6 for the python3 on PATH, then try again."
+#: src/bin/kim_extensions_dialog.py:309
+msgid "Proposed"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:378 src/bin/kim_extensions_dialog.py:385
+#: src/bin/kim_extensions_dialog.py:400 src/bin/kim_extensions_dialog.py:407
 msgid "Ready"
 msgstr ""
 
@@ -666,7 +685,7 @@ msgstr ""
 msgid "Reduce exact GPS location…"
 msgstr ""
 
-#: src/bin/kim_ui.py:31
+#: src/bin/kim_ui.py:42
 msgid "Remove All Metadata"
 msgstr ""
 
@@ -682,7 +701,7 @@ msgstr ""
 msgid "Remove metadata…"
 msgstr ""
 
-#: src/bin/kim_ui.py:31
+#: src/bin/kim_ui.py:42
 msgid "Removes embedded information such as camera details, dates, GPS, copyright and color profiles. Use the more specific removal options if you want to keep other information."
 msgstr ""
 
@@ -690,7 +709,7 @@ msgstr ""
 msgid "Rename images…"
 msgstr ""
 
-#: src/bin/kim_ui.py:25
+#: src/bin/kim_ui.py:36
 msgid "Reset from Settings"
 msgstr ""
 
@@ -698,11 +717,11 @@ msgstr ""
 msgid "Resize custom…"
 msgstr ""
 
-#: src/bin/kim_ui.py:30
+#: src/bin/kim_ui.py:41
 msgid "Resize to Fit / Exact Dimensions"
 msgstr ""
 
-#: src/bin/kim_ui.py:30
+#: src/bin/kim_ui.py:41
 msgid "Resize to Fit keeps the original proportions within your chosen dimensions. Exact Dimensions forces the specified width and height, which can stretch the image."
 msgstr ""
 
@@ -718,11 +737,11 @@ msgstr ""
 msgid "Resize to fit 1600 × 1600"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:347 src/bin/kim_extensions_dialog.py:763
+#: src/bin/kim_extensions_dialog.py:369 src/bin/kim_extensions_dialog.py:1192
 msgid "Review Changes"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:625
+#: src/bin/kim_extensions_dialog.py:967
 msgid "Review Changes…"
 msgstr ""
 
@@ -746,8 +765,16 @@ msgstr ""
 msgid "Run a recipe…"
 msgstr ""
 
-#: src/bin/kim_ui.py:28
+#: src/bin/kim_ui.py:39
 msgid "Saves JPEG images in multiple passes, so a partially downloaded image can appear before the full file arrives. It does not change image dimensions or the selected quality. File size may change slightly."
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:803
+msgid "Search filenames or paths…"
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:807
+msgid "Search images"
 msgstr ""
 
 #: src/bin/kim_extensions_dialog.py:42
@@ -756,14 +783,6 @@ msgstr ""
 
 #: src/bin/kim_extensions_dialog.py:33
 msgid "Select an ordinary file with no symlinks or hardlink aliases"
-msgstr ""
-
-#: src/bin/kim_all:163
-msgid "Select at least one image."
-msgstr ""
-
-#: src/bin/kim_all:159
-msgid "Select exactly two images to compare their metadata."
 msgstr ""
 
 #: src/kim_metadataorganize.desktop.in:33
@@ -776,6 +795,10 @@ msgstr ""
 
 #: src/kim_settingsabout.desktop.in:13
 msgid "Settings…"
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:811
+msgid "Show:"
 msgstr ""
 
 #: src/bin/kim_job.py:1140
@@ -798,47 +821,44 @@ msgstr ""
 msgid "Source changed during inspection"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:291
+#: src/bin/kim_extensions_dialog.py:310
 msgid "Source directory"
 msgstr ""
 
-#: src/bin/kim_compress_core.py:736
+#: src/bin/kim_compress_core.py:798
 msgid "Starting preset:"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:292 src/bin/kim_extensions_dialog.py:575
+#: src/bin/kim_extensions_dialog.py:311 src/bin/kim_extensions_dialog.py:649
 msgid "Status"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:574
-msgid "Suggested extension"
+#: src/bin/kim_extensions_dialog.py:648
+msgid "Suggested suffix"
 msgstr ""
 
-#: src/bin/kim_ui.py:22
+#: src/bin/kim_ui.py:33
 msgid "The date and time the image was taken, stored inside the image as metadata. This is different from the file's modification date."
 msgstr ""
 
-#: src/bin/kim_all:259
+#: src/bin/kim_all:144
 msgid "The installed license or xdg-open is unavailable."
 msgstr ""
 
-#: src/bin/kim_all:189
-msgid "The installed metadata component is missing or unreadable. Reinstall KIMng:"
-msgstr ""
-
-#: src/bin/kim_ui.py:23
+#: src/bin/kim_ui.py:34
 msgid "The timezone where the image was taken. If you don't know it, choose Unknown. KIMng won't guess based on your computer's timezone."
 msgstr ""
 
 #: src/bin/kim_extensions_dialog.py:68 src/bin/kim_extensions_dialog.py:71
+#: src/bin/kim_extensions_dialog.py:630
 msgid "Unknown or unsupported format"
 msgstr ""
 
-#: src/bin/kim_ui.py:42
+#: src/bin/kim_ui.py:53
 msgid "Use the current value from KIMng Settings for this batch instead of your custom value. The preview shows the value that will be applied."
 msgstr ""
 
-#: src/bin/kim_ui.py:25
+#: src/bin/kim_ui.py:36
 msgid "Use the value from KIMng Settings instead of a custom recipe value. Future changes in Settings will automatically apply to this recipe."
 msgstr ""
 
@@ -846,7 +866,7 @@ msgstr ""
 msgid "User Guide"
 msgstr ""
 
-#: src/bin/kim_ui.py:29
+#: src/bin/kim_ui.py:40
 msgid "Uses more efficient lossless coding of the JPEG's compressed data. It can reduce file size without changing the decoded image pixels or selected JPEG quality. It may take slightly longer to encode."
 msgstr ""
 
@@ -854,7 +874,7 @@ msgstr ""
 msgid "View GPS metadata"
 msgstr ""
 
-#: src/bin/kim_all:151
+#: src/kim_metadataorganize.desktop.in:13
 msgid "View metadata"
 msgstr ""
 
@@ -862,7 +882,7 @@ msgstr ""
 msgid "Warnings:"
 msgstr ""
 
-#: src/bin/kim_compress_core.py:754
+#: src/bin/kim_compress_core.py:816
 msgid "WebP lossy quality:"
 msgstr ""
 
@@ -878,7 +898,7 @@ msgstr ""
 msgid "WebP · Small (640 px)"
 msgstr ""
 
-#: src/bin/kim_compress_core.py:745
+#: src/bin/kim_compress_core.py:807
 msgid "Yes"
 msgstr ""
 
@@ -888,4 +908,16 @@ msgstr ""
 
 #: src/bin/kim_all:81
 msgid "required dependency is unavailable:"
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:1107
+msgid "{count:,} excluded"
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:424
+msgid "{count:,} extension corrections ready"
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:1095
+msgid "{inspected:,} of {total:,} files inspected; {mismatches:,} extension mismatches"
 msgstr ""

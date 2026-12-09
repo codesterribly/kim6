@@ -3557,14 +3557,14 @@ Legacy Bash progress dialogs, publication process monitoring,
 stage registries, filename-affix validation and saved-preference
 parsing are no longer dispatcher responsibilities.
 
-Extension checking retains a private invocation-scoped advisory
-directory for compatibility with shared source inspection. It
-does not initialize the former Bash publication or D-Bus progress
-lifecycle.
+Extension checking uses its native Python entry point.
+It does not initialize the former Bash advisory workspace,
+publication or D-Bus progress lifecycle.
 
-The metadata launcher retains installed companion checks and
-startup diagnostics. Intentional cancellation is not reported
-as an application-opening failure.
+The native metadata launcher performs action dependency
+qualification and reports component import or startup failures.
+Intentional cancellation is not reported as an application-opening
+failure.
 
 Command help documents active dispatcher routes. Operations using
 dedicated Python entry points are documented separately.
@@ -3621,3 +3621,157 @@ qualification.
 Remaining consolidation concerns include repeated JPEG inspection,
 shared thumbnail regeneration, auxiliary-classification ownership
 and explicit signed Content Credentials handling.
+
+## Qualified dependent-thumbnail and still HDR JPEG resizing
+
+JPEG Resize uses protected source inspection to distinguish ordinary
+JPEG, qualified descriptive Samsung SEF, dependent-thumbnail MPF,
+and supported still Ultra HDR representations. Ordinary JPEG and
+descriptive-SEF qualification reuse the protected bytes and primary
+marker inventory rather than reopening the source.
+
+Qualified GoPro and DJI dependent-thumbnail MPF images support
+Compression and proportional Resize. Reconstruction preserves the
+dependent JPEG and proprietary application metadata. Proportional
+Resize corrects qualified primary EXIF image dimensions without
+relocating the embedded thumbnail allocation. The MPF index and
+container boundaries are reconstructed and independently verified.
+
+Qualified still Ultra HDR JPEG images support proportional Resize of
+both the primary JPEG and the gain map. The gain-map sampling density,
+HDR parameters, color profile and qualified application metadata are
+preserved. Both JPEG resources are re-encoded at quality 95 using
+the selected Resize filter. Primary EXIF dimension fields are
+corrected; the original embedded EXIF thumbnail is retained when
+orientation and composition are unchanged.
+
+Review Changes discloses invalidation and removal of recognized C2PA
+Content Credentials. HDR Resize authorization is bound to the
+reviewed source digest, representation, primary and gain-map
+dimensions, geometry, filter and C2PA removal decision. Execution
+independently derives the requested primary dimensions using the
+existing ImageMagick geometry planner before accepting the reviewed
+authorization.
+
+Unknown auxiliary representations, unsupported orientation changes,
+nonproportional geometry, malformed MPF references, conflicting HDR
+parameters and unsupported Motion Photo Resize remain blocked.
+GoPro and DJI orthogonal transformations, custom rotation and Crop
+require further proprietary metadata and embedded-preview
+qualification.
+
+Backend qualification used disposable camera copies, including four
+GoPro/DJI images and three Pixel still HDR images. The real HDR
+reconstruction campaign produced six verified derivatives at 50%
+and 20% Resize. Mixed reviewed publication also verified Samsung,
+GoPro, DJI and Pixel derivatives together, while excluding an
+unsupported Motion Photo. Native installed acceptance is a separate
+gate.
+
+## December 9, 2026: Native entry points and Extension Check
+
+### INFRA-01 and INFRA-02
+
+Dolphin service menus use native Python entry points for image,
+metadata, video, creation, PDF and location workflows.
+
+The shared kim_desktop_exec.DIRECT_MODULES inventory authorizes
+the 21 direct Python entry modules. The renderer, installer and
+acceptance toolkit reuse that authorization inventory.
+
+The 94 existing menu actions retain their identities.
+Forty-four launch contracts migrated during this checkpoint.
+
+Settings, About, License and User Guide retain Bash entry routes.
+The remaining dispatcher provides command-line routing, resource
+launching, initialization and help.
+
+The dispatcher is a thin routing layer, not an image-processing
+or publication engine.
+
+Native applications perform action-specific argument qualification
+and dependency checks. Selection qualification no longer requires
+the former independent Python-to-Bash NUL transport.
+
+Shared startup diagnostics report missing dependencies and
+application startup failures without running a full installation
+doctor on every invocation.
+
+Native installation acceptance remains action-specific.
+
+### ARCH-02 and ARCH-06: Accepted Extension Check architecture
+
+Extension Check uses the existing protected content inspection
+and ordered inspection scheduler.
+
+Inspection concurrency is CPU-aware and capped at six workers.
+Inventory discovery occurs outside the GUI thread before
+determinate progress begins.
+
+The worker admits bounded inspection tasks and delivers ordered
+results through a queue holding at most 256 waiting records.
+The GUI admits up to 128 records per timer callback.
+
+The authoritative inspection inventory is independent of sorting
+and filtering. A QAbstractTableModel and QSortFilterProxyModel
+provide incremental admission and native presentation without
+rebuilding an item-based table for every result.
+
+Progress and status counters are maintained incrementally.
+Incomplete or cancelled inspection cannot authorize publication.
+
+The review includes all eligible extension mismatches regardless
+of the current inspector filter.
+
+Corrected filenames remove a redundant existing correct suffix
+immediately before the incorrect suffix.
+
+Logical source and destination aliases are preserved through
+existing shared path-validation services. Physical target keys
+retain collision detection across equivalent directory aliases.
+
+Publication uses the existing reviewed-copy executor, source
+identity validation, destination snapshots and collision-safe
+publication. No image re-encoding or original overwrite is
+introduced.
+
+### Qualification evidence
+
+The original optimization inspected 120 disposable images in
+1.997 seconds, including dialog construction and admission,
+compared with 10.327 seconds for serial inspection.
+
+This is a measured 5.17x improvement for that workload,
+not a universal throughput claim.
+
+A synthetic 10,000-record inventory passed bounded queue,
+ordering and admission qualification. Cancellation during
+active inspection and queue backpressure was qualified.
+
+Protected inspection preserved source identity, content,
+size and timestamps.
+
+The subsequent model-backed UI, filename correction and logical
+directory alias handling were accepted natively on natacha on
+December 9, 2026 using a 3,108-file selection.
+
+### Acceptance toolkit
+
+Acceptance classification preserves the existing operation
+identities, fixtures, arguments and source-safety expectations
+independently of launcher module names.
+
+All 94 acceptance cases were compared against the committed
+baseline. Only launcher commands and launcher identities changed.
+
+The isolated installation checker validates hashes of all direct
+Python launcher modules, not only the Recipe launcher.
+
+### Remaining shared infrastructure concern
+
+Audit create-only workflows for consistent logical source and
+destination path preservation, physical directory identity
+validation and collision reservation.
+
+Do not introduce competing path abstractions or globally alter
+alias policy without qualifying every affected consumer.

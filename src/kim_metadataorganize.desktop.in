@@ -12,17 +12,17 @@ Actions=010ViewMetadata;020CompareMetadata;030EditMetadata;040StripMetadata;050S
 [Desktop Action 010ViewMetadata]
 _Name=View metadata
 Icon=document-preview
-Exec=kim_all metadata-view -- %F
+Exec=python3 kim_metadata_launch.py browser -- %F
 
 [Desktop Action 020CompareMetadata]
 _Name=Compare metadata
 Icon=view-split-left-right
-Exec=kim_all metadata-compare -- %F
+Exec=python3 kim_metadata_launch.py compare -- %F
 
 [Desktop Action 030EditMetadata]
 _Name=Edit metadata…
 Icon=document-edit
-Exec=kim_all metadata-edit -- %F
+Exec=python3 kim_metadata_launch.py editor -- %F
 
 [Desktop Action 040StripMetadata]
 _Name=Remove metadata…
@@ -47,12 +47,12 @@ Exec=python3 kim_date_dialog.py capturedate --mode unified --interactive -- %F
 [Desktop Action 080CheckExtensions]
 _Name=Check extensions…
 Icon=document-preview
-Exec=kim_all checkextensions -- %F
+Exec=python3 kim_extensions_dialog.py -- %F
 
 [Desktop Action 090Overlay]
 _Name=Add watermark…
 Icon=insert-image
-Exec=kim_all overlay -- %F
+Exec=python3 kim_image_ops_dialog.py overlay -- %F
 
 [Desktop Action _SEPARATOR_]
 Name=Separator

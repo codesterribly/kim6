@@ -34,45 +34,24 @@ class MetadataDispatchTests(unittest.TestCase):
         # Stub the external GUI process, not the metadata modules' internals.
         python = self.workspace.bin / 'python3'
         python.unlink()
-        python.write_text('#!' + sys.executable + '\n' + '''import json, os, sys
-from pathlib import Path
-args = sys.argv[1:]
-if args[:1] == ['-B']:
-    args = args[1:]
-if args[:1] == ['-c']:
-    if os.environ.get('KIM_TEST_MISSING_QT'):
-        print("No module named 'PySide6'", file=sys.stderr)
-        sys.exit(1)
-    os.execv(sys.executable, [sys.executable, *sys.argv[1:]])
-if args and Path(args[0]).name == 'kim_selection.py':
-    if os.environ.get('KIM_TEST_EMPTY_SELECTION_PROTOCOL'):
-        sys.exit(0)
-    os.execv(sys.executable, [sys.executable, *sys.argv[1:]])
-root = Path(os.environ['KIM_TEST_ROOT']) / '.control'
-with (root / 'metadata-launches.jsonl').open('a') as stream:
-    stream.write(json.dumps(args) + '\\n')
-if os.environ.get('KIM_TEST_LAUNCH_FAILURE'):
-    print('fixture GUI launch failure', file=sys.stderr)
-    sys.exit(7)
-''')
+        python.write_text('#!' + sys.executable + '\n' + 'import importlib\nimport json\nimport os\nimport sys\nfrom pathlib import Path\nfrom unittest.mock import patch\n\nargs = sys.argv[1:]\n\nif args[:1] == [\'-B\']:\n    args = args[1:]\n\n# Any old probe or selection helper invocation is\n# now a regression, rather than an expected event.\nif args[:1] == [\'-c\']:\n    raise SystemExit(\'Unexpected separate Python probe\')\n\nif not args:\n    raise SystemExit(\'Missing application entry point\')\n\nentrypoint = Path(args[0])\nassert entrypoint.name == \'kim_metadata_launch.py\'\nmode = args[1]\nname = (\n    \'kim_metadata_editor\'\n    if mode == \'editor\'\n    else \'kim_metadata_browser\'\n)\nscript = entrypoint.with_name(name + \'.py\')\n\nif name == \'kim_selection\':\n    raise SystemExit(\'Unexpected selection subprocess\')\n\nsys.path.insert(0, str(script.parent))\nimport kim_metadata_launch as launcher\n\nreal_import = importlib.import_module\n\ndef load_application(module_name):\n    if os.environ.get(\'KIM_TEST_MISSING_QT\'):\n        raise ModuleNotFoundError(\n            "No module named \'PySide6\'",\n            name=\'PySide6\',\n        )\n\n    return real_import(module_name)\n\nroot = Path(os.environ[\'KIM_TEST_ROOT\']) / \'.control\'\n\ndef record_window(paths, **kwargs):\n    recorded = [str(script)]\n    if kwargs.get(\'start_compare\'):\n        recorded += [\'--compare\', \'--\']\n    recorded.extend(paths)\n\n    with (root / \'metadata-launches.jsonl\').open(\'a\') as stream:\n        stream.write(json.dumps(recorded) + \'\\n\')\n\n    return Window()\n\nclass Window:\n    def show(self):\n        pass\n\n    def close(self):\n        pass\n\nclass Application:\n    def __init__(self, *args):\n        pass\n\n    def setApplicationName(self, *args):\n        pass\n\n    def setOrganizationName(self, *args):\n        pass\n\n    def exec(self):\n        return 0\n\nclass Timer:\n    def __init__(self):\n        self.timeout = self\n\n    def connect(self, *args):\n        pass\n\n    def setInterval(self, *args):\n        pass\n\n    def start(self):\n        pass\n\n    def stop(self):\n        pass\n\nwidget = (\n    \'MetadataBrowser\'\n    if name == \'kim_metadata_browser\'\n    else \'MetadataEditor\'\n)\n\ndef run_application(arguments):\n    module = load_application(name)\n\n    if os.environ.get(\'KIM_TEST_LAUNCH_FAILURE\'):\n        raise RuntimeError(\'fixture GUI launch failure\')\n\n    with patch.object(module, \'QApplication\', Application), \\\n         patch.object(module, \'QTimer\', Timer), \\\n         patch.object(module, widget, side_effect=record_window):\n        return module.main(arguments)\n\nfrom types import SimpleNamespace\n\ndef application_import(module_name):\n    if module_name != name:\n        return real_import(module_name)\n\n    if os.environ.get(\'KIM_TEST_MISSING_QT\'):\n        raise ModuleNotFoundError(\n            "No module named \'PySide6\'",\n            name=\'PySide6\',\n        )\n\n    return SimpleNamespace(main=run_application)\n\nwith patch.object(\n    launcher.importlib,\n    \'import_module\',\n    side_effect=application_import,\n):\n    sys.exit(launcher.main(args[1:]))\n')
         python.chmod(0o755)
 
-    def test_empty_selection_protocol_fails_without_gui_launch(self):
+    def test_unsafe_selection_fails_without_gui_launch(self):
         source = self.workspace.jpeg('photo.jpg')
         before = signature(source)
 
-        self.workspace.env['KIM_TEST_EMPTY_SELECTION_PROTOCOL'] = '1'
-        try:
-            result = self.workspace.dispatch(
-                'metadata-edit', '--', source,
-            )
-            self.assert_failure(
-                result, 'Image selection inspection returned no result',
-            )
-            self.assertNotIn('bad array subscript', result.stderr)
-            self.assertEqual(before, signature(source))
-        finally:
-            del self.workspace.env['KIM_TEST_EMPTY_SELECTION_PROTOCOL']
+        alias = self.workspace.root / 'alias.jpg'
+        alias.symlink_to(source)
+
+        result = self.workspace.dispatch(
+            'metadata-edit', '--', alias,
+        )
+
+        self.assert_failure(
+            result, 'Could not open the metadata application',
+        )
+        self.assertEqual(before, signature(source))
 
     def test_each_action_opens_one_window_with_the_complete_ordered_selection(self):
         first = self.workspace.jpeg('first/photo 雪.jpg')
@@ -109,36 +88,39 @@ if os.environ.get('KIM_TEST_LAUNCH_FAILURE'):
 
     def test_missing_selection_or_runtime_fails_with_actionable_native_error(self):
         source = self.workspace.jpeg('photo.jpg')
+
         for command in ('metadata-view', 'metadata-edit'):
-            for args in ((), ('--',)):
-                with self.subTest(command=command, args=args):
-                    result = self.workspace.dispatch(command, *args)
-                    self.assert_failure(result, 'Select at least one image')
-            for missing, message in (
-                ('bin/python3', 'python3'), ('bin/exiftool', 'ExifTool'),
-                ('kim_metadata_reader.py', 'Reinstall KIMng'),
-                ('kim_metadata_browser.py', 'Reinstall KIMng'),
-                ('kim_metadata_editor.py', 'Reinstall KIMng'),
-                ('kim_metadata_gps_actions.py', 'Reinstall KIMng'),
-                ('kim_metadata_execution_plan.py', 'Reinstall KIMng'),
-                ('kim_location.py', 'Reinstall KIMng'),
-                ('kim_preview.py', 'Reinstall KIMng'),
-            ):
-                with self.subTest(command=command, missing=missing):
-                    path = self.workspace.control / missing
-                    hidden = path.with_name(path.name + '.unavailable')
-                    path.rename(hidden)
-                    try:
-                        result = self.workspace.dispatch(command, '--', source)
-                        self.assert_failure(result, message)
-                    finally:
-                        hidden.rename(path)
-            self.workspace.env['KIM_TEST_MISSING_QT'] = '1'
-            try:
-                result = self.workspace.dispatch(command, '--', source)
-                self.assert_failure(result, 'Install PySide6')
-            finally:
-                del self.workspace.env['KIM_TEST_MISSING_QT']
+            with self.subTest(command=command):
+                result = self.workspace.dispatch(command, '--')
+                self.assert_failure(result, 'Select at least one image')
+
+                tool = self.workspace.bin / 'exiftool'
+                hidden = tool.with_name('exiftool.unavailable')
+                tool.rename(hidden)
+
+                try:
+                    result = self.workspace.dispatch(command, '--', source)
+                    self.assert_failure(result, 'ExifTool')
+                finally:
+                    hidden.rename(tool)
+
+                reader = self.workspace.control / 'kim_metadata_reader.py'
+                hidden = reader.with_suffix('.unavailable')
+                reader.rename(hidden)
+
+                try:
+                    result = self.workspace.dispatch(command, '--', source)
+                    self.assert_failure(result, 'Reinstall KIMng')
+                finally:
+                    hidden.rename(reader)
+
+                self.workspace.env['KIM_TEST_MISSING_QT'] = '1'
+
+                try:
+                    result = self.workspace.dispatch(command, '--', source)
+                    self.assert_failure(result, 'Install PySide6')
+                finally:
+                    del self.workspace.env['KIM_TEST_MISSING_QT']
 
     def assert_failure(self, result, message):
         self.assertNotEqual(0, result.returncode)
@@ -155,7 +137,7 @@ if os.environ.get('KIM_TEST_LAUNCH_FAILURE'):
         for command in ('metadata-view', 'metadata-edit'):
             with self.subTest(command=command):
                 result = self.workspace.dispatch(command, '--', source)
-                self.assertEqual(7, result.returncode)
+                self.assertEqual(1, result.returncode)
                 errors = [call for call in result.calls if '--error' in call['argv']]
                 self.assertTrue(errors)
                 self.assertIn('fixture GUI launch failure', errors[-1]['argv'][-1])
@@ -236,7 +218,15 @@ class MetadataMenuTests(unittest.TestCase):
             with self.subTest(action=action):
                 section = menu['Desktop Action ' + action]
                 self.assertEqual(label, section['_Name'])
-                self.assertEqual(f'kim_all {command} -- %F', section['Exec'])
+                mode = {
+                    'metadata-view': 'browser',
+                    'metadata-compare': 'compare',
+                    'metadata-edit': 'editor',
+                }[command]
+                self.assertEqual(
+                    f'python3 kim_metadata_launch.py {mode} -- %F',
+                    section['Exec'],
+                )
 
 
 class MetadataInstallationTests(unittest.TestCase):

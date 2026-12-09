@@ -8,6 +8,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import stat
 import subprocess
 
@@ -186,3 +187,56 @@ def dependency_results(script):
         rows.append(tuple(fields))
 
     return rows or None
+
+
+def missing_action_dependencies(commands):
+    """Check only the external executables required by this action."""
+    labels = {
+        "magick": "ImageMagick 7",
+        "exiftool": "ExifTool",
+        "ffmpeg": "FFmpeg",
+        "ffprobe": "FFmpeg",
+    }
+
+    return [
+        f"{labels.get(command, command)} ({command})"
+        for command in dict.fromkeys(commands)
+        if shutil.which(command) is None
+    ]
+
+
+def require_action_dependencies(commands):
+    """Fail before processing when an essential executable is absent."""
+    missing = missing_action_dependencies(commands)
+
+    if missing:
+        raise RuntimeError(
+            "Required dependency is unavailable: "
+            + ", ".join(missing)
+        )
+
+
+def report_startup_failure(title, message):
+    """Report an application launch failure without requiring Qt imports."""
+    import sys
+
+    print(f"{title}: {message}", file=sys.stderr)
+
+    if not (
+        os.environ.get("DISPLAY")
+        or os.environ.get("WAYLAND_DISPLAY")
+    ):
+        return
+
+    dialog = shutil.which("kdialog")
+
+    if dialog:
+        try:
+            subprocess.run(
+                [dialog, "--title", title, "--error", message],
+                check=False,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+        except OSError:
+            pass

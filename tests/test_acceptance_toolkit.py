@@ -53,19 +53,70 @@ class AcceptanceInventoryTests(unittest.TestCase):
                 self.assertEqual(submenu, case["menu_title"])
                 if command[0] == "python3":
                     module = command[1]
-                    self.assertTrue((ROOT / "src/bin" / module).is_file())
+
+                    self.assertTrue(
+                        (ROOT / "src/bin" / module).is_file()
+                    )
+
+                    self.assertIn(module, acceptance.DIRECT_MODULES)
+                    self.assertEqual(["--", "%F"], command[-2:])
+
+                    # Independent expected operation semantics.
+                    # Do not derive expected routes from the parser.
+                    simple_routes = {
+                        "kim_compress.py": "compress",
+                        "kim_convert.py": "convert",
+                        "kim_resize.py": "resize",
+                        "kim_rename.py": "rename",
+                        "kim_pdf_pages.py": "pdf-pages",
+                        "kim_pdf_extract.py": "pdf-extract",
+                        "kim_gallery_chooser.py": "gallery-choose",
+                        "kim_extensions_dialog.py": "checkextensions",
+                        "kim_icon_dialog.py": "icons",
+                        "kim_video_convert.py": "video",
+                        "kim_video_frames.py": "videoframes",
+                        "kim_video_audio.py": "videoaudio",
+                        "kim_video_gif.py": "videogif",
+                    }
+
+                    launcher = (
+                        "python-" + Path(module).stem.removeprefix("kim_")
+                    )
+
                     if module == "kim_recipe_core.py":
                         web = command[2] == "--web-export"
                         launcher = "recipe-webexport" if web else "python-recipe"
                         route = "webexport" if web else "recipe"
                         args = command[2:]
+
+                    elif module == "kim_location_dialog.py":
+                        route = "location-" + command[2]
+                        args = command[3:]
+
+                    elif module == "kim_metadata_launch.py":
+                        route = {
+                            "browser": "metadata-view",
+                            "compare": "metadata-compare",
+                            "editor": "metadata-edit",
+                        }[command[2]]
+                        args = command[3:]
+
+                    elif module in simple_routes:
+                        route = simple_routes[module]
+                        args = command[2:]
+
+                    elif module in {
+                        "kim_transform.py",
+                        "kim_metadata_workflow.py",
+                        "kim_date_dialog.py",
+                        "kim_composition.py",
+                        "kim_image_ops_dialog.py",
+                    }:
+                        route, *args = command[2:]
+
                     else:
-                        name = Path(module).stem.removeprefix("kim_")
-                        launcher = "python-" + name
-                        if name in {"transform", "metadata_workflow", "date_dialog"}:
-                            route, *args = command[2:]
-                        else:
-                            route, args = name, command[2:]
+                        self.fail(f"Unclassified Python action: {command}")
+
                     self.assertEqual(launcher, case["launcher"])
                     self.assertEqual(route, case["route"])
                     self.assertEqual(args, case["args"])
@@ -88,6 +139,56 @@ class AcceptanceInventoryTests(unittest.TestCase):
         info = [case for case in cases if case["dispatcher"][0] in {"about", "license", "manual"}]
         self.assertEqual({"about", "license", "manual"}, {case["route"] for case in info})
         self.assertEqual(3, len(info))
+
+
+    def test_native_routes_reject_invalid_contracts(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+
+            cases = (
+                (
+                    "kim_metadataorganize.desktop.in",
+                    "python3 kim_metadata_launch.py browser -- %F",
+                    (
+                        "python3 kim_metadata_launch.py unknown -- %F",
+                        "python3 kim_metadata_launch.py browser extra -- %F",
+                        "python3 kim_metadata_launch.py browser -- %U",
+                        "python3 other.py browser -- %F",
+                    ),
+                ),
+                (
+                    "kim_locationgps.desktop.in",
+                    "python3 kim_location_dialog.py report -- %F",
+                    (
+                        "python3 kim_location_dialog.py unknown -- %F",
+                        "python3 kim_location_dialog.py report -- %U",
+                    ),
+                ),
+                (
+                    "kim_convertcompress.desktop.in",
+                    "python3 kim_pdf_pages.py -- %F",
+                    (
+                        "python3 kim_pdf_pages.py unexpected -- %F",
+                        "python3 kim_pdf_pages.py -- %F extra",
+                    ),
+                ),
+            )
+
+            for filename, original, mutations in cases:
+                template = (ROOT / "src" / filename).read_text()
+
+                self.assertIn(original, template)
+
+                menu = root / filename
+
+                for command in mutations:
+                    with self.subTest(command=command):
+                        menu.write_text(
+                            template.replace(original, command, 1)
+                        )
+
+                        with self.assertRaises(acceptance.InventoryError):
+                            acceptance.parse_menu(menu)
 
     def test_webexport_inventory_matches_all_twelve_presets(self):
         cases = [

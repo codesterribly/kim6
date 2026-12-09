@@ -322,38 +322,8 @@ _D4_MAGICK_THUMB_ARGS = {
 }
 
 
-def _jpeg_primary_has_auxiliary_content(data, segments):
-    """Inspect auxiliary references within the primary JPEG."""
-    from kim_jpeg_gainmap import ISO, MPF, XMP, locate, payload
-
-    if (
-        locate(data, segments, 0xe2, MPF) is not None
-        or locate(data, segments, 0xe2, ISO) is not None
-    ):
-        return True
-
-    xmp_seg = locate(data, segments, 0xe1, XMP)
-
-    if xmp_seg is not None:
-        pkt = payload(data, xmp_seg, XMP)
-
-        if b"Container:Directory" in pkt or b"MicroVideo" in pkt:
-            return True
-
-    return False
 
 
-def _has_jpeg_auxiliary_content(source: str) -> bool:
-    """Retain strict auxiliary-content policy for existing callers."""
-    from kim_jpeg_gainmap import protected_read, scan
-
-    data = protected_read(source)
-    end, segments = scan(data)
-
-    return (
-        end < len(data)
-        or _jpeg_primary_has_auxiliary_content(data, segments)
-    )
 
 
 def _preservation_summary(pres: dict) -> str:
@@ -384,14 +354,23 @@ def plan_lossless_transform(path: str | Path, operation: str, angle: str = "", *
                     inspect_descriptive_sef_candidate,
                 )
 
-                descriptive = inspect_descriptive_sef_candidate(source)
+                from kim_jpeg_gainmap import (
+                    protected_read,
+                    scan,
+                    jpeg_primary_has_auxiliary_content,
+                )
+
+                data = protected_read(source)
+
+                descriptive = inspect_descriptive_sef_candidate(
+                    source, data=data
+                )
 
                 if descriptive is not None:
                     import math
                     import re
 
                     from kim_jpeg_gainmap import (
-                        protected_read,
                         digest,
                         GAIN_REENCODE_QUALITY,
                     )
@@ -457,7 +436,7 @@ def plan_lossless_transform(path: str | Path, operation: str, angle: str = "", *
                     preservation = {
                         "container_type": "samsung_descriptive_sef_custom",
                         "representation": "Samsung descriptive SEF",
-                        "source_sha256": digest(protected_read(source)),
+                        "source_sha256": digest(data),
                         "sef_sha256": digest(descriptive),
                         "angle": value,
                         "primary_method": "reencode",
@@ -488,7 +467,12 @@ def plan_lossless_transform(path: str | Path, operation: str, angle: str = "", *
                         warnings=(reason,),
                     )
 
-                if _has_jpeg_auxiliary_content(source):
+                end, segments = scan(data)
+
+                if (
+                    end < len(data)
+                    or jpeg_primary_has_auxiliary_content(data, segments)
+                ):
                     reason = (
                         "Custom angle rotation cannot safely preserve HDR gain-map, "
                         "Samsung SEF, or Motion Photo auxiliary content."
@@ -560,11 +544,19 @@ def plan_lossless_transform(path: str | Path, operation: str, angle: str = "", *
     descriptive_sef = None
 
     if inspect_preservation:
-        from kim_jpeg_gainmap import GainMapError, plan as plan_gainmap
+        from kim_jpeg_gainmap import (
+            GainMapError,
+            protected_read,
+            plan as plan_gainmap,
+        )
         from kim_samsung_sef import inspect_descriptive_sef_candidate
 
         try:
-            descriptive_sef = inspect_descriptive_sef_candidate(source)
+            data = protected_read(source)
+
+            descriptive_sef = inspect_descriptive_sef_candidate(
+                source, data=data
+            )
 
             if descriptive_sef is not None:
                 pres = None
@@ -573,6 +565,7 @@ def plan_lossless_transform(path: str | Path, operation: str, angle: str = "", *
                     source, composed,
                     reported_auxiliary=False,
                     allow_primary_reencode=True,
+                    data=data,
                 )
         except (GainMapError, ValueError) as exc:
             reason = str(exc)
@@ -662,7 +655,6 @@ def plan_lossless_transform(path: str | Path, operation: str, angle: str = "", *
     if not ok:
         if descriptive_sef is not None:
             from kim_jpeg_gainmap import (
-                protected_read,
                 digest,
                 GAIN_REENCODE_QUALITY,
             )
@@ -694,7 +686,7 @@ def plan_lossless_transform(path: str | Path, operation: str, angle: str = "", *
             preservation = {
                 "container_type": "samsung_descriptive_sef",
                 "representation": "Samsung descriptive SEF",
-                "source_sha256": digest(protected_read(source)),
+                "source_sha256": digest(data),
                 "sef_sha256": digest(descriptive_sef),
                 "operation": composed,
                 "primary_method": "reencode",
@@ -1232,56 +1224,9 @@ def _execute_custom_descriptive_sef(
             "Could not normalize custom rotation metadata."
         )
 
-    # Regenerate any previously present embedded thumbnail
-    # from the transformed primary image, not the old thumbnail.
-    original_thumbnail = run_protected_image_encoder(
-        source,
-        token,
-        ["exiftool", "-b", "-ThumbnailImage", "-"],
-        timeout=60,
-    )
+    from kim_jpeg_webp_metadata import regenerate_exif_jpeg_thumbnail
 
-    if original_thumbnail.returncode:
-        raise ValueError(
-            "Could not inspect the original JPEG thumbnail."
-        )
-
-    if original_thumbnail.stdout:
-        with tempfile.TemporaryDirectory(
-            prefix=".kimng-sef-thumbnail-",
-            dir=str(destination.parent),
-        ) as workspace:
-
-            thumbnail = Path(workspace) / "thumbnail.jpg"
-
-            result = run_process(
-                [
-                    "magick", str(destination),
-                    "-thumbnail", "160x160",
-                    "-strip",
-                    "JPEG:" + str(thumbnail),
-                ],
-                timeout=60,
-            )
-
-            if result.returncode:
-                raise ValueError(
-                    "Could not regenerate rotated thumbnail."
-                )
-
-            result = run_process(
-                [
-                    "exiftool", "-overwrite_original",
-                    "-ThumbnailImage<=" + str(thumbnail),
-                    str(destination),
-                ],
-                timeout=60,
-            )
-
-            if result.returncode:
-                raise ValueError(
-                    "Could not restore regenerated thumbnail."
-                )
+    regenerate_exif_jpeg_thumbnail(data, destination)
 
     restore_descriptive_sef_file(
         destination,

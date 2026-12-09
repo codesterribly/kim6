@@ -32,7 +32,7 @@ Exec=python3 kim_resize.py --custom -- %F
 [Desktop Action 050Crop]
 _Name=Crop image…
 Icon=transform-crop
-Exec=kim_all crop -- %F
+Exec=python3 kim_image_ops_dialog.py crop -- %F
 
 [Desktop Action 060RotateExif]
 _Name=Auto-rotate using EXIF

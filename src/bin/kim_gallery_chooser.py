@@ -507,22 +507,42 @@ class GalleryChooser(QDialog):
 
 
 
-def main():
-    app = QApplication(sys.argv[:1])
-    dialog = GalleryChooser(sys.argv[1:])
+def main(argv=None):
+    import os
+    os.environ.pop("KIM_PSD_CACHE", None)
 
-    result = dialog.exec()
+    arguments = list(
+        sys.argv[1:] if argv is None else argv
+    )
 
-    if result != QDialog.Accepted:
-        return 130
+    if arguments[:1] == ["--"]:
+        arguments = arguments[1:]
 
-    if dialog.choice == 'gallery':
-        return 10
+    app = QApplication.instance() or QApplication(sys.argv[:1])
 
-    if dialog.choice == 'story':
-        return 11
+    previous_policy = app.quitOnLastWindowClosed()
+    app.setQuitOnLastWindowClosed(False)
 
-    return 125
+    try:
+        dialog = GalleryChooser(arguments)
+
+        if dialog.exec() != QDialog.Accepted:
+            return 130
+
+        choice = dialog.choice
+
+        if choice == "gallery":
+            from kim_composition import main as gallery_main
+            return gallery_main(["gallery", "--", *arguments])
+
+        if choice == "story":
+            from kim_photo_story_dialog import main as story_main
+            return story_main(["--", *arguments])
+
+        return 125
+
+    finally:
+        app.setQuitOnLastWindowClosed(previous_policy)
 
 
 if __name__ == '__main__':

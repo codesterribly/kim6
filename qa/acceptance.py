@@ -22,6 +22,11 @@ from typing import Any
 
 QA_DIR = Path(__file__).resolve().parent
 ROOT = QA_DIR.parent
+
+# Use the same launcher authorization inventory as the
+# installer and desktop-menu renderer.
+sys.path.insert(0, str(ROOT / "src/bin"))
+from kim_desktop_exec import DIRECT_MODULES
 GENERATED = QA_DIR / "generated"
 STATE_DIR = QA_DIR / "state"
 REPORT_DIR = QA_DIR / "reports"
@@ -46,6 +51,116 @@ class ValidationResult:
 
     def as_dict(self) -> dict[str, list[str]]:
         return {"errors": self.errors, "warnings": self.warnings, "checks": self.checks}
+
+
+def _classify_python_action(path, action_id, words):
+    module = words[1]
+    name = Path(module).stem.removeprefix("kim_")
+    args = words[2:]
+    options = args[:-2]
+    launcher = "python-" + name
+
+    if module == "kim_recipe_core.py":
+        if options in (["--choose"], ["--editor"]):
+            return "python-recipe", ["recipe", *args]
+
+        if (
+            path.name == "kim_webexport.desktop.in"
+            and len(options) == 4
+            and options[0] == "--web-export"
+            and options[1] in {"jpeg", "png", "webp", "avif"}
+            and options[2] == "--web-size"
+            and options[3] in {"2048", "1200", "640"}
+        ):
+            return "recipe-webexport", ["webexport", *args]
+
+    elif module in {
+        "kim_compress.py",
+        "kim_convert.py",
+        "kim_resize.py",
+        "kim_rename.py",
+    }:
+        return launcher, [name, *args]
+
+    elif module in {
+        "kim_transform.py",
+        "kim_metadata_workflow.py",
+        "kim_date_dialog.py",
+        "kim_composition.py",
+        "kim_image_ops_dialog.py",
+    }:
+        modes = {
+            "kim_transform.py": {"rotate", "flipflop"},
+            "kim_metadata_workflow.py": {"stripmeta", "copyright"},
+            "kim_date_dialog.py": {"capturedate", "datesync", "timeshift"},
+            "kim_composition.py": {
+                "album", "animate", "collage", "contactsheet",
+                "gallery", "print", "slideshow", "tiffjoin",
+            },
+            "kim_image_ops_dialog.py": {"crop", "overlay"},
+        }
+
+        if options and options[0] in modes[module]:
+            return launcher, args
+
+    elif module == "kim_location_dialog.py":
+        if options and options[0] in {
+            "apply", "report", "reduce", "copy", "gpx"
+        }:
+            return launcher, [
+                "location-" + args[0],
+                *args[1:],
+            ]
+
+    elif module == "kim_metadata_launch.py":
+        modes = {
+            "browser": "metadata-view",
+            "compare": "metadata-compare",
+            "editor": "metadata-edit",
+        }
+
+        if len(options) == 1 and options[0] in modes:
+            return launcher, [
+                modes[options[0]],
+                *args[1:],
+            ]
+
+    elif module in {
+        "kim_pdf_pages.py",
+        "kim_pdf_extract.py",
+        "kim_gallery_chooser.py",
+        "kim_extensions_dialog.py",
+        "kim_icon_dialog.py",
+    }:
+        routes = {
+            "kim_pdf_pages.py": "pdf-pages",
+            "kim_pdf_extract.py": "pdf-extract",
+            "kim_gallery_chooser.py": "gallery-choose",
+            "kim_extensions_dialog.py": "checkextensions",
+            "kim_icon_dialog.py": "icons",
+        }
+
+        if not options:
+            return launcher, [routes[module], *args]
+
+    elif module in {
+        "kim_video_convert.py",
+        "kim_video_frames.py",
+        "kim_video_audio.py",
+        "kim_video_gif.py",
+    }:
+        routes = {
+            "kim_video_convert.py": "video",
+            "kim_video_frames.py": "videoframes",
+            "kim_video_audio.py": "videoaudio",
+            "kim_video_gif.py": "videogif",
+        }
+
+        return launcher, [routes[module], *args]
+
+    raise InventoryError(
+        f"{path.name}/{action_id}: unsupported Python action: {words!r}"
+    )
 
 
 def parse_menu(path: Path) -> list[dict[str, Any]]:
@@ -81,47 +196,23 @@ def parse_menu(path: Path) -> list[dict[str, Any]]:
             raise InventoryError(f"{path.name}/{action_id}: malformed Exec: {error}") from error
         if words and words[0] == "kim_all":
             if len(words) < 2:
-                raise InventoryError(f"{path.name}/{action_id}: missing dispatcher command")
+                raise InventoryError(
+                    f"{path.name}/{action_id}: missing dispatcher command"
+                )
             launcher = "kim_all"
             dispatcher = words[1:]
-        elif (
-            len(words) >= 4 and words[0] == "python3"
-            and words[1] in {"kim_compress.py", "kim_convert.py", "kim_resize.py", "kim_rename.py"}
-            and words[-2:] == ["--", "%F"]
-        ):
-            route = Path(words[1]).stem.removeprefix("kim_")
-            launcher = "python-" + route
-            dispatcher = [route, *words[2:]]
-        elif (
-            len(words) >= 5 and words[0] == "python3"
-            and words[2] in {
-                "kim_transform.py": {"rotate", "flipflop"},
-                "kim_metadata_workflow.py": {"stripmeta", "copyright"},
-                "kim_date_dialog.py": {"capturedate"},
-            }.get(words[1], set())
-            and words[-2:] == ["--", "%F"]
-        ):
-            launcher = "python-" + Path(words[1]).stem.removeprefix("kim_")
-            dispatcher = words[2:]
+
         elif (
             len(words) >= 4
-            and words[:2] == ["python3", "kim_recipe_core.py"]
-            and words[2] in {"--choose", "--editor"}
+            and words[0] == "python3"
+            and words[1] in DIRECT_MODULES
             and words[-2:] == ["--", "%F"]
+            and not any("%" in value for value in words[2:-1])
         ):
-            launcher = "python-recipe"
-            dispatcher = ["recipe", *words[2:]]
-        elif (
-            path.name == "kim_webexport.desktop.in"
-            and len(words) == 8
-            and words[:3] == ["python3", "kim_recipe_core.py", "--web-export"]
-            and words[3] in {"jpeg", "png", "webp", "avif"}
-            and words[4] == "--web-size"
-            and words[5] in {"2048", "1200", "640"}
-            and words[6:] == ["--", "%F"]
-        ):
-            launcher = "recipe-webexport"
-            dispatcher = ["webexport", *words[2:]]
+            launcher, dispatcher = _classify_python_action(
+                path, action_id, words
+            )
+
         else:
             raise InventoryError(
                 f"{path.name}/{action_id}: unsupported Exec: {command!r}"
@@ -2458,18 +2549,28 @@ def _check_isolated_install(generated: Path) -> int:
     if legacy_active:
         print("Installed legacy executable(s) are still active: " + ", ".join(sorted(legacy_active)), file=sys.stderr)
         return 1
-    recipe_runtime = runtime.with_name("kim_recipe_core.py")
-    if any(
-        entry["launcher"] == "recipe-webexport"
+    modules = {
+        shlex.split(entry["exec"])[1]
         for entries in templates.values()
         for entry in entries
-    ):
+        if shlex.split(entry["exec"])[0] == "python3"
+    }
+
+    for module in sorted(modules):
+        installed_module = runtime.with_name(module)
+        source_module = ROOT / "src/bin" / module
+
         if (
-            recipe_runtime.is_symlink()
-            or not recipe_runtime.is_file()
-            or sha256(recipe_runtime) != sha256(ROOT / "src/bin/kim_recipe_core.py")
+            module not in DIRECT_MODULES
+            or installed_module.is_symlink()
+            or not installed_module.is_file()
+            or not source_module.is_file()
+            or sha256(installed_module) != sha256(source_module)
         ):
-            print("Installed Recipe launcher is missing or differs from source.", file=sys.stderr)
+            print(
+                f"Installed Python launcher is missing or differs from source: {module}",
+                file=sys.stderr,
+            )
             return 1
     total = 0
     for menu_name, entries in templates.items():

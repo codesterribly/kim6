@@ -1229,3 +1229,702 @@ Remaining obligations:
 C09 GoPro/DJI dependent-thumbnail MPF processing remains separate.
 Four representative MPF containers have been structurally
 inspected; implementation has not begun.
+
+## 12. CLI and Developer Tooling
+
+Status: Approved backlog functionality; implementation pending.
+
+Approved December 8, 2026.
+
+### Purpose
+
+Develop kim_all into a first-class optional command-line
+frontend for KIMng users, developers and automation.
+
+The migration of Dolphin operations to direct Python entry
+points removes the need for the dispatcher to participate in
+ordinary graphical application startup.
+
+Use this separation to expose existing KIMng functionality
+through a coherent, discoverable command-line interface.
+
+Do not rebuild the former monolithic Bash implementation.
+Bash remains a thin launcher; Python owns processing,
+inspection, diagnostics, planning and presentation.
+
+CLI functionality must not impose additional startup work,
+imports, subprocesses or inspection on ordinary Dolphin
+invocations.
+
+The command names below are proposed interfaces, not
+implemented or finalized syntax.
+
+### CLI-01: Execution tracing and performance profiling
+
+Priority: High.
+
+Proposed interface:
+
+    kim_all trace ACTION [arguments...]
+
+Provide opt-in instrumentation of existing application
+execution paths.
+
+Record relevant stages independently:
+
+- Dispatcher and interpreter startup.
+- Runtime imports and dependency qualification.
+- Selection admission.
+- First visible window and initial interactive readiness.
+- Source inspection and metadata extraction.
+- Preview decoding, preparation and presentation.
+- Review planning and validation.
+- Processing, encoding and publication.
+- Cancellation and cleanup.
+- External subprocess counts and durations.
+- Cache hits, misses and repeated source inspection.
+
+Distinguish elapsed time, overlapping worker activity and
+exclusive processing time. Do not sum overlapping stages
+and misrepresent them as total elapsed time.
+
+Reuse shared process management, workers, inspection,
+preview, scheduling and publication infrastructure.
+
+Tracing must be disabled by default and impose negligible
+overhead when inactive.
+
+Support readable terminal reports and structured output.
+Consider optional Chrome Trace Event or compatible
+Perfetto exports for detailed development investigations.
+
+Acceptance:
+
+- Trace actual operations rather than simulated timings.
+- Identify the execution boundary responsible for a delay.
+- Preserve application behavior and cancellation.
+- Avoid leaking sensitive metadata or unnecessary paths.
+- Support representative selections of 10,000 or more
+  images where operation constraints permit.
+- Do not introduce per-file tracing overhead that
+  substantially distorts large-batch measurements.
+
+### CLI-02: Protected image and media inspection
+
+Priority: High.
+
+Proposed interface:
+
+    kim_all inspect -- FILE [FILE...]
+
+Expose existing protected source inspection independently
+of graphical application workflows.
+
+Report supported information including:
+
+- Detected content format and filename extension.
+- Dimensions, orientation, bit depth and color information.
+- Embedded metadata and available sidecar representations.
+- Specialized HDR gain maps and auxiliary images.
+- Motion Photo and Apple Live Photo associations.
+- MPF, SEF and other recognized container structures.
+- Video streams and relevant audio information.
+- Source identity and inspection limitations.
+- Operation-specific eligibility and preservation warnings.
+
+Distinguish absent information from unsupported or
+unqualified representations.
+
+Reuse authoritative inspection and preservation services.
+Do not create a competing format detector, metadata reader
+or eligibility engine.
+
+Inspection must preserve original content, size, SHA-256,
+atime, mtime and ctime.
+
+Support mixed selections, readable reports and JSON.
+Avoid exposing precise GPS coordinates by default.
+
+### CLI-03: Runtime capability discovery
+
+Priority: High.
+
+Proposed interfaces:
+
+    kim_all capabilities
+    kim_all capabilities --format jpeg
+    kim_all capabilities --format avif
+    kim_all capabilities --video
+    kim_all capabilities --preservation
+
+Expose authoritative installed runtime capabilities.
+
+Include:
+
+- Available image decoders and encoders.
+- Supported input and output formats.
+- Available video codecs and containers.
+- Required and optional dependencies.
+- Specialized native processing backends.
+- Lossless transformation availability.
+- Qualified HDR and auxiliary-content preservation.
+- Unsupported or intentionally blocked representations.
+- Features affected by unavailable dependencies.
+
+Reuse Settings, installation diagnostics and existing
+backend capability checks.
+
+Do not equate an available encoder with qualified KIMng
+processing or preservation support.
+
+Avoid launching expensive capability probes repeatedly
+when authoritative results can be safely reused.
+
+### CLI-04: Read-only processing plans
+
+Priority: High.
+
+Proposed interface:
+
+    kim_all plan ACTION [settings...] -- FILE [FILE...]
+
+Expose operation-specific planning without processing
+or publishing derivative files.
+
+Use the same authoritative planners consumed by graphical
+Review Changes workflows.
+
+Report:
+
+- Source eligibility and blocked items.
+- Resolved settings and their provenance.
+- Planned operations and output dimensions.
+- Exact destination filenames and directories.
+- Intra-batch and existing destination collisions.
+- Preservation requirements and warnings.
+- Resource constraints and estimates when supported.
+
+Distinguish estimates from verified information.
+
+Initial scope is derivative operations with established
+review and planning contracts.
+
+Do not expose metadata-writing or original-overwrite
+functionality through this feature.
+
+Do not create output files, mutate originals, silently
+rename targets or bypass mandatory review requirements
+for graphical workflows.
+
+Planning must not create a separate execution policy.
+Any future execution of serialized plans requires separate
+approval and source identity revalidation.
+
+### CLI-05: Version and installed build identification
+
+Priority: Normal.
+
+Proposed interface:
+
+    kim_all --version
+
+Report the installed KIMng version, source revision,
+installed build fingerprint and relevant runtime identity.
+
+Reuse the installed build manifest and shared diagnostic
+infrastructure.
+
+Distinguish installed source revision from a dirty working
+tree or a manifest containing additional local changes.
+
+Do not identify a modified installed build as an exact
+clean Git revision without supporting evidence.
+
+Version reporting must not require Qt, image-processing
+dependencies or full installation integrity scans.
+
+### CLI-06: Discoverable action inventory
+
+Priority: Normal.
+
+Proposed interface:
+
+    kim_all actions
+
+Report available public operations, descriptions,
+entry points and supported invocation contracts.
+
+Establish an authoritative operation registry only where
+existing routing and documentation structures can be
+consolidated without duplication.
+
+Do not create another independent list of commands that
+must be manually synchronized with dispatcher routing,
+Dolphin service menus and documentation.
+
+Retain existing public CLI operations unless explicitly
+retired through an approved development assignment.
+
+### CLI-07: Operation explanation and architecture discovery
+
+Priority: Normal.
+
+Proposed interface:
+
+    kim_all explain ACTION
+
+Describe the selected operation for users and developers.
+
+Include its purpose, supported settings, input eligibility,
+dependency requirements, preservation constraints,
+review requirements and implementation ownership.
+
+Where useful, identify:
+
+- Native application entry point.
+- Shared workflow and planning modules.
+- Preview and inspection services.
+- Processing backend.
+- Publication and validation ownership.
+- Relevant installed documentation.
+
+Derive information from authoritative operation metadata
+and existing documentation wherever possible.
+
+Do not maintain a separate manually synchronized
+architecture database.
+
+### CLI-08: Installation doctor integration
+
+Priority: Normal.
+
+Proposed interface:
+
+    kim_all doctor
+
+Expose existing installation diagnostics directly from
+the installed command-line frontend.
+
+Reuse the established installer doctor and shared
+diagnostic reporting infrastructure.
+
+Include dependency status, runtime integrity, installed
+build identification, service menu ownership and
+duplicate-installation detection where supported.
+
+The installed doctor interface must work without access
+to the original source checkout.
+
+Do not introduce automatic repairs, package installation,
+configuration changes or privileged actions.
+
+### CLI-09: Effective configuration reporting
+
+Priority: Normal.
+
+Proposed interfaces:
+
+    kim_all config
+    kim_all config show
+    kim_all config explain KEY
+
+Expose validated effective settings and their provenance.
+
+Distinguish:
+
+- Built-in defaults.
+- Persisted configuration.
+- Environment overrides.
+- Explicit invocation settings where applicable.
+- Invalid values and validation failures.
+
+Reuse existing settings resolution, schema validation,
+configuration reporting and environment override handling.
+
+Initial scope is read-only. Configuration mutation,
+reset and restoration through the CLI require separate
+approval.
+
+Do not disclose credentials or other sensitive
+configuration values in default reports.
+
+### CLI-10: Structured JSON output
+
+Priority: Cross-cutting.
+
+Proposed interfaces:
+
+    kim_all --json actions
+    kim_all --json capabilities
+    kim_all --json inspect -- FILE
+    kim_all --json plan ACTION [arguments...]
+
+Provide machine-readable output across compatible
+command-line reporting operations.
+
+Design the structured reporting contract during initial
+implementation rather than retrofitting unrelated
+output formats afterward.
+
+Requirements:
+
+- Versioned schemas and documented field meanings.
+- Stable action and status identifiers.
+- Deterministic ordering where appropriate.
+- Clear distinction between unavailable, unsupported,
+  blocked and failed results.
+- Structured warnings and diagnostic information.
+- Documented exit statuses.
+- JSON-only standard output in structured mode.
+- Human-readable diagnostics separated from JSON output.
+- Bounded memory use for large selections.
+- Unicode-safe filenames and values.
+- Privacy-conscious default reporting.
+
+Structured output does not authorize a new processing,
+inspection or configuration engine.
+
+### CLI development sequencing
+
+Complete currently approved stabilization and
+infrastructure work before beginning this program.
+
+Recommended implementation order:
+
+1. Shared CLI reporting and structured-output contracts.
+2. CLI-01 execution tracing.
+3. CLI-02 protected inspection.
+4. CLI-03 runtime capability discovery.
+5. CLI-04 read-only processing plans.
+6. CLI-05 through CLI-09, grouped where common
+   infrastructure genuinely permits consolidation.
+
+CLI-10 applies throughout development.
+
+Read and reconcile current implementation before each
+assignment. Existing compatible infrastructure must be
+reused; superseded code must be removed rather than
+retained as a competing implementation.
+
+This backlog group authorizes recording the proposed
+features, not immediate implementation, overlapping
+development, commits or pushes.
+
+## 13. Python Architecture and Runtime Consolidation
+
+These assignments record the December 9 INFRA-03 audit and
+subsequent targeted measurements.
+
+The identifiers below apply to this architecture program, not
+the historical architecture-quality inventory.
+
+### ARCH-01: Bounded Crop preflight scheduling
+
+Priority: High. Pending.
+
+CropPreflight eagerly submits all selected inspections despite
+using only three workers.
+
+Compare the existing ordered inspection services and Recipe
+Runner preflight, and reuse the appropriate shared scheduler.
+
+Preserve ordered results, source-specific recipe indices,
+review numbering, collision detection, protected inspection
+context and cancellation.
+
+The 10,000-task synthetic benchmark reduced peak Python
+allocations from 16.194 MiB to 0.407 MiB, with scheduling
+time increasing from 68.43 ms to 194.69 ms.
+
+This is a resource-bound improvement, not an established
+Crop rendering speedup.
+
+Qualify bounded admission and native Crop behavior.
+
+### ARCH-02: Parallel Extension Check inspection
+
+Status: Implemented, qualified and accepted December 9, 2026.
+
+Reuses the existing ordered inspection scheduler with a
+CPU-aware maximum of six workers.
+
+Measured workload: 120 images, 10.327 seconds serial versus
+1.997 seconds with parallel dialog construction and admission.
+
+Equivalent inspection results, ordering, mismatch classification,
+protected source preservation and cancellation qualified.
+
+Native acceptance completed. Do not reopen as pending work.
+
+### ARCH-03: Shared Crop execution and progress
+
+Priority: High. Pending.
+
+Compare CropExecution and CropProgress with RecipeWorker and
+kim_job progress, cancellation and completion infrastructure.
+
+Preserve exact reviewed outputs, metadata fallback, stop-on-error
+behavior and operation-specific eligibility.
+
+Consolidate compatible execution and presentation lifecycle
+without importing unnecessary Recipe Runner UI.
+
+Remove superseded implementations after successful qualification.
+
+### ARCH-04: Asynchronous Rotate and Flip/Flop previews
+
+Priority: High. Pending.
+
+Current timer callbacks perform synchronous thumbnail decoding
+and dimension inspection on the GUI thread.
+
+Investigate GUI stalls, retained per-image previews, duplicate
+inspection, cancellation and preview invalidation.
+
+Reuse existing bounded Resize and Compression thumbnail
+infrastructure where compatible.
+
+Preserve qualified camera representations, orientation,
+transformation settings and exact reviewed output plans.
+
+Require responsive large-selection operation and native acceptance.
+
+### ARCH-05: Startup imports and dependency reduction
+
+Priority: High. Pending.
+
+Fresh-interpreter import measurements identified the following
+initial investigation targets:
+
+- ARCH-05A: Location UI importing Settings, cumulative 66.843 ms.
+- ARCH-05B: Metadata Editor importing Metadata Browser, 44.876 ms.
+- ARCH-05C: Icon Core importing Recipe Image, 42.451 ms.
+- ARCH-05D: Preview importing Image Encoding, 24.151 ms.
+
+Cumulative import timings are not guaranteed recoverable savings.
+
+Trace actual imported symbols, dependency ownership and deferred
+first-use costs.
+
+Reuse headless preferences and processing utilities where
+appropriate. Measure startup and first interactive readiness
+separately.
+
+Do not introduce arbitrary deferred imports to conceal coupling.
+
+### ARCH-06: Batched Extension Check inventory admission
+
+Status: Implemented, qualified and accepted December 9, 2026.
+
+A bounded result queue, incremental model-backed inventory and
+Qt sorting/filtering proxy replace individual table-widget
+row delivery.
+
+Live progress, status filtering, search, contextual help,
+readable columns and retained review navigation accepted.
+
+The synthetic 10,000-record admission workload was qualified.
+Native acceptance used 3,108 selected files.
+
+Do not reopen as pending work.
+
+### ARCH-07: Preview infrastructure responsibility separation
+
+Priority: Medium-high. Investigation.
+
+The structural audit recorded kim_preview.py at 5,801 lines,
+with 42 importing modules and a 2,603-line qt_classes function.
+
+Investigate ownership of source observations, headless plans,
+publication validation, Qt presentation and preview scheduling.
+
+Reuse kim_process, kim_destination, kim_image_encoding,
+kim_image_cache and kim_review_ui where appropriate.
+
+Do not split modules solely because of their length.
+
+### ARCH-08: Shared review lifecycle consolidation
+
+Priority: Medium-high. Investigation.
+
+Compare Resize, Compression, Creation, Video, Frame and Crop
+review lifecycles.
+
+Consolidate compatible destination changes, scheduling,
+inventory presentation, eligibility, approval and cancellation
+behavior.
+
+Preserve specialized settings, preview requirements and
+mandatory exact-plan publication safety.
+
+Do not create a universal review dialog.
+
+### ARCH-09: Settings responsibility separation
+
+Priority: Medium. Investigation.
+
+Investigate the natural boundaries of the Settings dialog,
+including backup and restoration, diagnostics, individual pages,
+navigation, search and persistence coordination.
+
+Inventory existing extracted modules before proposing changes.
+
+Preserve accepted validation, keyboard accessibility,
+configuration recovery and persistence behavior.
+
+Module length alone does not justify a redesign.
+
+### ARCH-10: Shared application startup diagnostics
+
+Priority: Medium. Investigation.
+
+Compare remaining Convert, Resize, Transform and Compression
+startup helpers against kim_diagnostics.
+
+Consolidate compatible dependency checks, translation setup,
+error presentation and native application startup handling.
+
+Retain exit statuses and cancellation distinctions.
+
+Do not load Qt merely to diagnose unavailable Qt components.
+Do not run full installation diagnostics during ordinary startup.
+
+Qualify other exact duplicate helpers before consolidating them.
+
+### ARCH-11: Verified obsolete implementation removal
+
+Priority: Investigation.
+
+Static reference analysis identified candidates in HDR JPEG,
+Samsung SEF and Live Photo preservation code.
+
+Reconcile with the active camera development campaign and
+actual dynamic and static callers.
+
+Remove only verified obsolete implementations and superseded
+adapters.
+
+Do not remove camera functions solely because a structural
+audit found no references.
+
+### ARCH-12: Foundational dependency boundaries
+
+Priority: Medium-high. Investigation.
+
+Investigate dependency direction between entry points, GUI
+workflows, headless planning and processing, and shared
+process, identity, settings and publication services.
+
+No unconditional top-level internal import cycles were found
+during INFRA-03.
+
+Do not eliminate legitimate deferred dependencies merely to
+simplify a static graph.
+
+Coordinate with ARCH-05, ARCH-07 and ARCH-08.
+
+### ARCH-13: Consistent logical directory alias preservation
+
+Priority: High. Investigation.
+
+Extension Check exposed a repeated failure to enable existing
+logical-path preservation in shared planning and destination
+controls.
+
+Audit create-only workflows for consistent use of logical
+source and target paths, physical collision keys, directory
+identity snapshots and exact approved publication.
+
+Reuse the existing shared infrastructure.
+
+Qualify source and destination alias retargeting, collisions
+through equivalent aliases and preservation of the directory
+spelling selected by the user.
+
+Do not broaden support for final-component source symlinks
+or change global path policy without qualification.
+
+### Architecture program sequencing
+
+ARCH-02 and ARCH-06 are accepted.
+
+Recommended next assignment: ARCH-01 bounded Crop scheduling,
+followed by the measured ARCH-05 dependency investigations.
+
+ARCH-03 and ARCH-04 require separate qualification and native
+acceptance. Broader architecture work remains investigation-led.
+
+A viewport-bounded thumbnail scheduler is not a performance
+defect merely because it removes entries from the front of a
+small pending list.
+
+The CLI program remains separate. CLI-01 tracing should provide
+permanent instrumentation for subsequent performance work.
+
+### INFRA-02-QA: Acceptance toolkit reconciliation
+
+Status: Implemented and focused-regression-qualified.
+
+All 94 menu actions retain their acceptance identities and
+operation semantics across the 44 migrated launcher contracts.
+
+The acceptance toolkit reuses the shared 21-module launcher
+authorization inventory and validates installed direct-launcher
+hashes.
+
+Native acceptance obligations for unrelated workflows and
+camera preservation remain independent.
+
+Backlog entries do not authorize unrelated implementation,
+commits or pushes.
+
+### UI-CONSISTENCY: Settings and Review Changes layout refinement
+
+Status: Approved for implementation after the current checkpoint.
+
+Observed during native Resize and Compression testing on December 9, 2026.
+
+Scope:
+
+- Reduce excessive vertical whitespace in Settings and Review Changes.
+- Allocate additional window height to image inventories and comparison
+  previews instead of distributing it into empty layout gaps.
+- Use compact, consistent thumbnail sizes and inventory row heights.
+- Improve adaptive filename column allocation while retaining readable
+  dimension and status columns.
+- Standardize the inventory column heading as Status, not State.
+- Display No output in the planned filename column for blocked images;
+  use a dash in the planned dimensions column.
+- Use natural singular/plural wording in preservation disclosures.
+- Present consequential preservation warnings using a distinct,
+  appropriately sized native Breeze warning indicator.
+- Standardize the primary review action as Apply Changes.
+- Remove obsolete disabled overwrite controls consistently across
+  create-only workflows, without enabling original replacement.
+- Group Details by status and identical reason, retaining individual
+  filenames and exact output paths.
+- Keep Details closed by default.
+- Ensure destination replanning preserves grouped details, warnings,
+  eligibility counts and publication authority.
+
+Engineering requirements:
+
+- Inspect shared layout helpers and equivalent working dialogs first.
+- Consolidate compatible consumers instead of adding per-dialog fixes.
+- Preserve saved window geometry and column preferences.
+- Keep source qualification and thumbnail processing asynchronous.
+- Preserve mandatory review, source identity and publication safeguards.
+- Review cancellation must return to configuration without losing
+  settings, selection or destination.
+- Cancelling configuration must terminate the action without publication.
+- Do not reopen accepted preservation backend behavior unnecessarily.
+
+Acceptance:
+
+- Test Resize and Compression at normal and maximized window sizes.
+- Enlarging a dialog increases useful inventory or preview space.
+- Mixed Ready, Skipped and Blocked selections remain accurately reported.
+- Identical details are grouped rather than repeated for every image.
+- Repeated Back and Cancel navigation preserves configuration.
+- Verify equivalent consumers of any modified shared layout helpers.
+- Complete native Dolphin acceptance before marking this item accepted.

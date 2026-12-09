@@ -4440,6 +4440,25 @@ def main(argv=None):
             start_compare = True
             continue
         paths.append(arg)
+
+    if start_compare:
+        from kim_selection import qualify_arguments
+        try:
+            qualified = qualify_arguments(
+                "metadata-compare", ["--", *paths]
+            )
+        except (OSError, ValueError):
+            raise
+
+        if qualified is None:
+            return 0
+
+        paths = qualified[1:]
+        if len(paths) != 2:
+            raise ValueError(
+                "Select exactly two images to compare their metadata."
+            )
+
     shutdown_requested = False
 
     def request_shutdown(_signum, _frame):

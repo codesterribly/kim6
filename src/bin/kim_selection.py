@@ -99,7 +99,11 @@ def dispatcher_arguments(command, arguments):
     if not count:
         return 'ok', arguments
     if command == 'metadata-compare' and len(kept) != 2:
-        notify_selection('Select exactly two images to compare their metadata. PDF documents are excluded.', modal=True, error=True)
+        print(
+            'Select exactly two images to compare their metadata. '
+            'PDF documents are excluded.',
+            file=sys.stderr,
+        )
         return 'error', []
     if not kept:
         notify_selection('No supported image files remain after excluding PDF documents.', modal=True)
@@ -114,11 +118,27 @@ def dispatcher_arguments(command, arguments):
     return 'ok', [arg for i, arg in enumerate(arguments) if i not in remove_indices]
 
 
-if __name__ == '__main__':
-    try:
-        status, arguments = dispatcher_arguments(sys.argv[1], sys.argv[2:])
-        for argument in [*arguments, status]:
-            sys.stdout.buffer.write(os.fsencode(argument) + b'\0')
-    except (ValueError, OSError) as exc:
-        print(str(exc), file=sys.stderr)
-        sys.exit(1)
+def qualify_arguments(command, arguments):
+    """Qualify invocation arguments without a separate interpreter.
+
+    Return None when PDF exclusion leaves no eligible inputs.
+    Invalid selections raise an actionable exception.
+    Original argument order and optional separators are retained.
+    """
+    status, qualified = dispatcher_arguments(
+        command, list(arguments)
+    )
+
+    if status == 'ok':
+        return qualified
+
+    if status == 'empty':
+        return None
+
+    if command == 'metadata-compare':
+        raise ValueError(
+            'Select exactly two images to compare their metadata. '
+            'PDF documents are excluded.'
+        )
+
+    raise ValueError('Invalid image selection.')

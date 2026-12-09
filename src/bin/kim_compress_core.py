@@ -302,6 +302,7 @@ def _verify_jpeg_has_no_auxiliary_payload(
     size: int,
     *,
     allow_descriptive_sef: bool = False,
+    observe_dependent_mpf=None,
 ) -> bytes:
     """Fail-closed check ensuring a JPEG has no HDR, SEF, Motion Photo or unknown trailer.
 
@@ -388,6 +389,22 @@ def _verify_jpeg_has_no_auxiliary_payload(
             "Compression cannot safely preserve Motion Photo embedded video"
         )
     if has_mpf:
+        if observe_dependent_mpf is not None:
+            from kim_jpeg_gainmap import (
+                inspect_dependent_thumbnail_mpf,
+            )
+
+            try:
+                observation = inspect_dependent_thumbnail_mpf(data)
+            except GainMapError as exc:
+                raise ValueError(
+                    "Compression cannot safely preserve MPF "
+                    f"auxiliary JPEG images: {exc}"
+                ) from exc
+
+            observe_dependent_mpf(data, observation)
+            return b""
+
         raise ValueError(
             "Compression cannot safely preserve MPF auxiliary JPEG images"
         )
@@ -528,6 +545,7 @@ def check_compression_eligibility(
                 stream.fileno(),
                 info.st_size,
                 allow_descriptive_sef=True,
+                observe_dependent_mpf=lambda data, observation: None,
             )
 
         if source_token(os.fstat(stream.fileno())) != token:
@@ -596,6 +614,10 @@ def encode_compression_image(
     from kim_samsung_sef import restore_descriptive_sef_file
 
     sef_suffix = b""
+    dependent_mpf = []
+
+    def observe_mpf(data, observation):
+        dependent_mpf.append((data, observation))
 
     if coder == "JPEG":
         checkpoint()
@@ -615,6 +637,7 @@ def encode_compression_image(
                 stream.fileno(),
                 info.st_size,
                 allow_descriptive_sef=True,
+                observe_dependent_mpf=observe_mpf,
             )
 
             if source_token(
@@ -655,7 +678,29 @@ def encode_compression_image(
             detail or "Compression encoder failed"
         )
 
-    if sef_suffix:
+    if dependent_mpf:
+        from kim_jpeg_gainmap import (
+            protected_read,
+            rebuild_dependent_thumbnail_mpf,
+        )
+
+        checkpoint()
+
+        source_data, observation = dependent_mpf[0]
+
+        encoded = protected_read(str(output_path))
+
+        rebuilt = rebuild_dependent_thumbnail_mpf(
+            source_data, encoded, observed=observation
+        )
+
+        check_source(source, expected_token)
+
+        # Caller-owned private preview or execution staging.
+        output_path = Path(output_path)
+        output_path.write_bytes(rebuilt)
+
+    elif sef_suffix:
         checkpoint()
         restore_descriptive_sef_file(output_path, sef_suffix)
 
@@ -666,15 +711,20 @@ def encode_compression_image(
 
 
 
-def verify_compression_descriptive_sef(
+def verify_compression_jpeg_preservation(
     source,
     expected_token,
     output_path,
 ):
-    """Verify the approved descriptive SEF payload in final staging."""
+    """Verify qualified JPEG auxiliary preservation in final staging."""
 
     from kim_jpeg_gainmap import protected_read, scan
     from kim_samsung_sef import descriptive_sef_suffix
+
+    dependent_mpf = []
+
+    def observe_mpf(data, observation):
+        dependent_mpf.append((data, observation))
 
     checkpoint()
     check_source(source, expected_token)
@@ -693,6 +743,7 @@ def verify_compression_descriptive_sef(
             stream.fileno(),
             info.st_size,
             allow_descriptive_sef=True,
+            observe_dependent_mpf=observe_mpf,
         )
 
         if source_token(
@@ -702,7 +753,18 @@ def verify_compression_descriptive_sef(
                 "JPEG source changed during SEF verification"
             )
 
-    if expected:
+    if dependent_mpf:
+        from kim_jpeg_gainmap import verify_dependent_thumbnail_mpf
+
+        source_data, original = dependent_mpf[0]
+
+        verify_dependent_thumbnail_mpf(
+            source_data,
+            protected_read(str(output_path)),
+            original=original,
+        )
+
+    elif expected:
         data = protected_read(str(output_path))
         end, _ = scan(data)
 
@@ -939,7 +1001,7 @@ def execute_compression(
                 verify_encoded_still_image(stage_path, coder, width, height)
 
                 if coder == "JPEG":
-                    verify_compression_descriptive_sef(
+                    verify_compression_jpeg_preservation(
                         source_path,
                         expected_token,
                         stage_path,

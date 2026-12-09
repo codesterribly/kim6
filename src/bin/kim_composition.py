@@ -4172,9 +4172,32 @@ def run_slideshow_action(arguments):
 
 
 def main(argv=None):
+    os.environ.pop("KIM_PSD_CACHE", None)
+
     arguments = list(
         sys.argv[1:] if argv is None else argv
     )
+
+    if arguments and arguments[0] in (
+        "album", "animate", "contactsheet", "gallery",
+        "collage", "print", "tiffjoin",
+    ):
+        from kim_diagnostics import require_action_dependencies
+
+        try:
+            require_action_dependencies(("magick",))
+        except RuntimeError as exc:
+            print(str(exc), file=sys.stderr)
+
+            if graphical_session():
+                from PySide6.QtWidgets import QMessageBox
+
+                app = composition_application()
+                QMessageBox.critical(
+                    None, "KIMng", str(exc)
+                )
+
+            return 1
 
     if arguments and arguments[0] == "slideshow":
         return run_slideshow_action(arguments[1:])

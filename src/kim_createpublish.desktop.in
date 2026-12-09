@@ -12,44 +12,44 @@ Actions=010GalleryChooser;020Collage;030ContactSheet;040Album;050Print;060Slides
 [Desktop Action 010GalleryChooser]
 _Name=Create a gallery…
 Icon=folder-pictures
-Exec=kim_all gallery-choose -- %F
+Exec=python3 kim_gallery_chooser.py -- %F
 
 [Desktop Action 020Collage]
 _Name=Create a collage…
 Icon=folder-pictures
-Exec=kim_all collage -- %F
+Exec=python3 kim_composition.py collage -- %F
 
 [Desktop Action 030ContactSheet]
 _Name=Create a contact sheet…
 Icon=view-grid
-Exec=kim_all contactsheet -- %F
+Exec=python3 kim_composition.py contactsheet -- %F
 
 [Desktop Action 040Album]
 _Name=Create a PDF album…
 Icon=application-pdf
-Exec=kim_all album -- %F
+Exec=python3 kim_composition.py album -- %F
 
 [Desktop Action 050Print]
 _Name=Create a print-layout PDF…
 Icon=document-print
-Exec=kim_all print -- %F
+Exec=python3 kim_composition.py print -- %F
 
 [Desktop Action 060Slideshow]
 _Name=Create a video slideshow…
 Icon=video-x-generic
-Exec=kim_all slideshow --interactive -- %F
+Exec=python3 kim_composition.py slideshow --interactive -- %F
 
 [Desktop Action 070Animation]
 _Name=Create an animated image…
 Icon=image-x-generic
-Exec=kim_all animate -- %F
+Exec=python3 kim_composition.py animate -- %F
 
 [Desktop Action 080TiffJoin]
 _Name=Create a multi-page TIFF…
 Icon=image-x-generic
-Exec=kim_all tiffjoin -- %F
+Exec=python3 kim_composition.py tiffjoin -- %F
 
 [Desktop Action 090IconSet]
 _Name=Create an icon set…
 Icon=preferences-desktop-icons
-Exec=kim_all icons -- %F
+Exec=python3 kim_icon_dialog.py -- %F

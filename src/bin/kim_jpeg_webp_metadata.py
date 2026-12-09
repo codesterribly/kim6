@@ -614,6 +614,91 @@ def exif_jpeg_thumbnail(data):
     return thumbnail
 
 
+def regenerate_exif_jpeg_thumbnail(source_data, destination):
+    """Regenerate an existing EXIF thumbnail from a private derivative."""
+
+    import tempfile
+    from pathlib import Path
+
+    from kim_process import checkpoint, run_process
+    from kim_jpeg_gainmap import protected_read
+
+    original = exif_jpeg_thumbnail(source_data)
+
+    if original is None:
+        return
+
+    destination = Path(destination)
+
+    checkpoint()
+
+    with tempfile.TemporaryDirectory(
+        prefix=".kimng-jpeg-thumbnail-",
+        dir=destination.parent,
+    ) as workspace:
+
+        thumbnail = Path(workspace) / "thumbnail.jpg"
+
+        result = run_process(
+            [
+                "magick",
+                str(destination),
+                "-thumbnail", "160x160",
+                "-strip",
+                "JPEG:" + str(thumbnail),
+            ],
+            timeout=60,
+        )
+
+        if result.returncode or not thumbnail.is_file():
+            raise UnsafeImage(
+                "Could not regenerate embedded JPEG thumbnail."
+            )
+
+        expected = thumbnail.read_bytes()
+
+        from kim_jpeg_gainmap import scan
+
+        if scan(expected)[0] != len(expected):
+            raise UnsafeImage(
+                "Regenerated JPEG thumbnail has invalid boundaries."
+            )
+
+        checkpoint()
+
+        result = run_process(
+            [
+                "exiftool",
+                "-overwrite_original",
+                "-ThumbnailImage<=" + str(thumbnail),
+                "-IFD1:Orientation#=1",
+                str(destination),
+            ],
+            timeout=60,
+        )
+
+        diagnostic = result.stderr.decode(
+            errors="replace"
+        ).strip()
+
+        if result.returncode or diagnostic:
+            raise UnsafeImage(
+                "Could not embed regenerated JPEG thumbnail: "
+                + diagnostic
+            )
+
+        actual = exif_jpeg_thumbnail(
+            protected_read(str(destination))
+        )
+
+        if actual != expected:
+            raise UnsafeImage(
+                "Embedded JPEG thumbnail differs from regenerated data."
+            )
+
+    checkpoint()
+
+
 def verify_exif_jpeg_thumbnail(before, after):
     original = exif_jpeg_thumbnail(before)
     updated = exif_jpeg_thumbnail(after)

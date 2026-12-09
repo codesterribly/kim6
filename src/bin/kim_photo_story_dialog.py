@@ -18,7 +18,11 @@ from PySide6.QtWidgets import (
     QFileDialog, QMessageBox, QPushButton, QScrollArea, QSizePolicy, QSpinBox, QSplitter, QStyledItemDelegate, QStyle, QStyleOptionViewItem, QVBoxLayout, QWidget, QToolButton,
 )
 
-from kim_dialog_buttons import style_button, style_button_box
+from kim_dialog_buttons import (
+    configure_review_button,
+    style_button,
+    style_button_box,
+)
 from kim_photo_selection import CREATE_IMAGE_EXTENSIONS, ThumbnailWorker, choose_images
 from kim_photo_selection import start_thumbnail_worker
 from kim_preview import identity
@@ -1401,7 +1405,7 @@ class PhotoStoryDialog(QDialog):
 
         dest_top = QHBoxLayout()
         dest_top.setSpacing(8)
-        self.destination_label = QLabel("Destination")
+        self.destination_label = QLabel("Destination:")
         self.destination_label.setStyleSheet("font-weight: 650;")
         dest_top.addWidget(self.destination_label)
 
@@ -1421,7 +1425,7 @@ class PhotoStoryDialog(QDialog):
         self.destination_path.setToolTip("Complete planned gallery output path")
         dest_top.addWidget(self.destination_path, 1)
 
-        self.destination_button = QPushButton("Change destination…")
+        self.destination_button = QPushButton("Change Destination…")
         self.destination_button.setIcon(QIcon.fromTheme("folder-open"))
         self.destination_button.clicked.connect(self.change_destination)
         dest_top.addWidget(self.destination_button, 0, Qt.AlignRight)
@@ -1455,15 +1459,15 @@ class PhotoStoryDialog(QDialog):
         footer.addStretch(1)
 
         self.buttons = QDialogButtonBox()
-        self.review_button = QPushButton("Review Changes")
+        self.review_button = QPushButton("Review Changes…")
         self.review_button.setObjectName("primaryAction")
-        style_button(self.review_button, "review")
+        configure_review_button(self.review_button)
         self.review_button.clicked.connect(self.review_publication)
         self.buttons.addButton(
             self.review_button, QDialogButtonBox.AcceptRole)
 
         self.cancel_button = QPushButton("Cancel")
-        style_button(self.cancel_button, "cancel")
+        style_button(self.cancel_button, "cancel", workflow_colors=True)
         self.cancel_button.clicked.connect(self.reject)
         self.buttons.addButton(
             self.cancel_button, QDialogButtonBox.RejectRole)
@@ -2476,8 +2480,24 @@ class PhotoStoryDialog(QDialog):
 
 
 def main(argv=None):
-    paths = list(sys.argv[1:] if argv is None else argv)
-    app = QApplication(sys.argv[:1])
+    os.environ.pop("KIM_PSD_CACHE", None)
+
+    from kim_selection import qualify_arguments
+
+    arguments = list(sys.argv[1:] if argv is None else argv)
+    try:
+        paths = qualify_arguments("photo-story", arguments)
+    except (OSError, ValueError) as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+
+    if paths is None:
+        return 0
+
+    if paths[:1] == ["--"]:
+        paths = paths[1:]
+
+    app = QApplication.instance() or QApplication(sys.argv[:1])
     app.setApplicationName("KIMng Photo Story")
     app.setOrganizationName("KIMng")
     dialog = PhotoStoryDialog(paths)

@@ -1,6 +1,10 @@
 #!/usr/bin/env python3
 """Shared visual controls for standalone and Recipe crop / visible overlays."""
-from kim_dialog_buttons import style_button, style_button_box
+from kim_dialog_buttons import (
+    configure_review_button,
+    style_button,
+    style_button_box,
+)
 from kim_review_ui import remember_dialog_size, restore_splitter
 from PySide6.QtCore import QSettings
 import copy
@@ -579,7 +583,7 @@ class ImageOperationDialog(QDialog):
         self.dimensions = None; self.checked_generation = None
         self.fields = {}
         self._target_axis = 'width'
-        self.setWindowTitle('KIMng - Crop Images' if self.crop and self.standalone else 'Crop image' if self.crop else 'KIMng - Add watermark / overlay'); self.resize(1100, 820)
+        self.setWindowTitle('KIMng - Crop - Settings' if self.crop and self.standalone else 'Crop image' if self.crop else 'KIMng - Add watermark / overlay'); self.resize(1100, 820)
         if self.standalone and not self.crop:
             self.setWindowTitle('KIMng - Add watermark - Settings')
             self.resize(1120, 690)
@@ -594,7 +598,23 @@ class ImageOperationDialog(QDialog):
         note.setWordWrap(True); layout.addWidget(note)
         selection = QHBoxLayout(); selection.addWidget(QLabel('Preview image:'))
         self.images = QComboBox()
-        for path in self.files: self.images.addItem(Path(path).name, str(path))
+        for path in self.files:
+            self.images.addItem(Path(path).name, str(path))
+            self.images.setItemData(
+                self.images.count() - 1,
+                str(path),
+                Qt.ToolTipRole,
+            )
+
+        def update_preview_tooltip():
+            self.images.setToolTip(
+                str(self.images.currentData() or '')
+            )
+
+        self.images.currentIndexChanged.connect(
+            update_preview_tooltip
+        )
+        update_preview_tooltip()
         selection.addWidget(self.images, 1); choose = QPushButton('Choose image…'); choose.clicked.connect(self.choose_image); selection.addWidget(choose)
         if self.crop and self.standalone:
             choose.hide()
@@ -607,19 +627,26 @@ class ImageOperationDialog(QDialog):
         split.setStretchFactor(0, 0); split.setStretchFactor(1, 1)
         split.setSizes([420, 700])
 
-        if self.standalone and self.crop:
-            scroll.setMinimumWidth(420)
+        if self.standalone:
             self.form.setVerticalSpacing(8)
             self.form.setHorizontalSpacing(12)
             self.form.setFieldGrowthPolicy(
                 QFormLayout.AllNonFixedFieldsGrow
             )
+            self.form.setRowWrapPolicy(
+                QFormLayout.WrapLongRows
+            )
+
+        if self.standalone and self.crop:
+            scroll.setMinimumWidth(360)
+            self.form.setVerticalSpacing(10)
+            self.form.setHorizontalSpacing(12)
 
         if self.standalone and not self.crop:
-            scroll.setMinimumWidth(300)
+            scroll.setMinimumWidth(420)
             split.setStretchFactor(0, 1)
             split.setStretchFactor(1, 2)
-            split.setSizes([380, 720])
+            split.setSizes([460, 660])
             self.watermark_splitter = split
             self.watermark_controls = scroll
         if self.crop: self.crop_controls()
@@ -681,35 +708,10 @@ class ImageOperationDialog(QDialog):
         self.buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         style_button_box(self.buttons)
         self.apply = self.buttons.button(QDialogButtonBox.Ok)
-        self.apply.setText(
-            'Review changes…'
-            if self.standalone and self.crop
-            else 'Review changes…'
-            if self.standalone
-            else 'Use settings'
-        )
-        if self.standalone and not self.crop:
-            self.apply.setText('Review Changes')
-
-        if self.standalone and self.crop:
-            self.apply.setText('Review Changes…')
-            style_button(
-                self.apply, 'review', workflow_colors=True
-            )
-            style_button(
-                self.buttons.button(QDialogButtonBox.Cancel),
-                'cancel',
-                workflow_colors=True,
-            )
-
         if self.standalone:
-            style_button(
-                self.apply, 'review', workflow_colors=True
-            )
-            style_button(
-                self.buttons.button(QDialogButtonBox.Cancel),
-                'cancel', workflow_colors=True,
-            )
+            configure_review_button(self.apply)
+        else:
+            self.apply.setText('Use settings')
 
         self.buttons.accepted.connect(self.accept); self.buttons.rejected.connect(self.reject); layout.addWidget(self.buttons)
         self.timer = QTimer(self); self.timer.setSingleShot(True); self.timer.setInterval(250); self.timer.timeout.connect(self.refresh)
@@ -721,12 +723,12 @@ class ImageOperationDialog(QDialog):
 
         if self.standalone and self.crop:
             remember_dialog_size(
-                self, 'CropSettings', QSize(1100, 760)
+                self, 'CropSettingsV2', QSize(1180, 760)
             )
 
-            settings = QSettings('KIMng', 'CropSettings')
+            settings = QSettings('KIMng', 'CropSettingsV2')
             restore_splitter(
-                split, settings, 'splitter', [420, 700]
+                split, settings, 'splitter', [440, 740]
             )
             self.finished.connect(
                 lambda _: settings.setValue(
@@ -862,7 +864,11 @@ class ImageOperationDialog(QDialog):
             container = QWidget(); layout = QVBoxLayout(container); layout.setContentsMargins(0, 0, 0, 0)
             selected = QCheckBox(label); selected.setChecked(self.step['text_fields'][key]['selected']); layout.addWidget(selected)
             editor = QPlainTextEdit(); editor.setMaximumHeight(70); editor.setAccessibleName(label + ' watermark text'); layout.addWidget(editor)
-            mode = QLabel(); mode.setWordWrap(True); mode.setTextFormat(Qt.PlainText); layout.addWidget(mode)
+            mode = QLabel()
+            mode.setWordWrap(True)
+            mode.setMinimumWidth(0)
+            mode.setTextFormat(Qt.PlainText)
+            layout.addWidget(mode)
             reset = None
             if key != 'custom':
                 reset = QPushButton('Reset from Settings'); reset.setAccessibleName('Reset ' + label + ' from Settings')
@@ -923,6 +929,7 @@ class ImageOperationDialog(QDialog):
             'Text size is font height; logo size is its bounding box.'
         )
         self.size_note.setWordWrap(True)
+        self.size_note.setMinimumWidth(0)
         self.form.addRow(self.size_note)
         self.watermark_heading('Appearance')
         opacity = self.spin(
@@ -932,7 +939,12 @@ class ImageOperationDialog(QDialog):
         )
         if self.standalone:
             opacity.setSuffix(' %')
-        self.fields['font'] = QFontComboBox(); self.fields['font'].setCurrentFont(QFont(self.step['font']))
+        self.fields['font'] = QFontComboBox()
+        self.fields['font'].setSizeAdjustPolicy(
+            QComboBox.AdjustToMinimumContentsLengthWithIcon
+        )
+        self.fields['font'].setMinimumContentsLength(12)
+        self.fields['font'].setCurrentFont(QFont(self.step['font']))
         self.fields['font'].setAccessibleName('Text overlay font'); self.form.addRow('Font', self.fields['font'])
         self.fields['font'].currentFontChanged.connect(lambda *_: self.control_changed('font'))
         self.fields['color'] = QLineEdit(self.step['color']); self.fields['color'].setAccessibleName('Text color, hexadecimal RGB')
@@ -943,18 +955,20 @@ class ImageOperationDialog(QDialog):
         self.combo('assistance', 'Readability', [('Outline', 'outline'), ('Shadow', 'shadow'), ('None', 'none')])
 
     def output_controls(self):
-        self.form.addRow(QLabel('Output'))
+        output_heading = QLabel('Output')
+        heading_font = output_heading.font()
+        heading_font.setBold(True)
+        output_heading.setFont(heading_font)
+        self.form.addRow(output_heading)
         self.output_format = QComboBox(); self.output_format.addItem('Keep source format', None)
         from kim_recipe_image import FORMATS
         for fmt in FORMATS: self.output_format.addItem(fmt.upper(), fmt)
         self.output_format.setAccessibleName('Output image format'); self.form.addRow('Format', self.output_format)
         self.output_format.currentIndexChanged.connect(self.schedule)
         self.destination = QComboBox()
-        destination_subject = 'source' if self.crop else 'original'
-
         for label, value in (
-            (f'Beside each {destination_subject}', 'beside'),
-            (f'Subfolder beside each {destination_subject}', 'subfolder'),
+            ('Beside each source', 'beside'),
+            ('Subfolder beside each source', 'subfolder'),
             ('One directory', 'directory'),
         ):
             self.destination.addItem(label, value)
@@ -1479,6 +1493,8 @@ class ImageOperationDialog(QDialog):
 
 
 def main():
+    os.environ.pop("KIM_PSD_CACHE", None)
+
     import argparse
     parser = argparse.ArgumentParser(description='KIMng crop and visible overlays (new derivatives only)')
     parser.add_argument('operation', choices=('crop', 'overlay')); parser.add_argument('files', nargs='+')
@@ -1486,13 +1502,20 @@ def main():
     app = QApplication.instance() or QApplication(sys.argv[:1])
     defaults = CROP_DEFAULTS if args.operation == 'crop' else OVERLAY_DEFAULTS
     try:
-        files = [os.path.abspath(path) for path in args.files]
+        from kim_diagnostics import require_action_dependencies
+        require_action_dependencies(("magick", "exiftool"))
+
+        from kim_selection import selected_images
+        selected = selected_images(args.files)
+        if not selected:
+            return 0
+        files = [os.path.abspath(path) for path in selected]
         dialog = ImageOperationDialog(dict(op='image.' + args.operation, **defaults), files)
         if dialog.exec() != QDialog.Accepted: return 1
         if args.operation == 'crop':
             return dialog.crop_result
         return dialog.overlay_result
-    except (OSError, RecipeError) as exc:
+    except (OSError, RecipeError, RuntimeError) as exc:
         QMessageBox.critical(None, 'KIMng', str(exc)); return 1
 
 

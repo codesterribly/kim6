@@ -91,125 +91,10 @@ require_action_tools() {
 # Validate extension-check arguments and launch content inspection.
 # Folder selection must identify a real directory. Python owns the
 # mandatory review and creation of correctly named derivative copies.
-action_checkextensions() {
-  require_action_tools checkextensions python3 exiftool || return 1
-
-  local -a inputs=()
-
-  while [ "$#" -gt 0 ]; do
-    case "$1" in
-      --directory)
-        [ "$#" -ge 2 ] ||
-          die 'checkextensions: --directory needs a value'
-        [ -d "$2" ] && [ ! -L "$2" ] ||
-          die 'checkextensions: select a real directory, not a symlink'
-        inputs+=("$2")
-        shift 2
-        ;;
-      --)
-        shift
-        inputs+=("$@")
-        break
-        ;;
-      -*)
-        die "checkextensions: unknown option $1"
-        ;;
-      *)
-        inputs+=("$1")
-        shift
-        ;;
-    esac
-  done
-
-  [ "${#inputs[@]}" -gt 0 ] ||
-    die 'checkextensions: select images or a folder in Dolphin'
-
-  local workspace status=0
-
-  workspace="$(mktemp -d /tmp/kim.XXXXXXXX)" || die "mktemp failed"
-
-  # Preserve the existing source-advisory scope without activating
-  # retired Bash progress, publication or staging infrastructure.
-  (
-    trap 'rm -rf -- "$workspace"' EXIT
-    export KIM_SOURCE_ADVISORY_DIR="$workspace/psd"
-
-    python3 "$DISPATCHER_DIR/kim_extensions_dialog.py" --selection "${inputs[@]}"
-  ) || status=$?
-
-  return "$status"
-}
 
 # Launch the selected metadata application after checking its selection,
 # runtime dependencies and installed companion modules. Preserve startup
 # diagnostics and distinguish cancellation from an application failure.
-action_metadata_ui() {
-  local mode="$1" label script companion diagnostic status=0
-  local -a extra_args=()
-  shift
-  case "$mode" in
-    browser) label="$(gettext 'View metadata')"; script=kim_metadata_browser.py ;;
-    compare) label="$(gettext 'Compare metadata')"; script=kim_metadata_browser.py; extra_args=(--compare --) ;;
-    editor) label="$(gettext 'Edit metadata')"; script=kim_metadata_editor.py ;;
-    *) return 1 ;;
-  esac
-  if [ "${1:-}" = -- ]; then shift; fi
-  if [ "$mode" = compare ]; then
-    if [ "$#" -ne 2 ]; then
-      show_error "$label: $(gettext 'Select exactly two images to compare their metadata.')"
-      return 1
-    fi
-  elif [ "$#" -eq 0 ]; then
-    show_error "$label: $(gettext 'Select at least one image.')"
-    return 1
-  fi
-  require_action_tools "$label" python3 exiftool || return 1
-  local -a companions=(
-    kim_metadata_browser.py
-    kim_metadata_editor.py
-    kim_metadata_reader.py
-    kim_metadata_sources.py
-    kim_metadata_compare.py
-    kim_metadata_gps_actions.py
-    kim_metadata_execution_plan.py
-    kim_location.py
-    kim_location_dialog.py
-    kim_location_map.py
-    kim_location_ui.py
-    kim_photo_selection.py
-    kim_preview.py
-    kim_process.py
-    kim_dialog_buttons.py
-    kim_settings_dialog.py
-    kim_settings_file.py
-  )
-  for companion in "${companions[@]}"; do
-    if [ ! -f "$DISPATCHER_DIR/$companion" ] || [ ! -r "$DISPATCHER_DIR/$companion" ] ||
-       [ -L "$DISPATCHER_DIR/$companion" ]; then
-      show_error "$label: $(gettext 'The installed metadata component is missing or unreadable. Reinstall KIMng:') $companion"
-      return 1
-    fi
-  done
-  if ! diagnostic="$(python3 -B -c 'from PySide6 import QtCore, QtGui, QtWidgets' 2>&1)"; then
-    show_error "$label: $(gettext 'Python 3 with PySide6 is required. Install PySide6 for the python3 on PATH, then try again.')
-$diagnostic"
-    return 1
-  fi
-  diagnostic="$(python3 -B "$DISPATCHER_DIR/$script" "${extra_args[@]}" "$@" 2>&1)" || status=$?
-
-  # Cancellation is an intentional outcome, not an application failure.
-  if [ "$status" -eq 130 ]; then
-    return 130
-  fi
-
-  if [ "$status" -ne 0 ]; then
-    show_error "$label: $(gettext 'Could not open the metadata application. Check the diagnostic below and reinstall KIMng if an installed component is missing.')
-$diagnostic"
-    return "$status"
-  fi
-  if [ -n "$diagnostic" ]; then printf '%s\n' "$diagnostic" >&2; fi
-  return 0
-}
 
 # ---------------------------------------------------------------------------
 # Installed application resources
@@ -528,61 +413,23 @@ main() {
   # Never inherit a stale PSD advisory cache from another invocation.
   unset KIM_PSD_CACHE
 
-  # Qualify only routes that use the shared dispatcher selection transport.
-  # The NUL-delimited response preserves spaces, Unicode and argument order.
-  case "$cmd" in
-    crop|overlay|location-gpx|location-copy|location-apply|location-reduce|location-report|checkextensions|metadata-compare|metadata-edit|photo-story)
-      local -a selection=()
-      local selection_fd selection_pid
-      require_action_tools "KIMng" python3 || return 1
-      exec {selection_fd}< <(python3 -B "$DISPATCHER_DIR/kim_selection.py" "$cmd" "$@")
-      selection_pid=$!
-      mapfile -d '' -t selection <&"$selection_fd"
-      exec {selection_fd}<&-
-      wait "$selection_pid" || return 1
-      if [ "${#selection[@]}" -eq 0 ]; then
-        show_error "$(gettext 'Image selection inspection returned no result. Reinstall KIMng if the problem persists.')"
-        return 1
-      fi
-      case "${selection[-1]}" in
-        empty) return 0 ;;
-        ok) unset 'selection[-1]'; set -- "${selection[@]}" ;;
-        *) return 1 ;;
-      esac
-      ;;
-  esac
-
-  # Check action-specific external dependencies before launching Python.
-  case "$cmd" in
-    album|animate|contactsheet|gallery|collage|print|tiffjoin)
-      require_action_tools "$cmd" magick || exit 1 ;;
-    crop|overlay)
-      require_action_tools "$cmd" magick exiftool || exit 1 ;;
-    location-gpx|location-copy|location-apply|location-reduce)
-      require_action_tools "$cmd" magick exiftool || exit 1 ;;
-    location-report)
-      require_action_tools "$cmd" exiftool || exit 1 ;;
-  esac
-
   # Dispatch original arguments to the operation's authoritative backend.
   case "$cmd" in
     crop|overlay)    python3 "$DISPATCHER_DIR/kim_image_ops_dialog.py" "$cmd" "$@" ;;
     pdf-pages)       python3 "$DISPATCHER_DIR/kim_pdf_pages.py" "$@" ;;
     pdf-extract)     python3 "$DISPATCHER_DIR/kim_pdf_extract.py" "$@" ;;
-    photo-story)
-      if [ "${1:-}" = -- ]; then shift; fi
-      python3 "$DISPATCHER_DIR/kim_photo_story_dialog.py" "$@" ;;
+    photo-story)     python3 "$DISPATCHER_DIR/kim_photo_story_dialog.py" "$@" ;;
     icons)
       if [ "${1:-}" = -- ]; then shift; fi
       python3 -B "$DISPATCHER_DIR/kim_icon_dialog.py" -- "$@"
       ;;
-    metadata-view)   action_metadata_ui browser "$@" ;;
-    metadata-compare) action_metadata_ui compare "$@" ;;
-    metadata-edit)   action_metadata_ui editor "$@" ;;
+    metadata-view) python3 -B "$DISPATCHER_DIR/kim_metadata_launch.py" browser "$@" ;;
+    metadata-compare) python3 -B "$DISPATCHER_DIR/kim_metadata_launch.py" compare "$@" ;;
+    metadata-edit) python3 -B "$DISPATCHER_DIR/kim_metadata_launch.py" editor "$@" ;;
     album)           python3 "$DISPATCHER_DIR/kim_composition.py" album "$@" ;;
     animate)         python3 "$DISPATCHER_DIR/kim_composition.py" animate "$@" ;;
     contactsheet)    python3 "$DISPATCHER_DIR/kim_composition.py" contactsheet "$@" ;;
-    checkextensions) action_checkextensions "$@" ;;
+    checkextensions) python3 "$DISPATCHER_DIR/kim_extensions_dialog.py" "$@" ;;
     location-gpx)    python3 "$DISPATCHER_DIR/kim_location_dialog.py" gpx "$@" ;;
     location-copy)   python3 "$DISPATCHER_DIR/kim_location_dialog.py" copy "$@" ;;
     location-apply)  python3 "$DISPATCHER_DIR/kim_location_dialog.py" apply "$@" ;;
@@ -591,25 +438,7 @@ main() {
     capturedate|datesync|timeshift) python3 "$DISPATCHER_DIR/kim_date_dialog.py" "$cmd" "$@" ;;
     copyright|stripmeta) python3 "$DISPATCHER_DIR/kim_metadata_workflow.py" "$cmd" "$@" ;;
     gallery)         python3 "$DISPATCHER_DIR/kim_composition.py" gallery "$@" ;;
-    gallery-choose)
-      # The chooser returns a route decision, not a publication result.
-      local chooser_status=0
-      local -a chooser_files=("$@")
-
-      if [ "${chooser_files[0]:-}" = -- ]; then
-        chooser_files=("${chooser_files[@]:1}")
-      fi
-
-      python3 "$DISPATCHER_DIR/kim_gallery_chooser.py" "${chooser_files[@]}" \
-        || chooser_status=$?
-
-      case "$chooser_status" in
-        10) main gallery -- "${chooser_files[@]}" ;;
-        11) main photo-story -- "${chooser_files[@]}" ;;
-        130) return 130 ;;
-        *) return "$chooser_status" ;;
-      esac
-      ;;
+    gallery-choose)  python3 "$DISPATCHER_DIR/kim_gallery_chooser.py" "$@" ;;
     collage)         python3 "$DISPATCHER_DIR/kim_composition.py" collage "$@" ;;
     print)           python3 "$DISPATCHER_DIR/kim_composition.py" print "$@" ;;
     rename)          python3 "$DISPATCHER_DIR/kim_rename.py" "$@" ;;

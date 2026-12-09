@@ -654,17 +654,16 @@ def qualify_descriptive_sef_data(data, *, end=None, segments=None):
 
     from kim_jpeg_gainmap import (
         scan, payload, XMP, EXTENDED_XMP, ISO, MPF,
+        _is_c2pa_app11, _is_benign_empty_app11,
     )
 
     if end is None or segments is None:
         end, segments = scan(data)
 
     if end == len(data):
-        from kim_jpeg_lossless import (
-            _jpeg_primary_has_auxiliary_content,
-        )
+        from kim_jpeg_gainmap import jpeg_primary_has_auxiliary_content
 
-        if _jpeg_primary_has_auxiliary_content(data, segments):
+        if jpeg_primary_has_auxiliary_content(data, segments):
             raise SEFError(
                 "Raster processing cannot safely preserve "
                 "JPEG auxiliary content"
@@ -685,6 +684,20 @@ def qualify_descriptive_sef_data(data, *, end=None, segments=None):
             raise SEFError(
                 "Descriptive SEF contains additional JPEG auxiliaries."
             )
+
+        if segment.marker == 0xeb:
+            if _is_c2pa_app11(packet):
+                raise SEFError(
+                    "Samsung descriptive SEF with signed C2PA "
+                    "Content Credentials is not yet qualified "
+                    "for pixel processing."
+                )
+
+            if not _is_benign_empty_app11(packet):
+                raise SEFError(
+                    "Samsung descriptive SEF contains "
+                    "unqualified APP11 metadata."
+                )
 
         if segment.marker != 0xe1:
             continue

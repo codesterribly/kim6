@@ -32,9 +32,8 @@ from kim_review_ui import (
     fit_review_rows,
     compact_review_dialog,
     save_review_columns,
-    restore_review_geometry,
+    remember_image_review_size,
     clamp_review_geometry,
-    save_review_size,
     review_buttons,
     review_title,
 )
@@ -151,12 +150,8 @@ class CropReview(QDialog):
         self.review_rows = []
 
         self.setWindowTitle(review_title("Crop"))
-        self.resize(
-            970,
-            min(590, 305 + 34 * max(1, len(files)))
-        )
-
         layout = QVBoxLayout(self)
+        layout.setSpacing(10)
 
         count = len(files)
         heading = QLabel(
@@ -198,17 +193,19 @@ class CropReview(QDialog):
         self.table.setHorizontalHeaderLabels([
             "Image", "Original", "Planned", "Output", "Status",
         ])
-        self.settings = QSettings("KIMng", "CropReviewV2")
 
         configure_image_review_table(
             self.table,
-            "CropReviewColumnsV4",
-            [360, 100, 100, 360, 80],
+            "CropReviewColumnsV5",
+            [460, 110, 110, 460, 90],
             compact_columns=(1, 2, 4),
         )
 
-        layout.addWidget(self.table)
+        # Preserve the filename ending, including the operation
+        # suffix and output extension, when space is limited.
+        self.table.setTextElideMode(Qt.ElideMiddle)
 
+        layout.addWidget(self.table)
 
         self.status = QLabel(
             "Checking selected images…"
@@ -266,8 +263,8 @@ class CropReview(QDialog):
         )
 
         self.refresh_destination()
-        restore_review_geometry(
-            self, self.settings, (950, 360)
+        remember_image_review_size(
+            self, "CropReviewV3", self.table
         )
         self._initial_compact_layout = True
         self.finished.connect(self.save_display_preferences)
@@ -279,8 +276,7 @@ class CropReview(QDialog):
         clamp_review_geometry(self)
 
     def save_display_preferences(self, *_):
-        save_review_size(self, self.settings)
-        save_review_columns(self.table, "CropReviewColumnsV4")
+        save_review_columns(self.table, "CropReviewColumnsV5")
 
     def fit_review_rows(self):
         fit_review_rows(self.table)

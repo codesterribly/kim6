@@ -77,12 +77,12 @@ Exec=python3 kim_convert.py --preview --custom-format -- %F
 [Desktop Action 140PDFPages]
 _Name=Convert PDF pages to images…
 Icon=application-pdf
-Exec=kim_all pdf-pages -- %F
+Exec=python3 kim_pdf_pages.py -- %F
 
 [Desktop Action 150PDFExtract]
 _Name=Extract embedded images from PDF…
 Icon=document-export
-Exec=kim_all pdf-extract -- %F
+Exec=python3 kim_pdf_extract.py -- %F
 
 [Desktop Action 160CompressRecommended]
 _Name=Compress recommended

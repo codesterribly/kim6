@@ -3534,9 +3534,9 @@ def verify_raster_transform_input(source, source_format, *, descriptive_sef=Fals
 
             return qualified_descriptive_sef_suffix(source)
 
-        from kim_jpeg_lossless import _has_jpeg_auxiliary_content
+        from kim_jpeg_gainmap import has_jpeg_auxiliary_content
 
-        if _has_jpeg_auxiliary_content(str(source)):
+        if has_jpeg_auxiliary_content(str(source)):
             raise ValueError("Raster processing cannot safely preserve JPEG auxiliary content")
     elif source_format in ("HEIC", "AVIF"):
         from kim_heic_native import inspect as inspect_heic
@@ -3553,7 +3553,155 @@ def verify_raster_transform_input(source, source_format, *, descriptive_sef=Fals
             raise ValueError("Raster processing cannot safely preserve linked images or HDR")
 
 
-def inspect_resize_preservation(source, expected_identity, *, descriptive_sef=True):
+def inspect_dependent_thumbnail_resize(
+    source, *, geometry, planned_dimensions=None,
+    data=None,
+    segments=None,
+):
+    """Qualify camera MPF preservation for proportional Resize."""
+
+    from kim_jpeg_gainmap import (
+        protected_read,
+        scan,
+        locate,
+        payload,
+        MPF,
+        EXIF,
+        inspect_dependent_thumbnail_mpf,
+        dependent_thumbnail_resize_exif,
+        require_proportional_thumbnail_resize,
+    )
+
+    if data is None:
+        data = protected_read(str(source))
+
+    if segments is None:
+        _, segments = scan(data)
+
+    if locate(data, segments, 0xe2, MPF) is None:
+        return None
+
+    observation = inspect_dependent_thumbnail_mpf(data)
+
+    if any(flag in geometry for flag in ("!", "^", "@", "+", "-")):
+        raise ValueError(
+            "Camera MPF Resize requires proportional geometry."
+        )
+
+    dimensions = observation["primary_dimensions"]
+
+    exif = locate(
+        data, segments, 0xe1, EXIF, True
+    )
+
+    # Validate normal EXIF orientation and existing dimension
+    # fields before admitting the source.
+    dependent_thumbnail_resize_exif(
+        payload(data, exif),
+        dimensions,
+        dimensions,
+    )
+
+    if planned_dimensions is not None:
+        target = tuple(planned_dimensions)
+
+        require_proportional_thumbnail_resize(
+            dimensions, target
+        )
+
+        dependent_thumbnail_resize_exif(
+            payload(data, exif),
+            dimensions,
+            target,
+        )
+
+    return data, observation
+
+
+def inspect_jpeg_resize_auxiliary(
+    source, geometry, planned_dimensions=None,
+):
+    """Distinguish HDR and dependent-thumbnail JPEG Resize.
+
+    Unknown auxiliary representations remain fail-closed.
+    """
+
+    from kim_jpeg_gainmap import (
+        protected_read,
+        scan,
+        locate,
+        payload,
+        ISO,
+        XMP,
+        inspect_hdr_resize,
+    )
+
+    data = protected_read(str(source))
+
+    end, segments = scan(data)
+
+    hdr_markers = any(
+        (
+            segment.marker == 0xe2
+            and payload(data, segment).startswith(ISO)
+        )
+        or (
+            segment.marker == 0xe1
+            and payload(data, segment).startswith(XMP)
+            and (
+                b"GainMap" in payload(data, segment)
+                or b"hdrgm:" in payload(data, segment)
+            )
+        )
+        for segment in segments
+    )
+
+    if hdr_markers:
+        if any(
+            flag in geometry
+            for flag in ("!", "^", "@", "+", "-")
+        ):
+            raise ValueError(
+                "HDR Resize requires proportional geometry."
+            )
+
+        observed = inspect_hdr_resize(
+            data,
+            allow_c2pa_removal=True,
+        )
+
+        return "hdr", data, observed
+
+    dependent = inspect_dependent_thumbnail_resize(
+        source,
+        geometry=geometry,
+        planned_dimensions=planned_dimensions,
+        data=data,
+        segments=segments,
+    )
+
+    if dependent is not None:
+        return "dependent", *dependent
+
+    from kim_samsung_sef import qualify_descriptive_sef_data
+
+    suffix = qualify_descriptive_sef_data(
+        data,
+        end=end,
+        segments=segments,
+    )
+
+    return "ordinary", None, suffix
+
+
+def inspect_resize_preservation(
+    source, expected_identity, *,
+    descriptive_sef=True,
+    geometry=None,
+    planned_dimensions=None,
+    resize_filter="auto",
+    observe_hdr=None,
+):
     """Apply the ordinary raster preservation contract during planning.
 
     Use content identification, not the filename suffix.
@@ -3631,6 +3779,69 @@ def inspect_resize_preservation(source, expected_identity, *, descriptive_sef=Tr
                 "Source changed during preservation inspection"
             )
 
+    if (
+        coder == "JPEG"
+        and descriptive_sef
+        and geometry is not None
+    ):
+        auxiliary = inspect_jpeg_resize_auxiliary(
+            source,
+            geometry,
+            planned_dimensions,
+        )
+
+        if auxiliary is not None and auxiliary[0] == "hdr":
+            from kim_jpeg_gainmap import (
+                HDR_RESIZE_C2PA_DISCLOSURE,
+                hdr_resize_authorization,
+            )
+
+            if planned_dimensions is None or observe_hdr is None:
+                raise ValueError(
+                    "HDR Resize requires a complete reviewed "
+                    "preservation authorization."
+                )
+
+            _, data, observed = auxiliary
+
+            authorization = hdr_resize_authorization(
+                data,
+                observed,
+                planned_dimensions,
+                geometry,
+                resize_filter,
+            )
+
+            checkpoint()
+            check_source(source, expected)
+
+            observe_hdr(authorization)
+
+            note = (
+                "The HDR gain map will be resized with the "
+                "primary image. Both JPEG resources will be "
+                "re-encoded at quality 95."
+            )
+
+            if authorization["c2pa_removed"]:
+                note += " " + HDR_RESIZE_C2PA_DISCLOSURE
+
+            return note
+
+        if auxiliary is not None and auxiliary[0] == "dependent":
+            checkpoint()
+            check_source(source, expected)
+
+            return (
+                "Original camera metadata and embedded "
+                "previews will be preserved."
+            )
+
+        if auxiliary is not None and auxiliary[0] == "ordinary":
+            checkpoint()
+            check_source(source, expected)
+            return None
+
     if coder in ("JPEG", "HEIC", "AVIF"):
         verify_raster_transform_input(
             source,
@@ -3642,7 +3853,10 @@ def inspect_resize_preservation(source, expected_identity, *, descriptive_sef=Tr
     check_source(source, expected)
 
 
-def encode_resized_image(source, identity, destination, config):
+def encode_resized_image(
+    source, identity, destination, config, *,
+    hdr_authorization=None,
+):
     """Write and verify resized pixels in caller-owned scratch space."""
     import os
     from kim_process import open_inspection_fd
@@ -3682,11 +3896,137 @@ def encode_resized_image(source, identity, destination, config):
     originals = _decode_raster_frame_records(inspected)
     source_format = originals[0][0]
     expected_format = expected_format or source_format
-    sef_suffix = verify_raster_transform_input(
-        source,
-        source_format,
-        descriptive_sef=True,
-    )
+    dependent = None
+    sef_suffix = b""
+
+    auxiliary = None
+
+    if source_format == "JPEG":
+        auxiliary = inspect_jpeg_resize_auxiliary(
+            source,
+            geometry,
+        )
+
+    if auxiliary is not None and auxiliary[0] == "hdr":
+        import tempfile
+
+        from kim_jpeg_gainmap import (
+            hdr_resize_authorization,
+            resize_hdr_jpeg,
+            inspect_container_full,
+        )
+        from kim_process import checkpoint, check_source
+
+        if not isinstance(hdr_authorization, dict):
+            raise ValueError(
+                "HDR Resize was not authorized during review."
+            )
+
+        _, source_data, observed = auxiliary
+
+        target = hdr_authorization.get("base_dimensions")
+
+        if (
+            not isinstance(target, list)
+            or len(target) != 2
+            or any(
+                type(value) is not int or value <= 0
+                for value in target
+            )
+        ):
+            raise ValueError(
+                "Invalid reviewed HDR Resize dimensions."
+            )
+
+        from kim_recipe_image import planned_geometry
+
+        authoritative_dimensions = tuple(
+            planned_geometry(
+                observed.base_header.width,
+                observed.base_header.height,
+                geometry,
+            )
+        )
+
+        if tuple(target) != authoritative_dimensions:
+            raise ValueError(
+                "Reviewed HDR Resize dimensions do not "
+                "match the requested geometry."
+            )
+
+        expected = hdr_resize_authorization(
+            source_data,
+            observed,
+            authoritative_dimensions,
+            geometry,
+            resize_filter,
+        )
+
+        if hdr_authorization != expected:
+            raise ValueError(
+                "HDR Resize preservation authorization "
+                "differs from the reviewed source."
+            )
+
+        checkpoint()
+        check_source(source, identity)
+
+        stage("Resizing HDR primary image and gain map")
+
+        with tempfile.TemporaryDirectory(
+            prefix=".kimng-hdr-resize-",
+            dir=Path(destination).parent,
+        ) as workspace:
+            result = resize_hdr_jpeg(
+                source_data,
+                target,
+                workspace,
+                resize_filter=resize_filter,
+                allow_c2pa_removal=expected["c2pa_removed"],
+            )
+
+        final = inspect_container_full(result)
+
+        if (
+            [
+                final.base_header.width,
+                final.base_header.height,
+            ] != expected["base_dimensions"]
+            or [
+                final.gain_header.width,
+                final.gain_header.height,
+            ] != expected["gain_dimensions"]
+        ):
+            raise ValueError(
+                "HDR Resize output differs from reviewed geometry."
+            )
+
+        checkpoint()
+        check_source(source, identity)
+
+        Path(destination).write_bytes(result)
+
+        checkpoint()
+        check_source(source, identity)
+        return
+
+    if hdr_authorization is not None:
+        raise ValueError(
+            "Unexpected HDR authorization for a non-HDR source."
+        )
+
+    if auxiliary is not None and auxiliary[0] == "dependent":
+        dependent = auxiliary[1:]
+
+    if auxiliary is not None and auxiliary[0] == "ordinary":
+        sef_suffix = auxiliary[2]
+
+    elif dependent is None:
+        sef_suffix = verify_raster_transform_input(
+            source,
+            source_format,
+            descriptive_sef=True,
+        )
 
     options = ["-auto-orient"] if config["auto_orient"] else []
     if resize_filter != "auto":
@@ -3705,7 +4045,35 @@ def encode_resized_image(source, identity, destination, config):
         raise ValueError("ImageMagick could not resize the image")
     dimensions = result.stdout.decode("ascii").splitlines()
 
-    if sef_suffix:
+    if dependent is not None:
+        from kim_jpeg_gainmap import (
+            protected_read,
+            rebuild_dependent_thumbnail_mpf,
+        )
+        from kim_process import checkpoint, check_source
+
+        stage("Preserving camera metadata and embedded previews")
+
+        source_data, observation = dependent
+
+        checkpoint()
+        check_source(source, identity)
+
+        reconstructed = rebuild_dependent_thumbnail_mpf(
+            source_data,
+            protected_read(str(destination)),
+            observed=observation,
+            proportional_resize=True,
+        )
+
+        check_source(source, identity)
+
+        # Caller-owned private derivative staging.
+        Path(destination).write_bytes(reconstructed)
+
+        checkpoint()
+
+    elif sef_suffix:
         stage("Preserving Samsung capture metadata")
         from kim_samsung_sef import restore_descriptive_sef_file
 
@@ -4278,7 +4646,15 @@ def execute_reviewed_image_batch(
                         )
 
                     if resize:
-                        encode_resized_image(source, tuple(entry["identity"][:5]), stage_path, config)
+                        encode_resized_image(
+                            source,
+                            tuple(entry["identity"][:5]),
+                            stage_path,
+                            config,
+                            hdr_authorization=entry.get(
+                                "hdr_resize_authorization"
+                            ),
+                        )
                         os.chmod(stage_path, entry["identity"][5] & 0o7777)
                     elif transform:
                         encode_reviewed_transform(plan, entry, stage_path)

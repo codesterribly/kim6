@@ -12,29 +12,29 @@ Actions=010Video1080High;020Video1080Balanced;030Video1080Smallest;040Video720Hi
 [Desktop Action 010Video1080High]
 _Name=1080p • High quality • MP4
 Icon=video-x-generic
-Exec=kim_all video --size hd1080 --crf 17 --codec libx264 --container mp4 -- %F
+Exec=python3 kim_video_convert.py --size hd1080 --crf 17 --codec libx264 --container mp4 -- %F
 
 [Desktop Action 020Video1080Balanced]
 _Name=1080p • Balanced • MP4
 Icon=video-x-generic
-Exec=kim_all video --size hd1080 --crf 23 --codec libx264 --container mp4 -- %F
+Exec=python3 kim_video_convert.py --size hd1080 --crf 23 --codec libx264 --container mp4 -- %F
 
 [Desktop Action 030Video1080Smallest]
 _Name=1080p • Smallest file • MP4
 Icon=video-x-generic
-Exec=kim_all video --size hd1080 --crf 29 --codec libx264 --container mp4 -- %F
+Exec=python3 kim_video_convert.py --size hd1080 --crf 29 --codec libx264 --container mp4 -- %F
 
 [Desktop Action 040Video720High]
 _Name=720p • High quality • MP4
 Icon=video-x-generic
-Exec=kim_all video --size hd720 --crf 17 --codec libx264 --container mp4 -- %F
+Exec=python3 kim_video_convert.py --size hd720 --crf 17 --codec libx264 --container mp4 -- %F
 
 [Desktop Action 050Video720Balanced]
 _Name=720p • Balanced • MP4
 Icon=video-x-generic
-Exec=kim_all video --size hd720 --crf 23 --codec libx264 --container mp4 -- %F
+Exec=python3 kim_video_convert.py --size hd720 --crf 23 --codec libx264 --container mp4 -- %F
 
 [Desktop Action 060Video720Smallest]
 _Name=720p • Smallest file • MP4
 Icon=video-x-generic
-Exec=kim_all video --size hd720 --crf 29 --codec libx264 --container mp4 -- %F
+Exec=python3 kim_video_convert.py --size hd720 --crf 29 --codec libx264 --container mp4 -- %F

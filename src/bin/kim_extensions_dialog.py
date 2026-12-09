@@ -84,7 +84,7 @@ def build_extension_plan(rows, directory=""):
         reserve_numbered_destination,
     )
     from kim_preview import (
-        absolute,
+        logical_absolute,
         identity as reviewed_identity,
         physical_target_key,
         target_snapshot,
@@ -95,7 +95,9 @@ def build_extension_plan(rows, directory=""):
         validate_workflow_component,
     )
 
-    directory = validate_shared_directory(directory)
+    directory = validate_shared_directory(
+        directory, preserve_alias=True
+    )
 
     entries = []
     identities = set()
@@ -109,7 +111,7 @@ def build_extension_plan(rows, directory=""):
     for row in rows:
         checkpoint()
 
-        source = Path(absolute(row["path"]))
+        source = Path(logical_absolute(row["path"]))
 
         extension = row["suggested"]
         expected = row["stamp"]
@@ -140,6 +142,14 @@ def build_extension_plan(rows, directory=""):
         else:
             stem = base
 
+        correct_suffix = "." + extension
+
+        if (
+            stem.casefold().endswith(correct_suffix.casefold())
+            and len(stem) > len(correct_suffix)
+        ):
+            stem = stem[:-len(correct_suffix)]
+
         parent = Path(directory) if directory else source.parent
 
         def candidate_for(number):
@@ -148,6 +158,10 @@ def build_extension_plan(rows, directory=""):
             return parent / (
                 stem + suffix + "." + extension
             )
+
+        planned_parent = physical_target_key(
+            parent / (stem + "." + extension)
+        )[:2]
 
         target, _ = reserve_numbered_destination(
             candidate_for,
@@ -159,6 +173,11 @@ def build_extension_plan(rows, directory=""):
         validate_workflow_component(target.name)
 
         destination = target_snapshot(target)
+
+        if tuple(destination["parent"]) != tuple(planned_parent):
+            raise ValueError(
+                "Destination directory changed during planning"
+            )
 
         if destination["entry"] is not None:
             raise ValueError(
@@ -287,7 +306,7 @@ def review_extensions(parent, rows, directory=""):
 
     table.setHorizontalHeaderLabels([
         tr("Current"),
-        tr("Planned"),
+        tr("Proposed"),
         tr("Source directory"),
         tr("Status"),
     ])
@@ -300,6 +319,8 @@ def review_extensions(parent, rows, directory=""):
         QAbstractItemView.SelectRows
     )
 
+    from PySide6.QtCore import Qt
+    table.setTextElideMode(Qt.ElideMiddle)
     table.verticalHeader().hide()
 
     layout.addWidget(table, 1)
@@ -318,7 +339,8 @@ def review_extensions(parent, rows, directory=""):
         directory,
         str(Path(rows[0]["path"]).parent),
         tr("Change destination"),
-        editable=False,
+        editable=True,
+        preserve_alias=True,
         parent=dialog,
     )
 
@@ -399,7 +421,7 @@ def review_extensions(parent, rows, directory=""):
         table.setSortingEnabled(True)
 
         summary.setText(
-            str(len(entries)) + " Ready"
+            tr("{count:,} extension corrections ready").format(count=len(entries))
         )
 
         apply_button.setEnabled(bool(entries))
@@ -478,7 +500,17 @@ def review_extensions(parent, rows, directory=""):
 
 def run_selection(inputs):
     """Inspect the Dolphin selection and review corrections in one process."""
-    from PySide6.QtCore import QThread, Signal, QSize, QTimer
+
+    from collections import Counter
+    from PySide6.QtCore import (
+        QAbstractTableModel, QModelIndex,
+        QSortFilterProxyModel, QSettings,
+    )
+    from PySide6.QtWidgets import (
+        QTableView, QLineEdit, QComboBox, QProgressBar,
+    )
+    from kim_ui import HelpButton
+    from PySide6.QtCore import Qt, QThread, Signal, QSize, QTimer
 
     from PySide6.QtWidgets import (
         QApplication,
@@ -486,22 +518,26 @@ def run_selection(inputs):
         QVBoxLayout,
         QHBoxLayout,
         QLabel,
-        QTableWidget,
-        QTableWidgetItem,
         QHeaderView,
         QAbstractItemView,
         QDialogButtonBox,
         QMessageBox,
-        QPushButton,
     )
 
-    from kim_review_ui import (
-        remember_dialog_size,
-        configure_review_columns,
-        save_review_columns,
-    )
+    from kim_review_ui import remember_dialog_size
 
     from kim_filename_execution import run_interactive_copies
+    from kim_process import (
+        ordered_inspections,
+        inspection_worker_count,
+        ProcessCancelled,
+    )
+    from queue import Queue, Empty, Full
+
+    # Bound results waiting for GUI admission independently
+    # of the number of selected sources.
+    batch_size = 128
+    queue_capacity = 256
 
     if not inputs:
         raise ValueError(
@@ -509,47 +545,237 @@ def run_selection(inputs):
         )
 
     class Scan(QThread):
-        found = Signal(object)
         failed = Signal(str)
+        discovered = Signal(int)
 
         def __init__(self, parent=None):
             super().__init__(parent)
             self.error = ""
+            self.results = Queue(maxsize=queue_capacity)
+            self.total = None
+
+        def inspect(self, candidate):
+            path, folder = candidate
+            row = inspect_file(path)
+
+            if (
+                not folder
+                or row["stamp"]
+                or row["extension"] in IMAGE_SUFFIXES
+            ):
+                return row
+
+            return None
+
+        def enqueue(self, row):
+            while not self.isInterruptionRequested():
+                try:
+                    self.results.put(row, timeout=0.05)
+                    return True
+                except Full:
+                    continue
+
+            return False
 
         def run(self):
             try:
+                workers = min(
+                    6, inspection_worker_count(6)
+                )
+
+                from kim_process import checkpoint
+
                 with inspection_context(
                     cancelled=self.isInterruptionRequested
                 ):
-                    for path, folder in selected_sources(inputs):
-                        if self.isInterruptionRequested():
-                            break
+                    candidates = []
 
-                        row = inspect_file(path)
+                    for candidate in selected_sources(inputs):
+                        checkpoint()
+                        candidates.append(candidate)
 
-                        if self.isInterruptionRequested():
-                            break
+                    checkpoint()
 
-                        if (
-                            not folder
-                            or row["stamp"]
-                            or row["extension"] in IMAGE_SUFFIXES
-                        ):
-                            self.found.emit(row)
+                    self.total = len(candidates)
+                    self.discovered.emit(self.total)
+
+                    with ordered_inspections(
+                        self.inspect,
+                        candidates,
+                        workers=workers,
+                    ) as inspected:
+                        for row in inspected:
+                            if self.isInterruptionRequested():
+                                break
+
+                            # Excluded directory candidates also
+                            # count toward inspection progress.
+                            if not self.enqueue(row):
+                                break
+
+            except ProcessCancelled:
+                if not self.isInterruptionRequested():
+                    self.error = tr("Inspection interrupted.")
+                    self.failed.emit(self.error)
 
             except Exception as exc:
-                self.error = str(exc)
-                self.failed.emit(self.error)
+                if not self.isInterruptionRequested():
+                    self.error = str(exc)
+                    self.failed.emit(self.error)
+
+    categories = (
+        ("", tr("All statuses")),
+        ("correct", tr("Correct")),
+        ("mismatch", tr("Extension mismatch")),
+        ("unknown", tr("Unknown or unsupported format")),
+        ("failure", tr("Inspection failure")),
+    )
+
+    def status_key(row):
+        if row.get("mismatch"):
+            return "mismatch"
+        if row.get("stamp"):
+            return "correct"
+        if row.get("detail") or row["status"] == tr("Inspection failure"):
+            return "failure"
+        return "unknown"
+
+    class InspectionModel(QAbstractTableModel):
+        headers = (
+            tr("Filename"),
+            tr("Detected format"),
+            tr("Current suffix"),
+            tr("Suggested suffix"),
+            tr("Status"),
+        )
+
+        def __init__(self, parent):
+            super().__init__(parent)
+            self.records = []
+            self.display_values = []
+            self.search_values = []
+            self.status_values = []
+
+        def rowCount(self, parent=QModelIndex()):
+            return 0 if parent.isValid() else len(self.records)
+
+        def columnCount(self, parent=QModelIndex()):
+            return 0 if parent.isValid() else len(self.headers)
+
+        def headerData(self, section, orientation, role=Qt.DisplayRole):
+            if (
+                orientation == Qt.Horizontal
+                and role == Qt.DisplayRole
+                and 0 <= section < len(self.headers)
+            ):
+                return self.headers[section]
+            return None
+
+        def data(self, index, role=Qt.DisplayRole):
+            if not index.isValid():
+                return None
+
+            number = index.row()
+
+            if role == Qt.DisplayRole:
+                return self.display_values[number][index.column()]
+
+            if role == Qt.ToolTipRole:
+                row = self.records[number]
+                return row["path"] + (
+                    chr(10) + row["detail"]
+                    if row.get("detail") else ""
+                )
+
+            return None
+
+        def append_records(self, records):
+            if not records:
+                return
+
+            values = [
+                (
+                    Path(row["path"]).name,
+                    row["format"],
+                    "." + row["extension"] if row["extension"] else "",
+                    "." + row["suggested"] if row["suggested"] else "",
+                    row["status"],
+                )
+                for row in records
+            ]
+
+            start = len(self.records)
+
+            self.beginInsertRows(
+                QModelIndex(),
+                start,
+                start + len(records) - 1,
+            )
+
+            self.records.extend(records)
+            self.display_values.extend(values)
+            self.search_values.extend(
+                row["path"].casefold() for row in records
+            )
+            self.status_values.extend(
+                status_key(row) for row in records
+            )
+
+            self.endInsertRows()
+
+    class InspectionFilter(QSortFilterProxyModel):
+        def __init__(self, parent):
+            super().__init__(parent)
+            self.wanted = ""
+            self.term = ""
+            self.setDynamicSortFilter(True)
+            self.setSortCaseSensitivity(Qt.CaseInsensitive)
+
+        def filterAcceptsRow(self, source_row, source_parent):
+            model = self.sourceModel()
+
+            return (
+                (
+                    not self.wanted
+                    or model.status_values[source_row] == self.wanted
+                )
+                and (
+                    not self.term
+                    or self.term in model.search_values[source_row]
+                )
+            )
+
+        def update_filter(self, wanted, term):
+            wanted = wanted or ""
+            term = term.strip().casefold()
+
+            if self.wanted == wanted and self.term == term:
+                return
+
+            self.wanted = wanted
+            self.term = term
+            self.invalidateFilter()
 
     class Inspector(QDialog):
         def __init__(self):
             super().__init__()
 
-            self.rows = []
+            self.mismatch_count = 0
+            self.inspected_count = 0
+            self.total_count = None
+            self.status_counts = Counter()
+
             self.worker = None
+            self.scan_done = False
             self.closing = False
             self.approved = None
             self.directory = ""
+
+            self.admission_timer = QTimer(self)
+            self.admission_timer.setInterval(40)
+            self.admission_timer.timeout.connect(
+                self.drain_results
+            )
 
             self.setWindowTitle(
                 tr("KIMng - Check extensions")
@@ -558,43 +784,163 @@ def run_selection(inputs):
             layout = QVBoxLayout(self)
 
             self.summary = QLabel(
-                tr("Inspecting selected images…")
+                tr("Discovering selected files…")
             )
-
             self.summary.setWordWrap(True)
-
             layout.addWidget(self.summary)
 
-            self.table = QTableWidget(0, 5)
+            self.progress = QProgressBar()
+            self.progress.setRange(0, 0)
+            self.progress.setAccessibleName(
+                tr("Inspection progress")
+            )
+            layout.addWidget(self.progress)
 
-            self.table.setHorizontalHeaderLabels([
-                tr("Filename"),
-                tr("Detected format"),
-                tr("Current extension"),
-                tr("Suggested extension"),
-                tr("Status"),
-            ])
+            filters = QHBoxLayout()
+
+            self.search = QLineEdit()
+            self.search.setPlaceholderText(
+                tr("Search filenames or paths…")
+            )
+            self.search.setClearButtonEnabled(True)
+            self.search.setAccessibleName(
+                tr("Search images")
+            )
+            filters.addWidget(self.search, 1)
+
+            label = QLabel(tr("Show:"))
+            filters.addWidget(label)
+
+            self.status_filter = QComboBox()
+            self.status_filter.setAccessibleName(
+                tr("Filter inspection status")
+            )
+            label.setBuddy(self.status_filter)
+
+            for key, text in categories:
+                self.status_filter.addItem(
+                    text + " (0)", key
+                )
+
+            filters.addWidget(self.status_filter)
+            filters.addWidget(HelpButton("extensions"))
+
+            layout.addLayout(filters)
+
+            self.model = InspectionModel(self)
+            self.rows = self.model.records
+
+            self.proxy = InspectionFilter(self)
+            self.proxy.setSourceModel(self.model)
+
+            self.table = QTableView()
+            self.table.setModel(self.proxy)
 
             self.table.setEditTriggers(
                 QAbstractItemView.NoEditTriggers
             )
-
             self.table.setSelectionBehavior(
                 QAbstractItemView.SelectRows
             )
-
+            self.table.setTextElideMode(Qt.ElideMiddle)
             self.table.verticalHeader().hide()
-            self.table.setSortingEnabled(False)
+
+            header = self.table.horizontalHeader()
+            header.setSectionResizeMode(
+                QHeaderView.Interactive
+            )
+            header.setMinimumSectionSize(60)
+            header.setStretchLastSection(False)
+
+            from PySide6.QtWidgets import QStyle
+
+            metrics = header.fontMetrics()
+            cell_metrics = self.table.fontMetrics()
+
+            margin = header.style().pixelMetric(
+                QStyle.PM_HeaderMargin, None, header
+            )
+
+            arrow = header.style().pixelMetric(
+                QStyle.PM_HeaderMarkSize, None, header
+            )
+
+            padding = max(16, 2 * margin + arrow + 8)
+
+            samples = (
+                (),
+                ("JPEG", "HEIC/HEIF", "JPEG XL"),
+                tuple("." + ext for ext in IMAGE_SUFFIXES),
+                tuple("." + ext for ext in IMAGE_SUFFIXES),
+                (tr("Correct"), tr("Extension mismatch")),
+            )
+
+            minimum_widths = []
+
+            for column, title in enumerate(self.model.headers):
+                heading_width = (
+                    metrics.horizontalAdvance(title)
+                    + padding
+                )
+
+                value_width = max(
+                    (
+                        cell_metrics.horizontalAdvance(value) + 12
+                        for value in samples[column]
+                    ),
+                    default=60,
+                )
+
+                minimum = max(60, heading_width, value_width)
+                minimum_widths.append(minimum)
+
+                self.table.setColumnWidth(
+                    column,
+                    max(220, minimum) if column == 0 else minimum,
+                )
+
+            settings = QSettings(
+                "KIMng", "ExtensionInspectionModelV2"
+            )
+
+            state = settings.value("headerState")
+
+            if state:
+                header.restoreState(state)
+
+            for column, minimum in enumerate(minimum_widths):
+                if self.table.columnWidth(column) < minimum:
+                    self.table.setColumnWidth(column, minimum)
+
+            header.setStretchLastSection(False)
+            header.setSectionResizeMode(
+                0, QHeaderView.Stretch
+            )
+
+            self.table.setSortingEnabled(True)
+            self.table.sortByColumn(-1, Qt.AscendingOrder)
+            header.setSortIndicatorShown(False)
+
+            header.sortIndicatorChanged.connect(
+                lambda column, order:
+                    header.setSortIndicatorShown(column >= 0)
+            )
+
+            self.filter_timer = QTimer(self)
+            self.filter_timer.setSingleShot(True)
+            self.filter_timer.setInterval(120)
+            self.filter_timer.timeout.connect(
+                self.apply_filter
+            )
+
+            self.search.textChanged.connect(
+                lambda *_: self.filter_timer.start()
+            )
+            self.status_filter.currentIndexChanged.connect(
+                self.apply_filter
+            )
 
             layout.addWidget(self.table, 1)
-
-            configure_review_columns(
-                self.table,
-                "ExtensionInspection",
-                [300, 160, 120, 120, 180],
-                adaptive=True,
-                compact_columns=(2, 3),
-            )
 
             self.note = QLabel(
                 tr(
@@ -602,9 +948,7 @@ def run_selection(inputs):
                     "Unknown formats are not necessarily corrupt."
                 )
             )
-
             self.note.setWordWrap(True)
-
             layout.addWidget(self.note)
 
             self.buttons = QDialogButtonBox(
@@ -620,11 +964,7 @@ def run_selection(inputs):
             self.review = self.buttons.button(
                 QDialogButtonBox.Ok
             )
-
-            self.review.setText(
-                tr("Review Changes…")
-            )
-
+            self.review.setText(tr("Review Changes…"))
             self.review.setEnabled(False)
 
             style_button(
@@ -636,7 +976,6 @@ def run_selection(inputs):
             self.buttons.accepted.connect(
                 self.open_review
             )
-
             self.buttons.rejected.connect(
                 self.reject
             )
@@ -645,14 +984,13 @@ def run_selection(inputs):
 
             remember_dialog_size(
                 self,
-                "ExtensionInspection",
-                QSize(1000, 500),
+                "ExtensionInspectionV2",
+                QSize(1160, 620),
             )
 
             self.finished.connect(
-                lambda *_: save_review_columns(
-                    self.table,
-                    "ExtensionInspection",
+                lambda *_: settings.setValue(
+                    "headerState", header.saveState()
                 )
             )
 
@@ -661,84 +999,178 @@ def run_selection(inputs):
         def start_scan(self):
             self.worker = Scan(self)
 
-            self.worker.found.connect(
-                self.add_row
-            )
-
             self.worker.failed.connect(
                 self.note.setText
+            )
+
+            self.worker.discovered.connect(
+                self.discovery_finished
             )
 
             self.worker.finished.connect(
                 self.scan_finished
             )
 
+            self.admission_timer.start()
             self.worker.start()
 
-        def add_row(self, row):
-            self.rows.append(row)
+        def drain_results(self):
+            worker = self.worker
 
-            index = self.table.rowCount()
-            self.table.insertRow(index)
+            if worker is None or self.closing:
+                return
 
-            values = (
-                Path(row["path"]).name,
-                row["format"],
-                "." + row["extension"]
-                if row["extension"] else "",
-                "." + row["suggested"]
-                if row["suggested"] else "",
-                row["status"],
+            batch = []
+
+            for _ in range(batch_size):
+                try:
+                    batch.append(worker.results.get_nowait())
+                except Empty:
+                    break
+
+            if batch:
+                self.add_rows(batch)
+
+            if self.scan_done and worker.results.empty():
+                self.finish_inventory()
+
+        def add_rows(self, results):
+            self.inspected_count += len(results)
+
+            records = [
+                row for row in results
+                if row is not None
+            ]
+
+            self.model.append_records(records)
+
+            self.status_counts.update(
+                status_key(row) for row in records
             )
 
-            for column, value in enumerate(values):
-                item = QTableWidgetItem(value)
+            self.mismatch_count = self.status_counts["mismatch"]
 
-                item.setToolTip(
-                    row["path"]
-                    + (
-                        chr(10) + row["detail"]
-                        if row.get("detail") else ""
-                    )
+            for index, (key, label) in enumerate(categories):
+                count = (
+                    self.status_counts[key]
+                    if key else len(self.rows)
                 )
 
-                self.table.setItem(
-                    index,
-                    column,
-                    item,
+                self.status_filter.setItemText(
+                    index, f"{label} ({count:,})"
                 )
+
+            self.update_summary(inspecting=True)
+
+        def discovery_finished(self, total):
+            self.total_count = total
+            self.progress.setRange(0, max(1, total))
+            self.update_summary(inspecting=True)
+
+        def apply_filter(self, *_):
+            self.filter_timer.stop()
+
+            self.proxy.update_filter(
+                self.status_filter.currentData(),
+                self.search.text(),
+            )
+
+        def update_summary(self, *, inspecting=False):
+            total = self.total_count
+            inspected = self.inspected_count
+
+            if total is None:
+                self.summary.setText(
+                    tr("Discovering selected files…")
+                    if inspecting
+                    else tr("Inspection could not be completed.")
+                )
+                return
+
+            self.progress.setValue(
+                inspected if total else 1
+            )
+
+            message = tr(
+                "{inspected:,} of {total:,} files inspected; "
+                "{mismatches:,} extension mismatches"
+            ).format(
+                inspected=inspected,
+                total=total,
+                mismatches=self.mismatch_count,
+            )
+
+            excluded = inspected - len(self.rows)
+
+            if excluded:
+                message += "; " + tr(
+                    "{count:,} excluded"
+                ).format(count=excluded)
+
+            if inspecting:
+                message = tr("Inspecting: ") + message
+
+            self.summary.setText(message)
 
         def scan_finished(self):
-            worker = self.worker
-            self.worker = None
+            self.scan_done = True
 
+            if self.closing:
+                self.finish_inventory()
+                return
+
+            # The worker may have completed before its final
+            # results have been admitted to the table.
+            # Keep Review disabled until admission is complete.
+            self.drain_results()
+
+        def finish_inventory(self):
+            worker = self.worker
+
+            if worker is None:
+                return
+
+            self.admission_timer.stop()
             worker.wait()
+
+            error = worker.error
+
+            if self.total_count is None and worker.total is not None:
+                self.total_count = worker.total
+                self.progress.setRange(
+                    0, max(1, self.total_count)
+                )
+
+            self.worker = None
             worker.deleteLater()
 
             if self.closing:
                 super().reject()
                 return
 
-            self.table.setSortingEnabled(True)
-
-            count = sum(
-                bool(row.get("mismatch"))
-                for row in self.rows
+            complete = (
+                not error
+                and self.total_count is not None
+                and self.inspected_count == self.total_count
             )
 
-            self.summary.setText(
-                str(len(self.rows))
-                + " inspected; "
-                + str(count)
-                + (" extension mismatch" if count == 1 else " extension mismatches")
-            )
+            self.update_summary()
+
+            if not complete:
+                self.progress.hide()
+                self.note.setText(
+                    error or tr("Inspection could not be completed.")
+                )
 
             self.review.setEnabled(
-                count > 0 and not worker.error
+                complete and self.mismatch_count > 0
             )
 
         def open_review(self):
-            if self.worker is not None:
+            if (
+                self.worker is not None
+                or not self.review.isEnabled()
+            ):
                 return
 
             rows = [
@@ -752,38 +1184,31 @@ def run_selection(inputs):
 
             try:
                 result, plan, directory = review_extensions(
-                    self,
-                    rows,
-                    self.directory,
+                    self, rows, self.directory
                 )
 
             except (OSError, ValueError, RuntimeError) as exc:
                 QMessageBox.warning(
-                    self,
-                    tr("Review Changes"),
-                    str(exc),
+                    self, tr("Review Changes"), str(exc)
                 )
-
                 return
 
             self.directory = directory
 
-            if result == 2:
-                # Back retains the existing inspector, source
-                # inventory, table sorting and destination.
+            # Every non-approval returns to the same inspector.
+            if result != QDialog.Accepted:
                 return
 
-            if result != QDialog.Accepted:
-                self.reject()
+            if plan is None:
                 return
 
             self.approved = plan
-
             self.accept()
 
         def reject(self):
             if self.worker is not None:
                 self.closing = True
+                self.admission_timer.stop()
 
                 self.review.setEnabled(False)
 
@@ -792,6 +1217,9 @@ def run_selection(inputs):
                 )
 
                 self.worker.requestInterruption()
+
+                if self.scan_done:
+                    self.finish_inventory()
 
                 return
 
@@ -824,6 +1252,8 @@ def run_selection(inputs):
                 approved = dialog.approved
 
         finally:
+            dialog.admission_timer.stop()
+
             if dialog.worker is not None:
                 dialog.worker.requestInterruption()
                 dialog.worker.wait()
@@ -852,14 +1282,75 @@ def run_selection(inputs):
 
 
 def main():
-    args = sys.argv[1:]
+    os.environ.pop("KIM_PSD_CACHE", None)
 
-    if args[:1] == ["--selection"]:
-        return run_selection(args[1:])
+    from kim_diagnostics import require_action_dependencies
+    from kim_selection import qualify_arguments
 
-    raise ValueError(
-        "Expected a selection supplied by Dolphin."
+    require_action_dependencies(("exiftool",))
+
+    arguments = iter(sys.argv[1:])
+    inputs = []
+
+    for argument in arguments:
+        if argument == "--":
+            inputs.extend(arguments)
+            break
+
+        if argument == "--directory":
+            value = next(arguments, None)
+            if value is None:
+                raise ValueError(
+                    "--directory needs a value"
+                )
+
+            directory = Path(value)
+
+            if not directory.is_dir() or directory.is_symlink():
+                raise ValueError(
+                    "Select a real directory, not a symlink"
+                )
+
+            inputs.append(str(directory))
+
+        elif argument.startswith("-"):
+            raise ValueError(
+                "Unknown option: " + argument
+            )
+
+        else:
+            inputs.append(argument)
+
+    if not inputs:
+        raise ValueError(
+            "Select images or a folder in Dolphin."
+        )
+
+    qualified = qualify_arguments(
+        "checkextensions", ["--", *inputs]
     )
+
+    if qualified is None:
+        return 0
+
+    import tempfile
+
+    previous = os.environ.get("KIM_SOURCE_ADVISORY_DIR")
+
+    with tempfile.TemporaryDirectory(
+        prefix="kimng-extensions-"
+    ) as workspace:
+        os.environ["KIM_SOURCE_ADVISORY_DIR"] = str(
+            Path(workspace) / "psd"
+        )
+
+        try:
+            return run_selection(qualified[1:])
+        finally:
+            if previous is None:
+                os.environ.pop("KIM_SOURCE_ADVISORY_DIR", None)
+            else:
+                os.environ["KIM_SOURCE_ADVISORY_DIR"] = previous
 
 
 if __name__ == "__main__":
@@ -867,5 +1358,8 @@ if __name__ == "__main__":
         raise SystemExit(main())
 
     except (OSError, ValueError, RuntimeError) as exc:
-        print(str(exc), file=sys.stderr)
+        from kim_selection import notify_selection
+        notify_selection(
+            str(exc), modal=True, error=True
+        )
         raise SystemExit(1)

@@ -357,7 +357,7 @@ def run_resize_controller(argv: list[str]) -> int:
                     return 1
                 break
 
-            if outcome["status"] == "back":
+            if outcome["status"] in ("back", "cancelled"):
                 try:
                     chosen = _open_resize_settings(
                         files,

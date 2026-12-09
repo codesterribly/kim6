@@ -3757,6 +3757,28 @@ class MetadataEditor(QMainWindow, ListThumbnails):
 
 def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
+    if argv[:1] == ["--"]:
+        argv = argv[1:]
+
+    from kim_selection import qualify_arguments
+
+    try:
+        qualified = qualify_arguments(
+            "metadata-edit", ["--", *argv]
+        )
+    except (OSError, ValueError):
+        raise
+
+    if qualified is None:
+        return 0
+
+    argv = qualified[1:]
+
+    if not argv:
+        raise ValueError(
+            "Select at least one image."
+        )
+
     shutdown_requested = False
 
     def request_shutdown(_signum, _frame):

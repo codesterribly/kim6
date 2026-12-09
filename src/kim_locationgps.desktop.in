@@ -12,12 +12,12 @@ Actions=010ViewGPS;020EditGPS;030RemoveGPS;040ReduceGPS;
 [Desktop Action 010ViewGPS]
 _Name=View GPS metadata
 Icon=document-properties
-Exec=kim_all location-report -- %F
+Exec=python3 kim_location_dialog.py report -- %F
 
 [Desktop Action 020EditGPS]
 _Name=Edit GPS metadata…
 Icon=mark-location
-Exec=kim_all location-apply -- %F
+Exec=python3 kim_location_dialog.py apply -- %F
 
 [Desktop Action 030RemoveGPS]
 _Name=Remove GPS metadata…
@@ -27,4 +27,4 @@ Exec=python3 kim_metadata_workflow.py stripmeta --mode gps --interactive -- %F
 [Desktop Action 040ReduceGPS]
 _Name=Reduce exact GPS location…
 Icon=mark-location
-Exec=kim_all location-reduce -- %F
+Exec=python3 kim_location_dialog.py reduce -- %F

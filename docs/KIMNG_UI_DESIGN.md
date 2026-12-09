@@ -1738,3 +1738,56 @@ existing blocked or explicitly disclosed behavior.
 
 Backend qualification does not constitute native KDE/Dolphin
 acceptance of the installed dialogs.
+
+## December 9, 2026: Accepted Extension Check
+
+The accepted Check extensions inspector supports large selections
+with asynchronous discovery, bounded parallel content inspection
+and incremental model-backed presentation.
+
+The progress display identifies inspected and total file counts,
+extension mismatches and percentage completion.
+
+Directory discovery has an indeterminate progress state until
+the candidate inventory is known. Files excluded from displayed
+image results remain accounted for in inspection progress.
+
+The inspector provides:
+
+- Filename and source-path search.
+- Status filtering with live category counts.
+- Interactive column sorting during and after inspection.
+- Filename, Detected format, Current suffix, Suggested suffix
+  and Status columns.
+- Middle-elided filenames with complete source-path tooltips.
+- Style-aware header sizing and space for sorting indicators.
+- Adaptive filename-column width.
+- Contextual help using the existing shared help infrastructure.
+- Persisted dialog geometry.
+
+Review remains unavailable until inspection completes safely.
+
+Review Changes includes all actionable mismatches, independently
+of the current search or status filter.
+
+The review uses Current, Proposed, Source directory and Status
+columns, an actionable correction count, and explicit disclosure
+that originals will be kept.
+
+Beside each source remains the default destination. The shared
+destination controls display an empty path for that choice.
+
+Preserve logical directory aliases in the source directory and
+destination display. Physical filesystem identities remain
+authoritative for safety.
+
+When the correct suffix already precedes the incorrect suffix,
+remove the redundant suffix rather than append it again.
+Collision numbering remains subject to reviewed planning.
+
+Back and Cancel from Review Changes return to the completed
+inspector, preserving its inventory and presentation state.
+
+Only Apply Changes authorizes execution of the reviewed plan.
+
+Accepted on natacha with a 3,108-file native Dolphin selection.

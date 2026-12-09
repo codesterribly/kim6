@@ -84,6 +84,7 @@ src/bin/kim_metadata_compare.py|bin/kim_metadata_compare.py|0644
 src/bin/kim_metadata_editor.py|bin/kim_metadata_editor.py|0644
 src/bin/kim_metadata_execution_plan.py|bin/kim_metadata_execution_plan.py|0644
 src/bin/kim_metadata_reader.py|bin/kim_metadata_reader.py|0644
+src/bin/kim_metadata_launch.py|bin/kim_metadata_launch.py|0644
 src/bin/kim_metadata_sources.py|bin/kim_metadata_sources.py|0644
 src/bin/kim_recipe_menu.py|bin/kim_recipe_menu.py|0644
 src/bin/kim_desktop_exec.py|bin/kim_desktop_exec.py|0644
@@ -236,7 +237,7 @@ runtime = Path(sys.argv[2])
 
 sys.path.insert(0, sys.argv[3])
 
-from kim_desktop_exec import exec_argument
+from kim_desktop_exec import DIRECT_MODULES, exec_argument
 
 try:
     lines = path.read_text(encoding="utf-8").splitlines()
@@ -263,31 +264,12 @@ try:
         sys.exit(1)
 
     dispatcher = exec_argument(str(runtime / "bin/kim_all"))
-    recipe = exec_argument(str(runtime / "bin/kim_recipe_core.py"))
 
     allowed = (
         dispatcher,
-        "python3 " + recipe,
-        "python3 " + exec_argument(
-            str(runtime / "bin/kim_compress.py")
-        ),
-        "python3 " + exec_argument(
-            str(runtime / "bin/kim_convert.py")
-        ),
-        "python3 " + exec_argument(
-            str(runtime / "bin/kim_resize.py")
-        ),
-        "python3 " + exec_argument(
-            str(runtime / "bin/kim_transform.py")
-        ),
-        "python3 " + exec_argument(
-            str(runtime / "bin/kim_metadata_workflow.py")
-        ),
-        "python3 " + exec_argument(
-            str(runtime / "bin/kim_rename.py")
-        ),
-        "python3 " + exec_argument(
-            str(runtime / "bin/kim_date_dialog.py")
+        *(
+            "python3 " + exec_argument(str(runtime / "bin" / module))
+            for module in sorted(DIRECT_MODULES)
         ),
     )
 

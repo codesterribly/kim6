@@ -856,6 +856,8 @@ class ExtractDialog(QDialog):
 
 
 def main():
+    os.environ.pop("KIM_PSD_CACHE", None)
+
     app = QApplication(sys.argv)
 
     missing = [

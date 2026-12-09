@@ -337,7 +337,15 @@ class GeometryPlan(QThread):
 
     def run(self):
         import time
-        from kim_process import inspection_context
+        from kim_process import (
+            inspection_context,
+            checkpoint,
+            source_token,
+            ProcessCancelled,
+            open_inspection_fd,
+            has_apng_control_chunk,
+        )
+        from kim_image_encoding import inspect_resize_preservation
 
         started = time.monotonic()
 
@@ -388,10 +396,49 @@ class GeometryPlan(QThread):
 
                     width, height = calculate(w, h)
 
+                    checkpoint()
+
+                    status = "Skipped"
+                    problem = ""
+
+                    if (w, h) != (width, height):
+                        try:
+                            source = Path(path)
+                            token = source_token(source.lstat())
+
+                            if has_apng_control_chunk(
+                                open_inspection_fd(source)
+                            ):
+                                raise ValueError(
+                                    "Animated PNG cannot be resized safely."
+                                )
+
+                            problem = inspect_resize_preservation(
+                                source,
+                                token,
+                                geometry=self.geometry,
+                                planned_dimensions=(
+                                    int(width), int(height)
+                                ),
+                                observe_hdr=lambda _: None,
+                            ) or ""
+
+                            status = "Ready"
+
+                        except ProcessCancelled:
+                            return
+
+                        except (OSError, ValueError) as exc:
+                            status = "Blocked"
+                            problem = str(exc)
+
+                    checkpoint()
+
                     self.rows.append((
                         str(path),
                         int(w), int(h),
                         int(width), int(height),
+                        status, problem,
                     ))
 
                     self.lines.append(
@@ -2163,17 +2210,30 @@ class ActionDialog(QDialog):
         rows = self.resize_rows
         values = []
         skipped = []
+        blocked = 0
+        ready = 0
 
-        for index, (filename, w, h, new_w, new_h) in enumerate(rows):
+        for index, (
+            filename, w, h, new_w, new_h,
+            status, problem,
+        ) in enumerate(rows):
             values.append((
                 Path(filename).name,
                 f"{w} × {h}",
-                f"{new_w} × {new_h}",
-                "Skipped" if (w, h) == (new_w, new_h) else "Ready",
+                (
+                    "No output"
+                    if status == "Blocked"
+                    else f"{new_w} × {new_h}"
+                ),
+                status,
             ))
 
-            if (w, h) == (new_w, new_h):
+            if status == "Skipped":
                 skipped.append(index)
+            elif status == "Blocked":
+                blocked += 1
+            elif status == "Ready":
+                ready += 1
 
         if (
             hasattr(self, "_resize_thumbnail_scheduler")
@@ -2191,15 +2251,29 @@ class ActionDialog(QDialog):
             item = self.resize_table.item(index, 0)
             source_path = str(row[0])
             item.setData(Qt.UserRole, source_path)
-            item.setToolTip(source_path)
+            status, problem = row[5:7]
+
+            tooltip = (
+                source_path + "\n" + problem
+                if problem else source_path
+            )
+
+            item.setToolTip(tooltip)
 
             state_item = self.resize_table.item(index, 3)
             if state_item is not None:
                 state_item.setToolTip(
-                    "Dimensions unchanged; image will be skipped."
-                    if state_item.text() == "Skipped"
-                    else "Planned dimensions calculated."
+                    problem
+                    or (
+                        "Dimensions unchanged; image will be skipped."
+                        if status == "Skipped"
+                        else "Image is eligible for Resize."
+                    )
                 )
+
+            planned_item = self.resize_table.item(index, 2)
+            if planned_item is not None:
+                planned_item.setToolTip(problem or "")
 
             if hasattr(self, "_resize_thumbnail_scheduler"):
                 self._resize_thumbnail_scheduler.bind_item(source_path, item)
@@ -2211,14 +2285,12 @@ class ActionDialog(QDialog):
             + ("s" if count != 1 else "")
         )
 
-        if skipped:
-            self.resize_summary.setText(
-                f"{len(skipped)} unchanged (will be skipped in Review Changes)."
+        self.resize_summary.setText(
+            resize_status_summary(
+                ready, len(skipped), blocked
             )
-            self.resize_summary.show()
-        else:
-            self.resize_summary.clear()
-            self.resize_summary.hide()
+        )
+        self.resize_summary.show()
 
         configure_resize_dimension_table(
             self.resize_table,
@@ -2643,7 +2715,14 @@ class ActionDialog(QDialog):
                 self.preview.hide()
             else:
                 self.set_preview_text('\n'.join(lines))
-            self.apply.setEnabled(True)
+            self.apply.setEnabled(
+                any(
+                    row[5] == "Ready"
+                    for row in self.resize_rows
+                )
+                if self.kind == "resize"
+                else True
+            )
         except Exception as exc:
             if self.kind == 'copyright':
                 self.message.setText(str(exc))
@@ -4727,6 +4806,51 @@ class FlipBatchDialog(QDialog):
 
 
 
+def grouped_resize_details(records):
+    """Group identical Resize outcomes without losing per-image paths."""
+    from collections import defaultdict
+    import os
+
+    groups = defaultdict(list)
+
+    for source, target, status, note in records:
+        groups[(status, note)].append((source, target))
+
+    sections = []
+
+    for status in ("Blocked", "Skipped", "Ready", "Pending"):
+        matching = [
+            (note, images)
+            for (group_status, note), images in groups.items()
+            if group_status == status
+        ]
+
+        if not matching:
+            continue
+
+        count = sum(len(images) for _, images in matching)
+
+        section = [f"{status.upper()} ({count})"]
+
+        for note, images in matching:
+            if note:
+                section.append(f"  {note} ({len(images)})")
+
+            for source, target in images:
+                section.append(
+                    "    " + os.path.basename(source)
+                )
+
+                if target:
+                    section.append(
+                        "      Output: " + target
+                    )
+
+        sections.append("\n".join(section))
+
+    return "\n\n".join(sections)
+
+
 def resize_output_review(
     records, seeds, cache_dir, destination, geometry,
     resize_filter, auto_orient=False
@@ -4952,7 +5076,7 @@ def resize_output_review(
             planned_size += f" ({len(frames)} frames)"
             detail = (
                 f"{len(frames)} frames. First-frame sizes "
-                "are displayed in the table.\\n"
+                "are displayed in the table.\n"
                 + "\n".join(
                     f"Frame {index}: {a} -> {b}"
                     for index, (a, b) in enumerate(
@@ -4962,7 +5086,7 @@ def resize_output_review(
             )
             if len(frames) > 20:
                 detail += (
-                    f"\\nAdditional frames: {len(frames) - 20}"
+                    f"\nAdditional frames: {len(frames) - 20}"
                 )
 
         return (
@@ -4977,6 +5101,7 @@ def resize_output_review(
         prepared = []
         source_identities = {}
         destination_identities = {}
+        hdr_authorizations = {}
 
         for row, (source, target, status, note) in enumerate(records):
             from kim_process import checkpoint
@@ -5012,10 +5137,24 @@ def resize_output_review(
                             inspect_resize_preservation,
                         )
 
-                        inspect_resize_preservation(
+                        preservation_note = inspect_resize_preservation(
                             source,
                             source_stamp,
+                            geometry=geometry,
+                            planned_dimensions=tuple(
+                                int(value.strip())
+                                for value in planned_size.split("×")
+                            ) if "(" not in planned_size else None,
+                            resize_filter=resize_filter,
+                            observe_hdr=lambda observation: (
+                                hdr_authorizations.__setitem__(
+                                    reviewed_source, observation
+                                )
+                            ),
                         )
+
+                        if preservation_note:
+                            display_note = preservation_note
 
                         destination_identities[reviewed_source] = (
                             target_snapshot(logical_absolute(target))
@@ -5040,7 +5179,14 @@ def resize_output_review(
 
             emit(row, prepared[-1])
 
-        return prepared, source_identities, destination_identities
+        return (
+            prepared,
+            source_identities,
+            destination_identities,
+            hdr_authorizations,
+        )
+
+    reviewed_hdr_authorizations = {}
 
     def populate_review_row(row, record):
         (
@@ -5057,7 +5203,11 @@ def resize_output_review(
             os.path.basename(source),
             os.path.basename(target) if target else "No output",
             original_size,
-            planned_size,
+            (
+                "No output"
+                if display_status == "Blocked"
+                else planned_size
+            ),
             display_status,
         )
 
@@ -5148,24 +5298,13 @@ def resize_output_review(
         metrics.lineSpacing() * 7 + 24
     )
 
-    messages = []
 
-    for source, target, status, note in displayed_records:
-        message = f"{os.path.basename(source)}: {status}."
 
-        if note:
-            message += " " + note
-
-        if target:
-            message += "\nOutput: " + target
-
-        messages.append(message)
-
-    details.setPlainText("\n\n".join(messages))
+    details.setPlainText(grouped_resize_details(displayed_records))
 
     details.hide()
     details_button.setText("Show details")
-    details_button.setVisible(bool(messages))
+    details_button.setVisible(bool(displayed_records))
 
     layout.addWidget(details)
 
@@ -5573,6 +5712,17 @@ def resize_output_review(
                 reviewed_identities,
                 reviewed_destinations,
             )
+
+            for entry in approved_plan["entries"]:
+                observation = reviewed_hdr_authorizations.get(
+                    entry["source"]
+                )
+
+                if observation is not None:
+                    entry["hdr_resize_authorization"] = dict(
+                        observation
+                    )
+
         except Exception as exc:
             apply_button.setEnabled(False)
             details.setPlainText(
@@ -5660,7 +5810,6 @@ def resize_output_review(
         destination = proposed
         destination_controls.set_current(proposed)
 
-        messages = []
 
         for row, (source, target, status, note) in enumerate(updated):
             item = table.item(row, 1)
@@ -5689,19 +5838,8 @@ def resize_output_review(
 
                 cell.setToolTip("\n".join(old_lines))
 
-            message = (
-                f"{os.path.basename(source)}: {status}."
-            )
 
-            if note:
-                message += " " + note
-
-            if target:
-                message += "\nOutput: " + target
-
-            messages.append(message)
-
-        details.setPlainText("\n\n".join(messages))
+        details.setPlainText(grouped_resize_details(displayed_records))
 
         table._adaptive_columns.fit()
         apply_button.setEnabled(can_apply())
@@ -5777,7 +5915,15 @@ def resize_output_review(
             apply_button.setEnabled(False)
             return
 
-        prepared, identities, destinations = preparation.result
+        (
+            prepared,
+            identities,
+            destinations,
+            hdr_authorizations,
+        ) = preparation.result
+
+        reviewed_hdr_authorizations.clear()
+        reviewed_hdr_authorizations.update(hdr_authorizations)
 
         if len(prepared) != len(records):
             summary.setText(
@@ -5818,22 +5964,30 @@ def resize_output_review(
             resize_status_summary(ready, skipped, blocked)
         )
 
-        messages = []
+        signed_count = sum(
+            bool(
+                reviewed_hdr_authorizations.get(
+                    logical_absolute(source), {}
+                ).get("c2pa_removed")
+            )
+            for source, _, status, _ in displayed_records
+            if status == "Ready"
+        )
 
-        for source, target, status, note in displayed_records:
-            message = f"{os.path.basename(source)}: {status}."
+        if signed_count:
+            summary.setText(
+                summary.text()
+                + "\n"
+                + f"C2PA Content Credentials will be removed "
+                  f"from {signed_count} new image(s). "
+                  "Original files are unchanged."
+            )
 
-            if note:
-                message += " " + note
 
-            if target:
-                message += "\nOutput: " + target
 
-            messages.append(message)
-
-        details.setPlainText("\n\n".join(messages))
+        details.setPlainText(grouped_resize_details(displayed_records))
         details_button.setEnabled(True)
-        details_button.setVisible(bool(messages))
+        details_button.setVisible(bool(displayed_records))
 
         inspection_complete = True
 

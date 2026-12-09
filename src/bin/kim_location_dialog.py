@@ -3087,6 +3087,8 @@ def run_location(kind, arguments, *, initial=None):
 
 
 def main():
+    os.environ.pop("KIM_PSD_CACHE", None)
+
     check_graphical_session()
     app = QApplication(sys.argv[:1])
     app.setApplicationName('KIMng')
@@ -3097,7 +3099,21 @@ def main():
         raise ValueError('Unknown location operation')
 
     try:
-        return run_location(kind, arguments)
+        from kim_diagnostics import require_action_dependencies
+
+        require_action_dependencies(
+            ("exiftool",)
+            if kind == "report"
+            else ("magick", "exiftool")
+        )
+
+        from kim_selection import qualify_arguments
+        qualified = qualify_arguments(
+            'location-' + kind, arguments
+        )
+        if qualified is None:
+            return 0
+        return run_location(kind, qualified)
     except Exception as exc:
         QMessageBox.critical(
             None, 'KIMng - Image location tools', str(exc),

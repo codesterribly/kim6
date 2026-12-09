@@ -1586,6 +1586,8 @@ class IconDialog(QDialog):
 
 
 def main(argv=None):
+    os.environ.pop("KIM_PSD_CACHE", None)
+
     arguments = argparse.ArgumentParser(description='Create a reviewed KIMng icon set')
     arguments.add_argument('sources', type=Path, nargs='*', help='Candidate local source images')
     options = arguments.parse_args(argv)

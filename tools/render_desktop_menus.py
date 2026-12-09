@@ -9,19 +9,9 @@ ROOT = Path(__file__).resolve().parents[1]
 
 sys.path.insert(0, str(ROOT / "src/bin"))
 
-from kim_desktop_exec import exec_argument
+from kim_desktop_exec import DIRECT_MODULES, exec_argument
 
 
-DIRECT_MODULES = {
-    "kim_recipe_core.py",
-    "kim_compress.py",
-    "kim_convert.py",
-    "kim_resize.py",
-    "kim_transform.py",
-    "kim_metadata_workflow.py",
-    "kim_rename.py",
-    "kim_date_dialog.py",
-}
 
 REQUIRED_FIELDS = {
     "Type",
@@ -237,7 +227,7 @@ def render(source, runtime):
         ]
 
         if sum(
-            " location-apply -- %F" in cmd
+            " apply -- %F" in cmd
             for cmd in commands
         ) != 1:
             raise ValueError(

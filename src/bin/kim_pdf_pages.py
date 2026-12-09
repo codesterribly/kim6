@@ -1911,6 +1911,8 @@ def build_pdf_selection_settings(results, action, valid_factory):
 
 
 def main():
+    os.environ.pop("KIM_PSD_CACHE", None)
+
     app = QApplication(sys.argv)
     selected = [
         value for value in sys.argv[1:]

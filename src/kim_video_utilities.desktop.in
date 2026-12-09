@@ -12,32 +12,32 @@ Actions=010ExtractVideoAudio;020ExtractVideoFrame;030ExtractVideoThumbnail;040Re
 [Desktop Action 010ExtractVideoAudio]
 _Name=Extract audio…
 Icon=audio-x-generic
-Exec=kim_all videoaudio --mode extract --format m4a --interactive -- %F
+Exec=python3 kim_video_audio.py --mode extract --format m4a --interactive -- %F
 
 [Desktop Action 020ExtractVideoFrame]
 _Name=Extract frame at timestamp…
 Icon=camera-photo
-Exec=kim_all videoframes --mode single --format png --interactive -- %F
+Exec=python3 kim_video_frames.py --mode single --format png --interactive -- %F
 
 [Desktop Action 030ExtractVideoThumbnail]
 _Name=Extract automatic thumbnail
 Icon=view-preview
-Exec=kim_all videoframes --mode thumbnail --format jpg -- %F
+Exec=python3 kim_video_frames.py --mode thumbnail --format jpg -- %F
 
 [Desktop Action 040RemoveVideoAudio]
 _Name=Remove audio (copy video)
 Icon=audio-volume-muted
-Exec=kim_all videoaudio --mode mute -- %F
+Exec=python3 kim_video_audio.py --mode mute -- %F
 
 [Desktop Action 050VideoContactSheet]
 _Name=Create video contact sheet…
 Icon=view-grid
-Exec=kim_all videoframes --mode contact --format jpg --interactive -- %F
+Exec=python3 kim_video_frames.py --mode contact --format jpg --interactive -- %F
 
 [Desktop Action 060VideoToGIF]
 _Name=Create animated GIF from video…
 Icon=image-x-generic
-Exec=kim_all videogif --interactive -- %F
+Exec=python3 kim_video_gif.py --interactive -- %F
 
 [Desktop Action _SEPARATOR_]
 Name=Separator
