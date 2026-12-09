@@ -491,6 +491,31 @@ operation-specific validation and cancellation.
 
 Coordinate with ARCH-10.
 
+### KDE-001: Large-selection Dolphin invocation latency
+
+Status: External integration investigation; revalidate before
+scheduling additional work.
+
+Earlier native qualification isolated substantial delay in
+Dolphin service-menu invocation using a minimal diagnostic
+that performed no KIMng imports or image inspection.
+
+Direct invocation with the same large selection reached
+initial paint in less than half a second.
+
+Reconcile current behavior with the installed KDE/KIO version
+and any qualified upstream or local corrections.
+
+Distinguish service-menu dispatch latency from KIMng startup,
+selection admission, inspection and first interactive readiness.
+
+Do not impose arbitrary image-count limits or introduce
+speculative KIMng processing changes to address an external
+dispatch bottleneck.
+
+Remove this item if the current installed environment no
+longer reproduces the problem.
+
 ## 3. Creation and large-selection responsiveness
 
 ### CREATE-06: Inventory responsiveness
