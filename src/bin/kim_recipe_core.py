@@ -1996,8 +1996,9 @@ def launch_web_export(recipe, files):
     from PySide6.QtWidgets import (
         QApplication, QDialog,
     )
+    from kim_destination import has_path_control_chars
     from kim_preview import qt_classes
-    from kim_recipe_run import RecipeWorker
+    from kim_recipe_execution import RecipeWorker
     from kim_job import (
         BatchProgressController,
         create_job_progress_dialog,
@@ -2013,7 +2014,7 @@ def launch_web_export(recipe, files):
     seen = set()
 
     for filename in files:
-        if '\\n' in filename or '\\r' in filename:
+        if has_path_control_chars(filename):
             raise RecipeError('Select image filenames without line breaks.')
 
         info = os.lstat(filename)

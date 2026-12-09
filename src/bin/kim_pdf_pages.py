@@ -18,6 +18,7 @@ from kim_review_ui import (
     configure_image_review_table,
 )
 from kim_destination import (
+    has_path_control_chars,
     preferred_destination_from_settings,
     validate_shared_directory,
 )
@@ -218,7 +219,7 @@ def validate_pdf_source(path):
     """Reject non-PDF inputs before launching any PDF utility."""
     path = str(Path(path).absolute())
 
-    if "\\n" in path or "\\r" in path:
+    if has_path_control_chars(path):
         raise PDFError(
             "Filenames containing line breaks are unsupported."
         )

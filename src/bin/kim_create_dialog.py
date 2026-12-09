@@ -3641,7 +3641,10 @@ class SlideshowDialog(OrderedImageDialog):
         if self._syncing_output:
             return
 
-        from kim_destination import validate_shared_directory
+        from kim_destination import (
+            has_path_control_chars,
+            validate_shared_directory,
+        )
 
         self._syncing_output = True
 
@@ -3658,7 +3661,7 @@ class SlideshowDialog(OrderedImageDialog):
                     not directory or not filename
                     or filename in (".", "..")
                     or "/" in filename
-                    or any(c in filename for c in ("\\r", "\\n", "\\0"))
+                    or has_path_control_chars(filename)
                 ):
                     raise ValueError("Invalid output filename")
 

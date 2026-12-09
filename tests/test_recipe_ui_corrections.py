@@ -51,7 +51,7 @@ with patch('kim_crop_standalone.preview', return_value=[row]):
     while (d.worker is not None or not d.review_rows) and time.monotonic()<end:
         app.processEvents(); time.sleep(.005)
     app.processEvents()
-    assert d.status.text() == '0 ready; 1 blocked.', d.status.text()
+    assert d.status.text() == '0 Ready; 1 Blocked.', d.status.text()
     assert d.table.item(0, 4).text() == 'Blocked'
     assert not d.apply_button.isEnabled()
     assert d.details_button.isVisible()
@@ -63,37 +63,66 @@ with patch('kim_crop_standalone.preview', return_value=[row]):
     d.reject()
 ''')
 
-    def test_geometry_splitter_and_expansion_persistence(self):
+    def test_geometry_and_splitter_persistence(self):
         self.run_gui('''
 from unittest.mock import patch
 from PySide6.QtCore import QRect
 from PySide6.QtWidgets import QApplication
 from kim_recipe_run import RunRecipeDialog
-app = QApplication([])
-d = RunRecipeDialog(None, ['/tmp/example.jpg']); d.show(); app.processEvents()
-d.resize(700, 610); d.splitter.setSizes([420, 240])
-d.operations_button.setChecked(True); d.properties_button.setChecked(True)
-sizes = d.splitter.sizes(); d.reject()
-e = RunRecipeDialog(None, ['/tmp/example.jpg']); e.show(); app.processEvents()
-assert e.size() == d.size(), (e.size(), d.size())
-assert abs(e.splitter.sizes()[0] - sizes[0]) <= 5
-assert e.operations_button.isChecked() and e.properties_button.isChecked()
 from kim_review_ui import clamp_review_geometry, restore_splitter
+
+app = QApplication([])
+
+d = RunRecipeDialog(None, ['/tmp/example.jpg'])
+d.show()
+app.processEvents()
+
+d.resize(700, 610)
+d.splitter.setSizes([420, 240])
+app.processEvents()
+
+sizes = d.splitter.sizes()
+size = d.size()
+d.reject()
+
+e = RunRecipeDialog(None, ['/tmp/example.jpg'])
+e.show()
+app.processEvents()
+
+assert e.size() == size, (e.size(), size)
+assert abs(e.splitter.sizes()[0] - sizes[0]) <= 5
+
 for width, height in [(1366, 768), (1920, 1080)]:
-    screen = type('Screen', (), {'availableGeometry': lambda self: QRect(0, 0, width, height)})()
+    screen = type(
+        'Screen',
+        (),
+        {'availableGeometry': lambda self: QRect(0, 0, width, height)},
+    )()
+
     with patch.object(e, 'screen', return_value=screen):
-        e.resize(9000, 9000); e.move(8000, 8000); clamp_review_geometry(e)
-        assert e.width() <= width - 24 and e.height() <= height - 40
-        assert e.x() >= 0 and e.x() + e.width() <= width
-        assert e.y() >= 0 and e.y() + e.height() <= height
+        e.resize(9000, 9000)
+        clamp_review_geometry(e)
+
+        assert e.width() <= width - 24
+        assert e.height() <= height - 40
+
         e.resize(min(1120, width-24), min(680, height-40))
-        e.operations_button.setChecked(False); e.properties_button.setChecked(False)
         app.processEvents()
-        # A one-row queue has the same viewport allocation as a batch.
-        assert e.inputs.viewport().height() >= 8 * e.inputs.sizeHintForRow(0)
+
+        assert e.inputs.viewport().height() >= (
+            8 * e.inputs.sizeHintForRow(0)
+        )
+
 e.settings.setValue('splitter', ['broken'])
-restore_splitter(e.splitter, e.settings, 'splitter', [650, 430])
+restore_splitter(
+    e.splitter,
+    e.settings,
+    'splitter',
+    [650, 430],
+)
+
 assert all(n > 0 for n in e.splitter.sizes())
+
 e.reject()
 ''')
 
@@ -102,26 +131,93 @@ e.reject()
 from PySide6.QtWidgets import QApplication
 from kim_recipe_core import PreviewRow
 from kim_recipe_run import RunRecipeDialog
+
 app = QApplication([])
-d = RunRecipeDialog(None, []); d.show(); app.processEvents()
-assert d.diagnostics.isHidden() and d.technical_details_button.isHidden()
-assert d.warning_view.isHidden() and d.operations_panel.isHidden() and d.properties.isHidden()
-d.operations_button.click(); assert d.operations_panel.isVisible()
-d.operations_button.click(); assert d.operations_panel.isHidden()
-d.properties_button.click(); assert d.properties.isVisible()
+
+d = RunRecipeDialog(None, [])
+d.show()
+app.processEvents()
+
+view = d.warning_view
+
+assert view.combined_details
+assert d.diagnostics.isHidden()
+assert d.technical_details_button.isHidden()
+assert d.operations_panel.isHidden()
+assert d.properties.isHidden()
+assert d.operations_button.isHidden()
+assert d.properties_button.isHidden()
+assert view.isHidden()
+
+# Technical diagnostics alone.
 d.diagnostics.setPlainText('Detailed failure')
-assert d.technical_details_button.isVisible() and d.diagnostics.isHidden()
-d.technical_details_button.click(); assert d.diagnostics.isVisible()
-d.technical_details_button.click(); assert d.diagnostics.isHidden()
-d.diagnostics.clear(); assert d.technical_details_button.isHidden()
-row = PreviewRow('/tmp/source.psd', warnings=['PSD compatibility: best-effort reconstruction', 'Unprofiled RGB/grayscale source assumed sRGB'])
-d.warning_view.set_rows([row]); assert d.warning_view.isVisible()
-assert 'PSD' in d.warning_view.summary.text() and 'sRGB' in d.warning_view.summary.text()
-d.warning_view.expand.click()
-assert 'best-effort reconstruction' in d.warning_view.details.toPlainText()
-assert d.warning_view.details.isVisible()
-d.warning_view.expand.click(); assert d.warning_view.details.isHidden()
-d.warning_view.set_rows([]); assert d.warning_view.isHidden()
+
+assert d.technical_details_button.isHidden()
+assert d.diagnostics.isHidden()
+assert view.technical_text == 'Detailed failure'
+assert view.isVisible()
+assert view.expand.isEnabled()
+assert not view.expand.isChecked()
+assert view.details.isHidden()
+
+view.expand.click()
+assert view.details.isVisible()
+assert 'Detailed failure' in view.details.toPlainText()
+
+view.expand.click()
+assert view.details.isHidden()
+
+d.diagnostics.clear()
+assert not view.technical_text
+assert view.isHidden()
+
+# Preservation warnings alone.
+row = PreviewRow(
+    '/tmp/source.psd',
+    warnings=[
+        'PSD compatibility: best-effort reconstruction',
+        'Unprofiled RGB/grayscale source assumed sRGB',
+    ],
+)
+
+view.set_rows([row])
+
+assert view.isVisible()
+assert view.summary.isHidden()
+assert view.summary.text() == ''
+assert view.expand.isEnabled()
+assert view.details.isHidden()
+
+view.expand.click()
+
+details = view.details.toPlainText()
+
+assert 'PSD compatibility: best-effort reconstruction' in details, details
+assert 'Unprofiled RGB/grayscale source assumed sRGB' in details, details
+assert '/tmp/source.psd' in details, details
+assert view.details.isVisible()
+
+# Combined diagnostics and preservation warnings.
+d.diagnostics.setPlainText('Additional technical failure')
+
+details = view.details.toPlainText()
+
+assert 'Additional technical failure' in details, details
+assert 'best-effort reconstruction' in details, details
+assert 'sRGB' in details, details
+assert '/tmp/source.psd' in details, details
+
+view.expand.click()
+assert view.details.isHidden()
+
+# Removing one category must retain the other.
+d.diagnostics.clear()
+assert view.isVisible()
+assert view.expand.isEnabled()
+
+view.set_rows([])
+assert view.isHidden()
+
 d.reject()
 ''')
 
@@ -169,7 +265,7 @@ with patch.object(CropReview, 'recheck'):
         weights = list(d.table._adaptive_columns.weights)
         d.reject()
 
-    settings = QSettings('KIMng', 'CropReviewColumnsV4')
+    settings = QSettings('KIMng', 'CropReviewColumnsV5')
     persisted = [
         int(value)
         for value in settings.value('columnWeightsV1')
@@ -240,98 +336,254 @@ class RealReviewUsabilityTests(unittest.TestCase):
 
     def test_original_default_and_mixed_source_directories(self):
         self.run_gui(REAL + '''
-recipe = builtins()[0]; stored = copy.deepcopy(recipe)
-d = RunRecipeDialog(recipe, files); settle(d)
-assert d.run_button.isEnabled() and 'Web subfolder beside each source' in d.destination_label.text()
-assert [Path(d.rows[i].output).parent for i in range(2)] == [first_dir/'Web', second_dir/'Web']
+recipe = builtins()[0]
+stored = copy.deepcopy(recipe)
+
+d = RunRecipeDialog(recipe, files)
+d.show()
+settle(d)
+
+assert d.run_button.isEnabled()
+assert recipe['destination'] == {'mode': 'beside'}
+assert d.destination_controls.entry.text() == ''
+assert 'Beside each source' in d.destination_controls.feedback.text()
+
+assert [Path(d.rows[i].output).parent for i in range(2)] == [
+    first_dir, second_dir
+]
+
+assert len({d.rows[i].output for i in range(2)}) == 2
+assert not any(Path(d.rows[i].output).exists() for i in range(2))
 assert not (first_dir/'Web').exists()
+assert not (second_dir/'Web').exists()
 assert d.recipe == recipe == stored == builtins()[0]
-d.reject(); unchanged()
+
+d.reject()
+unchanged()
 ''')
 
     def test_beside_override_invalidates_plan_and_executes_reviewed_paths(self):
         self.run_gui(REAL + '''
-d = RunRecipeDialog(builtins()[0], files); settle(d)
-previous = d.approved_plan; generation = d.generation
-d.destination_choice.setCurrentIndex(1)
-assert d.approved_plan is None and not d.run_button.isEnabled() and d.generation > generation
+recipe = copy.deepcopy(builtins()[0])
+recipe['destination'] = {
+    'mode': 'subfolder',
+    'folder': 'Web',
+}
+stored = copy.deepcopy(recipe)
+
+d = RunRecipeDialog(recipe, files)
+d.show()
 settle(d)
-assert d.approved_plan != previous and d.run_button.isEnabled()
+
+assert d.run_button.isEnabled()
+assert [Path(d.rows[i].output).parent for i in range(2)] == [
+    first_dir/'Web', second_dir/'Web'
+]
+
+previous = d.approved_plan
+generation = d.generation
+
+actions = d.destination_reset_menu.actions()
+beside = next(
+    action for action in actions
+    if action.text() == 'Beside each source'
+)
+beside.trigger()
+
+assert d.approved_plan is None
+assert not d.run_button.isEnabled()
+assert d.generation > generation
+
+settle(d)
+
+assert d.approved_plan != previous
+assert d.run_button.isEnabled()
 assert d.execution_recipe['destination'] == {'mode': 'beside'}
-assert d.recipe == builtins()[0]
+assert d.recipe == stored
+
 outputs = [d.rows[i].output for i in range(2)]
 assert [Path(p).parent for p in outputs] == [first_dir, second_dir]
-# The old frozen plan cannot authorize the new destination.
-assert not execute(d.execution_recipe, files, approved_plan=previous)[0]['ok']
-d.start_execution(); settle(d)
-assert d.execution_succeeded and [r['output'] for r in d.results] == outputs
+
+assert not execute(
+    d.execution_recipe,
+    files,
+    approved_plan=previous,
+)[0]['ok']
+
+d.start_execution()
+settle(d)
+
+assert d.execution_succeeded
+assert [r['output'] for r in d.results] == outputs
 assert all(Path(p).is_file() for p in outputs)
 assert not (first_dir/'Web').exists()
-d.reject(); unchanged()
+assert not (second_dir/'Web').exists()
+assert d.recipe == stored
+
+d.reject()
+unchanged()
 ''')
 
     def test_shared_override_binds_review_and_execution(self):
         self.run_gui(REAL + '''
-# Distinct names avoid a batch collision in the shared destination.
-renamed = second.with_name('different.png'); second.rename(renamed)
-files[1] = str(renamed); before[renamed] = before.pop(second)
-d = RunRecipeDialog(builtins()[0], files); settle(d)
-with patch('kim_recipe_run.QFileDialog.getExistingDirectory', return_value=str(shared)):
-    d.destination_choice.setCurrentIndex(2)
-assert d.approved_plan is None and not d.run_button.isEnabled()
+renamed = second.with_name('different.png')
+second.rename(renamed)
+
+files[1] = str(renamed)
+before[renamed] = before.pop(second)
+
+d = RunRecipeDialog(builtins()[0], files)
+d.show()
 settle(d)
-assert d.run_button.isEnabled() and d.chosen == str(shared)
+
+previous = d.approved_plan
+generation = d.generation
+
+with patch(
+    'kim_review_ui.QFileDialog.getExistingDirectory',
+    return_value=str(shared),
+):
+    d.destination_controls.choose.click()
+
+assert d.approved_plan is None
+assert not d.run_button.isEnabled()
+assert d.generation > generation
+
+settle(d)
+
+assert d.run_button.isEnabled()
+assert d.chosen == str(shared)
+assert d.approved_plan != previous
+
 outputs = [d.rows[i].output for i in range(2)]
+
 assert all(Path(p).parent == shared for p in outputs)
-assert str(shared) in d.destination_label.text()
-d.start_execution(); settle(d)
-assert d.execution_succeeded and [r['output'] for r in d.results] == outputs
-assert d.recipe == builtins()[0]
-d.reject(); unchanged()
-''')
+assert d.destination_controls.entry.text() == str(shared)
 
-    def test_duplicate_batch_blocking_summary(self):
-        self.run_gui(REAL + '''
-d = RunRecipeDialog(builtins()[0], files); d.show(); settle(d)
-with patch('kim_recipe_run.QFileDialog.getExistingDirectory', return_value=str(shared)):
-    d.destination_choice.setCurrentIndex(2)
+assert not execute(
+    d.execution_recipe,
+    files,
+    approved_plan=previous,
+)[0]['ok']
+
+d.start_execution()
 settle(d)
-text = d.blocking_summary.text()
-assert d.blocking_summary.isVisible() and '2 images have conflicting output filenames.' in text
-assert text.count('Multiple selected sources') == 1
-assert 'already exist on disk' not in text
-assert d.rows[0].output in d.blocking_summary.toolTip()
-assert not d.run_button.isEnabled() and d.approved_plan is None
-assert all(d.inputs.topLevelItem(i).text(1) == 'Blocked' for i in range(2))
-assert 'multiple selected sources' in d.inputs.topLevelItem(0).toolTip(1)
-d.technical_details_button.click(); assert d.diagnostics.isVisible()
-d.destination_choice.setCurrentIndex(0); settle(d)
-assert d.run_button.isEnabled() and 'Web subfolder' in d.destination_label.text()
-d.reject(); unchanged()
+
+assert d.execution_succeeded
+assert [r['output'] for r in d.results] == outputs
+assert all(Path(p).is_file() for p in outputs)
+assert d.recipe == builtins()[0]
+
+d.reject()
+unchanged()
 ''')
 
-    def test_disk_collision_blocking_summary(self):
+    def test_duplicate_batch_numbering_and_destination_recheck(self):
         self.run_gui(REAL + '''
-d = RunRecipeDialog(builtins()[0], [files[0]]); settle(d)
-output = Path(d.rows[0].output); output.parent.mkdir(); output.write_bytes(b'occupied')
-d.start_preflight(); d.show(); settle(d)
-assert d.blocking_summary.isVisible() and '1 image would use an output filename that already exists on disk.' in d.blocking_summary.text()
-assert 'Multiple selected sources' not in d.blocking_summary.text()
-assert str(output) in d.blocking_summary.toolTip()
-assert d.output_path.text() == str(output)
-assert not d.run_button.isEnabled() and d.approved_plan is None
-d.start_execution(); assert d.worker is None and output.read_bytes() == b'occupied'
-d.reject(); unchanged()
+d = RunRecipeDialog(builtins()[0], files)
+d.show()
+settle(d)
+
+original = d.approved_plan
+
+with patch(
+    'kim_review_ui.QFileDialog.getExistingDirectory',
+    return_value=str(shared),
+):
+    d.destination_controls.choose.click()
+
+assert d.approved_plan is None
+assert not d.run_button.isEnabled()
+
+settle(d)
+
+assert d.run_button.isEnabled()
+assert d.approved_plan is not None
+assert d.approved_plan != original
+assert d.problem_count == 0
+assert d.ready_count == 2
+
+outputs = [Path(d.rows[i].output) for i in range(2)]
+
+assert len(set(outputs)) == 2
+assert all(output.parent == shared for output in outputs)
+assert outputs[1].stem == outputs[0].stem + '_1'
+assert all(not row.problems for row in d.rows.values())
+
+assert [item.output for item in d.approved_plan] == [
+    str(output) for output in outputs
+]
+
+assert all(
+    d.inputs.topLevelItem(i).text(1) == 'Ready'
+    for i in range(2)
+)
+assert not any(output.exists() for output in outputs)
+
+shared_plan = d.approved_plan
+
+d.destination_controls.beside.click()
+settle(d)
+
+assert d.run_button.isEnabled()
+assert d.approved_plan != shared_plan
+assert d.destination_controls.entry.text() == ''
+assert [Path(d.rows[i].output).parent for i in range(2)] == [
+    first_dir, second_dir
+]
+assert not any(output.exists() for output in outputs)
+
+d.reject()
+unchanged()
+''')
+
+    def test_disk_collision_reviewed_numbering(self):
+        self.run_gui(REAL + '''
+d = RunRecipeDialog(builtins()[0], [files[0]])
+settle(d)
+output = Path(d.rows[0].output)
+output.parent.mkdir(exist_ok=True)
+output.write_bytes(b'occupied')
+
+previous = d.approved_plan
+d.start_preflight()
+d.show()
+settle(d)
+
+numbered = output.with_name(output.stem + '_1' + output.suffix)
+row = d.rows[0]
+
+assert not row.problems, row.problems
+assert row.output == str(numbered), row.output
+assert d.run_button.isEnabled()
+assert d.approved_plan is not None
+assert d.approved_plan != previous
+assert d.approved_plan[0].output == str(numbered)
+assert output.read_bytes() == b'occupied'
+assert not numbered.exists()
+
+d.start_execution()
+settle(d)
+
+assert d.execution_succeeded, d.results
+assert len(d.results) == 1
+assert d.results[0]['ok'], d.results
+assert d.results[0]['output'] == str(numbered)
+assert numbered.is_file()
+assert output.read_bytes() == b'occupied'
+
+d.reject()
+unchanged()
 ''')
 
     def test_user_recipe_editor_preserves_queue_and_invalidates_changed_plan(self):
         self.run_gui(REAL + '''
-recipe = builtins()[0]; recipe.update(id='user-test', name='My export')
+recipe = builtins()[0]; recipe.update(id='user-test', name='My export', dolphin_shortcut=False)
 save_library(RecipeLibrary([recipe]))
 d = RunRecipeDialog(recipe, files); settle(d)
 d.inputs.setCurrentItem(d.inputs.topLevelItem(1)); selected = d.inputs.currentItem()
 old_plan = d.approved_plan
-assert d.edit_button.text() == 'Edit recipe…'
+assert d.edit_button.text() == 'Edit Recipe…'
 d.edit_recipe(); app.processEvents()
 editor = d.editor_dialog.widget
 assert editor.recipe['id'] == recipe['id'] and not editor.immutable
@@ -349,7 +601,7 @@ d.reject(); unchanged()
 stored = builtins()[0]
 d = RunRecipeDialog(stored, files); settle(d)
 old_plan = d.approved_plan
-assert d.edit_button.text() == 'Customize built-in…'
+assert d.edit_button.text() == 'Edit Recipe…'
 d.edit_recipe(); app.processEvents()
 editor = d.editor_dialog.widget
 assert editor.immutable and editor.recipe['id'] == stored['id']
@@ -370,11 +622,12 @@ d.reject(); unchanged()
 
     def test_crop_output_label_shows_complete_filename_and_executes_approved_name(self):
         self.run_gui(REAL + '''
-from kim_crop_standalone import CropReview, CropExecution
+from kim_crop_standalone import CropReview
+from kim_recipe_execution import RecipeWorker
 from kim_image_ops import CROP_DEFAULTS
 long_source = first.with_name('a_very_long_descriptive_source_filename_' * 3 + '.png')
 first.rename(long_source); before[long_source] = before.pop(first)
-recipe = {'schema': 3, 'id': 'crop-check', 'name': 'Crop', 'description': '', 'media': 'image',
+recipe = {'schema': 4, 'id': 'crop-check', 'name': 'Crop', 'description': '', 'media': 'image',
           'steps': [dict(op='image.crop', **{**CROP_DEFAULTS, 'aspect': '1:1'}),
                     {'op': 'file.rename_output', 'pattern': '{stem}_crop'}],
           'destination': {'mode': 'beside'}}
@@ -394,7 +647,7 @@ assert d.table.columnCount() == 5
 from kim_review_ui import review_title
 assert d.windowTitle() == review_title("Crop")
 d.approve(); assert d.approved_plan
-worker = CropExecution(d.approved, d.files, approved_plan=d.approved_plan)
+worker = RecipeWorker(d.approved, d.files, approved_plan=d.approved_plan, standalone_crop=True)
 worker.run()
 assert not worker.error and worker.results[0]['ok'], (worker.error, worker.results)
 assert worker.results[0]['output'] == output and Path(output).is_file()
@@ -403,14 +656,15 @@ unchanged()
 
     def test_crop_review_accepts_new_shared_web_directory(self):
         self.run_gui(REAL + '''
-from kim_crop_standalone import CropReview, CropExecution
+from kim_crop_standalone import CropReview
+from kim_recipe_execution import RecipeWorker
 from kim_image_ops import CROP_DEFAULTS
 sources = []
 for index in range(5):
     source = first_dir / (('long_descriptive_source_filename_' * 4) + f'{index}.png')
     subprocess.run(['magick', '-size', '24x16', 'xc:blue', str(source)], check=True)
     sources.append(str(source))
-recipe = {'schema': 3, 'id': 'crop-check', 'name': 'Crop', 'description': '', 'media': 'image',
+recipe = {'schema': 4, 'id': 'crop-check', 'name': 'Crop', 'description': '', 'media': 'image',
           'steps': [dict(op='image.crop', **{**CROP_DEFAULTS, 'aspect': '1:1'}),
                     {'op': 'file.rename_output', 'pattern': '{stem}_crop'}],
           'destination': {'mode': 'beside'}}
@@ -426,7 +680,7 @@ end = time.monotonic()+15
 while d.worker is not None and time.monotonic()<end:
     app.processEvents(); time.sleep(.005)
 assert d.apply_button.isEnabled(), d.status.text()
-assert '5 ready; 0 blocked' in d.status.text()
+assert '5 Ready; 0 Blocked' in d.status.text()
 assert Path(d.review_rows[0].output).name == occupied.stem + '_1' + occupied.suffix
 assert occupied.read_bytes() == b'occupied'
 web2 = first_dir/'Web2'
@@ -448,7 +702,7 @@ d.table.setCurrentCell(3, 3)
 assert d.table.item(3, 3).text() == Path(outputs[3]).name
 assert d.table.item(3, 3).toolTip() == outputs[3]
 d.approve(); assert d.approved_plan
-worker = CropExecution(d.approved, d.files, approved_plan=d.approved_plan)
+worker = RecipeWorker(d.approved, d.files, approved_plan=d.approved_plan, standalone_crop=True)
 worker.run()
 assert not worker.error and len(worker.results) == 5, (worker.error, worker.results)
 assert [result['output'] for result in worker.results] == outputs
@@ -463,7 +717,7 @@ from PySide6.QtWidgets import QDialog
 from kim_crop_standalone import run_standalone_crop
 
 recipe = {
-    'schema': 3,
+    'schema': 4,
     'id': 'crop-cancel-check',
     'name': 'Crop',
     'description': '',
@@ -476,14 +730,14 @@ recipe = {
 
 for result in (QDialog.Rejected, 131):
     with patch('kim_crop_standalone.CropReview') as review:
-        with patch('kim_crop_standalone.CropExecution') as execution:
+        with patch('kim_crop_standalone.RecipeWorker') as execution:
             review.return_value.exec.return_value = result
             status = run_standalone_crop(recipe, [files[0]])
             assert status == 131, status
             execution.assert_not_called()
 
 with patch('kim_crop_standalone.CropReview') as review:
-    with patch('kim_crop_standalone.CropExecution') as execution:
+    with patch('kim_crop_standalone.RecipeWorker') as execution:
         review.return_value.exec.return_value = QDialog.Accepted
         review.return_value.approved = None
         review.return_value.approved_plan = None
@@ -497,13 +751,14 @@ unchanged()
 
     def test_crop_preserves_directory_alias_destination(self):
         self.run_gui(REAL + '''
-from kim_crop_standalone import CropReview, CropExecution
+from kim_crop_standalone import CropReview
+from kim_recipe_execution import RecipeWorker
 
 alias = shared.with_name("crop-destination-alias")
 alias.symlink_to(shared, target_is_directory=True)
 
 recipe = {
-    'schema': 3,
+    'schema': 4,
     'id': 'crop-alias-check',
     'name': 'Crop',
     'description': '',
@@ -558,8 +813,9 @@ d.approve()
 assert d.approved_plan
 assert d.approved_plan[0].output == expected
 
-worker = CropExecution(
-    d.approved, d.files, approved_plan=d.approved_plan
+worker = RecipeWorker(
+    d.approved, d.files, approved_plan=d.approved_plan,
+    standalone_crop=True
 )
 worker.run()
 
@@ -574,7 +830,7 @@ unchanged()
     def test_crop_duplicate_batch_summary_and_destination_recheck(self):
         self.run_gui(REAL + '''
 from kim_crop_standalone import CropReview
-recipe = {'schema': 3, 'id': 'duplicate-crop', 'name': 'Crop', 'description': '', 'media': 'image',
+recipe = {'schema': 4, 'id': 'duplicate-crop', 'name': 'Crop', 'description': '', 'media': 'image',
           'steps': [{'op': 'file.rename_output', 'pattern': '{stem}_copy'}],
           'destination': {'mode': 'directory', 'ask': False, 'path': str(shared)}}
 d = CropReview(recipe, files); d.show()
@@ -582,7 +838,7 @@ end = time.monotonic()+15
 while (d.worker is not None or not d.review_rows) and time.monotonic()<end:
     app.processEvents(); time.sleep(.005)
 assert d.apply_button.isEnabled(), d.status.text()
-assert '2 ready; 0 blocked.' in d.status.text()
+assert '2 Ready; 0 Blocked.' in d.status.text()
 shared_outputs = [row.output for row in d.review_rows]
 assert len(set(shared_outputs)) == 2
 assert all(Path(path).parent == shared for path in shared_outputs)
@@ -592,28 +848,83 @@ end = time.monotonic()+15
 while d.worker is not None and time.monotonic()<end:
     app.processEvents(); time.sleep(.005)
 assert d.apply_button.isEnabled(), d.status.text()
-assert '2 ready; 0 blocked.' in d.status.text()
+assert '2 Ready; 0 Blocked.' in d.status.text()
 d.reject(); unchanged()
 ''')
 
-    def test_cancelled_directory_choice_blocks_until_default_is_restored(self):
+    def test_cancelled_directory_choice_preserves_reviewed_destination(self):
         self.run_gui(REAL + '''
-d = RunRecipeDialog(builtins()[0], [files[0]]); settle(d)
-with patch('kim_recipe_run.QFileDialog.getExistingDirectory', return_value=''):
-    d.destination_choice.setCurrentIndex(2)
+d = RunRecipeDialog(builtins()[0], [files[0]])
+d.show()
 settle(d)
-assert not d.run_button.isEnabled() and d.approved_plan is None
-assert 'Choose a directory before running' in d.destination_label.text()
-d.start_execution(); assert d.worker is None
-d.destination_choice.setCurrentIndex(0); settle(d)
-assert d.run_button.isEnabled() and d.recipe == builtins()[0]
-d.reject(); unchanged()
+
+assert d.run_button.isEnabled()
+
+previous = d.approved_plan
+generation = d.generation
+output = d.rows[0].output
+
+with patch(
+    'kim_review_ui.QFileDialog.getExistingDirectory',
+    return_value='',
+):
+    d.destination_controls.choose.click()
+
+settle(d)
+
+assert d.approved_plan == previous
+assert d.generation == generation
+assert d.rows[0].output == output
+assert d.run_button.isEnabled()
+assert d.destination_controls.entry.text() == ''
+assert d.worker is None
+assert not Path(output).exists()
+
+with patch(
+    'kim_review_ui.QFileDialog.getExistingDirectory',
+    return_value=str(shared),
+):
+    d.destination_controls.choose.click()
+
+settle(d)
+
+assert d.run_button.isEnabled()
+assert d.approved_plan != previous
+assert Path(d.rows[0].output).parent == shared
+
+shared_plan = d.approved_plan
+shared_output = d.rows[0].output
+
+with patch(
+    'kim_review_ui.QFileDialog.getExistingDirectory',
+    return_value='',
+):
+    d.destination_controls.choose.click()
+
+settle(d)
+
+assert d.approved_plan == shared_plan
+assert d.rows[0].output == shared_output
+assert d.destination_controls.entry.text() == str(shared)
+assert d.run_button.isEnabled()
+
+d.destination_controls.beside.click()
+settle(d)
+
+assert d.run_button.isEnabled()
+assert Path(d.rows[0].output).parent == first_dir
+assert d.recipe == builtins()[0]
+assert not Path(output).exists()
+assert not Path(shared_output).exists()
+
+d.reject()
+unchanged()
 ''')
 
     def test_crop_disk_collision_summary_and_details_disable_apply(self):
         self.run_gui(REAL + '''
 from kim_crop_standalone import CropReview
-recipe = {'schema': 3, 'id': 'crop-check', 'name': 'Crop', 'description': '', 'media': 'image',
+recipe = {'schema': 4, 'id': 'crop-check', 'name': 'Crop', 'description': '', 'media': 'image',
           'steps': [{'op': 'file.rename_output', 'pattern': '{stem}_crop'}],
           'destination': {'mode': 'beside'}}
 output = first.with_name('sample_crop.png'); output.write_bytes(b'occupied')
@@ -626,7 +937,7 @@ numbered = output.with_name(output.stem + '_1' + output.suffix)
 assert d.table.item(0, 3).text() == numbered.name
 assert d.table.item(0, 3).toolTip() == str(numbered)
 assert d.table.item(0, 4).text() == 'Ready'
-assert '1 ready; 0 blocked.' in d.status.text()
+assert '1 Ready; 0 Blocked.' in d.status.text()
 assert d.review_rows[0].output == str(numbered)
 assert not numbered.exists()
 d.approve()
@@ -647,7 +958,7 @@ new_id = editor.recipe['id']
 editor.name.setText('My customized export'); editor.changed()
 assert editor.save()
 d.editor_dialog.accept(); settle(d)
-assert d.selected_id == new_id and d.edit_button.text() == 'Edit recipe…'
+assert d.selected_id == new_id and d.edit_button.text() == 'Edit Recipe…'
 assert d.files == files and builtins()[0] == stored
 assert load_library().recipes[0]['id'] == new_id
 assert d.worker is None and not d.results

@@ -14,6 +14,7 @@ import re
 import stat
 from functools import lru_cache
 import sys
+from kim_destination import has_path_control_chars
 from kim_image_encoding import (
     FormatRegistry,
     format_class,
@@ -40,21 +41,25 @@ def identity(path):
 
 
 def absolute(path):
-    if any(c in str(path) for c in '\n\r'): raise ValueError('Paths containing line breaks are unsupported.')
-    path=Path(os.path.abspath(path))
-    return str(path.parent.resolve(strict=True)/path.name)
+    if has_path_control_chars(path):
+        raise ValueError('Paths containing line breaks are unsupported.')
+    path = Path(os.path.abspath(path))
+    resolved = path.parent.resolve(strict=True) / path.name
+    if has_path_control_chars(resolved):
+        raise ValueError('Resolved path contains a line break.')
+    return str(resolved)
 
 
 def logical_absolute(path):
     """Validate a path without replacing its directory aliases."""
     path = Path(path).absolute()
 
-    if any(c in str(path) for c in ('\\n', '\\r')):
+    if has_path_control_chars(path):
         raise ValueError('Paths containing line breaks are unsupported.')
 
     physical_parent = path.parent.resolve(strict=True)
 
-    if any(c in str(physical_parent) for c in ('\\n', '\\r')):
+    if has_path_control_chars(physical_parent):
         raise ValueError('Resolved directory contains a line break.')
 
     if not physical_parent.is_dir():
@@ -212,7 +217,6 @@ def finish_entry(entry, target, policy):
 
 def base_entry(path, *, preserve_alias=False):
     source = logical_absolute(path) if preserve_alias else absolute(path)
-    if '\n' in source or '\r' in source: raise ValueError('Filenames containing line breaks are unsupported.')
     return dict(source=source,identity=identity(source),status='change',warnings=[],rows=[],args=[])
 
 

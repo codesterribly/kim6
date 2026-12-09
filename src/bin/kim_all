@@ -1,8 +1,6 @@
 #!/usr/bin/env bash
 #
-# kim_all
 # KIMng runtime dispatcher for KDE Plasma 6 and Dolphin.
-# Initializes the runtime and dispatches Python workflows.
 #
 # Author(s): based on the work of
 #   Charles Bouveyron <charles.bouveyron@free.fr>
@@ -28,10 +26,6 @@
 # along with this program.  If not, see <http://www.gnu.org/licenses/>.
 #
 
-# ---------------------------------------------------------------------------
-# Runtime initialization
-# ---------------------------------------------------------------------------
-
 set -euo pipefail
 
 PROG="kim_all"
@@ -42,10 +36,6 @@ DISPATCHER_DIR="$(cd -P -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 KIM_LOCALE_DIR="$(cd -P -- "$DISPATCHER_DIR/.." && pwd -P)/locale"
 export TEXTDOMAINDIR="${TEXTDOMAINDIR:-$KIM_LOCALE_DIR}"
 export TEXTDOMAIN="${TEXTDOMAIN:-kimng}"
-
-# ---------------------------------------------------------------------------
-# Diagnostics and dependencies
-# ---------------------------------------------------------------------------
 
 # Report an invocation or dependency failure. Use KDE's error dialog
 # when available and retain terminal diagnostics for CLI invocations.
@@ -59,60 +49,14 @@ show_error() {
   fi
 }
 
-# Terminate an invalid dispatcher invocation with a nonzero status.
 die() {
   show_error "ERROR: $*"
   exit 1
 }
 
-# Check required executables before opening an action or starting work.
-# Missing dependencies must not be reported as corrupt source files.
-require_action_tools() {
-  local action="$1" tool dependency
-  shift
-  for tool in "$@"; do
-    if ! type -P "$tool" >/dev/null 2>&1; then
-      case "$tool" in
-        magick) dependency='ImageMagick 7' ;;
-        exiftool) dependency='ExifTool' ;;
-        ffmpeg|ffprobe) dependency='FFmpeg' ;;
-        *) dependency="$tool" ;;
-      esac
-      show_error "$action: $(gettext 'required dependency is unavailable:') $dependency ($tool)"
-      return 1
-    fi
-  done
-}
-
-# ---------------------------------------------------------------------------
-# Specialized action adapters
-# ---------------------------------------------------------------------------
-
-# Validate extension-check arguments and launch content inspection.
-# Folder selection must identify a real directory. Python owns the
-# mandatory review and creation of correctly named derivative copies.
-
-# Launch the selected metadata application after checking its selection,
-# runtime dependencies and installed companion modules. Preserve startup
-# diagnostics and distinguish cancellation from an application failure.
-
-# ---------------------------------------------------------------------------
-# Installed application resources
-# ---------------------------------------------------------------------------
-
-# Locate resources packaged beside the installed bin directory.
-dispatcher_resource() {
-  printf '%s/../%s\n' "$DISPATCHER_DIR" "$1"
-}
-
-# Open the installed Settings application with its About resource.
-# Python owns preference validation, persistence and restoration.
 action_settings() {
-  local about_file dialog_script
-
-  about_file="$(dispatcher_resource ABOUT)" || return 1
-
-  dialog_script="$DISPATCHER_DIR/kim_settings_dialog.py"
+  local about_file="$DISPATCHER_DIR/../ABOUT"
+  local dialog_script="$DISPATCHER_DIR/kim_settings_dialog.py"
 
   if [ ! -r "$about_file" ] || [ ! -r "$dialog_script" ]; then
     show_error "The installed Settings resources are missing."
@@ -122,11 +66,8 @@ action_settings() {
   python3 "$dialog_script" "$about_file"
 }
 
-# Display the packaged application credits and About information.
 action_about() {
-  local about_file
-
-  about_file="$(dispatcher_resource ABOUT)" || return 1
+  local about_file="$DISPATCHER_DIR/../ABOUT"
 
   if [ ! -r "$about_file" ]; then
     show_error "The installed About resource is missing."
@@ -136,10 +77,8 @@ action_about() {
   kdialog --title "$(gettext 'About KIMng')" --msgbox "$(<"$about_file")"
 }
 
-# Open the installed license using the desktop's registered application.
 action_license() {
-  local license_file
-  license_file="$(dispatcher_resource LICENSE.md)" || return 1
+  local license_file="$DISPATCHER_DIR/../LICENSE.md"
   if [ ! -r "$license_file" ] || ! command -v xdg-open >/dev/null 2>&1; then
     show_error "$(gettext 'The installed license or xdg-open is unavailable.')"
     return 1
@@ -150,12 +89,9 @@ action_license() {
   }
 }
 
-# Open the packaged offline User Guide. Prefer the internal viewer for
-# SSH-forwarded sessions and when desktop browser launching fails.
 action_manual() {
-  local manual_file viewer_script
-
-  manual_file="$(dispatcher_resource docs/index.html)" || return 1
+  local manual_file="$DISPATCHER_DIR/../docs/index.html"
+  local viewer_script
 
   if [ ! -r "$manual_file" ]; then
     kdialog --title "KIMng - User guide" --error \
@@ -175,7 +111,6 @@ action_manual() {
     fi
   fi
 
-  # Internal viewer is also the fallback when xdg-open fails.
   if [ -r "$viewer_script" ] &&
      command -v python3 >/dev/null 2>&1; then
     python3 "$viewer_script" "$manual_file"
@@ -187,11 +122,6 @@ action_manual() {
   return 1
 }
 
-# ---------------------------------------------------------------------------
-# Command-line help
-# ---------------------------------------------------------------------------
-
-# Document active dispatcher routes and their output-policy boundaries.
 usage() {
   cat <<EOF
 Usage: $PROG <command> [arguments...]
@@ -326,6 +256,8 @@ Commands:
       Update selected creator, copyright and usage-rights fields. Empty
       values leave fields unchanged. {YEAR} uses capture year when available,
       otherwise the current year. With no values, opens the interactive form.
+      Environment overrides: KIM_COPYRIGHT_CREATOR, KIM_COPYRIGHT_NOTICE,
+      KIM_COPYRIGHT_USAGE_RIGHTS take precedence over saved Settings values.
 
   timeshift --offset [+|-]HH:MM:SS [--fields all|capture] -- <files...>
       Shift local camera time. Defaults to DateTimeOriginal, CreateDate and
@@ -379,41 +311,16 @@ Commands:
 Other KIMng operations, including image transformation and Web Export,
 use dedicated Python entry points rather than this dispatcher.
 See the installed User Guide for their command references.
-
-Environment:
-  KIM_POLICY=create
-      Request separate outputs where the operation supports this policy.
-
-  KIM_POLICY=prompt
-      Request an output-policy choice where supported.
-      Original modification requires explicit action-specific authorization.
-
-  If KIM_POLICY is unset or has another value:
-      Use the operation's safe default.
-      Create-only workflows always preserve originals regardless of KIM_POLICY.
-      No saved preference silently authorizes replacement.
-
-  KIM_COPYRIGHT_CREATOR, KIM_COPYRIGHT_NOTICE,
-  KIM_COPYRIGHT_USAGE_RIGHTS
-      Defaults for the copyright editor, also available in Settings.
-      Explicit environment values take precedence over saved preferences.
 EOF
 }
 
-# ---------------------------------------------------------------------------
-# Command dispatch
-# ---------------------------------------------------------------------------
-
-# Qualify the applicable selection, check dependencies and dispatch.
-# Return the backend's exit status without interpreting its results.
 main() {
   [[ $# -ge 1 ]] || { usage; exit 1; }
-  cmd="$1"
-  shift || true
+  local cmd="$1"
+  shift
   # Never inherit a stale PSD advisory cache from another invocation.
   unset KIM_PSD_CACHE
 
-  # Dispatch original arguments to the operation's authoritative backend.
   case "$cmd" in
     crop|overlay)    python3 "$DISPATCHER_DIR/kim_image_ops_dialog.py" "$cmd" "$@" ;;
     pdf-pages)       python3 "$DISPATCHER_DIR/kim_pdf_pages.py" "$@" ;;
@@ -426,24 +333,17 @@ main() {
     metadata-view) python3 -B "$DISPATCHER_DIR/kim_metadata_launch.py" browser "$@" ;;
     metadata-compare) python3 -B "$DISPATCHER_DIR/kim_metadata_launch.py" compare "$@" ;;
     metadata-edit) python3 -B "$DISPATCHER_DIR/kim_metadata_launch.py" editor "$@" ;;
-    album)           python3 "$DISPATCHER_DIR/kim_composition.py" album "$@" ;;
-    animate)         python3 "$DISPATCHER_DIR/kim_composition.py" animate "$@" ;;
-    contactsheet)    python3 "$DISPATCHER_DIR/kim_composition.py" contactsheet "$@" ;;
+    album|animate|contactsheet|gallery|collage|print|slideshow|tiffjoin)
+      python3 "$DISPATCHER_DIR/kim_composition.py" "$cmd" "$@"
+      ;;
     checkextensions) python3 "$DISPATCHER_DIR/kim_extensions_dialog.py" "$@" ;;
-    location-gpx)    python3 "$DISPATCHER_DIR/kim_location_dialog.py" gpx "$@" ;;
-    location-copy)   python3 "$DISPATCHER_DIR/kim_location_dialog.py" copy "$@" ;;
-    location-apply)  python3 "$DISPATCHER_DIR/kim_location_dialog.py" apply "$@" ;;
-    location-report) python3 "$DISPATCHER_DIR/kim_location_dialog.py" report "$@" ;;
-    location-reduce) python3 "$DISPATCHER_DIR/kim_location_dialog.py" reduce "$@" ;;
+    location-gpx|location-copy|location-apply|location-report|location-reduce)
+      python3 "$DISPATCHER_DIR/kim_location_dialog.py" "${cmd#location-}" "$@"
+      ;;
     capturedate|datesync|timeshift) python3 "$DISPATCHER_DIR/kim_date_dialog.py" "$cmd" "$@" ;;
     copyright|stripmeta) python3 "$DISPATCHER_DIR/kim_metadata_workflow.py" "$cmd" "$@" ;;
-    gallery)         python3 "$DISPATCHER_DIR/kim_composition.py" gallery "$@" ;;
     gallery-choose)  python3 "$DISPATCHER_DIR/kim_gallery_chooser.py" "$@" ;;
-    collage)         python3 "$DISPATCHER_DIR/kim_composition.py" collage "$@" ;;
-    print)           python3 "$DISPATCHER_DIR/kim_composition.py" print "$@" ;;
     rename)          python3 "$DISPATCHER_DIR/kim_rename.py" "$@" ;;
-    slideshow)       python3 "$DISPATCHER_DIR/kim_composition.py" slideshow "$@" ;;
-    tiffjoin)        python3 "$DISPATCHER_DIR/kim_composition.py" tiffjoin "$@" ;;
 
     video)           python3 "$DISPATCHER_DIR/kim_video_convert.py" "$@" ;;
     videoframes)     python3 "$DISPATCHER_DIR/kim_video_frames.py" "$@" ;;
@@ -458,5 +358,4 @@ main() {
   esac
 }
 
-# Preserve the selected operation's exit status.
 main "$@"

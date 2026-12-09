@@ -98,7 +98,7 @@ class SharedReviewTests(unittest.TestCase):
         loop = self.root / 'loop'
         loop.symlink_to(loop)
 
-        newline = self.root / 'line\\nbreak'
+        newline = self.root / 'line\nbreak'
         newline.mkdir()
 
         for forbidden in (

@@ -679,15 +679,68 @@ class RecipePublicationGui(unittest.TestCase):
         self.wait(lambda: dialog.worker is None)
         return dialog
 
-    def test_runner_blocks_all_duplicate_rows_before_apply(self):
-        other = self.root / 'other'; other.mkdir()
-        duplicate = other / self.source.name; duplicate.write_bytes(self.before[0])
-        self.recipe['destination'] = {'mode': 'directory', 'ask': False, 'path': str(self.root)}
+    def test_runner_numbers_duplicate_rows_before_apply(self):
+        other = self.root / 'other'
+        other.mkdir()
+        duplicate = other / self.source.name
+        duplicate.write_bytes(self.before[0])
+
+        self.recipe['destination'] = {
+            'mode': 'directory',
+            'ask': False,
+            'path': str(self.root),
+        }
+
         dialog = self.runner([self.source, duplicate])
-        self.assertFalse(dialog.run_button.isEnabled())
-        self.assertEqual(dialog.problem_count, 2)
-        self.assertEqual(dialog.ready_count, 0)
-        self.assertTrue(all(row.problems for row in dialog.rows.values()))
+        dialog.set_recipe_destination_mode(
+            'directory', str(self.root)
+        )
+        self.wait(lambda: dialog.preflight_worker is None)
+
+        numbered = self.output.with_name(
+            self.output.stem + '_1' + self.output.suffix
+        )
+
+        expected = [str(self.output), str(numbered)]
+
+        self.assertEqual(
+            [dialog.rows[index].output for index in range(2)],
+            expected,
+        )
+        self.assertEqual(dialog.problem_count, 0)
+        self.assertEqual(dialog.ready_count, 2)
+        self.assertTrue(dialog.run_button.isEnabled())
+        self.assertTrue(
+            all(not row.problems for row in dialog.rows.values())
+        )
+        self.assertEqual(
+            [item.output for item in dialog.approved_plan],
+            expected,
+        )
+        self.assertFalse(self.output.exists())
+        self.assertFalse(numbered.exists())
+
+        dialog.start_execution()
+        self.wait(lambda: dialog.worker is None)
+
+        self.assertEqual(len(dialog.results), 2)
+        self.assertTrue(
+            all(result['ok'] for result in dialog.results),
+            dialog.results,
+        )
+        self.assertEqual(
+            [result['output'] for result in dialog.results],
+            expected,
+        )
+        self.assertEqual(
+            self.output.read_bytes(), self.before[0]
+        )
+        self.assertEqual(
+            numbered.read_bytes(), self.before[0]
+        )
+        self.assertEqual(
+            duplicate.read_bytes(), self.before[0]
+        )
 
     def test_runner_late_collision_uses_the_reviewed_plan(self):
         dialog = self.runner()
@@ -718,14 +771,14 @@ class RecipePublicationGui(unittest.TestCase):
         self.assertEqual(dialog.approved_plan[0].output, str(folder / self.output.name))
 
     def test_crop_late_collision_executes_its_exact_approved_output(self):
-        from kim_crop_standalone import CropExecution
+        from kim_recipe_execution import RecipeWorker
         dialog = self.crop()
         self.assertTrue(dialog.apply_button.isEnabled())
         self.assertEqual(dialog.table.item(0, 3).text(), self.output.name)
         dialog.approve()
         self.assertEqual(dialog.approved_plan[0].output, str(self.output))
         self.output.write_bytes(b'crop racer')
-        worker = CropExecution(dialog.approved, [str(self.source)], dialog.approved_plan)
+        worker = RecipeWorker(dialog.approved, [str(self.source)], approved_plan=dialog.approved_plan, standalone_crop=True)
         with patch('kim_recipe_image.ImageHandler.plan', side_effect=AssertionError('replanned')):
             worker.run()
         self.assertFalse(worker.error, worker.error)
@@ -771,7 +824,7 @@ class RecipePublicationGui(unittest.TestCase):
         self.assertTrue(all(not Path(path).exists() for path in outputs))
 
     def test_crop_numbered_output_late_collision_never_renumbers(self):
-        from kim_crop_standalone import CropExecution
+        from kim_recipe_execution import RecipeWorker
 
         self.output.write_bytes(b'occupied')
         dialog = self.crop()
@@ -787,10 +840,11 @@ class RecipePublicationGui(unittest.TestCase):
 
         numbered.write_bytes(b'late collision')
 
-        worker = CropExecution(
+        worker = RecipeWorker(
             dialog.approved,
             [str(self.source)],
             approved_plan=dialog.approved_plan,
+            standalone_crop=True,
         )
         worker.run()
 
@@ -809,10 +863,13 @@ class RecipePublicationGui(unittest.TestCase):
         self.assertEqual(self.source.read_bytes(), self.before[0])
 
     def test_gui_workers_require_the_review_snapshot(self):
-        from kim_recipe_run import RecipeWorker
-        from kim_crop_standalone import CropExecution
-        for cls in (RecipeWorker, CropExecution):
-            worker = cls(self.recipe, [str(self.source)])
+        from kim_recipe_execution import RecipeWorker
+        for standalone_crop in (False, True):
+            worker = RecipeWorker(
+                self.recipe,
+                [str(self.source)],
+                standalone_crop=standalone_crop,
+            )
             worker.run()
             self.assertIn('Missing approved publication plan', worker.error)
             self.assertFalse(self.output.exists())

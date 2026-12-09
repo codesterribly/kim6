@@ -3,6 +3,15 @@ import os
 from pathlib import Path
 
 
+PATH_CONTROL_CHARACTERS = ("\r", "\n", "\0")
+
+
+def has_path_control_chars(value):
+    """Return whether a path string contains forbidden CR, LF or NUL characters."""
+    text = str(value)
+    return any(character in text for character in PATH_CONTROL_CHARACTERS)
+
+
 def validate_shared_directory(value, *, preserve_alias=False):
     """Return a canonical directory or the empty per-source choice.
 
@@ -16,13 +25,12 @@ def validate_shared_directory(value, *, preserve_alias=False):
     folder = Path(value)
     if (
         folder.is_absolute()
-        and '\\n' not in str(folder)
-        and '\\r' not in str(folder)
+        and not has_path_control_chars(folder)
     ):
         try:
             resolved = folder.resolve(strict=True)
             if resolved.is_dir() and os.access(resolved, os.W_OK | os.X_OK):
-                if any(c in str(resolved) for c in ('\\n', '\\r')):
+                if has_path_control_chars(resolved):
                     raise ValueError('Destination contains a line break.')
                 return value if preserve_alias else str(resolved)
         except (OSError, RuntimeError):
@@ -116,7 +124,7 @@ def valid_destination_preference(value):
     return (
         isinstance(value, str)
         and len(value.encode("utf-8")) <= 4096
-        and not any(c in value for c in ("\r", "\n", "\0"))
+        and not has_path_control_chars(value)
         and (not value or Path(value).is_absolute())
     )
 
@@ -177,7 +185,7 @@ def initial_derivative_destination(explicit=None):
     if not isinstance(explicit, str):
         raise ValueError("Invalid output directory.")
 
-    if any(character in explicit for character in ("\r", "\n", "\0")):
+    if has_path_control_chars(explicit):
         raise ValueError("Invalid output directory.")
 
     return explicit
