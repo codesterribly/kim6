@@ -3,10 +3,12 @@
 from kim_dialog_buttons import style_button, style_button_box
 
 import copy
-import sys
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QThread, QTimer, Signal, QSettings
+from PySide6.QtCore import (
+    Qt, QThread, QTimer, QSettings, QSize, QRect, Signal,
+)
+from PySide6.QtGui import QIcon, QPixmap, QPainter, QColor, QPen
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QDialog,
@@ -17,86 +19,126 @@ from PySide6.QtWidgets import (
     QLabel,
     QLineEdit,
     QPlainTextEdit,
-    QProgressBar,
     QPushButton,
     QStyle,
+    QSizePolicy,
+    QSplitter,
     QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
 )
 
-from kim_recipe_core import preview, execute, approve_rows, RecipeError
+from kim_recipe_core import (
+    inspect_review_source, approve_rows, RecipeError,
+)
+from kim_recipe_image import standalone_crop_metadata_fallback
+from kim_recipe_execution import RecipeWorker
 from kim_review_ui import (
     DestinationControls,
     configure_image_review_table,
     fit_review_rows,
-    compact_review_dialog,
     save_review_columns,
     remember_image_review_size,
     clamp_review_geometry,
     review_buttons,
     review_title,
+    ImageReviewComparison,
+    ReviewPreviewTask,
+    InventoryThumbnailScheduler,
+    style_skipped_values,
 )
 
 
 class CropPreflight(QThread):
-    """Inspect every selected image without publishing outputs."""
+    """Bounded inspection with detached incremental observations."""
 
-    def __init__(self, recipe, files, parent=None):
+    def __init__(self, recipe, files, parent=None, previous=None):
         super().__init__(parent)
+        from queue import Queue
+
         self.recipe = copy.deepcopy(recipe)
         self.files = list(files)
+        self.previous = list(previous or ())
         self.rows = []
         self.error = ""
+        self.reused = 0
+        self.completed_count = 0
+        self.results = Queue(maxsize=128)
 
     def run(self):
+        from queue import Full
+        from kim_process import (
+            inspection_context, checkpoint, ordered_inspections,
+        )
+        from kim_recipe_core import (
+            number_review_outputs, block_output_collisions,
+        )
+
         try:
-            from kim_process import (
-                inspection_context, checkpoint, ordered_inspections,
-            )
-            from kim_recipe_core import (
-                number_review_outputs,
-                block_output_collisions,
-            )
-
-            with inspection_context(
-                cancelled=self.isInterruptionRequested
+            with (
+                inspection_context(
+                    cancelled=self.isInterruptionRequested
+                ),
+                standalone_crop_metadata_fallback(),
             ):
-                # One-image reviews retain the established code path.
-                if len(self.files) <= 1:
-                    self.rows = preview(
-                        self.recipe,
-                        self.files,
-                        number_collisions=True,
-                    )
-                    return
-
-                rows = [None] * len(self.files)
-
                 def inspect_one(item):
                     position, source = item
-                    checkpoint()
-                    result = preview(
-                        self.recipe,
-                        [source],
-                        start_index=position + 1,
+
+                    previous = (
+                        self.previous[position]
+                        if position < len(self.previous)
+                        else None
                     )
+
                     checkpoint()
 
-                    if len(result) != 1:
-                        raise RecipeError(
-                            "Crop inspection returned an invalid row count"
-                        )
+                    row, reused = inspect_review_source(
+                        self.recipe,
+                        source,
+                        index=position + 1,
+                        previous=previous,
+                    )
 
-                    return position, result[0]
+                    checkpoint()
+
+                    return position, row, reused
+
+                rows = [None] * len(self.files)
 
                 with ordered_inspections(
                     inspect_one,
                     enumerate(self.files),
-                    workers=min(3, len(self.files)),
+                    workers=max(1, min(3, len(self.files))),
                 ) as inspected:
-                    for position, row in inspected:
+                    for position, row, reused in inspected:
                         rows[position] = row
+                        self.reused += int(reused)
+                        self.completed_count += 1
+
+                        # Never share a mutable approval row
+                        # with the GUI before output allocation.
+                        observation = (
+                            position,
+                            copy.deepcopy(row.properties),
+                            tuple(row.problems),
+                            bool(row.approved),
+                        )
+
+                        # Direct synchronous tests have no GUI
+                        # consumer. Production execution always
+                        # has a parent and a bounded queue.
+                        if self.parent() is not None:
+                            while True:
+                                checkpoint()
+
+                                try:
+                                    self.results.put(
+                                        observation,
+                                        timeout=.05,
+                                    )
+                                    break
+                                except Full:
+                                    continue
 
                 checkpoint()
 
@@ -105,17 +147,175 @@ class CropPreflight(QThread):
                         "Crop review did not inspect every selected image"
                     )
 
-                # Resolve numbering in original selection order.
-                # The displayed filename becomes the approved filename.
+                # Only this final complete inventory has
+                # authoritative output allocation.
                 number_review_outputs(rows)
-
-                # Retain existing duplicate-target safety checks.
                 block_output_collisions(rows)
+
+                checkpoint()
 
                 self.rows = rows
 
         except Exception as exc:
             self.error = str(exc)
+
+
+def crop_review_images(source, approved, edge):
+    """Produce bounded visual previews of one reviewed Crop."""
+    import json
+    import os
+    import re
+
+    from kim_photo_selection import read_thumbnail
+    from kim_process import source_token, checkpoint
+
+    def verify_source():
+        if source_token(os.lstat(source)) != approved.identity:
+            raise ValueError("Image changed since review")
+
+    verify_source()
+
+    state = json.loads(approved.state_json)
+    properties = state["properties"]
+
+    original_dimensions = (
+        properties["original_display_width"],
+        properties["original_display_height"],
+    )
+
+    planned_dimensions = (
+        properties["display_width"],
+        properties["display_height"],
+    )
+
+    arguments = state["pixel_args"]
+
+    crops = [
+        arguments[index + 1]
+        for index, argument in enumerate(arguments[:-1])
+        if argument == "-crop"
+    ]
+
+    if len(crops) != 1:
+        raise ValueError("Reviewed Crop geometry unavailable")
+
+    match = re.fullmatch(
+        r"(\d+)x(\d+)\+(\d+)\+(\d+)",
+        crops[0],
+    )
+
+    if not match:
+        raise ValueError("Reviewed Crop rectangle unavailable")
+
+    width, height, x, y = map(int, match.groups())
+
+    ow, oh = original_dimensions
+
+    if (
+        min(width, height, ow, oh) < 1
+        or x + width > ow
+        or y + height > oh
+    ):
+        raise ValueError("Invalid reviewed Crop rectangle")
+
+    original, _ = read_thumbnail(
+        source,
+        QSize(edge, edge),
+        auto_orient=True,
+        allow_upscale=False,
+    )
+
+    checkpoint()
+    verify_source()
+
+    sx = original.width() / ow
+    sy = original.height() / oh
+
+    left = min(original.width() - 1, round(x * sx))
+    top = min(original.height() - 1, round(y * sy))
+
+    right = min(
+        original.width(),
+        max(left + 1, round((x + width) * sx)),
+    )
+
+    bottom = min(
+        original.height(),
+        max(top + 1, round((y + height) * sy)),
+    )
+
+    rectangle = QRect(
+        left, top,
+        right - left,
+        bottom - top,
+    )
+
+    planned = original.copy(rectangle)
+
+    target = QSize(*planned_dimensions).scaled(
+        QSize(edge, edge),
+        Qt.KeepAspectRatio,
+    )
+
+    # A preview must not invent detail by enlarging its
+    # source thumbnail. Display dimensions remain exact.
+    if (
+        planned.width() > target.width()
+        or planned.height() > target.height()
+    ):
+        planned = planned.scaled(
+            target,
+            Qt.KeepAspectRatio,
+            Qt.SmoothTransformation,
+        )
+
+    marked = original.copy()
+
+    painter = QPainter(marked)
+
+    try:
+        dark = QColor(0, 0, 0, 110)
+
+        for outside in (
+            QRect(0, 0, marked.width(), top),
+            QRect(
+                0, bottom, marked.width(),
+                marked.height() - bottom,
+            ),
+            QRect(0, top, left, bottom - top),
+            QRect(
+                right, top, marked.width() - right,
+                bottom - top,
+            ),
+        ):
+            painter.fillRect(outside, dark)
+
+        pen = QPen(QColor(255, 255, 255, 235))
+        pen.setWidth(max(1, edge // 700))
+        painter.setPen(pen)
+        painter.drawRect(rectangle.adjusted(0, 0, -1, -1))
+
+    finally:
+        painter.end()
+
+    checkpoint()
+    verify_source()
+
+    return marked, planned, original_dimensions, planned_dimensions
+
+
+def crop_inventory_thumbnail(source):
+    from kim_photo_selection import read_thumbnail
+
+    image, _ = read_thumbnail(
+        source,
+        QSize(72, 54),
+        auto_orient=True,
+        allow_upscale=False,
+    )
+
+    return image
+
 
 
 class CropReview(QDialog):
@@ -130,7 +330,13 @@ class CropReview(QDialog):
         self.closing = False
         self.approved = None
         self.approved_plan = None
+        self.approved_indices = ()
+        self.ready_indices = ()
         self.review_rows = []
+        self.inspection_count = 0
+        self.preview_generation = 0
+        self.preview_task = None
+        self.preview_pending = False
 
         self.setWindowTitle(review_title("Crop"))
         layout = QVBoxLayout(self)
@@ -188,7 +394,60 @@ class CropReview(QDialog):
         # suffix and output extension, when space is limited.
         self.table.setTextElideMode(Qt.ElideMiddle)
 
-        layout.addWidget(self.table)
+        self.table.setIconSize(QSize(72, 54))
+        self.table.verticalHeader().setSectionResizeMode(
+            QHeaderView.Fixed
+        )
+        self.table.verticalHeader().setDefaultSectionSize(60)
+        self.table.verticalHeader().setMinimumSectionSize(60)
+
+        self.comparison = ImageReviewComparison(self)
+
+        splitter = QSplitter(Qt.Vertical, self)
+        splitter.addWidget(self.table)
+        splitter.addWidget(self.comparison)
+        splitter.setChildrenCollapsible(False)
+        splitter.setStretchFactor(0, 1)
+        splitter.setStretchFactor(1, 1)
+        splitter.setSizes([540, 300])
+        splitter.setHandleWidth(8)
+        splitter.handle(1).setToolTip(
+            "Drag to resize the inventory and comparison previews"
+        )
+
+        layout.addWidget(splitter, 1)
+
+        self.review_splitter = splitter
+
+        self.preview_timer = QTimer(self)
+        self.preview_timer.setSingleShot(True)
+        self.preview_timer.setInterval(100)
+        self.preview_timer.timeout.connect(self.start_preview)
+
+        self.admission_timer = QTimer(self)
+        self.admission_timer.setInterval(35)
+        self.admission_timer.timeout.connect(
+            self.admit_inspections
+        )
+
+        self.thumbnail_scheduler = InventoryThumbnailScheduler(
+            self.table,
+            self,
+            key_fn=lambda item: item.data(Qt.UserRole),
+            prepare_fn=lambda key, item: self.files[key],
+            render_fn=lambda key, source:
+                crop_inventory_thumbnail(source),
+            apply_fn=self.apply_thumbnail,
+            is_eligible_fn=lambda: (
+                self.worker is None and not self.closing
+            ),
+        )
+
+        self.table.currentCellChanged.connect(
+            self.request_preview
+        )
+
+        self.finished.connect(self.shutdown_previews)
 
         self.status = QLabel(
             "Checking selected images…"
@@ -216,6 +475,18 @@ class CropReview(QDialog):
         layout.addWidget(self.details)
 
         layout.addWidget(self.destination_controls)
+
+        for widget in (
+            heading,
+            output_policy,
+            self.status,
+            self.details_button,
+            self.details,
+            self.destination_controls,
+        ):
+            policy = widget.sizePolicy()
+            policy.setVerticalPolicy(QSizePolicy.Maximum)
+            widget.setSizePolicy(policy)
 
         button_row = QHBoxLayout()
 
@@ -250,6 +521,17 @@ class CropReview(QDialog):
             self, "CropReviewV3", self.table
         )
         self._initial_compact_layout = True
+
+        sizes = QSettings(
+            "KIMng", "KIMng"
+        ).value("CropReviewSplitterV1")
+
+        if sizes:
+            try:
+                self.review_splitter.restoreState(sizes)
+            except (TypeError, ValueError):
+                pass
+
         self.finished.connect(self.save_display_preferences)
 
         QTimer.singleShot(0, self.recheck)
@@ -260,17 +542,37 @@ class CropReview(QDialog):
 
     def save_display_preferences(self, *_):
         save_review_columns(self.table, "CropReviewColumnsV5")
+        QSettings("KIMng", "KIMng").setValue(
+            "CropReviewSplitterV1",
+            self.review_splitter.saveState(),
+        )
 
     def fit_review_rows(self):
-        fit_review_rows(self.table)
+        fit_review_rows(
+            self.table,
+            maximum_rows=4,
+            expandable=True,
+            resize_rows=False,
+        )
         self.table._adaptive_columns.fit()
 
     def compact_review(self):
-        if not self.closing and self.isVisible():
-            compact_review_dialog(self)
+        if (
+            not self.closing
+            and self.isVisible()
+            and not self.isMaximized()
+            and not self.isFullScreen()
+        ):
+            minimum = self.minimumSizeHint()
+
+            if self.height() < minimum.height():
+                self.resize(
+                    self.width(), minimum.height()
+                )
 
     def invalidate_destination(self):
         self.approved_plan = None
+        self.approved_indices = ()
         self.apply_button.setEnabled(False)
 
     def toggle_details(self):
@@ -300,7 +602,10 @@ class CropReview(QDialog):
 
     def validate_destination(self, directory):
         import os
-        from kim_destination import validate_shared_directory
+        from kim_destination import (
+            has_path_control_chars,
+            validate_shared_directory,
+        )
 
         if not directory:
             return ""
@@ -309,7 +614,7 @@ class CropReview(QDialog):
 
         if (
             not folder.is_absolute()
-            or any(c in directory for c in ("\\n", "\\r"))
+            or has_path_control_chars(directory)
         ):
             raise ValueError(
                 "Choose an absolute destination directory."
@@ -334,13 +639,40 @@ class CropReview(QDialog):
         if self.worker is not None or self.closing:
             return
 
-        if self.apply_button.isEnabled() and self.review_rows:
+        destination = self.recipe["destination"]
+
+        current = (
+            destination.get("path", "")
+            if destination["mode"] == "directory"
+            else ""
+        )
+
+        if (
+            self.destination_entry.text() == current
+            and self.apply_button.isEnabled()
+            and self.review_rows
+        ):
             return
 
         self.destination_controls.submit()
 
     def apply_destination(self, directory):
         if self.worker is not None or self.closing:
+            return
+
+        previous = self.recipe["destination"]
+
+        current = (
+            previous.get("path", "")
+            if previous["mode"] == "directory"
+            else ""
+        )
+
+        if directory == current and self.review_rows:
+            self.refresh_destination()
+            self.apply_button.setEnabled(
+                bool(self.ready_indices)
+            )
             return
 
         if directory:
@@ -363,7 +695,15 @@ class CropReview(QDialog):
 
         self.apply_button.setEnabled(False)
         self.approved_plan = None
+        self.approved_indices = ()
+        self.ready_indices = ()
+        previous = self.review_rows
         self.review_rows = []
+        self.inspection_count = 0
+
+        self.invalidate_preview()
+        self.thumbnail_scheduler.reset_inventory()
+
         self.table.clearContents()
         self.destination_controls.setEnabled(False)
         self.details.hide()
@@ -371,23 +711,238 @@ class CropReview(QDialog):
         self.back_button.setEnabled(False)
 
         self.status.setText(
-            "Checking each image and output destination…"
+            f"Inspecting 0 of {len(self.files):,} images…"
         )
 
         self.table.setRowCount(len(self.files))
+
+        for index, source in enumerate(self.files):
+            item = QTableWidgetItem(Path(source).name)
+            item.setToolTip(str(source))
+            item.setData(Qt.UserRole, index)
+            self.table.setItem(index, 0, item)
+            self.thumbnail_scheduler.bind_item(index, item)
+            self.table.setItem(
+                index, 4, QTableWidgetItem("Pending")
+            )
 
         self.worker = CropPreflight(
             self.recipe,
             self.files,
             self,
+            previous=previous,
         )
 
         self.worker.finished.connect(
             self.checked
         )
+        self.admission_timer.start()
         self.worker.start()
 
+
+    def admit_inspections(self):
+        """Consume a bounded number of observations per GUI tick."""
+        from queue import Empty
+
+        worker = self.worker
+
+        if worker is None or self.closing:
+            return
+
+        for _ in range(32):
+            try:
+                index, properties, problems, qualified = (
+                    worker.results.get_nowait()
+                )
+            except Empty:
+                break
+
+            self.inspection_count += 1
+
+            for column, prefix in (
+                (1, "original_display"),
+                (2, "display"),
+            ):
+                width = properties.get(prefix + "_width")
+                height = properties.get(prefix + "_height")
+
+                value = (
+                    f"{width} × {height}"
+                    if width and height else "-"
+                )
+
+                self.table.setItem(
+                    index, column,
+                    QTableWidgetItem(value),
+                )
+
+            self.table.setItem(
+                index, 4,
+                QTableWidgetItem("Inspected"),
+            )
+
+        self.status.setText(
+            f"Inspected {self.inspection_count:,} "
+            f"of {len(self.files):,} images. "
+            f"{len(self.files) - self.inspection_count:,} remaining. "
+            "Finalizing output filenames after inspection."
+        )
+
+    def apply_thumbnail(self, key, item, image, error):
+        if image is None or image.isNull():
+            return True
+
+        item.setIcon(QIcon(QPixmap.fromImage(image)))
+
+        return True
+
+    def invalidate_preview(self):
+        self.preview_generation += 1
+        self.preview_pending = False
+        self.preview_timer.stop()
+
+        if self.preview_task is not None:
+            self.preview_task.requestInterruption()
+
+        self.comparison.clear(
+            "Inspecting images…"
+        )
+
+    def request_preview(self, *_):
+        self.invalidate_preview()
+
+        if self.worker is not None or self.closing:
+            return
+
+        index = self.table.currentRow()
+
+        if not 0 <= index < len(self.review_rows):
+            self.comparison.clear()
+            return
+
+        self.preview_pending = True
+        source = self.files[index]
+        self.comparison.clear(
+            "Loading " + Path(source).name + "…"
+        )
+        self.preview_timer.start()
+
+    def start_preview(self):
+        if (
+            self.closing
+            or self.worker is not None
+            or self.preview_task is not None
+            or not self.preview_pending
+        ):
+            return
+
+        index = self.table.currentRow()
+
+        if not 0 <= index < len(self.review_rows):
+            return
+
+        row = self.review_rows[index]
+        source = self.files[index]
+        approved = row.approved
+
+        generation = self.preview_generation
+
+        self.preview_pending = False
+        self.comparison.setToolTip(str(source))
+
+        edge = min(
+            2048,
+            max(
+                1024,
+                int(
+                    max(
+                        self.comparison.width(),
+                        self.comparison.height(),
+                    ) * self.devicePixelRatioF()
+                ),
+            ),
+        )
+
+        def render():
+            if approved is not None and not row.problems:
+                return crop_review_images(
+                    source, approved, edge
+                )
+
+            # A blocked source can still be visually
+            # identified without creating a planned image.
+            from kim_photo_selection import read_thumbnail
+
+            original, _ = read_thumbnail(
+                source,
+                QSize(edge, edge),
+                auto_orient=True,
+                allow_upscale=False,
+            )
+
+            properties = row.properties
+
+            dimensions = (
+                properties.get("original_display_width"),
+                properties.get("original_display_height"),
+            )
+
+            return (
+                original,
+                None,
+                dimensions if all(dimensions) else None,
+                None,
+            )
+
+        def completed(task, value, error, cancelled):
+            if self.preview_task is not task:
+                return
+
+            self.preview_task = None
+
+            if (
+                not cancelled
+                and not self.closing
+                and generation == self.preview_generation
+                and self.table.currentRow() == index
+                and index < len(self.review_rows)
+                and self.review_rows[index] is row
+            ):
+                if error:
+                    self.comparison.clear(error)
+                elif value is not None:
+                    self.comparison.show_images(
+                        *value,
+                        message=(
+                            "; ".join(row.problems)
+                            if row.problems else ""
+                        ),
+                    )
+
+            if self.preview_pending and not self.closing:
+                self.preview_timer.start()
+
+        self.preview_task = ReviewPreviewTask(
+            render, completed, self
+        )
+
+        self.preview_task.start()
+
+    def shutdown_previews(self, *_):
+        self.admission_timer.stop()
+        self.preview_timer.stop()
+        self.preview_pending = False
+
+        self.thumbnail_scheduler.shutdown()
+
+        if self.preview_task is not None:
+            task = self.preview_task
+            self.preview_task = None
+            task.discard(wait=True)
+
     def checked(self):
+        self.admission_timer.stop()
+
         worker = self.worker
         self.worker = None
 
@@ -399,144 +954,178 @@ class CropReview(QDialog):
         self.destination_controls.setEnabled(True)
         self.back_button.setEnabled(True)
 
+        self.ready_indices = ()
+        self.apply_button.setEnabled(False)
+
         if worker.error:
             self.status.setText(worker.error)
             worker.deleteLater()
             return
 
         self.review_rows = worker.rows
-        diagnostic_lines = []
-        existing_count = 0
-        duplicate_count = 0
-        validation_count = 0
-        ready_count = 0
 
-        for index, (source, row) in enumerate(
-            zip(self.files, worker.rows)
-        ):
-            errors = list(row.problems)
+        if len(worker.rows) != len(self.files):
+            self.status.setText(
+                "Review did not inspect every selected image."
+            )
+            worker.deleteLater()
+            return
 
-            if not errors and not row.output:
-                errors.append(
-                    "No planned output"
+        ready_indices = []
+        details_records = []
+
+        self.table.setUpdatesEnabled(False)
+
+        try:
+            for index, (source, row) in enumerate(
+                zip(self.files, worker.rows)
+            ):
+                errors = list(row.problems)
+
+                if not errors and (
+                    not row.output
+                    or row.approved is None
+                ):
+                    errors.append("No approved output")
+
+                if not errors:
+                    ready_indices.append(index)
+
+                properties = row.properties
+
+                def dimensions(width, height):
+                    w = properties.get(width)
+                    h = properties.get(height)
+
+                    if not w or not h:
+                        return "-"
+
+                    return f"{w} × {h}"
+
+                original_size = dimensions(
+                    "original_display_width",
+                    "original_display_height",
                 )
 
-            if errors:
-                planned = row.output or "Blocked"
-                text = "; ".join(errors)
-                diagnostic_lines.append(f"{Path(source).name}: {text}")
-                if any("already exists" in issue.lower() for issue in errors):
-                    existing_count += 1
-                if any("multiple selected sources" in issue.lower() for issue in errors):
-                    duplicate_count += 1
-                if not any("output collision:" in issue.lower() for issue in errors):
-                    validation_count += 1
-
-            else:
-                planned = row.output
-                ready_count += 1
-
-            properties = row.properties
-
-            dimensions = (
-                f"{properties.get('original_display_width', '?')}"
-                " × "
-                f"{properties.get('original_display_height', '?')}"
-                " → "
-                f"{properties.get('display_width', '?')}"
-                " × "
-                f"{properties.get('display_height', '?')}"
-            )
-
-            original_size, planned_size = (
-                dimensions.split(" → ", 1)
-                if " → " in dimensions
-                else (dimensions, "Unavailable")
-            )
-            if '?' in original_size:
-                original_size = 'Unavailable'
-
-            if '?' in planned_size:
-                planned_size = 'Unavailable'
-
-            output_path = (
-                Path(planned)
-                if planned != "Blocked" else None
-            )
-            values = (
-                Path(source).name,
-                original_size,
-                planned_size,
-                output_path.name if output_path else "No output",
-                "Blocked" if errors else "Ready",
-            )
-
-            for column, value in enumerate(values):
-                item = QTableWidgetItem(value)
-                if column == 0:
-                    item.setToolTip(str(source))
-                elif column == 3 and output_path:
-                    item.setToolTip(str(output_path))
-                elif column == 4 and errors:
-                    item.setToolTip("; ".join(errors))
-                else:
-                    item.setToolTip(value)
-                self.table.setItem(
-                    index, column, item
+                planned_size = (
+                    "-"
+                    if errors
+                    else dimensions(
+                        "display_width",
+                        "display_height",
+                    )
                 )
+
+                output = (
+                    Path(row.output)
+                    if not errors else None
+                )
+
+                status = "Blocked" if errors else "Ready"
+
+                values = (
+                    Path(source).name,
+                    original_size,
+                    planned_size,
+                    output.name if output else "No output",
+                    status,
+                )
+
+                for column, value in enumerate(values):
+                    item = QTableWidgetItem(value)
+
+                    if column == 0:
+                        item.setToolTip(str(source))
+                        item.setData(Qt.UserRole, index)
+                    elif column == 3 and output:
+                        item.setToolTip(str(output))
+                    elif column == 4 and errors:
+                        item.setToolTip("; ".join(errors))
+                    else:
+                        item.setToolTip(value)
+
+                    self.table.setItem(index, column, item)
+
+                if errors:
+                    style_skipped_values(
+                        self.table,
+                        index,
+                        first_column=0,
+                        shade=True,
+                    )
+
+                details_records.append({
+                    "source": str(source),
+                    "target": str(output) if output else "",
+                    "status": status,
+                    "reasons": errors,
+                    "warnings": (
+                        list(row.warnings)
+                        if not errors else []
+                    ),
+                })
+
+        finally:
+            self.table.setUpdatesEnabled(True)
+
+        self.ready_indices = tuple(ready_indices)
 
         if self.files and self.table.currentRow() < 0:
             self.table.setCurrentCell(0, 3)
+
         self.fit_review_rows()
 
-        if len(worker.rows) != len(self.files):
-            diagnostic_lines.append("Review: Not all selected images were inspected.")
+        ready = len(self.ready_indices)
+        blocked = len(self.files) - ready
 
-        blocked_count = len(self.files) - ready_count
-        summary = f"{ready_count} Ready; {blocked_count} Blocked."
+        summary = f"{ready} Ready; {blocked} Blocked."
 
-        # Only blocking diagnostics affect Apply. Informational
-        # warnings and full paths remain available in details.
-        blocking = bool(diagnostic_lines)
+        if ready and blocked:
+            noun = "image" if ready == 1 else "images"
+            summary += (
+                f" Only {ready} eligible {noun} "
+                "will be processed."
+            )
 
-        details = list(diagnostic_lines)
+        reused = getattr(worker, "reused", 0)
 
-        for row in self.review_rows:
-            if row.output:
-                details.append("Output: " + str(row.output))
-
-            for warning in getattr(row, "warnings", []):
-                details.append(str(warning))
-
-        if any(
-            Path(source).suffix.lower() in (".jpg", ".jpeg")
-            for source in self.files
-        ):
-            details.append(
-                "Metadata notice: JPEG metadata will be preserved "
-                "where possible. If source metadata is malformed, "
-                "KIMng may omit it from a cropped copy. "
-                "Original images remain unchanged."
+        if reused:
+            summary += (
+                f" Reused {reused:,} image inspections."
             )
 
         self.status.setText(summary)
-        self.details.setPlainText("\\n".join(details))
+
+        from kim_review_ui import grouped_image_review_details
+
+        details = grouped_image_review_details(
+            details_records
+        )
+
+        # Retain the existing explicit JPEG metadata fallback
+        # disclosure for eligible derivatives.
+        if any(
+            Path(self.files[index]).suffix.lower()
+            in (".jpg", ".jpeg")
+            for index in self.ready_indices
+        ):
+            details += (
+                "\n\nMetadata notice: JPEG metadata will be "
+                "preserved where possible. If source metadata "
+                "is malformed, KIMng may omit it from a "
+                "cropped copy. Original images remain unchanged."
+            )
+
+        self.details.setPlainText(details)
         self.details_button.setVisible(bool(details))
+        self.details.hide()
+        self.details_button.setText("Show details")
 
-        expanded = (
-            bool(details) and not self.details.isHidden()
-        )
+        self.apply_button.setEnabled(bool(ready))
 
-        self.details_button.setText(
-            "Hide details" if expanded else "Show details"
-        )
-        self.details.setVisible(expanded)
-
-        self.apply_button.setEnabled(
-            not blocking
-            and bool(self.files)
-            and ready_count == len(self.files)
-        )
+        self.thumbnail_scheduler.reindex()
+        self.thumbnail_scheduler.schedule()
+        self.request_preview()
 
         if self._initial_compact_layout:
             self._initial_compact_layout = False
@@ -548,16 +1137,29 @@ class CropReview(QDialog):
         if (
             self.worker is not None
             or not self.apply_button.isEnabled()
+            or not self.ready_indices
+            or len(self.review_rows) != len(self.files)
         ):
             return
 
+        indices = self.ready_indices
+
         try:
-            self.approved_plan = approve_rows(self.recipe, self.files, self.review_rows)
+            self.approved_plan = approve_rows(
+                self.recipe,
+                [self.files[index] for index in indices],
+                [self.review_rows[index] for index in indices],
+            )
         except (OSError, RecipeError) as exc:
+            self.approved_plan = None
+            self.approved_indices = ()
             self.status.setText(str(exc))
             self.apply_button.setEnabled(False)
             return
+
+        self.approved_indices = indices
         self.approved = copy.deepcopy(self.recipe)
+
         super().accept()
 
     def reject(self):
@@ -580,238 +1182,161 @@ class CropReview(QDialog):
             super().closeEvent(event)
 
 
-class CropExecution(QThread):
-    """Process the approved batch without a Recipe UI."""
-
-    started_file = Signal(str, int)
-    finished_file = Signal(dict, int)
-    stage_changed = Signal(str)
-
-    def __init__(self, recipe, files, approved_plan=None):
-        super().__init__()
-
-        self.recipe = copy.deepcopy(recipe)
-        self.approved_plan = approved_plan
-        self.files = list(files)
-        self.results = []
-        self.error = ""
-        self.cancelled = False
-
-    def run(self):
-        try:
-            from kim_process import inspection_context
-            from kim_recipe_image import standalone_crop_metadata_fallback
-            if self.approved_plan is None:
-                raise RecipeError('Missing approved publication plan; review again')
-            def completed(result, index, total):
-                self.results.append(result)
-                self.finished_file.emit(result, index)
-            with inspection_context(
-                progress=self.stage_changed.emit,
-                cancelled=self.isInterruptionRequested
-            ), standalone_crop_metadata_fallback():
-                execute(self.recipe, self.files, progress=completed,
-                        approved_plan=self.approved_plan,
-                        started=self.started_file.emit, stop_on_error=True)
-            self.cancelled = self.isInterruptionRequested() or any(r.get('cancelled') for r in self.results)
-
-        except Exception as exc:
-            self.cancelled = (
-                self.isInterruptionRequested()
-            )
-            if not self.cancelled:
-                self.error = str(exc)
 
 
-class CropProgress(QDialog):
-    """Progress only. No persistent review or results window."""
 
-    def __init__(self, total, worker):
-        super().__init__()
-
-        self.worker = worker
-        self.completed = False
-
-        self.setWindowTitle(
-            "KIMng - Crop - Progress"
-        )
-        self.resize(640, 175)
-
-        layout = QVBoxLayout(self)
-
-        self.label = QLabel(
-            f"Cropping {total} images…"
-        )
-        self.label.setWordWrap(True)
-        self.label.setTextFormat(Qt.PlainText)
-        layout.addWidget(self.label)
-
-        self.stage_label = QLabel("Preparing image…")
-        self.stage_label.setWordWrap(True)
-        self.stage_label.setTextFormat(Qt.PlainText)
-        self.stage_label.setAccessibleName("Current processing stage")
-        layout.addWidget(self.stage_label)
-
-        self.bar = QProgressBar()
-        self.bar.setRange(0, total)
-        layout.addWidget(self.bar)
-
-        self.cancel_button = QPushButton(
-            "Cancel all"
-        )
-        self.cancel_button.clicked.connect(
-            self.cancel
-        )
-        layout.addWidget(
-            self.cancel_button
-        )
-
-        worker.started_file.connect(
-            self.file_started
-        )
-        worker.finished_file.connect(
-            self.file_finished
-        )
-        worker.stage_changed.connect(self.stage_changed)
-        worker.finished.connect(
-            self.execution_finished
-        )
-
-        QTimer.singleShot(
-            0, worker.start
-        )
-
-    def stage_changed(self, message):
-        if not self.completed:
-            self.stage_label.setText(str(message))
-
-    def file_started(self, source, index):
-        self.stage_label.setText("Preparing image…")
-        self.label.setText(
-            f"Cropping {index} of "
-            f"{self.bar.maximum()}: "
-            f"{Path(source).name}"
-        )
-        self.bar.setValue(index - 1)
-
-    def file_finished(self, result, index):
-        self.bar.setValue(index)
-
-        if not result.get("ok"):
-            self.label.setText(
-                result.get(
-                    "error", "Crop failed"
-                )
-            )
-
-    def cancel(self):
-        self.cancel_button.setEnabled(False)
-        self.stage_label.setText("Cancellation requested")
-        self.label.setText(
-            "Cancelling after the current operation…"
-        )
-        self.worker.requestInterruption()
-
-    def execution_finished(self):
-        self.completed = True
-        self.accept()
-
-    def closeEvent(self, event):
-        if not self.completed:
-            self.cancel()
-            event.ignore()
-        else:
-            event.accept()
-
-    def reject(self):
-        if self.completed:
-            super().reject()
-        else:
-            self.cancel()
 
 
 def run_standalone_crop(recipe, files):
     review = CropReview(recipe, files)
 
-    review_result = review.exec()
-    # Dismissing review returns to the existing Crop settings.
-    # No execution is permitted without an accepted review.
-    if review_result != QDialog.Accepted:
+    if review.exec() != QDialog.Accepted:
         return 131
 
     if review.approved is None or review.approved_plan is None:
         return 1
 
-    # Review has closed before progress begins.
-    worker = CropExecution(
+    indices = review.approved_indices
+
+    if (
+        not indices
+        or len(indices) != len(review.approved_plan)
+        or len(set(indices)) != len(indices)
+        or len(review.review_rows) != len(files)
+        or any(
+            index < 0 or index >= len(files)
+            for index in indices
+        )
+        or tuple(sorted(indices)) != indices
+    ):
+        return 1
+
+    sources = [files[index] for index in indices]
+
+    # The approved output is authoritative, never a
+    # newly calculated filename or destination.
+    import os
+
+    if any(
+        item.source != os.path.abspath(source)
+        for source, item in zip(
+            sources, review.approved_plan
+        )
+    ):
+        return 1
+
+    from kim_job import (
+        BatchProgressController,
+        build_batch_result,
+        create_job_progress_dialog,
+        present_batch_completion,
+        published_batch_outputs,
+    )
+
+    worker = RecipeWorker(
         review.approved,
-        files,
+        sources,
         approved_plan=review.approved_plan,
+        standalone_crop=True,
     )
 
-    progress = CropProgress(
-        len(files),
-        worker,
+    progress = create_job_progress_dialog(
+        "Cropping selected images…",
+        "Cancel all",
+        0,
+        len(sources),
     )
 
-    progress.exec()
-    worker.wait()
+    progress.setWindowTitle(
+        "KIMng - Crop - Progress"
+    )
+
+    controller = BatchProgressController(
+        progress,
+        "Crop",
+        len(sources),
+        normalize_result=lambda result: {
+            "ok": bool(result.get("ok")),
+            "cancelled": bool(result.get("cancelled")),
+            "skipped": bool(result.get("skipped")),
+        },
+    )
+
+    worker.item_started.connect(controller.started)
+    worker.item_finished.connect(controller.item_finished)
+    worker.stage_changed.connect(controller.stage_changed)
+
+    controller.run(worker)
 
     success = (
         not worker.cancelled
         and not worker.error
-        and len(worker.results) == len(files)
+        and len(worker.results) == len(sources)
         and all(
             result.get("ok")
             for result in worker.results
         )
     )
 
-    if not success:
-        if worker.error:
-            print(
-                "Crop failed: " + worker.error,
-                file=sys.stderr,
-            )
+    entries = [
+        {
+            "source": item.source,
+            "target": item.output,
+            "status": "change",
+        }
+        for item in review.approved_plan
+    ]
 
-        for result in worker.results:
-            if not result.get("ok"):
-                print(
-                    "Crop failed: "
-                    + str(result.get("source"))
-                    + ": "
-                    + str(result.get("error")),
-                    file=sys.stderr,
+    eligible_indices = set(indices)
+
+    entries.extend(
+        {
+            "source": source,
+            "status": "blocked",
+            "error": (
+                "; ".join(
+                    review.review_rows[index].problems
                 )
+                or "No approved output"
+            ),
+        }
+        for index, source in enumerate(files)
+        if index not in eligible_indices
+    )
 
-    from PySide6.QtWidgets import QMessageBox
+    error = worker.error
 
-    succeeded = [
-        result for result in worker.results
-        if result.get("ok")
-    ]
-    failures = [
-        result for result in worker.results
-        if not result.get("ok")
-    ]
-    if not success and not worker.cancelled:
-        details = [
-            Path(str(result.get("source", ""))).name + ": "
-            + str(result.get("error", "Unknown error"))
-            for result in failures
-        ]
-
-        if worker.error:
-            details.insert(0, worker.error)
-
-        QMessageBox.critical(
-            None,
-            "KIMng - Crop - Failed",
-            f"{len(succeeded)} of {len(files)} images created.\\n"
-            "Original images were not overwritten.\\n\\n"
-            + "\\n\\n".join(
-                details or ["Processing stopped unexpectedly."]
-            )
+    if (
+        not success
+        and not worker.cancelled
+        and not error
+        and all(
+            result.get("ok")
+            for result in worker.results
         )
+    ):
+        error = "Processing stopped unexpectedly."
+
+    report = build_batch_result(
+        "Crop",
+        entries,
+        sources,
+        worker.results,
+        stopped=worker.cancelled,
+        error=error,
+    )
+
+    outputs = published_batch_outputs(
+        entries, worker.results
+    )
+
+    present_batch_completion(
+        report,
+        outputs=outputs,
+        active=progress.completion_active,
+        force_report=(
+            not success and not worker.cancelled
+        ),
+    )
 
     return 0 if success else 1

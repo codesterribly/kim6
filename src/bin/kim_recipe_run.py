@@ -15,8 +15,9 @@ from PySide6.QtWidgets import (QApplication, QDialog, QDialogButtonBox, QWidget,
 from kim_dialog_buttons import style_button
 from kim_review_classification import classify_row, classification_counts
 from kim_job import JobStatus, WarningGroups
+from kim_recipe_execution import RecipeWorker
 from kim_recipe_core import (RECIPE_SCHEMA, RecipeError, PreviewRow, load_library, lookup_recipe,
-                             recipe_title, RecipeLibrary, library_groups, handler, preview, execute, approve_rows, block_output_collisions, number_review_outputs, ReviewOutputAllocator, load_remembered_values, save_remembered_values, clear_remembered_values)
+                             recipe_title, RecipeLibrary, library_groups, handler, preview, approve_rows, block_output_collisions, number_review_outputs, ReviewOutputAllocator, load_remembered_values, save_remembered_values, clear_remembered_values)
 
 from kim_review_ui import (DestinationControls, exact_field, set_exact, restore_review_geometry,
                            clamp_review_geometry, restore_splitter, save_review_size)
@@ -395,59 +396,6 @@ def operation_review_fields(recipe, row):
     ]
 
 
-class RecipeWorker(QThread):
-    """The existing serial execution loop, shared by every confirmation launch."""
-    item_started = Signal(str, int)
-    item_finished = Signal(dict, int)
-    stage_changed = Signal(str)
-
-    def __init__(
-        self, recipe, files, chosen=None, parent=None,
-        omit_overlay_metadata=False,
-        auto_metadata_fallback=False,
-        approved_plan=None,
-    ):
-        super().__init__(parent)
-        self.recipe, self.files, self.chosen = (
-            copy.deepcopy(recipe), list(files), chosen
-        )
-        self.results, self.error, self.cancelled = [], None, False
-        self.omit_overlay_metadata = bool(omit_overlay_metadata)
-        self.auto_metadata_fallback = bool(auto_metadata_fallback)
-        self.approved_plan = approved_plan
-
-    def run(self):
-        from kim_image_ops import logo_inspections
-        from kim_recipe_image import (
-            standalone_overlay_metadata_policy,
-            automatic_watermark_metadata_fallback,
-        )
-        with (
-            standalone_overlay_metadata_policy(
-                self.omit_overlay_metadata
-            ),
-            automatic_watermark_metadata_fallback(
-                self.auto_metadata_fallback
-            ),
-            logo_inspections(),
-        ):
-            self.execute_files()
-
-    def execute_files(self):
-        from kim_process import inspection_context
-        try:
-            if self.approved_plan is None:
-                raise RecipeError('Missing approved publication plan; review again')
-            def completed(result, index, total):
-                self.results.append(result)
-                self.item_finished.emit(result, index)
-            with inspection_context(self.stage_changed.emit, self.isInterruptionRequested):
-                execute(self.recipe, self.files, self.chosen, progress=completed,
-                        approved_plan=self.approved_plan, started=self.item_started.emit)
-            self.cancelled = self.isInterruptionRequested() or any(r.get('cancelled') for r in self.results)
-        except Exception as exc:
-            if self.isInterruptionRequested(): self.cancelled = True
-            else: self.error = str(exc)
 
 
 class InputFiltersWorker(QThread):

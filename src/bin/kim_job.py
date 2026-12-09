@@ -1277,6 +1277,7 @@ def build_batch_result(
     report = {
         'action': action,
         'stopped': bool(stopped),
+        'execution_error': str(error) if error else '',
         'succeeded': 0,
         'failed': 0,
         'cancelled': 0,
@@ -1361,7 +1362,11 @@ def batch_result_heading(result):
             return action + ' cancelled with errors'
         return action + ' cancelled'
 
-    if result['failed']:
+    if (
+        result['failed']
+        or result.get('execution_error')
+        or result.get('unprocessed', 0)
+    ):
         if result['succeeded']:
             return action + ' partially completed'
         return action + ' failed'
@@ -1464,7 +1469,10 @@ def present_batch_completion(
     preferences = completion_preferences_or_default()
 
     diagnostics = report['groups']['diagnostic']
-    failed = int(report['failed'])
+    failed = max(
+        int(report['failed']),
+        int(bool(report.get('execution_error'))),
+    )
     succeeded = int(report['succeeded'])
 
     cancelled = int(report['cancelled'])

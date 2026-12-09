@@ -19,7 +19,7 @@ from kim_recipe_core import (RECIPE_SCHEMA, folder_label, folder_path, builtin_c
                              save_users, load_users, load_library, save_library, read_portable_recipe, write_portable_recipe, read_recipe_bundle, write_recipe_bundle, merge_recipe_bundle, RecipeLibrary, library_groups, recipe_title, validate, preview, execute, handler, format_output_pattern, display_output_pattern, load_remembered_values, clear_remembered_values)
 
 
-from kim_recipe_run import RunRecipeDialog, RecipeWorker, PropertyView, property_fields, WarningView
+from kim_recipe_run import RunRecipeDialog, PropertyView, property_fields, WarningView
 from kim_recipe_params import (
     can_reorder_parameter,
     compatible_parameters_for_field,

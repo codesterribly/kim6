@@ -3775,3 +3775,173 @@ validation and collision reservation.
 
 Do not introduce competing path abstractions or globally alter
 alias policy without qualifying every affected consumer.
+
+### ARCH-03A: Shared approved Recipe execution worker
+
+Crop, Recipe Runner and Web Export use the same
+kim_recipe_execution.RecipeWorker lifecycle.
+
+The headless kim_recipe_core.execute engine remains the
+authoritative processing and reviewed publication service.
+
+The shared worker owns recipe and selection snapshots,
+approved-plan enforcement, protected inspection context,
+execution signals, result collection, interruption and
+exception handling.
+
+Standalone Crop explicitly selects its metadata fallback
+and stop-on-error policy.
+
+Ordinary Recipe execution retains its overlay metadata
+policy, automatic Watermark fallback and logo inspection
+context.
+
+Web Export imports the shared worker directly, without
+loading the complete Recipe Runner application.
+
+The unused Recipe Editor worker import was removed.
+
+Existing Crop preflight, processing and publication
+implementations remain unchanged. Existing progress
+presentation is retained for separate ARCH-03B work.
+
+Automated qualification:
+
+- Seven focused shared-worker tests passed.
+- Six existing GUI publication-safety tests passed.
+- Five existing headless publication-safety tests passed.
+- 1 migrated Crop UI tests passed.
+- 4 existing test failures were reproduced against
+  unchanged source with matching assertion failure signatures.
+
+Known existing failures:
+
+- test_recipe_publication_safety.RecipePublicationGui.test_runner_blocks_all_duplicate_rows_before_apply
+- test_recipe_ui_corrections.RealReviewUsabilityTests.test_crop_output_label_shows_complete_filename_and_executes_approved_name
+- test_recipe_ui_corrections.RealReviewUsabilityTests.test_crop_review_accepts_new_shared_web_directory
+- test_recipe_ui_corrections.RealReviewUsabilityTests.test_crop_preserves_directory_alias_destination
+
+Existing failing assertions were not weakened or rewritten.
+The duplicate-output test is a separate preflight-policy
+discrepancy, outside shared execution worker consolidation.
+
+Native ARCH-03A acceptance completed on natacha, December 9, 2026.
+
+### Crop stabilization: Group 1 and ARCH-03B
+
+ARCH-03A native acceptance completed on natacha on
+December 9, 2026. Crop, Recipe Runner, Web Export and
+cancellation were accepted before this assignment.
+
+The previously proposed ARCH-03B implementation had not
+been applied. Its progress lifecycle migration was combined
+with Crop Group 1.
+
+CROP-01, CROP-02 and CROP-06:
+
+- Complete reviewed inventory retained.
+- Eligible subset approved using original selection indices.
+- Exact reviewed output names and destinations retained.
+- Blocked inputs excluded from execution and reported separately.
+- Expandable inventory uses available vertical space.
+- Identical warnings and reasons grouped by affected images.
+- Exact individual output paths remain available.
+- Source filenames visible during inspection.
+
+ARCH-03B:
+
+- Independent CropProgress implementation removed.
+- Existing shared progress controller and worker termination used.
+- Shared completion reporting and preferences adopted.
+- Execution-level errors and incomplete batches receive accurate
+  completion headings through the shared reporting implementation.
+
+The accepted RecipeWorker, Crop preflight scheduler, camera
+qualification, headless Recipe processing engine and concurrent
+path-control-character validation remain unchanged.
+
+All 19 combined Crop qualification tests passed, including
+real mixed-eligibility publication and original SHA-256,
+size, atime, mtime and ctime preservation checks.
+
+Existing shared-worker, progress, review UI, path validation,
+Crop publication safety and bounded preflight regression
+checks passed.
+
+The new real-publication fixture initially specified the
+obsolete Recipe schema 3. It now uses the authoritative
+RECIPE_SCHEMA constant. No production change or weakened
+test assertion was required to correct this fixture.
+
+Native Group 1 and ARCH-03B acceptance remain outstanding.
+
+Group 2 remains pending: incremental inspection and
+original/planned comparison previews.
+
+Group 3 remains pending: camera metadata eligibility and
+preservation reconciliation.
+
+Previously recorded legacy Crop UI failures warrant separate
+fixture-schema reconciliation. Their existing assertions
+remain unchanged.
+
+### Crop stabilization: Integrated review qualification
+
+Group 1 native mixed-selection Crop execution passed.
+
+The integrated review implementation adds bounded
+incremental observations, shared identity-validated
+destination-only inspection reuse, inventory thumbnails,
+selected-image original/planned comparisons and
+palette-derived blocked-row italics and shading.
+
+The comparison uses the approved pixel operation
+arguments. Preview geometry cannot authorize publication.
+Batch-wide output allocation must finish before Apply.
+
+The original inventory expansion test initially failed
+after introducing the comparison splitter. Its default
+allocation was corrected without weakening the assertion.
+
+Camera qualification result:
+
+Camera correction failed qualification and was removed.
+
+The existing strict RAW processing restriction remains.
+IMG_2962.CR3 was identified as Canon EOS 90D but rejected
+as unsupported for Recipe image processing.
+
+IMG_2962-colors-001.jpg and IMG_2962-colors.jpg have no
+recognized Make or Model fields and were explicitly
+included in disposable JPEG qualification.
+
+Outstanding separate defect: the Apple HEIC sample
+iphone IMG_1382.HEIC passes Crop planning but failed
+output format or dimensions verification with the
+manual 80-percent crop fixture. Publication was blocked.
+The verification safeguard has not been relaxed.
+
+Focused automated qualification completed.
+Native integrated review acceptance remains outstanding.
+
+### Crop stabilization: Native acceptance, December 9, 2026
+
+Integrated Crop review and presentation accepted on natacha.
+
+Accepted behavior includes mixed-selection processing, incremental
+inspection, destination-only inspection reuse, stable thumbnail rows,
+original/planned comparisons, blocked-row styling, expandable review,
+shared execution and progress, and destination selection exclusively
+within Review Changes.
+
+Outstanding camera defects remain separate:
+- DJI and GoPro JPEG MakerNote diagnostics during metadata inspection
+  and restoration.
+- Pixel JPEG GainMap trailer diagnostics during metadata restoration.
+- Apple HEIC orientation and output dimension discrepancy.
+
+Native Canon EOS 90D JPEG derivative qualification passed.
+CR3 remains unsupported for Crop.
+
+Unqualified camera metadata experiments were removed.
+Original-image protection and publication verification remain intact.

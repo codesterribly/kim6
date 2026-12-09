@@ -1938,3 +1938,650 @@ Acceptance:
 - Repeated Back and Cancel navigation preserves configuration.
 - Verify equivalent consumers of any modified shared layout helpers.
 - Complete native Dolphin acceptance before marking this item accepted.
+
+### Architecture investigation reconciliation: December 9, 2026
+
+Committed-source investigation baseline:
+d8a68148f1b1f7b72decd143f11159682e597883.
+
+ARCH-01, ARCH-02 and ARCH-06 remain implemented, qualified
+and accepted. Do not reopen these assignments.
+
+#### ARCH-05A and ARCH-09: Configuration ownership
+
+A focused Codex investigation stopped without editing.
+
+Both kim_location_ui and kim_location_map import
+kim_settings_dialog for configuration reading and persistence.
+
+The existing kim_settings_file module provides literal settings
+reading and selected preference resolution, but does not own
+the complete defaults, validation, schema, unknown-key retention,
+atomic persistence and Qt file-lock contracts.
+
+A simple import substitution cannot preserve the existing
+configuration authority.
+
+Seven fresh-interpreter runs established:
+
+- Median Location process time: 284.748 ms.
+- Median Location import time: 229.617 ms.
+- kim_settings_dialog imported in all seven runs.
+
+These measurements do not establish native window startup time
+or recoverable savings.
+
+No implementation, after measurement or qualification occurred.
+
+Coordinate ARCH-05A with ARCH-09 and the configuration portion
+of ARCH-12.
+
+Separate configuration policy and persistence from graphical
+Settings presentation while reusing existing authoritative
+configuration infrastructure.
+
+Do not introduce competing defaults, validators, parsers,
+preference resolvers or persistence engines.
+
+#### ARCH-05B: Metadata presentation ownership
+
+Metadata Editor imports substantial shared functionality from
+Metadata Browser, including inspection and preview workers,
+inspection caches, tag models, filtering, source identity
+helpers, overview presentation, delegates and details dialogs.
+
+The dependency cannot be eliminated by relocating a single
+utility or deferring an import.
+
+Investigate shared metadata inspection and presentation ownership
+consumed by both applications.
+
+Preserve duplicate tags, metadata group provenance, structured
+values, language alternatives, sidecars, protected inspection,
+draft changes and the Editor's read-only planning boundary.
+
+Do not import one complete application merely to provide
+foundational shared widgets and workers.
+
+#### ARCH-05C: Icon and Recipe dependency ownership
+
+Icon Generator imports the following from kim_recipe_image:
+
+- inspect_open_path.
+- inspect_image_fields.
+- srgb_profile.
+- run.
+- magick_input.
+
+It also imports component, directory_binding and
+directory_identity from kim_recipe_core.
+
+These dependencies provide protected inspection, source
+normalization, format selection, color handling, diagnostics,
+filename safety and publication directory identity.
+
+inspect_image_fields already delegates image decoding to
+kim_image_encoding.inspect_image_descriptor.
+
+inspect_open_path also performs Recipe-specific metadata
+projection and still-image eligibility decisions.
+
+Do not migrate these operation policies wholesale into
+generic image inspection services.
+
+Investigate coordinated consolidation of protected source
+normalization, inspection, color-profile resolution,
+input-format selection and directory identity ownership.
+
+Retain operation-specific eligibility in its appropriate
+consumer.
+
+Coordinate with ARCH-07 and ARCH-12.
+
+#### ARCH-05D: Preview and Image Encoding dependency
+
+kim_preview imports seven Image Encoding interfaces at
+module scope, including format registry, format classification,
+output coder resolution, conversion capability checks and
+protected inspection.
+
+These are legitimate dependencies for several planning
+operations.
+
+The concern is unnecessary dependency reachability for
+consumers of unrelated Preview functionality.
+
+Coordinate with ARCH-07 and ARCH-12 rather than relying on
+indiscriminate deferred imports.
+
+#### ARCH-03A: Common approved Recipe execution worker
+
+Approved investigation subdivision of ARCH-03.
+
+CropExecution and RecipeWorker independently establish
+approved-plan checks, protected inspection context,
+cancellation, progress signals, execution result collection
+and exception handling around the same Recipe execution engine.
+
+Investigate extraction or reuse of a common execution worker
+without importing the complete Recipe Runner application
+into standalone Crop.
+
+Preserve operation policies explicitly:
+
+- Crop metadata fallback.
+- Crop stop-on-error behavior.
+- Recipe overlay metadata policy.
+- Automatic Watermark metadata fallback.
+- Logo inspection context.
+- Existing parameter and recipe snapshot behavior.
+- Approved-plan authority.
+- Exact source and destination identity.
+- Cancellation and owned worker cleanup.
+
+Remove the superseded execution loop only after equivalent
+operation behavior is established.
+
+Do not redesign Recipe or Crop presentation under ARCH-03A.
+
+#### ARCH-03B: Shared Crop progress lifecycle
+
+Approved investigation subdivision of ARCH-03.
+
+After ARCH-03A qualification, compare CropProgress with:
+
+- kim_job.create_job_progress_dialog.
+- kim_job.BatchProgressController.
+- kim_job.run_progress_worker.
+- kim_job.present_batch_completion.
+
+Reuse compatible shared progress and completion services.
+
+Preserve meaningful stage reporting, result accounting,
+stop-on-error semantics, cancellation and worker termination.
+
+Remove the independent progress implementation after
+successful migration and native acceptance.
+
+#### ARCH-04: Current source confirmation
+
+RotateBatchDialog.load_next and FlipBatchDialog.load_next
+still use independent pending inventories and GUI-thread
+callbacks for image thumbnail and dimension inspection.
+
+The issue remains valid.
+
+Preserve transformation policies and qualified camera
+representations while migrating compatible preview work
+to existing bounded asynchronous infrastructure.
+
+Measure responsiveness, retained preview memory and
+inspection reuse. Native acceptance remains mandatory.
+
+#### ARCH-10: Startup diagnostics confirmation
+
+Convert, Resize and Transform contain duplicate display
+detection and error presentation helpers.
+
+Convert and Transform contain identical external dependency
+checks. Resize uses the same structure with a different
+dependency inventory.
+
+Compare these helpers against kim_diagnostics.
+
+Preserve the distinction between errors reported before
+Qt initialization and errors reported within a running
+native application.
+
+Do not replace parented native error presentation with
+external dialogs indiscriminately.
+
+Do not run full installation diagnostics during startup.
+
+#### Revised implementation sequence
+
+Recommended next contained implementation:
+
+1. ARCH-03A common approved Recipe execution worker.
+2. ARCH-03B shared Crop progress lifecycle.
+3. ARCH-10 shared startup diagnostics.
+4. ARCH-04 asynchronous transformation previews.
+5. ARCH-13 logical directory alias consistency.
+6. INFRA-04 remaining dispatcher cleanup.
+7. CLI-01 execution tracing.
+
+Larger ownership programs:
+
+- ARCH-05A with ARCH-09 and configuration dependency boundaries.
+- ARCH-05B shared metadata presentation.
+- ARCH-05C shared image inspection and filesystem safety.
+- ARCH-05D with ARCH-07 and preview dependency boundaries.
+- ARCH-08 remaining review lifecycle consolidation.
+
+ARCH-11 and ARCH-12 remain evidence-led cross-cutting
+investigations.
+
+The UI-CONSISTENCY assignment remains separate.
+
+These findings refine the investigation boundaries.
+They do not independently authorize implementation,
+new modules, commits, pushes or unrelated refactoring.
+
+The complete current local working tree remains authoritative.
+Reconcile committed and uncommitted work before each assignment.
+
+## 14. Python architecture investigation reconciliation
+
+Investigation completed December 9, 2026, against revision
+`cc878ee`. ARCH-01 was subsequently implemented and accepted
+at revision `d8a6814`.
+
+The AG-01 through AG-10 investigation provides supporting
+evidence for existing backlog assignments and the additional
+bounded candidates below. Investigation completion does not
+constitute implementation or native acceptance.
+
+Full investigation reports, benchmark scripts and evidence
+are retained outside the production repository.
+
+### Confirmed investigation baseline
+
+- 104 production Python modules; 134,525 physical lines.
+- 111,058 Python source lines excluding comments and blanks.
+- 40 QThread subclasses.
+- 27 of 42 kim_preview consumers import foundational helpers
+  rather than preview or operation-planning functionality.
+- 445 production lines identified as obsolete adapter
+  candidates, subject to installer and test reconciliation.
+
+Projected improvements and estimated line reductions are
+not accepted performance results.
+
+### PY-PATH-01: Correct logical path control-character validation
+
+Priority: High. Approved implementation assignment.
+
+Investigate and correct newline and carriage-return validation
+in kim_preview.logical_absolute and
+kim_destination.validate_shared_directory.
+
+Distinguish actual control characters from legitimate literal
+backslash sequences in filenames.
+
+Reuse compatible existing validation primitives without changing
+logical alias presentation, physical directory identity,
+source qualification or publication safety.
+
+Qualify both functions and their affected consumers.
+
+Do not combine this correction with allocator optimization
+or ARCH-13 logical directory alias work.
+
+### I03: Destination allocation scalability qualification
+
+Supplemental investigation evidence from AG-04.
+
+The synthetic allocator benchmark measured:
+
+- 100 colliding filenames: 65.25 ms.
+- 1,000 colliding filenames: 5,634.68 ms.
+- 2,000 colliding filenames: 22,350.05 ms.
+- 10,000 unique filenames: 3,227.31 ms.
+
+The reported cause is repeated numbering searches and repeated
+physical directory identity resolution during collision probes.
+
+After PY-PATH-01 acceptance, qualify a bounded-complexity
+shared allocator improvement.
+
+Preserve exact numbering, collision policies, existing files,
+broken symlinks, physical aliases, mixed filename families,
+plan ownership and late-collision protection.
+
+Do not skip candidates based on stale filesystem observations.
+
+Repeat the baseline benchmark against the implementation.
+The projected 150-fold improvement is not an accepted result.
+
+### PY-CACHE-01: Resize inspection and geometry cache redundancy
+
+Priority: High. Investigation-qualified candidate.
+
+AG-03 and AG-04 identified per-image JSON serialization in
+cached_frame_inspection and cached_image_geometry.
+
+Establish workspace and cross-process cache ownership before
+removing disk persistence. Reuse authoritative in-memory
+observations where compatible.
+
+Explain the reported 2,000 cache files in the 5,000-item
+benchmark before claiming eliminated filesystem operations.
+
+Preserve identity invalidation, cancellation and exact plans.
+
+Coordinate with ARCH-07.
+
+### PY-CAP-01: Shared ImageMagick capability discovery
+
+Priority: High. Investigation-qualified candidate.
+
+AG-06 identified six format-probe call sites.
+
+Inventory existing capability registries and their lifetimes.
+Reuse a single authoritative capability observation where
+compatible, without retaining stale backend capabilities.
+
+Coordinate with CLI-03 and ARCH-05.
+
+### PY-CAP-02: Shared FFmpeg encoder discovery
+
+Priority: Normal. Investigation-qualified candidate.
+
+AG-06 identified two encoder-probe call sites.
+Consolidate compatible capability discovery after verifying
+backend identity, encoder requirements and cache invalidation.
+
+### PY-SORT-01: Natural filename sorting dependency
+
+Priority: Normal. Investigation-qualified candidate.
+
+Evaluate replacing the external GNU version-sort invocation
+in kim_composition with an existing compatible Python helper.
+
+Preserve exact composition order and filename sorting behavior.
+Do not substitute an approximately equivalent numeric sort.
+
+### PY-INSPECT-01: JPEG orientation observation reuse
+
+Priority: High. Investigation-qualified candidate.
+
+AG-06 measured 88.54 ms per ExifTool orientation invocation.
+
+Inventory existing protected JPEG/TIFF/EXIF observations before
+designing a fast path. Avoid introducing a competing parser.
+
+Preserve orientation presence semantics, all eight orientation
+values, byte orders, malformed metadata handling, camera
+representations and protected source identity.
+
+Coordinate with the specialized camera investigation before
+authorizing implementation.
+
+### PY-INSPECT-02: Convert metadata inspection efficiency
+
+Priority: High. Investigation-qualified candidate.
+
+AG-06 measured one ExifTool invocation per image during
+Convert planning on synthetic PNG and JPEG selections.
+
+Determine whether existing protected container observations
+can authoritatively establish that metadata inspection is
+unnecessary for particular files.
+
+Uncertain, malformed or unsupported representations must
+retain the existing inspection path.
+
+Never weaken metadata-loss warnings or preservation decisions.
+
+### PY-WORKER-01: Shared inspection and callable workers
+
+Priority: Normal. Investigation-qualified candidate.
+
+Compare ConversionInspectionPool and compatible QThread
+wrappers with existing kim_process and kim_job infrastructure.
+
+Preserve specialized result contracts, bounded admission,
+context propagation, progress, cancellation and worker teardown.
+
+Do not introduce a generic abstraction solely to reduce
+line counts.
+
+### PY-SAFETY-01: Protected inspection primitive adoption
+
+Priority: Normal. Investigation-qualified candidate.
+
+AG-02 identified a separate protected snapshot implementation
+in kim_metadata_execution_plan and direct subprocess ownership
+in kim_jpeg_lossless.
+
+Qualify these independently against the existing shared
+protected inspection and process services.
+
+Metadata writing remains deferred. Camera changes require
+coordination with the camera-preservation investigation.
+
+### PY-VIDEO-01: Shared video launcher bootstrap
+
+Priority: Normal. Investigation-qualified candidate.
+
+AG-09 identified repeated video launcher argument handling,
+application initialization and error presentation.
+
+Coordinate with ARCH-10. Preserve every active launcher
+contract, exit status and operation-specific validation.
+
+### Existing assignment reconciliation
+
+- ARCH-01: Accepted. Do not reopen.
+- ARCH-02 and ARCH-06: Accepted. Do not reopen.
+- ARCH-03: AG-07 supports shared Crop execution and progress.
+  Preserve the accepted ARCH-01 preflight scheduler.
+- ARCH-04: AG-07 supports cached asynchronous Rotate/Flip/Flop
+  preview decoding with stale-result rejection.
+- ARCH-05 and ARCH-10: Existing startup investigation ownership
+  remains separate.
+- ARCH-07: AG-03 identifies foundational-only consumers and
+  dependency inversion through kim_preview. Consolidate into
+  compatible existing foundational modules where possible.
+- ARCH-08: AG-05 supports composable review infrastructure.
+  Coordinate directly with UI-CONSISTENCY.
+- ARCH-09: AG-08 identifies eight headless settings helpers.
+  Coordinate with ARCH-05A before implementation.
+- ARCH-11: AG-09 identifies three obsolete adapter candidates
+  totaling 445 lines. Reconcile installer inventories,
+  dynamic dispatch, documentation and historical tests before
+  removal. Coordinate with the camera-specific investigation.
+- ARCH-12: AG-08 identifies SVG, video and Settings dependency
+  direction candidates. Qualify actual runtime implications.
+- ARCH-13: Remains independent of PY-PATH-01.
+- CREATE-05: AG-02 and AG-03 support shared image-cache adoption
+  after confirming compatible preview identities and lifetimes.
+- CREATE-06: AG-04 measured approximately 929 ms admission
+  completion stalls, 2,434 ms sorting and 2,790 ms refresh
+  operations at 10,000 items. Reuse the accepted ARCH-06
+  model-backed pattern where compatible.
+- UI-CONSISTENCY: Consolidate compatible review presentation,
+  details, filtering, classification and destination lifecycle
+  with ARCH-08. Do not introduce a universal review dialog.
+
+### Additional Resize responsiveness investigation
+
+AG-04 measured approximately 1,005 ms first-window latency
+for Resize at 5,000 items, compared with 261 ms for Convert.
+
+Investigate synchronous inventory construction separately
+from decoding and execution. Reuse accepted model-backed or
+batched admission infrastructure.
+
+### Implementation and acceptance boundaries
+
+Assignments are independently implemented, integrated,
+qualified and accepted. Avoid simultaneous edits to shared
+responsibilities.
+
+Do not introduce competing schedulers, caches, validators
+or publication infrastructure.
+
+Do not weaken source protection, exact approved output
+behavior, collision safety, metadata preservation or
+mandatory Review Changes.
+
+Do not split modules merely to reduce individual file sizes.
+
+Metadata writing, overwrite-originals, GPU integration and
+PDF-specific optimization remain outside this program.
+
+Native development acceptance is performed on natacha only.
+
+Investigation reports do not authorize unrelated changes.
+
+#### ARCH-03A implementation qualification
+
+Status: Implemented and focused-regression-qualified,
+with documented pre-existing test failures.
+
+Crop, Recipe Runner and Web Export share the approved
+execution worker in kim_recipe_execution.py.
+
+The superseded CropExecution loop was removed.
+Recipe-specific and Crop-specific execution policies remain
+explicit.
+
+Existing test consumers were migrated without changing
+their safety assertions.
+
+The headless Recipe engine and accepted bounded Crop
+preflight remain unchanged.
+
+ARCH-03B progress lifecycle consolidation remains pending.
+
+Automated qualification:
+
+- Seven focused shared-worker tests passed.
+- Six existing GUI publication-safety tests passed.
+- Five existing headless publication-safety tests passed.
+- 1 migrated Crop UI tests passed.
+- 4 existing test failures were reproduced against
+  unchanged source with matching assertion failure signatures.
+
+Known existing failures:
+
+- test_recipe_publication_safety.RecipePublicationGui.test_runner_blocks_all_duplicate_rows_before_apply
+- test_recipe_ui_corrections.RealReviewUsabilityTests.test_crop_output_label_shows_complete_filename_and_executes_approved_name
+- test_recipe_ui_corrections.RealReviewUsabilityTests.test_crop_review_accepts_new_shared_web_directory
+- test_recipe_ui_corrections.RealReviewUsabilityTests.test_crop_preserves_directory_alias_destination
+
+Existing failing assertions were not weakened or rewritten.
+The duplicate-output test is a separate preflight-policy
+discrepancy, outside shared execution worker consolidation.
+
+Native ARCH-03A acceptance completed on natacha, December 9, 2026.
+
+### Crop stabilization: Group 1 and ARCH-03B
+
+ARCH-03A native acceptance completed on natacha on
+December 9, 2026. Crop, Recipe Runner, Web Export and
+cancellation were accepted before this assignment.
+
+The previously proposed ARCH-03B implementation had not
+been applied. Its progress lifecycle migration was combined
+with Crop Group 1.
+
+CROP-01, CROP-02 and CROP-06:
+
+- Complete reviewed inventory retained.
+- Eligible subset approved using original selection indices.
+- Exact reviewed output names and destinations retained.
+- Blocked inputs excluded from execution and reported separately.
+- Expandable inventory uses available vertical space.
+- Identical warnings and reasons grouped by affected images.
+- Exact individual output paths remain available.
+- Source filenames visible during inspection.
+
+ARCH-03B:
+
+- Independent CropProgress implementation removed.
+- Existing shared progress controller and worker termination used.
+- Shared completion reporting and preferences adopted.
+- Execution-level errors and incomplete batches receive accurate
+  completion headings through the shared reporting implementation.
+
+The accepted RecipeWorker, Crop preflight scheduler, camera
+qualification, headless Recipe processing engine and concurrent
+path-control-character validation remain unchanged.
+
+All 19 combined Crop qualification tests passed, including
+real mixed-eligibility publication and original SHA-256,
+size, atime, mtime and ctime preservation checks.
+
+Existing shared-worker, progress, review UI, path validation,
+Crop publication safety and bounded preflight regression
+checks passed.
+
+The new real-publication fixture initially specified the
+obsolete Recipe schema 3. It now uses the authoritative
+RECIPE_SCHEMA constant. No production change or weakened
+test assertion was required to correct this fixture.
+
+Native Group 1 and ARCH-03B acceptance remain outstanding.
+
+Group 2 remains pending: incremental inspection and
+original/planned comparison previews.
+
+Group 3 remains pending: camera metadata eligibility and
+preservation reconciliation.
+
+Previously recorded legacy Crop UI failures warrant separate
+fixture-schema reconciliation. Their existing assertions
+remain unchanged.
+
+### Crop stabilization: Integrated review qualification
+
+Group 1 native mixed-selection Crop execution passed.
+
+The integrated review implementation adds bounded
+incremental observations, shared identity-validated
+destination-only inspection reuse, inventory thumbnails,
+selected-image original/planned comparisons and
+palette-derived blocked-row italics and shading.
+
+The comparison uses the approved pixel operation
+arguments. Preview geometry cannot authorize publication.
+Batch-wide output allocation must finish before Apply.
+
+The original inventory expansion test initially failed
+after introducing the comparison splitter. Its default
+allocation was corrected without weakening the assertion.
+
+Camera qualification result:
+
+Camera correction failed qualification and was removed.
+
+The existing strict RAW processing restriction remains.
+IMG_2962.CR3 was identified as Canon EOS 90D but rejected
+as unsupported for Recipe image processing.
+
+IMG_2962-colors-001.jpg and IMG_2962-colors.jpg have no
+recognized Make or Model fields and were explicitly
+included in disposable JPEG qualification.
+
+Outstanding separate defect: the Apple HEIC sample
+iphone IMG_1382.HEIC passes Crop planning but failed
+output format or dimensions verification with the
+manual 80-percent crop fixture. Publication was blocked.
+The verification safeguard has not been relaxed.
+
+Focused automated qualification completed.
+Native integrated review acceptance remains outstanding.
+
+### Crop stabilization: Native acceptance, December 9, 2026
+
+Integrated Crop review and presentation accepted on natacha.
+
+Accepted behavior includes mixed-selection processing, incremental
+inspection, destination-only inspection reuse, stable thumbnail rows,
+original/planned comparisons, blocked-row styling, expandable review,
+shared execution and progress, and destination selection exclusively
+within Review Changes.
+
+Outstanding camera defects remain separate:
+- DJI and GoPro JPEG MakerNote diagnostics during metadata inspection
+  and restoration.
+- Pixel JPEG GainMap trailer diagnostics during metadata restoration.
+- Apple HEIC orientation and output dimension discrepancy.
+
+Native Canon EOS 90D JPEG derivative qualification passed.
+CR3 remains unsupported for Crop.
+
+Unqualified camera metadata experiments were removed.
+Original-image protection and publication verification remain intact.

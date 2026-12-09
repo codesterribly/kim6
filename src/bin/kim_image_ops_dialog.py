@@ -965,6 +965,10 @@ class ImageOperationDialog(QDialog):
         for fmt in FORMATS: self.output_format.addItem(fmt.upper(), fmt)
         self.output_format.setAccessibleName('Output image format'); self.form.addRow('Format', self.output_format)
         self.output_format.currentIndexChanged.connect(self.schedule)
+
+        if self.crop:
+            return
+
         self.destination = QComboBox()
         for label, value in (
             ('Beside each source', 'beside'),
@@ -1110,7 +1114,7 @@ class ImageOperationDialog(QDialog):
                     self.fields['logo'], kind == 'image'
                 )
                 self.logo_button.setVisible(kind == 'image')
-        if self.standalone:
+        if self.standalone and not self.crop:
             mode = self.destination.currentData()
             self.form.setRowVisible(self.folder, mode == 'subfolder'); self.form.setRowVisible(self.directory, mode == 'directory'); self.directory_button.setVisible(mode == 'directory')
 
@@ -1177,9 +1181,18 @@ class ImageOperationDialog(QDialog):
         fmt = self.output_format.currentData()
         if fmt: steps.append({'op': 'image.convert', 'format': fmt, 'quality': 90})
         steps += [step, {'op': 'file.rename_output', 'pattern': '{filename}_cropped' if self.crop else '{filename}_watermarked'}]
-        mode = self.destination.currentData(); dest = dict(mode=mode)
-        if mode == 'subfolder': dest['folder'] = self.folder.text()
-        elif mode == 'directory': dest.update(path=self.directory.text(), ask=False)
+        if self.crop:
+            dest = {'mode': 'beside'}
+        else:
+            mode = self.destination.currentData()
+            dest = dict(mode=mode)
+            if mode == 'subfolder':
+                dest['folder'] = self.folder.text()
+            elif mode == 'directory':
+                dest.update(
+                    path=self.directory.text(),
+                    ask=False,
+                )
         return validate(dict(
             schema=RECIPE_SCHEMA,
             id='standalone-crop' if self.crop else 'standalone-overlay',

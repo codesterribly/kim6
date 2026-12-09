@@ -1232,9 +1232,13 @@ def save_review_columns(table, settings_name):
     )
 
 
-def fit_review_rows(table, maximum_rows=6):
+def fit_review_rows(
+    table, maximum_rows=6, *,
+    expandable=False, resize_rows=True,
+):
     """Size a bounded review table using native row metrics."""
-    table.resizeRowsToContents()
+    if resize_rows:
+        table.resizeRowsToContents()
 
     height = (
         table.horizontalHeader().height()
@@ -1251,7 +1255,16 @@ def fit_review_rows(table, maximum_rows=6):
     if table.horizontalScrollBar().isVisible():
         height += table.horizontalScrollBar().sizeHint().height()
 
-    table.setFixedHeight(height)
+    if expandable:
+        from PySide6.QtWidgets import QSizePolicy
+
+        table.setMaximumHeight(16777215)
+        table.setMinimumHeight(height)
+        policy = table.sizePolicy()
+        policy.setVerticalPolicy(QSizePolicy.Expanding)
+        table.setSizePolicy(policy)
+    else:
+        table.setFixedHeight(height)
 
 
 def compact_review_dialog(dialog):
@@ -1281,7 +1294,7 @@ def configure_image_review_table(table, settings_name, widths,
     )
 
 
-def style_skipped_values(table, row, first_column=2):
+def style_skipped_values(table, row, first_column=2, *, shade=False):
     """Mute unchanged results without using disabled-control contrast."""
     from PySide6.QtGui import QBrush, QPalette, QColor
 
@@ -1320,6 +1333,14 @@ def style_skipped_values(table, row, first_column=2):
         item.setForeground(
             QBrush(muted) if column >= first_column else QBrush()
         )
+
+        if shade:
+            tint = QColor(
+                round(background.red() * .94 + normal.red() * .06),
+                round(background.green() * .94 + normal.green() * .06),
+                round(background.blue() * .94 + normal.blue() * .06),
+            )
+            item.setBackground(QBrush(tint))
 
 
 def update_review_table_values(table, rows, skipped_rows=(),
@@ -2372,3 +2393,75 @@ class InventoryThumbnailScheduler:
             self._active_key = key
             task.start()
             return
+
+
+def grouped_image_review_details(records):
+    """Group review reasons and warnings without altering plans."""
+    from collections import defaultdict
+
+    groups = defaultdict(list)
+    warnings = defaultdict(list)
+
+    for record in records:
+        groups[record["status"]].append(record)
+
+        for warning in dict.fromkeys(
+            str(value).strip()
+            for value in record.get("warnings", ())
+            if str(value).strip()
+        ):
+            warnings[warning].append(record["source"])
+
+    sections = []
+
+    for status in ("Blocked", "Skipped", "Ready", "Pending"):
+        items = groups.get(status, ())
+
+        if not items:
+            continue
+
+        lines = [f"{status.upper()} ({len(items):,})"]
+        reasons = defaultdict(list)
+
+        for record in items:
+            reason = tuple(dict.fromkeys(
+                str(value).strip()
+                for value in record.get("reasons", ())
+                if str(value).strip()
+            ))
+            reasons[reason].append(record)
+
+        for reason, members in reasons.items():
+            if reason:
+                lines.append(
+                    "  " + "; ".join(reason)
+                    + f" ({len(members):,})"
+                )
+
+            for record in members:
+                lines.append("    " + record["source"])
+
+                if record.get("target"):
+                    lines.append(
+                        "      Output: " + record["target"]
+                    )
+
+        sections.append("\n".join(lines))
+
+    if warnings:
+        lines = ["PRESERVATION WARNINGS"]
+
+        for warning, sources in warnings.items():
+            lines.append(
+                "  " + warning
+                + f" ({len(sources):,})"
+            )
+
+            lines.extend(
+                "    " + source
+                for source in sources
+            )
+
+        sections.append("\n".join(lines))
+
+    return "\n\n".join(sections)

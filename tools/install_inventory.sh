@@ -89,6 +89,7 @@ src/bin/kim_metadata_sources.py|bin/kim_metadata_sources.py|0644
 src/bin/kim_recipe_menu.py|bin/kim_recipe_menu.py|0644
 src/bin/kim_desktop_exec.py|bin/kim_desktop_exec.py|0644
 src/bin/kim_recipe_run.py|bin/kim_recipe_run.py|0644
+src/bin/kim_recipe_execution.py|bin/kim_recipe_execution.py|0644
 src/bin/kim_icon_core.py|bin/kim_icon_core.py|0644
 src/bin/kim_icon_dialog.py|bin/kim_icon_dialog.py|0644
 src/bin/kim_icon_formats.py|bin/kim_icon_formats.py|0644

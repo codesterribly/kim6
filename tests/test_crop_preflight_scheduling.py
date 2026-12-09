@@ -61,14 +61,16 @@ class CropPreflightSchedulingTests(unittest.TestCase):
             def __exit__(self, *_):
                 self.shutdown(wait=True)
 
-        def inspect(_recipe, selected, *, start_index=1, **_kwargs):
+        def inspect(_recipe, source, *, index=1, **_kwargs):
+            selected = [source]
+            start_index = index
             time.sleep(0.001 if start_index % 3 else 0.003)
-            return [PreviewRow(str(selected[0]), properties={'index': start_index})]
+            return PreviewRow(str(selected[0]), properties={'index': start_index}), False
 
         files = [f'/synthetic/source-{index}.jpg' for index in range(64)]
         worker = crop.CropPreflight({'id': 'crop'}, files)
         with patch('concurrent.futures.ThreadPoolExecutor', CountedExecutor), \
-                patch.object(crop, 'preview', side_effect=inspect):
+                patch.object(crop, 'inspect_review_source', side_effect=inspect):
             worker.run()
 
         self.assertEqual(worker.error, '')
@@ -87,7 +89,9 @@ class CropPreflightSchedulingTests(unittest.TestCase):
         finished = []
         lock = Lock()
 
-        def inspect(_recipe, selected, *, start_index=1, **_kwargs):
+        def inspect(_recipe, source, *, index=1, **_kwargs):
+            selected = [source]
+            start_index = index
             with lock:
                 started.append(start_index)
             if start_index == 1:
@@ -95,9 +99,9 @@ class CropPreflightSchedulingTests(unittest.TestCase):
             time.sleep(0.005)
             with lock:
                 finished.append(start_index)
-            return [PreviewRow(str(selected[0]))]
+            return PreviewRow(str(selected[0])), False
 
-        with patch.object(crop, 'preview', side_effect=inspect):
+        with patch.object(crop, 'inspect_review_source', side_effect=inspect):
             worker.start()
             self.assertTrue(worker.wait(5000))
 
@@ -111,12 +115,14 @@ class CropPreflightSchedulingTests(unittest.TestCase):
                  '/synthetic/three.jpg']
         worker = crop.CropPreflight({'id': 'crop'}, files)
 
-        def inspect(_recipe, selected, *, start_index=1, **_kwargs):
+        def inspect(_recipe, source, *, index=1, **_kwargs):
+            selected = [source]
+            start_index = index
             if start_index == 2:
                 raise ValueError('synthetic inspection failure')
-            return [PreviewRow(str(selected[0]))]
+            return PreviewRow(str(selected[0])), False
 
-        with patch.object(crop, 'preview', side_effect=inspect):
+        with patch.object(crop, 'inspect_review_source', side_effect=inspect):
             worker.run()
 
         self.assertEqual(worker.error, 'synthetic inspection failure')
