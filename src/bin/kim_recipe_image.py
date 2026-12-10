@@ -1392,6 +1392,35 @@ def inspect_open_path(path, fd, output=False, pdf_scale=1):
     if output and info.get('FileType') == 'PDF':
         if int(width) % pdf_scale or int(height) % pdf_scale: raise RecipeError('PDF page dimensions disagree with its pixel canvas')
         width, height = int(width)//pdf_scale, int(height)//pdf_scale
+    if not output and info['FileType'] in ('HEIC', 'AVIF'):
+        orientations = inspect_image_fields(
+            path,
+            fd=fd,
+            fields='%[orientation]',
+            file_type=info['FileType'],
+        ).strip()
+
+        orientation_values = {
+            'TopLeft': 1,
+            'TopRight': 2,
+            'BottomRight': 3,
+            'BottomLeft': 4,
+            'LeftTop': 5,
+            'RightTop': 6,
+            'RightBottom': 7,
+            'LeftBottom': 8,
+        }
+
+        if orientations not in orientation_values:
+            if orientations != 'Undefined' or info.get('Orientation', 1) not in (None, 1):
+                raise RecipeError(
+                    'Cannot establish decoded HEIC/AVIF orientation'
+                )
+
+        info['_raster_orientation'] = orientation_values.get(
+            orientations, 1
+        )
+
     return info, ('psd' if is_psd else fmt.lower()), int(width), int(height)
 
 
@@ -2126,7 +2155,7 @@ class ImageHandler:
 
     def source_properties(self, source):
         info, fmt, width, height = inspect(source)
-        if info.get('Orientation', 1) in (5, 6, 7, 8):
+        if info.get('_raster_orientation', info.get('Orientation', 1)) in (5, 6, 7, 8):
             width, height = height, width
         return {'original_display_width': width, 'original_display_height': height,
                 'source_format': fmt, 'original_orientation': info.get('Orientation')}
@@ -2442,7 +2471,12 @@ class ImageHandler:
         info, fmt, width, height = inspect_for_planning(source)
         stage('Checking recipe operations')
         orientation_tag = info.get('Orientation')
-        orientation = orientation_tag or 1
+        orientation = info.get(
+            '_raster_orientation', orientation_tag or 1
+        )
+        decoded_orientation_differs = (
+            orientation != (orientation_tag or 1)
+        )
         date_warnings = []; capture_problem = None
         try: capture = capture_date(info)
         except RecipeError as exc:
@@ -2859,6 +2893,12 @@ class ImageHandler:
         if compression:
             quality = compression['quality'] if compression['preset'] == 'custom' else 70 if compression['preset'] == 'maximum' else 85
         encode = bool(pixel_args or overlays or quality is not None)
+
+        # Re-encoded pixels already include any container transforms
+        # applied by the decoder. Do not restore stale EXIF orientation.
+        if encode and decoded_orientation_differs and orientation == 1:
+            orientation_tag = 1
+            auto_oriented = True
         if fmt == 'psd' and conversion is None:
             raise OutputFormatRequired(
                 'This recipe needs an output format for Photoshop files. '

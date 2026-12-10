@@ -232,6 +232,16 @@ def _read_native_thumbnail(path, size, auto_orient=True, allow_upscale=True, *, 
             else:
                 reader = QImageReader(device, image_format)
                 reader.setAutoDetectImageFormat(False)
+            # SVG rendering belongs exclusively to the qualified
+            # isolated renderer. Never invoke the native SVG decoder
+            # through the ordinary raster thumbnail service.
+            detected_format = bytes(reader.format()).lower()
+
+            if detected_format in (b'svg', b'svgz'):
+                raise ValueError(
+                    'SVG previews require the isolated SVG renderer.'
+                )
+
             reader.setAutoTransform(auto_orient)
             if not reader.canRead():
                 raise ValueError('Image decoder: ' + reader.errorString())

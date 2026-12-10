@@ -183,6 +183,73 @@ def protected_decoder_operand(source):
     }.get(suffix, "-")
 
 
+
+def _raster_policy_directory():
+    """Reuse one private ImageMagick policy directory per process."""
+    import tempfile
+
+    with _RASTER_POLICY_LOCK:
+        global _RASTER_POLICY_DIRECTORY
+
+        if _RASTER_POLICY_DIRECTORY is None:
+            directory = tempfile.TemporaryDirectory(
+                prefix="kimng-raster-policy."
+            )
+
+            try:
+                (Path(directory.name) / "policy.xml").write_text(
+                    '<policymap>'
+                    '<policy domain="coder" rights="none" '
+                    'pattern="{SVG,SVGZ,MSVG,RSVG}"/>'
+                    '<policy domain="module" rights="none" pattern="SVG"/>'
+                    '<policy domain="delegate" rights="none" '
+                    'pattern="{svg,SVG,svg:decode,SVG:decode,msvg,rsvg}"/>'
+                    '</policymap>',
+                    encoding="utf-8",
+                )
+            except BaseException:
+                directory.cleanup()
+                raise
+
+            _RASTER_POLICY_DIRECTORY = directory
+
+        return _RASTER_POLICY_DIRECTORY.name
+
+
+from threading import Lock as _RasterPolicyLock
+
+_RASTER_POLICY_LOCK = _RasterPolicyLock()
+_RASTER_POLICY_DIRECTORY = None
+
+
+def _run_raster_process(arguments, *, stdin, timeout, env=None):
+    """Run ordinary raster processing without unqualified SVG decoding."""
+    import os
+
+    from kim_process import run_process
+
+    if Path(str(arguments[0])).name != "magick":
+        return run_process(
+            arguments, stdin=stdin, timeout=timeout, env=env
+        )
+
+    effective_env = dict(os.environ if env is None else env)
+    directory = _raster_policy_directory()
+    existing = effective_env.get("MAGICK_CONFIGURE_PATH")
+
+    effective_env["MAGICK_CONFIGURE_PATH"] = (
+        existing + os.pathsep + directory
+        if existing else directory
+    )
+
+    return run_process(
+        arguments,
+        stdin=stdin,
+        timeout=timeout,
+        env=effective_env,
+    )
+
+
 def run_protected_image_encoder(
     source,
     expected_identity,
@@ -202,7 +269,6 @@ def run_protected_image_encoder(
         checkpoint,
         check_source,
         open_inspection_fd,
-        run_process,
         source_token,
     )
 
@@ -237,7 +303,7 @@ def run_protected_image_encoder(
                 "Source changed before image encoding"
             )
 
-        result = run_process(
+        result = _run_raster_process(
             arguments,
             stdin=stream,
             timeout=timeout,
@@ -1927,7 +1993,7 @@ def _decode_image_descriptor(
     The descriptor remains open for subsequent container validation.
     """
     import os
-    from kim_process import checkpoint, run_process
+    from kim_process import checkpoint
 
     checkpoint()
 
@@ -1962,7 +2028,7 @@ def _decode_image_descriptor(
     ) as stream:
         stream.seek(0)
 
-        result = run_process(
+        result = _run_raster_process(
             arguments,
             stdin=stream,
             timeout=timeout,

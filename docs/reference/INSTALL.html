@@ -84,6 +84,7 @@
 <pre><code>NO_COLOR=1 ./install.sh</code></pre>
 <p>Redirected output is also suitable for ordinary terminal logs. No starship required.</p>
 <h2 id="dependency-packages-by-distribution">Dependency packages by distribution</h2>
+<p><strong>System package management:</strong> KIMng never installs, upgrades, removes, or repairs system packages. The installer and Doctor detect dependencies and report unavailable capabilities. Distribution-specific package commands are recommendations for the user to execute separately. This applies equally to interactive, unattended, privileged, and ordinary user installations.</p>
 <p>The dependency report runs on the machine executing <code>install.sh</code>. Its hostname and operating system identify where any suggested installation command applies. Suggested packages appear after the dependency table <strong>only when a dependency is missing</strong>. KIMng does not install system packages automatically.</p>
 <p>The following table describes the package mappings for Ubuntu, Fedora, and Arch used by the installer. Package availability may depend on the distribution release and enabled repositories.</p>
 <table>

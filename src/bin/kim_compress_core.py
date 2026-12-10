@@ -540,6 +540,11 @@ def check_compression_eligibility(
         if coder == "PNG" and has_apng_control_chunk(os.dup(stream.fileno())):
             raise ValueError("Animated PNG cannot be compressed as a still image")
 
+        if coder == "AVIF":
+            from kim_image_encoding import verify_raster_transform_input
+
+            verify_raster_transform_input(source, coder)
+
         if coder == "JPEG":
             _verify_jpeg_has_no_auxiliary_payload(
                 stream.fileno(),
@@ -610,7 +615,15 @@ def encode_compression_image(
     env: dict[str, str] | None = None,
 ) -> None:
     """Encode using the common protected image encoder."""
-    from kim_image_encoding import run_protected_image_encoder
+    from kim_image_encoding import (
+        run_protected_image_encoder,
+        verify_raster_transform_input,
+    )
+
+    if coder == "AVIF":
+        check_source(source, expected_token)
+        verify_raster_transform_input(source, coder)
+        check_source(source, expected_token)
     from kim_samsung_sef import restore_descriptive_sef_file
 
     sef_suffix = b""
