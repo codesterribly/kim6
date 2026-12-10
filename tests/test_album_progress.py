@@ -349,7 +349,7 @@ from PySide6.QtGui import QFontMetrics
 from kim_recipe_run import RunRecipeDialog
 from kim_recipe_core import builtins
 app=QApplication([])
-w=RunRecipeDialog(builtins()[0],[])
+w=RunRecipeDialog(builtins()[0],[],operation_title="Web Export")
 note=next(label for label in w.findChildren(QLabel) if label.text()==''' + repr(NOTE) + ''')
 assert note.wordWrap() and note.font()==app.font()
 w.show(); app.processEvents()
@@ -362,6 +362,5 @@ for width in (1120,800):
     assert note.geometry().bottom()<w.height()
     heights.append(required)
 assert heights[1]>heights[0],heights
-w.grab().save('/tmp/kimng-run-note-verified.png')
 w.reject()
 ''')

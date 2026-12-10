@@ -41,7 +41,10 @@ def sha256(path):
 class PackagingTests(unittest.TestCase):
 
     def test_required_runtime_files(self):
+        from test_installation_inventory import inventory
+
         installer = (ROOT / "install.sh").read_text()
+
         self.assertIn(
             'source "$SOURCE_DIR/tools/install_inventory.sh"',
             installer,
@@ -51,29 +54,12 @@ class PackagingTests(unittest.TestCase):
             installer,
         )
 
-        inventory_command = (
-            'set -euo pipefail; source "$1"; '
-            'for index in "${!runtime_files[@]}"; do '
-            'printf "%s\0%s\0" '
-            '"${runtime_files[$index]}" '
-            '"${runtime_sources[$index]}"; '
-            'done'
-        )
-        inventory_result = run(
-            "bash", "-c", inventory_command, "bash",
-            ROOT / "tools" / "install_inventory.sh",
-        )
-        self.assertEqual(
-            inventory_result.returncode,
-            0,
-            inventory_result.stderr,
-        )
-        records = inventory_result.stdout.split("\0")
-        self.assertEqual(records.pop(), "")
-        self.assertEqual(len(records) % 2, 0)
-        installed_pairs = set(
-            zip(records[0::2], records[1::2])
-        )
+        files, _, retired = inventory()
+
+        installed_pairs = {
+            (destination, source)
+            for source, destination, _ in files
+        }
 
         required = (
             "kim_all",
@@ -93,16 +79,20 @@ class PackagingTests(unittest.TestCase):
         for name in required:
             with self.subTest(name=name):
                 source = SOURCE / "bin" / name
+                destination = "bin/" + name
+
                 self.assertTrue(
                     source.is_file(),
                     f"Missing source helper: {source}",
                 )
 
                 self.assertIn(
-                    ("bin/" + name, "src/bin/" + name),
+                    (destination, "src/bin/" + name),
                     installed_pairs,
                     f"Installer inventory does not map {name}",
                 )
+
+                self.assertNotIn(destination, retired)
 
                 if name.endswith(".py"):
                     compile(
@@ -120,47 +110,115 @@ class PackagingTests(unittest.TestCase):
                 )
 
     def test_creation_only_operations(self):
-        script = (SOURCE / "bin/kim_all").read_text()
+        import shlex
 
-        for name in (
-            "action_contactsheet",
-            "collage_render_layout",
-            "action_collage",
-        ):
-            with self.subTest(action=name):
-                self.assertRegex(
-                    script,
-                    re.escape(name) + r"\(\)\s*[({]",
-                )
+        text = (
+            SOURCE / "kim_createpublish.desktop.in"
+        ).read_text()
 
-        for prompt in (
-            "Create a new contact-sheet PDF?",
-            "Do you want to create a new collage?",
-            "Do you want to create a new joined TIFF?",
-            "Do you want to create a new GIF animation?",
-            "Do you want to create a new print PDF?",
-            "Do you want to create a new PDF?",
-        ):
-            with self.subTest(prompt=prompt):
-                self.assertNotIn(
-                    f'choose_output_mode "$(gettext '
-                    f"'Kim')\" \"$(gettext '{prompt}')",
-                    script,
-                )
+        routes = [
+            shlex.split(line[5:])
+            for line in text.splitlines()
+            if line.startswith("Exec=")
+        ]
+
+        expected = {
+            "album", "contactsheet", "collage",
+            "print", "tiffjoin", "animate", "slideshow",
+        }
+
+        actual = set()
+
+        for args in routes:
+            if args[:2] != ["python3", "kim_composition.py"]:
+                continue
+
+            actual.add(args[2])
+            self.assertNotIn("--overwrite", args)
+            self.assertEqual(args[-2:], ["--", "%F"])
+
+        self.assertEqual(actual, expected)
 
     def test_safe_publication_paths_exist(self):
-        script = (SOURCE / "bin/kim_all").read_text()
+        from kim_process import publish_completed_file, ProcessError
 
-        for function in (
-            "commit_tmp_to_target",
-            "choose_output_mode",
-            "action_transform_in_place",
-        ):
-            with self.subTest(function=function):
-                self.assertRegex(
-                    script,
-                    rf"(?m)^{re.escape(function)}\(\)",
+        with tempfile.TemporaryDirectory(
+            prefix="kimng-publication-test-"
+        ) as temporary:
+            root = Path(temporary)
+            stage_directory = root / "private"
+            stage_directory.mkdir()
+
+            stage = stage_directory / "verified"
+            stage.write_bytes(b"verified derivative")
+
+            original = root / "original.png"
+            original.write_bytes(b"original image")
+
+            occupied = root / "occupied.png"
+            occupied.write_bytes(b"existing derivative")
+
+            fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
+
+            try:
+                for name, expected in (
+                    (original.name, b"original image"),
+                    (occupied.name, b"existing derivative"),
+                ):
+                    with self.subTest(collision=name):
+                        with self.assertRaisesRegex(
+                            ProcessError, "Output collision"
+                        ):
+                            publish_completed_file(
+                                stage, fd, name
+                            )
+
+                        self.assertEqual(
+                            (root / name).read_bytes(), expected
+                        )
+                        self.assertEqual(
+                            stage.read_bytes(),
+                            b"verified derivative",
+                        )
+
+                output = root / "approved.png"
+
+                self.assertFalse(output.exists())
+
+                self.assertEqual(
+                    publish_completed_file(
+                        stage, fd, output.name
+                    ),
+                    output.name,
                 )
+
+                self.assertEqual(
+                    output.read_bytes(),
+                    b"verified derivative",
+                )
+
+                self.assertEqual(
+                    original.read_bytes(),
+                    b"original image",
+                )
+
+                self.assertEqual(
+                    occupied.read_bytes(),
+                    b"existing derivative",
+                )
+
+                self.assertTrue(stage.exists())
+
+                self.assertEqual(
+                    {item.name for item in root.iterdir()},
+                    {
+                        "private", "original.png",
+                        "occupied.png", "approved.png",
+                    },
+                )
+
+            finally:
+                os.close(fd)
 
 
     def test_composition_destination_safety(self):
@@ -238,41 +296,45 @@ class PackagingTests(unittest.TestCase):
 class WebExportTests(unittest.TestCase):
 
     FORMATS = ("jpg", "png", "webp", "avif")
-    SIZES = ("1600x1600", "800x800", "128x128")
+    SIZES = (2048, 1200, 640)
+
 
     def test_twelve_menu_presets(self):
-        menus = "\n".join(
-            p.read_text()
-            for p in SOURCE.glob("*.desktop.in")
-        )
+        import shlex
+        from collections import Counter
 
-        found = set()
+        found = []
 
-        for line in menus.splitlines():
-            if not line.startswith("Exec="):
-                continue
-            if "webexport" not in line:
-                continue
+        for path in SOURCE.glob("*.desktop.in"):
+            for line in path.read_text().splitlines():
+                if not line.startswith("Exec="):
+                    continue
 
-            match = re.search(
-                r"--size\s+(\d+x\d+)\s+"
-                r"--format\s+(jpg|png|webp|avif)\b",
-                line,
-            )
-            if match:
-                found.add((match.group(2), match.group(1)))
+                args = shlex.split(line[5:])
 
-        expected = {
+                if "--web-export" not in args:
+                    continue
+
+                self.assertEqual(
+                    args[:2], ["python3", "kim_recipe_core.py"]
+                )
+                self.assertEqual(args[-2:], ["--", "%F"])
+
+                fmt = args[args.index("--web-export") + 1]
+                size = int(args[args.index("--web-size") + 1])
+
+                if fmt == "jpeg":
+                    fmt = "jpg"
+
+                found.append((fmt, size))
+
+        expected = [
             (fmt, size)
             for fmt in self.FORMATS
             for size in self.SIZES
-        }
+        ]
 
-        self.assertEqual(
-            found, expected,
-            f"Missing: {sorted(expected - found)}; "
-            f"Unexpected: {sorted(found - expected)}",
-        )
+        self.assertEqual(Counter(found), Counter(expected))
 
     def test_image_encoders_available(self):
         formats = run("magick", "-list", "format")
@@ -311,15 +373,43 @@ class WebExportTests(unittest.TestCase):
                         f"{expected_format} 19 13",
                     )
 
+
     def test_webexport_dispatcher_present(self):
-        script = (SOURCE / "bin/kim_all").read_text()
-        self.assertIn("action_webexport()", script)
+        import kim_recipe_core as core
+
+        self.assertEqual(
+            set(core.WEB_EXPORT_FORMATS),
+            {"jpeg", "png", "webp", "avif"},
+        )
+        self.assertEqual(
+            set(core.WEB_EXPORT_SIZES),
+            {2048, 1200, 640},
+        )
 
         for fmt in self.FORMATS:
-            with self.subTest(format=fmt):
-                self.assertRegex(
-                    script, rf"\b{fmt}\b"
-                )
+            for size in self.SIZES:
+                with self.subTest(format=fmt, size=size):
+                    recipe = core.resolve_web_export_preset(
+                        fmt, size, quality=90
+                    )
+                    steps = {
+                        step["op"]: step
+                        for step in recipe["steps"]
+                    }
+                    self.assertEqual(
+                        steps["image.convert"]["format"],
+                        "jpeg" if fmt == "jpg" else fmt,
+                    )
+                    self.assertEqual(
+                        steps["image.resize"]["max_width"], size
+                    )
+                    self.assertEqual(
+                        steps["image.resize"]["max_height"], size
+                    )
+                    self.assertFalse(
+                        steps["image.resize"]["upscale"]
+                    )
+                    self.assertIn("metadata.strip_all", steps)
 
 
 class FlipFunctionalTests(unittest.TestCase):
@@ -575,9 +665,9 @@ class WebExportFunctionalTests(unittest.TestCase):
         "avif": "HEIC",
     }
     SIZES = {
-        "1600x1600": (960, 540),
-        "800x800": (800, 450),
-        "128x128": (128, 72),
+        2048: (960, 540),
+        1200: (960, 540),
+        640: (640, 360),
     }
 
     def setUp(self):
@@ -610,25 +700,39 @@ class WebExportFunctionalTests(unittest.TestCase):
         # Workspace cleanup is registered with addCleanup().
         pass
 
+
     def export(self, fmt, size):
+        import kim_recipe_core as core
+
         before = set(self.destination.iterdir())
 
-        result = self.w.dispatch(
-            "webexport",
-            "--size", size,
-            "--format", fmt,
-            "--quality", "90",
-            "--output-dir", self.destination,
-            "--", self.source,
+        recipe = core.resolve_web_export_preset(
+            fmt,
+            size,
+            quality=90,
+            color="srgb",
+            affix="web",
+            affix_position="suffix",
+            destination=str(self.destination),
         )
 
-        self.assertEqual(
-            result.returncode, 0,
-            f"Web Export {fmt}/{size} failed:\n"
-            f"stdout: {result.stdout}\n"
-            f"stderr: {result.stderr}\n"
-            f"calls: {result.calls}",
+        sources = [self.source]
+
+        rows = core.preview(
+            recipe, sources, number_collisions=True
         )
+
+        self.assertEqual(len(rows), 1)
+        self.assertFalse(rows[0].problems, rows[0].problems)
+
+        approved = core.approve_rows(recipe, sources, rows)
+
+        results = core.execute(
+            recipe, sources, approved_plan=approved
+        )
+
+        self.assertEqual(len(results), 1)
+        self.assertTrue(results[0]["ok"], results[0])
 
         self.assertEqual(
             sha256(self.source),
@@ -637,13 +741,11 @@ class WebExportFunctionalTests(unittest.TestCase):
         )
 
         new_files = set(self.destination.iterdir()) - before
+        self.assertEqual(len(new_files), 1)
 
-        self.assertEqual(
-            len(new_files), 1,
-            f"Expected one new {fmt} export: {new_files}",
-        )
-
-        return next(iter(new_files))
+        output = next(iter(new_files))
+        self.assertEqual(output, Path(approved[0].output))
+        return output
 
     def test_all_twelve_presets(self):
         for fmt in self.FORMATS:
@@ -706,10 +808,10 @@ class WebExportFunctionalTests(unittest.TestCase):
                     )
 
     def test_web_export_collision(self):
-        first = self.export("png", "800x800")
+        first = self.export("png", 640)
         original_export_hash = sha256(first)
 
-        second = self.export("png", "800x800")
+        second = self.export("png", 640)
 
         self.assertNotEqual(first, second)
         self.assertEqual(
@@ -742,7 +844,7 @@ class WebExportFunctionalTests(unittest.TestCase):
             source_metadata.stdout,
         )
 
-        output = self.export("jpg", "800x800")
+        output = self.export("jpg", 640)
         exported_metadata = run(
             "exiftool", "-s3", "-Comment", output
         )

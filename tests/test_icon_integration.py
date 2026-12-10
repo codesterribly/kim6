@@ -70,7 +70,7 @@ class IconIntegrationTests(unittest.TestCase):
                                     env=env, text=True, capture_output=True, timeout=30)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertFalse(prefix.exists())
-        self.assertIn('Package manager: dnf', result.stdout)
+        self.assertRegex(result.stdout, r'(?m)^Package manager:\s+dnf\s*$')
         for capability in ('tinycss2', 'resvg',
                            'Bubblewrap', 'prlimit', 'Qt ICO', 'Qt ICNS'):
             self.assertIn(capability, result.stdout)
@@ -91,11 +91,15 @@ class IconIntegrationTests(unittest.TestCase):
         except (ImportError, OSError, AttributeError) as exc:
             self.skipTest(f'Advanced SVG runtime is unavailable: {exc}')
 
-        modules = {'core', 'dialog', 'formats', 'svg', 'widgets'}
+        modules = {'core', 'dialog', 'formats', 'widgets'}
         files, _, _ = inventory()
         expected = {(f'src/bin/kim_icon_{name}.py', f'bin/kim_icon_{name}.py', '0644')
                     for name in modules}
         self.assertEqual({row for row in files if row[0].startswith('src/bin/kim_icon_')}, expected)
+        self.assertIn(
+            ('src/bin/kim_svg.py', 'bin/kim_svg.py', '0644'),
+            files,
+        )
         with tempfile.TemporaryDirectory(prefix='kimng payload é ') as temporary:
             base = Path(temporary)
             for source, destination, mode in files:
@@ -173,7 +177,7 @@ assert image.pixelColor(8, 8).name() == '#ff0000'
 
         icons = [
             action for action in actions
-            if action['Exec'] == 'kim_all icons -- %F'
+            if action['Exec'] == 'python3 kim_icon_dialog.py -- %F'
         ]
 
         self.assertEqual(len(icons), 1)

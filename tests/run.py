@@ -12,8 +12,16 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--pattern", default="test_*.py")
     options = parser.parse_args()
+    tests_directory = Path(__file__).resolve().parent
+    source_directory = tests_directory.parent / "src/bin"
+
+    for directory in (source_directory, tests_directory):
+        value = str(directory)
+        if value not in sys.path:
+            sys.path.insert(0, value)
+
     suite = unittest.defaultTestLoader.discover(
-        str(Path(__file__).resolve().parent), pattern=options.pattern
+        str(tests_directory), pattern=options.pattern
     )
     if suite.countTestCases() == 0:
         print("No tests matched " + options.pattern, file=sys.stderr)

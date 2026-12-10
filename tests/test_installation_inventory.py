@@ -28,7 +28,7 @@ for name in "${menu_names[@]}"; do
     printf 'menu\t%s\n' "$name"
 done
 
-for name in "${retired_documentation_files[@]}"; do
+for name in "${retired_runtime_files[@]}"; do
     printf 'retired\t%s\n' "$name"
 done
 '''
