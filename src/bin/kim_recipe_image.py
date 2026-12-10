@@ -2530,14 +2530,14 @@ class ImageHandler:
                 continue
             if op in ('image.rotate', 'image.flip', 'image.crop', 'image.overlay'):
                 # Explicit transforms act on the displayed image and bake orientation into pixels.
-                pixel_args += ['-auto-orient']
+                pixel_args += ['-auto-orient', '+repage']
                 if orientation in (5, 6, 7, 8):
                     width, height = height, width
                 orientation = 1
                 orientation_tag = 1
                 auto_oriented = True
             if op == 'image.auto_orient':
-                pixel_args += ['-auto-orient']
+                pixel_args += ['-auto-orient', '+repage']
                 if orientation in (5, 6, 7, 8):
                     width, height = height, width
                 orientation = 1

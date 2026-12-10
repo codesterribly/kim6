@@ -110,7 +110,11 @@ def canonical_file_type(value):
     such as APNG versus PNG and JP2 versus raw JPEG 2000 codestreams.
     Unknown values, including None, pass through unchanged.
     """
-    return {'Extended WEBP':'WEBP','HEIF':'HEIC'}.get(value,value)
+    return {
+        'Extended WEBP': 'WEBP',
+        'Extended WEBP (lossless)': 'WEBP',
+        'HEIF': 'HEIC',
+    }.get(value, value)
 
 
 def output_coder(name):
