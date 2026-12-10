@@ -22,15 +22,15 @@ from kim_photo_selection import read_thumbnail
 from kim_process import checkpoint
 
 
-MAX_COMPRESSION_PIXELS = 64_000_000
-MAX_EDGE = 12000
-MAX_INPUT = 128 * 1024**2
+MAX_COMPRESSION_PIXELS = 256_000_000
+MAX_EDGE = 32000
+MAX_INPUT = 512 * 1024**2
 MAX_CACHE = 128 * 1024**2
 PREVIEW_SIZE = QSize(640, 420)
 _LIMITS = (
     '-limit', 'width', str(MAX_EDGE), '-limit', 'height', str(MAX_EDGE),
-    '-limit', 'list-length', '2', '-limit', 'memory', '192MiB',
-    '-limit', 'map', '256MiB', '-limit', 'disk', '384MiB', '-limit', 'thread', '2',
+    '-limit', 'list-length', '2', '-limit', 'memory', '1GiB',
+    '-limit', 'map', '2GiB', '-limit', 'disk', '2GiB', '-limit', 'thread', '2',
 )
 
 
@@ -77,7 +77,7 @@ def _render(source, expected, options, scratch, original_ready=None,
             options,
             encoded,
             limits=_LIMITS,
-            timeout=30,
+            timeout=180,
             env=env,
         )
     except subprocess.TimeoutExpired:

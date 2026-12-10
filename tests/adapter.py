@@ -60,9 +60,9 @@ def run_compress_preview_tool(tool, args, scratch):
         raise ValueError("compression preview fixture exceeds its bounds")
     # Only the two preview commands may reach real ImageMagick using this route.
     limits = (
-        '-limit', 'width', '12000', '-limit', 'height', '12000',
-        '-limit', 'list-length', '2', '-limit', 'memory', '192MiB',
-        '-limit', 'map', '256MiB', '-limit', 'disk', '384MiB', '-limit', 'thread', '2',
+        '-limit', 'width', '32000', '-limit', 'height', '32000',
+        '-limit', 'list-length', '2', '-limit', 'memory', '1GiB',
+        '-limit', 'map', '2GiB', '-limit', 'disk', '2GiB', '-limit', 'thread', '2',
     )
     if tuple(args[:len(limits)]) != limits:
         raise ValueError("unbounded compression preview command")

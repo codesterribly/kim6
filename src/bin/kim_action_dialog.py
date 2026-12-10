@@ -388,10 +388,10 @@ class GeometryPlan(QThread):
                             + Path(path).name
                         )
 
-                    if w * h > 100000000:
+                    if w * h > 256_000_000:
                         raise ValueError(
                             "Source dimensions exceed the "
-                            "100 megapixel safety limit."
+                            "256 megapixel safety limit."
                         )
 
                     width, height = calculate(w, h)
@@ -1187,6 +1187,7 @@ class ActionDialog(QDialog):
             self.layout.insertWidget(self.layout.indexOf(self.preview),self.rename_view,1)
             self.resize(830,610)
             self.apply.setText('Review Changes…')
+            style_button(self.apply, 'review', workflow_colors=True)
             self.rename_approved=None; self.rename_pending=False
             self.preview.setMaximumHeight(75)
             self.preview.hide()
@@ -2001,6 +2002,43 @@ class ActionDialog(QDialog):
             selected not in (None, 'ALL'),
         )
 
+        self.update_compression_tab_summary()
+
+
+
+    def update_compression_tab_summary(self):
+        """Summarize the visible rows without changing batch eligibility."""
+        if (
+            self.kind != 'compress'
+            or self.closing
+            or self.worker is not None
+        ):
+            return
+
+        counts = {
+            'Ready': 0,
+            'Blocked': 0,
+            'Skipped': 0,
+        }
+
+        for row in range(self.compress_table.rowCount()):
+            if self.compress_table.isRowHidden(row):
+                continue
+
+            item = self.compress_table.item(row, 2)
+
+            if item is not None and item.text() in counts:
+                counts[item.text()] += 1
+
+        parts = [f"{counts['Ready']} Ready"]
+
+        if counts['Blocked']:
+            parts.append(f"{counts['Blocked']} blocked")
+
+        if counts['Skipped']:
+            parts.append(f"{counts['Skipped']} skipped")
+
+        self.set_preview_text('; '.join(parts) + '.')
 
     def schedule_compression_thumbnails(self, *_):
         self._compression_thumbnail_scheduler.schedule()
@@ -2739,6 +2777,9 @@ class ActionDialog(QDialog):
         if self.kind == 'convert' and self.worker is not None:
             self.apply.setEnabled(False)
 
+        if self.kind == 'compress':
+            self.update_compression_tab_summary()
+
 
     def rename_request(self):
         method = self.fields['method'].currentData()
@@ -2967,11 +3008,13 @@ def _build_transform_review_plan(self, operation):
 
     rotating = operation == 'rotate-batch'
 
-    from kim_preview import absolute, allocate_derivative, base_entry, finish_entry
+    from kim_preview import base_entry, finish_entry
     from kim_destination import (
         CollisionBlockedError,
         CollisionSkippedError,
         DestinationReservations,
+        absolute,
+        allocate_derivative,
     )
 
     policy = self.selected_policy()
@@ -3113,6 +3156,13 @@ def _build_transform_review_plan(self, operation):
             row_error = str(exc)
             errors.append(f'{os.path.basename(source)}: {exc}')
 
+            excluded_entries.append({
+                'source': source,
+                'status': 'error',
+                'reason': row_error,
+            })
+            target = None
+
         orig_dims = row.get('orig_dims')
         if orig_dims is None and loss_plan and loss_plan.raw_width > 0 and loss_plan.raw_height > 0:
             orig_dims = (loss_plan.raw_width, loss_plan.raw_height)
@@ -3233,7 +3283,7 @@ def _update_transform_state(self, selected_action):
 
 
 def _validate_transform_preview_sources(self, selected_action):
-    from kim_preview import identity
+    from kim_process import identity
 
     for row in self.rows:
         if (
@@ -4271,7 +4321,7 @@ def confirm_original_replacement(parent):
 
 def _capture_transform_request(dialog, operation):
     """Capture accepted settings independently of the review plan."""
-    from kim_preview import logical_absolute
+    from kim_destination import logical_absolute
 
     directory, error = dialog.validate_destination()
     if error:
@@ -4319,7 +4369,7 @@ def _bind_transform_outputs(request, plan):
     if plan is None:
         return
 
-    from kim_preview import logical_absolute
+    from kim_destination import logical_absolute
 
     request['reviewed_targets'] = {
         logical_absolute(entry['source']): entry['target']
@@ -4330,6 +4380,12 @@ def _bind_transform_outputs(request, plan):
         logical_absolute(entry['source']): entry['identity']
         for entry in plan.get('excluded_entries', ())
         if entry.get('collision_skip') is True
+    }
+
+    request['reviewed_blocked_sources'] = {
+        logical_absolute(entry['source']): entry['reason']
+        for entry in plan.get('excluded_entries', ())
+        if entry.get('status') == 'error'
     }
 
 
@@ -4865,10 +4921,9 @@ def resize_output_review(
     import time
 
     review_started = time.monotonic()
-    from kim_preview import (
-        identity, inspection_path, logical_absolute,
-        target_snapshot, classified_approval_plan,
-    )
+    from kim_destination import logical_absolute, target_snapshot
+    from kim_process import identity, inspection_path
+    from kim_preview import classified_approval_plan
     from kim_recipe_image import planned_geometry
     from kim_review_ui import (
         DestinationControls,
@@ -6104,7 +6159,8 @@ def resize_output_review(
 
 def verify_flip_plan(plan, entries=None):
     import os
-    from kim_preview import verify_entry, verify_plan
+    from kim_destination import verify_entry
+    from kim_preview import verify_plan
     if (plan.get('policy') != 'create' or
             plan.get('config', {}).get('flip') not in ('flip', 'flop')):
         raise ValueError('Invalid Flip publication plan')
@@ -6169,11 +6225,8 @@ def run_convert_workflow(destination, files, *, preset_request=None):
 
     import os
 
-    from kim_preview import (
-        qt_classes,
-        logical_absolute,
-        split_name,
-    )
+    from kim_destination import logical_absolute, split_name
+    from kim_preview import qt_classes
 
     from kim_process import check_source
 

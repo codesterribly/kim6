@@ -13,7 +13,7 @@ from PySide6.QtWidgets import (
 
 from kim_photo_selection import ThumbnailWorker
 from kim_photo_selection import start_thumbnail_worker
-from kim_preview import identity
+from kim_process import identity
 
 
 PRESENTATIONS = {

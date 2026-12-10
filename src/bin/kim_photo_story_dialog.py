@@ -25,7 +25,7 @@ from kim_dialog_buttons import (
 )
 from kim_photo_selection import CREATE_IMAGE_EXTENSIONS, ThumbnailWorker, choose_images
 from kim_photo_selection import start_thumbnail_worker
-from kim_preview import identity
+from kim_process import identity
 
 
 KIND_ROLE = Qt.UserRole + 1
@@ -1409,15 +1409,18 @@ class PhotoStoryDialog(QDialog):
         self.destination_label.setStyleSheet("font-weight: 650;")
         dest_top.addWidget(self.destination_label)
 
-        # Keep the validated destination state without displaying
-        # a cramped single-line path editor.
+        # Permit explicit editing of the complete output path.
+        # Retain the wrapping display for long destination paths.
         self.destination_edit = QLineEdit()
         self.destination_edit.setObjectName("galleryDestinationPath")
+        self.destination_edit.setAccessibleName("Gallery output path")
+        self.destination_edit.setPlaceholderText(
+            "Enter the complete gallery output path")
         self.destination_edit.textEdited.connect(self._destination_edited)
         self.destination_edit.textChanged.connect(self._validate_editor_destination)
-        self.destination_edit.hide()
 
         self.destination_path = QLabel()
+        self.destination_path.hide()
         self.destination_path.setObjectName("galleryDestinationDisplay")
         self.destination_path.setWordWrap(True)
         self.destination_path.setMinimumWidth(0)
@@ -1430,6 +1433,7 @@ class PhotoStoryDialog(QDialog):
         self.destination_button.clicked.connect(self.change_destination)
         dest_top.addWidget(self.destination_button, 0, Qt.AlignRight)
         dest_bar_layout.addLayout(dest_top)
+        dest_bar_layout.addWidget(self.destination_edit)
 
         self.destination_feedback = QLabel()
         self.destination_feedback.setObjectName("galleryDestinationFeedback")
@@ -2221,8 +2225,8 @@ class PhotoStoryDialog(QDialog):
             problem = "Enter an absolute destination path."
         elif os.path.lexists(value):
             problem = (
-                "A gallery already exists at this location. "
-                "Choose another destination."
+                "The destination path already exists. "
+                "Choose another output name or location."
             )
         else:
             parent = Path(value).parent
@@ -2252,10 +2256,14 @@ class PhotoStoryDialog(QDialog):
             self, "Choose gallery destination directory", start,
             QFileDialog.ShowDirsOnly | QFileDialog.DontResolveSymlinks)
         if selected:
-            self.destination_parent = str(Path(selected).resolve())
+            self.destination_parent = str(Path(selected).absolute())
             self.destination_parent_explicit = True
-            self._destination_manual = False
-            self._update_destination_label()
+
+            if self._destination_manual and current:
+                self.destination_edit.setText(
+                    str(Path(self.destination_parent) / Path(current).name))
+            else:
+                self._update_destination_label()
 
     def open_collections(self):
         if self.collection_dialog is None:
@@ -2447,6 +2455,17 @@ class PhotoStoryDialog(QDialog):
         finally:
             review.deleteLater()
 
+        if output:
+            self._destination_manual = True
+            self.destination_edit.setText(output)
+            self.review_button.setEnabled(False)
+            self.review_button.setToolTip(
+                "Choose another output name to publish again.")
+            self.destination_feedback.setText(
+                "Gallery created successfully: " + output)
+            self.destination_feedback.show()
+            return
+
         if reviewed_destination != destination:
             self._destination_manual = True
             self.destination_edit.setText(reviewed_destination)
@@ -2454,8 +2473,6 @@ class PhotoStoryDialog(QDialog):
 
         if cancel_story:
             return
-        if output:
-            self._validate_editor_destination()
 
     def _finish_close_if_ready(self):
         if self._closing and self.sequence_view.thumbnail_worker is None:

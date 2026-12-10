@@ -10,11 +10,11 @@ import subprocess
 from kim_process import (
     checkpoint,
     descriptor_identity,
+    identity,
     open_inspection_fd,
     run_bounded_process,
     run_process,
 )
-from kim_preview import identity
 
 
 _VIDEO_ENCODER_LINE = re.compile(r"(?m)^\s*V[A-Z.]{5}\s+(\S+)")

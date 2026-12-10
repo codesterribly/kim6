@@ -14,17 +14,13 @@ from kim_destination import (
     CollisionSkippedError,
     DestinationReservations,
     reserve_numbered_destination,
-)
-from kim_preview import (
     allocate,
     allocate_derivative,
-    identity,
     physical_target_key,
-    publish_reviewed_derivative,
-    replan_review_destinations,
     verify_entry,
 )
-from kim_process import ProcessCancelled, inspection_context
+from kim_preview import publish_reviewed_derivative, replan_review_destinations
+from kim_process import ProcessCancelled, identity, inspection_context
 from kim_recipe_core import (
     ApprovedOutput,
     PreviewRow,
@@ -131,6 +127,37 @@ class DestinationAllocationTests(unittest.TestCase):
                 "photo_1_2.jpg",
             ],
         )
+
+    def test_distinct_unnumbered_names_can_share_numbered_candidates(self):
+        for preserve_alias in (False, True):
+            reserved = DestinationReservations()
+            names = [
+                Path(allocate(
+                    str(self.source), str(self.dest / seed), "create", reserved,
+                    preserve_alias=preserve_alias,
+                )).name
+                for seed in ("item.", "item.", "item", "item")
+            ]
+            self.assertEqual(names, ["item.", "item_1", "item", "item_2"])
+
+    def test_alias_change_during_allocation_rejects_and_releases_reservation(self):
+        alias = self.root / "moving_alias"
+        alias.symlink_to(self.dest)
+        reserved = DestinationReservations()
+
+        def redirect():
+            alias.unlink()
+            alias.symlink_to(self.root)
+            return False
+
+        with inspection_context(cancelled=redirect):
+            with self.assertRaisesRegex(ValueError, "directory changed"):
+                allocate_derivative(str(self.source), "photo.jpg", str(alias), reserved)
+
+        target, _ = allocate_derivative(
+            str(self.source), "photo.jpg", str(self.dest), reserved
+        )
+        self.assertEqual(target, str(self.dest / "photo.jpg"))
 
     def test_equivalent_directory_aliases_share_physical_reservations(self):
         alias_a = self.root / "alias_a"
@@ -358,6 +385,18 @@ class DestinationAllocationTests(unittest.TestCase):
                     maximum=2,
                     family=("max-test",),
                 )
+
+    def test_numbered_original_rename_stops_at_own_existing_name(self):
+        seed = str(self.dest / "date.jpg")
+        reserved = DestinationReservations()
+        other = self.dest / "other.jpg"
+        own = self.dest / "date_1.jpg"
+        other.touch()
+        own.touch()
+        self.assertEqual(allocate(str(other), seed, "overwrite", reserved, "_", rename=True), seed)
+        self.assertEqual(allocate(str(own), seed, "overwrite", reserved, "_", rename=True), str(own))
+        with self.assertRaisesRegex(ValueError, "same destination"):
+            allocate(str(own), seed, "overwrite", reserved, "_", rename=True)
 
     def test_sequential_numbering_contract_preserved(self):
         (self.dest / "seq_002.jpg").write_bytes(b"occupied")

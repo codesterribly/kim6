@@ -3,7 +3,6 @@
 Plans are invocation-private scratch data, never user exports. Only the existing
 kim_all publishers write images. Filename seeds come from its policy/affix rules.
 """
-import contextlib
 import time
 import copy
 import datetime as dt
@@ -11,98 +10,24 @@ import json
 import os
 from pathlib import Path
 import re
-import stat
 from functools import lru_cache
 import sys
 from kim_destination import (
     DestinationReservations,
-    has_path_control_chars,
-    reserve_numbered_destination,
+    absolute,
+    allocate,
+    allocate_derivative,
+    derivative_filename_seed,
+    logical_absolute,
+    physical_target_key,
+    split_name,
+    target_snapshot,
+    verify_entry,
 )
-from kim_image_encoding import (
-    FormatRegistry,
-    format_class,
-    output_coder,
-    conversion_coder_supported,
-    inspect_protected_image,
-    is_jxl_signature,
+from kim_process import (
+    PNG_SIGNATURE, checkpoint, identity, inspection_context, inspection_path,
+    is_psd_header, png_review_features, run_process, webp_review_features,
 )
-from kim_process import (stat_identity, PNG_SIGNATURE, checkpoint, inspection_context, is_psd_header,
-                         open_inspection_fd, png_review_features, run_process,
-                         webp_review_features)
-
-
-def identity(path):
-    info=os.lstat(path)
-    if stat.S_ISLNK(info.st_mode): reason = 'is a symbolic link'
-    elif stat.S_ISDIR(info.st_mode): reason = 'is a folder, not an image or GPX file'
-    elif not stat.S_ISREG(info.st_mode): reason = 'is not a regular file'
-    elif info.st_nlink != 1: reason = 'has ' + str(info.st_nlink) + ' hard links'
-    else: reason = None
-    if reason: raise ValueError(str(path) + ': ' + reason + '. Select an independent regular file.')
-    return stat_identity(info)
-
-
-def absolute(path):
-    if has_path_control_chars(path):
-        raise ValueError('Paths containing line breaks are unsupported.')
-    path = Path(os.path.abspath(path))
-    resolved = path.parent.resolve(strict=True) / path.name
-    if has_path_control_chars(resolved):
-        raise ValueError('Resolved path contains a line break.')
-    return str(resolved)
-
-
-def _logical_absolute_with_parent(path):
-    """Validate a logical path and return (logical_str, parent_str, parent_stat)."""
-    if isinstance(path, str):
-        if (
-            path.startswith("/")
-            and not path.endswith("/")
-            and "//" not in path
-            and "/." not in path
-        ):
-            logical = path
-        else:
-            logical = str(Path(path).absolute())
-    else:
-        logical = str(Path(path).absolute())
-
-    if has_path_control_chars(logical):
-        raise ValueError('Paths containing line breaks are unsupported.')
-
-    parent = os.path.dirname(logical) or "/"
-    physical_parent = os.path.realpath(parent, strict=True)
-
-    if has_path_control_chars(physical_parent):
-        raise ValueError('Resolved directory contains a line break.')
-
-    try:
-        parent_info = os.stat(physical_parent)
-    except OSError:
-        parent_info = None
-
-    if parent_info is None or not stat.S_ISDIR(parent_info.st_mode):
-        raise ValueError('Parent directory is unavailable: ' + parent)
-
-    return logical, parent, parent_info
-
-
-def logical_absolute(path):
-    """Validate a path without replacing its directory aliases."""
-    return _logical_absolute_with_parent(path)[0]
-
-
-def physical_target_key(target):
-    """Identify an output entry independently of its directory spelling."""
-    if isinstance(target, str) and target.startswith("/") and not target.endswith("/"):
-        parent, name = target.rsplit("/", 1)
-        if name and name not in (".", ".."):
-            info = os.stat(parent or "/")
-            return (info.st_dev, info.st_ino, name)
-    path = Path(target)
-    info = path.parent.stat()
-    return (info.st_dev, info.st_ino, path.name)
 
 
 def logical_convert_plan(plan):
@@ -126,17 +51,6 @@ def approved_path(plan, path):
 
     return absolute(path)
 
-
-
-@contextlib.contextmanager
-def inspection_path(path):
-    # Inspect through an inherited descriptor so even access times stay intact.
-    # Fail closed when the filesystem/user cannot provide O_NOATIME.
-    try: fd=open_inspection_fd(path)
-    except PermissionError as exc:
-        raise ValueError('Cannot inspect this source without changing its access time. Preview requires ownership or permission for read-only, no-access-time inspection: '+str(path)) from exc
-    try: yield f'/proc/self/fd/{fd}',fd
-    finally: os.close(fd)
 
 
 def read_metadata(path, tags):
@@ -163,111 +77,6 @@ def field(data, tag):
     if len(values) > 1:
         raise ValueError('Ambiguous embedded metadata field: ' + tag)
     return text(values[0]) if values else ''
-
-
-def split_name(path):
-    if isinstance(path, str) and not path.endswith("/"):
-        name = path.rsplit("/", 1)[-1]
-        if name in ("", ".", ".."):
-            name = Path(path).name
-    else:
-        name = Path(path).name
-    if '.' in name and not (name.startswith('.') and name.count('.')==1):
-        stem,ext=name.rsplit('.',1); return stem,('.'+ext if ext else '')
-    return name,''
-
-
-def target_snapshot(target):
-    if isinstance(target, str) and target.startswith("/") and not target.endswith("/"):
-        parent = target.rsplit("/", 1)[0] or "/"
-    else:
-        parent = str(Path(target).parent)
-    try:
-        info = os.stat(parent)
-    except OSError:
-        info = None
-    if info is None or not stat.S_ISDIR(info.st_mode) or not os.access(parent, os.W_OK | os.X_OK):
-        raise ValueError('Destination directory is unavailable: ' + parent)
-    return {'parent': [info.st_dev, info.st_ino],
-            'entry': identity(target) if os.path.lexists(target) else None}
-
-
-def allocate(source, candidate, policy, reserved, separator='_',
-             sequential=None, rename=False, *, preserve_alias=False,
-             collision_policy="number", _normalized_parent=None):
-    parent_info = None
-    if _normalized_parent is not None:
-        parent_dir, parent_info = _normalized_parent
-    elif preserve_alias:
-        candidate, parent_dir, parent_info = _logical_absolute_with_parent(candidate)
-    else:
-        candidate = absolute(candidate)
-        parent_dir = os.path.dirname(candidate) or "/"
-
-    stem, ext = split_name(candidate)
-    sep = separator or '_'
-    parent_prefix = "/" if parent_dir == "/" else parent_dir + "/"
-
-    if (
-        policy == 'create'
-        and sequential is None
-    ):
-        prefix_len = len(parent_prefix)
-        if preserve_alias:
-            parent_dev = parent_info.st_dev
-            parent_ino = parent_info.st_ino
-            key = lambda path: (parent_dev, parent_ino, path[prefix_len:])
-            family = (parent_dev, parent_ino, stem, sep, ext)
-        else:
-            key = lambda path: path
-            family = (parent_dir, stem, sep, ext)
-
-        def candidate_for(number):
-            if number == 0:
-                return candidate
-            return f"{parent_prefix}{stem}{sep}{number}{ext}"
-
-        target, _ = reserve_numbered_destination(
-            candidate_for,
-            key,
-            reserved,
-            collision_policy="number" if rename else collision_policy,
-            family=family,
-        )
-
-        return target
-
-    if preserve_alias:
-        parent_dev = parent_info.st_dev
-        parent_ino = parent_info.st_ino
-        prefix_len = len(parent_prefix)
-        key = lambda path: (parent_dev, parent_ino, path[prefix_len:])
-    else:
-        key = lambda path: path
-
-    n = 1
-    target = candidate
-    while os.path.lexists(target) or key(target) in reserved:
-        checkpoint()
-        if rename and policy == 'overwrite' and target == source:
-            break
-        if policy == 'overwrite' and not rename:
-            break
-        if rename and policy == 'overwrite' and sequential is None and separator is None:
-            raise ValueError('The planned filename is occupied: ' + target)
-        if sequential is not None:
-            sequential[0] += 1
-            if sequential[0] >= 10**18:
-                raise ValueError('Sequential numbering is exhausted.')
-            target = f"{parent_prefix}{sequential[1]}{str(sequential[0]).zfill(sequential[2])}{ext}"
-        else:
-            target = f"{parent_prefix}{stem}{sep}{n}{ext}"
-            n += 1
-    target_key = key(target)
-    if target_key in reserved:
-        raise ValueError('Two images would use the same destination: ' + target)
-    reserved.add(target_key)
-    return target
 
 
 def finish_entry(entry, target, policy):
@@ -593,6 +402,8 @@ def conversion_rules(input_format,frames,apng,webp_animation,config,extension):
     Header inspection supplies facts; pixel decoding and output verification
     remain in the established encoder after confirmation.
     """
+    from kim_image_encoding import format_class
+
     fmt=config['format'].lower(); source=format_class(input_format)
     if source == 'SVG' and fmt not in (
         'jpeg', 'jpg', 'jpe', 'jfif', 'bmp', 'bmp2', 'bmp3',
@@ -758,9 +569,12 @@ def conversion_impact_warnings(
 
 
 def conversion_plan(entry,config,registry):
-    fmt=config['format']; output=format_class(fmt)
+    from kim_image_encoding import (
+        FormatRegistry, _resolved_opaque_background, conversion_coder_supported, format_class,
+        inspect_protected_image, is_jxl_signature, output_coder,
+    )
 
-    from kim_image_encoding import _resolved_opaque_background
+    fmt=config['format']; output=format_class(fmt)
 
     _resolved_opaque_background(config)
 
@@ -821,7 +635,7 @@ def conversion_plan(entry,config,registry):
             if len(signature)!=26: raise ValueError('Truncated PSD header')
             version=struct.unpack('>H',signature[4:6])[0]
             height,width,depth,mode=struct.unpack('>IIHH',signature[14:26])
-            if version!=1 or not width or not height or max(width,height)>30000 or width*height>100000000 or depth not in (8,16) or mode not in (1,3,4):
+            if version!=1 or not width or not height or max(width,height)>30000 or width*height>256_000_000 or depth not in (8,16) or mode not in (1,3,4):
                 raise ValueError('Unsupported PSD version, canvas, depth or color mode.')
             source_depth = depth
             input_format='PSD'; frames=1; entry['warnings'].append(WARNING)
@@ -1490,6 +1304,8 @@ def build_plan(operation,policy,files,config=None,seeds=None,progress=lambda *_:
     registry = None
     conversion_context = None
     if operation == 'convert':
+        from kim_image_encoding import FormatRegistry
+
         config_key = json.dumps(config, sort_keys=True)
 
         cached_registries = {
@@ -1590,6 +1406,7 @@ def build_plan(operation,policy,files,config=None,seeds=None,progress=lambda *_:
                                 'spacestounderscore','underscorestospace',
                                 'dashestospace','overwrite'
                             )
+                            and name + ext == os.path.basename(source)
                             and absolute(candidate)==source
                         )
                         if unchanged:
@@ -1732,12 +1549,6 @@ def build_plan(operation,policy,files,config=None,seeds=None,progress=lambda *_:
     finally:
         if inspection_pool is not None:
             inspection_pool.close()
-
-
-def verify_entry(entry):
-    if entry['status']=='error': raise ValueError(entry.get('error','Blocking error'))
-    if identity(entry['source'])!=entry['identity']: raise ValueError('Source changed after preview: '+entry['source'])
-    if target_snapshot(entry['target'])!=entry['destination']: raise ValueError('Destination changed after preview: '+entry['target'])
 
 
 def verify_dependencies(plan):
@@ -5392,70 +5203,6 @@ def qt_classes():
 
 
     return PreviewView,PlanWorker,PreviewDialog
-
-
-
-def derivative_filename_seed(source, affix, position):
-    """Common naming convention for affixed image derivatives."""
-    if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_-]{0,31}', affix):
-        raise ValueError('Invalid derivative filename affix.')
-
-    if position not in ('prefix', 'suffix'):
-        raise ValueError('Invalid derivative affix position.')
-
-    stem, extension = split_name(source)
-
-    name = (
-        affix + '_' + stem
-        if position == 'prefix'
-        else stem + '_' + affix
-    )
-
-    return name + extension
-
-
-def allocate_derivative(
-    source, seed, destination, reserved, *,
-    collision_policy="number",
-):
-    """Allocate an unused name using the existing physical allocator."""
-    if not isinstance(seed, str) or not seed or "/" in seed or seed in (".", ".."):
-        if not seed or Path(seed).name != seed:
-            raise ValueError('Invalid derivative filename seed.')
-
-    base_dir = (
-        destination
-        if destination
-        else (os.path.dirname(os.fspath(source)) or ".")
-    )
-    directory, parent, parent_info = _logical_absolute_with_parent(
-        os.path.join(os.fspath(base_dir), seed)
-    )
-
-    if not os.access(parent, os.W_OK | os.X_OK):
-        raise ValueError(
-            'Output directory is unavailable or not writable: '
-            + parent
-        )
-
-    target = allocate(
-        source,
-        directory,
-        'create',
-        reserved,
-        preserve_alias=True,
-        collision_policy=collision_policy,
-        _normalized_parent=(parent, parent_info),
-    )
-
-    snapshot = target_snapshot(target)
-
-    if snapshot['entry'] is not None:
-        raise ValueError(
-            'Output became occupied during planning: ' + target
-        )
-
-    return target, snapshot
 
 
 

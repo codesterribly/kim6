@@ -19,8 +19,8 @@ from kim_photo_selection import (
     choose_images, CREATE_IMAGE_EXTENSIONS, ThumbnailWorker, ImageCanvas,
 )
 from kim_photo_selection import start_thumbnail_worker
-from kim_preview import identity, inspection_path
-from kim_process import descriptor_identity
+from kim_destination import logical_absolute, physical_target_key
+from kim_process import descriptor_identity, identity, inspection_path
 
 from PySide6.QtWidgets import (
     QComboBox,
@@ -184,6 +184,7 @@ class ImageSourceInspector(QThread):
                         geometry = [gif_canvas] * len(records)
 
                     details = dict(stamp=before, frames=len(records),
+                                   format=records[0][0],
                                    width=max(w for w, _ in geometry),
                                    height=max(h for _, h in geometry),
                                    animated_png=animated_png)
@@ -977,8 +978,6 @@ class InventoryAdmissionWorker(QThread):
         return not self.isInterruptionRequested()
 
     def run(self):
-        from kim_preview import logical_absolute
-
         def source_key(path):
             info = os.stat(path)
             return info.st_dev, info.st_ino
@@ -2768,7 +2767,11 @@ class OrderedImageDialog(QDialog):
         filename = QLineEdit(Path(target).name)
         from kim_review_ui import style_read_only_field
 
-        style_read_only_field(filename)
+        if directory_output:
+            filename.setAccessibleName("Output folder name")
+            filename.setPlaceholderText("Enter an output folder name")
+        else:
+            style_read_only_field(filename)
         filename.setToolTip(filename.text())
         form.addRow(
             'Folder name:' if directory_output else 'Filename:',
@@ -2840,8 +2843,8 @@ class OrderedImageDialog(QDialog):
 
                     if os.path.lexists(candidate):
                         raise ValueError(
-                            'Gallery folder already exists. '
-                            'Change the destination or return to settings.'
+                            'The destination path already exists. '
+                            'Choose another folder name or location.'
                         )
                 else:
                     requested, candidate = creation_output(
@@ -2938,6 +2941,14 @@ class OrderedImageDialog(QDialog):
         destination_controls.submitted.connect(
             destination_submitted
         )
+
+        if directory_output:
+            filename.textChanged.connect(
+                lambda value: filename.setToolTip(value)
+            )
+            filename.textChanged.connect(
+                lambda *_: validate()
+            )
 
         validate()
         configuration_timer = getattr(
@@ -4437,10 +4448,6 @@ def creation_output(text, extensions, paths):
             requested = requested.with_name(requested.name + '.' + extensions[0])
     else:
         raise ValueError('Choose an output filename.')
-    from kim_preview import (
-        logical_absolute,
-        physical_target_key,
-    )
 
     requested = Path(logical_absolute(requested))
     parent = requested.parent
@@ -4472,7 +4479,7 @@ class GalleryDialog(OrderedImageDialog):
         super().__init__()
         # KIMNG_GALLERY_CAPTIONS_PREVIEW_V1
         self.captions_by_path = {}
-        self.setWindowTitle('KIMng - Create an HTML gallery')
+        self.setWindowTitle('KIMng - Create an image gallery')
         from PySide6.QtWidgets import QSizePolicy
         self.setMinimumWidth(800)
         self.resize(1120, 740)
@@ -4480,7 +4487,10 @@ class GalleryDialog(OrderedImageDialog):
             self.creation_splitter_layout()
         )
 
-        self.ordered = CreationImages(self, 'HTML Gallery')
+        self.ordered = CreationImages(self, 'Image Gallery')
+        from kim_composition import gallery_source_problem
+
+        self.ordered.source_policy = gallery_source_problem
         self.ordered.use_expanding_image_list()
 
         left_layout.addWidget(self.ordered, 1)
@@ -4972,7 +4982,7 @@ class GalleryDialog(OrderedImageDialog):
             self.folder_name.setText(self.safe_folder_name(self.title.text()))
 
     def choose_parent(self):
-        parent = QFileDialog.getExistingDirectory(self, 'Choose Parent Directory for HTML Gallery',
+        parent = QFileDialog.getExistingDirectory(self, 'Choose Parent Directory for Image Gallery',
                                                    self.parent_directory.text())
         if parent:
             self.parent_directory.setText(parent)
@@ -5000,7 +5010,6 @@ class GalleryDialog(OrderedImageDialog):
         if not parent.is_dir() or not os.access(parent, os.W_OK | os.X_OK):
             raise ValueError('Choose an existing, writable parent directory.')
         from kim_destination import reserve_numbered_destination
-        from kim_preview import physical_target_key
 
         parent_dev, parent_ino = physical_target_key(parent / name)[:2]
         candidate, _ = reserve_numbered_destination(
@@ -5049,7 +5058,7 @@ class GalleryDialog(OrderedImageDialog):
             return
 
         plan = self.review_creation_file(
-            'HTML Gallery',
+            'Image Gallery',
             target,
             (),
             (

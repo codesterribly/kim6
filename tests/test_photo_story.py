@@ -886,7 +886,7 @@ class FullStoryPreviewTests(unittest.TestCase):
         self.assertEqual(review.destination, destination)
         self.assertEqual(review.back_button.text(), "Back")
         self.assertEqual(review.cancel_button.text(), "Cancel")
-        self.assertEqual(review.apply_button.text(), "Apply")
+        self.assertEqual(review.apply_button.text(), "Apply Changes")
         with patch('kim_story_publish.QDesktopServices.openUrl', return_value=True) as open_url:
             review.open_preview.click()
         self.assertEqual(open_url.call_count, 1)
@@ -1407,6 +1407,123 @@ class FullStoryPreviewTests(unittest.TestCase):
         self.assertEqual(self.editor._portfolio_cover_image_id, "")
         doc_after = self.editor._publication_document()
         self.assertEqual(doc_after.portfolio_cover_image_id, "")
+
+
+    def test_manually_named_gallery_destination_survives_title_and_parent_changes(self):
+        self.editor.show()
+        QApplication.processEvents()
+
+        self.assertTrue(self.editor.destination_edit.isVisible())
+
+        requested = self.root / "My custom gallery"
+        self.editor.destination_edit.setText(str(requested))
+        self.editor.destination_edit.textEdited.emit(str(requested))
+
+        self.editor.story_title.setText("Different story title")
+
+        self.assertEqual(
+            self.editor.destination_edit.text(), str(requested)
+        )
+
+        parent = self.root / "alternate-parent"
+        parent.mkdir()
+
+        with patch(
+            "kim_photo_story_dialog.QFileDialog.getExistingDirectory",
+            return_value=str(parent),
+        ):
+            self.editor.change_destination()
+
+        expected = parent / requested.name
+
+        self.assertEqual(
+            self.editor.destination_edit.text(), str(expected)
+        )
+        self.assertEqual(
+            self.editor.destination_path.text(), str(expected)
+        )
+        self.assertTrue(self.editor.review_button.isEnabled())
+        self.assertFalse(expected.exists())
+
+    def test_review_accepts_manual_destination_and_publishes_exact_path(self):
+        from kim_story_publish import StoryReviewDialog
+
+        document = self.editor._publication_document()
+
+        initial = self.root / "initial-gallery"
+        occupied = self.root / "occupied-gallery"
+        occupied.mkdir()
+
+        sentinel = occupied / "sentinel.txt"
+        sentinel.write_text("Existing user content")
+
+        requested = self.root / "Manually named gallery"
+
+        review = StoryReviewDialog(
+            document, str(initial), self.editor
+        )
+
+        try:
+            review.show()
+
+            wait_until(
+                lambda: review.prepared is not None
+                or "failed" in review.status.text().lower()
+            )
+
+            self.assertIsNotNone(review.prepared)
+            self.assertTrue(review.destination_edit.isVisible())
+            self.assertTrue(review.apply_button.isEnabled())
+
+            review.destination_edit.setText(str(occupied))
+
+            self.assertFalse(review.apply_button.isEnabled())
+            self.assertIn(
+                "destination path already exists",
+                review.destination_feedback.text().lower(),
+            )
+
+            review.destination_edit.setText(str(requested))
+
+            self.assertTrue(review.apply_button.isEnabled())
+            self.assertEqual(review.destination, str(requested))
+            self.assertEqual(
+                review.destination_path.text(), str(requested)
+            )
+
+            with patch(
+                "kim_story_publish.QDesktopServices.openUrl",
+                return_value=True,
+            ):
+                review.apply()
+
+                wait_until(
+                    lambda: bool(review.publication_path)
+                    or review.status.text().startswith(
+                        "Publication blocked:"
+                    )
+                )
+
+            self.assertEqual(
+                review.publication_path, str(requested)
+            )
+
+            self.assertTrue(
+                (requested / "index.html").is_file()
+            )
+
+            self.assertTrue(
+                (requested / "images/0001.jpg").is_file()
+            )
+
+            self.assertFalse(initial.exists())
+
+            self.assertEqual(
+                sentinel.read_text(), "Existing user content"
+            )
+
+        finally:
+            review.close()
 
     def test_destination_bar_is_fixed_outside_settings_scroll_and_shows_collision_reason(self):
         self.editor.show()

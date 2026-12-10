@@ -2419,6 +2419,66 @@ def gallery_image_records(path, *, full_decode=False):
     return result
 
 
+GALLERY_RAW_FORMATS = frozenset({
+    "DNG", "CR2", "CR3", "NEF", "NRW", "ARW",
+    "RAF", "ORF", "RW2", "PEF", "SRW", "RAW",
+})
+
+
+def gallery_asset_format(source_format, source_suffix, frame_count,
+                         *, normalized_psd=False):
+    """Select a browser-compatible derivative without dropping frames."""
+    source_format = source_format.upper()
+    suffix = source_suffix.casefold().lstrip(".")
+
+    if normalized_psd:
+        return "PNG"
+
+    if source_format in {"JPEG", "PNG", "GIF", "WEBP"}:
+        return source_format
+
+    if frame_count != 1:
+        raise ValueError(
+            f"Gallery cannot safely preserve {source_format} "
+            "animation or multiple images in a web-compatible output."
+        )
+
+    if (
+        source_format in GALLERY_RAW_FORMATS
+        or suffix.upper() in GALLERY_RAW_FORMATS
+    ):
+        return "JPEG"
+
+    # PNG is a browser-compatible, lossless fallback for ordinary
+    # still raster sources, including sources with transparency.
+    return "PNG"
+
+
+def gallery_source_problem(path, details):
+    """Classify Gallery eligibility from the shared inspection result."""
+    source = Path(path)
+
+    if details.get("animated_png"):
+        return "Animated PNG is not supported by Image Gallery."
+
+    if source.suffix.lstrip(".").upper() in GALLERY_RAW_FORMATS:
+        return ""
+
+    if source.suffix.lower() in {".psd", ".psb"}:
+        return ""
+
+    try:
+        gallery_asset_format(
+            details["format"],
+            source.suffix,
+            details["frames"],
+        )
+    except ValueError as exc:
+        return str(exc)
+
+    return ""
+
+
 def render_gallery(inputs, output, plan):
     import html
     from datetime import date
@@ -2483,7 +2543,39 @@ def render_gallery(inputs, output, plan):
             total,
         )
 
-        records = gallery_image_records(source)
+        camera_raw = (
+            original.suffix.lstrip(".").upper()
+            in GALLERY_RAW_FORMATS
+        )
+
+        if camera_raw:
+            # The native RAW reader selects the photographic raster,
+            # rather than treating camera-specific TIFF directories
+            # as independent display images.
+            from PySide6.QtCore import QSize
+            from PySide6.QtGui import QImage
+            from kim_photo_selection import read_thumbnail
+
+            raw_image, _ = read_thumbnail(
+                str(source),
+                QSize(maximum, maximum),
+                allow_upscale=False,
+            )
+
+            if raw_image.isNull():
+                raise ValueError(
+                    "Camera RAW decoding failed: " + original.name
+                )
+
+            records = [(
+                "JPEG",
+                raw_image.width(),
+                raw_image.height(),
+                1,
+            )]
+
+        else:
+            records = gallery_image_records(source)
 
         source_format = records[0][0]
 
@@ -2497,7 +2589,12 @@ def render_gallery(inputs, output, plan):
 
         normalized_psd = Path(source) != snapshot
 
-        asset_format = "PNG" if normalized_psd else source_format
+        asset_format = gallery_asset_format(
+            source_format,
+            original.suffix,
+            len(records),
+            normalized_psd=normalized_psd,
+        )
         extension = asset_format.lower()
 
         image_name = f"image_{index}.{extension}"
@@ -2508,18 +2605,59 @@ def render_gallery(inputs, output, plan):
 
         # The source here is a verified private copy or normalized
         # composite, never the selected original.
-        with open(source, "rb") as stream:
-            result = run_process([
-                "magick", "-",
-                "-resize", f"{maximum}x{maximum}>",
-                f"{extension}:{image_path}",
-            ], stdin=stream, timeout=300)
+        if camera_raw:
+            from kim_story_publication import _save_private_image
 
-        if result.returncode:
-            raise ValueError(
-                result.stderr.decode(errors="replace").strip()
-                or "Gallery image rendering failed."
+            from PySide6.QtCore import Qt
+            from PySide6.QtGui import QPainter
+
+            # Paint onto a fresh raster, as Photo Story does.
+            # convertToFormat retains source image metadata.
+            rgb = QImage(raw_image.size(), QImage.Format_RGB32)
+
+            if rgb.isNull():
+                raise ValueError(
+                    "Could not allocate camera RAW display derivative"
+                )
+
+            rgb.fill(Qt.white)
+            painter = QPainter(rgb)
+
+            if not painter.isActive():
+                raise ValueError(
+                    "Could not prepare camera RAW display derivative"
+                )
+
+            try:
+                painter.drawImage(0, 0, raw_image)
+            finally:
+                painter.end()
+
+            # Reuse the verified private JPEG writer used by Photo Story.
+            _save_private_image(
+                rgb,
+                image_path,
+                "JPEG",
+                "Could not create a safe camera RAW JPEG derivative",
+                90,
             )
+
+            del rgb, raw_image
+
+        else:
+            with open(source, "rb") as stream:
+                result = run_process([
+                    "magick", "-",
+                    "-resize", f"{maximum}x{maximum}>",
+                    "-strip",
+                    f"{extension}:{image_path}",
+                ], stdin=stream, timeout=300)
+
+            if result.returncode:
+                raise ValueError(
+                    result.stderr.decode(errors="replace").strip()
+                    or "Gallery image rendering failed."
+                )
 
         checkpoint()
 
@@ -2642,7 +2780,7 @@ def run_gallery_action(arguments):
             plan,
             lambda inputs, output:
                 render_gallery(inputs, output, plan),
-            "Web Gallery",
+            "Image Gallery",
             graphical=True,
         )
 
@@ -2660,7 +2798,7 @@ def run_gallery_action(arguments):
 
     except Exception as exc:
         return composition_error(
-            f'Gallery: {exc}', 'KIMng: Gallery', exc,
+            f'Gallery: {exc}', 'KIMng: Image Gallery', exc,
             graphical=True,
         )
 

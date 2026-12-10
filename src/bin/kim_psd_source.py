@@ -67,8 +67,8 @@ def parse_header(data):
     if version != 1:
         raise PSDError('PSB / large Photoshop documents are not supported')
     height, width, depth, mode = struct.unpack('>IIHH', data[14:26])
-    if not width or not height or width > 30000 or height > 30000 or width * height > 100_000_000:
-        raise PSDError('PSD canvas exceeds the 100 megapixel / 30000 pixel safety limit')
+    if not width or not height or width > 30000 or height > 30000 or width * height > 256_000_000:
+        raise PSDError('PSD canvas exceeds the 256 megapixel / 30000 pixel safety limit')
     if depth not in (8, 16) or mode not in (1, 3, 4):
         raise PSDError('PSD requires 8/16-bit RGB, grayscale or profiled CMYK')
     return width, height, depth, mode

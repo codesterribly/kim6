@@ -20,7 +20,7 @@ from kim_image_encoding import (
     run_reviewed_image_batch,
     verify_image_approval_against_request,
 )
-from kim_preview import (
+from kim_destination import (
     derivative_filename_seed,
     logical_absolute,
 )

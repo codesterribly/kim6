@@ -154,7 +154,7 @@ def crop_plan(width, height, step):
         if scale > 1 and not step['upscale']:
             raise RecipeError('Target pixels require enlargement. Enable Allow enlargement or choose smaller target dimensions.')
         args += ['-resize', f'{tw}x{th}']
-    if ow * oh > 100000000: raise RecipeError('Crop output exceeds the 100 megapixel safety limit')
+    if ow * oh > 256_000_000: raise RecipeError('Crop output exceeds the 256 megapixel safety limit')
     return dict(x=x, y=y, width=cw, height=ch, output_width=ow, output_height=oh, args=args)
 
 
@@ -239,7 +239,7 @@ def inspect_logo(path):
     try:
         info, _, width, height = inspect(Path(path))
         if info.get('Orientation') in (5, 6, 7, 8): width, height = height, width
-        if min(width, height) < 1 or width * height > 100000000:
+        if min(width, height) < 1 or width * height > 256_000_000:
             raise RecipeError('Watermark image exceeds safe dimensions')
         profile = run(['exiftool', '-s3', '-ICC_Profile:ProfileDescription', '-'], source=path).strip()
         from kim_recipe_image import observed_image_colorspace
@@ -253,7 +253,7 @@ def inspect_logo(path):
     except (OSError, RecipeError) as exc:
         raise RecipeError('Cannot decode watermark image ' + str(path) + ': ' + str(exc)) from exc
     if before != reference_identity(path): raise RecipeError('Watermark image changed during inspection: ' + str(path))
-    if min(width, height) < 1 or width * height > 100000000: raise RecipeError('Watermark image exceeds safe dimensions: ' + str(path))
+    if min(width, height) < 1 or width * height > 256_000_000: raise RecipeError('Watermark image exceeds safe dimensions: ' + str(path))
     result = before, opaque, width, height
     policy_after = os.stat(profile_path)
     if inspection_identity(policy) != inspection_identity(policy_after): raise RecipeError('Watermark color policy changed during inspection')
@@ -385,7 +385,7 @@ def text_layer(text, width, height, step, output):
                 content_w = max(content_w, math.ceil(line.naturalTextWidth())); y += line.height()
         finally: layout.endLayout()
     layer_w, layer_h = min(available_w, content_w + 2 * pad), min(available_h, math.ceil(y + pad))
-    if layer_w * layer_h > 100000000: raise RecipeError('Text overlay exceeds the raster safety limit')
+    if layer_w * layer_h > 256_000_000: raise RecipeError('Text overlay exceeds the raster safety limit')
     image = QImage(layer_w, layer_h, QImage.Format_ARGB32_Premultiplied); image.fill(Qt.transparent)
     painter = QPainter(image)
     try:
@@ -538,7 +538,7 @@ def picker_preview(path, edge, workspace):
     before = reference_identity(path)
     with source_session():
         info, fmt, width, height = inspect(Path(path))
-        if min(width, height) < 1 or width * height > 100000000:
+        if min(width, height) < 1 or width * height > 256_000_000:
             raise RecipeError('Watermark image exceeds safe preview dimensions')
         if info.get('Orientation') in (5, 6, 7, 8): width, height = height, width
         Path(workspace, 'info.json').write_text(json.dumps(dict(width=width, height=height,

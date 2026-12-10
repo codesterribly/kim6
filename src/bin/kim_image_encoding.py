@@ -451,7 +451,7 @@ def inspect_reference_jxl(
     if (
         width <= 0
         or height <= 0
-        or width * height > 100_000_000
+        or width * height > 256_000_000
         or depth not in (8, 16)
     ):
         raise ValueError(
@@ -4744,16 +4744,49 @@ def verify_image_approval_against_request(plan, expected_request):
 
         expected_skips |= set(collision_skips)
 
-        if set(excluded_sources) != expected_skips:
+        blocked = expected_request.get(
+            "reviewed_blocked_sources", {}
+        )
+
+        if not isinstance(blocked, dict):
+            raise ValueError("Invalid reviewed blocked-source inventory.")
+
+        if (
+            set(blocked) - set(expected_norm)
+            or set(blocked) & expected_skips
+            or set(blocked) & set(active_sources)
+            or any(
+                not isinstance(reason, str) or not reason.strip()
+                for reason in blocked.values()
+            )
+        ):
+            raise ValueError("Unexpected blocked-source inventory.")
+
+        if set(excluded_sources) != expected_skips | set(blocked):
             raise ValueError(
-                "Transformation exclusions differ from reviewed Skip actions."
+                "Transformation exclusions differ from reviewed Skip or Blocked actions."
             )
 
         for entry in excluded:
+            source = logical_absolute(entry["source"])
+
+            if source in blocked:
+                if (
+                    entry.get("status") != "error"
+                    or entry.get("reason") != blocked[source]
+                    or entry.get("target")
+                    or "publication" in entry
+                    or "destination" in entry
+                    or entry.get("collision_skip")
+                ):
+                    raise ValueError(
+                        "Invalid reviewed blocked transformation: "
+                        + source
+                    )
+                continue
+
             if entry.get("status") != "skip":
                 raise ValueError("Unexpected transformation exclusion status.")
-
-            source = logical_absolute(entry["source"])
 
             if source in collision_skips:
                 if (

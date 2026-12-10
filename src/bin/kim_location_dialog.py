@@ -2785,13 +2785,14 @@ class GPSReviewDialog(QDialog):
         if not folder:
             return
 
+        from kim_destination import DestinationReservations
         from kim_preview import allocate, finish_entry
         from kim_location import approval_digest
         import copy
 
         try:
             plan = copy.deepcopy(self.owner.plan)
-            reserved = set()
+            reserved = DestinationReservations()
 
             for entry in plan['entries']:
                 if entry['status'] != 'change':

@@ -21,7 +21,7 @@ from urllib.parse import urlsplit
 import uuid
 import zipfile
 
-from kim_process import _open_directory_chain, rename_no_replace
+from kim_process import _open_directory_chain, identity, rename_no_replace
 
 
 GALLERY_TYPES = ("travelogue", "photo-essay", "illustrated-story", "simple-gallery")
@@ -1829,7 +1829,6 @@ def prepare_publication(document: StoryDocument, workspace: str, *,
     from PySide6.QtCore import QSize, Qt
     from PySide6.QtGui import QImage, QPainter
     from kim_photo_selection import read_thumbnail
-    from kim_preview import identity
 
     validate_document(document)
     max_dim, jpeg_quality = resolve_image_quality(document)
@@ -2030,7 +2029,6 @@ def validate_prepared(prepared: PreparedPublication, *, cancelled=lambda: False)
     if prepared.blocked:
         names = ", ".join(Path(image.source).name for image in prepared.blocked)
         raise ValueError("Publication is blocked by unavailable images: " + names)
-    from kim_preview import identity
     if (prepared.logo is not None) != bool(prepared.document.logo_output):
         raise ValueError("Prepared logo does not match the reviewed document")
     if prepared.logo is not None:
@@ -2119,7 +2117,6 @@ def publish_prepared(prepared: PreparedPublication, destination: str, *,
                      approved_parent_identity=None) -> str:
     """Publish a complete site atomically with Linux no-replace directory rename."""
     import stat
-    from kim_preview import identity
 
     if prepared.document.output_format != "folder":
         raise ValueError("Approved output format is ZIP archive, not Gallery folder")
@@ -2251,7 +2248,6 @@ def publish_prepared_zip(prepared: PreparedPublication, destination: str, *,
     and freshly encoded images held by the approved PreparedPublication.
     """
     import stat
-    from kim_preview import identity
 
     if prepared.document.output_format != "zip":
         raise ValueError("Approved output format is Gallery folder, not ZIP archive")

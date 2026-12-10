@@ -9,6 +9,7 @@ from pathlib import Path
 
 from kim_destination import validate_shared_directory
 from kim_dialog_buttons import style_button, style_button_box
+from kim_process import identity
 
 
 def style_read_only_field(field):
@@ -1843,8 +1844,6 @@ class TransformReviewPreview(QWidget):
         )
 
         if key in self.cache:
-            from kim_preview import identity
-
             try:
                 if tuple(identity(source)) != expected:
                     self.cache.pop(key, None)
@@ -1872,7 +1871,6 @@ class TransformReviewPreview(QWidget):
 
         def render():
             from kim_photo_selection import read_thumbnail
-            from kim_preview import identity
             from kim_process import checkpoint
 
             original, stamp = read_thumbnail(
@@ -1975,8 +1973,6 @@ class TransformReviewPreview(QWidget):
                 message=error,
             )
             return
-
-        from kim_preview import identity
 
         try:
             if tuple(identity(key[0])) != key[1]:

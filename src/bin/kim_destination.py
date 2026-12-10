@@ -1,8 +1,10 @@
-"""Validation of a shared directory for derivative-image reviews."""
+"""Destination paths, reservations and reviewed derivative filenames."""
 import os
+import re
+import stat
 from pathlib import Path
 
-from kim_process import checkpoint
+from kim_process import checkpoint, identity
 
 
 PATH_CONTROL_CHARACTERS = ("\r", "\n", "\0")
@@ -38,6 +40,249 @@ def validate_shared_directory(value, *, preserve_alias=False):
         except (OSError, RuntimeError):
             pass
     raise ValueError('Choose an existing writable directory.')
+
+
+def absolute(path):
+    if has_path_control_chars(path):
+        raise ValueError('Paths containing line breaks are unsupported.')
+    path = Path(os.path.abspath(path))
+    resolved = path.parent.resolve(strict=True) / path.name
+    if has_path_control_chars(resolved):
+        raise ValueError('Resolved path contains a line break.')
+    return str(resolved)
+
+
+def _logical_absolute_with_parent(path):
+    """Validate a logical path and return (logical_str, parent_str, parent_stat)."""
+    if isinstance(path, str):
+        if (
+            path.startswith("/")
+            and not path.endswith("/")
+            and "//" not in path
+            and "/." not in path
+        ):
+            logical = path
+        else:
+            logical = str(Path(path).absolute())
+    else:
+        logical = str(Path(path).absolute())
+
+    if has_path_control_chars(logical):
+        raise ValueError('Paths containing line breaks are unsupported.')
+
+    parent = os.path.dirname(logical) or "/"
+    physical_parent = os.path.realpath(parent, strict=True)
+
+    if has_path_control_chars(physical_parent):
+        raise ValueError('Resolved directory contains a line break.')
+
+    try:
+        parent_info = os.stat(physical_parent)
+    except OSError:
+        parent_info = None
+
+    if parent_info is None or not stat.S_ISDIR(parent_info.st_mode):
+        raise ValueError('Parent directory is unavailable: ' + parent)
+
+    return logical, parent, parent_info
+
+
+def logical_absolute(path):
+    """Validate a path without replacing its directory aliases."""
+    return _logical_absolute_with_parent(path)[0]
+
+
+def physical_target_key(target):
+    """Identify an output entry independently of its directory spelling."""
+    if isinstance(target, str) and target.startswith("/") and not target.endswith("/"):
+        parent, name = target.rsplit("/", 1)
+        if name and name not in (".", ".."):
+            info = os.stat(parent or "/")
+            return (info.st_dev, info.st_ino, name)
+    path = Path(target)
+    info = path.parent.stat()
+    return (info.st_dev, info.st_ino, path.name)
+
+
+def split_name(path):
+    if isinstance(path, str) and not path.endswith("/"):
+        name = path.rsplit("/", 1)[-1]
+        if name in ("", ".", ".."):
+            name = Path(path).name
+    else:
+        name = Path(path).name
+    if '.' in name and not (name.startswith('.') and name.count('.')==1):
+        stem,ext=name.rsplit('.',1); return stem,('.'+ext if ext else '')
+    return name,''
+
+
+def target_snapshot(target):
+    if isinstance(target, str) and target.startswith("/") and not target.endswith("/"):
+        parent = target.rsplit("/", 1)[0] or "/"
+    else:
+        parent = str(Path(target).parent)
+    try:
+        info = os.stat(parent)
+    except OSError:
+        info = None
+    if info is None or not stat.S_ISDIR(info.st_mode) or not os.access(parent, os.W_OK | os.X_OK):
+        raise ValueError('Destination directory is unavailable: ' + parent)
+    return {'parent': [info.st_dev, info.st_ino],
+            'entry': identity(target) if os.path.lexists(target) else None}
+
+
+def allocate(source, candidate, policy, reserved, separator='_',
+             sequential=None, rename=False, *, preserve_alias=False,
+             collision_policy="number", _normalized_parent=None):
+    parent_info = None
+    if _normalized_parent is not None:
+        parent_dir, parent_info = _normalized_parent
+    elif preserve_alias:
+        candidate, parent_dir, parent_info = _logical_absolute_with_parent(candidate)
+    else:
+        candidate = absolute(candidate)
+        parent_dir = os.path.dirname(candidate) or "/"
+
+    stem, ext = split_name(candidate)
+    sep = separator or '_'
+    parent_prefix = "/" if parent_dir == "/" else parent_dir + "/"
+
+    # A numbered Rename can keep its own existing filename. If the source
+    # cannot occur among these candidates, every collision needs a new name.
+    number_original = (
+        rename and policy == 'overwrite' and separator is not None
+        and isinstance(source, str) and candidate != source
+        and not source.startswith(f"{parent_prefix}{stem}{sep}")
+    )
+    if sequential is None and (policy == 'create' or number_original):
+        prefix_len = len(parent_prefix)
+        if preserve_alias:
+            parent_dev = parent_info.st_dev
+            parent_ino = parent_info.st_ino
+            key = lambda path: (parent_dev, parent_ino, path[prefix_len:])
+            family = (parent_dev, parent_ino, candidate[prefix_len:], sep)
+        else:
+            key = lambda path: path
+            family = (candidate, sep)
+
+        def candidate_for(number):
+            if number == 0:
+                return candidate
+            return f"{parent_prefix}{stem}{sep}{number}{ext}"
+
+        target, _ = reserve_numbered_destination(
+            candidate_for,
+            key,
+            reserved,
+            collision_policy="number" if rename else collision_policy,
+            family=family,
+        )
+
+        return target
+
+    if preserve_alias:
+        parent_dev = parent_info.st_dev
+        parent_ino = parent_info.st_ino
+        prefix_len = len(parent_prefix)
+        key = lambda path: (parent_dev, parent_ino, path[prefix_len:])
+    else:
+        key = lambda path: path
+
+    n = 1
+    target = candidate
+    while os.path.lexists(target) or key(target) in reserved:
+        checkpoint()
+        if rename and policy == 'overwrite' and target == source:
+            break
+        if policy == 'overwrite' and not rename:
+            break
+        if rename and policy == 'overwrite' and sequential is None and separator is None:
+            raise ValueError('The planned filename is occupied: ' + target)
+        if sequential is not None:
+            sequential[0] += 1
+            if sequential[0] >= 10**18:
+                raise ValueError('Sequential numbering is exhausted.')
+            target = f"{parent_prefix}{sequential[1]}{str(sequential[0]).zfill(sequential[2])}{ext}"
+        else:
+            target = f"{parent_prefix}{stem}{sep}{n}{ext}"
+            n += 1
+    target_key = key(target)
+    if target_key in reserved:
+        raise ValueError('Two images would use the same destination: ' + target)
+    reserved.add(target_key)
+    return target
+
+
+def verify_entry(entry):
+    if entry['status']=='error': raise ValueError(entry.get('error','Blocking error'))
+    if identity(entry['source'])!=entry['identity']: raise ValueError('Source changed after preview: '+entry['source'])
+    if target_snapshot(entry['target'])!=entry['destination']: raise ValueError('Destination changed after preview: '+entry['target'])
+
+
+def derivative_filename_seed(source, affix, position):
+    """Common naming convention for affixed image derivatives."""
+    if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_-]{0,31}', affix):
+        raise ValueError('Invalid derivative filename affix.')
+
+    if position not in ('prefix', 'suffix'):
+        raise ValueError('Invalid derivative affix position.')
+
+    stem, extension = split_name(source)
+
+    name = (
+        affix + '_' + stem
+        if position == 'prefix'
+        else stem + '_' + affix
+    )
+
+    return name + extension
+
+
+def allocate_derivative(
+    source, seed, destination, reserved, *,
+    collision_policy="number",
+):
+    """Allocate an unused name using the existing physical allocator."""
+    if not isinstance(seed, str) or not seed or "/" in seed or seed in (".", ".."):
+        if not seed or Path(seed).name != seed:
+            raise ValueError('Invalid derivative filename seed.')
+
+    base_dir = (
+        destination
+        if destination
+        else (os.path.dirname(os.fspath(source)) or ".")
+    )
+    directory, parent, parent_info = _logical_absolute_with_parent(
+        os.path.join(os.fspath(base_dir), seed)
+    )
+
+    if not os.access(parent, os.W_OK | os.X_OK):
+        raise ValueError(
+            'Output directory is unavailable or not writable: '
+            + parent
+        )
+
+    target = allocate(
+        source,
+        directory,
+        'create',
+        reserved,
+        preserve_alias=True,
+        collision_policy=collision_policy,
+        _normalized_parent=(parent, parent_info),
+    )
+
+    try:
+        snapshot = target_snapshot(target)
+        if snapshot['parent'] != [parent_info.st_dev, parent_info.st_ino]:
+            raise ValueError('Destination directory changed during planning: ' + parent)
+        if snapshot['entry'] is not None:
+            raise ValueError('Output became occupied during planning: ' + target)
+    except (OSError, ValueError):
+        reserved.discard((parent_info.st_dev, parent_info.st_ino, os.path.basename(target)))
+        raise
+
+    return target, snapshot
 
 
 class CollisionSkippedError(ValueError):

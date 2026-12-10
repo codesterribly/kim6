@@ -312,15 +312,15 @@ class StoryReviewDialog(QDialog):
         destination_title.setStyleSheet("font-weight: 700;")
         layout.addWidget(destination_title)
 
-        # Retain the validated QLineEdit model for compatibility
-        # and signal handling. Display a wrapping full-width path
-        # instead of a horizontally scrolling control.
+        # Allow the complete reviewed output path to be edited.
         self.destination_edit = QLineEdit(self.destination)
         self.destination_edit.setObjectName(
             "reviewGalleryDestinationPath")
+        self.destination_edit.setAccessibleName("Reviewed gallery output path")
+        self.destination_edit.setPlaceholderText(
+            "Enter the complete gallery output path")
         self.destination_edit.textChanged.connect(
             self._review_destination_changed)
-        self.destination_edit.hide()
 
         self.change_destination_button = QPushButton(
             "Change Destination…")
@@ -331,6 +331,7 @@ class StoryReviewDialog(QDialog):
         destination_row = QHBoxLayout()
 
         self.destination_path = QLabel(self.destination)
+        self.destination_path.hide()
         self.destination_path.setObjectName(
             "reviewGalleryDestinationDisplay")
         self.destination_path.setWordWrap(True)
@@ -343,6 +344,7 @@ class StoryReviewDialog(QDialog):
             self.change_destination_button, 0, Qt.AlignRight
         )
         layout.addLayout(destination_row)
+        layout.addWidget(self.destination_edit)
 
         self.destination_feedback = QLabel()
         self.destination_feedback.setWordWrap(True)
@@ -662,8 +664,8 @@ class StoryReviewDialog(QDialog):
             problem = "Enter an absolute destination path."
         elif os.path.lexists(value):
             problem = (
-                "A gallery already exists at this location. "
-                "Choose another destination."
+                "The destination path already exists. "
+                "Choose another output name or location."
             )
         else:
             parent = Path(value).parent

@@ -827,6 +827,28 @@ def stat_identity(info):
             info.st_mode, info.st_uid, info.st_gid]
 
 
+def identity(path):
+    info=os.lstat(path)
+    if stat.S_ISLNK(info.st_mode): reason = 'is a symbolic link'
+    elif stat.S_ISDIR(info.st_mode): reason = 'is a folder, not an image or GPX file'
+    elif not stat.S_ISREG(info.st_mode): reason = 'is not a regular file'
+    elif info.st_nlink != 1: reason = 'has ' + str(info.st_nlink) + ' hard links'
+    else: reason = None
+    if reason: raise ValueError(str(path) + ': ' + reason + '. Select an independent regular file.')
+    return stat_identity(info)
+
+
+@contextlib.contextmanager
+def inspection_path(path):
+    # Inspect through an inherited descriptor so even access times stay intact.
+    # Fail closed when the filesystem/user cannot provide O_NOATIME.
+    try: fd=open_inspection_fd(path)
+    except PermissionError as exc:
+        raise ValueError('Cannot inspect this source without changing its access time. Preview requires ownership or permission for read-only, no-access-time inspection: '+str(path)) from exc
+    try: yield f'/proc/self/fd/{fd}',fd
+    finally: os.close(fd)
+
+
 def descriptor_identity(fd):
     return stat_identity(os.fstat(fd))
 

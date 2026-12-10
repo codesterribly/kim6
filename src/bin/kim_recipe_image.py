@@ -1497,8 +1497,8 @@ def planned_geometry(width, height, geometry):
         if condition == '>': ratio = min(1,ratio)
         if condition == '<': ratio = max(1,ratio)
         bound = int(w or width)*int(h or height) if method == '!' else math.ceil(width*ratio)*math.ceil(height*ratio)
-    if bound > 100000000:
-        raise RecipeError('Custom geometry exceeds the 100 megapixel safety limit. Choose smaller dimensions.')
+    if bound > 256_000_000:
+        raise RecipeError('Custom geometry exceeds the 256 megapixel safety limit. Choose smaller dimensions.')
 
     # Common absolute geometries do not require allocating and
     # resizing a synthetic ImageMagick canvas during planning.
@@ -1512,7 +1512,7 @@ def planned_geometry(width, height, geometry):
         absolute
         and 0 < width <= 32768
         and 0 < height <= 32768
-        and width * height <= 100000000
+        and width * height <= 256_000_000
     ):
         raw_w, raw_h, method, condition = absolute.groups()
         tw = int(raw_w) if raw_w else None
@@ -2850,8 +2850,8 @@ class ImageHandler:
                 timestamp_ns = epoch_ns(capture,fraction)
                 timestamp = timestamp_ns / 1000000000
                 timestamp_state = capture.isoformat()
-            if width * height > 100000000 or max(width,height) > 100000:
-                raise RecipeError('Planned dimensions exceed the 100 megapixel safety limit. Choose a smaller size.')
+            if width * height > 256_000_000 or max(width,height) > 100000:
+                raise RecipeError('Planned dimensions exceed the 256 megapixel safety limit. Choose a smaller size.')
         if fmt in PIXEL_EXPORTS and orientation != 1:
             raise RecipeError('Add Auto-Orient before Convert Format for ' + fmt.upper() + ' output')
         if fmt in PIXEL_EXPORTS: orientation_tag = None

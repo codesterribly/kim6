@@ -24,6 +24,7 @@ import time
 import xml.etree.ElementTree as ET
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from kim_destination import DestinationReservations
 from kim_preview import (absolute, identity, inspection_path, base_entry, allocate,
                          finish_entry, verify_entry)
 from kim_process import (checkpoint, inspection_context,
@@ -1108,7 +1109,8 @@ def build_plan(kind, policy, files, config, seeds=None, progress=lambda *_: None
                 altitude_summary = str(alt) + ' m' if alt is not None else 'not recorded'
             except ValueError as exc: altitude_summary = 'invalid / conflicting: ' + str(exc)
             plan['reference_summary'] += '\nAltitude: ' + altitude_summary + '; conflicts: ' + ('; '.join(reference['issues']) or 'none')
-        reserved = set(); seen = set()
+        reserved = DestinationReservations()
+        seen = set()
         for index, path in enumerate(files):
             checkpoint(); progress(index, len(files), path)
             entry = dict(source=path, status='error', warnings=[], rows=[], args=[])

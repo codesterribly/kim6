@@ -3,6 +3,7 @@ from kim_dialog_buttons import style_button_box
 from collections import Counter, OrderedDict
 import os
 from pathlib import Path
+from threading import Lock
 
 from PySide6.QtCore import QEvent, QFile, QIODevice, QRect, QSize, Qt, QThread, Signal, QTimer
 from PySide6.QtGui import QBrush, QImage, QImageIOHandler, QImageReader, QPalette
@@ -10,9 +11,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QDialog, QDialogBut
     QFileDialog, QHBoxLayout, QLabel, QLineEdit, QListView, QListWidget, QListWidgetItem,
     QMessageBox, QPushButton, QStyle, QStyledItemDelegate, QStyleOptionViewItem,
     QVBoxLayout, QWidget)
-from kim_preview import identity, inspection_path
-from kim_process import descriptor_identity
-from kim_process import inspection_context
+from kim_process import descriptor_identity, identity, inspection_context, inspection_path
 
 # These formats remain selectable even if Qt lacks their thumbnail plugin:
 # ExifTool may still read them. Selecting one never broadens the write allowlist.
@@ -103,12 +102,12 @@ def _bounded_avif_thumbnail(
 
             command = [
                 "magick",
-                "-limit", "width", "12000",
-                "-limit", "height", "12000",
-                "-limit", "area", "64MP",
-                "-limit", "memory", "256MiB",
-                "-limit", "map", "512MiB",
-                "-limit", "disk", "1GiB",
+                "-limit", "width", "32000",
+                "-limit", "height", "32000",
+                "-limit", "area", "256MP",
+                "-limit", "memory", "1GiB",
+                "-limit", "map", "2GiB",
+                "-limit", "disk", "2GiB",
                 "-limit", "thread", "2",
                 "-limit", "list-length", "2",
                 "AVIF:-[0]",
@@ -169,18 +168,63 @@ def _bounded_avif_thumbnail(
     return image, expected
 
 
+# Qt's allocation limit is process-wide. Configure it once instead
+# of changing it around concurrent decoder calls.
+_preview_policy_lock = Lock()
+_large_preview_lock = Lock()
+_preview_policy_initialized = False
+
+
+def _preview_allocation_budget_mib():
+    """Bound individual raster allocations using available system memory."""
+    available = None
+
+    try:
+        with open('/proc/meminfo', encoding='ascii') as stream:
+            for line in stream:
+                if line.startswith('MemAvailable:'):
+                    available = int(line.split()[1]) // 1024
+                    break
+    except (OSError, ValueError, IndexError):
+        pass
+
+    if available is None:
+        return 256
+
+    return max(1, min(2048, available // 8))
+
+
+def _configure_preview_allocation():
+    global _preview_policy_initialized
+
+    with _preview_policy_lock:
+        if not _preview_policy_initialized:
+            if 'QT_IMAGEIO_MAXALLOC' not in os.environ:
+                QImageReader.setAllocationLimit(
+                    _preview_allocation_budget_mib()
+                )
+
+            _preview_policy_initialized = True
+
+
 def _read_native_thumbnail(path, size, auto_orient=True, allow_upscale=True, *, image_format=None):
     """Use descriptor-backed no-atime reads; never modify an image.
 
-    Prefer native decoder scaling. Other decoders may decode up to 24 MP
-    before Qt scales the image; larger inputs retain a placeholder.
-    The existing Qt allocation limit and source identity checks remain in force.
+    Prefer native decoder scaling. Full raster decoding is bounded by
+    the allocation policy rather than an arbitrary camera pixel count.
+    Large decodes are serialized and retained previews remain bounded.
     """
+    from kim_process import checkpoint
+
+    _configure_preview_allocation()
+    checkpoint()
     before = identity(path)
     with inspection_path(path) as (_, fd):
         if descriptor_identity(fd) != before: raise ValueError('Image changed while opening preview')
         device = QFile()
         if not device.open(fd, QIODevice.ReadOnly): raise ValueError('Preview unavailable')
+        reader = None
+        large_decode_locked = False
         try:
             if image_format is None:
                 reader = QImageReader(device)
@@ -195,13 +239,35 @@ def _read_native_thumbnail(path, size, auto_orient=True, allow_upscale=True, *, 
             if not dimensions.isValid() or dimensions.width() * dimensions.height() > 1_000_000_000:
                 raise ValueError('Preview dimensions unavailable or too large')
             native_scale = reader.supportsOption(QImageIOHandler.ScaledSize)
-            if not native_scale and dimensions.width() * dimensions.height() > 24_000_000:
-                raise ValueError('This decoder cannot downscale while reading; the image exceeds the 24 megapixel preview safety limit.')
+            # Qt allocates at least 32 bits/pixel. Deep and floating-point
+            # rasters may require more than 64 bits/pixel.
+            depth = max(
+                4, (QImage(1, 1, reader.imageFormat()).depth() + 7) // 8
+            )
+            decoded_bytes = (
+                dimensions.width() * dimensions.height() * depth
+            )
+
+            # Some plugins advertise scaled output but still perform
+            # substantial full-resolution internal work.
+            if decoded_bytes > 128 * 1024**2:
+                while not _large_preview_lock.acquire(timeout=0.025):
+                    checkpoint()
+                large_decode_locked = True
+                checkpoint()
+
             limit = QImageReader.allocationLimit()
-            # Qt allocates at least 32 bits/pixel, potentially 64 for deep PNG.
-            depth = 8 if QImage(1, 1, reader.imageFormat()).depth() > 32 else 4
-            if not native_scale and limit > 0 and dimensions.width() * dimensions.height() * depth > limit * 1024 * 1024:
-                raise ValueError(f'Decoded image exceeds the {limit} MiB preview allocation limit; this decoder cannot downscale while reading.')
+            budget_mib = _preview_allocation_budget_mib()
+            effective_limit = (
+                min(limit, budget_mib) if limit > 0 else budget_mib
+            )
+
+            if not native_scale and decoded_bytes > effective_limit * 1024**2:
+                raise ValueError(
+                    f'Decoded image exceeds the {effective_limit} MiB '
+                    'preview allocation limit; this decoder cannot '
+                    'downscale while reading.'
+                )
             target_size = dimensions.scaled(size, Qt.KeepAspectRatio)
             if not allow_upscale:
                 target_size = QSize(min(dimensions.width(), target_size.width()),
@@ -212,7 +278,14 @@ def _read_native_thumbnail(path, size, auto_orient=True, allow_upscale=True, *, 
             if allow_upscale or image.width() > size.width() or image.height() > size.height():
                 image = image.scaled(size, Qt.KeepAspectRatio, Qt.SmoothTransformation)
         finally:
-            device.close()
+            try:
+                # Destroy the native reader before closing its device.
+                del reader
+                device.close()
+            finally:
+                if large_decode_locked:
+                    _large_preview_lock.release()
+    checkpoint()
     if identity(path) != before: raise ValueError('Image changed while previewing')
     return image, before
 

@@ -223,9 +223,9 @@ class GPSUICorrections(unittest.TestCase):
             self.assertLessEqual(preview.height(), 600)
             self.assertEqual(before, signature(path))
         self.assertGreater(QImageReader.allocationLimit(), 0)
-        self.assertLessEqual(QImageReader.allocationLimit(), 64)
+        self.assertLessEqual(QImageReader.allocationLimit(), 2048)
 
-    def test_large_png_fails_with_allocation_reason_and_preserves_source(self):
+    def test_large_png_preview_succeeds_and_preserves_source(self):
         self.dialog()
         # A valid 20 MP PNG: stream compressed rows without a large test bitmap.
         def chunk(kind, data):
@@ -235,8 +235,22 @@ class GPSUICorrections(unittest.TestCase):
         path = self.folder / 'large.png'
         path.write_bytes(b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', 5000, 4000, 8, 2, 0, 0, 0)) + chunk(b'IDAT', data) + chunk(b'IEND', b''))
         before = signature(path)
-        with self.assertRaisesRegex(ValueError, '64 MiB preview allocation limit'):
-            read_thumbnail(str(path), QSize(800, 600))
+        preview, _ = read_thumbnail(str(path), QSize(800, 600))
+        self.assertFalse(preview.isNull())
+        self.assertLessEqual(preview.width(), 800)
+        self.assertLessEqual(preview.height(), 600)
+        self.assertEqual(before, signature(path))
+
+        # The same valid image must still fail closed under a
+        # genuinely insufficient allocation budget.
+        with patch(
+            'kim_photo_selection._preview_allocation_budget_mib',
+            return_value=64,
+        ):
+            with self.assertRaisesRegex(
+                ValueError, '64 MiB preview allocation limit'
+            ):
+                read_thumbnail(str(path), QSize(800, 600))
         self.assertEqual(before, signature(path))
 
     def test_failure_reason_survives_worker_and_reaches_preview(self):

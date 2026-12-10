@@ -112,7 +112,16 @@ def style_button_box(box, *, workflow_colors=True):
     ):
         button = box.button(standard)
         if button is not None:
-            kind = "cancel" if standard == QDialogButtonBox.Cancel else None
+            kind = button_kind(button.text())
+
+            if standard == QDialogButtonBox.Cancel:
+                kind = "cancel"
+            elif standard in (
+                QDialogButtonBox.Ok,
+                QDialogButtonBox.Apply,
+            ) and kind is None:
+                kind = "apply"
+
             style_button(button, kind, workflow_colors=workflow_colors)
 
 
