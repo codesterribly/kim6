@@ -90,11 +90,13 @@ class MetadataReaderTests(unittest.TestCase):
                           p.stat().st_atime_ns, p.stat().st_mtime_ns, p.stat().st_ctime_ns)
                       for p in (image, sidecar)}
             self.assertEqual([sidecar], associated_xmp_sidecars(image))
-            expected = iter(((image, "EXIF:IFD0:Make", "Maker"),
-                             (sidecar, "XMP-dc:Description", "sidecar text")))
+            expected = {
+                image.stat().st_ino: (image, "EXIF:IFD0:Make", "Maker"),
+                sidecar.stat().st_ino: (sidecar, "XMP-dc:Description", "sidecar text"),
+            }
 
             def extract(command, *, stdin, timeout):
-                path, key, value = next(expected)
+                path, key, value = expected[os.fstat(stdin).st_ino]
                 self.assertEqual(path.stat().st_ino, os.fstat(stdin).st_ino)
                 self.assertTrue(fcntl.fcntl(stdin, fcntl.F_GETFL) & os.O_NOATIME)
                 stdout = json.dumps([{"SourceFile": "-", key: value}]).encode()

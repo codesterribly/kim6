@@ -283,6 +283,34 @@ class Workspace:
         path.write_bytes(data)
         return path
 
+    def inject_conversion_encoder(self, source, **fault):
+        """Target a specific protected Convert encoder invocation."""
+        source = self.path(source).resolve()
+
+        if not source.is_file():
+            raise ValueError("Encoder fault requires an owned source")
+
+        self.use_real_conversion()
+
+        plan = json.loads(self.plan.read_text())
+
+        plan.setdefault(
+            "conversion_encoder_faults", {}
+        )[str(source)] = fault
+
+        self.plan.write_text(json.dumps(plan))
+
+    def conversion_encoder_faults(self):
+        marker = self.control / "conversion-encoder-faults.jsonl"
+
+        if not marker.exists():
+            return []
+
+        return [
+            json.loads(line)
+            for line in marker.read_text().splitlines()
+        ]
+
     def use_real_conversion(self):
         """Enable the narrow real encoder seam for tiny owned image fixtures."""
         executable = shutil.which("magick")

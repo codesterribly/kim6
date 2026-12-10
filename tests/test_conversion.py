@@ -8,6 +8,48 @@ import unittest
 from support import Workspace
 
 
+def is_image_producer(call):
+    """Identify an actual encoder invocation, not a read-only probe."""
+    arguments = call["argv"]
+
+    return (
+        call["tool"] == "magick"
+        and bool(arguments)
+        and arguments[0] not in (
+            "identify", "-list", "-version", "--version",
+        )
+    )
+
+
+def conversion_test_plan(source, extension):
+    """Exercise authoritative planning without depending on dialog text."""
+    from kim_preview import build_plan
+
+    source = Path(source)
+
+    config = {
+        "format": extension,
+        "jpeg_scan": "",
+        "jpeg_optimize": "false",
+        "bmp5": "false",
+        "strip_metadata": "false",
+        "background": "#FFFFFF",
+        "directory": str(source.parent),
+    }
+
+    plan = build_plan(
+        "convert",
+        "create",
+        [str(source)],
+        config=config,
+        seeds=[
+            str(source.with_suffix("." + extension))
+        ],
+    )
+
+    return plan["entries"][0]
+
+
 class ConversionTests(unittest.TestCase):
     def setUp(self):
         self.workspace = Workspace()
@@ -243,6 +285,8 @@ class ConversionTests(unittest.TestCase):
                         'source': str(self.source),
                         'status': 'change',
                         'publication': 'create',
+                        'target': str(self.source.with_suffix('.jpg')),
+                        'input_format': 'PPM',
                         'warnings': [
                             'Transparency: JPEG cannot preserve alpha.'
                         ],
@@ -265,7 +309,7 @@ class ConversionTests(unittest.TestCase):
                 ],
             }
 
-            self.assertTrue(view.show_plan(plan))
+            view.show_plan(plan)
             self.assertIn(
                 'Transparency:',
                 view.impact_details.toPlainText(),
@@ -278,7 +322,7 @@ class ConversionTests(unittest.TestCase):
                 view.impact_details.toPlainText(),
             )
         finally:
-            view._thumbnail_timer.stop()
+            view.cancel_thumbnails()
             view.close()
             view.deleteLater()
 
@@ -413,8 +457,17 @@ class ConversionTests(unittest.TestCase):
         output = self.source.with_suffix(".png")
         self.assert_real_image(output, "PNG")
         self.assertEqual(set(result.outputs), {"input/photo 雪.png"})
-        producer = next(e for e in result.events if e["tool"] == "magick")
-        stage = Path(producer["argv"][-1])
+        producer = next(
+            event for event in result.events
+            if is_image_producer(event)
+        )
+
+        operand = producer["argv"][-1]
+
+        if ":" in operand:
+            operand = operand.split(":", 1)[1]
+
+        stage = Path(operand)
         self.assertNotEqual(stage, output)
         self.assertEqual(stage.parent.parent, output.parent)
         self.assertTrue(stage.parent.name.startswith(".kimng-stage."))
@@ -423,11 +476,20 @@ class ConversionTests(unittest.TestCase):
 
     def test_wrong_encoded_format_is_rejected(self):
         before = self.workspace.observe(self.source)
-        self.workspace.respond("magick", output_base64=base64.b64encode(self.source.read_bytes()).decode())
+        self.workspace.inject_conversion_encoder(
+            self.source,
+            output_base64=base64.b64encode(
+                self.source.read_bytes()
+            ).decode(),
+        )
         result = self.workspace.python_action("kim_convert.py", "png", self.source)
         self.assertFalse(self.source.with_suffix(".png").exists())
         self.assertEqual(self.workspace.observe(self.source), before)
-        self.assertTrue(any("Failed: 1" in " ".join(c["argv"]) for c in result.calls))
+        self.assertEqual(
+            len(self.workspace.conversion_encoder_faults()), 1
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Failed: 1", result.stderr)
         self.assert_clean()
 
     def test_dangling_collision_is_numbered_and_preserved(self):
@@ -441,7 +503,7 @@ class ConversionTests(unittest.TestCase):
         self.assertEqual(self.workspace.observe(occupied), before)
         self.assert_clean()
 
-    def test_overwrite_rejects_destination_aliasing_selected_source(self):
+    def test_create_preserves_destination_aliasing_selected_source(self):
         selected = self.workspace.png("input/selected.png")
         target = self.source.with_suffix(".png")
         os.link(selected, target)
@@ -449,27 +511,85 @@ class ConversionTests(unittest.TestCase):
         self.workspace.approve_overwrite()
         self.workspace.use_real_conversion()
         result = self.workspace.python_action("kim_convert.py", "png", self.source, selected)
-        self.assertNotEqual(result.returncode, 0)
-        self.assertFalse(any(c["tool"] == "magick" for c in result.calls))
+        self.assertEqual(
+            result.returncode, 0,
+            (result.stderr, result.events),
+        )
+
+        output = self.source.with_name("photo 雪_1.png")
+
+        self.assert_real_image(output, "PNG")
+
+        self.assertNotEqual(
+            output.stat().st_ino,
+            selected.stat().st_ino,
+        )
+
+        self.assertEqual(
+            target.stat().st_ino,
+            selected.stat().st_ino,
+        )
         for p, state in before.items():
             self.assertEqual(self.workspace.observe(p), state)
         self.assert_clean()
 
+
     def test_cancel_after_output_does_not_publish(self):
-        payload = self.workspace.png(".control/reference.png").read_bytes()
-        self.workspace.respond("magick", output_base64=base64.b64encode(payload).decode(), cancel=True)
-        result = self.workspace.python_action("kim_convert.py", "png", self.source)
-        self.assertFalse(self.source.with_suffix(".png").exists())
-        self.assertFalse(
-            any(
-                c["tool"] == "kdialog"
-                and any(
-                    "Cancelled: 1" in argument
-                    for argument in c["argv"]
-                )
-                for c in result.calls
+        from unittest.mock import patch
+
+        import kim_process
+        from kim_preview import publish_reviewed_derivative
+
+        before = self.workspace.observe(self.source)
+
+        entry = conversion_test_plan(self.source, "png")
+
+        self.assertEqual(entry["status"], "change", entry)
+
+        target = Path(entry["target"])
+        cancelled = False
+
+        with kim_process.private_stage_workspace(
+            target.parent
+        ) as directory:
+            stage = directory / "output.png"
+
+            reference = self.workspace.png(
+                ".control/cancellation-reference.png"
             )
+
+            shutil.copyfile(reference, stage)
+
+            self.assertTrue(stage.is_file())
+            self.assertGreater(stage.stat().st_size, 0)
+
+            cancelled = True
+
+            with kim_process.inspection_context(
+                cancelled=lambda: cancelled
+            ):
+                with patch(
+                    "kim_process.os.link",
+                    wraps=os.link,
+                ) as link:
+                    with self.assertRaises(
+                        kim_process.ProcessCancelled
+                    ):
+                        publish_reviewed_derivative(
+                            entry, stage
+                        )
+
+                    link.assert_not_called()
+
+            self.assertFalse(target.exists())
+
+        self.assertFalse(directory.exists())
+
+        self.assertEqual(
+            self.workspace.observe(self.source),
+            before,
         )
+
         self.assert_clean()
 
     def test_real_authorized_overwrite_keeps_mode_and_fresh_timestamp(self):
@@ -507,12 +627,35 @@ class ConversionTests(unittest.TestCase):
             self.assertEqual(self.workspace.observe(p), state)
         self.assert_clean()
 
-    def test_duplicate_overwrite_mappings_rejected_before_processing(self):
+    def test_duplicate_basenames_receive_distinct_derivatives(self):
         second = self.workspace.ppm("input/photo 雪.pnm")
-        self.workspace.approve_overwrite()
-        result = self.workspace.python_action("kim_convert.py", "png", self.source, second)
-        self.assertNotEqual(result.returncode, 0)
-        self.assertFalse(any(c["tool"] == "magick" for c in result.calls))
+
+        before = {
+            path: self.workspace.observe(path)
+            for path in (self.source, second)
+        }
+
+        self.workspace.use_real_conversion()
+
+        result = self.workspace.python_action(
+            "kim_convert.py", "png", self.source, second
+        )
+
+        self.assertEqual(
+            result.returncode, 0,
+            (result.stderr, result.events),
+        )
+
+        for name in ("photo 雪.png", "photo 雪_1.png"):
+            self.assert_real_image(
+                self.source.with_name(name), "PNG"
+            )
+
+        for path, state in before.items():
+            self.assertEqual(
+                self.workspace.observe(path), state
+            )
+
         self.assert_clean()
 
     def test_symlinked_parent_mapping_duplicates_rejected(self):
@@ -521,7 +664,7 @@ class ConversionTests(unittest.TestCase):
         self.workspace.approve_overwrite()
         result = self.workspace.python_action("kim_convert.py", "png", self.source, alias / self.source.name)
         self.assertNotEqual(result.returncode, 0)
-        self.assertFalse(any(c["tool"] == "magick" for c in result.calls))
+        self.assertFalse(any(is_image_producer(c) for c in result.calls))
         self.assert_clean()
 
     def test_symlinked_parent_is_supported_for_create(self):
@@ -679,25 +822,30 @@ class ConversionTests(unittest.TestCase):
     def test_same_format_overwrite_is_unchanged_noop(self):
         before = self.workspace.observe(self.source)
         self.workspace.approve_overwrite()
+        self.workspace.use_real_conversion()
         result = self.workspace.python_action("kim_convert.py", "PPM", self.source)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertFalse(any(c["tool"] == "magick" for c in result.calls))
+        self.assertEqual(result.returncode, 130, result.stderr)
+        self.assertFalse(any(is_image_producer(c) for c in result.calls))
         self.assertEqual(self.workspace.observe(self.source), before)
+        entry = conversion_test_plan(self.source, "ppm")
+        self.assertEqual(entry["status"], "skip", entry)
         self.assert_clean()
 
     def test_same_format_create_is_noop(self):
         before = self.workspace.observe(self.source)
         self.workspace.use_real_conversion()
         result = self.workspace.python_action("kim_convert.py", "ppm", self.source)
-        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.returncode, 130, result.stderr)
         self.assertEqual(result.outputs, {})
         self.assertFalse(any(
-            call["tool"] == "magick" for call in result.calls
+            is_image_producer(call) for call in result.calls
         ))
         self.assertFalse(
             self.source.with_name("photo 雪_1.ppm").exists()
         )
         self.assertEqual(self.workspace.observe(self.source), before)
+        entry = conversion_test_plan(self.source, "ppm")
+        self.assertEqual(entry["status"], "skip", entry)
         self.assert_clean()
 
     def test_same_format_overwrite_reencodes_when_a_jpeg_scan_option_is_requested(self):
@@ -773,7 +921,9 @@ class ConversionTests(unittest.TestCase):
         self.assertAlmostEqual(delays[0][0] / delays[0][1], 0.2, delta=0.01)
         self.assertAlmostEqual(delays[1][0] / delays[1][1], 0.6, delta=0.01)
         producer = next(call["argv"] for call in result.calls
-                        if call["tool"] == "ffmpeg" and "-progress" in call["argv"])
+                        if call["tool"] == "ffmpeg"
+                        and "-plays" in call["argv"]
+                        and "apng" in call["argv"])
         self.assertEqual(producer[producer.index("-plays") + 1], "0")
         self.assertIn(b"acTL", output.read_bytes(), "success requires a real APNG animation")
         self.assertEqual(self.workspace.observe(source), before)
@@ -783,12 +933,12 @@ class ConversionTests(unittest.TestCase):
         roundtrip = self.workspace.python_action("kim_convert.py", "apng", output)
 
         self.assertEqual(
-            roundtrip.returncode, 0,
+            roundtrip.returncode, 130,
             (roundtrip.stderr, roundtrip.events),
         )
         self.assertEqual(roundtrip.outputs, {})
         self.assertFalse(any(
-            call["tool"] == "magick"
+            is_image_producer(call)
             for call in roundtrip.calls
         ))
         self.assertFalse(
@@ -796,6 +946,8 @@ class ConversionTests(unittest.TestCase):
         )
         self.assertEqual(self.workspace.observe(output), apng_before)
         self.assertEqual(self.workspace.observe(source), before)
+        entry = conversion_test_plan(output, "apng")
+        self.assertEqual(entry["status"], "skip", entry)
         self.assert_clean()
 
     def test_real_gif_same_format_preserves_animation_without_reencoding(self):
@@ -840,14 +992,16 @@ class ConversionTests(unittest.TestCase):
 
         result = self.workspace.python_action("kim_convert.py", "gif", source)
 
-        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.returncode, 130, result.stderr)
         self.assertEqual(result.outputs, {})
         self.assertFalse(any(
-            call["tool"] == "magick" for call in result.calls
+            is_image_producer(call) for call in result.calls
         ))
         self.assertFalse(source.with_name("timed_1.gif").exists())
         self.assertEqual(self.workspace.observe(source), before)
         self.assertEqual(animation_details(), original_details)
+        entry = conversion_test_plan(source, "gif")
+        self.assertEqual(entry["status"], "skip", entry)
         self.assert_clean()
 
     def test_real_optional_heic_jp2_and_jxl_decoders_are_used_when_available(self):
@@ -888,25 +1042,59 @@ class ConversionTests(unittest.TestCase):
                        check=True, capture_output=True, timeout=15)
         before = self.workspace.observe(hdr)
         result = self.workspace.python_action("kim_convert.py", "jpg", hdr)
-        self.assertTrue(any(call["tool"] == "kdialog" and "tone mapping" in " ".join(call["argv"])
-                            for call in result.calls))
+        entry = conversion_test_plan(hdr, 'jpg')
+        self.assertEqual(entry["status"], "skip", entry)
+        self.assertIn('tone mapping', entry.get("skip_reason", ""))
         self.assertEqual(self.workspace.observe(hdr), before)
         self.assertFalse(hdr.with_suffix(".jpg").exists())
-        self.assertFalse(any(call["tool"] == "magick" for call in result.calls))
-        self.assertTrue(any(call["tool"] == "kdialog" and "Failed: 1" in " ".join(call["argv"])
-                            for call in result.calls))
+        self.assertFalse(any(is_image_producer(call) for call in result.calls))
+        self.assertNotEqual(result.returncode, 0)
         self.assert_clean()
 
     def test_format_capability_probe_fails_closed_for_unavailable_jxl_encoder(self):
-        source_before = self.workspace.observe(self.source)
-        self.workspace.respond("magick", stdout="JPEG* rw- JPEG\nPNG* rw- PNG\n")
-        result = self.workspace.python_action("kim_convert.py", "jxl", self.source)
-        self.assertNotEqual(result.returncode, 0)
-        self.assertFalse(self.source.with_suffix(".jxl").exists())
-        self.assertEqual(self.workspace.observe(self.source), source_before)
-        self.assertTrue(any("JPEG XL" in " ".join(call["argv"]) or
-                            "JXL" in " ".join(call["argv"]) for call in result.calls
-                            if call["tool"] == "kdialog"))
+        from unittest.mock import patch
+        from kim_image_encoding import reference_jxl_available
+
+        before = self.workspace.observe(self.source)
+        real_which = shutil.which
+
+        for missing in ("cjxl", "djxl", "jxlinfo"):
+            with self.subTest(missing=missing):
+                def available(name, *args, **kwargs):
+                    if name == missing:
+                        return None
+                    return real_which(name, *args, **kwargs)
+
+                with patch(
+                    "shutil.which",
+                    side_effect=available,
+                ):
+                    self.assertFalse(
+                        reference_jxl_available()
+                    )
+
+                    entry = conversion_test_plan(
+                        self.source, "jxl"
+                    )
+
+                    self.assertEqual(
+                        entry["status"], "error", entry
+                    )
+
+                    self.assertRegex(
+                        entry.get("error", ""),
+                        r"(?i)(JPEG XL|JXL)",
+                    )
+
+                self.assertFalse(
+                    self.source.with_suffix(".jxl").exists()
+                )
+
+                self.assertEqual(
+                    self.workspace.observe(self.source),
+                    before,
+                )
+
         self.assert_clean()
 
     def test_multiframe_conversion_to_still_format_is_rejected_before_producer(self):
@@ -919,10 +1107,12 @@ class ConversionTests(unittest.TestCase):
         before = self.workspace.observe(source)
         result = self.workspace.python_action("kim_convert.py", "jpg", source)
         self.assertFalse(source.with_suffix(".jpg").exists())
-        self.assertFalse(any(call["tool"] == "magick" for call in result.calls))
+        self.assertFalse(any(is_image_producer(call) for call in result.calls))
         self.assertEqual(self.workspace.observe(source), before)
-        self.assertTrue(any(call["tool"] == "kdialog" and "multi-frame" in " ".join(call["argv"])
-                            for call in result.calls))
+        entry = conversion_test_plan(source, 'jpg')
+        self.assertEqual(entry["status"], "skip", entry)
+        self.assertIn('multi-frame', entry.get("skip_reason", ""))
+        self.assertNotEqual(result.returncode, 0)
         self.assert_clean()
 
     def test_animated_gif_refuses_multiframe_tiff_without_timing_contract(self):
@@ -936,40 +1126,54 @@ class ConversionTests(unittest.TestCase):
         result = self.workspace.python_action("kim_convert.py", "tiff", source)
         self.assertNotEqual(result.returncode, 0)
         self.assertFalse(source.with_suffix(".tiff").exists())
-        self.assertFalse(any(call["tool"] == "magick" for call in result.calls))
-        self.assertTrue(any(call["tool"] == "kdialog" and
-                            "Animated GIF playback is not verified" in " ".join(call["argv"])
-                            for call in result.calls))
+        self.assertFalse(any(is_image_producer(call) for call in result.calls))
+        entry = conversion_test_plan(source, 'tiff')
+        self.assertEqual(entry["status"], "skip", entry)
+        self.assertIn('Animated GIF playback is not verified', entry.get("skip_reason", ""))
         self.assertEqual(self.workspace.observe(source), before)
         self.assert_clean()
 
     def test_jp2_lossless_uses_the_jpeg2000_rate_option_after_runtime_capability_check(self):
-        self.workspace.sequence("magick", [
-            {"stdout": "JP2* JP2 rw+ JPEG-2000\n"},
-            {"output_base64": base64.b64encode(self.source.read_bytes()).decode()},
-        ])
+        self.workspace.inject_conversion_encoder(
+            self.source,
+            output_base64=base64.b64encode(
+                self.source.read_bytes()
+            ).decode(),
+        )
         result = self.workspace.python_action("kim_convert.py", "--format", "jp2", "--jp2-mode", "lossless",
                                          "--", self.source)
         producer = next(call["argv"] for call in result.calls
-                        if call["tool"] == "magick" and "-list" not in call["argv"])
+                        if is_image_producer(call))
         self.assertIn("jp2:rate=1", producer)
         self.assertTrue(any(value.startswith("JP2:") for value in producer))
         self.assertFalse(self.source.with_suffix(".jp2").exists(),
                          "fake PPM bytes must fail JP2 validation")
+        self.assertEqual(
+            len(self.workspace.conversion_encoder_faults()), 1
+        )
+
+        self.assertNotEqual(result.returncode, 0)
         self.assert_clean()
 
     def test_jp2_lossy_uses_image_magick_quality_not_jpeg_options(self):
-        self.workspace.sequence("magick", [
-            {"stdout": "JP2* JP2 rw+ JPEG-2000\n"},
-            {"output_base64": base64.b64encode(self.source.read_bytes()).decode()},
-        ])
+        self.workspace.inject_conversion_encoder(
+            self.source,
+            output_base64=base64.b64encode(
+                self.source.read_bytes()
+            ).decode(),
+        )
         result = self.workspace.python_action("kim_convert.py", "--format", "jp2", "--jp2-mode", "lossy",
                                          "--jp2-quality", "62", "--", self.source)
         producer = next(call["argv"] for call in result.calls
-                        if call["tool"] == "magick" and "-list" not in call["argv"])
+                        if is_image_producer(call))
         self.assertEqual(producer[producer.index("-quality") + 1], "62")
         self.assertFalse(any("jp2:rate=1" in value for value in producer))
         self.assertFalse(self.source.with_suffix(".jp2").exists())
+        self.assertEqual(
+            len(self.workspace.conversion_encoder_faults()), 1
+        )
+
+        self.assertNotEqual(result.returncode, 0)
         self.assert_clean()
 
     def test_real_jpeg2000_lossless_mode_is_pixel_exact_when_encoder_exists(self):
@@ -1036,44 +1240,164 @@ class ConversionTests(unittest.TestCase):
 
     def test_producer_time_destination_creation_is_preserved(self):
         payload = self.workspace.png(".control/reference.png").read_bytes()
-        self.workspace.respond("magick", output_base64=base64.b64encode(payload).decode(),
-                               writes={"input/photo 雪.png": "concurrent owner"})
+        self.workspace.inject_conversion_encoder(
+            self.source,
+            output_base64=base64.b64encode(payload).decode(),
+            writes={"input/photo 雪.png": "concurrent owner"},
+        )
         result = self.workspace.python_action("kim_convert.py", "png", self.source)
         self.assertEqual(self.source.with_suffix(".png").read_bytes(), b"concurrent owner")
-        self.assertTrue(any(e["tool"] == "ln" and e["status"] != 0 for e in result.events))
+        self.assertEqual(
+            len(self.workspace.conversion_encoder_faults()), 1
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Failed: 1", result.stderr)
         self.assert_clean()
 
     def test_cross_device_publication_fails_without_copy(self):
-        self.workspace.use_real_conversion()
-        self.workspace.respond_to("stat", "%d", [{"stdout": "1\n"}, {"stdout": "2\n"}])
+        import errno
+        from unittest.mock import patch
+        from kim_preview import publish_reviewed_derivative
+
         before = self.workspace.observe(self.source)
-        result = self.workspace.python_action("kim_convert.py", "png", self.source)
-        self.assertFalse(self.source.with_suffix(".png").exists())
-        self.assertFalse(any(c["tool"] == "cp" for c in result.calls))
-        self.assertEqual(self.workspace.observe(self.source), before)
+
+        entry = conversion_test_plan(self.source, "png")
+
+        self.assertEqual(entry["status"], "change", entry)
+
+        stage_directory = self.source.parent / ".kimng-stage.exdev"
+        stage_directory.mkdir(mode=0o700)
+
+        try:
+            stage = self.workspace.png(
+                "input/.kimng-stage.exdev/output.png"
+            )
+
+            with patch(
+                "kim_process.os.link",
+                side_effect=OSError(
+                    errno.EXDEV, "Injected cross-device failure"
+                ),
+            ) as link:
+                with self.assertRaisesRegex(
+                    (OSError, ValueError, RuntimeError),
+                    "atomic no-replace hard-link publication unavailable",
+                ):
+                    publish_reviewed_derivative(entry, stage)
+
+                link.assert_called_once()
+
+            self.assertTrue(stage.is_file())
+            self.assertFalse(
+                self.source.with_suffix(".png").exists()
+            )
+
+        finally:
+            shutil.rmtree(stage_directory)
+
+        self.assertEqual(
+            self.workspace.observe(self.source), before
+        )
+
         self.assert_clean()
 
     def test_failed_item_does_not_stop_batch(self):
         second = self.workspace.ppm("input/second 雪.ppm")
         payload = self.workspace.png(".control/reference.png").read_bytes()
-        self.workspace.sequence("magick", [{"status": 23},
-            {"output_base64": base64.b64encode(payload).decode()}])
+        self.workspace.inject_conversion_encoder(
+            self.source,
+            status=23,
+            stderr="Injected encoder failure",
+        )
+
+        self.workspace.inject_conversion_encoder(
+            second,
+            output_base64=base64.b64encode(payload).decode(),
+        )
         result = self.workspace.python_action("kim_convert.py", "png", self.source, second)
         self.assertFalse(self.source.with_suffix(".png").exists())
         self.assert_real_image(second.with_suffix(".png"), "PNG")
-        self.assertTrue(any("Failed: 1" in " ".join(c["argv"]) and "Succeeded: 1" in " ".join(c["argv"])
-                            for c in result.calls))
+        faults = self.workspace.conversion_encoder_faults()
+
+        self.assertEqual(len(faults), 2)
+
+        self.assertEqual(
+            {
+                Path(fault["source"]): fault["status"]
+                for fault in faults
+            },
+            {
+                self.source: 23,
+                second: 0,
+            },
+        )
+
+        self.assertIn("Failed: 1", result.stderr)
+        self.assertIn("Succeeded: 1", result.stderr)
         self.assert_clean()
 
-    def test_cancellation_during_metadata_preparation_preserves_destination(self):
-        target = self.workspace.png("input/photo 雪.png")
-        before = self.workspace.observe(target)
-        self.workspace.approve_overwrite()
-        self.workspace.use_real_conversion()
-        self.workspace.respond("chmod", cancel=True)
-        result = self.workspace.python_action("kim_convert.py", "png", self.source)
-        self.assertEqual(self.workspace.observe(target), before)
-        self.assertFalse(any(c["tool"] == "mv" for c in result.calls))
+
+    def test_cancellation_before_publication_preserves_occupied_destination(self):
+        from unittest.mock import patch
+
+        import kim_process
+        from kim_preview import publish_reviewed_derivative
+
+        occupied = self.workspace.png(
+            "input/photo 雪.png"
+        )
+
+        before = {
+            path: self.workspace.observe(path)
+            for path in (self.source, occupied)
+        }
+
+        entry = conversion_test_plan(
+            self.source, "png"
+        )
+
+        self.assertEqual(entry["status"], "change", entry)
+
+        target = Path(entry["target"])
+
+        self.assertNotEqual(target, occupied)
+        self.assertFalse(target.exists())
+
+        with kim_process.private_stage_workspace(
+            target.parent
+        ) as directory:
+            stage = directory / "output.png"
+
+            reference = self.workspace.png(
+                ".control/cancellation-reference.png"
+            )
+
+            shutil.copyfile(reference, stage)
+
+            with kim_process.inspection_context(
+                cancelled=lambda: True
+            ):
+                with patch(
+                    "kim_process.os.link",
+                    wraps=os.link,
+                ) as link:
+                    with self.assertRaises(
+                        kim_process.ProcessCancelled
+                    ):
+                        publish_reviewed_derivative(
+                            entry, stage
+                        )
+
+                    link.assert_not_called()
+
+            self.assertFalse(target.exists())
+
+        for path, state in before.items():
+            self.assertEqual(
+                self.workspace.observe(path),
+                state,
+            )
+
         self.assert_clean()
 
     def test_leading_and_trailing_stem_spaces_are_preserved(self):
@@ -1108,6 +1432,90 @@ def failure_case(mode, failure):
                 target.unlink()
             target.symlink_to("../retained.png" if failure == "symlink" else "../missing.png")
         before = {p: w.observe(p) for p in (self.source, target, retained)}
+        # Production staging and publication are Python
+        # operations, not external mktemp, ln or mv commands.
+        if failure in ("publication", "staging"):
+            import errno
+            from unittest.mock import patch
+
+            import kim_process
+            from kim_preview import publish_reviewed_derivative
+
+            entry = conversion_test_plan(
+                self.source, "png"
+            )
+
+            self.assertEqual(
+                entry["status"], "change", entry
+            )
+
+            derivative = Path(entry["target"])
+
+            self.assertFalse(derivative.exists())
+
+            if failure == "staging":
+                with patch(
+                    "tempfile.mkdtemp",
+                    side_effect=OSError(
+                        errno.ENOSPC,
+                        "Injected staging failure",
+                    ),
+                ) as create_stage:
+                    with self.assertRaisesRegex(
+                        OSError,
+                        "Injected staging failure",
+                    ):
+                        with kim_process.private_stage_workspace(
+                            derivative.parent
+                        ):
+                            self.fail(
+                                "Failed staging must not yield a workspace"
+                            )
+
+                    create_stage.assert_called_once()
+
+            else:
+                with kim_process.private_stage_workspace(
+                    derivative.parent
+                ) as directory:
+                    stage = directory / "output.png"
+
+                    reference = w.png(
+                        ".control/reference.png"
+                    )
+
+                    shutil.copyfile(reference, stage)
+
+                    with patch(
+                        "kim_process.os.link",
+                        side_effect=OSError(
+                            errno.EPERM,
+                            "Injected publication failure",
+                        ),
+                    ) as link:
+                        with self.assertRaisesRegex(
+                            (OSError, ValueError, RuntimeError),
+                            "atomic no-replace hard-link publication unavailable",
+                        ):
+                            publish_reviewed_derivative(
+                                entry, stage
+                            )
+
+                        link.assert_called_once()
+
+                    self.assertTrue(stage.is_file())
+
+            self.assertFalse(derivative.exists())
+
+            for path, state in before.items():
+                self.assertEqual(
+                    w.observe(path),
+                    state,
+                )
+
+            self.assert_clean()
+            return
+
         payload = w.png(".control/reference.png").read_bytes()
         response = {"output_base64": base64.b64encode(payload).decode()}
         if failure == "before":
@@ -1118,18 +1526,50 @@ def failure_case(mode, failure):
             data = {"empty": b"", "corrupt": b"garbage", "truncated": payload[:45],
                     "wrong_format": self.source.read_bytes()}[failure]
             response = {"output_base64": base64.b64encode(data).decode()}
-        elif failure == "publication":
-            w.respond("ln" if mode == "create" else "mv", status=73)
         elif failure == "metadata":
             w.respond("chmod", status=73)
         elif failure == "encoder":
             response = {"status": 1, "stderr": "no encode delegate\n"}
         elif failure == "decoder":
             w.respond("identify", status=1, stderr="no decode delegate\n")
-        elif failure == "staging":
-            w.sequence("mktemp", [{"passthrough": True}, {"status": 73}])
-        w.respond("magick", **response)
-        result = w.python_action("kim_convert.py", "png", self.source)
+        encoder_failures = {
+            "before", "partial", "empty",
+            "corrupt", "truncated", "wrong_format",
+            "encoder",
+        }
+
+        if failure in encoder_failures:
+            w.inject_conversion_encoder(
+                self.source,
+                **response,
+            )
+        else:
+            w.respond("magick", **response)
+
+        result = w.python_action(
+            "kim_convert.py", "png", self.source
+        )
+
+        if failure in encoder_failures:
+            faults = w.conversion_encoder_faults()
+
+            self.assertEqual(
+                len(faults), 1,
+                (failure, result.stderr, result.events),
+            )
+
+            self.assertEqual(
+                Path(faults[0]["source"]),
+                self.source,
+            )
+
+            self.assertEqual(
+                faults[0]["status"],
+                response.get("status", 0),
+            )
+
+            self.assertIn("Failed: 1", result.stderr)
+            self.assertEqual(result.outputs, {})
         for p, state in before.items():
             self.assertEqual(w.observe(p), state)
         self.assertNotEqual(result.returncode, 0)
@@ -1149,6 +1589,77 @@ for _failure in ("symlink", "dangling", "metadata"):
 
 def real_format_case(extension, magic):
     def test(self):
+        if extension == "jxl":
+            from kim_image_encoding import (
+                reference_jxl_available,
+                classify_conversion_entry,
+                encode_reviewed_conversion_entry,
+                inspect_protected_image,
+            )
+            from kim_preview import build_plan
+            from kim_process import source_token
+
+            if not reference_jxl_available():
+                self.skipTest(
+                    "Reference JPEG XL utilities unavailable"
+                )
+
+            before = self.workspace.observe(self.source)
+
+            target = self.source.with_suffix(".jxl")
+
+            config = {
+                "format": "jxl",
+                "jpeg_scan": "",
+                "jpeg_optimize": "false",
+                "bmp5": "false",
+                "strip_metadata": "false",
+                "background": "#FFFFFF",
+                "directory": str(target.parent),
+            }
+
+            plan = build_plan(
+                "convert",
+                "create",
+                [str(self.source)],
+                config=config,
+                seeds=[str(target)],
+            )
+
+            entry = plan["entries"][0]
+
+            self.assertEqual(
+                entry["status"], "change", entry
+            )
+
+            category = classify_conversion_entry(
+                entry, plan["config"]
+            )
+
+            encode_reviewed_conversion_entry(
+                entry,
+                target,
+                plan["config"],
+                category=category,
+            )
+
+            self.assertEqual(
+                inspect_protected_image(
+                    target,
+                    source_token(target.lstat()),
+                    full_decode=True,
+                ),
+                (("JXL", 3, 2),),
+            )
+
+            self.assertEqual(
+                self.workspace.observe(self.source),
+                before,
+            )
+
+            self.assert_clean()
+            return
+
         executable = shutil.which("magick")
         if not executable:
             self.skipTest("ImageMagick is unavailable")

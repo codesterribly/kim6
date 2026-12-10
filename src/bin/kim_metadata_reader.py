@@ -170,7 +170,7 @@ def document_fields(payload):
     return [[(key, value(item)) for key, item in doc] for doc in documents]
 
 
-def embedded_fields(path, tags):
+def embedded_fields(path, tags, *, warnings=None):
     """Read one embedded document from verified no-atime stdin."""
     from kim_process import open_inspection_fd
 
@@ -183,18 +183,53 @@ def embedded_fields(path, tags):
         if (_source_identity(os.fstat(stream.fileno())) != expected
                 or _source_identity(os.lstat(path)) != expected):
             raise ValueError('Source changed during metadata inspection.')
-    if result.returncode or result.stderr.strip():
-        raise ValueError(result.stderr.decode(errors='replace').strip() or 'Metadata inspection failed.')
+    if result.stderr.strip():
+        raise ValueError(
+            result.stderr.decode(errors='replace').strip()
+        )
+
+    # Convert can request advisory-only metadata inspection.
+    # Recognize only ExifTool's explicit unsupported-format
+    # response; identity, transport and other failures remain fatal.
+    if result.returncode:
+        if warnings is not None and result.returncode == 1:
+            try:
+                documents = document_fields(result.stdout)
+            except MetadataReadError:
+                documents = []
+
+            if (
+                len(documents) == 1
+                and len(documents[0]) == 2
+                and dict(documents[0]) == {
+                    'SourceFile': '-',
+                    'ExifTool:Error': 'Unknown file type',
+                }
+            ):
+                warnings.append(
+                    'Embedded metadata format is not supported by ExifTool'
+                )
+                return []
+
+        raise ValueError('Metadata inspection failed.')
     try:
         doc, = document_fields(result.stdout)
     except MetadataReadError as exc:
         raise ValueError(str(exc)) from exc
     if [value for key, value in doc if key == 'SourceFile'] != ['-']:
         raise ValueError('Unexpected metadata input record.')
+    fields = []
     for key, value in doc:
-        if key.split(':')[-1] in ('Error', 'Warning'):
+        tag = key.split(':')[-1]
+        if tag == 'Error':
             raise ValueError(f'{key}: {value}')
-    return [(key, value) for key, value in doc if key != 'SourceFile']
+        if tag == 'Warning':
+            if warnings is None:
+                raise ValueError(f'{key}: {value}')
+            warnings.append(str(value))
+        elif key != 'SourceFile':
+            fields.append((key, value))
+    return fields
 
 
 def parse_exiftool_json(payload: str | bytes, requested: Iterable[str] = (),

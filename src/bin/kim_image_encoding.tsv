@@ -22,6 +22,7 @@ alias	HEIF	HEIC
 encoder	DIB	BMP
 encoder	JFIF	JPEG
 encoder	HEIF	HEIC
+encoder	TIF	TIFF
 define	jpeg-optimize	jpeg:optimize-coding=true
 define	png-compression	png:compression-level
 define	jp2-lossless	jp2:rate=1

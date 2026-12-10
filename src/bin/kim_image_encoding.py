@@ -49,7 +49,7 @@ class FormatRegistry:
 _REQUIRED_KEYS = {
     "alias": set("JPG JPE JFIF JPS PJPEG TIF TIFF64 PTIF APNG BMP2 BMP3 DIB GIF87 J2C J2K JPC JPM JPT HEIF".split()),
     "pattern": {"PNG[0-9]*"},
-    "encoder": {"DIB", "JFIF", "HEIF"},
+    "encoder": {"DIB", "JFIF", "HEIF", "TIF"},
     "define": {"jpeg-optimize", "png-compression", "jp2-lossless"},
     "profile": {"system", "ghostscript", "colord"},
     "web-profile": {"micro"},
@@ -148,6 +148,37 @@ def find_srgb_profile():
 
 
 
+# Mainstream photographic RAW inputs handled by the installed
+# ImageMagick/LibRaw backend. RAW writing is not implied.
+RAW_INPUT_CODERS = frozenset({
+    "ARW", "CR2", "CR3", "DNG", "NEF",
+    "NRW", "ORF", "PEF", "RAF", "RW2",
+})
+
+
+def protected_decoder_operand(source):
+    """Select a decoder where anonymous stdin detection is ambiguous.
+
+    Selection is a decoder hint, not an assertion that the file is
+    valid. The selected decoder must still establish actual image
+    properties and successfully decode the required pixels.
+    """
+    suffix = Path(source).suffix.upper().lstrip(".")
+
+    if suffix in RAW_INPUT_CODERS:
+        return suffix + ":-"
+
+    return {
+        "TGA": "TGA:-",
+        "ICB": "TGA:-",
+        "VDA": "TGA:-",
+        "VST": "TGA:-",
+        "ICO": "ICO:-",
+        "CUR": "CUR:-",
+        "XWD": "XWD:-",
+    }.get(suffix, "-")
+
+
 def run_protected_image_encoder(
     source,
     expected_identity,
@@ -173,6 +204,21 @@ def run_protected_image_encoder(
 
     source = Path(source)
     expected_identity = tuple(expected_identity)
+
+    operand = protected_decoder_operand(source)
+
+    if (
+        operand != "-"
+        and arguments
+        and Path(str(arguments[0])).name == "magick"
+    ):
+        arguments = list(arguments)
+
+        # Existing protected ImageMagick encoder calls
+        # consume their source through one anonymous operand.
+        # Do not modify already explicit operands.
+        if arguments.count("-") == 1:
+            arguments[arguments.index("-")] = operand
 
     checkpoint()
     check_source(source, expected_identity)
@@ -331,7 +377,9 @@ def copy_protected_jxl(source, expected_identity, destination):
     checkpoint()
 
 
-def inspect_reference_jxl(source, timeout):
+def inspect_reference_jxl(
+    source, timeout, *, include_orientation=False
+):
     require_reference_jxl()
 
     result = reference_jxl_run(
@@ -419,12 +467,39 @@ def inspect_reference_jxl(source, timeout):
 
     if (
         len(color_records) != 1
-        or "sRGB transfer function," not in color_records[0]
+        or not (
+            "sRGB transfer function," in color_records[0]
+            or "icc profile" in color_records[0].lower()
+        )
     ):
         raise ValueError(
             "JPEG XL color encoding requires "
             "additional qualification"
         )
+
+    orientation = 1
+    orientation_lines = [
+        line.strip()
+        for line in output.splitlines()
+        if line.strip().startswith("Orientation:")
+    ]
+
+    if orientation_lines:
+        if len(orientation_lines) != 1:
+            raise ValueError("Ambiguous JPEG XL orientation")
+
+        match = re.fullmatch(
+            r"Orientation:\s*([1-8])(?:\s+.*)?",
+            orientation_lines[0],
+        )
+
+        if match is None:
+            raise ValueError("Unrecognized JPEG XL orientation")
+
+        orientation = int(match.group(1))
+
+    if include_orientation:
+        return width, height, depth, channels, orientation
 
     return width, height, depth, channels
 
@@ -448,9 +523,15 @@ def decode_reference_jxl(source, expected_identity, destination, timeout):
 
         copy_protected_jxl(source, expected_identity, staged)
 
-        width, height, depth, channels = inspect_reference_jxl(
-            staged, timeout
+        width, height, depth, channels, orientation = (
+            inspect_reference_jxl(
+                staged, timeout, include_orientation=True
+            )
         )
+
+        # djxl applies orientation to decoded raster pixels.
+        if orientation in (5, 6, 7, 8):
+            width, height = height, width
 
         reference_jxl_run(
             ["djxl", str(staged), str(destination)],
@@ -461,11 +542,20 @@ def decode_reference_jxl(source, expected_identity, destination, timeout):
             destination,
             source_token(destination.lstat()),
             full_decode=True,
+            include_orientation=True,
             timeout=timeout,
         )
 
-        if records != (("PNG", width, height),):
-            raise ValueError("Decoded JPEG XL dimensions or format mismatch")
+        if (
+            len(records) != 1
+            or records[0][:3] != ("PNG", width, height)
+            or records[0][3] not in ("Undefined", "TopLeft")
+        ):
+            raise ValueError(
+                "Decoded JPEG XL geometry or orientation mismatch "
+                f"(expected normalized PNG {width}x{height}, "
+                f"got {records!r})"
+            )
 
         with destination.open("rb") as stream:
             header = stream.read(29)
@@ -488,391 +578,39 @@ def decode_reference_jxl(source, expected_identity, destination, timeout):
         if header[25] not in allowed_types[channels]:
             raise ValueError("JPEG XL decoder changed channel semantics")
 
-    descriptive = jxl_descriptive_metadata(
-        source, expected_identity, timeout
-    )
-
-    if descriptive:
-        verify_jxl_descriptive_metadata(
-            source,
-            expected_identity,
-            destination,
-            source_token(destination.lstat()),
-            timeout,
-        )
-
     check_source(source, expected_identity)
     return width, height
 
 
-def qualified_tiff_structural_value(tag, value):
-    import math
-
-    value = value.strip()
-
-    if tag == "Orientation":
-        return value in ("Horizontal (normal)", "1")
-
-    if tag == "PageNumber":
-        return value.split() == ["0", "1"]
-
-    expected = {
-        "WhitePoint": (0.3127, 0.3290),
-        "PrimaryChromaticities": (
-            0.64, 0.33,
-            0.30, 0.60,
-            0.15, 0.06,
-        ),
-    }.get(tag)
-
-    if expected is None:
-        return False
-
-    try:
-        actual = tuple(map(float, value.split()))
-    except ValueError:
-        return False
-
-    return (
-        len(actual) == len(expected)
-        and all(
-            math.isfinite(a)
-            and abs(a - b) <= 0.000001
-            for a, b in zip(actual, expected)
-        )
-    )
 
 
 
-def jxl_descriptive_metadata(source, expected_identity, timeout):
-    """Read group-qualified EXIF/XMP for strict comparison.
-
-    The caller must separately establish raster structure,
-    metadata-family eligibility and color compatibility.
-    """
-    import json
-
-    result = run_protected_image_encoder(
-        source,
-        expected_identity,
-        [
-            "exiftool",
-            "-j", "-G1:4", "-a", "-n", "-struct",
-            "-EXIF:all", "-XMP:all",
-            "-IPTC:all", "-JUMBF:all", "-"
-        ],
-        timeout=timeout,
-    )
-
-    if result.returncode or result.stderr.strip():
-        raise ValueError(
-            "Cannot establish JPEG XL metadata requirements"
-        )
-
-    records = json.loads(result.stdout)
-
-    if len(records) != 1:
-        raise ValueError(
-            "Unexpected JPEG XL metadata inventory"
-        )
-
-    structural = {
-        "ImageWidth", "ImageHeight",
-        "ExifImageWidth", "ExifImageHeight",
-        "BitsPerSample", "Compression",
-        "PhotometricInterpretation", "StripOffsets",
-        "SamplesPerPixel", "RowsPerStrip",
-        "StripByteCounts", "PlanarConfiguration",
-        "Predictor", "TileWidth", "TileLength",
-        "TileOffsets", "TileByteCounts",
-        "ExtraSamples", "SampleFormat",
-        "FillOrder", "ColorMap",
-        "YCbCrPositioning", "ComponentsConfiguration",
-        "XResolution", "YResolution", "ResolutionUnit",
-    }
-
-    supported_exif = {
-        "Make", "Model", "Artist", "Copyright",
-        "DateTimeOriginal", "CreateDate", "ModifyDate",
-        "OffsetTimeOriginal", "OffsetTimeDigitized",
-        "OffsetTime", "SubSecTime",
-        "SubSecTimeOriginal", "SubSecTimeDigitized",
-        "ExifVersion", "ColorSpace",
-        "Orientation",
-    }
-
-    observations = {}
-
-    for key, value in records[0].items():
-        if key == "SourceFile":
-            continue
-
-        parts = key.split(":")
-        group = parts[0]
-        tag = parts[-1]
-
-        if tag in ("Warning", "Error"):
-            raise ValueError(
-                "Metadata inspection reported a diagnostic"
-            )
-
-        if group in ("IFD0", "ExifIFD"):
-            if tag in structural:
-                continue
-
-            if tag not in supported_exif:
-                raise ValueError(
-                    "Unqualified JPEG XL EXIF field: " + key
-                )
-
-            if tag == "Orientation" and value != 1:
-                raise ValueError(
-                    "JPEG XL orientation requires qualification"
-                )
-
-        elif group.startswith("XMP-"):
-            # Preserve structured values and language
-            # alternatives in the comparison inventory.
-            if group == "XMP-x" and tag == "XMPToolkit":
-                continue
-
-        else:
-            raise ValueError(
-                "Unqualified JPEG XL metadata group: " + key
-            )
-
-        observations[key] = value
-
-    return observations
-
-
-def verify_jxl_descriptive_metadata(
-    original, original_identity,
-    result, result_identity, timeout,
-):
-    expected = jxl_descriptive_metadata(
-        original, original_identity, timeout
-    )
-
-    actual = jxl_descriptive_metadata(
-        result, result_identity, timeout
-    )
-
-    if expected != actual:
-        missing = sorted(
-            set(expected) - set(actual)
-        )
-
-        added = sorted(
-            set(actual) - set(expected)
-        )
-
-        changed = sorted(
-            key for key in set(expected) & set(actual)
-            if expected[key] != actual[key]
-        )
-
-        raise ValueError(
-            "JPEG XL metadata verification failed: "
-            + "missing=" + repr(missing)
-            + "; added=" + repr(added)
-            + "; changed=" + repr(changed)
-        )
-
-    return expected
-
-
-def _reject_legacy_jxl_metadata(
-    source, expected_identity, timeout
-):
-    # TIFF stores essential raster structure in IFD0.
-    # Only explicitly recognized structural fields may
-    # bypass the descriptive metadata guard.
-    result = run_protected_image_encoder(
-        source,
-        expected_identity,
-        [
-            "exiftool", "-G1", "-s", "-a",
-            "-EXIF:all", "-IPTC:all", "-XMP:all",
-            "-ICC_Profile:all", "-JUMBF:all", "-"
-        ],
-        timeout=timeout,
-    )
-
-    if result.returncode or result.stderr.strip():
-        raise ValueError(
-            "Cannot safely establish JPEG XL "
-            "metadata preservation requirements: "
-            + result.stderr.decode(
-                "utf-8", errors="replace"
-            ).strip()[:1000]
-        )
-
-    structural_ifd0 = {
-        "ImageWidth",
-        "ImageHeight",
-        "BitsPerSample",
-        "Compression",
-        "PhotometricInterpretation",
-        "StripOffsets",
-        "SamplesPerPixel",
-        "RowsPerStrip",
-        "StripByteCounts",
-        "PlanarConfiguration",
-        "Predictor",
-        "TileWidth",
-        "TileLength",
-        "TileOffsets",
-        "TileByteCounts",
-        "ExtraSamples",
-        "SampleFormat",
-        "FillOrder",
-        "ColorMap",
-    }
-
-    unsupported = []
-
-    for line in result.stdout.decode(
-        "utf-8", errors="replace"
-    ).splitlines():
-        if not line.strip():
-            continue
-
-        match = re.match(
-            r"^\[([^\]]+)\]\s+(\S+)\s*:",
-            line,
-        )
-
-        if match:
-            group, tag = match.groups()
-
-            if group == "IFD0":
-                if tag in structural_ifd0:
-                    continue
-
-                if qualified_tiff_structural_value(
-                    tag, line.split(":", 1)[1]
-                ):
-                    continue
-
-        unsupported.append(line.strip())
-
-    if unsupported:
-        raise ValueError(
-            "JPEG XL metadata/profile preservation "
-            "is not qualified for this source: "
-            + "; ".join(unsupported)[:1000]
-        )
 
 
 
-def reject_unqualified_jxl_metadata(
-    source, expected_identity, timeout
-):
-    """Admit only explicitly qualified photographic metadata.
 
-    Existing strict raster-only admission remains available.
-    The expanded path retains unsupported-family restrictions
-    and requires exact descriptive metadata verification.
-    """
-    try:
-        _reject_legacy_jxl_metadata(
-            source, expected_identity, timeout
-        )
 
-        return
 
-    except ValueError:
-        pass
 
-    # Explicitly reject native IPTC, JUMBF and embedded
-    # profiles. These require separate transport contracts.
-    result = run_protected_image_encoder(
-        source,
-        expected_identity,
-        [
-            "exiftool",
-            "-G1", "-s", "-a",
-            "-IPTC:all",
-            "-JUMBF:all",
-            "-ICC_Profile:all",
-            "-MakerNotes:all",
-            "-MPF:all",
-            "-Trailer:all",
-            "-"
-        ],
-        timeout=timeout,
-    )
-
-    if (
-        result.returncode
-        or result.stderr.strip()
-    ):
-        raise ValueError(
-            "Cannot establish JPEG XL metadata eligibility"
-        )
-
-    if result.stdout.strip():
-        raise ValueError(
-            "JPEG XL source contains unqualified "
-            "IPTC, ICC, auxiliary or private metadata"
-        )
-
-    # Descriptive metadata must satisfy the explicit
-    # supported-field and orientation contract.
-    metadata = jxl_descriptive_metadata(
-        source, expected_identity, timeout
-    )
-
-    if not metadata:
-        raise ValueError(
-            "JPEG XL source metadata is outside "
-            "the qualified preservation contract"
-        )
-
-    # Existing JPEG auxiliary-content checks apply
-    # independently of descriptive metadata eligibility.
-    from kim_process import open_inspection_fd
-    import os
-
-    with os.fdopen(
-        open_inspection_fd(source), "rb"
-    ) as stream:
-        signature = os.pread(
-            stream.fileno(), 12, 0
-        )
-
-    if signature.startswith(bytes((255, 216, 255))):
-        inspect_resize_preservation(
-            source, expected_identity,
-            descriptive_sef=False,
-        )
-    elif not protected_jxl_signature(
-        source, expected_identity
-    ):
-        raise ValueError(
-            "Expanded JPEG XL metadata preservation "
-            "is qualified only for JPEG and JPEG XL inputs"
-        )
 
 
 def encode_reference_jxl(
     source, expected_identity, destination,
     *, background_flags=(), timeout=180,
+    source_profile=b"", direct_jpeg_observation=None,
 ):
     import tempfile
-    from kim_process import check_source, source_token
+    from kim_process import (
+        check_source, source_token, checkpoint, stage,
+        ProcessCancelled,
+    )
 
     require_reference_jxl()
-    reject_unqualified_jxl_metadata(
-        source, expected_identity, timeout
-    )
-
-    descriptive = jxl_descriptive_metadata(
-        source, expected_identity, timeout
-    )
 
     destination = Path(destination)
+
+    if destination.exists() or destination.is_symlink():
+        raise ValueError("JPEG XL staging destination already exists")
 
     with tempfile.TemporaryDirectory(
         prefix=".kimng-jxl-encode.",
@@ -882,6 +620,97 @@ def encode_reference_jxl(
         raster = workspace / "source.png"
         decoded = workspace / "verified.png"
 
+        if direct_jpeg_observation is not None and not background_flags:
+            stage("Preparing lossless JPEG recompression")
+            staged_jpeg = workspace / "source.jpg"
+            reconstructed = workspace / "reconstructed.jpg"
+            candidate = workspace / "direct.jxl"
+
+            copy_protected_jxl(
+                source, expected_identity, staged_jpeg
+            )
+
+            direct_verified = False
+
+            try:
+                stage("Recompressing JPEG losslessly")
+                reference_jxl_run(
+                    [
+                        "cjxl", str(staged_jpeg), str(candidate),
+                        "-d", "0", "-e", "3",
+                        "--lossless_jpeg=1",
+                    ],
+                    timeout,
+                )
+
+                stage("Verifying exact JPEG reconstruction")
+                identity = source_token(candidate.lstat())
+
+                width, height, depth, channels, orientation = (
+                    inspect_reference_jxl(
+                        candidate,
+                        timeout,
+                        include_orientation=True,
+                    )
+                )
+
+                if (
+                    (width, height, orientation)
+                    != tuple(direct_jpeg_observation)
+                    or depth != 8
+                    or channels not in ("RGB", "Grayscale")
+                ):
+                    raise ValueError(
+                        "Direct JPEG XL properties are not qualified"
+                    )
+
+                reference_jxl_run(
+                    ["djxl", str(candidate), str(reconstructed)],
+                    timeout,
+                )
+
+                if staged_jpeg.stat().st_size != reconstructed.stat().st_size:
+                    raise ValueError("JPEG reconstruction size mismatch")
+
+                with (
+                    staged_jpeg.open("rb") as original_jpeg,
+                    reconstructed.open("rb") as rebuilt_jpeg,
+                ):
+                    while True:
+                        checkpoint()
+                        block = original_jpeg.read(1024 ** 2)
+                        if block != rebuilt_jpeg.read(1024 ** 2):
+                            raise ValueError(
+                                "JPEG reconstruction differs from original"
+                            )
+                        if not block:
+                            break
+
+                check_source(candidate, identity)
+                direct_verified = True
+
+            except ProcessCancelled:
+                raise
+            except ValueError:
+                # Unsupported JPEG reconstruction falls back to the
+                # qualified primary-image raster conversion.
+                checkpoint()
+
+            if direct_verified:
+                check_source(source, expected_identity)
+                import os
+
+                os.link(candidate, destination)
+                candidate.unlink()
+                return (
+                    source_token(destination.lstat()),
+                    (width, height),
+                    b"",
+                )
+
+            stage("Preparing primary-image raster fallback")
+
+        stage("Preparing intermediate image")
         if protected_jxl_signature(source, expected_identity):
             decode_reference_jxl(
                 source, expected_identity, raster, timeout
@@ -891,46 +720,147 @@ def encode_reference_jxl(
                 source,
                 raster,
                 coder="PNG",
+                jpeg_flags=(
+                    "-define", "png:compression-level=0",
+                ),
                 background_flags=background_flags,
                 expected_identity=expected_identity,
                 timeout=timeout,
             )
 
-        reference_jxl_run(
-            ["cjxl", str(raster), str(destination), "-d", "0"],
-            timeout,
-        )
+        # JPEG XL verification currently qualifies 8-bit and
+        # 16-bit samples. Expand sub-byte PNG representations
+        # without changing their decoded pixel values.
+        with raster.open("rb") as stream:
+            header = stream.read(26)
 
-        if descriptive:
-            verify_jxl_descriptive_metadata(
-                source,
-                expected_identity,
-                destination,
-                source_token(destination.lstat()),
+        if (
+            len(header) != 26
+            or header[:8] != bytes(
+                [137, 80, 78, 71, 13, 10, 26, 10]
+            )
+            or header[12:16] != b"IHDR"
+        ):
+            raise ValueError(
+                "Invalid JPEG XL intermediate PNG"
+            )
+
+        if header[24] in (1, 2, 4):
+            expanded = workspace / "expanded.png"
+
+            reference_jxl_run(
+                [
+                    "magick", str(raster),
+                    "-depth", "8",
+                    "-define", "png:bit-depth=8",
+                    "-define", "png:compression-level=0",
+                    f"PNG:{expanded}",
+                ],
                 timeout,
             )
 
-        decode_reference_jxl(
+            reference_jxl_run(
+                [
+                    "magick", "compare",
+                    "-metric", "AE",
+                    str(raster), str(expanded),
+                    "null:",
+                ],
+                timeout,
+            )
+
+            with expanded.open("rb") as stream:
+                expanded_header = stream.read(26)
+
+            if (
+                len(expanded_header) != 26
+                or expanded_header[24] != 8
+            ):
+                raise ValueError(
+                    "JPEG XL sample expansion failed"
+                )
+
+            raster = expanded
+
+        stage("Encoding lossless JPEG XL")
+        reference_jxl_run(
+            [
+                "cjxl", str(raster), str(destination),
+                "-d", "0", "-e", "3",
+            ],
+            timeout,
+        )
+
+        verified_identity = source_token(destination.lstat())
+
+        # Keep stored geometry distinct from the raster geometry
+        # returned after the decoder applies orientation.
+        stored_width = int.from_bytes(header[16:20], "big")
+        stored_height = int.from_bytes(header[20:24], "big")
+
+        raster_observations = inspect_protected_image(
+            raster,
+            source_token(raster.lstat()),
+            include_orientation=True,
+            timeout=timeout,
+        )
+
+        if (
+            len(raster_observations) != 1
+            or raster_observations[0][:3]
+            != ("PNG", stored_width, stored_height)
+        ):
+            raise ValueError("Invalid intermediate raster geometry")
+
+        raster_orientation = raster_observations[0][3]
+
+        stage("Decoding JPEG XL for verification")
+
+        dimensions = decode_reference_jxl(
             destination,
-            source_token(destination.lstat()),
+            verified_identity,
             decoded,
             timeout,
         )
 
-        if descriptive:
-            verify_jxl_descriptive_metadata(
-                source,
-                expected_identity,
-                decoded,
-                source_token(decoded.lstat()),
+        stage("Verifying lossless pixel equivalence")
+
+        comparison_raster = raster
+
+        # Compare displayed pixels in the same orientation.
+        # The original staging raster and its metadata are retained.
+        if raster_orientation not in ("Undefined", "TopLeft"):
+            comparison_raster = workspace / "oriented.png"
+
+            reference_jxl_run(
+                [
+                    "magick", str(raster),
+                    "-auto-orient",
+                    "-define", "png:compression-level=0",
+                    f"PNG:{comparison_raster}",
+                ],
                 timeout,
+            )
+
+        expected_decoded_dimensions = (
+            (stored_height, stored_width)
+            if raster_orientation in (
+                "LeftTop", "RightTop",
+                "RightBottom", "LeftBottom",
+            )
+            else (stored_width, stored_height)
+        )
+
+        if dimensions != expected_decoded_dimensions:
+            raise ValueError(
+                "JPEG XL changed displayed image geometry"
             )
 
         result = reference_jxl_run(
             [
                 "magick", "compare",
                 "-metric", "AE",
-                str(raster), str(decoded), "null:",
+                str(comparison_raster), str(decoded), "null:",
             ],
             timeout,
         )
@@ -944,7 +874,28 @@ def encode_reference_jxl(
                 "Lossless JPEG XL pixel equivalence was not established"
             )
 
+        verified_profile = b""
+        if source_profile:
+            stage("Verifying embedded color profile")
+            verified_profile = inspect_protected_icc(
+                decoded,
+                source_token(decoded.lstat()),
+                timeout=timeout,
+            )
+
+            if verified_profile != source_profile:
+                raise ValueError(
+                    "Encoded image failed exact ICC profile retention"
+                )
+
+        check_source(destination, verified_identity)
+
     check_source(source, expected_identity)
+    return (
+        verified_identity,
+        (stored_width, stored_height),
+        verified_profile,
+    )
 
 
 def encode_staged_conversion(
@@ -956,6 +907,8 @@ def encode_staged_conversion(
     limits=(),
     timeout=180,
     env=None,
+    source_profile=b"",
+    direct_jpeg_observation=None,
 ):
     """Encode an ordinary conversion to caller-owned staging.
 
@@ -974,24 +927,21 @@ def encode_staged_conversion(
                 "JPEG XL requires protected reviewed execution"
             )
 
-        encode_reference_jxl(
+        return encode_reference_jxl(
             source,
             expected_identity,
             destination,
             background_flags=background_flags,
             timeout=timeout,
+            source_profile=source_profile,
+            direct_jpeg_observation=direct_jpeg_observation,
         )
-        return
 
     if (
         expected_identity is not None
         and protected_jxl_signature(source, expected_identity)
     ):
         from kim_process import source_token, check_source
-
-        reject_unqualified_jxl_metadata(
-            source, expected_identity, timeout
-        )
 
         with tempfile.TemporaryDirectory(
             prefix=".kimng-jxl-convert.",
@@ -1221,6 +1171,15 @@ def retain_exact_icc_profile(
 
     def read_profile():
         checkpoint()
+
+        from kim_process import source_token
+
+        expected = source_token(destination.lstat())
+
+        if protected_jxl_signature(destination, expected):
+            return inspect_protected_icc(
+                destination, expected, timeout=timeout
+            )
 
         result = run_process(
             [
@@ -1738,6 +1697,9 @@ def inspect_image_source(
     source = Path(source)
     expected = tuple(expected_identity[:5])
 
+    if operand == "-":
+        operand = protected_decoder_operand(source)
+
     checkpoint()
     check_source(source, expected)
 
@@ -1820,10 +1782,10 @@ def inspect_protected_image(
     """
 
     import tempfile
+    from kim_process import source_token
 
     if (
-        not include_orientation
-        and protected_jxl_signature(source, expected_identity)
+        protected_jxl_signature(source, expected_identity)
     ):
         with tempfile.TemporaryDirectory(
             prefix="kimng-jxl-inspection."
@@ -1833,6 +1795,23 @@ def inspect_protected_image(
             width, height = decode_reference_jxl(
                 source, expected_identity, raster, timeout
             )
+
+            if include_orientation:
+                records = inspect_protected_image(
+                    raster,
+                    source_token(raster.lstat()),
+                    include_orientation=True,
+                    timeout=timeout,
+                )
+
+                if len(records) != 1:
+                    raise ValueError(
+                        "Unexpected JPEG XL raster orientation records"
+                    )
+
+                return ((
+                    "JXL", width, height, records[0][3]
+                ),)
 
             return (("JXL", width, height),)
 
@@ -1851,20 +1830,6 @@ def inspect_protected_image(
         timeout=timeout,
     )
 
-    if (
-        result.returncode
-        and Path(source).suffix.lower() in (
-            ".tga", ".icb", ".vda", ".vst"
-        )
-    ):
-        result = inspect_image_source(
-            source,
-            expected_identity,
-            fields=output_format,
-            full_decode=full_decode,
-            operand="TGA:-",
-            timeout=timeout,
-        )
 
     if result.returncode:
         diagnostic = result.stderr.decode(
@@ -1936,6 +1901,88 @@ def inspect_protected_image(
     return tuple(records)
 
 
+def inspect_conversion_channel_properties(
+    source, expected_identity, *, timeout=60,
+):
+    """Read optional depth and alpha facts for Convert disclosures.
+
+    Missing optional observations must not block a decodable
+    image. Source-identity and protected-read failures propagate.
+    """
+    import tempfile
+
+    from kim_process import source_token
+
+    if protected_jxl_signature(source, expected_identity):
+        with tempfile.TemporaryDirectory(
+            prefix="kimng-jxl-channels."
+        ) as temporary:
+            staged = Path(temporary) / "source.jxl"
+
+            copy_protected_jxl(
+                source,
+                expected_identity,
+                staged,
+            )
+
+            _width, _height, depth, channels = (
+                inspect_reference_jxl(staged, timeout)
+            )
+
+            return depth, channels.endswith("+Alpha")
+
+    result = inspect_image_source(
+        source,
+        expected_identity,
+        fields="%z|%[channels]\\n",
+        timeout=timeout,
+    )
+
+    if result.returncode:
+        return None, None
+
+    records = result.stdout.decode(
+        "ascii", errors="replace"
+    ).splitlines()
+
+    if len(records) != 1:
+        return None, None
+
+    parts = records[0].split("|")
+
+    if len(parts) != 2:
+        return None, None
+
+    depth_text, channels = parts
+
+    depth = (
+        int(depth_text)
+        if depth_text.isdecimal()
+        else None
+    )
+
+    model = channels.strip().lower().split()
+
+    if not model:
+        return depth, None
+
+    channel_model = model[0]
+
+    if channel_model in (
+        "rgba", "srgba", "graya", "cmyka",
+        "lineargraya",
+    ):
+        return depth, True
+
+    if channel_model in (
+        "rgb", "srgb", "gray", "cmyk",
+        "lineargray",
+    ):
+        return depth, False
+
+    return depth, None
+
+
 def inspect_protected_icc(
     source,
     expected_identity,
@@ -1943,6 +1990,25 @@ def inspect_protected_icc(
     timeout=180,
 ):
     """Read the exact embedded ICC bytes without reopening source."""
+
+    if protected_jxl_signature(source, expected_identity):
+        import tempfile
+        from kim_process import source_token
+
+        with tempfile.TemporaryDirectory(
+            prefix="kimng-jxl-profile."
+        ) as temporary:
+            decoded = Path(temporary) / "profile.png"
+
+            decode_reference_jxl(
+                source, expected_identity, decoded, timeout
+            )
+
+            return inspect_protected_icc(
+                decoded,
+                source_token(decoded.lstat()),
+                timeout=timeout,
+            )
 
     result = run_protected_image_encoder(
         source,
@@ -2030,6 +2096,7 @@ def encode_verified_conversion(
     background_flags=(),
     bmp5=False,
     timeout=180,
+    reviewed_output_dimensions=None,
 ):
     """Encode and validate an ordinary still-image derivative.
 
@@ -2044,6 +2111,7 @@ def encode_verified_conversion(
         checkpoint,
         check_source,
         source_token,
+        stage,
     )
 
     source = Path(source)
@@ -2083,6 +2151,7 @@ def encode_verified_conversion(
 
 
 
+    stage("Validating source image")
     source_records = inspect_protected_image(
         source,
         expected_identity,
@@ -2097,8 +2166,11 @@ def encode_verified_conversion(
     input_format, width, height = source_records[0]
 
     if (
-        format_class(input_format)
-        not in ORDINARY_CONVERSION_CODERS
+        format_class(input_format) not in ORDINARY_CONVERSION_CODERS
+        and not (
+            coder == "JXL"
+            and format_class(input_format) in _JXL_ADDITIONAL_INPUT_CODERS
+        )
     ):
         raise ValueError(
             "Unqualified ordinary conversion input"
@@ -2119,7 +2191,10 @@ def encode_verified_conversion(
 
     source_profile = b""
 
-    if coder in ICC_BEARING_ORDINARY_CODERS:
+    if (
+        coder in ICC_BEARING_ORDINARY_CODERS
+        and format_class(input_format) not in _CONVERT_PNM_CLASSES
+    ):
         source_profile = inspect_protected_icc(
             source,
             expected_identity,
@@ -2128,10 +2203,36 @@ def encode_verified_conversion(
 
     checkpoint()
 
-    flags = jpeg_options(
-        jpeg_scan,
-        optimize=jpeg_optimize,
-    )
+    output_dimensions = expected_dimensions
+
+    if coder in ("AVIF", "HEIC"):
+        oriented = inspect_protected_image(
+            source,
+            expected_identity,
+            include_orientation=True,
+            timeout=timeout,
+        )
+
+        if len(oriented) != 1 or oriented[0][1:3] != expected_dimensions:
+            raise ValueError("Source orientation inspection changed.")
+
+        output_dimensions = conversion_output_geometry(
+            width, height, coder, oriented[0][3]
+        )
+
+    if (
+        reviewed_output_dimensions is not None
+        and tuple(reviewed_output_dimensions) != output_dimensions
+    ):
+        raise ValueError("Output dimensions differ from reviewed geometry.")
+
+    flags = [
+        *conversion_geometry_flags(coder),
+        *jpeg_options(
+            jpeg_scan,
+            optimize=jpeg_optimize,
+        ),
+    ]
 
     if bmp5:
         if coder != "BMP":
@@ -2163,19 +2264,72 @@ def encode_verified_conversion(
 
             flags.extend(("-quality", str(quality)))
 
-    encode_staged_conversion(
-        source,
-        destination,
-        coder=coder,
-        jpeg_flags=flags,
-        background_flags=background_flags,
-        expected_identity=expected_identity,
-        timeout=timeout,
-    )
+    direct_jpeg_observation = None
+
+    if (
+        coder == "JXL"
+        and format_class(input_format) == "JPEG"
+        and not source_profile
+        and not background_flags
+    ):
+        oriented = inspect_protected_image(
+            source,
+            expected_identity,
+            include_orientation=True,
+            timeout=timeout,
+        )
+
+        if (
+            len(oriented) == 1
+            and oriented[0][1:3] == expected_dimensions
+        ):
+            orientation_codes = {
+                "Undefined": 1,
+                "TopLeft": 1,
+                "TopRight": 2,
+                "BottomRight": 3,
+                "BottomLeft": 4,
+                "LeftTop": 5,
+                "RightTop": 6,
+                "RightBottom": 7,
+                "LeftBottom": 8,
+            }
+
+            direct_jpeg_observation = (
+                *expected_dimensions,
+                orientation_codes[oriented[0][3]],
+            )
+
+    stage("Encoding output image")
+
+    if coder == "JXL":
+        verification = encode_staged_conversion(
+            source,
+            destination,
+            coder=coder,
+            jpeg_flags=flags,
+            background_flags=background_flags,
+            expected_identity=expected_identity,
+            timeout=timeout,
+            source_profile=source_profile,
+            direct_jpeg_observation=direct_jpeg_observation,
+        )
+    else:
+        verification = None
+        encode_staged_conversion(
+            source,
+            destination,
+            coder=coder,
+            jpeg_flags=flags,
+            background_flags=background_flags,
+            expected_identity=expected_identity,
+            timeout=timeout,
+        )
 
     checkpoint()
 
-    if source_profile:
+    if coder != "JXL" and source_profile:
+        stage("Verifying embedded color profile")
         retain_exact_icc_profile(
             destination,
             source_profile,
@@ -2187,14 +2341,34 @@ def encode_verified_conversion(
 
     # Validate the final staged bytes, including any
     # ICC retention operation, before publication.
-    verify_encoded_still_image(
-        destination,
-        coder,
-        expected_dimensions[0],
-        expected_dimensions[1],
-        allow_format_aliases=True,
-        timeout=timeout,
-    )
+    stage("Verifying encoded output")
+
+    if coder == "JXL":
+        if verification is None:
+            raise ValueError("Missing JPEG XL verification result")
+
+        verified_identity, dimensions, verified_profile = verification
+
+        check_source(destination, verified_identity)
+
+        if dimensions != output_dimensions:
+            raise ValueError(
+                "Encoded JPEG XL format or dimensions mismatch"
+            )
+
+        if source_profile and verified_profile != source_profile:
+            raise ValueError(
+                "Encoded image failed exact ICC profile retention"
+            )
+    else:
+        verify_encoded_still_image(
+            destination,
+            coder,
+            output_dimensions[0],
+            output_dimensions[1],
+            allow_format_aliases=True,
+            timeout=timeout,
+        )
 
     if coder in ("PNG", "WEBP"):
         verify_still_container(
@@ -2348,6 +2522,7 @@ def encode_reviewed_still_entry(entry, destination, config):
         jp2_quality=config.get("jp2_quality", 75),
         background_flags=background,
         bmp5=config.get("bmp5") in ("true", True),
+        reviewed_output_dimensions=entry.get("output_dimensions"),
     )
 
     check_source(source, expected)
@@ -2391,13 +2566,17 @@ _CONVERT_PNM_CLASSES = frozenset({
     "PBM", "PGM", "PPM", "PAM",
 })
 
+_JXL_ADDITIONAL_INPUT_CODERS = (
+    RAW_INPUT_CODERS | {"HEIC"} | _CONVERT_PNM_CLASSES
+)
+
 _CONVERT_SPECIALIZED_STILL_OUTPUTS = (
     ORDINARY_CONVERSION_OUTPUTS
     | frozenset({
         "pdf", "j2k", "jpc",
         "bmp2", "bmp3", "gif87", "tiff64",
         "png00", "png8", "png24", "png32", "png48", "png64",
-        "ppm", "pgm", "pbm", "pnm",
+        "ppm", "pgm", "pbm", "pnm", "pam",
         "tga", "ico", "cur",
     })
 )
@@ -2455,6 +2634,47 @@ def _validate_conversion_config(config):
     return fmt, bmp5, strip_metadata
 
 
+def conversion_output_geometry(
+    width, height, output_format, orientation="Undefined",
+):
+    """Return reviewed output dimensions for format-specific changes."""
+    output = format_class(output_format)
+
+    if output in ("AVIF", "HEIC") and orientation in (
+        "LeftTop", "RightTop", "RightBottom", "LeftBottom",
+    ):
+        width, height = height, width
+
+    if output in ("ICO", "CUR"):
+        from kim_recipe_image import planned_geometry
+
+        width, height = planned_geometry(
+            width, height, "256x256>"
+        )
+
+    return width, height
+
+
+def conversion_geometry_flags(output_format):
+    """Apply the same geometry policy promised during review."""
+    output = format_class(output_format)
+
+    if output in ("AVIF", "HEIC"):
+        return ("-auto-orient",)
+
+    if output in ("ICO", "CUR"):
+        return ("-resize", "256x256>")
+
+    if output == "PDF":
+        return (
+            "+repage",
+            "-units", "PixelsPerInch",
+            "-density", "72",
+        )
+
+    return ()
+
+
 def classify_conversion_entry(entry, config):
     """Explicitly classify one reviewed Convert entry into its qualified path.
 
@@ -2510,7 +2730,13 @@ def classify_conversion_entry(entry, config):
             frames == 1
             and not animated
             and not strip_metadata
-            and source_format in ORDINARY_CONVERSION_CODERS
+            and (
+                source_format in ORDINARY_CONVERSION_CODERS
+                or (
+                    output_class == "JXL"
+                    and source_format in _JXL_ADDITIONAL_INPUT_CODERS
+                )
+            )
             and fmt in ORDINARY_CONVERSION_OUTPUTS
         ):
             return "ordinary_still"
@@ -2629,11 +2855,30 @@ def _verify_encoded_frames(
         raise ValueError("Encoder produced no output.")
 
     with os.fdopen(open_inspection_fd(stage_path), "rb") as stream:
+        expected_icon = expected_format.upper()
+
+        if expected_icon in ("ICO", "CUR"):
+            header = stream.read(6)
+            stream.seek(0)
+
+            expected_type = 1 if expected_icon == "ICO" else 2
+
+            if (
+                len(header) != 6
+                or int.from_bytes(header[:2], "little") != 0
+                or int.from_bytes(header[2:4], "little") != expected_type
+                or int.from_bytes(header[4:6], "little") == 0
+            ):
+                raise ValueError(
+                    "Encoded icon or cursor container type mismatch."
+                )
+
         completed = inspect_image_descriptor(
             stream.fileno(),
             fields='%m|%w|%h\\n',
             full_decode=True,
             timeout=timeout,
+            operand=protected_decoder_operand("image." + expected_format.lower()),
         )
 
     if completed.returncode:
@@ -2855,8 +3100,40 @@ def _encode_specialized_still(entry, destination, config, *, timeout=180):
         verify_still_container(source, expected, actual_format)
         check_source(source, expected)
 
+    orientation = "Undefined"
+
+    if output_class in ("AVIF", "HEIC"):
+        records = inspect_protected_image(
+            pixels,
+            pixel_identity,
+            include_orientation=True,
+            timeout=timeout,
+        )
+
+        if len(records) != 1 or records[0][1:3] != expected_dims:
+            raise ValueError("Source orientation inspection changed.")
+
+        orientation = records[0][3]
+
+    output_dimensions = conversion_output_geometry(
+        *expected_dims,
+        output_class,
+        orientation,
+    )
+
+    if (
+        "output_dimensions" in entry
+        and tuple(entry["output_dimensions"]) != output_dimensions
+    ):
+        raise ValueError("Output dimensions differ from reviewed geometry.")
+
     source_profile = b""
-    if fmt in _CONVERT_ICC_BEARING_FORMATS and not is_svg and not is_psd:
+    if (
+        fmt in _CONVERT_ICC_BEARING_FORMATS
+        and not is_svg
+        and not is_psd
+        and format_class(actual_in_fmt) not in _CONVERT_PNM_CLASSES
+    ):
         source_profile = inspect_protected_icc(
             pixels, pixel_identity, timeout=timeout
         )
@@ -2892,6 +3169,7 @@ def _encode_specialized_still(entry, destination, config, *, timeout=180):
         [
             "magick",
             "-",
+            *conversion_geometry_flags(output_class),
             *background,
             *flags,
             f"{coder}:{destination}",
@@ -2914,7 +3192,9 @@ def _encode_specialized_still(entry, destination, config, *, timeout=180):
             timeout=timeout,
         )
 
-    _verify_encoded_frames(destination, fmt, [expected_dims], timeout=timeout)
+    _verify_encoded_frames(
+        destination, fmt, [output_dimensions], timeout=timeout
+    )
 
     if output_class in ("PNG", "WEBP"):
         verify_still_container(

@@ -111,6 +111,128 @@ def main():
             and scratch.parent.name == "compress-previews"):
         return run_compress_preview_tool(tool, args, scratch)
     plan = json.loads((CONTROL / "plan.json").read_text())
+
+    # Fault injection targets an actual protected encoder invocation,
+    # never format discovery or read-only image inspection.
+    if (
+        tool == "magick"
+        and args
+        and (
+            args[0] == "-"
+            or args[0].endswith(":-")
+        )
+        and plan.get("conversion_encoder_faults")
+    ):
+        import fcntl
+        import stat
+
+        descriptor = sys.stdin.fileno()
+        info = os.fstat(descriptor)
+
+        if not stat.S_ISREG(info.st_mode):
+            raise ValueError(
+                "Encoder fault requires a regular source descriptor"
+            )
+
+        if not (
+            fcntl.fcntl(descriptor, fcntl.F_GETFL)
+            & os.O_NOATIME
+        ):
+            raise ValueError(
+                "Encoder fault requires protected source access"
+            )
+
+        source = owned(
+            os.readlink("/proc/self/fd/0")
+        )
+
+        if not os.path.samestat(info, source.stat()):
+            raise ValueError(
+                "Encoder fault source identity mismatch"
+            )
+
+        fault = plan["conversion_encoder_faults"].get(
+            str(source.resolve())
+        )
+
+        if fault is not None:
+            output = args[-1]
+
+            if ":" in output:
+                output = output.split(":", 1)[1]
+
+            destination = owned(output)
+
+            if not any(
+                parent.name.startswith(".kimng-stage.")
+                for parent in destination.parents
+            ):
+                raise ValueError(
+                    "Encoder fault requires destination-local staging"
+                )
+
+            if destination.exists() or destination.is_symlink():
+                raise ValueError(
+                    "Encoder fault refuses occupied stage"
+                )
+
+            if "output_base64" in fault:
+                payload = base64.b64decode(
+                    fault["output_base64"],
+                    validate=True,
+                )
+
+                if len(payload) > 8388608:
+                    raise ValueError(
+                        "Invalid synthetic encoder payload"
+                    )
+
+                with destination.open("xb") as stream:
+                    stream.write(payload)
+
+            for name, content in fault.get("writes", {}).items():
+                target = owned(ROOT / name)
+
+                with target.open("x", encoding="utf-8") as stream:
+                    stream.write(content)
+
+            marker = CONTROL / "conversion-encoder-faults.jsonl"
+
+            with marker.open("a", encoding="utf-8") as stream:
+                stream.write(json.dumps({
+                    "source": str(source),
+                    "destination": str(destination),
+                    "status": int(fault.get("status", 0)),
+                }) + chr(10))
+
+            sys.stderr.write(
+                fault.get("stderr", "")
+            )
+
+            return int(fault.get("status", 0))
+
+    # Convert uses the shared protected inspector. The adapter
+    # normalizes "magick identify" to "identify" before dispatch.
+    if (
+        tool == "identify"
+        and "real_conversion" in plan
+        and args
+        and (
+            args[-1] == "-"
+            or args[-1].endswith(":-")
+        )
+    ):
+        routes = plan.get("routes", {}).get("identify", {})
+
+        if (
+            not any(argument in routes for argument in args)
+            and "identify" not in plan.get("responses", {})
+        ):
+            return real_conversion(
+                plan["real_conversion"],
+                ["identify", *args],
+            )
+
     # Resize Review Changes uses a protected stdin inspection.
     # This is independent of execution-stage decoder fault injection.
     # Permit only the exact read-only review command, using an owned,
@@ -1227,33 +1349,285 @@ def real_web_email_tool(tools, tool, args):
 
 
 def real_conversion(executable, args):
-    if not args or args[0] != "--" or len(args) < 3:
-        raise ValueError("real conversion requires explicit source and output")
-    source = owned(args[1])
-    destination_name = args[-1].split(":", 1)[-1]
-    destination = owned(destination_name)
-    if len(args) == 3:
-        pass
-    elif len(args) == 5 and args[2:4] == ["-interlace", "None"] and args[-1].lower().endswith((".jpg", ".jpeg", ".jpe", ".jfif")):
-        pass
-    elif (len(args) == 5 and args[2:4] == ["-define", "jp2:rate=1"]
-          and args[-1].startswith("JP2:")):
-        pass
-    elif (len(args) == 5 and args[2] == "-quality" and args[-1].startswith("JP2:")
-          and args[3].isdigit()):
-        pass
+    """Exercise bounded, owned fixtures through production Convert transport."""
+    import fcntl
+    import stat
+
+    formats = {
+        "ppm", "png", "jpg", "jpeg", "jpe", "jfif",
+        "gif", "gif87", "bmp", "dib", "bmp2", "bmp3",
+        "tif", "tiff", "tiff64", "webp", "avif",
+        "heic", "heif", "pnm", "pam", "pgm", "pbm",
+        "png00", "png8", "png24", "png32", "png48",
+        "png64", "pdf", "miff", "ico", "cur",
+        "apng", "jp2", "j2k", "jpc", "jxl",
+        "tga", "icb", "vda", "vst",
+    }
+
+    coders = {
+        value.upper() for value in formats
+    } | {
+        "JPEG", "TIFF", "HEIC", "JP2",
+        "CR2", "CR3", "DNG", "NEF", "NRW",
+        "ORF", "PEF", "RAF", "RW2", "ARW",
+    }
+
+    environment = dict(
+        os.environ,
+        PATH=os.defpath,
+        MAGICK_THREAD_LIMIT="1",
+    )
+
+    if not args:
+        raise ValueError("Missing conversion arguments")
+
+    def validate_stream():
+        descriptor = sys.stdin.fileno()
+        info = os.fstat(descriptor)
+
+        if not stat.S_ISREG(info.st_mode):
+            raise ValueError(
+                "Conversion requires a regular fixture descriptor"
+            )
+
+        if info.st_size > 8 * 1024 * 1024:
+            raise ValueError(
+                "Conversion fixture exceeds test bound"
+            )
+
+        if not (
+            fcntl.fcntl(descriptor, fcntl.F_GETFL)
+            & os.O_NOATIME
+        ):
+            raise ValueError(
+                "Conversion fixture is not protected by O_NOATIME"
+            )
+
+        source = owned(
+            os.readlink("/proc/self/fd/0")
+        )
+
+        actual = source.stat()
+
+        if (actual.st_dev, actual.st_ino) != (
+            info.st_dev, info.st_ino
+        ):
+            raise ValueError(
+                "Conversion fixture identity mismatch"
+            )
+
+        return source
+
+    def stream_operand(value):
+        return (
+            value == "-"
+            or (
+                value.endswith(":-")
+                and value[:-2].upper() in coders
+            )
+        )
+
+    if args[0] == "identify":
+        source_operand = args[-1]
+
+        if not stream_operand(source_operand):
+            raise ValueError(
+                "Unsupported conversion inspection input"
+            )
+
+        validate_stream()
+
+        options = list(args[1:-1])
+
+        if "-format" not in options:
+            raise ValueError(
+                "Conversion inspection requires a format projection"
+            )
+
+        index = options.index("-format")
+        projection = options[index + 1]
+
+        permitted_projections = {
+            "%m|%w|%h",
+            "%m|%w|%h|%n|%[orientation]",
+            "%m|%w|%h|%[orientation]",
+            "%m %w %h",
+            "%m %w %h %n",
+            "%m %wx%h",
+            "%m",
+            "%z|%[channels]",
+            "%[colorspace]",
+            "%T",
+        }
+
+        normalized = projection.rstrip().removesuffix(
+            chr(92) + "n"
+        ).rstrip()
+
+        if normalized not in permitted_projections:
+            raise ValueError(
+                "Unsupported conversion inspection projection: "
+                + repr(projection)
+            )
+
+        remaining = (
+            options[:index] + options[index + 2:]
+        )
+
+        if any(
+            option not in (
+                "-regard-warnings", "-ping", "+ping"
+            )
+            for option in remaining
+        ):
+            raise ValueError(
+                "Unsupported conversion inspection options"
+            )
+
+        return subprocess.run(
+            [executable, *args],
+            stdin=sys.stdin.buffer,
+            timeout=30,
+            env=environment,
+        ).returncode
+
+    if stream_operand(args[0]):
+        source = validate_stream()
+        options = args[1:-1]
+        stdin = sys.stdin.buffer
+
+    elif args[0] == "--" and len(args) >= 3:
+        source = owned(args[1])
+        options = args[2:-1]
+        stdin = None
+
     else:
-        raise ValueError("real conversion options are outside the approved test grammar")
-    formats = {"ppm", "png", "jpg", "jpeg", "jpe", "jfif", "gif", "gif87", "bmp", "dib", "bmp2", "bmp3",
-               "tif", "tiff", "tiff64", "webp", "avif", "heic", "pnm", "pam", "pgm", "pbm",
-               "png00", "png8", "png24", "png32", "png48", "png64", "pdf", "miff", "ico",
-               "cur", "apng", "jp2", "j2k", "jpc", "jxl", "heif"}
-    for path in (source, destination):
-        if path.suffix.lower().lstrip(".") not in formats or any(c in str(path) for c in "[]%@:*?\\"):
-            raise ValueError("real conversion requires plain owned fixture paths")
-    if source.stat().st_size > 8 * 1024 * 1024 or source == destination or destination.exists() or destination.is_symlink():
-        raise ValueError("real conversion requires tiny input and unused output")
-    return subprocess.call([executable, *args])
+        raise ValueError(
+            "Conversion requires an approved input operand"
+        )
+
+    output = args[-1]
+
+    if ":" in output:
+        coder, name = output.split(":", 1)
+
+        if coder.upper() not in coders:
+            raise ValueError(
+                "Unsupported conversion output coder"
+            )
+    else:
+        name = output
+
+    destination = owned(name)
+
+    if destination.suffix.lower().lstrip(".") not in formats:
+        raise ValueError(
+            "Unsupported conversion output extension"
+        )
+
+    if any(
+        character in str(destination)
+        for character in "[]%@:*?" + chr(92)
+    ):
+        raise ValueError(
+            "Conversion requires a plain owned output path"
+        )
+
+    if (
+        source.stat().st_size > 8 * 1024 * 1024
+        or source == destination
+        or destination.exists()
+        or destination.is_symlink()
+    ):
+        raise ValueError(
+            "Conversion requires tiny input and unused output"
+        )
+
+    if not any(
+        parent.name.startswith(".kimng-stage.")
+        for parent in destination.parents
+    ) and not destination.parent.resolve().is_relative_to(
+        (CONTROL / "tmp").resolve()
+    ):
+        raise ValueError(
+            "Conversion requires private staging"
+        )
+
+    options = list(options)
+
+    while options:
+        flag = options.pop(0)
+
+        if flag in (
+            "-auto-orient", "+repage"
+        ):
+            continue
+
+        if not options:
+            raise ValueError(
+                "Missing conversion option value"
+            )
+
+        value = options.pop(0)
+
+        if flag == "-interlace":
+            valid = value in ("None", "Plane")
+
+        elif flag == "-quality":
+            valid = (
+                value.isdecimal()
+                and 1 <= int(value) <= 100
+            )
+
+        elif flag == "-define":
+            valid = value in (
+                "jp2:rate=1",
+                "jpeg:optimize-coding=true",
+                "bmp:format=bmp5",
+            )
+
+        elif flag == "-background":
+            valid = (
+                value.lower() in ("white", "black")
+                or (
+                    len(value) == 7
+                    and value.startswith("#")
+                    and all(
+                        item in "0123456789abcdefABCDEF"
+                        for item in value[1:]
+                    )
+                )
+            )
+
+        elif flag == "-alpha":
+            valid = value in (
+                "remove", "off", "on"
+            )
+
+        elif flag == "-units":
+            valid = value == "PixelsPerInch"
+
+        elif flag == "-density":
+            valid = value == "72"
+
+        elif flag == "-resize":
+            valid = value == "256x256>"
+
+        else:
+            valid = False
+
+        if not valid:
+            raise ValueError(
+                "Conversion option outside test grammar: "
+                + repr((flag, value))
+            )
+
+    return subprocess.run(
+        [executable, *args],
+        stdin=stdin,
+        timeout=30,
+        env=environment,
+    ).returncode
 
 
 def real_compression(executable, args):
@@ -1440,7 +1814,7 @@ def real_video_tool(tools, tool, args, plan):
     executable = tools[tool]
 
     def video_input(value):
-        if value != "fd:":
+        if value not in ("fd:", "pipe:0"):
             return owned(value)
 
         import fcntl
@@ -1499,6 +1873,55 @@ def real_video_tool(tools, tool, args, plan):
         return 19
     if tool == "ffmpeg" and plan.get("video_fail_before_progress"):
         return 19
+    if (
+        tool == "ffmpeg"
+        and args[:10] == [
+            "-hide_banner", "-v", "error", "-nostdin",
+            "-n", "-f", "gif", "-i", "pipe:0",
+            "-map",
+        ]
+        and args[10:20] == [
+            "0:v:0", "-an", "-sn", "-dn",
+            "-fps_mode", "passthrough",
+            "-c:v", "apng", "-plays",
+            args[19],
+        ]
+        and len(args) == 25
+        and args[20] == "-final_delay"
+        and args[22:24] == ["-f", "apng"]
+    ):
+        source = video_input("pipe:0")
+        destination = owned(args[-1])
+
+        if (
+            not args[19].isdigit()
+            or not 0 <= int(args[19]) <= 65535
+        ):
+            raise ValueError("Invalid APNG loop count")
+
+        delay = float(args[21])
+
+        if not 0 <= delay <= 3600:
+            raise ValueError("Invalid APNG final delay")
+
+        if (
+            not any(
+                parent.name.startswith(".kimng-stage.")
+                for parent in destination.parents
+            )
+            or destination.suffix != ".apng"
+            or destination.exists()
+            or destination.is_symlink()
+        ):
+            raise ValueError("APNG requires a fresh private stage")
+
+        return subprocess.run(
+            [executable, *args],
+            stdin=sys.stdin.buffer,
+            timeout=30,
+            env=dict(os.environ, PATH=os.defpath),
+        ).returncode
+
     if tool == "ffprobe":
         if "-i" not in args:
             raise ValueError("real ffprobe requires an explicit input")

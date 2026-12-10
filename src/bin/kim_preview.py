@@ -26,7 +26,6 @@ from kim_image_encoding import (
     conversion_coder_supported,
     inspect_protected_image,
     is_jxl_signature,
-    reject_unqualified_jxl_metadata,
 )
 from kim_process import (stat_identity, PNG_SIGNATURE, checkpoint, inspection_context, is_psd_header,
                          open_inspection_fd, png_review_features, run_process,
@@ -663,11 +662,14 @@ def conversion_impact_warnings(
     if (
         source_depth is not None
         and source_depth > 8
-        and output in ('JPEG', 'GIF', 'BMP')
+        and output in (
+            'JPEG', 'GIF', 'BMP', 'WEBP',
+            'AVIF', 'HEIC', 'ICO', 'CUR',
+        )
     ):
         warnings.append(
-            f'Color precision: source declares {source_depth} '
-            'bits per channel. The selected output may reduce precision.'
+            f'Color precision: decoded source has {source_depth} '
+            'bits per channel. Output may have lower precision.'
         )
 
     groups = {
@@ -697,12 +699,31 @@ def conversion_impact_warnings(
                 'Metadata: removal explicitly requested. '
                 'Source contains ' + names + '.'
             )
-        elif output in ('BMP', 'GIF', 'PDF'):
+        else:
             warnings.append(
-                'Metadata: source contains ' + names + '. '
-                'The selected format has limited descriptive metadata '
-                'support. Some fields may not be retained.'
+                'Metadata: some ' + names
+                + ' fields may not be retained.'
             )
+
+            if output == 'JXL' and 'IPTC' in groups:
+                warnings.append(
+                    'JPEG XL may omit native IPTC-IIM metadata.'
+                )
+
+    if any(
+        group.startswith(('MakerNotes', 'MakerNote'))
+        for group in groups
+    ):
+        warnings.append(
+            'Proprietary camera metadata may not be retained.'
+        )
+
+    if output == 'JXL':
+        warnings.append(
+            'JPEG XL: the primary image is encoded losslessly. '
+            'Native IPTC, proprietary camera fields and auxiliary '
+            'representations are not guaranteed to survive conversion.'
+        )
 
     if (
         output in ('JPEG', 'AVIF', 'HEIC')
@@ -725,6 +746,13 @@ def conversion_impact_warnings(
         warnings.append(
             'Color palette: GIF supports at most 256 colors per frame.'
         )
+
+    if source_alpha and source_depth is not None:
+        if source_depth > 8 and output == 'WEBP':
+            warnings.append(
+                'Transparency precision: WebP uses 8-bit alpha. '
+                'Nearly opaque pixels may become fully opaque.'
+            )
 
     return warnings
 
@@ -853,7 +881,83 @@ def conversion_plan(entry,config,registry):
     if entry['status']=='skip':
         entry['skip_reason']='Already '+format_class(input_format)+'; no conversion required.'
         return
-    from kim_image_encoding import inspect_conversion_auxiliary_warnings
+
+    if (
+        frames == 1
+        and not animated
+        and format_class(input_format) in (
+            'AVIF', 'HEIC', 'WEBP', 'JXL', 'TIFF', 'JP2',
+        )
+    ):
+        from kim_image_encoding import (
+            inspect_conversion_channel_properties,
+        )
+        from kim_process import source_token
+
+        source = Path(entry['source'])
+
+        depth, alpha = inspect_conversion_channel_properties(
+            source,
+            source_token(source.lstat()),
+        )
+
+        if depth is not None:
+            source_depth = depth
+
+        if alpha is not None:
+            source_alpha = source_alpha or alpha
+    from kim_image_encoding import (
+        inspect_conversion_auxiliary_warnings,
+        conversion_output_geometry,
+    )
+
+    if frames == 1 and not animated and not psd and not svg:
+        facts = entry['preview_source']
+        orientation = "Undefined"
+
+        if output in ('AVIF', 'HEIC'):
+            from kim_process import source_token
+
+            oriented = inspect_protected_image(
+                Path(entry['source']),
+                source_token(Path(entry['source']).lstat()),
+                include_orientation=True,
+                timeout=60,
+            )
+
+            if (
+                len(oriented) != 1
+                or oriented[0][1:3] != (
+                    facts['width'], facts['height']
+                )
+            ):
+                raise ValueError(
+                    'Cannot establish reviewed image orientation.'
+                )
+
+            orientation = oriented[0][3]
+
+        dimensions = conversion_output_geometry(
+            facts['width'],
+            facts['height'],
+            output,
+            orientation,
+        )
+
+        entry['output_dimensions'] = list(dimensions)
+
+        if dimensions != (facts['width'], facts['height']):
+            if output in ('ICO', 'CUR'):
+                entry['warnings'].append(
+                    f'Icon dimensions: {dimensions[0]} × {dimensions[1]}. '
+                    'The image will be reduced proportionally to fit '
+                    'within 256 × 256 pixels.'
+                )
+            else:
+                entry['warnings'].append(
+                    f'Image orientation will be applied to the pixels. '
+                    f'Output dimensions: {dimensions[0]} × {dimensions[1]}.'
+                )
 
     entry['warnings'].extend(
         inspect_conversion_auxiliary_warnings(
@@ -875,19 +979,42 @@ def conversion_plan(entry,config,registry):
                 'is not yet supported.'
             )
 
-        from kim_process import source_token
-
-        reject_unqualified_jxl_metadata(
-            Path(entry['source']),
-            source_token(Path(entry['source']).lstat()),
-            timeout=60,
-        )
 
     if input_format == 'SVG':
         data = {}
     else:
-        data=read_metadata(entry['source'],['-ICC_Profile:ProfileDescription','-ICC_Profile:ProfileFileSignature','-EXIF:all','-IPTC:all','-XMP:all'])
-    has_icc=bool(field(data,'ICC_Profile:ProfileFileSignature'))
+        from kim_metadata_reader import embedded_fields
+
+        metadata_warnings = []
+        fields = embedded_fields(
+            entry['source'],
+            [
+                '-ICC_Profile:ProfileDescription',
+                '-ICC_Profile:ProfileFileSignature',
+                '-EXIF:all',
+                '-IPTC:all',
+                '-XMP:all',
+                '-MakerNotes:all',
+                '-JUMBF:all',
+            ],
+            warnings=metadata_warnings,
+        )
+
+        for warning in dict.fromkeys(metadata_warnings):
+            entry['warnings'].append(
+                'Metadata inspection: ' + warning
+                + '. Some metadata may not be retained.'
+            )
+
+        # Category detection does not require rejecting
+        # repeated group-qualified metadata fields.
+        data = dict(fields)
+
+    has_icc = any(
+        key.split(':')[-1] == 'ProfileFileSignature'
+        and bool(value)
+        for key, value in data.items()
+    )
     if psd and mode==4 and not has_icc:
         raise ValueError('Unprofiled CMYK PSD has unknown source colors; assign a valid ICC profile before exporting.')
     if psd and fmt=='pdf':
@@ -895,7 +1022,18 @@ def conversion_plan(entry,config,registry):
     elif psd:
         entry['warnings'].append('Photoshop pixels are normalized to sRGB. Original CMYK/grayscale profiles are not copied onto transformed pixels; existing output profile checks apply.')
     elif has_icc:
-        entry['warnings'].append('Embedded ICC profile: byte-for-byte retention is required for profile-bearing output; incompatible encoders stop before publication.')
+        from kim_image_encoding import ICC_BEARING_ORDINARY_CODERS
+
+        if output in ICC_BEARING_ORDINARY_CODERS:
+            entry['warnings'].append(
+                'Embedded ICC color profile will be retained '
+                'where supported.'
+            )
+        else:
+            entry['warnings'].append(
+                'The selected format may not retain '
+                'the embedded ICC color profile.'
+            )
     entry['input_format']=input_format
     entry['psd']=psd
 
@@ -4842,9 +4980,11 @@ def qt_classes():
                     self.refresh_approval()
 
                     if errors:
-                        self.failure = '\n'.join(errors)
+                        # Per-image blocking reasons belong to the
+                        # completed review, not workflow failure state.
                         print(
-                            'Preview Changes: ' + self.failure,
+                            'Preview Changes: '
+                            + '\\n'.join(dict.fromkeys(errors)),
                             file=sys.stderr,
                         )
 

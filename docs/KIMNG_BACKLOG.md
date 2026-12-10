@@ -372,6 +372,39 @@ codec availability and diagnostic behavior.
 
 Avoid introducing a second capability registry.
 
+### PY-JXL-01: Remaining reference JPEG XL optimization
+
+Priority: Subsequent. Preserve the qualified conversion checkpoint.
+
+Extend direct lossless JPEG recompression to profiled JPEGs
+only after establishing exact ICC retention and equivalent
+JPEG XL display color interpretation.
+
+Exact reconstructed JPEG bytes alone do not establish that
+the JPEG XL representation exposes equivalent color behavior.
+
+Qualify representative RGB and grayscale profiles, supported
+orientation values, proprietary JPEG containers and fallback
+behavior.
+
+Investigate elimination of the additional private JPEG XL
+input copy when the decoder already receives a suitably
+isolated, identity-qualified private staged representation.
+
+Retain protected source access for all original inputs.
+Do not weaken source identity, isolation or cancellation
+guarantees to avoid a copy.
+
+Investigate remaining redundant reference JPEG XL decoding
+during planning, preview, source ICC extraction and conversion
+from JPEG XL. Reuse compatible observations and bounded
+decoded representations within their valid lifetimes.
+
+Measure the production path before undertaking additional
+optimization. Do not repeat already qualified encoder-effort
+or temporary PNG compression experiments without a new
+resource or correctness requirement.
+
 ### PY-INSPECT-01: JPEG orientation observation reuse
 
 Priority: High. Camera-sensitive investigation.
@@ -994,6 +1027,107 @@ compatibility extensions.
 
 ## 7. Approved future functionality
 
+### CONVERT-ENCODERS: Qualified encoder controls and output capabilities
+
+Priority: After conversion stabilization and checkpoint acceptance.
+
+Extend the existing Convert configuration and review
+architecture with format-appropriate encoder controls.
+
+Approved scope:
+
+- JPEG XL lossless and lossy modes, quality and encoder effort.
+- TIFF compression options, including uncompressed, LZW,
+  ZIP and JPEG where compatible with the selected image.
+- WebP lossless and lossy modes and quality.
+- AVIF and HEIC quality, speed and supported sample depths.
+- PNG 8-bit and 16-bit output controls.
+- Qualified animation interoperability.
+- First-class OpenEXR output.
+- Radiance HDR output only with qualified HDR and
+  color-management behavior.
+- Basic DDS and remaining PAM capabilities where existing
+  backends provide qualified support.
+
+Reuse shared capability discovery, encoder configuration,
+protected inspection, Review Changes, execution and publication.
+
+Integrate compatible controls with Compress and Recipes
+rather than establishing competing format configurations.
+
+Each control must have explicit eligibility, validated
+values, appropriate defaults, accurate review disclosures
+and independently verified output semantics.
+
+Do not silently reduce sample depth, discard transparency,
+change color interpretation or weaken lossless guarantees.
+
+Do not introduce native PSD, PSB, XCF, OpenRaster, DNG or SVG
+output, custom texture and mipmap pipelines, or unapproved
+dependencies.
+
+Do not reopen already qualified PAM support merely to
+implement another encoder interface.
+
+### CONVERT-XCF: Full GIMP XCF input support
+
+Priority: Approved future functionality.
+
+Qualify GIMP XCF as a first-class layered-document input.
+
+Inventory existing decoder capabilities, supported XCF
+versions, compression methods, document properties and
+resource constraints before selecting an implementation.
+
+Reuse existing PSD and specialized-document processing
+infrastructure wherever its contracts are compatible.
+Do not assume that PSD and XCF have interchangeable
+document structures or normalization requirements.
+
+Required capabilities:
+
+- Content-based XCF identification and protected inspection.
+- Qualified composite rendering with correct layer
+  compositing, visibility, masks, opacity, blend behavior
+  and supported document effects.
+- Correct canvas geometry, transparency, embedded color
+  profiles and supported sample depths.
+- Bounded decoding of large documents and rejection of
+  corrupt, malformed or unsupported representations.
+- Native thumbnail generation and original-image previews.
+- Shared Review Changes integration and accurate output
+  previews.
+- Conversion to compatible supported raster output formats.
+- Integration with compatible Resize, Crop, Rotate, Flip,
+  Flop, Compress, Recipes and creation workflows.
+- Consistent source eligibility and meaningful reasons for
+  unsupported operations or document features.
+- Exact preservation of original XCF bytes and protected
+  source attributes during read-only processing.
+
+Qualify representative XCF versions and supported compressed
+variants. Include layered documents, masks, transparency,
+profiles, non-default precision, large canvases and malformed
+fixtures.
+
+Determine which document features the selected backend can
+render faithfully. Do not silently accept a partial or
+incorrect composite as complete document rendering.
+
+Review must explicitly disclose flattening and loss of
+editable layers, masks, text, channels and other native
+document structures in raster derivatives.
+
+This is full qualified XCF input support across compatible
+image workflows, not native XCF document editing.
+
+Native XCF generation, in-place XCF modification and
+editable layer preservation in raster derivatives are
+outside scope.
+
+Any additional dependency requires the established
+dependency inventory, justification and approval process.
+
 ### F05: Apple Live Photo processing
 
 Extend existing read-only paired-resource recognition
@@ -1320,6 +1454,21 @@ Preserve meaningful behavioral and safety assertions.
 Do not initiate a broad test-repair campaign merely
 to clear old failure counts.
 
+Conversion production-boundary test maintenance:
+
+- Consolidate obsolete Bash and delegate adapters around
+  actual Python execution boundaries and reference codecs.
+- Verify that injected encoder, metadata-reader and decoder
+  faults reach their intended production boundary before
+  treating passing tests as evidence of fault handling.
+- Requalify the remaining historical metadata and decoder
+  fault-injection cases whose intended failures were not
+  independently established.
+- Add focused permanent regression coverage for direct
+  JPEG reconstruction, JPEG XL stored/displayed geometry,
+  oriented raster fallback, identity-bound verification
+  reuse and cancellation without unintended fallback.
+
 ### Installer and Doctor policy reconciliation
 
 Priority: Normal. Investigation.
@@ -1474,6 +1623,11 @@ with concurrent development.
 - Develop CLI capabilities using existing shared services.
 - Address practical PDF reliability after higher-priority
   ordinary image workflows.
+- Implement CONVERT-ENCODERS after conversion stabilization,
+  reusing existing encoding and review infrastructure.
+- Coordinate PY-JXL-01 with the applicable JPEG XL encoder
+  control and preservation work.
+- Qualify CONVERT-XCF as first-class layered-document input.
 - Extend Apple Live Photo processing when approved.
 - Complete release qualification and documentation.
 

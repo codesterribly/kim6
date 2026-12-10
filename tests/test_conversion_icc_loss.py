@@ -25,7 +25,7 @@ class ConversionICCLossTests(unittest.TestCase):
         self.w.use_headless_image_reviews()
 
         self.ppm = self.w.ppm("input/colors.ppm")
-        self.source = self.w.path("input/colors.tif")
+        self.source = self.w.path("input/colors-source.tif")
         subprocess.run(
             [self.magick, str(self.ppm), "-profile", str(self.adobe), str(self.source)],
             check=True, capture_output=True, timeout=20,
@@ -45,6 +45,27 @@ class ConversionICCLossTests(unittest.TestCase):
         ).stdout
 
     def verify_rejection(self, extension, coder):
+        if extension == "tiff":
+            source = self.w.path("input/colors-source.png")
+
+            subprocess.run(
+                [
+                    self.magick,
+                    str(self.source),
+                    "PNG:" + str(source),
+                ],
+                check=True,
+                capture_output=True,
+                timeout=20,
+            )
+
+            self.assertEqual(
+                self.icc(source),
+                self.icc(self.source),
+            )
+
+            self.source = source
+            self.before = self.w.observe(source)
         if not any(
             re.search(r"^\s*" + coder + r"\*?\s", line)
             and len(line.split()) > 2
@@ -62,15 +83,51 @@ class ConversionICCLossTests(unittest.TestCase):
         )
         self.assertFalse(self.icc(fake_output), "injected output must lack ICC")
 
-        self.w.respond_to(
-            "magick", str(self.source),
-            {"output_base64": base64.b64encode(fake_output.read_bytes()).decode("ascii")},
+        self.w.inject_conversion_encoder(
+            self.source,
+            output_base64=base64.b64encode(
+                fake_output.read_bytes()
+            ).decode("ascii"),
         )
         destination = self.source.with_suffix(f".{extension}")
         result = self.w.python_action("kim_convert.py", "--format", extension, "--", self.source)
 
-        self.assertNotEqual(result.returncode, 0, "silent ICC loss must fail conversion")
-        self.assertFalse(destination.exists(), "ICC-less conversion must not be published")
+        faults = self.w.conversion_encoder_faults()
+
+        self.assertEqual(len(faults), 1, result.events)
+
+        self.assertEqual(
+            Path(faults[0]["source"]),
+            self.source,
+        )
+
+        self.assertEqual(faults[0]["status"], 0)
+
+        if extension in ("jpg", "png"):
+            # These qualified paths can restore a missing
+            # compatible profile before publication.
+            self.assertEqual(
+                result.returncode, 0,
+                (result.stderr, result.events),
+            )
+
+            self.assertTrue(destination.is_file())
+
+            self.assertEqual(
+                self.icc(destination),
+                self.icc(self.source),
+                "Restored ICC must exactly match the source profile",
+            )
+        else:
+            self.assertNotEqual(
+                result.returncode, 0,
+                "Silent ICC loss must fail conversion",
+            )
+
+            self.assertFalse(
+                destination.exists(),
+                "ICC-less conversion must not be published",
+            )
         self.assertEqual(self.w.observe(self.source), self.before)
         self.assertFalse(list(self.w.root.rglob(".kimng-stage.*")))
 
@@ -84,18 +141,165 @@ class ConversionICCLossTests(unittest.TestCase):
         self.verify_rejection("heif", "HEIC")
 
 
-    def test_png_encoder_dropping_icc_fails_closed(self):
+    def test_png_encoder_dropping_icc_restores_exact_profile(self):
         self.verify_rejection("png", "PNG")
 
     def test_webp_encoder_dropping_icc_fails_closed(self):
         self.verify_rejection("webp", "WEBP")
 
 
-    def test_jpeg_encoder_dropping_icc_fails_closed(self):
+    def test_jpeg_encoder_dropping_icc_restores_exact_profile(self):
         self.verify_rejection("jpg", "JPEG")
 
     def test_jxl_encoder_dropping_icc_fails_closed(self):
-        self.verify_rejection("jxl", "JXL")
+        from unittest.mock import patch
+        import kim_image_encoding as encoding
+        from kim_preview import build_plan
+
+        if not encoding.reference_jxl_available():
+            self.skipTest(
+                "Reference JPEG XL utilities unavailable"
+            )
+
+        original_profile = self.icc(self.source)
+
+        self.assertTrue(original_profile)
+
+        stage_directory = (
+            self.source.parent / ".kimng-stage.jxl-icc"
+        )
+
+        stage_directory.mkdir(mode=0o700)
+
+        try:
+            stripped = stage_directory / "stripped.png"
+            fake_jxl = stage_directory / "stripped.jxl"
+            decoded = stage_directory / "decoded.png"
+            target = stage_directory / "output.jxl"
+
+            subprocess.run(
+                [
+                    self.magick,
+                    str(self.source),
+                    "-strip",
+                    str(stripped),
+                ],
+                check=True,
+                capture_output=True,
+                timeout=30,
+            )
+
+            subprocess.run(
+                [
+                    shutil.which("cjxl"),
+                    str(stripped),
+                    str(fake_jxl),
+                    "-d", "0",
+                ],
+                check=True,
+                capture_output=True,
+                timeout=30,
+            )
+
+            subprocess.run(
+                [
+                    shutil.which("djxl"),
+                    str(fake_jxl),
+                    str(decoded),
+                ],
+                check=True,
+                capture_output=True,
+                timeout=30,
+            )
+
+            self.assertNotEqual(
+                self.icc(decoded),
+                original_profile,
+            )
+
+            config = {
+                "format": "jxl",
+                "jpeg_scan": "",
+                "jpeg_optimize": "false",
+                "bmp5": "false",
+                "strip_metadata": "false",
+                "background": "#FFFFFF",
+                "directory": str(self.source.parent),
+            }
+
+            plan = build_plan(
+                "convert",
+                "create",
+                [str(self.source)],
+                config=config,
+                seeds=[
+                    str(self.source.with_suffix(".jxl"))
+                ],
+            )
+
+            entry = plan["entries"][0]
+
+            self.assertEqual(
+                entry["status"], "change", entry
+            )
+
+            category = encoding.classify_conversion_entry(
+                entry, plan["config"]
+            )
+
+            real_run = encoding.reference_jxl_run
+            injected = []
+
+            def reference_run(arguments, timeout):
+                if Path(arguments[0]).name == "cjxl":
+                    output = Path(arguments[2])
+
+                    self.assertFalse(output.exists())
+
+                    shutil.copyfile(fake_jxl, output)
+                    injected.append(output)
+
+                    return subprocess.CompletedProcess(
+                        arguments,
+                        0,
+                        stdout=b"",
+                        stderr=b"",
+                    )
+
+                return real_run(arguments, timeout)
+
+            with patch.object(
+                encoding,
+                "reference_jxl_run",
+                side_effect=reference_run,
+            ):
+                with self.assertRaisesRegex(
+                    ValueError,
+                    r"(?i)(ICC|profile|color|pixel|lossless)",
+                ):
+                    encoding.encode_reviewed_conversion_entry(
+                        entry,
+                        target,
+                        plan["config"],
+                        category=category,
+                    )
+
+            self.assertEqual(
+                len(injected), 1,
+                "The reference encoder fault must be exercised",
+            )
+
+            self.assertFalse(
+                self.source.with_suffix(".jxl").exists()
+            )
+
+            self.assertEqual(
+                self.w.observe(self.source),
+                self.before,
+            )
+
+        finally:
+            shutil.rmtree(stage_directory)
 
     def test_gif_encoder_dropping_icc_fails_closed(self):
         self.verify_rejection("gif", "GIF")

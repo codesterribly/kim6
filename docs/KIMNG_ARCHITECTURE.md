@@ -971,6 +971,74 @@ container verification or publication authorization.
 Choose cache and process ownership based on actual consumers,
 not speculative future reuse.
 
+### Codec execution and verification reuse
+
+- Prefer qualified compressed-domain operations and native
+  codec facilities over unnecessary full-image rasterization.
+
+- Reversible JPEG recompression into JPEG XL must establish
+  exact reconstruction of the complete staged JPEG byte
+  stream before claiming original JPEG preservation.
+  Encoder success alone is insufficient.
+
+- Direct recompression must independently establish supported
+  output container properties, stored geometry, sample depth,
+  channel semantics, orientation and required color behavior.
+
+- If direct recompression cannot satisfy the operation's
+  preservation contract, use the qualified primary-image
+  raster path where permitted by the reviewed operation.
+  Cancellation and source identity failures must never
+  authorize fallback.
+
+- Temporary codec inputs must use protected, identity-bound
+  source access and bounded private staging. External codecs
+  must not reopen original source paths when that would
+  compromise protected inspection guarantees.
+
+- Disposable intermediate image compression is a processing
+  decision, not a user-facing output-quality decision.
+  Avoid expensive intermediate compression unless measured
+  storage, memory or resource constraints justify it.
+
+- Lossless encoder effort may trade processing time against
+  output size, but must not change decoded pixel fidelity.
+  Lossy quality, sample depth, alpha handling and metadata
+  policies must not be silently weakened for performance.
+
+- Successful output verification may be reused within the
+  individual execution lifecycle when bound to the exact
+  verified output identity and compatible semantic contract.
+
+- Reuse an already verified decoded representation for
+  geometry, channel, sample-depth, pixel-equivalence and ICC
+  checks where those observations are sufficient.
+
+- A material change to staged output invalidates observations
+  affected by that change. Metadata restoration, reencoding
+  or replacement must receive the applicable renewed checks.
+
+- Do not introduce global output-verification success caches,
+  unbounded retained rasters or unchecked verification bypasses.
+
+- Verification reuse does not replace source identity checks,
+  reviewed destination validation or collision-safe publication.
+
+- Qualify performance through the actual production execution
+  path, including required preparation and verification.
+  Isolated codec measurements establish opportunities but
+  do not establish achieved application-level improvements.
+
+- Record execution time, subprocess count, output size,
+  preservation results and relevant processing-stage timing
+  when assessing substantial codec optimizations.
+
+- Report real processing stages through the existing shared
+  job infrastructure. Distinguish source validation, staging,
+  encoding, reconstruction, decoding, verification and
+  publication where applicable. Batch percentages must reflect
+  actual completed work, not invented codec progress.
+
 ### Performance campaign sequencing
 
 - A06-018 MUST establish correctness and identify shared
@@ -1563,6 +1631,69 @@ independent of reported decoded frame counts.
 
 Specialized HEIC, JPEG, HDR, animation, SVG and multipage
 representations retain their distinct processing contracts.
+
+### Stored geometry and displayed orientation
+
+Image geometry observations must distinguish:
+
+- Stored encoded sample dimensions.
+- Container or EXIF orientation metadata.
+- Displayed dimensions after orientation is applied.
+- Whether a decoded intermediate retains orientation metadata
+  or has already normalized its pixels.
+
+Orientation values that exchange the horizontal and vertical
+axes change displayed dimensions without necessarily changing
+stored dimensions.
+
+A decoder that correctly applies orientation must not be
+rejected merely because its output dimensions differ from
+the original stored sample dimensions.
+
+Conversely, matching dimensions alone do not establish
+correct orientation. Mirroring, rotation and normalization
+semantics must also be verified where relevant.
+
+Review, preview, conversion, output verification and subsequent
+use of a generated image as an input must agree on the
+geometry contract appropriate to each representation.
+
+Avoid applying orientation twice to already normalized
+raster representations.
+
+Reference JPEG XL processing must distinguish reversible
+JPEG reconstruction from pixel decoding. Exact reconstructed
+JPEG bytes retain original stored geometry and orientation,
+whereas a decoded PNG may contain orientation-normalized
+pixels with exchanged dimensions.
+
+### Layered document input and output boundaries
+
+Support for reading an image document does not imply support
+for generating, editing or rewriting its native document format.
+
+Qualified layered document input may expose a rendered composite
+to compatible image operations without preserving the editable
+document structure in derivative outputs.
+
+Reuse shared protected source inspection, normalization,
+preview, review, encoding and publication infrastructure.
+
+Composite preparation must establish trustworthy dimensions,
+transparency, color interpretation and applicable sample depth.
+Unsupported or ambiguous document representations must fail
+closed rather than produce an unverified composite.
+
+Review must disclose flattening and the loss of editable
+structures where applicable, including layers, masks, text,
+channels, document effects and other application-specific data.
+
+PSD-specific restrictions remain in force. GIMP XCF input
+support is approved future functionality and is not established
+as a fully qualified runtime capability by this architecture.
+
+Native PSD, PSB and XCF generation and editable-document
+modification remain outside the approved output scope.
 
 ### SVG ownership
 

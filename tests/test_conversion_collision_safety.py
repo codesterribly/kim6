@@ -37,10 +37,6 @@ class ConversionCollisionSafetyTests(unittest.TestCase):
         self.w.use_real_conversion()
         self.w.use_real_mv()
         self.w.respond_to("exiftool", "-ICC_Profile", {"stdout": ""})
-        self.w.respond(
-            "magick",
-            output_base64=base64.b64encode(source.read_bytes()).decode(),
-        )
 
         result = self.w.python_action(
             "kim_convert.py", "--format", "jpg",
@@ -60,11 +56,6 @@ class ConversionCollisionSafetyTests(unittest.TestCase):
         self.w.use_real_mv()
         self.w.respond_to("exiftool", "-ICC_Profile", {"stdout": ""})
 
-        reference = self.w.jpeg(".control/reference.jpg")
-        self.w.respond(
-            "magick",
-            output_base64=base64.b64encode(reference.read_bytes()).decode(),
-        )
 
         result = self.w.python_action("kim_convert.py", "--format", "jpg", "--", source)
 
@@ -98,7 +89,12 @@ class ConversionCollisionSafetyTests(unittest.TestCase):
         self.w.use_real_conversion()
         self.w.respond_to("exiftool", "-ICC_Profile", {"stdout": ""})
 
-        result = self.w.python_action("kim_convert.py", "--format", "jpg", "--", source)
+        result = self.w.python_action(
+            "kim_convert.py",
+            "--format", "jpg",
+            "--jpeg-baseline",
+            "--", source,
+        )
 
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertTrue(self.w.path("input/photo_2.jpg").is_file())
