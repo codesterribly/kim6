@@ -14,12 +14,12 @@ import json
 import os
 from pathlib import Path
 import shutil
-import subprocess
+import struct
 import sys
 import tempfile
 
 from kim_preview import identity, inspection_path
-from kim_process import run_process
+from kim_process import checkpoint, run_process
 
 
 SUPPORTED_OPS = {
@@ -254,12 +254,118 @@ def inspect_jpeg_header(path: str | Path) -> JpegHeaderInfo | None:
     return _parse_jpeg_header_bytes(b"".join(chunks))
 
 
-def read_exif_orientation(path: str | Path) -> tuple[int, bool]:
-    """Read numeric EXIF Orientation (1..8) via O_NOATIME stdin; return (value, present)."""
-    tool = shutil.which("exiftool")
-    if not tool:
-        return 1, False
+def _exif_ifd0_has_chained_ifd(exif_payload: bytes) -> bool:
+    """Return True if a validated Exif\\x00\\x00 IFD0 chains to IFD1 or a SubIFD."""
+    tiff = exif_payload[6:]
+    endian = "<" if tiff[:2] == b"II" else ">"
+    offset = struct.unpack_from(endian + "I", tiff, 4)[0]
+    count = struct.unpack_from(endian + "H", tiff, offset)[0]
+    next_ifd = struct.unpack_from(endian + "I", tiff, offset + 2 + count * 12)[0]
+    if next_ifd != 0:
+        return True
+    for index in range(count):
+        tag = struct.unpack_from(endian + "H", tiff, offset + 2 + index * 12)[0]
+        if tag == 330:  # SubIFDs
+            return True
+    return False
+
+
+def _jpeg_orientation_from_bytes(data: bytes) -> tuple[int, bool] | None:
+    """Derive EXIF orientation using existing JPEG/EXIF parsers, or None if uncertain.
+
+    Uncertain, duplicate, malformed, IFD1-only, or trailing-without-primary-EXIF
+    containers return None so callers retain qualified ExifTool inspection.
+    """
+    if not data.startswith(b"\xff\xd8"):
+        return None
+    from kim_jpeg_gainmap import EXIF, GainMapError, scan
+    from kim_jpeg_webp_metadata import UnsafeImage, orientation_from_exif
+
+    try:
+        end, segments = scan(data)
+    except GainMapError:
+        return None
+
+    exif_segs = []
+    for seg in segments:
+        if seg.marker != 0xE1:
+            continue
+        seg_data = data[seg.payload:seg.end]
+        if seg_data.startswith(EXIF):
+            exif_segs.append(seg_data)
+        elif seg_data[:4].lower() == b"exif":
+            return None
+
+    if len(exif_segs) > 1:
+        return None
+
+    has_trailer = end < len(data)
+    if not exif_segs:
+        return None if has_trailer else (1, False)
+
+    exif_payload = exif_segs[0]
+    try:
+        orient = orientation_from_exif(exif_payload)
+    except UnsafeImage:
+        return None
+
+    if orient is not None:
+        return orient, True
+
+    if has_trailer or _exif_ifd0_has_chained_ifd(exif_payload):
+        return None
+    return 1, False
+
+
+def _read_bounded_fd_bytes(fd: int, limit: int) -> bytes | None:
+    """Read a regular descriptor up to limit while verifying stat invariance."""
+    before = os.fstat(fd)
+    if before.st_size > limit:
+        return None
+    if os.pread(fd, 2, 0) != b"\xff\xd8":
+        return None
+    chunks = []
+    total = 0
+    while True:
+        chunk = os.read(fd, 1024 * 1024)
+        if not chunk:
+            break
+        total += len(chunk)
+        if total > limit:
+            return None
+        chunks.append(chunk)
+    after = os.fstat(fd)
+    if (
+        (after.st_dev, after.st_ino, after.st_size, after.st_mtime_ns, after.st_ctime_ns)
+        != (before.st_dev, before.st_ino, before.st_size, before.st_mtime_ns, before.st_ctime_ns)
+        or total != before.st_size
+    ):
+        return None
+    return b"".join(chunks)
+
+
+def read_exif_orientation(
+    path: str | Path, *, data: bytes | None = None
+) -> tuple[int, bool]:
+    """Read numeric EXIF Orientation (1..8) via O_NOATIME; return (value, present)."""
+    if data is not None:
+        observed = _jpeg_orientation_from_bytes(data)
+        if observed is not None:
+            return observed
+
+    from kim_jpeg_gainmap import LIMIT
+
     with inspection_path(str(path)) as (_, fd):
+        if data is None:
+            blob = _read_bounded_fd_bytes(fd, LIMIT)
+            if blob is not None:
+                observed = _jpeg_orientation_from_bytes(blob)
+                if observed is not None:
+                    return observed
+            os.lseek(fd, 0, os.SEEK_SET)
+        tool = shutil.which("exiftool")
+        if not tool:
+            return 1, False
         completed = run_process(
             [tool, "-s3", "-n", "-EXIF:Orientation", "--", "-"],
             stdin=fd, timeout=30,
@@ -399,7 +505,7 @@ def plan_lossless_transform(path: str | Path, operation: str, angle: str = "", *
                             "ImageMagick and ExifTool."
                         )
 
-                    exif_orientation, _ = read_exif_orientation(source)
+                    exif_orientation, _ = read_exif_orientation(source, data=data)
 
                     width, height = header.width, header.height
 
@@ -535,7 +641,17 @@ def plan_lossless_transform(path: str | Path, operation: str, angle: str = "", *
             mcu_width=header.mcu_width, mcu_height=header.mcu_height, sampling=header.sampling,
         )
 
-    exif_orient, _present = read_exif_orientation(source)
+    data = None
+    read_error = None
+    if inspect_preservation:
+        from kim_jpeg_gainmap import GainMapError, protected_read
+
+        try:
+            data = protected_read(source)
+        except (GainMapError, ValueError) as exc:
+            read_error = exc
+
+    exif_orient, _present = read_exif_orientation(source, data=data)
     composed = compose_transform(canonical, exif_orient)
     swaps = composed in SWAPS_DIMENSIONS
     target_w = header.height if swaps else header.width
@@ -546,13 +662,13 @@ def plan_lossless_transform(path: str | Path, operation: str, angle: str = "", *
     if inspect_preservation:
         from kim_jpeg_gainmap import (
             GainMapError,
-            protected_read,
             plan as plan_gainmap,
         )
         from kim_samsung_sef import inspect_descriptive_sef_candidate
 
         try:
-            data = protected_read(source)
+            if read_error is not None:
+                raise read_error
 
             descriptive_sef = inspect_descriptive_sef_candidate(
                 source, data=data
@@ -743,6 +859,15 @@ def plan_lossless_transform(path: str | Path, operation: str, angle: str = "", *
     )
 
 
+def _run_owned_stdin_bytes(command: list[str], payload: bytes, *, timeout: float):
+    """Run an owned subprocess with in-memory bytes via an unlinked temp stream."""
+    checkpoint()
+    with tempfile.TemporaryFile() as stream:
+        stream.write(payload)
+        stream.seek(0)
+        return run_process(command, stdin=stream, timeout=timeout)
+
+
 def _transform_embedded_thumbnail(thumb_bytes: bytes, composed_op: str) -> bytes | None:
     """Transform an embedded EXIF JPEG thumbnail losslessly or via ImageMagick fallback."""
     orig_hdr = _parse_jpeg_header_bytes(thumb_bytes)
@@ -758,12 +883,10 @@ def _transform_embedded_thumbnail(thumb_bytes: bytes, composed_op: str) -> bytes
     jpegtran = shutil.which("jpegtran")
     t_args = D4_JPEGTRAN_ARGS.get(composed_op, ())
     if jpegtran and t_args:
-        jt = subprocess.run(
+        jt = _run_owned_stdin_bytes(
             [jpegtran, "-copy", "none", "-perfect", *t_args],
-            input=thumb_bytes,
-            capture_output=True,
+            thumb_bytes,
             timeout=20,
-            check=False,
         )
         if jt.returncode == 0 and jt.stdout.startswith(b"\xff\xd8"):
             transformed = jt.stdout
@@ -772,12 +895,10 @@ def _transform_embedded_thumbnail(thumb_bytes: bytes, composed_op: str) -> bytes
         magick = shutil.which("magick")
         m_args = _D4_MAGICK_THUMB_ARGS.get(composed_op, ())
         if magick and m_args:
-            mg = subprocess.run(
+            mg = _run_owned_stdin_bytes(
                 [magick, "jpeg:-", *m_args, "-strip", "-quality", "85", "jpeg:-"],
-                input=thumb_bytes,
-                capture_output=True,
+                thumb_bytes,
                 timeout=30,
-                check=False,
             )
             if mg.returncode == 0 and mg.stdout.startswith(b"\xff\xd8"):
                 transformed = mg.stdout
@@ -1336,8 +1457,9 @@ def run_source_read(source: str | Path, command: list[str]) -> int:
     """Run command with source attached on stdin via O_NOATIME."""
     if not command:
         return 2
+    checkpoint()
     with inspection_path(str(source)) as (_, fd):
-        completed = subprocess.run(command, stdin=fd, check=False)
+        completed = run_process(command, stdin=fd, stdout=None, stderr=None)
     return completed.returncode
 
 

@@ -377,20 +377,125 @@ def copy_protected_jxl(source, expected_identity, destination):
     checkpoint()
 
 
-def inspect_reference_jxl(
-    source, timeout, *, include_orientation=False
-):
-    require_reference_jxl()
+from typing import NamedTuple as _NamedTuple
 
-    result = reference_jxl_run(
-        ["jxlinfo", str(source)], timeout
+
+class _JxlInfo(_NamedTuple):
+    width: int
+    height: int
+    depth: int
+    channels: str
+    orientation: int
+    has_icc: bool
+    icc_colorspace: str
+    has_jbrd: bool
+    has_metadata_boxes: bool
+
+
+_JXL_NON_METADATA_BOXES = frozenset({
+    "JXL ", "ftyp", "jxll", "jxlc", "jxlp", "jbrd",
+})
+
+
+def _validate_icc_profile_header(profile):
+    """Return the 4-byte ICC color space signature if structurally valid, else None."""
+    if (
+        not isinstance(profile, (bytes, bytearray))
+        or len(profile) < 128
+        or profile[36:40] != b"acsp"
+        or int.from_bytes(profile[:4], "big") != len(profile)
+    ):
+        return None
+    return bytes(profile[16:20])
+
+
+def _jpeg_sof_channel_family_from_bytes(data):
+    """Return 'RGB' or 'Grayscale' from JPEG SOF component count, or None."""
+    if len(data) < 4 or data[:2] != b"\xff\xd8":
+        return None
+    offset = 2
+    size = len(data)
+    while offset + 2 <= size:
+        while offset < size and data[offset] == 0xFF:
+            offset += 1
+        if offset >= size:
+            break
+        marker = data[offset]
+        offset += 1
+        if marker in (0x00, 0x01, 0xD8) or 0xD0 <= marker <= 0xD7:
+            continue
+        if marker in (0xD9, 0xDA):
+            break
+        if offset + 2 > size:
+            break
+        seg_len = int.from_bytes(data[offset:offset + 2], "big")
+        if seg_len < 2 or offset + seg_len > size:
+            break
+        if marker in (0xC0, 0xC1, 0xC2, 0xC9, 0xCA):
+            payload = data[offset + 2:offset + seg_len]
+            if len(payload) < 6:
+                return None
+            ncomp = payload[5]
+            if ncomp == 1:
+                return "Grayscale"
+            if ncomp == 3:
+                return "RGB"
+            return None
+        offset += seg_len
+    return None
+
+
+def _inspect_jpeg_channel_family(source, expected_identity):
+    """Read JPEG SOF channel family via protected O_NOATIME descriptor."""
+    import os
+    from kim_process import (
+        checkpoint, check_source,
+        open_inspection_fd, source_token,
     )
 
-    output = (
-        result.stdout + bytes([10]) + result.stderr
-    ).decode("utf-8", errors="replace")
+    expected_identity = tuple(expected_identity)
+    checkpoint()
+    check_source(source, expected_identity)
 
-    if "JPEG XL animation," in output:
+    limit = 4 * 1024 * 1024
+    chunks = []
+    total = 0
+    family = None
+
+    with os.fdopen(open_inspection_fd(source), "rb") as stream:
+        if source_token(os.fstat(stream.fileno())) != expected_identity:
+            raise ValueError("Source changed before JPEG header inspection")
+
+        while total < limit:
+            checkpoint()
+            chunk = stream.read(min(65536, limit - total))
+            if not chunk:
+                break
+            chunks.append(chunk)
+            total += len(chunk)
+            if len(chunks) == 1 and not chunk.startswith(b"\xff\xd8"):
+                break
+            family = _jpeg_sof_channel_family_from_bytes(b"".join(chunks))
+            if family is not None:
+                break
+
+        if source_token(os.fstat(stream.fileno())) != expected_identity:
+            raise ValueError("Source changed during JPEG header inspection")
+
+    check_source(source, expected_identity)
+    if family is None and chunks:
+        family = _jpeg_sof_channel_family_from_bytes(b"".join(chunks))
+    return family
+
+
+def _parse_jxlinfo_output(output):
+    """Parse jxlinfo (-v) stdout+stderr into a validated _JxlInfo observation."""
+    lines = [line.strip() for line in output.splitlines() if line.strip()]
+
+    if (
+        "JPEG XL animation," in output
+        or any(line == "have_animation: 1" for line in lines)
+    ):
         raise ValueError(
             "Animated JPEG XL is not qualified "
             "for still-image conversion"
@@ -398,9 +503,7 @@ def inspect_reference_jxl(
 
     records = []
 
-    for line in output.splitlines():
-        line = line.strip()
-
+    for line in lines:
         if not line.startswith("JPEG XL image,"):
             continue
 
@@ -460,9 +563,8 @@ def inspect_reference_jxl(
         )
 
     color_records = [
-        line.strip()
-        for line in output.splitlines()
-        if line.strip().startswith("Color space:")
+        line for line in lines
+        if line.startswith("Color space:")
     ]
 
     if (
@@ -477,11 +579,18 @@ def inspect_reference_jxl(
             "additional qualification"
         )
 
+    color_line = color_records[0]
+    has_icc = "icc profile" in color_line.lower()
+    icc_colorspace = ""
+    if has_icc:
+        cs_match = re.search(r'color space:\s*"([^"]{1,8})"', color_line)
+        if cs_match is not None:
+            icc_colorspace = cs_match.group(1)
+
     orientation = 1
     orientation_lines = [
-        line.strip()
-        for line in output.splitlines()
-        if line.strip().startswith("Orientation:")
+        line for line in lines
+        if line.startswith("Orientation:")
     ]
 
     if orientation_lines:
@@ -498,85 +607,429 @@ def inspect_reference_jxl(
 
         orientation = int(match.group(1))
 
+    has_jbrd = any(
+        line == "JPEG bitstream reconstruction data available"
+        for line in lines
+    )
+
+    has_metadata_boxes = False
+    for line in lines:
+        if line.startswith("box:"):
+            box_match = re.match(r'box:\s+type:\s+"(.{4})"', line)
+            if (
+                box_match is None
+                or box_match.group(1) not in _JXL_NON_METADATA_BOXES
+            ):
+                has_metadata_boxes = True
+                break
+        elif "metadata:" in line.lower():
+            has_metadata_boxes = True
+            break
+
+    return _JxlInfo(
+        width=width,
+        height=height,
+        depth=depth,
+        channels=channels,
+        orientation=orientation,
+        has_icc=has_icc,
+        icc_colorspace=icc_colorspace,
+        has_jbrd=has_jbrd,
+        has_metadata_boxes=has_metadata_boxes,
+    )
+
+
+def _inspect_reference_jxl_info(source, timeout):
+    require_reference_jxl()
+
+    result = reference_jxl_run(
+        ["jxlinfo", "-v", str(source)], timeout
+    )
+
+    output = (
+        result.stdout + bytes([10]) + result.stderr
+    ).decode("utf-8", errors="replace")
+
+    return _parse_jxlinfo_output(output)
+
+
+def inspect_reference_jxl(
+    source, timeout, *, include_orientation=False
+):
+    info = _inspect_reference_jxl_info(source, timeout)
+
     if include_orientation:
-        return width, height, depth, channels, orientation
+        return (
+            info.width, info.height, info.depth,
+            info.channels, info.orientation,
+        )
 
-    return width, height, depth, channels
+    return info.width, info.height, info.depth, info.channels
 
 
-def decode_reference_jxl(source, expected_identity, destination, timeout):
+_JXL_PIPE_INSPECT_LIMIT = 16 * 1024 * 1024
+
+_PAM_CHANNEL_SPECS = {
+    "RGB": (3, "RGB"),
+    "RGB+Alpha": (4, "RGB_ALPHA"),
+    "Grayscale": (1, "GRAYSCALE"),
+    "Grayscale+Alpha": (2, "GRAYSCALE_ALPHA"),
+}
+
+
+def _descriptor_stamp(fd):
+    """Return a 9-field regular-file identity stamp for an open descriptor."""
+    import os
+    import stat
+
+    info = os.fstat(fd)
+
+    if not stat.S_ISREG(info.st_mode):
+        raise ValueError("Image inspection requires a regular file")
+
+    return (
+        info.st_dev,
+        info.st_ino,
+        info.st_size,
+        info.st_mtime_ns,
+        info.st_ctime_ns,
+        info.st_mode,
+        info.st_uid,
+        info.st_gid,
+        info.st_nlink,
+    )
+
+
+def _jxl_displayed_dimensions(info):
+    if info.orientation in (5, 6, 7, 8):
+        return info.height, info.width
+    return info.width, info.height
+
+
+def _verify_pam_file(
+    path, expected_width, expected_height, expected_depth, expected_channels
+):
+    """Verify uncompressed PAM header and exact raster byte length."""
+    spec = _PAM_CHANNEL_SPECS.get(expected_channels)
+    if spec is None or expected_depth not in (8, 16):
+        raise ValueError("Unsupported JPEG XL PAM verification contract")
+
+    expected_num_channels, expected_tupltype = spec
+    expected_maxval = 65535 if expected_depth == 16 else 255
+    bytes_per_sample = 2 if expected_depth == 16 else 1
+
+    path = Path(path)
+    if not path.is_file():
+        raise ValueError("JPEG XL decoder produced no PAM output")
+
+    fields = {}
+    with path.open("rb") as stream:
+        magic = stream.readline(64)
+        if magic.strip() != b"P7":
+            raise ValueError("Invalid PAM header from JPEG XL decoder")
+
+        header_bytes = len(magic)
+        found_endhdr = False
+        for _ in range(32):
+            line = stream.readline(256)
+            if not line:
+                break
+            header_bytes += len(line)
+            if header_bytes > 4096:
+                raise ValueError("Oversized PAM header from JPEG XL decoder")
+            stripped = line.strip()
+            if not stripped or stripped.startswith(b"#"):
+                continue
+            if stripped == b"ENDHDR":
+                found_endhdr = True
+                break
+            parts = stripped.decode("ascii", errors="strict").split(None, 1)
+            if len(parts) != 2:
+                raise ValueError("Malformed PAM header field")
+            fields[parts[0]] = parts[1].strip()
+
+        if not found_endhdr:
+            raise ValueError("Truncated PAM header from JPEG XL decoder")
+
+    try:
+        width = int(fields["WIDTH"])
+        height = int(fields["HEIGHT"])
+        num_channels = int(fields["DEPTH"])
+        maxval = int(fields["MAXVAL"])
+        tupltype = fields["TUPLTYPE"]
+    except (KeyError, ValueError) as exc:
+        raise ValueError("Incomplete PAM header from JPEG XL decoder") from exc
+
+    if (width, height) != (expected_width, expected_height):
+        raise ValueError(
+            "Decoded JPEG XL geometry mismatch "
+            f"(expected {expected_width}x{expected_height}, got {width}x{height})"
+        )
+
+    if maxval != expected_maxval:
+        raise ValueError("JPEG XL decoder changed sample depth")
+
+    if (num_channels, tupltype) != (expected_num_channels, expected_tupltype):
+        raise ValueError("JPEG XL decoder changed channel semantics")
+
+    expected_size = (
+        header_bytes
+        + expected_width * expected_height * expected_num_channels * bytes_per_sample
+    )
+    actual_size = path.stat().st_size
+    if actual_size != expected_size:
+        raise ValueError(
+            "Decoded JPEG XL pixel buffer size mismatch "
+            f"(expected {expected_size}, got {actual_size})"
+        )
+
+
+def _inspect_protected_jxl_header(source, expected_identity, timeout):
+    """Inspect a protected JXL file's header with bounded identity-keyed caching.
+
+    Uses an in-memory anonymous memfd (<= 16 MiB) fed from the open O_NOATIME
+    descriptor so jxlinfo never touches source atime or creates disk copies.
+    Files > 16 MiB fall back to bounded private staging via copy_protected_jxl.
+    """
+    import os
     import tempfile
+    from kim_process import (
+        checkpoint, check_source, open_inspection_fd,
+        run_process, source_token,
+    )
+
+    require_reference_jxl()
+    source = Path(source)
+    expected_identity = tuple(expected_identity)
+
+    checkpoint()
+    check_source(source, expected_identity)
+
+    fd = open_inspection_fd(source)
+    try:
+        if source_token(os.fstat(fd)) != expected_identity:
+            raise ValueError("JPEG XL source changed before header inspection")
+
+        stamp = _descriptor_stamp(fd)
+        header = os.pread(fd, 12, 0)
+        if not is_jxl_signature(header):
+            raise ValueError("Invalid JPEG XL signature")
+
+        with _IMAGE_OBSERVATION_LOCK:
+            cached = _JXL_OBSERVATIONS.get(stamp)
+            if cached is not None:
+                _JXL_OBSERVATIONS.move_to_end(stamp)
+
+        if cached is not None:
+            if _descriptor_stamp(fd) != stamp:
+                raise ValueError("JPEG XL source changed during header inspection")
+            os.close(fd)
+            fd = -1
+            check_source(source, expected_identity)
+            checkpoint()
+            return cached
+
+        file_size = stamp[2]
+        if file_size > 1024 ** 3:
+            raise ValueError("JPEG XL source exceeds the staging limit")
+
+        info = None
+        if file_size <= _JXL_PIPE_INSPECT_LIMIT and hasattr(os, "memfd_create"):
+            mfd = -1
+            try:
+                mfd = os.memfd_create("kimng-jxlinfo", os.MFD_CLOEXEC)
+            except OSError:
+                mfd = -1
+
+            if mfd >= 0:
+                with os.fdopen(mfd, "wb+") as mem_stream:
+                    remaining = file_size
+                    offset = 0
+                    while remaining:
+                        checkpoint()
+                        chunk = os.pread(fd, min(1024 ** 2, remaining), offset)
+                        if not chunk:
+                            raise ValueError("JPEG XL source truncated during inspection")
+                        mem_stream.write(chunk)
+                        offset += len(chunk)
+                        remaining -= len(chunk)
+
+                    if os.pread(fd, 1, offset):
+                        raise ValueError("JPEG XL source grew during inspection")
+
+                    if _descriptor_stamp(fd) != stamp:
+                        raise ValueError("JPEG XL source changed during inspection")
+
+                    os.close(fd)
+                    fd = -1
+
+                    mem_stream.flush()
+                    mem_stream.seek(0)
+                    checkpoint()
+                    result = run_process(
+                        ["jxlinfo", "-v", "/dev/stdin"],
+                        stdin=mem_stream,
+                        timeout=timeout,
+                    )
+                    checkpoint()
+
+                if result.returncode:
+                    raise ValueError(
+                        result.stderr.decode("utf-8", errors="replace").strip()[:1500]
+                        or "JPEG XL reference utility failed"
+                    )
+
+                output = (
+                    result.stdout + bytes([10]) + result.stderr
+                ).decode("utf-8", errors="replace")
+                info = _parse_jxlinfo_output(output)
+
+        if info is None:
+            os.close(fd)
+            fd = -1
+            with tempfile.TemporaryDirectory(
+                prefix="kimng-jxl-info."
+            ) as temporary:
+                staged = Path(temporary) / "source.jxl"
+                copy_protected_jxl(source, expected_identity, staged)
+                info = _inspect_reference_jxl_info(staged, timeout)
+    finally:
+        if fd >= 0:
+            os.close(fd)
+
+    check_source(source, expected_identity)
+    checkpoint()
+
+    with _IMAGE_OBSERVATION_LOCK:
+        _JXL_OBSERVATIONS[stamp] = info
+        _JXL_OBSERVATIONS.move_to_end(stamp)
+        while len(_JXL_OBSERVATIONS) > _IMAGE_OBSERVATION_LIMIT:
+            _JXL_OBSERVATIONS.popitem(last=False)
+
+    return info
+
+
+def _decode_reference_jxl_to_pam(
+    source,
+    expected_identity,
+    destination_pam,
+    timeout,
+    *,
+    icc_destination=None,
+    private_staged=False,
+):
+    """Decode a JXL file to verified uncompressed PAM (zero-copy via O_NOATIME stdin)."""
+    from kim_process import check_source, checkpoint
+
+    require_reference_jxl()
+    source = Path(source)
+    destination_pam = Path(destination_pam)
+
+    if private_staged:
+        checkpoint()
+        check_source(source, expected_identity)
+        info = _inspect_reference_jxl_info(source, timeout)
+        args = ["djxl", str(source), str(destination_pam)]
+        if icc_destination is not None:
+            args.append(f"--icc_out={icc_destination}")
+        reference_jxl_run(args, timeout)
+    else:
+        info = _inspect_protected_jxl_header(source, expected_identity, timeout)
+        args = ["djxl", "-", str(destination_pam)]
+        if icc_destination is not None:
+            args.append(f"--icc_out={icc_destination}")
+        result = run_protected_image_encoder(
+            source,
+            expected_identity,
+            args,
+            timeout=timeout,
+        )
+        if result.returncode:
+            raise ValueError(
+                result.stderr.decode("utf-8", errors="replace").strip()[:1500]
+                or "JPEG XL reference utility failed"
+            )
+
+    disp_width, disp_height = _jxl_displayed_dimensions(info)
+    _verify_pam_file(
+        destination_pam,
+        disp_width,
+        disp_height,
+        info.depth,
+        info.channels,
+    )
+    check_source(source, expected_identity)
+    return disp_width, disp_height, info
+
+
+def decode_reference_jxl(
+    source, expected_identity, destination, timeout, *, icc_destination=None
+):
     from kim_process import check_source, source_token
 
     require_reference_jxl()
 
-    if not protected_jxl_signature(source, expected_identity):
-        raise ValueError("Invalid JPEG XL signature")
+    info = _inspect_protected_jxl_header(source, expected_identity, timeout)
+    width, height = _jxl_displayed_dimensions(info)
+    depth = info.depth
+    channels = info.channels
 
     destination = Path(destination)
+    args = ["djxl", "-", str(destination)]
+    if icc_destination is not None:
+        args.append(f"--icc_out={icc_destination}")
 
-    with tempfile.TemporaryDirectory(
-        prefix=".kimng-jxl-input.",
-        dir=destination.parent,
-    ) as temporary:
-        staged = Path(temporary) / "source.jxl"
-
-        copy_protected_jxl(source, expected_identity, staged)
-
-        width, height, depth, channels, orientation = (
-            inspect_reference_jxl(
-                staged, timeout, include_orientation=True
-            )
+    result = run_protected_image_encoder(
+        source,
+        expected_identity,
+        args,
+        timeout=timeout,
+    )
+    if result.returncode:
+        raise ValueError(
+            result.stderr.decode("utf-8", errors="replace").strip()[:1500]
+            or "JPEG XL reference utility failed"
         )
 
-        # djxl applies orientation to decoded raster pixels.
-        if orientation in (5, 6, 7, 8):
-            width, height = height, width
+    records = inspect_protected_image(
+        destination,
+        source_token(destination.lstat()),
+        full_decode=True,
+        include_orientation=True,
+        timeout=timeout,
+    )
 
-        reference_jxl_run(
-            ["djxl", str(staged), str(destination)],
-            timeout,
+    if (
+        len(records) != 1
+        or records[0][:3] != ("PNG", width, height)
+        or records[0][3] not in ("Undefined", "TopLeft")
+    ):
+        raise ValueError(
+            "Decoded JPEG XL geometry or orientation mismatch "
+            f"(expected normalized PNG {width}x{height}, "
+            f"got {records!r})"
         )
 
-        records = inspect_protected_image(
-            destination,
-            source_token(destination.lstat()),
-            full_decode=True,
-            include_orientation=True,
-            timeout=timeout,
-        )
+    with destination.open("rb") as stream:
+        header = stream.read(29)
 
-        if (
-            len(records) != 1
-            or records[0][:3] != ("PNG", width, height)
-            or records[0][3] not in ("Undefined", "TopLeft")
-        ):
-            raise ValueError(
-                "Decoded JPEG XL geometry or orientation mismatch "
-                f"(expected normalized PNG {width}x{height}, "
-                f"got {records!r})"
-            )
+    if (
+        len(header) != 29
+        or header[:8] != bytes.fromhex("89504e470d0a1a0a")
+        or header[12:16] != b"IHDR"
+        or header[24] != depth
+    ):
+        raise ValueError("JPEG XL decoder changed sample depth")
 
-        with destination.open("rb") as stream:
-            header = stream.read(29)
+    allowed_types = {
+        "RGB": {2},
+        "RGB+Alpha": {6},
+        "Grayscale": {0},
+        "Grayscale+Alpha": {4},
+    }
 
-        if (
-            len(header) != 29
-            or header[:8] != bytes.fromhex("89504e470d0a1a0a")
-            or header[12:16] != b"IHDR"
-            or header[24] != depth
-        ):
-            raise ValueError("JPEG XL decoder changed sample depth")
-
-        allowed_types = {
-            "RGB": {2},
-            "RGB+Alpha": {6},
-            "Grayscale": {0},
-            "Grayscale+Alpha": {4},
-        }
-
-        if header[25] not in allowed_types[channels]:
-            raise ValueError("JPEG XL decoder changed channel semantics")
+    if header[25] not in allowed_types[channels]:
+        raise ValueError("JPEG XL decoder changed channel semantics")
 
     check_source(source, expected_identity)
     return width, height
@@ -618,97 +1071,168 @@ def encode_reference_jxl(
     ) as temporary:
         workspace = Path(temporary)
         raster = workspace / "source.png"
-        decoded = workspace / "verified.png"
+        decoded_pam = workspace / "verified.pam"
+        verified_icc_path = workspace / "verified.icc"
 
         if direct_jpeg_observation is not None and not background_flags:
-            stage("Preparing lossless JPEG recompression")
-            staged_jpeg = workspace / "source.jpg"
-            reconstructed = workspace / "reconstructed.jpg"
-            candidate = workspace / "direct.jxl"
+            obs_tuple = tuple(direct_jpeg_observation)
+            if len(obs_tuple) == 4:
+                obs_width, obs_height, obs_orientation, expected_channels = obs_tuple
+            elif len(obs_tuple) == 3:
+                obs_width, obs_height, obs_orientation = obs_tuple
+                expected_channels = None
+            else:
+                raise ValueError("Invalid direct JPEG observation")
 
-            copy_protected_jxl(
-                source, expected_identity, staged_jpeg
+            profile_model = (
+                _validate_icc_profile_header(source_profile)
+                if source_profile
+                else None
+            )
+            direct_color_eligible = (
+                not source_profile
+                or (
+                    profile_model in (b"RGB ", b"GRAY")
+                    and (
+                        expected_channels is None
+                        or (expected_channels == "RGB" and profile_model == b"RGB ")
+                        or (expected_channels == "Grayscale" and profile_model == b"GRAY")
+                    )
+                )
             )
 
-            direct_verified = False
+            if direct_color_eligible:
+                stage("Preparing lossless JPEG recompression")
+                staged_jpeg = workspace / "source.jpg"
+                reconstructed = workspace / "reconstructed.jpg"
+                candidate = workspace / "direct.jxl"
+                direct_icc_path = workspace / "direct.icc"
 
-            try:
-                stage("Recompressing JPEG losslessly")
-                reference_jxl_run(
-                    [
-                        "cjxl", str(staged_jpeg), str(candidate),
-                        "-d", "0", "-e", "3",
-                        "--lossless_jpeg=1",
-                    ],
-                    timeout,
+                copy_protected_jxl(
+                    source, expected_identity, staged_jpeg
                 )
 
-                stage("Verifying exact JPEG reconstruction")
-                identity = source_token(candidate.lstat())
+                direct_verified = False
+                verified_direct_profile = b""
 
-                width, height, depth, channels, orientation = (
-                    inspect_reference_jxl(
-                        candidate,
+                try:
+                    stage("Recompressing JPEG losslessly")
+                    reference_jxl_run(
+                        [
+                            "cjxl", str(staged_jpeg), str(candidate),
+                            "-d", "0", "-e", "3",
+                            "--lossless_jpeg=1",
+                        ],
                         timeout,
-                        include_orientation=True,
-                    )
-                )
-
-                if (
-                    (width, height, orientation)
-                    != tuple(direct_jpeg_observation)
-                    or depth != 8
-                    or channels not in ("RGB", "Grayscale")
-                ):
-                    raise ValueError(
-                        "Direct JPEG XL properties are not qualified"
                     )
 
-                reference_jxl_run(
-                    ["djxl", str(candidate), str(reconstructed)],
-                    timeout,
-                )
+                    stage("Verifying exact JPEG reconstruction")
+                    identity = source_token(candidate.lstat())
 
-                if staged_jpeg.stat().st_size != reconstructed.stat().st_size:
-                    raise ValueError("JPEG reconstruction size mismatch")
+                    info = _inspect_reference_jxl_info(candidate, timeout)
+                    width = info.width
+                    height = info.height
 
-                with (
-                    staged_jpeg.open("rb") as original_jpeg,
-                    reconstructed.open("rb") as rebuilt_jpeg,
-                ):
-                    while True:
-                        checkpoint()
-                        block = original_jpeg.read(1024 ** 2)
-                        if block != rebuilt_jpeg.read(1024 ** 2):
+                    if (
+                        (info.width, info.height, info.orientation)
+                        != (obs_width, obs_height, obs_orientation)
+                        or info.depth != 8
+                        or not info.has_jbrd
+                        or info.channels not in ("RGB", "Grayscale")
+                        or (
+                            expected_channels is not None
+                            and info.channels != expected_channels
+                        )
+                    ):
+                        raise ValueError(
+                            "Direct JPEG XL properties are not qualified"
+                        )
+
+                    if source_profile:
+                        expected_icc_cs = (
+                            "RGB " if info.channels == "RGB" else "GRAY"
+                        )
+                        if (
+                            not info.has_icc
+                            or info.icc_colorspace != expected_icc_cs
+                            or profile_model != expected_icc_cs.encode("ascii")
+                        ):
                             raise ValueError(
-                                "JPEG reconstruction differs from original"
+                                "Direct JPEG XL color encoding does not match source ICC"
                             )
-                        if not block:
-                            break
+                    elif info.has_icc:
+                        raise ValueError(
+                            "Direct JPEG XL unexpectedly introduced an ICC profile"
+                        )
 
-                check_source(candidate, identity)
-                direct_verified = True
+                    reference_jxl_run(
+                        ["djxl", str(candidate), str(reconstructed)],
+                        timeout,
+                    )
 
-            except ProcessCancelled:
-                raise
-            except ValueError:
-                # Unsupported JPEG reconstruction falls back to the
-                # qualified primary-image raster conversion.
-                checkpoint()
+                    if staged_jpeg.stat().st_size != reconstructed.stat().st_size:
+                        raise ValueError("JPEG reconstruction size mismatch")
 
-            if direct_verified:
-                check_source(source, expected_identity)
-                import os
+                    with (
+                        staged_jpeg.open("rb") as original_jpeg,
+                        reconstructed.open("rb") as rebuilt_jpeg,
+                    ):
+                        while True:
+                            checkpoint()
+                            block = original_jpeg.read(1024 ** 2)
+                            if block != rebuilt_jpeg.read(1024 ** 2):
+                                raise ValueError(
+                                    "JPEG reconstruction differs from original"
+                                )
+                            if not block:
+                                break
 
-                os.link(candidate, destination)
-                candidate.unlink()
-                return (
-                    source_token(destination.lstat()),
-                    (width, height),
-                    b"",
-                )
+                    if source_profile:
+                        stage("Verifying embedded color profile")
+                        reference_jxl_run(
+                            [
+                                "djxl",
+                                str(candidate),
+                                "/dev/null",
+                                "--output_format=pam",
+                                f"--icc_out={direct_icc_path}",
+                            ],
+                            timeout,
+                        )
+                        if (
+                            not direct_icc_path.is_file()
+                            or direct_icc_path.read_bytes() != source_profile
+                        ):
+                            raise ValueError(
+                                "Direct JPEG XL failed exact display ICC retention"
+                            )
+                        verified_direct_profile = source_profile
 
-            stage("Preparing primary-image raster fallback")
+                    check_source(candidate, identity)
+                    direct_verified = True
+
+                except ProcessCancelled:
+                    raise
+                except ValueError:
+                    # Unsupported JPEG reconstruction falls back to the
+                    # qualified primary-image raster conversion.
+                    # Source identity failures never authorize fallback.
+                    checkpoint()
+                    check_source(source, expected_identity)
+
+                if direct_verified:
+                    check_source(source, expected_identity)
+                    import os
+
+                    os.link(candidate, destination)
+                    candidate.unlink()
+                    return (
+                        source_token(destination.lstat()),
+                        (width, height),
+                        verified_direct_profile,
+                    )
+
+                stage("Preparing primary-image raster fallback")
 
         stage("Preparing intermediate image")
         if protected_jxl_signature(source, expected_identity):
@@ -816,12 +1340,15 @@ def encode_reference_jxl(
 
         stage("Decoding JPEG XL for verification")
 
-        dimensions = decode_reference_jxl(
+        disp_width, disp_height, verified_info = _decode_reference_jxl_to_pam(
             destination,
             verified_identity,
-            decoded,
+            decoded_pam,
             timeout,
+            icc_destination=verified_icc_path if source_profile else None,
+            private_staged=True,
         )
+        dimensions = (disp_width, disp_height)
 
         stage("Verifying lossless pixel equivalence")
 
@@ -860,7 +1387,7 @@ def encode_reference_jxl(
             [
                 "magick", "compare",
                 "-metric", "AE",
-                str(comparison_raster), str(decoded), "null:",
+                str(comparison_raster), str(decoded_pam), "null:",
             ],
             timeout,
         )
@@ -877,11 +1404,15 @@ def encode_reference_jxl(
         verified_profile = b""
         if source_profile:
             stage("Verifying embedded color profile")
-            verified_profile = inspect_protected_icc(
-                decoded,
-                source_token(decoded.lstat()),
-                timeout=timeout,
-            )
+            if (
+                not verified_info.has_icc
+                or not verified_icc_path.is_file()
+            ):
+                raise ValueError(
+                    "Encoded image failed exact ICC profile retention"
+                )
+
+            verified_profile = verified_icc_path.read_bytes()
 
             if verified_profile != source_profile:
                 raise ValueError(
@@ -909,6 +1440,7 @@ def encode_staged_conversion(
     env=None,
     source_profile=b"",
     direct_jpeg_observation=None,
+    input_profile_path=None,
 ):
     """Encode an ordinary conversion to caller-owned staging.
 
@@ -981,7 +1513,14 @@ def encode_staged_conversion(
         else str(destination)
     )
 
+    profile_flags = (
+        ("-profile", str(input_profile_path))
+        if input_profile_path is not None
+        else ()
+    )
+
     flags = (
+        *profile_flags,
         *background_flags,
         *jpeg_flags,
         output,
@@ -1176,31 +1715,9 @@ def retain_exact_icc_profile(
 
         expected = source_token(destination.lstat())
 
-        if protected_jxl_signature(destination, expected):
-            return inspect_protected_icc(
-                destination, expected, timeout=timeout
-            )
-
-        result = run_process(
-            [
-                "exiftool",
-                "-b",
-                "-ICC_Profile",
-                "--",
-                str(destination),
-            ],
-            timeout=timeout,
+        return inspect_protected_icc(
+            destination, expected, timeout=timeout
         )
-
-        if result.returncode:
-            raise ValueError(
-                "Cannot verify encoded ICC profile: "
-                + result.stderr.decode(
-                    "utf-8", errors="replace"
-                ).strip()
-            )
-
-        return result.stdout
 
     if read_profile() == source_profile:
         return False
@@ -1212,12 +1729,8 @@ def retain_exact_icc_profile(
 
     # Validate the ICC header before interpreting its
     # declared input color model.
-    if (
-        len(source_profile) < 128
-        or source_profile[36:40] != b"acsp"
-        or int.from_bytes(source_profile[:4], "big")
-            != len(source_profile)
-    ):
+    profile_model = _validate_icc_profile_header(source_profile)
+    if profile_model is None:
         raise ValueError(
             "Cannot safely restore an invalid ICC profile"
         )
@@ -1242,8 +1755,6 @@ def retain_exact_icc_profile(
     model = result.stdout.decode(
         "ascii", errors="replace"
     ).strip().casefold()
-
-    profile_model = source_profile[16:20]
 
     compatible = {
         b"RGB ": {"rgb", "srgb"},
@@ -1464,8 +1975,9 @@ from collections import OrderedDict as _InspectionCache
 from threading import RLock as _InspectionLock
 
 _IMAGE_OBSERVATIONS = _InspectionCache()
+_JXL_OBSERVATIONS = _InspectionCache()
 _IMAGE_OBSERVATION_LOCK = _InspectionLock()
-_IMAGE_OBSERVATION_LIMIT = 1024
+_IMAGE_OBSERVATION_LIMIT = 16384
 
 _OBSERVATION_FIELDS = (
     "%m", "%w", "%h", "%n", "%[orientation]",
@@ -1506,7 +2018,6 @@ def inspect_image_descriptor(
     """
     import fcntl
     import os
-    import stat
     import subprocess
 
     from kim_process import checkpoint
@@ -1547,27 +2058,7 @@ def inspect_image_descriptor(
     ):
         return _decode_image_descriptor(fd, **options)
 
-    def descriptor_stamp():
-        info = os.fstat(fd)
-
-        if not stat.S_ISREG(info.st_mode):
-            raise ValueError(
-                "Image inspection requires a regular file"
-            )
-
-        return (
-            info.st_dev,
-            info.st_ino,
-            info.st_size,
-            info.st_mtime_ns,
-            info.st_ctime_ns,
-            info.st_mode,
-            info.st_uid,
-            info.st_gid,
-            info.st_nlink,
-        )
-
-    expected = descriptor_stamp()
+    expected = _descriptor_stamp(fd)
 
     with _IMAGE_OBSERVATION_LOCK:
         observed = _IMAGE_OBSERVATIONS.get(expected)
@@ -1582,7 +2073,7 @@ def inspect_image_descriptor(
             timeout=timeout,
         )
 
-        if descriptor_stamp() != expected:
+        if _descriptor_stamp(fd) != expected:
             raise ValueError(
                 "Source changed during image observation"
             )
@@ -1645,7 +2136,7 @@ def inspect_image_descriptor(
 
     checkpoint()
 
-    if descriptor_stamp() != expected:
+    if _descriptor_stamp(fd) != expected:
         raise ValueError(
             "Source changed since image observation"
         )
@@ -1782,38 +2273,29 @@ def inspect_protected_image(
     """
 
     import tempfile
-    from kim_process import source_token
 
     if (
         protected_jxl_signature(source, expected_identity)
     ):
-        with tempfile.TemporaryDirectory(
-            prefix="kimng-jxl-inspection."
-        ) as temporary:
-            raster = Path(temporary) / "decoded.png"
+        if full_decode:
+            with tempfile.TemporaryDirectory(
+                prefix="kimng-jxl-inspection."
+            ) as temporary:
+                pam = Path(temporary) / "decoded.pam"
 
-            width, height = decode_reference_jxl(
-                source, expected_identity, raster, timeout
-            )
-
-            if include_orientation:
-                records = inspect_protected_image(
-                    raster,
-                    source_token(raster.lstat()),
-                    include_orientation=True,
-                    timeout=timeout,
+                width, height, _info = _decode_reference_jxl_to_pam(
+                    source, expected_identity, pam, timeout
                 )
+        else:
+            info = _inspect_protected_jxl_header(
+                source, expected_identity, timeout
+            )
+            width, height = _jxl_displayed_dimensions(info)
 
-                if len(records) != 1:
-                    raise ValueError(
-                        "Unexpected JPEG XL raster orientation records"
-                    )
+        if include_orientation:
+            return (("JXL", width, height, "TopLeft"),)
 
-                return ((
-                    "JXL", width, height, records[0][3]
-                ),)
-
-            return (("JXL", width, height),)
+        return (("JXL", width, height),)
 
 
     output_format = (
@@ -1909,27 +2391,11 @@ def inspect_conversion_channel_properties(
     Missing optional observations must not block a decodable
     image. Source-identity and protected-read failures propagate.
     """
-    import tempfile
-
-    from kim_process import source_token
-
     if protected_jxl_signature(source, expected_identity):
-        with tempfile.TemporaryDirectory(
-            prefix="kimng-jxl-channels."
-        ) as temporary:
-            staged = Path(temporary) / "source.jxl"
-
-            copy_protected_jxl(
-                source,
-                expected_identity,
-                staged,
-            )
-
-            _width, _height, depth, channels = (
-                inspect_reference_jxl(staged, timeout)
-            )
-
-            return depth, channels.endswith("+Alpha")
+        info = _inspect_protected_jxl_header(
+            source, expected_identity, timeout
+        )
+        return info.depth, info.channels.endswith("+Alpha")
 
     result = inspect_image_source(
         source,
@@ -1983,6 +2449,188 @@ def inspect_conversion_channel_properties(
     return depth, None
 
 
+_PNG_ICC_SAFE_CHUNKS = frozenset({
+    b"IHDR", b"PLTE", b"IDAT", b"IEND",
+    b"tRNS", b"cHRM", b"gAMA", b"sBIT", b"sRGB",
+    b"bKGD", b"hIST", b"pHYs", b"sPLT", b"tIME",
+    b"acTL", b"fcTL", b"fdAT", b"iCCP", b"eXIf",
+})
+
+_WEBP_KNOWN_CHUNKS = frozenset({
+    b"VP8 ", b"VP8L", b"VP8X", b"ALPH", b"ANIM", b"ANMF",
+    b"ICCP", b"EXIF", b"XMP ",
+})
+
+_ICC_EXTRACTION_LIMIT = 16 * 1024 * 1024
+
+
+def _extract_container_icc_from_fd(fd):
+    """Extract exact ICC bytes from PNG/JPEG/WebP via existing container parsers.
+
+    Returns b"" when absence is proven, exact ICC bytes when valid, or None
+    when uncertain/unsupported so callers fall back to ExifTool.
+    """
+    import binascii
+    import os
+
+    from kim_process import (
+        PNG_SIGNATURE,
+        PNGInspectionError,
+        _png_chunks,
+        checkpoint,
+        webp_chunks,
+        webp_extended_flags,
+    )
+
+    checkpoint()
+    try:
+        sig = os.pread(fd, 12, 0)
+    except OSError:
+        return None
+
+    if sig.startswith(PNG_SIGNATURE):
+        from kim_png_metadata import UnsafePNG, decompress_limited
+
+        try:
+            filesize = os.fstat(fd).st_size
+            seen_ihdr = False
+            seen_iend = False
+            end_offset = 8
+            iccp_entries = []
+            for index, (tag, length, offset) in enumerate(_png_chunks(fd)):
+                if tag not in _PNG_ICC_SAFE_CHUNKS:
+                    return None
+                if index == 0:
+                    if tag != b"IHDR" or offset != 8 or length != 13:
+                        return None
+                    seen_ihdr = True
+                elif tag == b"IHDR":
+                    return None
+                if tag == b"iCCP":
+                    iccp_entries.append((offset, length))
+                elif tag == b"IEND":
+                    if length != 0:
+                        return None
+                    seen_iend = True
+                    end_offset = offset + 12
+
+            if not (seen_ihdr and seen_iend and end_offset == filesize):
+                return None
+            if not iccp_entries:
+                return b""
+            if len(iccp_entries) > 1:
+                return None
+
+            offset, length = iccp_entries[0]
+            if length > _ICC_EXTRACTION_LIMIT:
+                return None
+            raw = os.pread(fd, length + 4, offset + 8)
+            if len(raw) != length + 4:
+                return None
+            payload = raw[:-4]
+            crc = int.from_bytes(raw[-4:], "big")
+            if (binascii.crc32(b"iCCP" + payload) & 0xFFFFFFFF) != crc:
+                return None
+            nul = payload.find(b"\x00")
+            if not (1 <= nul <= 79) or nul + 2 > len(payload):
+                return None
+            if payload[nul + 1] != 0:
+                return None
+            profile = decompress_limited(payload[nul + 2:])
+            return profile if _validate_icc_profile_header(profile) is not None else None
+        except (PNGInspectionError, UnsafePNG, OSError, ValueError):
+            return None
+
+    if len(sig) >= 12 and sig[:4] == b"RIFF" and sig[8:12] == b"WEBP":
+        try:
+            vp8x_icc = None
+            iccp_ranges = []
+            for tag, offset, length in webp_chunks(fd):
+                if tag not in _WEBP_KNOWN_CHUNKS:
+                    return None
+                if tag == b"VP8X":
+                    if vp8x_icc is not None:
+                        return None
+                    vp8x_icc = bool(webp_extended_flags(fd, offset, length) & 0x20)
+                elif tag == b"ICCP":
+                    iccp_ranges.append((offset, length))
+            if not iccp_ranges:
+                return None if vp8x_icc else b""
+            if len(iccp_ranges) > 1 or vp8x_icc is False:
+                return None
+            offset, length = iccp_ranges[0]
+            if length > _ICC_EXTRACTION_LIMIT:
+                return None
+            profile = os.pread(fd, length, offset)
+            if len(profile) != length:
+                return None
+            return profile if _validate_icc_profile_header(profile) is not None else None
+        except (OSError, ValueError):
+            return None
+
+    if sig.startswith(b"\xff\xd8\xff"):
+        from kim_jpeg_gainmap import GainMapError, ICC, LIMIT, scan
+
+        try:
+            before = os.fstat(fd)
+            if before.st_size > LIMIT:
+                return None
+            os.lseek(fd, 0, os.SEEK_SET)
+            chunks = []
+            total = 0
+            while True:
+                checkpoint()
+                chunk = os.read(fd, 1024 * 1024)
+                if not chunk:
+                    break
+                total += len(chunk)
+                if total > LIMIT:
+                    return None
+                chunks.append(chunk)
+            if total != before.st_size:
+                return None
+            data = b"".join(chunks)
+            end, segments = scan(data)
+            if end != len(data):
+                return None
+
+            icc_parts = {}
+            declared_total = None
+            for seg in segments:
+                if seg.marker != 0xE2:
+                    continue
+                seg_data = data[seg.payload:seg.end]
+                if seg_data.startswith(ICC):
+                    if len(seg_data) <= 14:
+                        return None
+                    seq = seg_data[12]
+                    count = seg_data[13]
+                    if count == 0 or not (1 <= seq <= count):
+                        return None
+                    if declared_total is None:
+                        declared_total = count
+                    elif declared_total != count:
+                        return None
+                    if seq in icc_parts:
+                        return None
+                    icc_parts[seq] = seg_data[14:]
+                elif seg_data[:11].lower() == b"icc_profile":
+                    return None
+
+            if not icc_parts:
+                return b""
+            if len(icc_parts) != declared_total:
+                return None
+            profile = b"".join(icc_parts[i] for i in range(1, declared_total + 1))
+            if len(profile) > _ICC_EXTRACTION_LIMIT:
+                return None
+            return profile if _validate_icc_profile_header(profile) is not None else None
+        except (GainMapError, OSError, ValueError):
+            return None
+
+    return None
+
+
 def inspect_protected_icc(
     source,
     expected_identity,
@@ -1991,13 +2639,47 @@ def inspect_protected_icc(
 ):
     """Read the exact embedded ICC bytes without reopening source."""
 
+    import os
+
+    from kim_process import (
+        checkpoint,
+        check_source,
+        open_inspection_fd,
+        source_token,
+    )
+
+
     if protected_jxl_signature(source, expected_identity):
         import tempfile
         from kim_process import source_token
 
+        info = _inspect_protected_jxl_header(
+            source, expected_identity, timeout
+        )
+        if not info.has_icc:
+            return b""
+
         with tempfile.TemporaryDirectory(
             prefix="kimng-jxl-profile."
         ) as temporary:
+            icc_path = Path(temporary) / "profile.icc"
+            result = run_protected_image_encoder(
+                source,
+                expected_identity,
+                [
+                    "djxl",
+                    "-",
+                    "/dev/null",
+                    "--output_format=pam",
+                    f"--icc_out={icc_path}",
+                ],
+                timeout=timeout,
+            )
+            if result.returncode == 0 and icc_path.is_file():
+                profile = icc_path.read_bytes()
+                if _validate_icc_profile_header(profile) is not None:
+                    return profile
+
             decoded = Path(temporary) / "profile.png"
 
             decode_reference_jxl(
@@ -2009,6 +2691,34 @@ def inspect_protected_icc(
                 source_token(decoded.lstat()),
                 timeout=timeout,
             )
+
+    expected = tuple(expected_identity[:5])
+
+    checkpoint()
+    check_source(source, expected)
+
+    fd = open_inspection_fd(source)
+
+    try:
+        if source_token(os.fstat(fd)) != expected:
+            raise ValueError(
+                "Source changed before ICC inspection"
+            )
+
+        profile = _extract_container_icc_from_fd(fd)
+
+        if source_token(os.fstat(fd)) != expected:
+            raise ValueError(
+                "Source changed during ICC inspection"
+            )
+    finally:
+        os.close(fd)
+
+    check_source(source, expected)
+    checkpoint()
+
+    if profile is not None:
+        return profile
 
     result = run_protected_image_encoder(
         source,
@@ -2189,10 +2899,12 @@ def encode_verified_conversion(
 
     check_source(source, expected_identity)
 
+    source_is_jxl = format_class(input_format) == "JXL"
     source_profile = b""
 
     if (
-        coder in ICC_BEARING_ORDINARY_CODERS
+        not (source_is_jxl and coder != "JXL")
+        and coder in ICC_BEARING_ORDINARY_CODERS
         and format_class(input_format) not in _CONVERT_PNM_CLASSES
     ):
         source_profile = inspect_protected_icc(
@@ -2269,36 +2981,54 @@ def encode_verified_conversion(
     if (
         coder == "JXL"
         and format_class(input_format) == "JPEG"
-        and not source_profile
         and not background_flags
     ):
-        oriented = inspect_protected_image(
-            source,
-            expected_identity,
-            include_orientation=True,
-            timeout=timeout,
+        expected_channels = _inspect_jpeg_channel_family(
+            source, expected_identity
+        )
+        profile_model = (
+            _validate_icc_profile_header(source_profile)
+            if source_profile
+            else None
+        )
+        color_eligible = (
+            expected_channels in ("RGB", "Grayscale")
+            and (
+                not source_profile
+                or (expected_channels == "RGB" and profile_model == b"RGB ")
+                or (expected_channels == "Grayscale" and profile_model == b"GRAY")
+            )
         )
 
-        if (
-            len(oriented) == 1
-            and oriented[0][1:3] == expected_dimensions
-        ):
-            orientation_codes = {
-                "Undefined": 1,
-                "TopLeft": 1,
-                "TopRight": 2,
-                "BottomRight": 3,
-                "BottomLeft": 4,
-                "LeftTop": 5,
-                "RightTop": 6,
-                "RightBottom": 7,
-                "LeftBottom": 8,
-            }
-
-            direct_jpeg_observation = (
-                *expected_dimensions,
-                orientation_codes[oriented[0][3]],
+        if color_eligible:
+            oriented = inspect_protected_image(
+                source,
+                expected_identity,
+                include_orientation=True,
+                timeout=timeout,
             )
+
+            if (
+                len(oriented) == 1
+                and oriented[0][1:3] == expected_dimensions
+            ):
+                orientation_codes = {
+                    "Undefined": 1,
+                    "TopLeft": 1,
+                    "TopRight": 2,
+                    "BottomRight": 3,
+                    "BottomLeft": 4,
+                    "LeftTop": 5,
+                    "RightTop": 6,
+                    "RightBottom": 7,
+                    "LeftBottom": 8,
+                }
+
+                direct_jpeg_observation = (
+                    *expected_dimensions,
+                    orientation_codes[oriented[0][3]],
+                    expected_channels,
+                )
 
     stage("Encoding output image")
 
@@ -2314,6 +3044,88 @@ def encode_verified_conversion(
             source_profile=source_profile,
             direct_jpeg_observation=direct_jpeg_observation,
         )
+    elif source_is_jxl:
+        import tempfile
+
+        verification = None
+        jxl_info = _inspect_protected_jxl_header(
+            source, expected_identity, timeout
+        )
+        need_icc = (
+            coder in ICC_BEARING_ORDINARY_CODERS
+            and jxl_info.has_icc
+        )
+
+        with tempfile.TemporaryDirectory(
+            prefix=".kimng-jxl-convert.",
+            dir=destination.parent,
+        ) as temporary:
+            workspace = Path(temporary)
+            decoded_icc = workspace / "source.icc"
+            input_profile_path = None
+
+            if not jxl_info.has_metadata_boxes:
+                decoded_raster = workspace / "decoded.pam"
+                _decode_reference_jxl_to_pam(
+                    source,
+                    expected_identity,
+                    decoded_raster,
+                    timeout,
+                    icc_destination=decoded_icc if need_icc else None,
+                )
+                if need_icc:
+                    if not decoded_icc.is_file():
+                        raise ValueError(
+                            "Cannot extract JPEG XL embedded ICC profile"
+                        )
+                    extracted_icc = decoded_icc.read_bytes()
+                    if _validate_icc_profile_header(extracted_icc) is None:
+                        raise ValueError(
+                            "Invalid JPEG XL embedded ICC profile"
+                        )
+                    source_profile = extracted_icc
+                    input_profile_path = decoded_icc
+            else:
+                decoded_raster = workspace / "decoded.png"
+                decode_reference_jxl(
+                    source,
+                    expected_identity,
+                    decoded_raster,
+                    timeout,
+                    icc_destination=decoded_icc if need_icc else None,
+                )
+                if need_icc:
+                    extracted_icc = (
+                        decoded_icc.read_bytes()
+                        if decoded_icc.is_file()
+                        else b""
+                    )
+                    if _validate_icc_profile_header(extracted_icc) is not None:
+                        source_profile = extracted_icc
+                    else:
+                        source_profile = inspect_protected_icc(
+                            decoded_raster,
+                            source_token(decoded_raster.lstat()),
+                            timeout=timeout,
+                        )
+
+            encode_kwargs = dict(
+                coder=coder,
+                jpeg_flags=flags,
+                background_flags=background_flags,
+                expected_identity=source_token(decoded_raster.lstat()),
+                timeout=timeout,
+            )
+            if input_profile_path is not None:
+                encode_kwargs["input_profile_path"] = input_profile_path
+
+            encode_staged_conversion(
+                decoded_raster,
+                destination,
+                **encode_kwargs,
+            )
+
+        check_source(source, expected_identity)
     else:
         verification = None
         encode_staged_conversion(
@@ -4020,14 +4832,38 @@ def inspect_resize_preservation(
             coder = "JPEG"
 
         elif signature[4:8] == b"ftyp":
-            # ISO BMFF major brand is a bounded header observation.
-            # The full preservation validator still checks the
-            # container and refuses unsupported auxiliary content.
-            major_brand = signature[8:12]
+            # ISO BMFF ftyp brand inspection is a bounded header observation.
+            # The full preservation validator still checks the container and
+            # refuses unsupported auxiliary content.
+            from kim_isobmff_verify import AVIF_BRANDS, HEIF_BRANDS
 
-            if major_brand == b"avif":
-                coder = "AVIF"
-            else:
+            specific_heic = HEIF_BRANDS - {b"mif1", b"msf1"}
+            box_size = int.from_bytes(signature[:4], "big")
+            coder = None
+
+            if 16 <= box_size <= 520 and box_size % 4 == 0:
+                ftyp_box = os.pread(stream.fileno(), box_size, 0)
+                if len(ftyp_box) == box_size and ftyp_box[4:8] == b"ftyp":
+                    major_brand = ftyp_box[8:12]
+                    compat_brands = {
+                        ftyp_box[idx:idx + 4]
+                        for idx in range(16, box_size, 4)
+                    }
+                    all_brands = {major_brand} | compat_brands
+                    has_avif = bool(all_brands & AVIF_BRANDS)
+                    has_heic = bool(all_brands & specific_heic)
+
+                    if major_brand in AVIF_BRANDS and not has_heic:
+                        coder = "AVIF"
+                    elif major_brand in specific_heic and not has_avif:
+                        coder = "HEIC"
+                    elif major_brand in (b"mif1", b"msf1"):
+                        if has_avif and not has_heic:
+                            coder = "AVIF"
+                        elif has_heic and not has_avif:
+                            coder = "HEIC"
+
+            if coder is None:
                 result = run_process(
                     ["exiftool", "-s3", "-FileType", "-"],
                     stdin=stream,
@@ -4373,9 +5209,22 @@ def encode_resized_image(
         )
         stream.seek(0)
         if icc:
-            output_profile = run_process(["exiftool", "-b", "-ICC_Profile", "-"], stdin=stream, timeout=180)
-            if output_profile.returncode or output_profile.stdout != icc:
-                raise ValueError("Resize output did not retain the original color profile")
+            extracted_profile = _extract_container_icc_from_fd(stream.fileno())
+            if extracted_profile is None:
+                stream.seek(0)
+                output_profile = run_process(
+                    ["exiftool", "-b", "-ICC_Profile", "-"],
+                    stdin=stream,
+                    timeout=180,
+                )
+                if output_profile.returncode or output_profile.stdout != icc:
+                    raise ValueError(
+                        "Resize output did not retain the original color profile"
+                    )
+            elif extracted_profile != icc:
+                raise ValueError(
+                    "Resize output did not retain the original color profile"
+                )
     destination_formats = {"PBM", "PGM", "PPM", "PAM"} if expected_format == "PNM" else {expected_format}
     if (
         len(actual) != len(originals)

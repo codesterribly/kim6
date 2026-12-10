@@ -1,6 +1,6 @@
 # KIMng development backlog
 
-Last reconciled: December 9, 2026
+Last reconciled: December 10, 2026
 
 ## Authority and development discipline
 
@@ -184,6 +184,59 @@ writing under this assignment.
 Coordinate with C07 and PY-CAP-02.
 
 ## 2. Performance and runtime consolidation
+
+### PY-JXL-02: Remaining JPEG XL staging optimization
+
+Priority: Normal. Investigation candidate.
+
+Metadata-bearing JPEG XL conversion retains the qualified
+PNG intermediate. A representative 50MP source required
+4.793 seconds for decoding and intermediate validation.
+
+Investigate equivalent metadata-preserving raster staging
+and elimination of remaining redundant decoding.
+
+Preserve sample depth, channel semantics, orientation,
+exact ICC retention, metadata, protected source access,
+cancellation and complete output validation.
+
+Do not reopen qualified profiled JPEG recompression or
+single-decode conversion without new evidence.
+
+### PY-BATCH-01: Bounded derivative execution concurrency
+
+Priority: High. Measured performance opportunity.
+
+A five-image, approximately 50MP JPEG XL to WebP workload
+required 104.171 seconds of sequential execution.
+
+Equivalent native cwebp encoding provided negligible
+acceleration. Independent image encoding consumes
+approximately one CPU core.
+
+Investigate bounded concurrency in the shared reviewed
+derivative execution infrastructure.
+
+Reuse existing worker, cancellation, staging and publication
+services. Evaluate compatible Convert, Compress, Resize and
+transformation consumers.
+
+Derive admission bounds from decoded dimensions, estimated
+peak memory, scratch storage and available CPU resources.
+Avoid unbounded queues and nested worker oversubscription.
+
+Preserve exact approved outputs, source identity, metadata,
+ICC profiles, complete output validation, destination
+reservations, cancellation and atomic publication.
+
+Qualify sequential versus concurrent execution with
+representative small, 50MP and mixed-size batches.
+
+Measure aggregate throughput, peak memory, scratch usage,
+responsiveness, failure isolation and cancellation cleanup.
+
+Do not reduce encoder quality or validation requirements
+to improve throughput.
 
 ### I03: Destination allocation scalability
 
@@ -371,91 +424,6 @@ Preserve backend identity, encoder selection policy,
 codec availability and diagnostic behavior.
 
 Avoid introducing a second capability registry.
-
-### PY-JXL-01: Remaining reference JPEG XL optimization
-
-Priority: Subsequent. Preserve the qualified conversion checkpoint.
-
-Extend direct lossless JPEG recompression to profiled JPEGs
-only after establishing exact ICC retention and equivalent
-JPEG XL display color interpretation.
-
-Exact reconstructed JPEG bytes alone do not establish that
-the JPEG XL representation exposes equivalent color behavior.
-
-Qualify representative RGB and grayscale profiles, supported
-orientation values, proprietary JPEG containers and fallback
-behavior.
-
-Investigate elimination of the additional private JPEG XL
-input copy when the decoder already receives a suitably
-isolated, identity-qualified private staged representation.
-
-Retain protected source access for all original inputs.
-Do not weaken source identity, isolation or cancellation
-guarantees to avoid a copy.
-
-Investigate remaining redundant reference JPEG XL decoding
-during planning, preview, source ICC extraction and conversion
-from JPEG XL. Reuse compatible observations and bounded
-decoded representations within their valid lifetimes.
-
-Measure the production path before undertaking additional
-optimization. Do not repeat already qualified encoder-effort
-or temporary PNG compression experiments without a new
-resource or correctness requirement.
-
-### PY-INSPECT-01: JPEG orientation observation reuse
-
-Priority: High. Camera-sensitive investigation.
-
-ExifTool orientation inspection previously measured
-88.54 ms per JPEG on a synthetic workload.
-
-Inventory existing JPEG, TIFF and EXIF parsers and
-protected source observations.
-
-Avoid launching a separate metadata process when an
-existing authoritative observation is sufficient.
-
-Preserve:
-
-- Orientation value and presence semantics.
-- All eight EXIF orientation values.
-- Both TIFF byte orders.
-- Missing, duplicate and malformed metadata behavior.
-- HDR, MPF, SEF and Motion Photo representations.
-- Protected source attributes.
-
-Uncertain observations must retain qualified inspection.
-
-Do not introduce a competing EXIF parser without proving
-that existing implementations cannot be reused.
-
-Coordinate with active camera preservation defects.
-
-### PY-INSPECT-02: Convert metadata inspection efficiency
-
-Priority: High. Investigation.
-
-Convert planning previously launched ExifTool once per
-image even for metadata-free PNG and JPEG fixtures.
-
-Determine whether existing protected container observations
-can prove that further metadata inspection is unnecessary.
-
-Reuse existing PNG and JPEG container parsers.
-
-Uncertain, malformed and unsupported representations
-retain the established inspection path.
-
-Preserve metadata-loss warnings, auxiliary-content
-eligibility, ICC handling and exact preservation decisions.
-
-Measure subprocess counts and planning time.
-
-Do not adopt persistent ExifTool access through reopened
-/proc/self/fd paths that compromise source atime.
 
 ### PY-SORT-01: Natural filename sorting
 

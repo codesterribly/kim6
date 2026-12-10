@@ -2355,3 +2355,40 @@ The authoritative backlog defines proposed CLI features
 and implementation scope. This architecture does not
 authorize new command execution, metadata writing,
 original replacement or serialized-plan execution.
+
+## Large-image WebP execution characteristics
+
+Production measurements on an 8160 x 6120 JPEG XL source
+established the following execution costs:
+
+| Boundary | Seconds |
+|---|---:|
+| Reference decoding and PNG intermediate validation | 4.793 |
+| ImageMagick WebP encoding | 15.121 |
+| Final output validation | 0.869 |
+| Complete conversion | 20.863 |
+
+The derivative was byte-identical to the previous production
+result. Original source bytes and filesystem timestamps
+remained unchanged.
+
+ImageMagick default WebP encoding matched explicit quality
+75 byte-for-byte. Explicit quality 92 substantially increased
+output size. Threaded encoding provided negligible benefit.
+
+Native cwebp at quality 75 and method 4 produced identical
+VP8 image payloads but different EXIF payloads. It reduced
+peak process memory from approximately 669 MiB to 297 MiB,
+without meaningful throughput improvement.
+
+Retain the existing ImageMagick encoder and validation
+contract. Do not introduce an alternative encoder solely
+for this workload.
+
+Independent image execution concurrency is a measured
+performance opportunity, subject to bounded resource
+admission and existing publication safety requirements.
+
+Metadata-bearing JPEG XL inputs retain their qualified
+PNG staging path until an equivalent preservation-safe
+alternative is established.

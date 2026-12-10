@@ -170,6 +170,158 @@ def document_fields(payload):
     return [[(key, value(item)) for key, item in doc] for doc in documents]
 
 
+_EMBEDDED_BLOCK_TAG_PREFIXES = (
+    "-icc_profile:",
+    "-exif:",
+    "-iptc:",
+    "-xmp:",
+    "-xmp-",
+    "-makernotes:",
+    "-jumbf:",
+)
+
+_PNG_NON_METADATA_CHUNKS = frozenset({
+    b"IHDR", b"PLTE", b"IDAT", b"IEND",
+    b"tRNS", b"cHRM", b"gAMA", b"sBIT", b"sRGB",
+    b"bKGD", b"hIST", b"pHYs", b"sPLT", b"tIME",
+    b"acTL", b"fcTL", b"fdAT",
+})
+
+_WEBP_NON_METADATA_CHUNKS = frozenset({
+    b"VP8 ", b"VP8L", b"VP8X", b"ALPH", b"ANIM", b"ANMF",
+})
+
+_JPEG_CORE_IMAGE_MARKERS = frozenset(range(0xC0, 0xD0)) | {
+    0xDA, 0xDB, 0xDC, 0xDD,
+}
+
+
+def _tags_are_embedded_block_only(tags) -> bool:
+    """Return True only when every requested tag targets embedded metadata blocks."""
+    has_any = False
+    for tag in tags:
+        if not isinstance(tag, str):
+            return False
+        has_any = True
+        lowered = tag.casefold()
+        if lowered == "-makernotes":
+            continue
+        if not lowered.startswith(_EMBEDDED_BLOCK_TAG_PREFIXES):
+            return False
+    return has_any
+
+
+def _container_proves_no_embedded_metadata(fd: int) -> bool:
+    """Prove via existing protected container parsers that no metadata block exists.
+
+    Any uncertain, malformed, trailing-byte, metadata-bearing, or unsupported
+    container returns False so callers retain qualified ExifTool inspection.
+    """
+    from kim_process import (
+        PNG_SIGNATURE,
+        PNGInspectionError,
+        _png_chunks,
+        checkpoint,
+        webp_chunks,
+        webp_extended_flags,
+    )
+
+    checkpoint()
+    try:
+        sig = os.pread(fd, 12, 0)
+    except OSError:
+        return False
+
+    if sig.startswith(PNG_SIGNATURE):
+        try:
+            filesize = os.fstat(fd).st_size
+            seen_ihdr = False
+            seen_iend = False
+            end_offset = 8
+            for index, (tag, length, offset) in enumerate(_png_chunks(fd)):
+                if tag not in _PNG_NON_METADATA_CHUNKS:
+                    return False
+                if index == 0:
+                    if tag != b"IHDR" or offset != 8 or length != 13:
+                        return False
+                    seen_ihdr = True
+                elif tag == b"IHDR":
+                    return False
+                if tag == b"IEND":
+                    if length != 0:
+                        return False
+                    seen_iend = True
+                    end_offset = offset + 12
+            return seen_ihdr and seen_iend and end_offset == filesize
+        except (PNGInspectionError, OSError, ValueError):
+            return False
+
+    if len(sig) >= 12 and sig[:4] == b"RIFF" and sig[8:12] == b"WEBP":
+        try:
+            has_payload = False
+            for tag, offset, length in webp_chunks(fd):
+                if tag not in _WEBP_NON_METADATA_CHUNKS:
+                    return False
+                if tag == b"VP8X":
+                    flags = webp_extended_flags(fd, offset, length)
+                    # Reject ICCP (0x20), EXIF (0x08), or XMP (0x04) declarations.
+                    if flags & (0x20 | 0x08 | 0x04):
+                        return False
+                elif tag in (b"VP8 ", b"VP8L", b"ANMF"):
+                    has_payload = True
+            return has_payload
+        except (OSError, ValueError):
+            return False
+
+    if sig.startswith(b"\xff\xd8\xff"):
+        from kim_jpeg_gainmap import GainMapError, LIMIT, scan
+
+        try:
+            before = os.fstat(fd)
+            if before.st_size > LIMIT:
+                return False
+            os.lseek(fd, 0, os.SEEK_SET)
+            chunks = []
+            total = 0
+            while True:
+                checkpoint()
+                chunk = os.read(fd, 1024 * 1024)
+                if not chunk:
+                    break
+                total += len(chunk)
+                if total > LIMIT:
+                    return False
+                chunks.append(chunk)
+            if total != before.st_size:
+                return False
+            data = b"".join(chunks)
+            end, segments = scan(data)
+            if end != len(data):
+                return False
+            for seg in segments:
+                if seg.marker in _JPEG_CORE_IMAGE_MARKERS:
+                    continue
+                seg_len = seg.end - seg.payload
+                if (
+                    seg.marker == 0xE0
+                    and seg_len == 14
+                    and data.startswith(b"JFIF\x00", seg.payload, seg.end)
+                ):
+                    continue
+                if (
+                    seg.marker == 0xEE
+                    and seg_len == 12
+                    and data.startswith(b"Adobe", seg.payload, seg.end)
+                ):
+                    continue
+                return False
+            return True
+        except (GainMapError, OSError, ValueError):
+            return False
+
+    return False
+
+
 def embedded_fields(path, tags, *, warnings=None):
     """Read one embedded document from verified no-atime stdin."""
     from kim_process import open_inspection_fd
@@ -178,6 +330,15 @@ def embedded_fields(path, tags, *, warnings=None):
     with os.fdopen(open_inspection_fd(path), 'rb') as stream:
         if _source_identity(os.fstat(stream.fileno())) != expected:
             raise ValueError('Source changed before metadata inspection.')
+        if (
+            _tags_are_embedded_block_only(tags)
+            and _container_proves_no_embedded_metadata(stream.fileno())
+        ):
+            if (_source_identity(os.fstat(stream.fileno())) != expected
+                    or _source_identity(os.lstat(path)) != expected):
+                raise ValueError('Source changed during metadata inspection.')
+            return []
+        os.lseek(stream.fileno(), 0, os.SEEK_SET)
         result = run_process(['exiftool', '-j', '-a', '-G1:4', '-struct', *tags,
                               '-Error', '-Warning', '--', '-'], stdin=stream)
         if (_source_identity(os.fstat(stream.fileno())) != expected
