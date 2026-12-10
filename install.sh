@@ -609,7 +609,7 @@ kimng_report_dependencies() {
 
     echo
     echo 'Package availability depends on enabled distribution repositories.'
-    echo 'Other dependency commands are suggestions only; KIMng does not install them automatically.'
+    echo 'Dependency commands are suggestions only. KIMng never installs system packages.'
   fi
 
   if [ "$optional_missing" -gt 0 ]; then
@@ -681,86 +681,6 @@ kimng_report_dependencies() {
     return 0
   fi
 
-  local jpegtran_missing=false
-  for entry in "${missing_optional[@]}"; do
-    IFS='|' read -r tool _ <<< "$entry"
-    if [ "$tool" = jpegtran ]; then
-      jpegtran_missing=true
-      break
-    fi
-  done
-
-  if [ "$jpegtran_missing" = true ]; then
-    local jpegtran_pkg=''
-    local -a provision_cmd=()
-    local provision_reply=''
-    jpegtran_pkg="$(kimng_suggest_package jpegtran)"
-
-    if [ -z "$jpegtran_pkg" ] || [ "$manager" = unknown ]; then
-      echo 'INFO  No verified package mapping to provision jpegtran on this distribution.'
-      echo 'INFO  JPEG rotation and flipping will use re-encoding where necessary.'
-    else
-      case "$manager" in
-        apt) provision_cmd=(apt-get install -y -- "$jpegtran_pkg") ;;
-        dnf) provision_cmd=(dnf install -y -- "$jpegtran_pkg") ;;
-        pacman) provision_cmd=(pacman -S --needed --noconfirm -- "$jpegtran_pkg") ;;
-      esac
-
-      local can_provision=true
-      if [ "$(id -u)" -ne 0 ]; then
-        if ! command -v sudo >/dev/null 2>&1; then
-          echo "INFO  sudo is unavailable; cannot provision optional package ($jpegtran_pkg)."
-          echo 'INFO  JPEG rotation and flipping will use re-encoding where necessary.'
-          can_provision=false
-        else
-          provision_cmd=(sudo "${provision_cmd[@]}")
-        fi
-      fi
-
-      if [ "$can_provision" = true ]; then
-        if [ "${KIMNG_AUTO_INSTALL_DEPS:-}" = 0 ] || [ "${KIMNG_AUTO_INSTALL_DEPS:-}" = no ]; then
-          echo "INFO  Skipped optional package installation ($jpegtran_pkg)."
-          echo 'INFO  JPEG rotation and flipping will use re-encoding where necessary.'
-          can_provision=false
-        elif [ "${KIMNG_AUTO_INSTALL_DEPS:-}" != 1 ]; then
-          if [ -t 0 ]; then
-            printf 'Install optional package %s for lossless JPEG rotation and flipping? [Y/n] ' "$jpegtran_pkg"
-            if ! IFS= read -r provision_reply; then
-              provision_reply='n'
-            fi
-            case "$provision_reply" in
-              ''|[Yy]|[Yy][Ee][Ss]) ;;
-              *)
-                echo "INFO  Declined optional package installation ($jpegtran_pkg)."
-                echo 'INFO  JPEG rotation and flipping will use re-encoding where necessary.'
-                can_provision=false
-                ;;
-            esac
-          elif [ "$(id -u)" -ne 0 ] && ! sudo -n true >/dev/null 2>&1; then
-            echo "INFO  Interactive authorization is unavailable to provision optional package ($jpegtran_pkg)."
-            echo 'INFO  JPEG rotation and flipping will use re-encoding where necessary.'
-            can_provision=false
-          fi
-        fi
-      fi
-
-      if [ "$can_provision" = true ]; then
-        printf 'Provisioning optional dependency (%s): %s\n' "$jpegtran_pkg" "${provision_cmd[*]}"
-        if "${provision_cmd[@]}"; then
-          hash -r 2>/dev/null || true
-          if command -v jpegtran >/dev/null 2>&1; then
-            success "Optional lossless JPEG support installed ($jpegtran_pkg)."
-          else
-            printf '%sWARN%s  %s installed, but jpegtran is still not found in PATH.\n' "$COLOR_YELLOW" "$COLOR_RESET" "$jpegtran_pkg"
-            echo 'INFO  JPEG rotation and flipping will use re-encoding where necessary.'
-          fi
-        else
-          printf '%sWARN%s  Could not provision optional package %s.\n' "$COLOR_YELLOW" "$COLOR_RESET" "$jpegtran_pkg"
-          echo 'INFO  JPEG rotation and flipping will use re-encoding where necessary.'
-        fi
-      fi
-    fi
-  fi
 
   echo
 }

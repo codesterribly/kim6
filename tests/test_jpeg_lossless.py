@@ -701,8 +701,8 @@ class TestLosslessWorkflows(unittest.TestCase):
         self.assertIn("pacman:jpegtran) echo libjpeg-turbo ;;", inst)
 
 
-class TestInstallerJpegtranProvisioning(unittest.TestCase):
-    """Focused installer regression tests for optional jpegtran provisioning."""
+class TestInstallerPackageManagementProhibition(unittest.TestCase):
+    """Ordinary installations must never manage system packages."""
 
     def setUp(self):
         self.repo = Path(__file__).resolve().parents[1]
@@ -710,7 +710,7 @@ class TestInstallerJpegtranProvisioning(unittest.TestCase):
         self.prefix = self.tmp / "kio" / "servicemenus"
         self.fake_bin = self.tmp / "bin"
         self.fake_bin.mkdir(parents=True)
-        self.log = self.tmp / "provision.log"
+        self.log = self.tmp / "package-manager-called.log"
 
         # Populate fake_bin with real system tools EXCEPT jpegtran, sudo, apt-get, dnf, pacman, kbuildsycoca6.
         for tool in (
@@ -728,33 +728,30 @@ class TestInstallerJpegtranProvisioning(unittest.TestCase):
         kbs.write_text("#!/bin/sh\nexit 0\n")
         kbs.chmod(0o755)
 
-        # Stub sudo to forward commands directly into our stub package managers.
-        sudo = self.fake_bin / "sudo"
-        sudo.write_text(
-            "#!/bin/sh\n"
-            "if [ \"$1\" = -n ] && [ \"$2\" = true ]; then exit 0; fi\n"
-            "exec \"$@\"\n"
+
+        # No package manager or privilege escalation command
+        # may execute during an ordinary KIMng installation.
+        for name in (
+            "sudo", "apt", "apt-get", "dnf", "pacman",
+            "zypper", "pkcon", "pip", "pip3", "pkexec",
+        ):
+            stub = self.fake_bin / name
+
+            stub.write_text(
+                "#!/bin/sh\n"
+                f"printf '%s\\n' \"{name} $*\" "
+                f">> {str(self.log)!r}\n"
+                "exit 97\n"
+            )
+
+            stub.chmod(0o755)
+
+        self.assertFalse(
+            (self.fake_bin / "jpegtran").exists()
         )
-        sudo.chmod(0o755)
 
     def tearDown(self):
         shutil.rmtree(self.tmp, ignore_errors=True)
-
-    def _write_pkg_stub(self, manager_bin: str, *, succeed: bool = True, create_jpegtran: bool = True):
-        stub = self.fake_bin / manager_bin
-        create_cmd = (
-            f"printf '#!/bin/sh\\nexit 0\\n' > {str(self.fake_bin / 'jpegtran')!r} && "
-            f"chmod 755 {str(self.fake_bin / 'jpegtran')!r}\n"
-            if create_jpegtran else ""
-        )
-        rc = "0" if succeed else "1"
-        stub.write_text(
-            "#!/bin/sh\n"
-            f"printf '%s\\n' \"{manager_bin} $*\" >> {str(self.log)!r}\n"
-            f"{create_cmd}"
-            f"exit {rc}\n"
-        )
-        stub.chmod(0o755)
 
     def _run_install(self, os_release_text: str, extra_env: dict[str, str] | None = None):
         os_rel = self.tmp / "os-release"
@@ -780,6 +777,7 @@ class TestInstallerJpegtranProvisioning(unittest.TestCase):
             ["bash", str(self.repo / "install.sh"), "--prefix", str(self.prefix)],
             cwd=self.repo,
             env=env,
+            stdin=subprocess.DEVNULL,
             capture_output=True,
             text=True,
             timeout=60,
@@ -790,72 +788,98 @@ class TestInstallerJpegtranProvisioning(unittest.TestCase):
         self.prefix.mkdir(parents=True)
         unrelated = self.prefix / "other.desktop"
         unrelated.write_bytes(b"unrelated")
-        result = self._run_install("ID=customlinux\n", {"KIMNG_AUTO_INSTALL_DEPS": "0"})
+        result = self._run_install("ID=customlinux\n")
         self.assertEqual(result.returncode, 1, result.stdout)
         self.assertIn("dependency inventory", result.stderr)
         self.assertNotIn("0/0", result.stdout)
         self.assertEqual(list(self.prefix.iterdir()), [unrelated])
         self.assertEqual(unrelated.read_bytes(), b"unrelated")
 
-    def test_ubuntu_provisions_libjpeg_turbo_progs_when_missing(self):
-        self._write_pkg_stub("apt-get", succeed=True, create_jpegtran=True)
-        res = self._run_install(
-            'PRETTY_NAME="Ubuntu 26.04.1 LTS"\nID=ubuntu\nID_LIKE=debian\n',
-            {"KIMNG_AUTO_INSTALL_DEPS": "1"},
-        )
-        self.assertEqual(res.returncode, 0, res.stderr + "\n" + res.stdout)
-        self.assertIn("apt-get install -y -- libjpeg-turbo-progs", self.log.read_text())
-        self.assertIn("Optional lossless JPEG support installed (libjpeg-turbo-progs)", res.stdout)
-        self.assertTrue((self.prefix / "kimng" / "bin" / "kim_jpeg_lossless.py").is_file())
 
-    def test_fedora_and_arch_package_mappings_provision_expected_packages(self):
-        self._write_pkg_stub("dnf", succeed=True, create_jpegtran=True)
-        res_dnf = self._run_install(
-            'PRETTY_NAME="Fedora Linux 42"\nID=fedora\n',
-            {"KIMNG_AUTO_INSTALL_DEPS": "1"},
+    def assert_safe_install(self, result, expected_package=None):
+        self.assertEqual(
+            result.returncode,
+            0,
+            result.stderr + "\n" + result.stdout,
         )
-        self.assertEqual(res_dnf.returncode, 0, res_dnf.stderr + "\n" + res_dnf.stdout)
-        self.assertIn("dnf install -y -- libjpeg-turbo-utils", self.log.read_text())
 
-        # Remove stub jpegtran and log, then test Arch/pacman
-        (self.fake_bin / "jpegtran").unlink(missing_ok=True)
-        self.log.unlink(missing_ok=True)
-        self._write_pkg_stub("pacman", succeed=True, create_jpegtran=True)
-        res_pac = self._run_install(
-            'PRETTY_NAME="Arch Linux"\nID=arch\n',
-            {"KIMNG_AUTO_INSTALL_DEPS": "1"},
+        self.assertFalse(
+            self.log.exists(),
+            self.log.read_text() if self.log.exists() else "",
         )
-        self.assertEqual(res_pac.returncode, 0, res_pac.stderr + "\n" + res_pac.stdout)
-        self.assertIn("pacman -S --needed --noconfirm -- libjpeg-turbo", self.log.read_text())
 
-    def test_declined_provisioning_still_installs_and_reports_reencode_fallback(self):
-        self._write_pkg_stub("apt-get", succeed=True, create_jpegtran=True)
-        res = self._run_install(
-            'PRETTY_NAME="Ubuntu 26.04.1 LTS"\nID=ubuntu\nID_LIKE=debian\n',
-            {"KIMNG_AUTO_INSTALL_DEPS": "0"},
+        self.assertFalse(
+            (self.fake_bin / "jpegtran").exists(),
+            "The installer must not create a missing dependency.",
         )
-        self.assertEqual(res.returncode, 0, res.stderr + "\n" + res.stdout)
-        self.assertFalse(self.log.exists(), "Declined install must not invoke apt-get")
-        self.assertIn("JPEG rotation and flipping will use re-encoding where necessary", res.stdout)
-        self.assertTrue((self.prefix / "kimng" / "bin" / "kim_jpeg_lossless.py").is_file())
 
-    def test_failed_provisioning_still_installs_and_reports_reencode_fallback(self):
-        self._write_pkg_stub("apt-get", succeed=False, create_jpegtran=False)
-        res = self._run_install(
-            'PRETTY_NAME="Ubuntu 26.04.1 LTS"\nID=ubuntu\nID_LIKE=debian\n',
-            {"KIMNG_AUTO_INSTALL_DEPS": "1"},
+        self.assertTrue(
+            (
+                self.prefix / "kimng" / "bin"
+                / "kim_jpeg_lossless.py"
+            ).is_file()
         )
-        self.assertEqual(res.returncode, 0, res.stderr + "\n" + res.stdout)
-        self.assertIn("apt-get install -y -- libjpeg-turbo-progs", self.log.read_text())
-        self.assertIn("Could not provision optional package libjpeg-turbo-progs", res.stdout)
-        self.assertIn("JPEG rotation and flipping will use re-encoding where necessary", res.stdout)
-        self.assertTrue((self.prefix / "kimng" / "bin" / "kim_jpeg_lossless.py").is_file())
 
-    def test_unknown_distro_still_installs_and_reports_reencode_fallback(self):
-        res = self._run_install('PRETTY_NAME="Custom Linux"\nID=customlinux\n')
-        self.assertEqual(res.returncode, 0, res.stderr + "\n" + res.stdout)
-        self.assertIn("JPEG rotation and flipping will use re-encoding where necessary", res.stdout)
-        self.assertTrue((self.prefix / "kimng" / "bin" / "kim_jpeg_lossless.py").is_file())
+        self.assertIn("jpegtran", result.stdout)
+        self.assertIn("Lossless JPEG", result.stdout)
+
+        self.assertNotIn(
+            "Provisioning optional dependency",
+            result.stdout,
+        )
+
+        if expected_package is not None:
+            self.assertIn(expected_package, result.stdout)
+
+    def test_ubuntu_recommends_package_without_installing_it(self):
+        result = self._run_install(
+            'PRETTY_NAME="Ubuntu"\nID=ubuntu\nID_LIKE=debian\n'
+        )
+
+        self.assert_safe_install(
+            result,
+            "libjpeg-turbo-progs",
+        )
+
+    def test_fedora_recommends_package_without_installing_it(self):
+        result = self._run_install(
+            'PRETTY_NAME="Fedora Linux"\nID=fedora\n'
+        )
+
+        self.assert_safe_install(
+            result,
+            "libjpeg-turbo-utils",
+        )
+
+    def test_arch_recommends_package_without_installing_it(self):
+        result = self._run_install(
+            'PRETTY_NAME="Arch Linux"\nID=arch\n'
+        )
+
+        self.assert_safe_install(
+            result,
+            "libjpeg-turbo",
+        )
+
+    def test_legacy_authorization_cannot_enable_package_management(self):
+        for value in ("1", "0", "yes", "no"):
+            with self.subTest(legacy_override=value):
+                result = self._run_install(
+                    'PRETTY_NAME="Ubuntu"\nID=ubuntu\n',
+                    {"KIMNG_AUTO_INSTALL_DEPS": value},
+                )
+
+                self.assert_safe_install(
+                    result,
+                    "libjpeg-turbo-progs",
+                )
+
+    def test_unknown_distribution_installs_without_package_management(self):
+        result = self._run_install(
+            'PRETTY_NAME="Custom Linux"\nID=customlinux\n'
+        )
+
+        self.assert_safe_install(result)
 
 
 class TestNativeRotateReviewWorkflow(unittest.TestCase):

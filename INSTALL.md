@@ -122,6 +122,15 @@ No starship required.
 
 ## Dependency packages by distribution
 
+**System package management:** KIMng never installs, upgrades,
+removes, or repairs system packages. The installer and Doctor
+detect dependencies and report unavailable capabilities.
+Distribution-specific package commands are recommendations
+for the user to execute separately. This applies equally to
+interactive, unattended, privileged, and ordinary user
+installations.
+
+
 The dependency report runs on the machine executing `install.sh`.
 Its hostname and operating system identify where any suggested
 installation command applies. Suggested packages appear after

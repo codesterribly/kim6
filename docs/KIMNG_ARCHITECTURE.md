@@ -280,6 +280,17 @@ merely because broader consolidation remains unfinished.
 - A02A-010 MUST justify additional dependencies through
   demonstrated correctness, capability, maintainability
   or performance benefits.
+
+System dependency management is outside KIMng's authority.
+The installer, uninstaller, Doctor, runtime actions and
+diagnostic utilities MUST NOT install, upgrade, remove,
+repair or otherwise modify system packages. They may detect
+dependencies, report capability limitations and provide
+distribution-specific commands for users to execute
+independently. Interactive consent, environment overrides,
+privileged execution and unattended operation MUST NOT
+enable automatic system package management.
+
 - A02A-011 MUST retain qualified native processing tools
   where they provide appropriate codec, metadata or
   container capabilities. Python orchestration does not
