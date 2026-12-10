@@ -5,7 +5,10 @@ import math
 from pathlib import Path
 import re
 
-from kim_destination import validate_shared_directory
+from kim_destination import (
+    DestinationReservations,
+    validate_shared_directory,
+)
 
 from kim_preview import (
     allocate_derivative,
@@ -29,8 +32,11 @@ from kim_video_audio import (
 )
 
 from kim_video_frames import validate_output_filename
-from kim_video_process import protected_video_command
-from kim_video_process import encode_with_progress
+from kim_video_process import (
+    encode_with_progress,
+    ffmpeg_video_encoders as encoder_capabilities,
+    protected_video_command,
+)
 from kim_video_workflow import check_source
 
 
@@ -58,30 +64,6 @@ AV1_QUALITIES = {
     "balanced": (35, 8),
     "smallest": (42, 8),
 }
-
-
-def encoder_capabilities():
-    """Read available encoders once per invocation."""
-    result = run_bounded_process(
-        ["ffmpeg", "-hide_banner", "-encoders"],
-        limit=4 * 1024 * 1024,
-        timeout=30,
-    )
-
-    if result.returncode:
-        raise ValueError(
-            "FFmpeg encoder capabilities could not be queried."
-        )
-
-    output = result.stdout.decode("utf-8", "replace")
-
-    return frozenset(
-        match.group(1)
-        for match in re.finditer(
-            r"(?m)^\s*V[A-Z.]{5}\s+(\S+)",
-            output,
-        )
-    )
 
 
 def integer_option(value, minimum, maximum, label):
@@ -362,7 +344,7 @@ def build_conversion_plan(sources, config, destination):
     naming = config["naming"]
     names = config.get("filenames", {})
 
-    reserved = set()
+    reserved = DestinationReservations()
     entries = {}
 
     for record in sorted(
@@ -1016,17 +998,16 @@ def conversion_operation_fields(form, state):
 
 def cli(arguments=None):
     import argparse
-    import os
 
     import shutil
 
     from kim_video_workflow_ui import run_video_settings_review
-    from PySide6.QtWidgets import QApplication
     from kim_destination import preferred_destination_from_settings
 
     from kim_video_workflow import (
         selected_sources,
         inspect_video_batch,
+        parse_video_launcher_arguments,
     )
 
 
@@ -1041,19 +1022,9 @@ def cli(arguments=None):
     parser.add_argument("--av1-quality")
     parser.add_argument("--custom-crf", default="30")
     parser.add_argument("--custom-speed", default="7")
-    parser.add_argument("sources", nargs="+")
-
-    args = parser.parse_args(arguments)
-
-    graphical = bool(
-        os.environ.get("DISPLAY")
-        or os.environ.get("WAYLAND_DISPLAY")
+    args, graphical, app = parse_video_launcher_arguments(
+        parser, arguments,
     )
-
-    if not graphical:
-        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-
-    app = QApplication.instance() or QApplication([])
 
     for dependency in ("ffmpeg", "ffprobe"):
         if not shutil.which(dependency):

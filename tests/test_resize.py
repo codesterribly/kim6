@@ -521,7 +521,7 @@ class ResizeTests(unittest.TestCase):
             return None
 
         before = self.workspace.observe(self.source)
-        with patch.object(kim_resize, "_require_tools", return_value=None), \
+        with patch.object(kim_resize, "require_action_dependencies", return_value=None), \
              patch.object(kim_resize, "_open_resize_settings", side_effect=fake_settings), \
              patch("kim_action_dialog.resize_output_review", return_value={"status": "back", "destination": ""}), \
              patch.object(kim_resize, "run_reviewed_image_batch") as run_batch:

@@ -102,12 +102,14 @@ class Phase1RotateFlipAndAliasTests(unittest.TestCase):
             self.assertTrue(target.startswith(str(alias_dir)))
 
             # Guard and publish-derivative must both succeed for logical alias path
-            r_guard = subprocess.run(
-                [sys.executable, str(SRC_BIN / "kim_preview.py"), "guard", str(plan_path), target],
-                capture_output=True,
-                text=True,
+            import json
+            loaded = json.loads(plan_path.read_text(encoding="utf-8"))
+            kim_preview.verify_dependencies(loaded)
+            checked_target = kim_preview.approved_path(loaded, target)
+            checked_entry = next(
+                e for e in loaded["entries"] if e.get("target") == checked_target
             )
-            self.assertEqual(r_guard.returncode, 0, r_guard.stderr)
+            kim_preview.verify_entry(checked_entry)
 
             stage_dir = real_dir / ".kimng-stage.test01"
             stage_dir.mkdir(mode=0o700)
@@ -119,15 +121,18 @@ class Phase1RotateFlipAndAliasTests(unittest.TestCase):
             )
             self.assertEqual((w, h), (64, 48))
 
-            r_pub = subprocess.run(
-                [
-                    sys.executable, str(SRC_BIN / "kim_preview.py"),
-                    "publish-derivative", str(plan_path), target, str(stage), alias_src,
-                ],
-                capture_output=True,
-                text=True,
-            )
-            self.assertEqual(r_pub.returncode, 0, r_pub.stderr)
+            kim_preview.verify_dependencies(loaded)
+            pub_target = kim_preview.approved_path(loaded, target)
+            pub_source = kim_preview.approved_path(loaded, alias_src)
+            matches = [
+                e for e in loaded["entries"]
+                if e["source"] == pub_source
+                and e["target"] == pub_target
+                and e["status"] == "change"
+                and e["publication"] == "create"
+            ]
+            self.assertEqual(len(matches), 1)
+            kim_preview.publish_reviewed_derivative(matches[0], str(stage))
             self.assertTrue(Path(target).is_file())
 
             # Original SHA-256, size, atime, mtime, ctime unchanged

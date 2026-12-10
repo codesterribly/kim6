@@ -39,7 +39,7 @@ class RouteTests(unittest.TestCase):
 
     def test_shared_helpers_are_all_installed_and_uninstalled(self):
         install=(ROOT/'install.sh').read_text();uninstall=(ROOT/'uninstall.sh').read_text()
-        for name in ('kim_ui','kim_date_tools','kim_date_dialog','kim_filename','kim_job','kim_job_process','kim_action_dialog'):
+        for name in ('kim_ui','kim_date_tools','kim_date_dialog','kim_filename','kim_job','kim_action_dialog'):
             relative='bin/'+name+'.py'
             self.assertIn(relative,uninstall);self.assertGreaterEqual(install.count(relative),4,name)
 

@@ -1664,14 +1664,16 @@ def ordered_review_inspections(
 class ReviewOutputAllocator:
     """Allocate reviewed filenames in original selection order.
 
-    Allocation state is private to one review batch. Occupied
-    candidates are not reconsidered until a fresh allocation.
+    Allocation state is private to one review batch. Previously
+    reserved candidates are skipped via shared reservation runs,
+    while filesystem-occupied candidates remain eligible if freed.
     Publication remains atomic, exact-path and no-replace.
     """
 
     def __init__(self):
-        self.reserved = set()
-        self.next_number = {}
+        from kim_destination import DestinationReservations
+
+        self.reserved = DestinationReservations()
 
     def allocate(self, row):
         item = row.approved
@@ -1680,16 +1682,30 @@ class ReviewOutputAllocator:
             return row
 
         original = Path(item.output)
-        original_key = output_key(item)
-        number = self.next_number.get(original_key, 0)
+        dest = item.destination
+        deepest = next(
+            (i for i in range(len(dest) - 1, -1, -1) if dest[i] is not None),
+            0,
+        )
+        dest_id = dest[deepest]
+        rel_parts = tuple(original.parts[deepest + 1:])
+        rel_prefix = rel_parts[:-1]
+        original_key = (dest_id, rel_parts)
+        stem = original.stem
+        suffix = original.suffix
 
         def candidate_for(number):
             if number == 0:
                 return original
 
             return original.with_name(
-                f"{original.stem}_{number}{original.suffix}"
+                f"{stem}_{number}{suffix}"
             )
+
+        if rel_parts:
+            key_for = lambda path: (dest_id, rel_prefix + (path.name,))
+        else:
+            key_for = lambda path: (dest_id, ())
 
         def candidate_item(path):
             return ApprovedOutput(
@@ -1706,17 +1722,15 @@ class ReviewOutputAllocator:
         )
 
         try:
-            candidate, number = reserve_numbered_destination(
+            candidate, _ = reserve_numbered_destination(
                 candidate_for,
-                lambda path: output_key(
-                    candidate_item(path)
-                ),
+                key_for,
                 self.reserved,
-                start=number,
+                start=0,
                 maximum=10000,
+                family=original_key,
             )
         except ValueError as error:
-            self.next_number[original_key] = 10001
             issue = str(error)
 
             if issue not in row.problems:
@@ -1725,7 +1739,6 @@ class ReviewOutputAllocator:
             return row
 
         proposed = candidate_item(candidate)
-        self.next_number[original_key] = number + 1
 
         if candidate != original:
             row.output = str(candidate)

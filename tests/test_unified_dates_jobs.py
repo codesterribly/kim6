@@ -222,19 +222,33 @@ class JobTests(unittest.TestCase):
             self.assertEqual(len(results),1);self.assertTrue(results[0]['cancelled']);self.assertTrue(Path(successful['output']).exists())
             self.assertEqual(len(list(Path(tmp).glob('*recipe*.png'))),1);self.assertFalse(list(Path(tmp).glob('.kimng-stage.*')))
 
-    def test_owned_process_cancel_and_dialog_disappearance(self):
-        for vanished in (False,True):
-            with self.subTest(vanished=vanished),tempfile.TemporaryDirectory() as tmp:
-                root=Path(tmp);(root/'job.ref').write_text('org.kde.test /ProgressDialog');(root/'job.label').write_text('Convert: file 1 of 2: photo.psd')
-                bus=root/'qdbus';bus.write_text('#!'+sys.executable+'\nimport sys\nfrom pathlib import Path\np=Path(__file__).parent\nif "wasCancelled" in sys.argv:\n if (p/"cancel").exists():\n  '+('sys.exit(1)' if vanished else 'print("true")')+'\n else: print("false")\n') ;bus.chmod(0o700)
-                command=[sys.executable,'-c','import os,time;from pathlib import Path;Path('+repr(str(root/'pid'))+').write_text(str(os.getpid()));time.sleep(30)']
-                env=dict(os.environ,PATH=str(root)+os.pathsep+os.defpath)
-                job=subprocess.Popen([sys.executable,str(ROOT/'src/bin/kim_job_process.py'),str(root),*command],env=env)
-                end=time.monotonic()+5
-                while not (root/'pid').exists() and time.monotonic()<end:time.sleep(.01)
-                self.assertTrue((root/'pid').exists());pid=int((root/'pid').read_text());(root/'cancel').touch()
-                self.assertEqual(job.wait(timeout=5),130);self.assertTrue((root/'job.cancelled').exists())
-                with self.assertRaises(ProcessLookupError):os.kill(pid,0)
+    def test_owned_process_cancel_terminates_and_reaps_process_group(self):
+        from kim_process import ProcessCancelled, inspection_context, run_process
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            pid_file = root / 'pid'
+            cancel = threading.Event()
+            command = [
+                sys.executable, '-c',
+                'import os,time;from pathlib import Path;'
+                'Path(' + repr(str(pid_file)) + ').write_text(str(os.getpid()));'
+                'time.sleep(30)',
+            ]
+            def watch():
+                end = time.monotonic() + 5
+                while not pid_file.exists() and time.monotonic() < end:
+                    time.sleep(.01)
+                cancel.set()
+            watcher = threading.Thread(target=watch, daemon=True)
+            watcher.start()
+            with inspection_context(cancelled=cancel.is_set):
+                with self.assertRaises(ProcessCancelled):
+                    run_process(command)
+            watcher.join(timeout=5)
+            self.assertTrue(pid_file.exists())
+            pid = int(pid_file.read_text())
+            with self.assertRaises(ProcessLookupError):
+                os.kill(pid, 0)
 
     def test_filesystem_timestamp_precision_loss_is_refused_before_publication(self):
         with tempfile.TemporaryDirectory() as tmp:

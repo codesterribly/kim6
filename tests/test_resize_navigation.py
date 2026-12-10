@@ -52,7 +52,7 @@ class TestResizeNavigation(unittest.TestCase):
 
             with (
                 patch.object(
-                    kim_resize, "_require_tools",
+                    kim_resize, "require_action_dependencies",
                     return_value=None,
                 ),
                 patch.object(
@@ -90,7 +90,7 @@ class TestResizeNavigation(unittest.TestCase):
                     kim_resize, "run_reviewed_image_batch",
                 ) as execute,
                 patch.object(
-                    kim_resize, "_show_error",
+                    kim_resize, "show_action_error",
                     side_effect=AssertionError(
                         "Unexpected controller error"
                     ),

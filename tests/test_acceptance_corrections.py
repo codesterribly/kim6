@@ -90,7 +90,7 @@ class AcceptanceTests(unittest.TestCase):
                     return dialog.result()
 
                 with patch.object(QDialog, 'exec', interact), patch.object(
-                    kim_convert, '_show_error'
+                    kim_convert, 'show_action_error'
                 ) as error, patch.object(kim_convert, 'run_reviewed_image_batch') as execute:
                     result = kim_convert.run_convert_controller(args)
                 self.assertEqual(len(reviews), 1)
@@ -368,7 +368,7 @@ class AcceptanceTests(unittest.TestCase):
             calls.append(str(source)); stage('Preparing Photoshop composite'); started.set()
             run_process([sys.executable,'-c',f'import os,time; open({str(pidfile)!r},"w").write(str(os.getpid())); time.sleep(20)'])
             return core.PreviewRow(str(source)), False
-        with patch.object(core, 'review_worker_count', return_value=1), patch.object(core, 'inspect_review_source', side_effect=inspect), patch('kim_recipe_run.execute') as execute:
+        with patch.object(core, 'review_worker_count', return_value=1), patch.object(core, 'inspect_review_source', side_effect=inspect), patch('kim_recipe_execution.execute') as execute:
             d=run.RunRecipeDialog(recipe(),['large.psd','queued.png']); d.show()
             wait(self.app,lambda:started.is_set() and pidfile.exists() and bool(pidfile.read_text()))
             pid=int(pidfile.read_text()); d.cancel_button.click()

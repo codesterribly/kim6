@@ -5,7 +5,10 @@ import math
 from pathlib import Path
 import re
 
-from kim_destination import validate_shared_directory
+from kim_destination import (
+    DestinationReservations,
+    validate_shared_directory,
+)
 
 from kim_preview import (
     allocate_derivative,
@@ -174,7 +177,7 @@ def build_gif_plan(sources, config, destination):
     names = config.get("filenames", {})
     naming = config["naming"]
 
-    reserved = set()
+    reserved = DestinationReservations()
     entries = {}
 
     for record in sorted(
@@ -665,17 +668,16 @@ def gif_operation_fields(form, state):
 
 def cli(arguments=None):
     import argparse
-    import os
     import shutil
 
     from kim_video_workflow_ui import run_video_settings_review
-    from PySide6.QtWidgets import QApplication
 
     from kim_destination import preferred_destination_from_settings
 
     from kim_video_workflow import (
         selected_sources,
         inspect_video_batch,
+        parse_video_launcher_arguments,
     )
 
 
@@ -687,19 +689,9 @@ def cli(arguments=None):
         parser.add_argument("--" + key, default=default)
 
     parser.add_argument("--interactive", action="store_true")
-    parser.add_argument("sources", nargs="+")
-
-    args = parser.parse_args(arguments)
-
-    graphical = bool(
-        os.environ.get("DISPLAY")
-        or os.environ.get("WAYLAND_DISPLAY")
+    args, graphical, app = parse_video_launcher_arguments(
+        parser, arguments,
     )
-
-    if not graphical:
-        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-
-    app = QApplication.instance() or QApplication([])
 
     for dependency in ("ffmpeg", "ffprobe"):
         if not shutil.which(dependency):

@@ -28,8 +28,8 @@ Saved recipes assigned to Root may also appear dynamically in the Recipes submen
 | Convert to JPEG 2000 (lossy) | `python3 kim_convert.py --preview --format jp2 --jp2-mode lossy -- %F` |
 | Convert to BMP | `python3 kim_convert.py --preview --format bmp --bmp5 -- %F` |
 | Convert custom… | `python3 kim_convert.py --preview --custom-format -- %F` |
-| Convert PDF pages to images… | `kim_all pdf-pages -- %F` |
-| Extract embedded images from PDF… | `kim_all pdf-extract -- %F` |
+| Convert PDF pages to images… | `python3 kim_pdf_pages.py -- %F` |
+| Extract embedded images from PDF… | `python3 kim_pdf_extract.py -- %F` |
 | Compress recommended | `python3 kim_compress.py --recommended --interactive -- %F` |
 | Compress maximum | `python3 kim_compress.py --maximum --interactive -- %F` |
 | Compress custom… | `python3 kim_compress.py --custom -- %F` |
@@ -50,15 +50,15 @@ increase or decrease depending on the source and selected settings.
 
 | Menu action | Dispatcher command |
 |---|---|
-| Create a gallery… | `kim_all gallery-choose -- %F` |
-| Create a collage… | `kim_all collage -- %F` |
-| Create a contact sheet… | `kim_all contactsheet -- %F` |
-| Create a PDF album… | `kim_all album -- %F` |
-| Create a print-layout PDF… | `kim_all print -- %F` |
-| Create a video slideshow… | `kim_all slideshow --interactive -- %F` |
-| Create an animated image… | `kim_all animate -- %F` |
-| Create a multi-page TIFF… | `kim_all tiffjoin -- %F` |
-| Create an icon set… | `kim_all icons -- %F` |
+| Create a gallery… | `python3 kim_gallery_chooser.py -- %F` |
+| Create a collage… | `python3 kim_composition.py collage -- %F` |
+| Create a contact sheet… | `python3 kim_composition.py contactsheet -- %F` |
+| Create a PDF album… | `python3 kim_composition.py album -- %F` |
+| Create a print-layout PDF… | `python3 kim_composition.py print -- %F` |
+| Create a video slideshow… | `python3 kim_composition.py slideshow --interactive -- %F` |
+| Create an animated image… | `python3 kim_composition.py animate -- %F` |
+| Create a multi-page TIFF… | `python3 kim_composition.py tiffjoin -- %F` |
+| Create an icon set… | `python3 kim_icon_dialog.py -- %F` |
 
 ### KIMng - Location/GPS
 
@@ -66,10 +66,10 @@ increase or decrease depending on the source and selected settings.
 
 | Menu action | Command |
 |---|---|
-| View GPS metadata | `kim_all location-report -- %F` |
-| Edit GPS metadata… | `kim_all location-apply -- %F` |
+| View GPS metadata | `python3 kim_location_dialog.py report -- %F` |
+| Edit GPS metadata… | `python3 kim_location_dialog.py apply -- %F` |
 | Remove GPS metadata… | `python3 kim_metadata_workflow.py stripmeta --mode gps --interactive -- %F` |
-| Reduce exact GPS location… | `kim_all location-reduce -- %F` |
+| Reduce exact GPS location… | `python3 kim_location_dialog.py reduce -- %F` |
 
 
 View GPS metadata appears before Edit GPS metadata in
@@ -90,15 +90,15 @@ See the [GPS editing walkthrough](index.html#gps-workflow).
 
 | Menu action | Command |
 |---|---|
-| View metadata | `kim_all metadata-view -- %F` |
-| Compare metadata | `kim_all metadata-compare -- %F` |
-| Edit metadata… | `kim_all metadata-edit -- %F` |
+| View metadata | `python3 kim_metadata_launch.py browser -- %F` |
+| Compare metadata | `python3 kim_metadata_launch.py compare -- %F` |
+| Edit metadata… | `python3 kim_metadata_launch.py editor -- %F` |
 | Remove metadata… | `python3 kim_metadata_workflow.py stripmeta --interactive -- %F` |
 | Set creator/copyright/usage… | `python3 kim_metadata_workflow.py copyright --interactive -- %F` |
 | Rename images… | `python3 kim_rename.py interactive -- %F` |
 | Set dates… | `python3 kim_date_dialog.py capturedate --mode unified --interactive -- %F` |
-| Check extensions… | `kim_all checkextensions -- %F` |
-| Add watermark… | `kim_all overlay -- %F` |
+| Check extensions… | `python3 kim_extensions_dialog.py -- %F` |
+| Add watermark… | `python3 kim_image_ops_dialog.py overlay -- %F` |
 
 View metadata opens the read-only Metadata Browser with all selected
 images in one window. Inspect available metadata representations and use
@@ -132,7 +132,7 @@ execution workflows.
 | Resize to fit 1280 × 1280 | `python3 kim_resize.py --size 1280x1280 -- %F` |
 | Resize to fit 1024 × 1024 | `python3 kim_resize.py --size 1024x1024 -- %F` |
 | Resize custom… | `python3 kim_resize.py --custom -- %F` |
-| Crop image… | `kim_all crop -- %F` |
+| Crop image… | `python3 kim_image_ops_dialog.py crop -- %F` |
 | Auto-rotate using EXIF | `python3 kim_transform.py rotate --preview --exif -- %F` |
 | Rotate 90° clockwise | `python3 kim_transform.py rotate --preview --angle 90 -- %F` |
 | Rotate 90° counterclockwise | `python3 kim_transform.py rotate --preview --angle 270 -- %F` |
@@ -274,8 +274,8 @@ labels and dispatcher commands.
 | `110ConvertJP2Lossy` | Convert to JPEG 2000 (lossy) | `python3 kim_convert.py --preview --format jp2 --jp2-mode lossy -- %F` |
 | `120ConvertBMP` | Convert to BMP | `python3 kim_convert.py --preview --format bmp --bmp5 -- %F` |
 | `130ConvertCustom` | Convert custom… | `python3 kim_convert.py --preview --custom-format -- %F` |
-| `140PDFPages` | Convert PDF pages to images… | `kim_all pdf-pages -- %F` |
-| `150PDFExtract` | Extract embedded images from PDF… | `kim_all pdf-extract -- %F` |
+| `140PDFPages` | Convert PDF pages to images… | `python3 kim_pdf_pages.py -- %F` |
+| `150PDFExtract` | Extract embedded images from PDF… | `python3 kim_pdf_extract.py -- %F` |
 | `160CompressRecommended` | Compress recommended | `python3 kim_compress.py --recommended --interactive -- %F` |
 | `170CompressMaximum` | Compress maximum | `python3 kim_compress.py --maximum --interactive -- %F` |
 | `180CompressCustom` | Compress custom… | `python3 kim_compress.py --custom -- %F` |
@@ -284,15 +284,15 @@ labels and dispatcher commands.
 
 | Action ID | Label | Exec |
 |---|---|---|
-| `010GalleryChooser` | Create a gallery… | `kim_all gallery-choose -- %F` |
-| `020Collage` | Create a collage… | `kim_all collage -- %F` |
-| `030ContactSheet` | Create a contact sheet… | `kim_all contactsheet -- %F` |
-| `040Album` | Create a PDF album… | `kim_all album -- %F` |
-| `050Print` | Create a print-layout PDF… | `kim_all print -- %F` |
-| `060Slideshow` | Create a video slideshow… | `kim_all slideshow --interactive -- %F` |
-| `070Animation` | Create an animated image… | `kim_all animate -- %F` |
-| `080TiffJoin` | Create a multi-page TIFF… | `kim_all tiffjoin -- %F` |
-| `090IconSet` | Create an icon set… | `kim_all icons -- %F` |
+| `010GalleryChooser` | Create a gallery… | `python3 kim_gallery_chooser.py -- %F` |
+| `020Collage` | Create a collage… | `python3 kim_composition.py collage -- %F` |
+| `030ContactSheet` | Create a contact sheet… | `python3 kim_composition.py contactsheet -- %F` |
+| `040Album` | Create a PDF album… | `python3 kim_composition.py album -- %F` |
+| `050Print` | Create a print-layout PDF… | `python3 kim_composition.py print -- %F` |
+| `060Slideshow` | Create a video slideshow… | `python3 kim_composition.py slideshow --interactive -- %F` |
+| `070Animation` | Create an animated image… | `python3 kim_composition.py animate -- %F` |
+| `080TiffJoin` | Create a multi-page TIFF… | `python3 kim_composition.py tiffjoin -- %F` |
+| `090IconSet` | Create an icon set… | `python3 kim_icon_dialog.py -- %F` |
 
 ### `kim_cropresizerotateflipflop.desktop.in`
 
@@ -302,7 +302,7 @@ labels and dispatcher commands.
 | `020Resize1280` | Resize to fit 1280 × 1280 | `python3 kim_resize.py --size 1280x1280 -- %F` |
 | `030Resize1024` | Resize to fit 1024 × 1024 | `python3 kim_resize.py --size 1024x1024 -- %F` |
 | `040ResizeCustom` | Resize custom… | `python3 kim_resize.py --custom -- %F` |
-| `050Crop` | Crop image… | `kim_all crop -- %F` |
+| `050Crop` | Crop image… | `python3 kim_image_ops_dialog.py crop -- %F` |
 | `060RotateExif` | Auto-rotate using EXIF | `python3 kim_transform.py rotate --preview --exif -- %F` |
 | `070Rotate90` | Rotate 90° clockwise | `python3 kim_transform.py rotate --preview --angle 90 -- %F` |
 | `080Rotate270` | Rotate 90° counterclockwise | `python3 kim_transform.py rotate --preview --angle 270 -- %F` |
@@ -315,24 +315,24 @@ labels and dispatcher commands.
 
 | Action ID | Label | Exec |
 |---|---|---|
-| `010ViewGPS` | View GPS metadata | `kim_all location-report -- %F` |
-| `020EditGPS` | Edit GPS metadata… | `kim_all location-apply -- %F` |
+| `010ViewGPS` | View GPS metadata | `python3 kim_location_dialog.py report -- %F` |
+| `020EditGPS` | Edit GPS metadata… | `python3 kim_location_dialog.py apply -- %F` |
 | `030RemoveGPS` | Remove GPS metadata… | `python3 kim_metadata_workflow.py stripmeta --mode gps --interactive -- %F` |
-| `040ReduceGPS` | Reduce exact GPS location… | `kim_all location-reduce -- %F` |
+| `040ReduceGPS` | Reduce exact GPS location… | `python3 kim_location_dialog.py reduce -- %F` |
 
 ### `kim_metadataorganize.desktop.in`
 
 | Action ID | Label | Exec |
 |---|---|---|
-| `010ViewMetadata` | View metadata | `kim_all metadata-view -- %F` |
-| `020CompareMetadata` | Compare metadata | `kim_all metadata-compare -- %F` |
-| `030EditMetadata` | Edit metadata… | `kim_all metadata-edit -- %F` |
+| `010ViewMetadata` | View metadata | `python3 kim_metadata_launch.py browser -- %F` |
+| `020CompareMetadata` | Compare metadata | `python3 kim_metadata_launch.py compare -- %F` |
+| `030EditMetadata` | Edit metadata… | `python3 kim_metadata_launch.py editor -- %F` |
 | `040StripMetadata` | Remove metadata… | `python3 kim_metadata_workflow.py stripmeta --interactive -- %F` |
 | `050SetCopyright` | Set creator/copyright/usage… | `python3 kim_metadata_workflow.py copyright --interactive -- %F` |
 | `060Rename` | Rename images… | `python3 kim_rename.py interactive -- %F` |
 | `070SetDates` | Set dates… | `python3 kim_date_dialog.py capturedate --mode unified --interactive -- %F` |
-| `080CheckExtensions` | Check extensions… | `kim_all checkextensions -- %F` |
-| `090Overlay` | Add watermark… | `kim_all overlay -- %F` |
+| `080CheckExtensions` | Check extensions… | `python3 kim_extensions_dialog.py -- %F` |
+| `090Overlay` | Add watermark… | `python3 kim_image_ops_dialog.py overlay -- %F` |
 
 ### `kim_recipes.desktop.in`
 
@@ -387,12 +387,12 @@ labels and dispatcher commands.
 
 | Action ID | Label | Exec |
 |---|---|---|
-| `010ExtractVideoAudio` | Extract audio… | `kim_all videoaudio --mode extract --format m4a --interactive -- %F` |
-| `020ExtractVideoFrame` | Extract frame at timestamp… | `kim_all videoframes --mode single --format png --interactive -- %F` |
-| `030ExtractVideoThumbnail` | Extract automatic thumbnail | `kim_all videoframes --mode thumbnail --format jpg -- %F` |
-| `040RemoveVideoAudio` | Remove audio (copy video) | `kim_all videoaudio --mode mute -- %F` |
-| `050VideoContactSheet` | Create video contact sheet… | `kim_all videoframes --mode contact --format jpg --interactive -- %F` |
-| `060VideoToGIF` | Create animated GIF from video… | `kim_all videogif --interactive -- %F` |
+| `010ExtractVideoAudio` | Extract audio… | `python3 kim_video_audio.py --mode extract --format m4a --interactive -- %F` |
+| `020ExtractVideoFrame` | Extract frame at timestamp… | `python3 kim_video_frames.py --mode single --format png --interactive -- %F` |
+| `030ExtractVideoThumbnail` | Extract automatic thumbnail | `python3 kim_video_frames.py --mode thumbnail --format jpg -- %F` |
+| `040RemoveVideoAudio` | Remove audio (copy video) | `python3 kim_video_audio.py --mode mute -- %F` |
+| `050VideoContactSheet` | Create video contact sheet… | `python3 kim_video_frames.py --mode contact --format jpg --interactive -- %F` |
+| `060VideoToGIF` | Create animated GIF from video… | `python3 kim_video_gif.py --interactive -- %F` |
 
 ### `kim_webexport.desktop.in`
 

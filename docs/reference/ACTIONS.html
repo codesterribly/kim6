@@ -99,11 +99,11 @@
 </tr>
 <tr>
 <td>Convert PDF pages to images…</td>
-<td><code>kim_all pdf-pages -- %F</code></td>
+<td><code>python3 kim_pdf_pages.py -- %F</code></td>
 </tr>
 <tr>
 <td>Extract embedded images from PDF…</td>
-<td><code>kim_all pdf-extract -- %F</code></td>
+<td><code>python3 kim_pdf_extract.py -- %F</code></td>
 </tr>
 <tr>
 <td>Compress recommended</td>
@@ -133,39 +133,39 @@
 <tbody>
 <tr>
 <td>Create a gallery…</td>
-<td><code>kim_all gallery-choose -- %F</code></td>
+<td><code>python3 kim_gallery_chooser.py -- %F</code></td>
 </tr>
 <tr>
 <td>Create a collage…</td>
-<td><code>kim_all collage -- %F</code></td>
+<td><code>python3 kim_composition.py collage -- %F</code></td>
 </tr>
 <tr>
 <td>Create a contact sheet…</td>
-<td><code>kim_all contactsheet -- %F</code></td>
+<td><code>python3 kim_composition.py contactsheet -- %F</code></td>
 </tr>
 <tr>
 <td>Create a PDF album…</td>
-<td><code>kim_all album -- %F</code></td>
+<td><code>python3 kim_composition.py album -- %F</code></td>
 </tr>
 <tr>
 <td>Create a print-layout PDF…</td>
-<td><code>kim_all print -- %F</code></td>
+<td><code>python3 kim_composition.py print -- %F</code></td>
 </tr>
 <tr>
 <td>Create a video slideshow…</td>
-<td><code>kim_all slideshow --interactive -- %F</code></td>
+<td><code>python3 kim_composition.py slideshow --interactive -- %F</code></td>
 </tr>
 <tr>
 <td>Create an animated image…</td>
-<td><code>kim_all animate -- %F</code></td>
+<td><code>python3 kim_composition.py animate -- %F</code></td>
 </tr>
 <tr>
 <td>Create a multi-page TIFF…</td>
-<td><code>kim_all tiffjoin -- %F</code></td>
+<td><code>python3 kim_composition.py tiffjoin -- %F</code></td>
 </tr>
 <tr>
 <td>Create an icon set…</td>
-<td><code>kim_all icons -- %F</code></td>
+<td><code>python3 kim_icon_dialog.py -- %F</code></td>
 </tr>
 </tbody>
 </table>
@@ -181,11 +181,11 @@
 <tbody>
 <tr>
 <td>View GPS metadata</td>
-<td><code>kim_all location-report -- %F</code></td>
+<td><code>python3 kim_location_dialog.py report -- %F</code></td>
 </tr>
 <tr>
 <td>Edit GPS metadata…</td>
-<td><code>kim_all location-apply -- %F</code></td>
+<td><code>python3 kim_location_dialog.py apply -- %F</code></td>
 </tr>
 <tr>
 <td>Remove GPS metadata…</td>
@@ -193,7 +193,7 @@
 </tr>
 <tr>
 <td>Reduce exact GPS location…</td>
-<td><code>kim_all location-reduce -- %F</code></td>
+<td><code>python3 kim_location_dialog.py reduce -- %F</code></td>
 </tr>
 </tbody>
 </table>
@@ -212,15 +212,15 @@
 <tbody>
 <tr>
 <td>View metadata</td>
-<td><code>kim_all metadata-view -- %F</code></td>
+<td><code>python3 kim_metadata_launch.py browser -- %F</code></td>
 </tr>
 <tr>
 <td>Compare metadata</td>
-<td><code>kim_all metadata-compare -- %F</code></td>
+<td><code>python3 kim_metadata_launch.py compare -- %F</code></td>
 </tr>
 <tr>
 <td>Edit metadata…</td>
-<td><code>kim_all metadata-edit -- %F</code></td>
+<td><code>python3 kim_metadata_launch.py editor -- %F</code></td>
 </tr>
 <tr>
 <td>Remove metadata…</td>
@@ -240,11 +240,11 @@
 </tr>
 <tr>
 <td>Check extensions…</td>
-<td><code>kim_all checkextensions -- %F</code></td>
+<td><code>python3 kim_extensions_dialog.py -- %F</code></td>
 </tr>
 <tr>
 <td>Add watermark…</td>
-<td><code>kim_all overlay -- %F</code></td>
+<td><code>python3 kim_image_ops_dialog.py overlay -- %F</code></td>
 </tr>
 </tbody>
 </table>
@@ -299,7 +299,7 @@
 </tr>
 <tr>
 <td>Crop image…</td>
-<td><code>kim_all crop -- %F</code></td>
+<td><code>python3 kim_image_ops_dialog.py crop -- %F</code></td>
 </tr>
 <tr>
 <td>Auto-rotate using EXIF</td>
@@ -539,12 +539,12 @@
 <tr>
 <td><code>140PDFPages</code></td>
 <td>Convert PDF pages to images…</td>
-<td><code>kim_all pdf-pages -- %F</code></td>
+<td><code>python3 kim_pdf_pages.py -- %F</code></td>
 </tr>
 <tr>
 <td><code>150PDFExtract</code></td>
 <td>Extract embedded images from PDF…</td>
-<td><code>kim_all pdf-extract -- %F</code></td>
+<td><code>python3 kim_pdf_extract.py -- %F</code></td>
 </tr>
 <tr>
 <td><code>160CompressRecommended</code></td>
@@ -576,47 +576,47 @@
 <tr>
 <td><code>010GalleryChooser</code></td>
 <td>Create a gallery…</td>
-<td><code>kim_all gallery-choose -- %F</code></td>
+<td><code>python3 kim_gallery_chooser.py -- %F</code></td>
 </tr>
 <tr>
 <td><code>020Collage</code></td>
 <td>Create a collage…</td>
-<td><code>kim_all collage -- %F</code></td>
+<td><code>python3 kim_composition.py collage -- %F</code></td>
 </tr>
 <tr>
 <td><code>030ContactSheet</code></td>
 <td>Create a contact sheet…</td>
-<td><code>kim_all contactsheet -- %F</code></td>
+<td><code>python3 kim_composition.py contactsheet -- %F</code></td>
 </tr>
 <tr>
 <td><code>040Album</code></td>
 <td>Create a PDF album…</td>
-<td><code>kim_all album -- %F</code></td>
+<td><code>python3 kim_composition.py album -- %F</code></td>
 </tr>
 <tr>
 <td><code>050Print</code></td>
 <td>Create a print-layout PDF…</td>
-<td><code>kim_all print -- %F</code></td>
+<td><code>python3 kim_composition.py print -- %F</code></td>
 </tr>
 <tr>
 <td><code>060Slideshow</code></td>
 <td>Create a video slideshow…</td>
-<td><code>kim_all slideshow --interactive -- %F</code></td>
+<td><code>python3 kim_composition.py slideshow --interactive -- %F</code></td>
 </tr>
 <tr>
 <td><code>070Animation</code></td>
 <td>Create an animated image…</td>
-<td><code>kim_all animate -- %F</code></td>
+<td><code>python3 kim_composition.py animate -- %F</code></td>
 </tr>
 <tr>
 <td><code>080TiffJoin</code></td>
 <td>Create a multi-page TIFF…</td>
-<td><code>kim_all tiffjoin -- %F</code></td>
+<td><code>python3 kim_composition.py tiffjoin -- %F</code></td>
 </tr>
 <tr>
 <td><code>090IconSet</code></td>
 <td>Create an icon set…</td>
-<td><code>kim_all icons -- %F</code></td>
+<td><code>python3 kim_icon_dialog.py -- %F</code></td>
 </tr>
 </tbody>
 </table>
@@ -653,7 +653,7 @@
 <tr>
 <td><code>050Crop</code></td>
 <td>Crop image…</td>
-<td><code>kim_all crop -- %F</code></td>
+<td><code>python3 kim_image_ops_dialog.py crop -- %F</code></td>
 </tr>
 <tr>
 <td><code>060RotateExif</code></td>
@@ -705,12 +705,12 @@
 <tr>
 <td><code>010ViewGPS</code></td>
 <td>View GPS metadata</td>
-<td><code>kim_all location-report -- %F</code></td>
+<td><code>python3 kim_location_dialog.py report -- %F</code></td>
 </tr>
 <tr>
 <td><code>020EditGPS</code></td>
 <td>Edit GPS metadata…</td>
-<td><code>kim_all location-apply -- %F</code></td>
+<td><code>python3 kim_location_dialog.py apply -- %F</code></td>
 </tr>
 <tr>
 <td><code>030RemoveGPS</code></td>
@@ -720,7 +720,7 @@
 <tr>
 <td><code>040ReduceGPS</code></td>
 <td>Reduce exact GPS location…</td>
-<td><code>kim_all location-reduce -- %F</code></td>
+<td><code>python3 kim_location_dialog.py reduce -- %F</code></td>
 </tr>
 </tbody>
 </table>
@@ -737,17 +737,17 @@
 <tr>
 <td><code>010ViewMetadata</code></td>
 <td>View metadata</td>
-<td><code>kim_all metadata-view -- %F</code></td>
+<td><code>python3 kim_metadata_launch.py browser -- %F</code></td>
 </tr>
 <tr>
 <td><code>020CompareMetadata</code></td>
 <td>Compare metadata</td>
-<td><code>kim_all metadata-compare -- %F</code></td>
+<td><code>python3 kim_metadata_launch.py compare -- %F</code></td>
 </tr>
 <tr>
 <td><code>030EditMetadata</code></td>
 <td>Edit metadata…</td>
-<td><code>kim_all metadata-edit -- %F</code></td>
+<td><code>python3 kim_metadata_launch.py editor -- %F</code></td>
 </tr>
 <tr>
 <td><code>040StripMetadata</code></td>
@@ -772,12 +772,12 @@
 <tr>
 <td><code>080CheckExtensions</code></td>
 <td>Check extensions…</td>
-<td><code>kim_all checkextensions -- %F</code></td>
+<td><code>python3 kim_extensions_dialog.py -- %F</code></td>
 </tr>
 <tr>
 <td><code>090Overlay</code></td>
 <td>Add watermark…</td>
-<td><code>kim_all overlay -- %F</code></td>
+<td><code>python3 kim_image_ops_dialog.py overlay -- %F</code></td>
 </tr>
 </tbody>
 </table>
@@ -974,32 +974,32 @@
 <tr>
 <td><code>010ExtractVideoAudio</code></td>
 <td>Extract audio…</td>
-<td><code>kim_all videoaudio --mode extract --format m4a --interactive -- %F</code></td>
+<td><code>python3 kim_video_audio.py --mode extract --format m4a --interactive -- %F</code></td>
 </tr>
 <tr>
 <td><code>020ExtractVideoFrame</code></td>
 <td>Extract frame at timestamp…</td>
-<td><code>kim_all videoframes --mode single --format png --interactive -- %F</code></td>
+<td><code>python3 kim_video_frames.py --mode single --format png --interactive -- %F</code></td>
 </tr>
 <tr>
 <td><code>030ExtractVideoThumbnail</code></td>
 <td>Extract automatic thumbnail</td>
-<td><code>kim_all videoframes --mode thumbnail --format jpg -- %F</code></td>
+<td><code>python3 kim_video_frames.py --mode thumbnail --format jpg -- %F</code></td>
 </tr>
 <tr>
 <td><code>040RemoveVideoAudio</code></td>
 <td>Remove audio (copy video)</td>
-<td><code>kim_all videoaudio --mode mute -- %F</code></td>
+<td><code>python3 kim_video_audio.py --mode mute -- %F</code></td>
 </tr>
 <tr>
 <td><code>050VideoContactSheet</code></td>
 <td>Create video contact sheet…</td>
-<td><code>kim_all videoframes --mode contact --format jpg --interactive -- %F</code></td>
+<td><code>python3 kim_video_frames.py --mode contact --format jpg --interactive -- %F</code></td>
 </tr>
 <tr>
 <td><code>060VideoToGIF</code></td>
 <td>Create animated GIF from video…</td>
-<td><code>kim_all videogif --interactive -- %F</code></td>
+<td><code>python3 kim_video_gif.py --interactive -- %F</code></td>
 </tr>
 </tbody>
 </table>

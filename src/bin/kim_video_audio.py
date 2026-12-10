@@ -4,7 +4,10 @@ import json
 import math
 from pathlib import Path
 
-from kim_destination import validate_shared_directory
+from kim_destination import (
+    DestinationReservations,
+    validate_shared_directory,
+)
 from kim_preview import (
     allocate_derivative,
     verify_entry,
@@ -230,7 +233,7 @@ def build_audio_plan(sources, config, destination):
         raise ValueError("Unsupported audio output format.")
 
     preferences = config["naming"]
-    reserved = set()
+    reserved = DestinationReservations()
     entries = []
 
     custom_names = config.get("filenames", {})
@@ -849,11 +852,9 @@ AUDIO_REVIEW_WIDTHS = (
 
 def cli(arguments=None):
     import argparse
-    import os
     import shutil
 
     from kim_video_workflow_ui import run_video_settings_review
-    from PySide6.QtWidgets import QApplication
 
     from kim_destination import (
         preferred_destination_from_settings,
@@ -861,6 +862,7 @@ def cli(arguments=None):
     from kim_video_workflow import (
         selected_sources,
         inspect_video_batch,
+        parse_video_launcher_arguments,
     )
 
     parser = argparse.ArgumentParser(
@@ -884,21 +886,9 @@ def cli(arguments=None):
         action="store_true",
     )
 
-    parser.add_argument("sources", nargs="+")
-
-    args = parser.parse_args(arguments)
-
-    graphical = bool(
-        os.environ.get("DISPLAY")
-        or os.environ.get("WAYLAND_DISPLAY")
+    args, graphical, app = parse_video_launcher_arguments(
+        parser, arguments,
     )
-
-    if not graphical:
-        os.environ.setdefault(
-            "QT_QPA_PLATFORM", "offscreen"
-        )
-
-    app = QApplication.instance() or QApplication([])
 
     for dependency in ("ffmpeg", "ffprobe"):
         if not shutil.which(dependency):

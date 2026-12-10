@@ -69,7 +69,6 @@ src/bin/kim_location_ui.py|bin/kim_location_ui.py|0644
 src/bin/kim_photo_selection.py|bin/kim_photo_selection.py|0644
 src/bin/kim_location_map.py|bin/kim_location_map.py|0644
 src/bin/kim_job.py|bin/kim_job.py|0644
-src/bin/kim_job_process.py|bin/kim_job_process.py|0644
 src/bin/kim_action_dialog.py|bin/kim_action_dialog.py|0644
 src/bin/kim_dialog_buttons.py|bin/kim_dialog_buttons.py|0644
 src/bin/kim_compress.py|bin/kim_compress.py|0644

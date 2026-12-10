@@ -22,7 +22,7 @@ from PySide6.QtWidgets import (
 
 from kim_preview import (
     cached_frame_inspection as resize_frame_inspection,
-    cached_image_geometry as resize_cached_geometry,
+    resize_image_geometry,
     planning_timing as resize_timing,
 )
 
@@ -369,9 +369,9 @@ class GeometryPlan(QThread):
                     key = (int(w), int(h))
 
                     if key not in cache:
-                        cache[key] = resize_cached_geometry(
+                        cache[key] = resize_image_geometry(
                             key[0], key[1],
-                            self.geometry, workspace,
+                            self.geometry,
                         )
 
                     return cache[key]
@@ -2968,7 +2968,11 @@ def _build_transform_review_plan(self, operation):
     rotating = operation == 'rotate-batch'
 
     from kim_preview import absolute, allocate_derivative, base_entry, finish_entry
-    from kim_destination import CollisionSkippedError, CollisionBlockedError
+    from kim_destination import (
+        CollisionBlockedError,
+        CollisionSkippedError,
+        DestinationReservations,
+    )
 
     policy = self.selected_policy()
     directory, dest_error = self.validate_destination()
@@ -2976,7 +2980,7 @@ def _build_transform_review_plan(self, operation):
         return None, [], [dest_error]
 
     selected = {absolute(row['path']) for row in self.rows}
-    reserved = set()
+    reserved = DestinationReservations()
     seen = set()
     entries = []
     excluded_entries = []
@@ -5038,11 +5042,10 @@ def resize_output_review(
             )
 
             if key not in geometry_cache:
-                geometry_cache[key] = resize_cached_geometry(
+                geometry_cache[key] = resize_image_geometry(
                     planned_width,
                     planned_height,
                     geometry,
-                    cache_dir,
                 )
 
             result_width, result_height = geometry_cache[key]
@@ -6478,192 +6481,3 @@ def run_convert_workflow(destination, files, *, preset_request=None):
             'config': config,
             'destination': final_dest,
         }
-
-
-def main():
-    kind,result,*files=sys.argv[1:]; initial=None; policy='create'; preset='custom'
-
-
-
-    if kind == 'percent':
-        kind = 'resize'
-        files = ['--preset-percent', '50', *files]
-
-    resize_percent = None
-    if kind == 'resize' and files[:1] == ['--preset-percent']:
-        if len(files) < 3:
-            raise ValueError('Percentage resize needs selected images')
-        resize_percent = files[1]
-        files = files[2:]
-    resize_preset = None
-    if kind == 'resize' and files[:1] == ['--preset']:
-        if len(files) < 3:
-            raise ValueError('Resize preset needs a value and selected images')
-        resize_preset = files[1]
-        files = files[2:]
-    resize_resume = None
-    if kind == 'resize' and files[:1] == ['--resume-geometry']:
-        if len(files) < 3:
-            raise ValueError(
-                'Resume needs a geometry and selected images'
-            )
-        resize_resume = files[1]
-        files = files[2:]
-
-    resize_resume_filter = None
-
-    if (
-        kind == 'resize'
-        and resize_resume is not None
-        and files[:1] == ['--resume-filter']
-    ):
-        if len(files) < 3:
-            raise ValueError(
-                'Resume needs a filter and selected images'
-            )
-
-        resize_resume_filter = files[1]
-        files = files[2:]
-
-    if kind=='compress' and files[:1]==['--preset']:
-        _,preset,*files=files
-        if preset not in ('recommended','maximum','custom'): raise ValueError('Invalid compression preset')
-    if kind=='rename' and files and files[0] in ('create','overwrite'): policy=files.pop(0)
-    if kind=='strip' and files and files[0] in ('all','gps','ai'): initial=files.pop(0)
-    if kind=='rotate' and files[:1]==['--preset']:
-        _,preset,*files=files
-        if preset not in ('90','270','180','custom','EXIF'):
-            raise ValueError('Invalid rotation preset')
-    app=QApplication(sys.argv[:1]); dialog=ActionDialog(kind,files,policy=policy,preset=preset)
-
-    if resize_preset is not None:
-        import re
-        dimensions = re.fullmatch(
-            r'([1-9][0-9]*)x([1-9][0-9]*)', resize_preset
-        )
-        if not dimensions:
-            raise ValueError('Resize preset must be WIDTHxHEIGHT')
-        width, height = map(int, dimensions.groups())
-        if not (1 <= width <= 100000 and 1 <= height <= 100000):
-            raise ValueError('Resize preset dimensions are out of range')
-        dialog.fields['width'].setValue(width)
-        dialog.fields['height'].setValue(height)
-        if width == height:
-            index = dialog.fields['preset'].findData(str(width))
-            if index >= 0:
-                dialog.fields['preset'].setCurrentIndex(index)
-        dialog.refresh()
-    if resize_percent is not None:
-        import re
-
-        if not re.fullmatch(r'[0-9]{1,4}', resize_percent):
-            raise ValueError('Invalid percentage value')
-
-        value = int(resize_percent)
-        if not 1 <= value <= 1000:
-            raise ValueError(
-                'Percentage must be between 1 and 1000'
-            )
-
-        dialog.fields['method'].setCurrentIndex(
-            dialog.fields['method'].findData('percent')
-        )
-        dialog.fields['percent'].setValue(value)
-        dialog.refresh()
-
-    if resize_resume is not None:
-        import re
-
-        percentage = re.fullmatch(
-            r'([0-9]{1,4})%', resize_resume
-        )
-        dimensions = re.fullmatch(
-            r'([1-9][0-9]*)x([1-9][0-9]*)([!>]?)',
-            resize_resume,
-        )
-
-        if percentage:
-            value = int(percentage.group(1))
-            if not 1 <= value <= 1000:
-                raise ValueError(
-                    'Invalid saved Resize percentage'
-                )
-
-            dialog.fields['method'].setCurrentIndex(
-                dialog.fields['method'].findData('percent')
-            )
-            dialog.fields['percent'].setValue(value)
-
-        elif dimensions:
-            width = int(dimensions.group(1))
-            height = int(dimensions.group(2))
-            suffix = dimensions.group(3)
-
-            if not (
-                1 <= width <= 100000
-                and 1 <= height <= 100000
-            ):
-                raise ValueError(
-                    'Invalid saved Resize dimensions'
-                )
-
-            method = 'exact' if suffix == '!' else 'fit'
-
-            dialog.fields['method'].setCurrentIndex(
-                dialog.fields['method'].findData(method)
-            )
-            dialog.fields['width'].setValue(width)
-            dialog.fields['height'].setValue(height)
-
-            if method == 'fit':
-                dialog.fields['upscale'].setChecked(
-                    suffix != '>'
-                )
-        else:
-            raise ValueError(
-                'Unsupported saved Resize geometry'
-            )
-
-        dialog.refresh()
-
-    if resize_resume_filter is not None:
-        index = dialog.fields['resize_filter'].findData(
-            resize_resume_filter
-        )
-        if index < 0:
-            raise ValueError(
-                'Invalid saved Resize resampling algorithm'
-            )
-
-        dialog.fields['resize_filter'].setCurrentIndex(index)
-        dialog.refresh()
-
-    if initial is not None: dialog.fields['mode'].setCurrentIndex(dialog.fields['mode'].findData(initial)); dialog.refresh()
-    if kind == 'convert':
-        dialog.fields['strip'].setChecked(False)
-    if dialog.exec()!=QDialog.Accepted: return 130 if kind in ('compress','resize','convert','copyright','strip','rename','rotate') else 1
-    if kind=='compress':
-        import os
-        approved=[]
-
-        for path in dialog.compress_eligible:
-            info=os.lstat(path)
-            stamp=(
-                info.st_dev,info.st_ino,info.st_size,
-                info.st_mtime_ns,info.st_ctime_ns
-            )
-            if stamp!=dialog.header_stamps[path]:
-                raise ValueError(
-                    'Image changed after compression review: '
-                    +Path(path).name
-                )
-            approved.extend((
-                path,':'.join(map(str,stamp))
-            ))
-
-        dialog.values.extend(approved)
-
-    Path(result).write_bytes(b''.join(v.encode()+b'\0' for v in dialog.values)); return 0
-
-
-if __name__=='__main__': raise SystemExit(main())

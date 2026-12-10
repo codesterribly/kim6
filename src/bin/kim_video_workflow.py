@@ -24,6 +24,21 @@ from kim_process import (
 )
 
 
+def parse_video_launcher_arguments(parser, arguments):
+    """Parse common sources before initializing the video Qt application."""
+    parser.add_argument("sources", nargs="+")
+    args = parser.parse_args(arguments)
+
+    from kim_diagnostics import has_display
+    graphical = has_display()
+    if not graphical:
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+    from PySide6.QtWidgets import QApplication
+    app = QApplication.instance() or QApplication([])
+    return args, graphical, app
+
+
 def selected_sources(paths):
     """Bind independent regular sources without discarding aliases."""
     sources = []

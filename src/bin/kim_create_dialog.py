@@ -4455,10 +4455,12 @@ def creation_output(text, extensions, paths):
             if (source.st_dev, source.st_ino) == (stamp.st_dev, stamp.st_ino):
                 raise ValueError('Output cannot replace a selected image.')
     from kim_destination import reserve_numbered_destination
+    parent_dev, parent_ino = physical_target_key(requested)[:2]
     candidate, _ = reserve_numbered_destination(
         lambda number: requested if number == 0 else requested.with_name(
             f'{requested.stem}_{number}{requested.suffix.lower()}'),
-        physical_target_key, set(),
+        lambda path: (parent_dev, parent_ino, path.name),
+        set(),
     )
     return requested, candidate
 
@@ -5000,12 +5002,13 @@ class GalleryDialog(OrderedImageDialog):
         from kim_destination import reserve_numbered_destination
         from kim_preview import physical_target_key
 
+        parent_dev, parent_ino = physical_target_key(parent / name)[:2]
         candidate, _ = reserve_numbered_destination(
             lambda number: (
                 parent / name if number == 0
                 else parent / f"{name}_{number}"
             ),
-            physical_target_key,
+            lambda path: (parent_dev, parent_ino, path.name),
             set(),
         )
 

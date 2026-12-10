@@ -798,7 +798,6 @@ Primary existing component locations include:
 - kim_action_dialog.py
 - kim_image_ops_dialog.py
 - kim_job.py
-- kim_job_process.py
 
 ## UI18A: Python-backed workflow architecture
 

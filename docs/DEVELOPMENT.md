@@ -20,7 +20,6 @@ development commands. It does not define additional policy.
 | src/bin/kim_dialog_buttons.py | Shared button presentation |
 | src/bin/kim_process.py | Shared process and inspection helpers |
 | src/bin/kim_job.py | Job progress and accounting |
-| src/bin/kim_job_process.py | Monitored external processes |
 | src/bin/kim_image_encoding.py | Shared encoder definitions |
 | src/bin/kim_recipe_*.py | Recipe library, planning and execution |
 | src/bin/kim_metadata_*.py | Metadata inspection and proposals |

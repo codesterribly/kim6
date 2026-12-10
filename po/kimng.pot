@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: KIMng development\n"
 "Report-Msgid-Bugs-To: https://github.com/codesterribly/kim6/issues\n"
-"POT-Creation-Date: 2026-12-08 22:18+0000\n"
+"POT-Creation-Date: 2026-12-09 18:38+0000\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -66,7 +66,7 @@ msgstr ""
 msgid "AVIF · Small (640 px)"
 msgstr ""
 
-#: src/bin/kim_all:136
+#: src/bin/kim_all:77
 msgid "About KIMng"
 msgstr ""
 
@@ -78,7 +78,7 @@ msgstr ""
 msgid "Add watermark…"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:627
+#: src/bin/kim_extensions_dialog.py:630
 msgid "All statuses"
 msgstr ""
 
@@ -122,7 +122,7 @@ msgstr ""
 msgid "Cancelled files:"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:1216
+#: src/bin/kim_extensions_dialog.py:1219
 msgid "Cancelling inspection…"
 msgstr ""
 
@@ -142,7 +142,7 @@ msgstr ""
 msgid "Captions beneath each image"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:341
+#: src/bin/kim_extensions_dialog.py:344
 msgid "Change destination"
 msgstr ""
 
@@ -278,12 +278,12 @@ msgstr ""
 msgid "Convert to WebP"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:62 src/bin/kim_extensions_dialog.py:628
-#: src/bin/kim_extensions_dialog.py:875
+#: src/bin/kim_extensions_dialog.py:62 src/bin/kim_extensions_dialog.py:631
+#: src/bin/kim_extensions_dialog.py:878
 msgid "Correct"
 msgstr ""
 
-#: src/bin/kim_all:148
+#: src/bin/kim_all:87
 msgid "Could not open the KIMng license."
 msgstr ""
 
@@ -335,11 +335,11 @@ msgstr ""
 msgid "Crop image…"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:308
+#: src/bin/kim_extensions_dialog.py:311
 msgid "Current"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:647
+#: src/bin/kim_extensions_dialog.py:650
 msgid "Current suffix"
 msgstr ""
 
@@ -355,11 +355,11 @@ msgstr ""
 msgid "Date Fields / All Dates"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:646
+#: src/bin/kim_extensions_dialog.py:649
 msgid "Detected format"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:787 src/bin/kim_extensions_dialog.py:1084
+#: src/bin/kim_extensions_dialog.py:790 src/bin/kim_extensions_dialog.py:1087
 msgid "Discovering selected files…"
 msgstr ""
 
@@ -375,8 +375,8 @@ msgstr ""
 msgid "Embedded caption"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:62 src/bin/kim_extensions_dialog.py:629
-#: src/bin/kim_extensions_dialog.py:875
+#: src/bin/kim_extensions_dialog.py:62 src/bin/kim_extensions_dialog.py:632
+#: src/bin/kim_extensions_dialog.py:878
 msgid "Extension mismatch"
 msgstr ""
 
@@ -400,7 +400,7 @@ msgstr ""
 msgid "Failed files (first 10):"
 msgstr ""
 
-#: src/bin/kim_album_dialog.py:79 src/bin/kim_extensions_dialog.py:645
+#: src/bin/kim_album_dialog.py:79 src/bin/kim_extensions_dialog.py:648
 msgid "Filename"
 msgstr ""
 
@@ -420,7 +420,7 @@ msgstr ""
 msgid "Files successfully processed:"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:816
+#: src/bin/kim_extensions_dialog.py:819
 msgid "Filter inspection status"
 msgstr ""
 
@@ -448,28 +448,28 @@ msgstr ""
 msgid "Include image capture date"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:1111
+#: src/bin/kim_extensions_dialog.py:1114
 msgid "Inspecting: "
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:1086 src/bin/kim_extensions_dialog.py:1162
+#: src/bin/kim_extensions_dialog.py:1089 src/bin/kim_extensions_dialog.py:1165
 msgid "Inspection could not be completed."
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:73 src/bin/kim_extensions_dialog.py:631
-#: src/bin/kim_extensions_dialog.py:639
+#: src/bin/kim_extensions_dialog.py:73 src/bin/kim_extensions_dialog.py:634
+#: src/bin/kim_extensions_dialog.py:642
 msgid "Inspection failure"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:618
+#: src/bin/kim_extensions_dialog.py:621
 msgid "Inspection interrupted."
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:795
+#: src/bin/kim_extensions_dialog.py:798
 msgid "Inspection progress"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:947
+#: src/bin/kim_extensions_dialog.py:950
 msgid "Inspection uses file content. Unknown formats are not necessarily corrupt."
 msgstr ""
 
@@ -497,11 +497,11 @@ msgstr ""
 msgid "JPEG · Small (640 px)"
 msgstr ""
 
-#: src/bin/kim_all:58
+#: src/bin/kim_all:48
 msgid "KIMng"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:781 src/bin/kim_extensions_dialog.py:1274
+#: src/bin/kim_extensions_dialog.py:784 src/bin/kim_extensions_dialog.py:1277
 msgid "KIMng - Check extensions"
 msgstr ""
 
@@ -621,7 +621,7 @@ msgstr ""
 msgid "Original total size:"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:298
+#: src/bin/kim_extensions_dialog.py:301
 msgid "Originals will be kept."
 msgstr ""
 
@@ -665,11 +665,11 @@ msgstr ""
 msgid "Progressive JPEG"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:309
+#: src/bin/kim_extensions_dialog.py:312
 msgid "Proposed"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:400 src/bin/kim_extensions_dialog.py:407
+#: src/bin/kim_extensions_dialog.py:403 src/bin/kim_extensions_dialog.py:410
 msgid "Ready"
 msgstr ""
 
@@ -737,11 +737,11 @@ msgstr ""
 msgid "Resize to fit 1600 × 1600"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:369 src/bin/kim_extensions_dialog.py:1192
+#: src/bin/kim_extensions_dialog.py:372 src/bin/kim_extensions_dialog.py:1195
 msgid "Review Changes"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:967
+#: src/bin/kim_extensions_dialog.py:970
 msgid "Review Changes…"
 msgstr ""
 
@@ -769,11 +769,11 @@ msgstr ""
 msgid "Saves JPEG images in multiple passes, so a partially downloaded image can appear before the full file arrives. It does not change image dimensions or the selected quality. File size may change slightly."
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:803
+#: src/bin/kim_extensions_dialog.py:806
 msgid "Search filenames or paths…"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:807
+#: src/bin/kim_extensions_dialog.py:810
 msgid "Search images"
 msgstr ""
 
@@ -797,7 +797,7 @@ msgstr ""
 msgid "Settings…"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:811
+#: src/bin/kim_extensions_dialog.py:814
 msgid "Show:"
 msgstr ""
 
@@ -821,7 +821,7 @@ msgstr ""
 msgid "Source changed during inspection"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:310
+#: src/bin/kim_extensions_dialog.py:313
 msgid "Source directory"
 msgstr ""
 
@@ -829,11 +829,11 @@ msgstr ""
 msgid "Starting preset:"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:311 src/bin/kim_extensions_dialog.py:649
+#: src/bin/kim_extensions_dialog.py:314 src/bin/kim_extensions_dialog.py:652
 msgid "Status"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:648
+#: src/bin/kim_extensions_dialog.py:651
 msgid "Suggested suffix"
 msgstr ""
 
@@ -841,7 +841,7 @@ msgstr ""
 msgid "The date and time the image was taken, stored inside the image as metadata. This is different from the file's modification date."
 msgstr ""
 
-#: src/bin/kim_all:144
+#: src/bin/kim_all:83
 msgid "The installed license or xdg-open is unavailable."
 msgstr ""
 
@@ -850,7 +850,7 @@ msgid "The timezone where the image was taken. If you don't know it, choose Unkn
 msgstr ""
 
 #: src/bin/kim_extensions_dialog.py:68 src/bin/kim_extensions_dialog.py:71
-#: src/bin/kim_extensions_dialog.py:630
+#: src/bin/kim_extensions_dialog.py:633
 msgid "Unknown or unsupported format"
 msgstr ""
 
@@ -906,18 +906,14 @@ msgstr ""
 msgid "bytes"
 msgstr ""
 
-#: src/bin/kim_all:81
-msgid "required dependency is unavailable:"
-msgstr ""
-
-#: src/bin/kim_extensions_dialog.py:1107
+#: src/bin/kim_extensions_dialog.py:1110
 msgid "{count:,} excluded"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:424
+#: src/bin/kim_extensions_dialog.py:427
 msgid "{count:,} extension corrections ready"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:1095
+#: src/bin/kim_extensions_dialog.py:1098
 msgid "{inspected:,} of {total:,} files inspected; {mismatches:,} extension mismatches"
 msgstr ""

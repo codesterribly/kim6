@@ -11,9 +11,12 @@ from __future__ import annotations
 import os
 from pathlib import Path
 import re
-import shutil
 import sys
 
+from kim_diagnostics import (
+    require_action_dependencies,
+    show_action_error,
+)
 from kim_selection import filter_image_selection
 from kim_destination import initial_derivative_destination
 from kim_image_encoding import (
@@ -29,27 +32,6 @@ from kim_preview import (
 from kim_process import psd_selection_status
 
 _FORMAT_RE = re.compile(r"^[a-z0-9]+$")
-
-
-def _has_display() -> bool:
-    return bool(os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"))
-
-
-def _show_error(title: str, message: str) -> None:
-    if not _has_display():
-        print(f"{title}: {message}", file=sys.stderr)
-        return
-    from PySide6.QtWidgets import QApplication, QMessageBox
-
-    _app = QApplication.instance() or QApplication(sys.argv[:1])
-    QMessageBox.critical(None, title, message)
-
-
-def _require_tools() -> str | None:
-    missing = [t for t in ("magick", "exiftool") if shutil.which(t) is None]
-    if missing:
-        return "Required tools are unavailable: " + ", ".join(missing)
-    return None
 
 
 def parse_convert_args(argv: list[str]) -> dict:
@@ -263,21 +245,22 @@ def run_convert_controller(argv: list[str]) -> int:
     try:
         req = parse_convert_args(argv)
     except ValueError as exc:
-        _show_error("KIMng - Convert", str(exc))
+        show_action_error("KIMng - Convert", str(exc))
         return 1
 
-    tool_err = _require_tools()
-    if tool_err:
-        _show_error("KIMng - Convert", tool_err)
+    try:
+        require_action_dependencies(("magick", "exiftool"))
+    except RuntimeError as exc:
+        show_action_error("KIMng - Convert", str(exc))
         return 1
 
     try:
         kept, pdf_count = filter_image_selection(req["files"])
     except (OSError, ValueError) as exc:
-        _show_error("KIMng - Convert", str(exc))
+        show_action_error("KIMng - Convert", str(exc))
         return 1
     if not kept:
-        _show_error(
+        show_action_error(
             "KIMng - Convert",
             "PDF documents are not supported as image inputs for Convert.",
         )
@@ -285,21 +268,21 @@ def run_convert_controller(argv: list[str]) -> int:
 
     files = [logical_absolute(p) for p in kept]
     if any("\n" in path for path in files):
-        _show_error("KIMng - Convert", "Convert: ambiguous filename.")
+        show_action_error("KIMng - Convert", "Convert: ambiguous filename.")
         return 1
 
     try:
         destination = initial_derivative_destination(req["output_dir"])
     except (OSError, ValueError) as exc:
-        _show_error("KIMng - Convert", str(exc))
+        show_action_error("KIMng - Convert", str(exc))
         return 1
     if destination:
         if "\n" in destination or "\r" in destination:
-            _show_error("KIMng - Convert", "Convert: ambiguous output directory.")
+            show_action_error("KIMng - Convert", "Convert: ambiguous output directory.")
             return 1
         destination = os.path.abspath(destination)
         if not (Path(destination).is_dir() and os.access(destination, os.W_OK | os.X_OK)):
-            _show_error("KIMng - Convert", f"Output directory is unavailable: {destination}")
+            show_action_error("KIMng - Convert", f"Output directory is unavailable: {destination}")
             return 1
 
     if not req["custom"] and req["strip_metadata"]:
@@ -308,7 +291,7 @@ def run_convert_controller(argv: list[str]) -> int:
             or any(Path(path).suffix.lower() == ".svg" for path in files)
             or psd_selection_status(files, require_all=True) != 0
         ):
-            _show_error(
+            show_action_error(
                 "KIMng - Convert",
                 "convert: --strip-metadata is available only for PSD to PDF; "
                 "use the metadata menus for other exports.",
@@ -346,12 +329,12 @@ def run_convert_controller(argv: list[str]) -> int:
                     destination, files
                 )
         except (OSError, ValueError) as exc:
-            _show_error("KIMng - Convert", str(exc))
+            show_action_error("KIMng - Convert", str(exc))
             return 1
         if outcome["status"] == "cancelled":
             return 130
         if outcome["status"] != "approved":
-            _show_error(
+            show_action_error(
                 "KIMng - Convert",
                 outcome.get("error") or "Convert review did not succeed.",
             )
@@ -396,7 +379,7 @@ def run_convert_controller(argv: list[str]) -> int:
         verify_image_approval_against_request(approved_plan, expected_request)
         admit_conversion_plan(approved_plan)
     except (OSError, ValueError) as exc:
-        _show_error(
+        show_action_error(
             "KIMng - Convert",
             f"Invalid conversion approval: {exc}\n\nNo images were changed.",
         )

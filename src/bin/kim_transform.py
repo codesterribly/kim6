@@ -9,9 +9,12 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
-import shutil
 import sys
 
+from kim_diagnostics import (
+    require_action_dependencies,
+    show_action_error,
+)
 from kim_selection import filter_image_selection
 from kim_image_encoding import (
     run_reviewed_image_batch,
@@ -21,27 +24,6 @@ from kim_preview import (
     derivative_filename_seed,
     logical_absolute,
 )
-
-
-def _has_display() -> bool:
-    return bool(os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"))
-
-
-def _show_error(title: str, message: str) -> None:
-    if not _has_display():
-        print(f"{title}: {message}", file=sys.stderr)
-        return
-    from PySide6.QtWidgets import QApplication, QMessageBox
-
-    _app = QApplication.instance() or QApplication(sys.argv[:1])
-    QMessageBox.critical(None, title, message)
-
-
-def _require_tools() -> str | None:
-    missing = [t for t in ("magick", "exiftool") if shutil.which(t) is None]
-    if missing:
-        return "Required tools are unavailable: " + ", ".join(missing)
-    return None
 
 
 def load_transform_affixes():
@@ -159,21 +141,22 @@ def run_transform_controller(argv: list[str]) -> int:
     try:
         req = parse_transform_args(argv)
     except ValueError as exc:
-        _show_error("KIMng - Transform", str(exc))
+        show_action_error("KIMng - Transform", str(exc))
         return 1
 
-    tool_err = _require_tools()
-    if tool_err:
-        _show_error("KIMng - Transform", tool_err)
+    try:
+        require_action_dependencies(("magick", "exiftool"))
+    except RuntimeError as exc:
+        show_action_error("KIMng - Transform", str(exc))
         return 1
 
     try:
         kept, pdf_count = filter_image_selection(req["files"])
     except (OSError, ValueError) as exc:
-        _show_error("KIMng - Transform", str(exc))
+        show_action_error("KIMng - Transform", str(exc))
         return 1
     if not kept:
-        _show_error(
+        show_action_error(
             "KIMng - Transform",
             "PDF documents are not supported as image inputs for Rotate, Flip, or Flop.",
         )
@@ -187,7 +170,7 @@ def run_transform_controller(argv: list[str]) -> int:
         destination = initial_derivative_destination()
         naming = load_transform_affixes()
     except (OSError, ValueError) as exc:
-        _show_error("KIMng - Transform", str(exc))
+        show_action_error("KIMng - Transform", str(exc))
         return 1
 
     from PySide6.QtWidgets import QApplication
@@ -202,7 +185,7 @@ def run_transform_controller(argv: list[str]) -> int:
                 naming=naming,
             )
         except (OSError, ValueError) as exc:
-            _show_error("KIMng - Rotate", str(exc))
+            show_action_error("KIMng - Rotate", str(exc))
             return 1
         if outcome["status"] != "approved":
             return 130
@@ -219,7 +202,7 @@ def run_transform_controller(argv: list[str]) -> int:
                 naming=naming,
             )
         except (OSError, ValueError) as exc:
-            _show_error("KIMng - Flip and Flop", str(exc))
+            show_action_error("KIMng - Flip and Flop", str(exc))
             return 1
         if outcome["status"] != "approved":
             return 130
@@ -233,7 +216,7 @@ def run_transform_controller(argv: list[str]) -> int:
         or expected_request.get("policy") != "create"
         or expected_request.get("sources") != files
     ):
-        _show_error(
+        show_action_error(
             "KIMng - Transform",
             "Transformation request changed during review. No images were changed.",
         )
@@ -242,7 +225,7 @@ def run_transform_controller(argv: list[str]) -> int:
     try:
         verify_image_approval_against_request(approved_plan, expected_request)
     except (OSError, ValueError) as exc:
-        _show_error(
+        show_action_error(
             "KIMng - Transform",
             f"Invalid transformation approval: {exc}\n\nNo images were changed.",
         )

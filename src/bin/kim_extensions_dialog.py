@@ -80,6 +80,7 @@ def inspect_file(path):
 def build_extension_plan(rows, directory=""):
     """Create an exact, collision-safe plan from inspected sources."""
     from kim_destination import (
+        DestinationReservations,
         validate_shared_directory,
         reserve_numbered_destination,
     )
@@ -101,7 +102,7 @@ def build_extension_plan(rows, directory=""):
 
     entries = []
     identities = set()
-    reserved = set()
+    reserved = DestinationReservations()
 
     allowed = {
         "jpg", "png", "webp", "avif", "heic", "heif",
@@ -162,12 +163,14 @@ def build_extension_plan(rows, directory=""):
         planned_parent = physical_target_key(
             parent / (stem + "." + extension)
         )[:2]
+        parent_dev, parent_ino = planned_parent
 
         target, _ = reserve_numbered_destination(
             candidate_for,
-            physical_target_key,
+            lambda candidate: (parent_dev, parent_ino, candidate.name),
             reserved,
             maximum=100000,
+            family=(parent_dev, parent_ino, stem, "_", "." + extension),
         )
 
         validate_workflow_component(target.name)

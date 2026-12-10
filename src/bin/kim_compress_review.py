@@ -202,7 +202,10 @@ def run_compression_review(
     }
 
     def verify_review(current, directory):
-        from kim_destination import CollisionSkippedError
+        from kim_destination import (
+            CollisionSkippedError,
+            DestinationReservations,
+        )
         from kim_preview import (
             allocate_derivative,
             derivative_filename_seed,
@@ -218,7 +221,7 @@ def run_compression_review(
 
         verify_plan(current)
 
-        reserved = set()
+        reserved = DestinationReservations()
 
         for entry in entries:
             source = entry['source']

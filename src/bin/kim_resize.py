@@ -11,10 +11,13 @@ from __future__ import annotations
 import os
 from pathlib import Path
 import re
-import shutil
 import sys
 import tempfile
 
+from kim_diagnostics import (
+    require_action_dependencies,
+    show_action_error,
+)
 from kim_selection import filter_image_selection
 from kim_destination import initial_derivative_destination
 from kim_image_encoding import (
@@ -35,27 +38,6 @@ _PERCENT_RE = re.compile(r"^([0-9]{1,4})$")
 _RESUME_PERCENT_RE = re.compile(r"^([0-9]{1,4})%$")
 _RESUME_DIM_RE = re.compile(r"^([1-9][0-9]*)x([1-9][0-9]*)([!>]?)$")
 _VALID_FILTERS = ("auto", "Lanczos", "Cubic", "Point")
-
-
-def _has_display() -> bool:
-    return bool(os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"))
-
-
-def _show_error(title: str, message: str) -> None:
-    if not _has_display():
-        print(f"{title}: {message}", file=sys.stderr)
-        return
-    from PySide6.QtWidgets import QApplication, QMessageBox
-
-    _app = QApplication.instance() or QApplication(sys.argv[:1])
-    QMessageBox.critical(None, title, message)
-
-
-def _require_tools() -> str | None:
-    missing = [t for t in ("magick",) if shutil.which(t) is None]
-    if missing:
-        return "Required tools are unavailable: " + ", ".join(missing)
-    return None
 
 
 def load_resize_affix() -> tuple[str, str]:
@@ -243,27 +225,28 @@ def run_resize_controller(argv: list[str]) -> int:
     try:
         req = parse_resize_args(argv)
     except ValueError as exc:
-        _show_error("KIMng - Resize", str(exc))
+        show_action_error("KIMng - Resize", str(exc))
         return 1
 
-    tool_err = _require_tools()
-    if tool_err:
-        _show_error("KIMng - Resize", tool_err)
+    try:
+        require_action_dependencies(("magick",))
+    except RuntimeError as exc:
+        show_action_error("KIMng - Resize", str(exc))
         return 1
 
     try:
         affix, position = load_resize_affix()
     except (OSError, ValueError) as exc:
-        _show_error("KIMng - Resize", f"Cannot read KIMng Settings.\n{exc}")
+        show_action_error("KIMng - Resize", f"Cannot read KIMng Settings.\n{exc}")
         return 1
 
     try:
         kept, pdf_count = filter_image_selection(req["files"])
     except (OSError, ValueError) as exc:
-        _show_error("KIMng - Resize", str(exc))
+        show_action_error("KIMng - Resize", str(exc))
         return 1
     if not kept:
-        _show_error(
+        show_action_error(
             "KIMng - Resize",
             "PDF documents are not supported as image inputs for Resize.",
         )
@@ -273,12 +256,12 @@ def run_resize_controller(argv: list[str]) -> int:
     try:
         destination = initial_derivative_destination(req["output_dir"])
     except (OSError, ValueError) as exc:
-        _show_error("KIMng - Resize", str(exc))
+        show_action_error("KIMng - Resize", str(exc))
         return 1
     if destination:
         destination = os.path.abspath(destination)
         if not (Path(destination).is_dir() and os.access(destination, os.W_OK | os.X_OK)):
-            _show_error("KIMng - Resize", f"Output directory is unavailable: {destination}")
+            show_action_error("KIMng - Resize", f"Output directory is unavailable: {destination}")
             return 1
 
     from PySide6.QtWidgets import QApplication
@@ -321,7 +304,7 @@ def run_resize_controller(argv: list[str]) -> int:
                         files, preset_size=req["scale"], cache_dir=cache_dir
                     )
             except ValueError as exc:
-                _show_error("KIMng - Resize", str(exc))
+                show_action_error("KIMng - Resize", str(exc))
                 return 1
             if chosen is None:
                 return 130
@@ -336,7 +319,7 @@ def run_resize_controller(argv: list[str]) -> int:
                     position,
                 )
             except (OSError, ValueError) as exc:
-                _show_error("KIMng - Resize", f"Cannot prepare Resize review:\n{exc}")
+                show_action_error("KIMng - Resize", f"Cannot prepare Resize review:\n{exc}")
                 return 1
 
             outcome = resize_output_review(
@@ -353,7 +336,7 @@ def run_resize_controller(argv: list[str]) -> int:
             if outcome["status"] == "approved":
                 approved_plan = outcome.get("plan")
                 if not approved_plan:
-                    _show_error("KIMng - Resize", "Resize review did not return an approved plan.")
+                    show_action_error("KIMng - Resize", "Resize review did not return an approved plan.")
                     return 1
                 break
 
@@ -366,7 +349,7 @@ def run_resize_controller(argv: list[str]) -> int:
                         cache_dir=cache_dir,
                     )
                 except ValueError as exc:
-                    _show_error("KIMng - Resize", str(exc))
+                    show_action_error("KIMng - Resize", str(exc))
                     return 1
                 if chosen is None:
                     return 130
@@ -377,7 +360,7 @@ def run_resize_controller(argv: list[str]) -> int:
 
     if destination:
         if not (Path(destination).is_dir() and os.access(destination, os.W_OK | os.X_OK)):
-            _show_error("KIMng - Resize", "Resize destination changed after approval.")
+            show_action_error("KIMng - Resize", "Resize destination changed after approval.")
             return 1
 
     assert approved_plan is not None
@@ -395,7 +378,7 @@ def run_resize_controller(argv: list[str]) -> int:
     try:
         verify_image_approval_against_request(approved_plan, expected_request)
     except (OSError, ValueError) as exc:
-        _show_error(
+        show_action_error(
             "KIMng - Resize",
             f"Invalid Resize approval: {exc}\n\nNo images were changed.",
         )

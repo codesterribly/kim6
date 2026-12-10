@@ -25,7 +25,7 @@ from kim_process import (
     validate_workflow_component,
 )
 from kim_process import composition_stage
-from kim_video_process import run_ffmpeg_progress
+from kim_video_process import ffmpeg_video_encoders, run_ffmpeg_progress
 
 
 def freeze_composition(paths, target, *, observations=None):
@@ -765,6 +765,7 @@ def choose_cli_target(
                     "Output cannot replace a selected image."
                 )
 
+    parent_dev, parent_ino = physical_target_key(path)[:2]
     target, _ = reserve_numbered_destination(
         lambda number: (
             str(path) if number == 0
@@ -772,7 +773,7 @@ def choose_cli_target(
                 f"{path.stem}_{number}{path.suffix.lower()}"
             ))
         ),
-        physical_target_key,
+        lambda candidate: (parent_dev, parent_ino, os.path.basename(candidate)),
         set(),
     )
 
@@ -3658,11 +3659,7 @@ def slideshow_dependencies():
                 f"Slideshow creation requires {command}."
             )
 
-    encoders = checked_tool([
-        "ffmpeg", "-hide_banner", "-encoders",
-    ]).decode(errors="replace")
-
-    if not re.search(r"\s+libx264\s+", encoders):
+    if "libx264" not in ffmpeg_video_encoders():
         raise ValueError(
             "FFmpeg libx264 is required for H.264 encoding."
         )
@@ -4025,13 +4022,14 @@ def _default_slideshow_target(first_source):
         else f"{stem}_slideshow"
     )
 
+    parent_dev, parent_ino = physical_target_key(source.parent / f"{base}.mp4")[:2]
     target, _ = reserve_numbered_destination(
         lambda number: str(
             source.parent / (
                 f"{base}.mp4" if number == 0 else f"{base}_{number}.mp4"
             )
         ),
-        physical_target_key,
+        lambda candidate: (parent_dev, parent_ino, os.path.basename(candidate)),
         set(),
     )
     return target

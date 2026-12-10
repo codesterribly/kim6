@@ -1412,12 +1412,11 @@ def input_name_filters():
 @lru_cache(maxsize=1)
 def _input_name_filters():
     try:
-        listing = run(['magick','-list','format'])
+        registry = encoder_capabilities()
     except (OSError,RecipeError):
         from kim_process import checkpoint
         checkpoint()  # A cancelled probe must not cache an empty capability list.
-        listing = ''
-    registry = FormatRegistry.parse(listing)
+        registry = FormatRegistry.parse('')
     groups = [
         ('JPEG Images',('JPEG',),('jpg','jpeg','jpe','jfif')),
         ('PNG Images',('PNG',),('png',)),

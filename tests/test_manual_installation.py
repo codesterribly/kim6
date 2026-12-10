@@ -162,7 +162,7 @@ class ManualInstallationTests(unittest.TestCase):
     def test_install_upgrade_uninstall_and_preserve_unrelated_file(self):
         self.run_installer("install.sh")
         self.assert_manual_matches_checkout()
-        helpers=('kim_ui','kim_date_tools','kim_date_dialog','kim_filename','kim_job','kim_job_process','kim_action_dialog')
+        helpers=('kim_ui','kim_date_tools','kim_date_dialog','kim_filename','kim_job','kim_action_dialog')
         for helper in helpers:
             self.assertEqual((self.runtime/'bin'/(helper+'.py')).read_bytes(),(ROOT/'src/bin'/(helper+'.py')).read_bytes())
         import sys

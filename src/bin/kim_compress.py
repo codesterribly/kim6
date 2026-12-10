@@ -21,6 +21,7 @@ import stat
 import sys
 import tempfile
 
+from kim_diagnostics import has_display, require_action_dependencies
 from kim_compress_artifact import ArtifactCache, CompressionOptions
 from kim_compress_core import (
     CompressionBatchResult,
@@ -64,12 +65,10 @@ def _translator():
     return gettext.translation("kimng", localedir=localedir, fallback=True).gettext
 
 
-def _has_display() -> bool:
-    return bool(os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"))
 
 
 def _show_error(title: str, message: str) -> None:
-    if not _has_display():
+    if not has_display():
         print(f"{title}: {message}", file=sys.stderr)
         return
     from PySide6.QtCore import Qt
@@ -88,9 +87,10 @@ def _check_required_tools(*, interactive: bool) -> str | None:
     required = ["magick"]
     if interactive:
         required.append("exiftool")
-    missing = [tool for tool in required if shutil.which(tool) is None]
-    if missing:
-        return "Required tools are unavailable: " + ", ".join(missing)
+    try:
+        require_action_dependencies(required)
+    except RuntimeError as exc:
+        return str(exc)
     return None
 
 
@@ -197,7 +197,7 @@ def _run_with_progress(
     verified_sources=None,
 ) -> CompressionBatchResult:
     """Execute the approved plan with responsive native Qt progress and JobStatus accounting (R04, R09)."""
-    if not _has_display():
+    if not has_display():
         return execute_compression(
             approved_plan,
             artifact_cache,
@@ -561,7 +561,7 @@ def run_compression_workflow(argv: list[str] | tuple[str, ...]) -> int:
             return 1
 
         preferences = completion_preferences_or_default()
-        graphical = _has_display()
+        graphical = has_display()
         active = getattr(batch, 'completion_active', None)
 
         outputs = tuple(dict.fromkeys(

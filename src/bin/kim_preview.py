@@ -14,7 +14,11 @@ import re
 import stat
 from functools import lru_cache
 import sys
-from kim_destination import has_path_control_chars
+from kim_destination import (
+    DestinationReservations,
+    has_path_control_chars,
+    reserve_numbered_destination,
+)
 from kim_image_encoding import (
     FormatRegistry,
     format_class,
@@ -50,26 +54,53 @@ def absolute(path):
     return str(resolved)
 
 
-def logical_absolute(path):
-    """Validate a path without replacing its directory aliases."""
-    path = Path(path).absolute()
+def _logical_absolute_with_parent(path):
+    """Validate a logical path and return (logical_str, parent_str, parent_stat)."""
+    if isinstance(path, str):
+        if (
+            path.startswith("/")
+            and not path.endswith("/")
+            and "//" not in path
+            and "/." not in path
+        ):
+            logical = path
+        else:
+            logical = str(Path(path).absolute())
+    else:
+        logical = str(Path(path).absolute())
 
-    if has_path_control_chars(path):
+    if has_path_control_chars(logical):
         raise ValueError('Paths containing line breaks are unsupported.')
 
-    physical_parent = path.parent.resolve(strict=True)
+    parent = os.path.dirname(logical) or "/"
+    physical_parent = os.path.realpath(parent, strict=True)
 
     if has_path_control_chars(physical_parent):
         raise ValueError('Resolved directory contains a line break.')
 
-    if not physical_parent.is_dir():
-        raise ValueError('Parent directory is unavailable: ' + str(path.parent))
+    try:
+        parent_info = os.stat(physical_parent)
+    except OSError:
+        parent_info = None
 
-    return str(path)
+    if parent_info is None or not stat.S_ISDIR(parent_info.st_mode):
+        raise ValueError('Parent directory is unavailable: ' + parent)
+
+    return logical, parent, parent_info
+
+
+def logical_absolute(path):
+    """Validate a path without replacing its directory aliases."""
+    return _logical_absolute_with_parent(path)[0]
 
 
 def physical_target_key(target):
     """Identify an output entry independently of its directory spelling."""
+    if isinstance(target, str) and target.startswith("/") and not target.endswith("/"):
+        parent, name = target.rsplit("/", 1)
+        if name and name not in (".", ".."):
+            info = os.stat(parent or "/")
+            return (info.st_dev, info.st_ino, name)
     path = Path(target)
     info = path.parent.stat()
     return (info.st_dev, info.st_ino, path.name)
@@ -136,75 +167,107 @@ def field(data, tag):
 
 
 def split_name(path):
-    name=Path(path).name
+    if isinstance(path, str) and not path.endswith("/"):
+        name = path.rsplit("/", 1)[-1]
+        if name in ("", ".", ".."):
+            name = Path(path).name
+    else:
+        name = Path(path).name
     if '.' in name and not (name.startswith('.') and name.count('.')==1):
         stem,ext=name.rsplit('.',1); return stem,('.'+ext if ext else '')
     return name,''
 
 
 def target_snapshot(target):
-    parent=Path(target).parent
-    if not parent.is_dir() or not os.access(parent,os.W_OK|os.X_OK):
-        raise ValueError('Destination directory is unavailable: '+str(parent))
-    info=parent.stat()
-    return {'parent':[info.st_dev,info.st_ino],
-            'entry':identity(target) if os.path.lexists(target) else None}
+    if isinstance(target, str) and target.startswith("/") and not target.endswith("/"):
+        parent = target.rsplit("/", 1)[0] or "/"
+    else:
+        parent = str(Path(target).parent)
+    try:
+        info = os.stat(parent)
+    except OSError:
+        info = None
+    if info is None or not stat.S_ISDIR(info.st_mode) or not os.access(parent, os.W_OK | os.X_OK):
+        raise ValueError('Destination directory is unavailable: ' + parent)
+    return {'parent': [info.st_dev, info.st_ino],
+            'entry': identity(target) if os.path.lexists(target) else None}
 
 
 def allocate(source, candidate, policy, reserved, separator='_',
              sequential=None, rename=False, *, preserve_alias=False,
-             collision_policy="number"):
-    normalize = logical_absolute if preserve_alias else absolute
-    key = physical_target_key if preserve_alias else lambda path: path
-    candidate=normalize(candidate); stem,ext=split_name(candidate); n=1
+             collision_policy="number", _normalized_parent=None):
+    parent_info = None
+    if _normalized_parent is not None:
+        parent_dir, parent_info = _normalized_parent
+    elif preserve_alias:
+        candidate, parent_dir, parent_info = _logical_absolute_with_parent(candidate)
+    else:
+        candidate = absolute(candidate)
+        parent_dir = os.path.dirname(candidate) or "/"
+
+    stem, ext = split_name(candidate)
+    sep = separator or '_'
+    parent_prefix = "/" if parent_dir == "/" else parent_dir + "/"
+
     if (
         policy == 'create'
-        and not rename
         and sequential is None
     ):
-        from kim_destination import (
-            reserve_numbered_destination,
-        )
+        prefix_len = len(parent_prefix)
+        if preserve_alias:
+            parent_dev = parent_info.st_dev
+            parent_ino = parent_info.st_ino
+            key = lambda path: (parent_dev, parent_ino, path[prefix_len:])
+            family = (parent_dev, parent_ino, stem, sep, ext)
+        else:
+            key = lambda path: path
+            family = (parent_dir, stem, sep, ext)
 
         def candidate_for(number):
             if number == 0:
                 return candidate
-
-            return str(
-                Path(candidate).parent
-                / (
-                    stem
-                    + (separator or '_')
-                    + str(number)
-                    + ext
-                )
-            )
+            return f"{parent_prefix}{stem}{sep}{number}{ext}"
 
         target, _ = reserve_numbered_destination(
             candidate_for,
             key,
             reserved,
-            collision_policy=collision_policy,
+            collision_policy="number" if rename else collision_policy,
+            family=family,
         )
 
         return target
 
-    target=candidate
+    if preserve_alias:
+        parent_dev = parent_info.st_dev
+        parent_ino = parent_info.st_ino
+        prefix_len = len(parent_prefix)
+        key = lambda path: (parent_dev, parent_ino, path[prefix_len:])
+    else:
+        key = lambda path: path
+
+    n = 1
+    target = candidate
     while os.path.lexists(target) or key(target) in reserved:
         checkpoint()
-        if rename and policy=='overwrite' and target==source: break
-        if policy=='overwrite' and not rename: break
-        if rename and policy=='overwrite' and sequential is None and separator is None:
-            raise ValueError('The planned filename is occupied: '+target)
+        if rename and policy == 'overwrite' and target == source:
+            break
+        if policy == 'overwrite' and not rename:
+            break
+        if rename and policy == 'overwrite' and sequential is None and separator is None:
+            raise ValueError('The planned filename is occupied: ' + target)
         if sequential is not None:
-            sequential[0]+=1
-            if sequential[0]>=10**18: raise ValueError('Sequential numbering is exhausted.')
-            target=str(Path(candidate).parent/(sequential[1]+str(sequential[0]).zfill(sequential[2])+ext))
+            sequential[0] += 1
+            if sequential[0] >= 10**18:
+                raise ValueError('Sequential numbering is exhausted.')
+            target = f"{parent_prefix}{sequential[1]}{str(sequential[0]).zfill(sequential[2])}{ext}"
         else:
-            target=str(Path(candidate).parent/(stem+(separator or '_')+str(n)+ext)); n+=1
-    if key(target) in reserved:
-        raise ValueError('Two images would use the same destination: '+target)
-    reserved.add(key(target))
+            target = f"{parent_prefix}{stem}{sep}{n}{ext}"
+            n += 1
+    target_key = key(target)
+    if target_key in reserved:
+        raise ValueError('Two images would use the same destination: ' + target)
+    reserved.add(target_key)
     return target
 
 
@@ -1271,7 +1334,7 @@ def build_plan(operation,policy,files,config=None,seeds=None,progress=lambda *_:
         else "number"
     )
 
-    config=dict(config or {},policy=policy); reserved=set(); identities=set(); entries=[]
+    config=dict(config or {},policy=policy); reserved=DestinationReservations(); identities=set(); entries=[]
     if operation == 'webexport':
         from kim_recipe_image import checked_input_headers
         from kim_psd_source import source_session
@@ -1783,61 +1846,20 @@ def planning_timing(message, started):
             except OSError:
                 pass
 
-def cached_image_geometry(width, height, geometry, workspace):
-    """Reuse deterministic geometry calculations within this invocation."""
-    import hashlib
-    import json
+
+
+def resize_image_geometry(width, height, geometry):
+    """Compute Resize geometry through the authoritative planner."""
     import time
     from kim_recipe_image import planned_geometry
 
-    key = [int(width), int(height), geometry]
-
-    if workspace is None:
-        return planned_geometry(*key)
-
-    digest = hashlib.sha256(
-        json.dumps(key).encode("utf-8")
-    ).hexdigest()
-
-    cache = Path(workspace) / ("resize-geometry-" + digest + ".json")
-
-    try:
-        payload = json.loads(cache.read_text())
-        result = payload["dimensions"]
-
-        if (
-            payload["key"] == key
-            and isinstance(result, list)
-            and len(result) == 2
-            and all(type(v) is int and 0 < v <= 100000 for v in result)
-        ):
-            return tuple(result)
-
-    except (OSError, ValueError, TypeError, KeyError):
-        pass
-
-    started = time.monotonic()
-    result = planned_geometry(*key)
-
-    planning_timing(
-        f"geometry {width}x{height} to {geometry}",
-        started,
-    )
-
-    try:
-        temporary = cache.with_suffix(".tmp")
-
-        temporary.write_text(json.dumps({
-            "key": key,
-            "dimensions": list(result),
-        }))
-
-        temporary.replace(cache)
-
-    except OSError:
-        pass
-
-    return result
+    key = (int(width), int(height), geometry)
+    if os.environ.get("KIMNG_RESIZE_TIMING") == "1":
+        started = time.monotonic()
+        result = planned_geometry(*key)
+        planning_timing(f"geometry {width}x{height} to {geometry}", started)
+        return result
+    return planned_geometry(*key)
 
 def classified_approval_plan(
     operation, policy, config, records, identities, destinations
@@ -2072,7 +2094,7 @@ def approve_reviewed_subset(plan, operation, policy, config, sources, excluded, 
     if operation in ('strip', 'copyright', 'date') and policy == 'create':
         if seeds is None or len(seeds) != len(sources):
             raise ValueError('The selected images and destination seeds do not match.')
-        reserved = set()
+        reserved = DestinationReservations()
         for entry, seed in zip(plan['entries'], seeds):
             if entry['status'] == 'change':
                 target = allocate(entry['source'], seed, policy, reserved, '-',
@@ -5232,16 +5254,6 @@ def qt_classes():
     return PreviewView,PlanWorker,PreviewDialog
 
 
-def _plan_stamp(stream):
-    info = os.fstat(stream.fileno())
-    return f'{info.st_dev}:{info.st_ino}:{info.st_size}:{info.st_mtime_ns}:{info.st_ctime_ns}'
-
-
-def nul_fields(fields):
-    if any(not isinstance(field, str) or '\0' in field for field in fields):
-        raise ValueError('Invalid approved field.')
-    sys.stdout.buffer.write(b''.join(os.fsencode(field) + b'\0' for field in fields))
-
 
 def derivative_filename_seed(source, affix, position):
     """Common naming convention for affixed image derivatives."""
@@ -5267,19 +5279,23 @@ def allocate_derivative(
     collision_policy="number",
 ):
     """Allocate an unused name using the existing physical allocator."""
-    if not seed or Path(seed).name != seed:
-        raise ValueError('Invalid derivative filename seed.')
+    if not isinstance(seed, str) or not seed or "/" in seed or seed in (".", ".."):
+        if not seed or Path(seed).name != seed:
+            raise ValueError('Invalid derivative filename seed.')
 
-    directory = logical_absolute(
-        Path(destination or Path(source).parent) / seed
+    base_dir = (
+        destination
+        if destination
+        else (os.path.dirname(os.fspath(source)) or ".")
+    )
+    directory, parent, parent_info = _logical_absolute_with_parent(
+        os.path.join(os.fspath(base_dir), seed)
     )
 
-    parent = Path(directory).parent
-
-    if not parent.is_dir() or not os.access(parent, os.W_OK | os.X_OK):
+    if not os.access(parent, os.W_OK | os.X_OK):
         raise ValueError(
             'Output directory is unavailable or not writable: '
-            + str(parent)
+            + parent
         )
 
     target = allocate(
@@ -5289,6 +5305,7 @@ def allocate_derivative(
         reserved,
         preserve_alias=True,
         collision_policy=collision_policy,
+        _normalized_parent=(parent, parent_info),
     )
 
     snapshot = target_snapshot(target)
@@ -5301,41 +5318,12 @@ def allocate_derivative(
     return target, snapshot
 
 
-def read_nul_records(path, width):
-    data = Path(path).read_bytes()
-
-    if not data or not data.endswith(b'\0'):
-        raise ValueError('Incomplete review input.')
-
-    values = [
-        os.fsdecode(value)
-        for value in data[:-1].split(b'\0')
-    ]
-
-    if len(values) % width:
-        raise ValueError('Invalid review input.')
-
-    return [
-        tuple(values[offset:offset + width])
-        for offset in range(0, len(values), width)
-    ]
-
-
-def write_nul_records(path, records):
-    Path(path).write_bytes(
-        b''.join(
-            os.fsencode(str(value)) + b'\0'
-            for record in records
-            for value in record
-        )
-    )
-
 
 def build_resize_records(
     records, destination, affix, position
 ):
     """Build create-only Resize review records and filename seeds in-process."""
-    reserved = set()
+    reserved = DestinationReservations()
     updated = []
     seeds = {}
 
@@ -5380,25 +5368,6 @@ def build_resize_records(
 
     return updated, seeds
 
-
-def prepare_resize_destinations(
-    plan_path, seeds_path, policy, destination, affix, position
-):
-    """Build the initial Resize inventory through shared create-only allocation."""
-    if policy != 'create':
-        raise ValueError('Resize requires create-only output.')
-
-    records = read_nul_records(plan_path, 4)
-    updated, seeds_map = build_resize_records(
-        records, destination, affix, position
-    )
-    seeds = [
-        (source, seeds_map[logical_absolute(source)][0], seeds_map[logical_absolute(source)][1])
-        for source, _, _, _ in records
-    ]
-
-    write_nul_records(plan_path, updated)
-    write_nul_records(seeds_path, seeds)
 
 
 def build_compression_plan(
@@ -5475,7 +5444,7 @@ def build_compression_plan(
         }
 
     entries = []
-    reserved = set()
+    reserved = DestinationReservations()
     seen = set()
 
     for source in selected:
@@ -5608,150 +5577,6 @@ def compression_review_records(plan):
     ]
 
 
-def main():
-
-    if len(sys.argv) > 1:
-        command = sys.argv[1]
-
-        if command == 'prepare-resize-destinations':
-            if len(sys.argv) != 8:
-                raise ValueError('Invalid Resize planning arguments.')
-
-            prepare_resize_destinations(*sys.argv[2:])
-            return 0
-
-    command,path,*args=sys.argv[1:]
-    if command=='conversion-check':
-        frames,apng,webp,fmt,policy,ext,scan,optimize,bmp=args
-        print(conversion_rules(path,int(frames),apng=='true',webp=='true',
-              dict(format=fmt,policy=policy,jpeg_scan=scan,jpeg_optimize=optimize,bmp5=bmp),ext))
-        return 0
-    if command=='spec':
-        operation,policy,*pairs=args
-        values=Path(path+'.inputs').read_bytes().decode().split('\0')[:-1]
-        spec=dict(operation=operation,policy=policy,files=values[::2],
-                  seeds=values[1::2],config=dict(zip(pairs[::2],pairs[1::2])))
-        Path(path).write_text(json.dumps(spec))
-    elif command=='confirm':
-        from PySide6.QtWidgets import QApplication,QDialog
-        app=QApplication(sys.argv[:1]); dialog=qt_classes()[2](json.loads(Path(path).read_text()))
-        review_result = dialog.exec()
-
-        if review_result == 131:
-            return 131
-
-        if review_result != QDialog.Accepted:
-            return 125 if dialog.failure is not None else 130
-
-        save_plan(path+'.approved',dialog.plan)
-    else:
-        expected_stamp = os.environ.get('KIM_APPROVED_STAMP')
-        with open(path, 'rb') as stream:
-            stamp = _plan_stamp(stream)
-            plan = json.load(stream)
-            if stamp != _plan_stamp(stream):
-                raise ValueError('Approved plan changed while reading.')
-        if command == 'verify-stamp':
-            verify_plan(plan)
-            print(stamp)
-        elif expected_stamp and expected_stamp != stamp:
-            raise ValueError('Approved plan changed after verification.')
-        elif command=='verify': verify_plan(plan)
-        elif command=='policy': print(plan['policy'])
-        elif command=='config': print(plan['config'][args[0]])
-        elif command in ('publish-convert', 'publish-derivative'):
-            operation = plan.get('operation')
-
-            if (
-                len(args) != 3
-                or plan.get('policy') != 'create'
-                or operation not in ('convert', 'resize', 'compress', 'transform', 'rotate-batch')
-                or (
-                    command == 'publish-convert'
-                    and not logical_convert_plan(plan)
-                )
-            ):
-                raise ValueError('Invalid approved derivative publication.')
-
-            verify_dependencies(plan)
-
-            target, stage, source = args
-            target = approved_path(plan, target)
-            source = approved_path(plan, source)
-
-            matches = [
-                entry for entry in plan['entries']
-                if entry['source'] == source
-                and entry['target'] == target
-                and entry['status'] == 'change'
-                and entry['publication'] == 'create'
-            ]
-
-            if len(matches) != 1:
-                raise ValueError('Output is outside the approved entry.')
-
-            publish_reviewed_derivative(matches[0], stage)
-
-        elif command=='guard':
-            verify_dependencies(plan)
-            target = approved_path(plan, args[0])
-            if len(args) == 2:
-                source = approved_path(plan, args[1])
-                entry = next(e for e in plan['entries'] if e['source'] == source)
-                if entry['target'] != target or entry['status'] != 'change':
-                    raise ValueError('Output is outside the approved entry.')
-            else:
-                entry = next(e for e in plan['entries'] if e.get('target') == target)
-            verify_entry(entry)
-        elif command == 'sources':
-            if plan.get('operation') != 'convert':
-                raise ValueError('Unsupported approved source inventory.')
-            if (
-                plan.get('operation') == 'convert'
-                and plan.get('policy') != 'create'
-            ):
-                raise ValueError('Expected create-only conversion approval.')
-            verify_plan(plan)
-            sys.stdout.buffer.write(
-                b''.join(
-                    os.fsencode(entry['source']) + bytes([0])
-                    for entry in plan['entries']
-                )
-            )
-
-        elif command == 'classified-inventory':
-            if len(args) < 4:
-                raise ValueError('Incomplete approval inventory request.')
-
-            operation, policy, config_json, *sources = args
-            config = json.loads(config_json)
-
-            nul_fields(classified_plan_inventory(
-                plan, operation, policy, config, sources
-            ))
-        elif command == 'entry':
-            # One pre-item observation; publication guards still reload the plan.
-            verify_dependencies(plan)
-            source = approved_path(plan, args[0])
-            entry = next(e for e in plan['entries'] if e['source'] == source)
-            verify_entry(entry)
-            fields = [entry['status'], entry['target']]
-            if len(args) == 2:
-                operation = args[1]
-                if plan['operation'] != operation or entry['status'] not in ('change', 'skip'):
-                    raise ValueError('Unexpected approved operation or entry state.')
-                if operation != 'location':
-                    raise ValueError('Only Location uses the shell entry transport.')
-                fields.append('0')
-            nul_fields(fields)
-        elif command in ('target', 'state'):
-            source = approved_path(plan, args[0])
-            entry = next(e for e in plan['entries'] if e['source'] == source)
-            print(entry['target'] if command == 'target' else entry['status'])
-        else:
-            raise ValueError('Unknown approved plan request.')
-    return 0
-
 
 
 def replan_review_destinations(
@@ -5763,7 +5588,7 @@ def replan_review_destinations(
     Reject destination edits that cannot preserve the reviewed
     inventory under the selected collision policy.
     """
-    reserved = set()
+    reserved = DestinationReservations()
     updated = []
     snapshots = {}
 
@@ -5797,9 +5622,3 @@ def replan_review_destinations(
         updated.append((source, target, status, note))
 
     return updated, snapshots
-
-
-
-if __name__=='__main__':
-    try: raise SystemExit(main())
-    except Exception as exc: print('Preview Changes: '+str(exc),file=sys.stderr); raise SystemExit(1)

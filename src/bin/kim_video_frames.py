@@ -9,7 +9,10 @@ import shutil
 
 import sys
 
-from kim_destination import validate_shared_directory
+from kim_destination import (
+    DestinationReservations,
+    validate_shared_directory,
+)
 from kim_preview import (
     split_name,
     allocate_derivative,
@@ -26,6 +29,7 @@ from kim_video_workflow import (
     check_source,
     inspect_video_batch,
     run_batch,
+    parse_video_launcher_arguments,
 )
 from kim_video_process import protected_video_command
 from kim_video_contactsheet import (
@@ -143,7 +147,7 @@ def build_plan(sources, config, destination):
         destination, preserve_alias=True
     )
 
-    reserved = set()
+    reserved = DestinationReservations()
     entries = {}
     filenames = config.get("filenames", {})
 
@@ -413,7 +417,7 @@ def review_records(entries):
 
 
 def cli(arguments):
-    from PySide6.QtWidgets import QApplication, QDialog
+    from PySide6.QtWidgets import QDialog
     from kim_video_dialog import frame_options, frame_review
 
     parser = argparse.ArgumentParser(
@@ -430,19 +434,9 @@ def cli(arguments):
     )
     parser.add_argument("--grid", default="3x3")
     parser.add_argument("--interactive", action="store_true")
-    parser.add_argument("sources", nargs="+")
-
-    args = parser.parse_args(arguments)
-
-    graphical = bool(
-        os.environ.get("DISPLAY")
-        or os.environ.get("WAYLAND_DISPLAY")
+    args, graphical, app = parse_video_launcher_arguments(
+        parser, arguments,
     )
-
-    if not graphical:
-        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-
-    app = QApplication.instance() or QApplication([])
 
     if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
         raise ValueError("FFmpeg and FFprobe are required.")

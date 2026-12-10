@@ -216,16 +216,21 @@ def require_action_dependencies(commands):
         )
 
 
+def has_display():
+    """Return whether a graphical X11 or Wayland display is available."""
+    return bool(
+        os.environ.get("DISPLAY")
+        or os.environ.get("WAYLAND_DISPLAY")
+    )
+
+
 def report_startup_failure(title, message):
     """Report an application launch failure without requiring Qt imports."""
     import sys
 
     print(f"{title}: {message}", file=sys.stderr)
 
-    if not (
-        os.environ.get("DISPLAY")
-        or os.environ.get("WAYLAND_DISPLAY")
-    ):
+    if not has_display():
         return
 
     dialog = shutil.which("kdialog")
@@ -240,3 +245,21 @@ def report_startup_failure(title, message):
             )
         except OSError:
             pass
+
+
+def show_action_error(title, message, *, parent=None):
+    """Present an action error via Qt when a display is available, else stderr."""
+    import sys
+
+    if not has_display():
+        print(f"{title}: {message}", file=sys.stderr)
+        return
+
+    try:
+        from PySide6.QtWidgets import QApplication, QMessageBox
+    except Exception:
+        report_startup_failure(title, message)
+        return
+
+    _app = QApplication.instance() or QApplication(sys.argv[:1])
+    QMessageBox.critical(parent, title, message)
