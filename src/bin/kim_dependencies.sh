@@ -17,7 +17,7 @@ required|tinycss2|tinycss2|SVG stylesheet parsing
 required|resvg|resvg|SVG rendering
 required|bwrap|Bubblewrap|SVG sandboxing
 required|prlimit|prlimit|Process resource limits
-required|isolated-resvg|Isolated resvg|SVG renderer isolation
+optional|isolated-resvg|Isolated resvg|SVG renderer isolation
 optional|qt-ico|Qt ICO image plugin|ICO decoding
 optional|qt-icns|Qt ICNS image plugin|ICNS decoding
 optional|qtwebenginewidgets|PySide6 QtWebEngineWidgets|Embedded User Guide

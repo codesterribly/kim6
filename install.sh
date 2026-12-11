@@ -445,13 +445,10 @@ kimng_report_dependencies() {
     dependency_purposes["$tool"]="$purpose"
     kimng_probe_dependency
 
-    if [ "$tool" = isolated-resvg ]; then
-      if [ -z "$found" ]; then
-        if [ -z "$isolation_error" ]; then
-          isolation_error='Restricted SVG execution is unavailable.'
-        fi
+    if [ "$tool" = isolated-resvg ] && [ -z "$found" ]; then
+      if [ -z "$isolation_error" ]; then
+        isolation_error='Restricted SVG execution is unavailable.'
       fi
-      continue
     fi
 
     if [ -n "$found" ]; then
@@ -539,6 +536,7 @@ kimng_report_dependencies() {
         resvg) purpose='SVG conversion and SVG-based icon creation' ;;
         bwrap) purpose='Protected SVG rendering' ;;
         prlimit) purpose='Protected SVG rendering' ;;
+        isolated-resvg) purpose='Protected SVG rendering' ;;
         qt-ico) purpose='Verified Windows and website ICO creation' ;;
         qt-icns) purpose='Verified macOS ICNS creation' ;;
         qtwebenginewidgets) purpose='Embedded HTML User Guide' ;;
@@ -631,6 +629,7 @@ kimng_report_dependencies() {
 
     for entry in "${missing_optional[@]}"; do
       IFS='|' read -r tool label <<< "$entry"
+      [ "$tool" != isolated-resvg ] || continue
 
       package="$(kimng_suggest_package "$tool")"
 

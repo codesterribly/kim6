@@ -191,7 +191,7 @@ def main():
             assert model.moveRows(QModelIndex(), 1, 1, QModelIndex(), 0)
             assert widget.ordered_paths() == [paths[2], initial[0]]
             assert all(
-                widget.items[path].toolTip(0).startswith(path)
+                widget.images.index_for_path(path).data(Qt.ToolTipRole).startswith(path)
                 for path in widget.ordered_paths()
             )
 

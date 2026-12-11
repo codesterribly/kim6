@@ -351,7 +351,7 @@ def ordered_dialogs(root, jpg, png, first, second):
             pump(lambda: not dialog.ordered._initial_admission and dialog.ordered.admission_worker is None)
             assert '2 Photoshop files' in dialog.source_notice.text()
             dialog.ordered.images.clearSelection()
-            dialog.ordered.items[str(first)].setSelected(True)
+            dialog.ordered.images.select_path(str(first))
             dialog.ordered.remove_button.click()
             assert second.name in dialog.source_notice.toolTip()
             assert first.name not in dialog.source_notice.toolTip()

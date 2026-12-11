@@ -491,6 +491,19 @@ prepared attachments or other user files.
   and exact folder/ZIP destinations.
 - A04-008 MUST preserve approved metadata, rights, color,
   format and encoded-data guarantees.
+
+  Resize SHOULD preserve qualified JPEG HDR gain maps and
+  proprietary camera metadata where supported. Identified
+  HDR and Motion Photo JPEGs that cannot retain their
+  auxiliary representation MAY produce standard JPEG
+  derivatives following explicit Review Changes disclosure.
+  The approved primary-image mode MUST be bound to the
+  source identity, geometry and processing parameters.
+  Output MUST exclude discarded auxiliary payloads, stale
+  references and invalidated credentials. Unknown auxiliary
+  layouts, unsafe inputs and failed verification remain blocked.
+  Original images MUST remain unchanged.
+
 - A04-009 MUST distinguish successful per-output atomicity
   from whole-batch transactional guarantees. Do not claim
   crash durability or complete rollback without evidence.
@@ -1456,21 +1469,19 @@ The installer, Doctor, dependency reports and runtime
 diagnostics MUST use consistent dependency classifications
 and authorization policy.
 
-Installer dependency provisioning requires informed user
-consent or an explicit invocation option authorizing the
-documented installation action.
-
-Report the affected packages, purpose and required privileges
-before requesting consent. A routine KIMng installation is
-not unrestricted authorization for unrelated system changes.
+KIMng MUST NOT manage system packages. Dependency installation
+is performed independently by the user or system administrator.
+The installer reports dependencies and may suggest distribution-
+specific commands, but MUST NOT execute those commands or request
+privilege escalation to install dependencies.
 
 Doctor and ordinary runtime diagnostics are diagnostic.
 They MUST NOT automatically install packages, modify
 configuration, remove dependencies or attempt repairs.
 
 Missing dependencies produce accurate, feature-specific
-diagnostics. Declining installation must not be treated
-as authorization to substitute an unsafe backend.
+diagnostics. An unavailable dependency MUST NOT authorize
+substitution of an unsafe backend.
 
 ### Removal and consolidation
 

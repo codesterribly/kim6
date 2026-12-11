@@ -852,7 +852,6 @@ AUDIO_REVIEW_WIDTHS = (
 
 def cli(arguments=None):
     import argparse
-    import shutil
 
     from kim_video_workflow_ui import run_video_settings_review
 
@@ -890,11 +889,9 @@ def cli(arguments=None):
         parser, arguments,
     )
 
-    for dependency in ("ffmpeg", "ffprobe"):
-        if not shutil.which(dependency):
-            raise ValueError(
-                f"Required dependency missing: {dependency}"
-            )
+    from kim_diagnostics import require_action_dependencies
+
+    require_action_dependencies(("ffmpeg", "ffprobe"))
 
     sources = selected_sources(args.sources)
 

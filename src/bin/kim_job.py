@@ -588,46 +588,6 @@ def publication_result(directory, action, outputs, status, graphical=None):
     return dialog
 
 
-def show_shell_warnings(directory, disclosed=None):
-    rows = shell_warning_rows(directory)
-
-    if disclosed:
-        import json
-        disclosed_pairs = set()
-
-        try:
-            for line in Path(disclosed).read_text().splitlines():
-                if not line.strip():
-                    continue
-                item = json.loads(line)
-                disclosed_pairs.add((
-                    os.path.realpath(item["source"]),
-                    item["category"],
-                ))
-        except (OSError, ValueError, KeyError, TypeError):
-            # On corrupt disclosure state, retain every warning.
-            disclosed_pairs.clear()
-
-        rows = [
-            row for row in rows
-            if (
-                os.path.realpath(row.source),
-                warning_category(row.warnings[0])
-            ) not in disclosed_pairs
-        ]
-
-    groups = grouped_warnings(rows)
-    if not groups: return
-    if not (os.environ.get('DISPLAY') or os.environ.get('WAYLAND_DISPLAY')):
-        import sys
-        for caption,details in groups: print(caption+'\n'+details,file=sys.stderr)
-        return
-    from PySide6.QtWidgets import QApplication,QDialog,QVBoxLayout,QDialogButtonBox
-    from kim_recipe_run import WarningView
-    app=QApplication.instance() or QApplication([]); dialog=QDialog(); dialog.setWindowTitle('KIMng - Source notices')
-    layout=QVBoxLayout(dialog); view=WarningView(); view.set_rows(rows); layout.addWidget(view)
-    buttons=QDialogButtonBox(QDialogButtonBox.Close); buttons.rejected.connect(dialog.reject); layout.addWidget(buttons)
-    dialog.resize(660,220); dialog.exec()
 
 
 
@@ -1162,102 +1122,8 @@ def show_compression_result(
     dialog.exec()
 
 
-BATCH_ACTION_NAMES = {
-    'convert': 'Conversion',
-    'resize': 'Resize',
-    'flipflop': 'Flip',
-    'rotate': 'Rotation',
-    'rotatewithexif': 'Rotation',
-    'rename': 'Rename',
-    'stripmeta': 'Metadata removal',
-    'copyright': 'Copyright',
-    'capturedate': 'Set dates',
-    'timeshift': 'Adjust dates',
-    'datesync': 'Set dates',
-    'webexport': 'Web export',
-    'location-gpx': 'GPS metadata',
-    'location-copy': 'GPS metadata',
-    'location-apply': 'GPS metadata',
-    'location-reduce': 'GPS metadata',
-    'album': 'PDF album',
-    'contactsheet': 'Contact sheet',
-    'collage': 'Collage',
-    'gallery': 'Gallery',
-    'slideshow': 'Slideshow',
-    'animate': 'Animation',
-    'print': 'Print PDF',
-    'tiffjoin': 'TIFF document',
-    'video': 'Video conversion',
-    'videoframes': 'Video frame extraction',
-    'videoaudio': 'Audio extraction',
-    'videogif': 'Video to GIF',
-}
 
 
-def read_batch_result(path):
-    """Read invocation-private outcome records without inspecting images."""
-    import json
-
-    path = Path(path)
-    fields = [
-        os.fsdecode(value)
-        for value in path.read_bytes().split(b'\0')[:-1]
-    ]
-
-    if len(fields) < 7 or (len(fields) - 7) % 2:
-        raise ValueError('Incomplete batch result records.')
-
-    action, stopped = fields[:2]
-    if stopped not in ('true', 'false'):
-        raise ValueError('Invalid cancellation state.')
-
-    counts = list(map(int, fields[2:7]))
-    if any(count < 0 for count in counts):
-        raise ValueError('Invalid batch result counts.')
-
-    ok, failed, cancelled, skipped, unprocessed = counts
-
-    groups = {
-        'failed': [],
-        'cancelled': [],
-        'skipped': [],
-        'unprocessed': [],
-        'excluded': [],
-        'diagnostic': [],
-        'retained': [],
-    }
-
-    for category, value in zip(fields[7::2], fields[8::2]):
-        if category not in groups:
-            raise ValueError('Unknown batch result category.')
-        groups[category].append(value)
-
-    # Convert's approved executable inventory excludes blocked
-    # and skipped review entries. Report them separately.
-    approval_path = path.parent / 'preview.approved'
-
-    if action == 'convert' and approval_path.is_file():
-        approval = json.loads(approval_path.read_text())
-
-        for entry in approval.get('excluded_entries', []):
-            reason = entry.get('reason') or 'Excluded during review'
-            groups['excluded'].append(
-                str(entry['source']) + '\n' + str(reason)
-            )
-
-    return {
-        'action': BATCH_ACTION_NAMES.get(
-            action, action.replace('-', ' ').capitalize()
-        ),
-        'stopped': stopped == 'true',
-        'succeeded': ok,
-        'failed': failed,
-        'cancelled': cancelled,
-        'skipped': skipped,
-        'unprocessed': unprocessed,
-        'excluded': len(groups['excluded']),
-        'groups': groups,
-    }
 
 
 def build_batch_result(
@@ -1721,44 +1587,3 @@ def batch_result_dialog(result, *, decision=None, outputs=()):
     clamp_review_geometry(dialog)
 
     return dialog
-
-
-def show_batch_result(path):
-    import sys
-
-    result = read_batch_result(path)
-
-    if not (
-        os.environ.get('DISPLAY')
-        or os.environ.get('WAYLAND_DISPLAY')
-    ):
-        print(batch_result_heading(result), file=sys.stderr)
-
-        for label, count in batch_result_rows(result):
-            print(f'{label}: {count}', file=sys.stderr)
-
-        details = batch_result_details(result)
-        if details:
-            print(details, file=sys.stderr)
-
-        return
-
-    from PySide6.QtWidgets import QApplication
-
-    app = QApplication.instance() or QApplication([])
-    dialog = batch_result_dialog(result)
-    dialog.exec()
-
-
-if __name__=='__main__':
-    import sys
-    if sys.argv[1:2] == ['--batch-result']:
-        if len(sys.argv) != 3:
-            raise SystemExit(2)
-        show_batch_result(sys.argv[2])
-    elif len(sys.argv)>2 and sys.argv[2]=='--publication':
-        directory,_,action,status,manifest=sys.argv[1:]
-        path=Path(manifest)
-        outputs=[os.fsdecode(name) for name in path.read_bytes().split(b'\0') if name] if path.exists() else []
-        publication_result(directory,action,outputs,status)
-    else: show_shell_warnings(sys.argv[1])

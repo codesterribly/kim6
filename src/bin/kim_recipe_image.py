@@ -615,7 +615,10 @@ def _remove_inherited_jpeg_metadata(path):
             ))
         ) or (
             marker == 226
-            and payload.startswith(b'MPF\x00')
+            and payload.startswith((
+                b'MPF\x00',
+                b'urn:iso:std:iso:ts:21496:-1\x00',
+            ))
         )
 
         if inherited:
@@ -686,8 +689,61 @@ def _jpeg_extended_xmp(source):
     ], source=source).strip())
 
 
+_JPEG_AUXILIARY_XMP_MARKERS = (
+    b'HasExtendedXMP',
+    b'GainMap',
+    b'hdrgm:',
+    b'MotionPhoto',
+    b'MicroVideo',
+    b'Container:Directory',
+    b'GCamera:',
+    b'GContainer:',
+    b'GImage:',
+    b'GDepth:',
+    b'GFocus:',
+)
+
+
+def _jpeg_needs_auxiliary_cleanup(source):
+    """Detect JPEG auxiliary headers that must not survive into a still derivative."""
+    from kim_jpeg_gainmap import (
+        EXTENDED_XMP, ISO, MPF, XMP,
+        GainMapError, payload, protected_read, scan,
+    )
+
+    try:
+        data = protected_read(str(source))
+        if not data.startswith(b'\xff\xd8'):
+            return False
+        _, segments = scan(data)
+    except (GainMapError, OSError, ValueError) as exc:
+        raise RecipeError(
+            'Could not inspect JPEG auxiliary metadata: ' + str(exc)
+        ) from exc
+
+    for segment in segments:
+        if segment.marker == 0xe2:
+            pkt = payload(data, segment)
+            if pkt.startswith((MPF, ISO)):
+                return True
+        elif segment.marker == 0xe1:
+            pkt = payload(data, segment)
+            if pkt.startswith(EXTENDED_XMP):
+                return True
+            if pkt.startswith(XMP) and any(
+                marker in pkt for marker in _JPEG_AUXILIARY_XMP_MARKERS
+            ):
+                return True
+    return False
+
+
 def _restore_extended_jpeg_metadata(source, output, groups):
     """Restore supported metadata on a private JPEG derivative."""
+    from kim_jpeg_gainmap import (
+        EXTENDED_XMP, ISO, MPF,
+        GainMapError, locate, protected_read, scan,
+    )
+
     _remove_inherited_jpeg_metadata(output)
 
     exclusions = [
@@ -708,6 +764,25 @@ def _restore_extended_jpeg_metadata(source, output, groups):
         '-TagsFromFile', str(source),
         *selected, *exclusions, str(output),
     ])
+
+    try:
+        restored = protected_read(str(output))
+        restored_end, restored_segments = scan(restored)
+    except (GainMapError, OSError, ValueError) as exc:
+        raise RecipeError(
+            'Could not verify restored JPEG metadata: ' + str(exc)
+        ) from exc
+
+    if (
+        restored_end != len(restored)
+        or locate(restored, restored_segments, 0xe2, MPF) is not None
+        or locate(restored, restored_segments, 0xe2, ISO) is not None
+        or locate(restored, restored_segments, 0xe1, EXTENDED_XMP) is not None
+    ):
+        raise RecipeError(
+            'Unexpected auxiliary container metadata remains '
+            'in the JPEG derivative'
+        )
 
     observation = json.loads(run([
         'exiftool', '-json', '-G1', '-a',
@@ -1885,7 +1960,7 @@ def execute_recipe_lossless(source, output, steps, approved):
 
         _restore_extended_jpeg_metadata(
             source, output,
-            ['-EXIF:all', '-XMP', '-IPTC'],
+            ['-EXIF', '-XMP', '-IPTC'],
         )
 
     _normalize_jpeg_metadata(
@@ -3103,10 +3178,14 @@ class ImageHandler:
             )
         ):
             from kim_samsung_sef import (
+                SEFError,
                 inspect_descriptive_sef_candidate,
             )
 
-            suffix = inspect_descriptive_sef_candidate(source)
+            try:
+                suffix = inspect_descriptive_sef_candidate(source)
+            except SEFError as exc:
+                raise RecipeError(str(exc)) from exc
 
             if suffix:
                 descriptive_sef_sha256 = hashlib.sha256(
@@ -3385,11 +3464,20 @@ else [])
                     # Copy descriptive metadata without replacing the encoded color profile.
                     tags = json.loads(run(['exiftool', '-json', '-EXIF:all', '-XMP:all', '-IPTC:all', str(source)]))[0]
                     if len(tags) > 1 and not state['strip_all'] and not any(s['op'] == 'metadata.strip_descriptive' for s in steps):
-                        # Block-copy XMP verbatim. Rebuilding every XMP tag may
-                        # "repair" unrelated Photoshop structures (e.g. Manifest)
-                        # and change digest/provenance data the user did not edit.
-                        groups = ['-EXIF:all','-XMP'] + (['-IPTC'] if fmt not in NO_LEGACY_IPTC else [])
-                        if fmt == 'jpeg' and _jpeg_extended_xmp(source):
+                        # Block-copy XMP verbatim (and EXIF verbatim for JPEG->JPEG
+                        # to preserve exact GPS rationals and opaque blocks without
+                        # breaking cross-format targets such as TIFF).
+                        jpeg_to_jpeg = (
+                            fmt == 'jpeg'
+                            and state['properties'].get('source_format') == 'jpeg'
+                        )
+                        exif_group = '-EXIF' if jpeg_to_jpeg else '-EXIF:all'
+                        groups = [exif_group, '-XMP'] + (['-IPTC'] if fmt not in NO_LEGACY_IPTC else [])
+                        if fmt == 'jpeg' and (
+                            _jpeg_needs_auxiliary_cleanup(source)
+                            if jpeg_to_jpeg
+                            else _jpeg_extended_xmp(source)
+                        ):
                             _restore_extended_jpeg_metadata(
                                 source, output, groups
                             )
@@ -3536,47 +3624,83 @@ else [])
             run(['exiftool', '-overwrite_original'] + state['gps_reduce_args'] + [str(output)],
                 allow_png_iptc=state['format'] == 'png' and any(arg.startswith('-IPTC:') for arg in state['gps_reduce_args']))
 
-        if state.get('descriptive_sef_sha256'):
-            from kim_samsung_sef import (
-                inspect_descriptive_sef_candidate,
-                restore_descriptive_sef_file,
+        regenerate_cropped_thumb = (
+            state['encode']
+            and state['format'] == 'jpeg'
+            and state['properties'].get('source_format') == 'jpeg'
+            and not state['pixel_export']
+            and not state['omit_source_metadata']
+            and not state.get('retain_icc')
+            and not state['strip_all']
+            and not any(
+                s['op'] == 'metadata.strip_descriptive' and s.get('enabled', True)
+                for s in steps
+            )
+            and any(
+                s['op'] == 'image.crop' and s.get('enabled', True)
+                for s in steps
+            )
+        )
+
+        if state.get('descriptive_sef_sha256') or regenerate_cropped_thumb:
+            from kim_jpeg_gainmap import GainMapError, protected_read
+            from kim_jpeg_webp_metadata import (
+                UnsafeImage,
+                regenerate_exif_jpeg_thumbnail,
             )
 
-            from kim_jpeg_gainmap import protected_read
-            from kim_jpeg_webp_metadata import regenerate_exif_jpeg_thumbnail
+            try:
+                source_data = protected_read(str(source))
+            except (GainMapError, OSError, ValueError) as exc:
+                raise RecipeError(str(exc)) from exc
 
-            source_data = protected_read(str(source))
-
-            suffix = inspect_descriptive_sef_candidate(
-                source, data=source_data
-            )
-
-            if (
-                not suffix
-                or hashlib.sha256(suffix).hexdigest()
-                    != state['descriptive_sef_sha256']
-            ):
-                raise RecipeError(
-                    'Samsung SEF source changed after review.'
+            suffix = None
+            if state.get('descriptive_sef_sha256'):
+                from kim_samsung_sef import (
+                    SEFError,
+                    inspect_descriptive_sef_candidate,
+                    restore_descriptive_sef_file,
                 )
 
-            regenerate_exif_jpeg_thumbnail(source_data, output)
+                try:
+                    suffix = inspect_descriptive_sef_candidate(
+                        source, data=source_data
+                    )
+                except SEFError as exc:
+                    raise RecipeError(str(exc)) from exc
 
-            restore_descriptive_sef_file(output, suffix)
+                if (
+                    not suffix
+                    or hashlib.sha256(suffix).hexdigest()
+                        != state['descriptive_sef_sha256']
+                ):
+                    raise RecipeError(
+                        'Samsung SEF source changed after review.'
+                    )
+
+            try:
+                regenerate_exif_jpeg_thumbnail(source_data, output)
+                if suffix is not None:
+                    restore_descriptive_sef_file(output, suffix)
+            except (UnsafeImage, ValueError) as exc:
+                raise RecipeError(str(exc)) from exc
 
     def verify(self, output, state):
         stage('Verifying output')
 
         if state.get('descriptive_sef_sha256'):
-            from kim_jpeg_gainmap import protected_read, scan
-            from kim_samsung_sef import descriptive_sef_suffix
+            from kim_jpeg_gainmap import GainMapError, protected_read, scan
+            from kim_samsung_sef import SEFError, descriptive_sef_suffix
 
-            data = protected_read(str(output))
-            end, _ = scan(data)
+            try:
+                data = protected_read(str(output))
+                end, _ = scan(data)
 
-            suffix = descriptive_sef_suffix(
-                data, jpeg_end=end
-            )
+                suffix = descriptive_sef_suffix(
+                    data, jpeg_end=end
+                )
+            except (GainMapError, SEFError, OSError, ValueError) as exc:
+                raise RecipeError(str(exc)) from exc
 
             if (
                 hashlib.sha256(suffix).hexdigest()

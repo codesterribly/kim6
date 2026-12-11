@@ -204,10 +204,6 @@ class SourceHeaders(QThread):
                     problem = str(exc)
                     self.problems[path] = problem
 
-                    if self.kind in ("resize", "percent"):
-                        self.error = problem
-                        return
-
                 self.header_progress.emit(
                     completed,
                     total,
@@ -380,19 +376,29 @@ class GeometryPlan(QThread):
                     if self.isInterruptionRequested():
                         return
 
-                    w, h, *_ = self.headers[str(path)]
+                    record = self.headers.get(str(path))
+                    problem = getattr(
+                        self.parent(), "header_errors", {}
+                    ).get(str(path), "")
 
-                    if not w or not h:
-                        raise ValueError(
-                            "Cannot inspect image dimensions: "
-                            + Path(path).name
-                        )
+                    w, h = record[:2] if record else (0, 0)
 
-                    if w * h > 256_000_000:
-                        raise ValueError(
-                            "Source dimensions exceed the "
-                            "256 megapixel safety limit."
-                        )
+                    if not problem:
+                        if not w or not h:
+                            problem = "Cannot inspect image dimensions."
+                        elif w * h > 256_000_000:
+                            problem = (
+                                "Source dimensions exceed the "
+                                "256 megapixel safety limit."
+                            )
+
+                    if problem:
+                        self.rows.append((
+                            str(path),
+                            int(w or 0), int(h or 0),
+                            0, 0, "Blocked", problem,
+                        ))
+                        continue
 
                     width, height = calculate(w, h)
 
@@ -594,17 +600,32 @@ class ActionDialog(QDialog):
 
             from kim_review_ui import fit_review_rows
 
-            fit_review_rows(self.resize_table)
+            fit_review_rows(
+                self.resize_table,
+                expandable=True,
+                resize_rows=False,
+            )
 
             configure_resize_dimension_table(
                 self.resize_table,
                 settings=True,
             )
 
-            self.layout.addWidget(self.resize_table)
+            self.layout.addWidget(self.resize_table, 1)
+            self.layout.setAlignment(self.form, Qt.AlignTop)
+
+            for label in (
+                settings_heading, self.resize_heading, self.message,
+            ):
+                policy = label.sizePolicy()
+                policy.setVerticalPolicy(QSizePolicy.Maximum)
+                label.setSizePolicy(policy)
 
             self.resize_summary = QLabel()
             self.resize_summary.setWordWrap(True)
+            policy = self.resize_summary.sizePolicy()
+            policy.setVerticalPolicy(QSizePolicy.Maximum)
+            self.resize_summary.setSizePolicy(policy)
             self.layout.addWidget(self.resize_summary)
             from PySide6.QtWidgets import QProgressBar
             self.resize_progress = QProgressBar()
@@ -2257,7 +2278,7 @@ class ActionDialog(QDialog):
         ) in enumerate(rows):
             values.append((
                 Path(filename).name,
-                f"{w} × {h}",
+                f"{w} × {h}" if w and h else "Unavailable",
                 (
                     "No output"
                     if status == "Blocked"
@@ -2423,7 +2444,14 @@ class ActionDialog(QDialog):
             vertical = table.verticalHeader()
             vertical.setSectionResizeMode(QHeaderView.Fixed)
             vertical.setDefaultSectionSize(74)
-            fit_review_table(table, maximum_rows=3)
+            from kim_review_ui import fit_review_rows
+
+            fit_review_rows(
+                table,
+                maximum_rows=3,
+                expandable=True,
+                resize_rows=False,
+            )
 
         self._resize_thumbnail_scheduler.schedule()
 
@@ -6021,6 +6049,24 @@ def resize_output_review(
         summary.setText(
             resize_status_summary(ready, skipped, blocked)
         )
+
+        standard_jpeg_count = sum(
+            reviewed_hdr_authorizations.get(
+                logical_absolute(source), {}
+            ).get("mode") == "primary-jpeg"
+            for source, _, status, _ in displayed_records
+            if status == "Ready"
+        )
+
+        if standard_jpeg_count:
+            summary.setText(
+                summary.text()
+                + "\n"
+                + f"{standard_jpeg_count} image(s) will be saved "
+                  "as standard JPEGs without unsupported HDR gain "
+                  "maps or Motion Photo content. "
+                  "Original files are unchanged."
+            )
 
         signed_count = sum(
             bool(

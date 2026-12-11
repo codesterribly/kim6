@@ -1005,7 +1005,7 @@ class AdaptiveReviewColumns(QObject):
 
         widths = [
             self.table.columnWidth(i)
-            for i in range(self.table.columnCount())
+            for i in range(self.table.model().columnCount())
         ]
 
         if all(width > 0 for width in widths):
@@ -1030,16 +1030,15 @@ class AdaptiveReviewColumns(QObject):
 
         widths = []
 
-        for column in range(self.table.columnCount()):
-            item = self.table.horizontalHeaderItem(column)
-            text = item.text() if item else ''
+        for column in range(self.table.model().columnCount()):
+            text = str(self.table.model().headerData(column, Qt.Horizontal) or '')
 
             width = max(
                 self.header.minimumSectionSize(),
                 metrics.horizontalAdvance(text) + padding,
             )
 
-            if column in self.compact_columns:
+            if column in self.compact_columns and hasattr(self.table, 'item'):
                 cell_metrics = self.table.fontMetrics()
                 seen_texts = set()
 
@@ -1085,7 +1084,7 @@ class AdaptiveReviewColumns(QObject):
         if self.adjusting:
             return
 
-        count = self.table.columnCount()
+        count = self.table.model().columnCount()
         available = self.table.viewport().width()
 
         if (
@@ -1147,7 +1146,7 @@ def configure_review_columns(
     header.setStretchLastSection(False)
     header.setMinimumSectionSize(60)
 
-    for index in range(table.columnCount()):
+    for index in range(table.model().columnCount()):
         header.setSectionResizeMode(
             index, QHeaderView.Interactive
         )
@@ -1161,7 +1160,7 @@ def configure_review_columns(
         ]
 
         if (
-            len(widths) != table.columnCount()
+            len(widths) != table.model().columnCount()
             or any(
                 width < 60 or width > 3000
                 for width in widths
@@ -1193,7 +1192,7 @@ def configure_review_columns(
                 ]
 
                 if (
-                    len(saved_weights) == table.columnCount()
+                    len(saved_weights) == table.model().columnCount()
                     and all(
                         0 < weight <= 100000
                         for weight in saved_weights
@@ -1228,7 +1227,7 @@ def save_review_columns(table, settings_name):
         'columnWidthsV2',
         [
             table.columnWidth(index)
-            for index in range(table.columnCount())
+            for index in range(table.model().columnCount())
         ],
     )
 
@@ -1247,7 +1246,7 @@ def fit_review_rows(
         + sum(
             table.rowHeight(index)
             for index in range(
-                min(table.rowCount(), maximum_rows)
+                min(table.model().rowCount(), maximum_rows)
             )
         )
         + 4
@@ -1295,9 +1294,9 @@ def configure_image_review_table(table, settings_name, widths,
     )
 
 
-def style_skipped_values(table, row, first_column=2, *, shade=False):
+def _row_text_colors(table, row):
     """Mute unchanged results without using disabled-control contrast."""
-    from PySide6.QtGui import QBrush, QPalette, QColor
+    from PySide6.QtGui import QPalette
 
     palette = table.palette()
 
@@ -1315,11 +1314,24 @@ def style_skipped_values(table, row, first_column=2, *, shade=False):
 
     # Keep the foreground substantially closer to the
     # normal text color than to the background.
-    muted = QColor(
+    return normal, background
+
+
+def skipped_value_color(table, row):
+    from PySide6.QtGui import QColor
+    normal, background = _row_text_colors(table, row)
+    return QColor(
         round(normal.red() * 0.78 + background.red() * 0.22),
         round(normal.green() * 0.78 + background.green() * 0.22),
         round(normal.blue() * 0.78 + background.blue() * 0.22),
     )
+
+
+def style_skipped_values(table, row, first_column=2, *, shade=False):
+    from PySide6.QtGui import QBrush, QColor
+    muted = skipped_value_color(table, row)
+    if shade:
+        normal, background = _row_text_colors(table, row)
 
     for column in range(table.columnCount()):
         item = table.item(row, column)
@@ -2015,8 +2027,9 @@ def visible_inventory_rows(
     require_visible=False, count=None,
 ):
     """Return visible rows plus a bounded adjacent buffer."""
-    total = table.rowCount() if count is None else count
-    total = min(total, table.rowCount())
+    total = table.model().rowCount()
+    if count is not None:
+        total = min(total, count)
 
     if total <= 0:
         return ()
@@ -2165,7 +2178,8 @@ class InventoryThumbnailScheduler:
         self._timer.timeout.connect(self._load_next)
 
         table.verticalScrollBar().valueChanged.connect(self.schedule)
-        table.itemSelectionChanged.connect(self.schedule)
+        self._item_widget = hasattr(table, "item")
+        table.selectionModel().selectionChanged.connect(self.schedule)
         if hasattr(parent, 'finished'):
             parent.finished.connect(self.shutdown)
 
@@ -2184,13 +2198,19 @@ class InventoryThumbnailScheduler:
         if key is not None and item is not None:
             self._items_by_key[key] = item
 
+    def _row_item(self, row):
+        if self._item_widget:
+            return self.table.item(row, 0)
+        from PySide6.QtCore import QPersistentModelIndex
+        return QPersistentModelIndex(self.table.model().index(row, 0))
+
     def reindex(self):
         """Rebuild the O(1) key-to-item index from live column-0 items."""
         self._items_by_key.clear()
         if not self._is_qt_valid(self.table):
             return
-        for row in range(self.table.rowCount()):
-            item = self.table.item(row, 0)
+        for row in range(self.table.model().rowCount()):
+            item = self._row_item(row)
             if not self._is_qt_valid(item):
                 continue
             key = self.key_fn(item)
@@ -2283,7 +2303,11 @@ class InventoryThumbnailScheduler:
         item = self._items_by_key.get(key)
         if self._is_qt_valid(item):
             try:
-                if item.tableWidget() is self.table and self.key_fn(item) == key:
+                attached = (
+                    item.tableWidget() is self.table if self._item_widget
+                    else item.isValid() and item.model() is self.table.model()
+                )
+                if attached and self.key_fn(item) == key:
                     return item
             except RuntimeError:
                 pass
@@ -2301,9 +2325,9 @@ class InventoryThumbnailScheduler:
         seen = set()
 
         def _consider_row(row):
-            if row < 0 or row >= table.rowCount() or table.isRowHidden(row):
+            if row < 0 or row >= table.model().rowCount() or table.isRowHidden(row):
                 return
-            item = table.item(row, 0)
+            item = self._row_item(row)
             if not self._is_qt_valid(item):
                 return
             key = self.key_fn(item)
@@ -2314,7 +2338,7 @@ class InventoryThumbnailScheduler:
             candidates.append(key)
 
         # Always prioritize the currently selected row first.
-        _consider_row(table.currentRow())
+        _consider_row(table.currentIndex().row())
 
         for row in visible_inventory_rows(
             table,

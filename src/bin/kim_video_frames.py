@@ -5,7 +5,6 @@ import math
 import os
 from pathlib import Path
 import re
-import shutil
 
 import sys
 
@@ -438,8 +437,9 @@ def cli(arguments):
         parser, arguments,
     )
 
-    if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
-        raise ValueError("FFmpeg and FFprobe are required.")
+    from kim_diagnostics import require_action_dependencies
+
+    require_action_dependencies(("ffmpeg", "ffprobe"))
 
     sources = selected_sources(args.sources)
     paths = [entry["source"] for entry in sources]

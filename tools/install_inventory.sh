@@ -207,6 +207,7 @@ KIMNG_RUNTIME_FILES
 # Retired runtime artifacts from earlier KIMng installations.
 # These exact paths are removed only inside an owned runtime.
 retired_runtime_files=(
+  bin/kim_job_process.py
   bin/kim_icon_svg.py
   bin/kim_webexport_review.py
   docs/images/screenshots/kim6-animated-gif-dialog.png

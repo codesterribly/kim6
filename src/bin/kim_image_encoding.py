@@ -4856,6 +4856,113 @@ def inspect_jpeg_resize_auxiliary(
     return "ordinary", None, suffix
 
 
+
+def primary_jpeg_resize_authorization(
+    source, data, dimensions, geometry, resize_filter,
+):
+    """Authorize a still derivative of identified HDR or Motion Photo JPEGs.
+
+    Unknown auxiliary layouts are not eligible for this fallback.
+    The complete source and requested geometry remain bound to review.
+    """
+    from kim_jpeg_gainmap import (
+        scan, payload, digest, ISO, XMP, EXTENDED_XMP,
+        _is_c2pa_app11,
+    )
+
+    end, segments = scan(data)
+
+    hdr = False
+    motion = False
+    signed = False
+
+    for segment in segments:
+        packet = payload(data, segment)
+
+        if segment.marker == 0xe2 and packet.startswith(ISO):
+            hdr = True
+
+        elif segment.marker == 0xe1 and packet.startswith(
+            (XMP, EXTENDED_XMP)
+        ):
+            hdr = hdr or any(
+                marker in packet
+                for marker in (
+                    b"GainMap",
+                    b"hdrgm:",
+                    b"http://ns.adobe.com/hdr-gain-map/",
+                )
+            )
+
+            motion = motion or any(
+                marker in packet
+                for marker in (
+                    b"MotionPhoto",
+                    b"MicroVideo",
+                )
+            )
+
+        elif segment.marker == 0xeb:
+            signed = signed or _is_c2pa_app11(packet)
+
+    if end < len(data):
+        trailing = data[end:]
+        motion = motion or (
+            len(trailing) >= 8
+            and b"ftyp" in trailing[:64]
+        )
+
+    # Do not discard proprietary Samsung metadata under
+    # an unrelated Pixel/HDR fallback policy.
+    if data.endswith(b"SEFT"):
+        return None
+
+    if not (hdr or motion):
+        return None
+
+    if (
+        dimensions is None
+        or len(dimensions) != 2
+        or any(
+            type(value) is not int or value <= 0
+            for value in dimensions
+        )
+    ):
+        raise ValueError(
+            "Standard JPEG Resize requires reviewed dimensions."
+        )
+
+    if resize_filter not in ("auto", "Lanczos", "Cubic", "Point"):
+        raise ValueError("Unsupported Resize resampling algorithm")
+
+    discarded = []
+
+    if hdr:
+        discarded.append("HDR gain map")
+
+    if motion:
+        discarded.append("Motion Photo video")
+
+    return {
+        "mode": "primary-jpeg",
+        "source_sha256": digest(data),
+        "base_dimensions": list(dimensions),
+        "geometry": geometry,
+        "resize_filter": resize_filter,
+        "discarded": discarded,
+        "c2pa_removed": signed,
+    }
+
+
+def primary_jpeg_resize_disclosure(authorization):
+    """Describe the exact approved loss before publication."""
+    return (
+        "Standard JPEG derivative: "
+        + " and ".join(authorization["discarded"])
+        + " will not be retained. Original file is unchanged."
+    )
+
+
 def inspect_resize_preservation(
     source, expected_identity, *,
     descriptive_sef=True,
@@ -4970,11 +5077,60 @@ def inspect_resize_preservation(
         and descriptive_sef
         and geometry is not None
     ):
-        auxiliary = inspect_jpeg_resize_auxiliary(
-            source,
-            geometry,
-            planned_dimensions,
+        from kim_jpeg_gainmap import (
+            GainMapError, protected_read,
         )
+        from kim_samsung_sef import SEFError
+
+        try:
+            auxiliary = inspect_jpeg_resize_auxiliary(
+                source,
+                geometry,
+                planned_dimensions,
+            )
+
+            if auxiliary is not None and auxiliary[0] == "hdr":
+                from kim_jpeg_gainmap import hdr_resize_authorization
+
+                if planned_dimensions is not None:
+                    hdr_resize_authorization(
+                        auxiliary[1],
+                        auxiliary[2],
+                        planned_dimensions,
+                        geometry,
+                        resize_filter,
+                    )
+
+        except (GainMapError, SEFError, ValueError):
+            # The source must still be the exact protected image
+            # observed before preservation qualification.
+            checkpoint()
+            check_source(source, expected)
+
+            data = protected_read(str(source))
+
+            authorization = primary_jpeg_resize_authorization(
+                source,
+                data,
+                planned_dimensions,
+                geometry,
+                resize_filter,
+            )
+
+            if authorization is None:
+                raise
+
+            if observe_hdr is None:
+                raise ValueError(
+                    "Standard JPEG Resize requires explicit review."
+                )
+
+            checkpoint()
+            check_source(source, expected)
+
+            observe_hdr(authorization)
+
+            return primary_jpeg_resize_disclosure(authorization)
 
         if auxiliary is not None and auxiliary[0] == "hdr":
             from kim_jpeg_gainmap import (
@@ -5087,7 +5243,51 @@ def encode_resized_image(
 
     auxiliary = None
 
-    if source_format == "JPEG":
+    primary_jpeg = (
+        isinstance(hdr_authorization, dict)
+        and hdr_authorization.get("mode") == "primary-jpeg"
+    )
+
+    if primary_jpeg:
+        if source_format != "JPEG" or expected_format != "JPEG":
+            raise ValueError(
+                "Primary-JPEG authorization requires JPEG input and output."
+            )
+
+        from kim_jpeg_gainmap import protected_read, scan
+        from kim_process import checkpoint, check_source
+        from kim_recipe_image import planned_geometry
+
+        checkpoint()
+        check_source(source, identity)
+
+        source_data = protected_read(str(source))
+        primary_end, _ = scan(source_data)
+
+        dimensions = tuple(
+            planned_geometry(
+                originals[0][1],
+                originals[0][2],
+                geometry,
+            )
+        )
+
+        expected = primary_jpeg_resize_authorization(
+            source,
+            source_data,
+            dimensions,
+            geometry,
+            resize_filter,
+        )
+
+        if expected is None or expected != hdr_authorization:
+            raise ValueError(
+                "Standard JPEG authorization differs from reviewed source."
+            )
+
+        check_source(source, identity)
+
+    elif source_format == "JPEG":
         auxiliary = inspect_jpeg_resize_auxiliary(
             source,
             geometry,
@@ -5196,7 +5396,7 @@ def encode_resized_image(
         check_source(source, identity)
         return
 
-    if hdr_authorization is not None:
+    if hdr_authorization is not None and not primary_jpeg:
         raise ValueError(
             "Unexpected HDR authorization for a non-HDR source."
         )
@@ -5207,7 +5407,7 @@ def encode_resized_image(
     if auxiliary is not None and auxiliary[0] == "ordinary":
         sef_suffix = auxiliary[2]
 
-    elif dependent is None:
+    elif dependent is None and not primary_jpeg:
         sef_suffix = verify_raster_transform_input(
             source,
             source_format,
@@ -5222,11 +5422,168 @@ def encode_resized_image(
     icc = inspect_protected_icc(source, identity)
     output = str(destination)
     stage("Resizing image")
-    result = run_protected_image_encoder(
-        source, identity,
-        ["magick", operand, *options, "-resize", geometry,
-         "-format", r"%w %h\n", "-write", "info:", output],
-    )
+    if primary_jpeg:
+        import tempfile
+
+        from kim_jpeg_gainmap import (
+            scan, payload, _is_c2pa_app11,
+        )
+        from kim_recipe_image import (
+            _restore_extended_jpeg_metadata,
+            run as run_metadata,
+        )
+        from kim_jpeg_webp_metadata import (
+            regenerate_exif_jpeg_thumbnail,
+        )
+
+        # Use only the structurally verified primary JPEG.
+        # Discard the original auxiliary trailer before decoding.
+        primary = source_data[:primary_end]
+
+        # Remove invalidated credentials from the private
+        # primary input; never modify the source file.
+        _, primary_segments = scan(primary)
+
+        signed_segments = [
+            segment
+            for segment in primary_segments
+            if segment.marker == 0xeb
+            and _is_c2pa_app11(payload(primary, segment))
+        ]
+
+        for segment in reversed(signed_segments):
+            primary = (
+                primary[:segment.start]
+                + primary[segment.end:]
+            )
+
+        with tempfile.TemporaryDirectory(
+            prefix=".kimng-primary-resize-",
+            dir=Path(destination).parent,
+        ) as workspace:
+            primary_path = Path(workspace) / "primary.jpg"
+            primary_path.write_bytes(primary)
+
+            result = run_process(
+                [
+                    "magick",
+                    "JPEG:" + str(primary_path),
+                    *options,
+                    "-resize", geometry,
+                    "-format", r"%w %h\n",
+                    "-write", "info:",
+                    output,
+                ],
+                timeout=180,
+            )
+
+            if result.returncode:
+                raise ValueError(
+                    "ImageMagick could not resize the primary JPEG"
+                )
+
+            stage("Restoring supported still-image metadata")
+
+            # Metadata restoration must not reopen the original.
+            # Reuse the complete protected source bytes already
+            # bound to the reviewed SHA-256 authorization.
+            metadata_source = Path(workspace) / "metadata-source.jpg"
+            metadata_source.write_bytes(source_data)
+
+            _restore_extended_jpeg_metadata(
+                metadata_source,
+                destination,
+                ["-EXIF", "-XMP", "-IPTC"],
+            )
+
+            actual_dimensions = (
+                result.stdout.decode("ascii")
+                .strip().splitlines()
+            )
+
+            if len(actual_dimensions) != 1:
+                raise ValueError(
+                    "Expected one resized primary JPEG"
+                )
+
+            width, height = map(
+                int, actual_dimensions[0].split()
+            )
+
+            if [width, height] != expected["base_dimensions"]:
+                raise ValueError(
+                    "Primary JPEG dimensions differ from review"
+                )
+
+            tags = [
+                "-EXIF:ExifImageWidth=" + str(width),
+                "-EXIF:ExifImageHeight=" + str(height),
+            ]
+
+            if config["auto_orient"]:
+                tags.extend((
+                    "-EXIF:Orientation#=1",
+                    "-XMP-tiff:Orientation#=1",
+                ))
+
+            run_metadata([
+                "exiftool", "-overwrite_original",
+                *tags, str(destination),
+            ])
+
+            regenerate_exif_jpeg_thumbnail(
+                primary,
+                destination,
+            )
+
+            # Verify the final derivative, after all metadata
+            # restoration and thumbnail reconstruction.
+            final_data = protected_read(str(destination))
+            final_end, final_segments = scan(final_data)
+
+            if final_end != len(final_data):
+                raise ValueError(
+                    "Unexpected trailer in standard JPEG derivative"
+                )
+
+            from kim_jpeg_gainmap import (
+                ISO, MPF, EXTENDED_XMP,
+            )
+            from kim_recipe_image import (
+                _jpeg_needs_auxiliary_cleanup,
+            )
+
+            if _jpeg_needs_auxiliary_cleanup(destination):
+                raise ValueError(
+                    "Unexpected auxiliary references in resized JPEG"
+                )
+
+            for segment in final_segments:
+                packet = payload(final_data, segment)
+
+                if (
+                    segment.marker == 0xe2
+                    and packet.startswith((ISO, MPF))
+                ) or (
+                    segment.marker == 0xe1
+                    and packet.startswith(EXTENDED_XMP)
+                ) or (
+                    segment.marker == 0xeb
+                    and _is_c2pa_app11(packet)
+                ):
+                    raise ValueError(
+                        "Invalidated auxiliary metadata remains"
+                    )
+
+            checkpoint()
+            check_source(source, identity)
+
+    else:
+        result = run_protected_image_encoder(
+            source, identity,
+            ["magick", operand, *options, "-resize", geometry,
+             "-format", r"%w %h\n", "-write", "info:", output],
+        )
     if result.returncode:
         raise ValueError("ImageMagick could not resize the image")
     dimensions = result.stdout.decode("ascii").splitlines()
@@ -5297,7 +5654,7 @@ def encode_resized_image(
                 )
     destination_formats = {"PBM", "PGM", "PPM", "PAM"} if expected_format == "PNM" else {expected_format}
     if (
-        len(actual) != len(originals)
+        len(actual) != (1 if primary_jpeg else len(originals))
         or any(coder not in destination_formats for coder, _, _ in actual)
         or [f"{width} {height}" for _, width, height in actual] != dimensions
     ):
