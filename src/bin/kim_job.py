@@ -862,6 +862,16 @@ def create_job_progress_dialog(
                 self.source_directory.setText(directory)
                 self.source_directory.setToolTip(directory)
                 self.source_directory.show()
+            else:
+                self.setLabelText(
+                    f'{len(job.results):,} of '
+                    f'{job.total:,} images completed'
+                )
+
+                self.label.setToolTip("")
+                self.source_directory.clear()
+                self.source_directory.setToolTip("")
+                self.source_directory.hide()
 
             self.setStatusText(
                 'Cancelling current operation…'

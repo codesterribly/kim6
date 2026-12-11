@@ -6158,115 +6158,167 @@ def execute_reviewed_image_batch(
     config = plan["config"]
     entries = plan["entries"]
 
+
+    import time
+    from threading import Lock
+
+    from kim_process import (
+        cancelled as processing_cancelled,
+        derivative_worker_budget,
+        ordered_inspections,
+        encoder_thread_context,
+    )
+
+    started = time.monotonic()
     results = []
+    publication_lock = Lock()
 
-    def completed(result):
-        results.append(result)
+    try:
+        requested = int(
+            os.environ.get("KIMNG_BATCH_WORKERS", "4")
+        )
+    except ValueError:
+        requested = 1
 
-        if item_finished is not None:
-            item_finished(result)
+    requested = max(1, min(4, requested))
 
-    index = 0
-    source = ""
+    # Concurrent qualification is restricted to ordinary
+    # still raster conversions. Specialized processing
+    # and other derivative operations remain sequential.
+    eligible = (
+        operation == "convert"
+        and format_class(config["format"]) in {
+            "JPEG", "PNG", "WEBP"
+        }
+        and len(conversion_categories or ()) == len(entries)
+        and all(
+            category == "ordinary_still"
+            and format_class(
+                entry["preview_source"]["format"]
+            ) in {"JPEG", "PNG", "WEBP", "JXL"}
+            for entry, category in zip(
+                entries, conversion_categories or ()
+            )
+        )
+    )
 
-    def report_encoding_stage(message):
-        if progress is not None and index:
-            progress(
+    budget = derivative_worker_budget(
+        entries,
+        requested if eligible else 1,
+    )
+
+    if not eligible and requested > 1:
+        budget["reason"] = "Execution path remains sequential"
+
+    budget["requested_workers"] = requested
+    workers = budget["workers"]
+
+    try:
+        encoder_threads = int(
+            os.environ.get(
+                "KIMNG_ENCODER_THREADS",
+                "2" if workers > 1 else "0",
+            )
+        )
+    except ValueError:
+        encoder_threads = 0
+
+    encoder_threads = (
+        max(1, min(32, encoder_threads))
+        if encoder_threads > 0 and eligible
+        else None
+    )
+
+    tracing = os.environ.get("KIMNG_BATCH_TIMING") == "1"
+
+    stage_totals = {}
+    stage_lock = Lock()
+
+    serial_progress = progress if workers == 1 else None
+
+    def execute_one(item):
+        index, entry = item
+        source = Path(entry["source"])
+        target = Path(entry["target"])
+        if serial_progress is not None:
+            serial_progress(
                 index,
                 len(entries),
                 str(source),
-                message,
+                "Validating reviewed source",
             )
 
-    with inspection_context(
-        cancelled=cancelled,
-        progress=report_encoding_stage if progress is not None else None,
-    ):
+        result = {
+            "source": str(source),
+            "output": str(target),
+            "ok": False,
+        }
 
-        for index, entry in enumerate(entries, 1):
+        published = False
 
-            if cancelled is not None and cancelled():
-                break
+        try:
+            checkpoint()
+            verify_entry(entry)
 
-            source = Path(entry["source"])
-            target = Path(entry["target"])
-            if progress is not None:
-                progress(
-                    index,
-                    len(entries),
-                    str(source),
-                    "Validating reviewed source",
+            physical_parent = target.parent.resolve(
+                strict=True
+            )
+
+            from kim_process import private_stage_workspace
+
+            with private_stage_workspace(
+                physical_parent
+            ) as workspace:
+
+                stage_path = (
+                    Path(workspace) / (
+                        "output" + target.suffix if resize or transform else "output." + config["format"]
+                    )
                 )
 
-            result = {
-                "source": str(source),
-                "output": str(target),
-                "ok": False,
-            }
-
-            published = False
-
-            try:
-                checkpoint()
-                verify_entry(entry)
-
-                physical_parent = target.parent.resolve(
-                    strict=True
-                )
-
-                from kim_process import private_stage_workspace
-
-                with private_stage_workspace(
-                    physical_parent
-                ) as workspace:
-
-                    stage_path = (
-                        Path(workspace) / (
-                            "output" + target.suffix if resize or transform else "output." + config["format"]
-                        )
+                if serial_progress is not None:
+                    serial_progress(
+                        index,
+                        len(entries),
+                        str(source),
+                        "Encoding and verifying output",
                     )
 
-                    if progress is not None:
-                        progress(
-                            index,
-                            len(entries),
-                            str(source),
-                            "Encoding and verifying output",
-                        )
+                if resize:
+                    encode_resized_image(
+                        source,
+                        tuple(entry["identity"][:5]),
+                        stage_path,
+                        config,
+                        hdr_authorization=entry.get(
+                            "hdr_resize_authorization"
+                        ),
+                    )
+                    os.chmod(stage_path, entry["identity"][5] & 0o7777)
+                elif transform:
+                    encode_reviewed_transform(plan, entry, stage_path)
+                else:
+                    encode_reviewed_conversion_entry(
+                        entry,
+                        stage_path,
+                        config,
+                        category=conversion_categories[index - 1],
+                    )
 
-                    if resize:
-                        encode_resized_image(
-                            source,
-                            tuple(entry["identity"][:5]),
-                            stage_path,
-                            config,
-                            hdr_authorization=entry.get(
-                                "hdr_resize_authorization"
-                            ),
-                        )
-                        os.chmod(stage_path, entry["identity"][5] & 0o7777)
-                    elif transform:
-                        encode_reviewed_transform(plan, entry, stage_path)
-                    else:
-                        encode_reviewed_conversion_entry(
-                            entry,
-                            stage_path,
-                            config,
-                            category=conversion_categories[index - 1],
-                        )
+                checkpoint()
 
+                if serial_progress is not None:
+                    serial_progress(
+                        index,
+                        len(entries),
+                        str(source),
+                        "Publishing approved output",
+                    )
+
+                if transform:
+                    verify_reviewed_transform(plan, [entry])
+                with publication_lock:
                     checkpoint()
-
-                    if progress is not None:
-                        progress(
-                            index,
-                            len(entries),
-                            str(source),
-                            "Publishing approved output",
-                        )
-
-                    if transform:
-                        verify_reviewed_transform(plan, [entry])
                     try:
                         publish_reviewed_derivative(
                             entry,
@@ -6278,25 +6330,168 @@ def execute_reviewed_image_batch(
                     else:
                         published = True
 
-                    result["ok"] = True
+                result["ok"] = True
 
-            except Exception as error:
-                if published:
-                    # Publication is irreversible. Do not
-                    # report an already saved output as absent.
-                    result["ok"] = True
-                    result["warning"] = str(error)
+        except Exception as error:
+            if published:
+                # Publication is irreversible. Do not
+                # report an already saved output as absent.
+                result["ok"] = True
+                result["warning"] = str(error)
 
-                elif cancelled is not None and cancelled():
-                    result["cancelled"] = True
+            elif processing_cancelled():
+                result["cancelled"] = True
 
-                else:
-                    result["error"] = str(error)
+            else:
+                result["error"] = str(error)
 
-            completed(result)
+        return result
 
-            if result.get("cancelled"):
-                break
+    def task(item):
+        from contextvars import copy_context
+
+        index, entry = item
+        parent_context = copy_context()
+
+        def active_cancellation():
+            return parent_context.run(processing_cancelled)
+
+        current_stage = "Preparing reviewed image"
+        stage_started = time.monotonic()
+
+        def account_stage():
+            if not tracing:
+                return
+
+            elapsed = time.monotonic() - stage_started
+
+            with stage_lock:
+                record = stage_totals.setdefault(
+                    current_stage,
+                    {"calls": 0, "seconds": 0.0},
+                )
+
+                record["calls"] += 1
+                record["seconds"] += elapsed
+
+        def report_stage(message):
+            nonlocal current_stage, stage_started
+
+            account_stage()
+
+            current_stage = message
+            stage_started = time.monotonic()
+
+            if serial_progress is not None:
+                serial_progress(
+                    index,
+                    len(entries),
+                    str(entry["source"]),
+                    message,
+                )
+
+        with (
+            inspection_context(
+                cancelled=active_cancellation,
+                progress=report_stage,
+            ),
+            encoder_thread_context(encoder_threads),
+        ):
+            try:
+                return index, execute_one(item)
+            finally:
+                account_stage()
+
+    if workers > 1 and progress is not None:
+        progress(
+            0,
+            len(entries),
+            "",
+            f"Processing images concurrently ({workers} workers)",
+        )
+
+    with inspection_context(cancelled=cancelled):
+        with ordered_inspections(
+            task,
+            enumerate(entries, 1),
+            workers=workers,
+            settle_started=True,
+            completion_order=workers > 1,
+        ) as outcomes:
+
+            indexed_results = []
+
+            for index, result in outcomes:
+                indexed_results.append((index, result))
+                results.append(result)
+
+                if workers > 1 and progress is not None:
+                    progress(
+                        len(results),
+                        len(entries),
+                        "",
+                        f"Processing images concurrently ({workers} workers)",
+                    )
+
+                if item_finished is not None:
+                    item_finished(result)
+
+    # Progress and terminal notifications use completion
+    # order. The returned execution report remains in the
+    # original reviewed selection order.
+    results = [
+        result
+        for _, result in sorted(
+            indexed_results,
+            key=lambda item: item[0],
+        )
+    ]
+
+    if tracing:
+        import json
+
+        report = {
+            "schema_version": 1,
+            "measurement": "reviewed_derivative_execution",
+            "operation": operation,
+            "elapsed_seconds": round(
+                time.monotonic() - started, 6
+            ),
+            "resource_admission": budget,
+            "encoder_thread_limit": encoder_threads,
+            "stage_measurement": (
+                "Aggregate worker elapsed time; "
+                "stages may overlap"
+            ),
+            "stages": {
+                name: {
+                    "calls": record["calls"],
+                    "seconds": round(record["seconds"], 6),
+                }
+                for name, record in sorted(stage_totals.items())
+            },
+            "completed": len(results),
+            "succeeded": sum(
+                bool(result.get("ok"))
+                for result in results
+            ),
+            "cancelled": sum(
+                bool(result.get("cancelled"))
+                for result in results
+            ),
+            "failed": sum(
+                not result.get("ok")
+                and not result.get("cancelled")
+                for result in results
+            ),
+        }
+
+        print(
+            "KIMNG_BATCH_TIMING "
+            + json.dumps(report, sort_keys=True),
+            file=sys.stderr,
+            flush=True,
+        )
 
     return results
 

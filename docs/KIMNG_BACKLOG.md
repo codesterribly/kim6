@@ -1,6 +1,6 @@
 # KIMng development backlog
 
-Last reconciled: December 10, 2026
+Last reconciled: December 11, 2026
 
 ## Authority and development discipline
 
@@ -139,16 +139,23 @@ Verify:
 Never infer an alias after its original spelling has been
 discarded.
 
-### Mixed-selection Resize qualification
+### Resize derivative publication qualification
 
-Status: Native qualification outstanding.
+Status: Remaining targeted qualification only.
 
-Verify Ready, unchanged, skipped and blocked inventory
-states, exclusion behavior, approved dimensions and exact
-derivative publication.
+Verify successful native publication where existing
+acceptance evidence establishes eligibility and review
+but not completed output.
 
-Do not reopen accepted ordinary Resize processing without
-new evidence.
+Include mixed Ready, Skipped and Blocked selections,
+exact approved dimensions, destination paths and
+source attribute preservation.
+
+Mixed-selection failure isolation, expandable inventory
+layout and individual qualification have been accepted.
+Do not reopen them without a demonstrated defect.
+
+Coordinate with NA15.
 
 ### VIDEO-PRESERVATION: Bit depth and color fidelity
 
@@ -205,81 +212,95 @@ single-decode conversion without new evidence.
 
 ### PY-BATCH-01: Bounded derivative execution concurrency
 
-Priority: High. Measured performance opportunity.
+Priority: Highest. Measured performance opportunity.
 
-A five-image, approximately 50MP JPEG XL to WebP workload
-required 104.171 seconds of sequential execution.
+A five-image, approximately 50MP JPEG XL to WebP
+workload required 104.171 seconds of sequential execution.
 
 Equivalent native cwebp encoding provided negligible
 acceleration. Independent image encoding consumes
 approximately one CPU core.
 
-Investigate bounded concurrency in the shared reviewed
-derivative execution infrastructure.
+Trace execute_reviewed_image_batch and the existing
+operation-specific execution consumers.
 
-Reuse existing worker, cancellation, staging and publication
-services. Evaluate compatible Convert, Compress, Resize and
-transformation consumers.
+Extend compatible shared execution infrastructure
+rather than introduce independent pools in Convert,
+Resize, Compress and transformation workflows.
 
-Derive admission bounds from decoded dimensions, estimated
-peak memory, scratch storage and available CPU resources.
-Avoid unbounded queues and nested worker oversubscription.
+Inventory kim_process ordered inspection services,
+owned subprocess execution, kim_job lifecycle services
+and existing staging and publication primitives.
 
-Preserve exact approved outputs, source identity, metadata,
-ICC profiles, complete output validation, destination
-reservations, cancellation and atomic publication.
+Separate operation-specific encoding from shared
+admission, cancellation, resource accounting, result
+collection and publication coordination.
 
-Qualify sequential versus concurrent execution with
-representative small, 50MP and mixed-size batches.
+Required implementation properties:
 
-Measure aggregate throughput, peak memory, scratch usage,
-responsiveness, failure isolation and cancellation cleanup.
+- Bound active jobs and queued work.
+- Account for decoded dimensions, sample depth,
+  channels, encoder working memory and auxiliary images.
+- Bound scratch storage and retained intermediates.
+- Account for encoder-internal threading.
+- Avoid nested executor oversubscription.
+- Derive worker admission from available resources,
+  rather than use an unconditional fixed worker count.
+- Preserve ordered reporting and independent failures.
+- Preserve source identity and exact approved targets.
+- Preserve collision-safe atomic publication.
+- Cancel and reap owned workers and subprocesses.
+- Prevent stale or cancelled results from publishing.
+- Avoid shared mutable encoder or metadata state.
 
-Do not reduce encoder quality or validation requirements
-to improve throughput.
+Do not reduce quality, preservation requirements,
+verification or source protection for throughput.
 
-### I03: Destination allocation scalability
+Measure sequential and concurrent execution with
+small, approximately 50MP and mixed-size workloads.
 
-Priority: High. Recommended next implementation assignment.
+Report wall time, throughput, peak memory, scratch use,
+CPU utilization, GUI responsiveness, cancellation and
+failure isolation.
 
-The shared numbered destination allocator restarts its
-search for every reservation and repeatedly resolves
-physical directory identity within the probe loop.
+Use one-worker execution as a differential reference.
+Qualify actual output equivalence and preservation.
 
-Baseline synthetic measurements:
+Coordinate with CLI-01, CLI-10, PY-WORKER-01,
+PY-CACHE-01 and shared publication infrastructure.
 
-| Workload | Elapsed |
+Investigate and measure before selecting implementation
+or resource limits. Projected speedups are not results.
+
+### I03: Remaining destination allocation qualification
+
+Priority: High. Reconciliation and measurement.
+
+The shared destination allocator has expanded reservation
+and allocation infrastructure. Inspect the current
+implementation before proposing further changes.
+
+Rebenchmark the original workloads:
+
+| Workload | Historical baseline |
 |---|---:|
 | 100 colliding filenames | 65.25 ms |
 | 1,000 colliding filenames | 5,634.68 ms |
 | 2,000 colliding filenames | 22,350.05 ms |
 | 10,000 unique filenames | 3,227.31 ms |
 
-Inspect reserve_numbered_destination, allocate,
-allocate_derivative, physical_target_key and every
-compatible caller.
+Qualify scaling at 100, 1,000, 5,000 and 10,000 items.
 
-Eliminate quadratic repeated reservation searches and
-redundant physical identity resolution.
+Investigate only remaining measured defects.
 
-Preserve:
+Preserve exact numbering and collision policy, dangling
+symlinks, directory identity, logical aliases, interleaved
+filename families, private reservation ownership,
+destination invalidation, cancellation and exact reviewed
+publication.
 
-- Exact numbering and collision policy.
-- Existing files and dangling symlinks.
-- Physical directory identity and logical aliases.
-- Interleaved filename families.
-- Sequential numbering and operation-specific naming.
-- Private plan ownership and destination invalidation.
-- Cancellation checkpoints.
-- Late-collision rejection and exact reviewed publication.
-
-Do not skip candidates based on stale filesystem
-observations.
-
-Qualify differential naming equivalence and scaling at
-100, 1,000, 5,000 and 10,000 items.
-
-Projected speedups are not accepted results.
+Do not repeat implemented reservation work or skip
+candidates based on stale filesystem observations.
 
 ### ARCH-11: Verified obsolete implementation removal
 
@@ -287,7 +308,6 @@ Priority: High.
 
 Initial ordinary runtime candidates:
 
-- kim_job_process.py: approximately 115 lines.
 - kim_action_dialog.main(): approximately 187 lines.
 - kim_preview.main(): approximately 143 lines.
 
@@ -347,6 +367,48 @@ modules solely to reduce individual file sizes.
 Measure actual import reachability and runtime effects.
 
 Coordinate with ARCH-12, I03, PY-CACHE-01 and CLI planning.
+
+### PY-OBS-01: Cross-stage source observation reuse
+
+Priority: High. Shared infrastructure investigation.
+
+Inventory repeated source inspection across selection
+admission, settings, previews, Review Changes and
+approved execution.
+
+Identify repeated format recognition, frame inspection,
+dimensions, orientation, ICC extraction, metadata reads,
+auxiliary-content detection and physical file identity.
+
+Compare existing kim_process, kim_image_encoding,
+kim_image_cache, kim_metadata_reader and operation-specific
+observation and cache ownership.
+
+Reuse authoritative observations where source identity,
+inspection scope and representation remain compatible.
+
+Distinguish inexpensive revalidation from expensive
+reinspection and full decoding.
+
+Maintain operation-specific eligibility and preservation
+requirements. A shared format observation does not
+establish that every operation supports the format.
+
+Do not introduce a competing global inspection cache.
+
+Require bounded memory, cancellation, invalidation,
+protected source access and safe concurrent consumption.
+
+Measure subprocess counts, repeated decodes, metadata
+reads, filesystem operations, admission latency,
+Review Changes latency and retained memory.
+
+Preserve source attributes and exact reviewed output.
+Do not replace execution verification with stale
+planning observations.
+
+Coordinate with PY-CACHE-01, PY-WORKER-01,
+ARCH-07, CREATE-05 and PY-BATCH-01.
 
 ### PY-CACHE-01: Resize inspection and geometry cache redundancy
 
@@ -440,25 +502,42 @@ numeric sorting merely to eliminate one subprocess.
 
 ### PY-WORKER-01: Remaining inspection and worker consolidation
 
-Priority: Normal.
+Priority: High.
 
-Inspect ConversionInspectionPool, remaining independent
-executor pools and compatible callable worker wrappers.
+Inspect ConversionInspectionPool, SourceHeaders,
+GeometryPlan, ImageSourceInspector, InventoryAdmissionWorker,
+ReviewPreparationWorker and other independent executor
+or callable worker implementations.
 
-Compare existing kim_process ordered inspection services
-and kim_job worker lifecycle infrastructure.
+Compare kim_process ordered_inspections, protected
+subprocess ownership, kim_job lifecycle services and
+existing bounded thumbnail scheduling.
 
-Preserve ordered results, operation context, cancellation,
-bounded admission, error reporting and worker teardown.
+Consolidate independently demonstrated duplication in:
 
-Include remaining independent progress dialogs only where
-shared progress services preserve their actual contracts.
+- Bounded task admission.
+- Cancellation and interruption handling.
+- Ordered result delivery and incremental reporting.
+- Per-source failure isolation.
+- Worker and subprocess teardown.
+- Stale-result rejection.
+- Source identity and observation reuse.
+- CPU, memory and scratch resource accounting.
 
-Do not reopen the shared Recipe execution worker or
-standalone Crop progress implementation.
+Retain operation-specific eligibility, processing and
+GUI behavior where their contracts differ.
 
-Do not introduce a generic abstraction solely to reduce
-line counts.
+Coordinate shared resource admission with PY-BATCH-01.
+Do not establish a separate generic scheduler for each
+operation or another competing executor framework.
+
+Do not reopen accepted Recipe execution or standalone
+Crop progress implementations without evidence.
+
+Measure reduced process creation, repeated inspection,
+GUI event-loop stalls and retained memory.
+
+Require native acceptance for GUI lifecycle changes.
 
 ### PY-SAFETY-01: Protected inspection primitive adoption
 
@@ -478,16 +557,20 @@ independent assignments.
 
 Metadata writing remains deferred.
 
-### PY-VIDEO-01: Video launcher bootstrap consolidation
+### PY-VIDEO-01: Remaining video launcher bootstrap consolidation
 
 Priority: Normal.
 
-Compare video launcher argument parsing, application
-initialization, dependency checks and error presentation.
+Compare remaining video argument parsing, application
+initialization and error presentation.
 
-Reuse compatible shared startup and video workflow services.
+Video Audio, Video Frames and Video GIF already use
+shared dependency diagnostics.
 
-Preserve all active invocation contracts, exit statuses,
+Do not repeat implemented dependency consolidation.
+
+Reuse compatible startup and video workflow services.
+Preserve invocation contracts, exit statuses,
 operation-specific validation and cancellation.
 
 Coordinate with ARCH-10.
@@ -519,57 +602,52 @@ longer reproduces the problem.
 
 ## 3. Creation and large-selection responsiveness
 
-### CREATE-06: Inventory responsiveness
+### CREATE-06: Integrated inventory performance qualification
 
-Priority: High.
+Priority: Normal.
 
-Rebenchmark current CreationInventory and OrderedImages
-before selecting an implementation strategy.
+Creation uses model-backed inventory infrastructure
+and has passed representative native acceptance.
 
-Earlier 10,000-item measurements identified:
+Rebenchmark the final integrated implementation.
 
-- Admission completion GUI stall: approximately 929 ms.
-- Column sorting: approximately 2,434 ms.
-- Inventory refresh: approximately 2,790 ms.
-
-The earlier implementation and current source must not be
-assumed identical.
-
-Measure current initial and subsequent admission, duplicate
-admission, sorting, membership refresh, thumbnail scheduling
+Measure admission, duplicate admission, sorting,
+membership changes, reordering, thumbnail scheduling
 and GUI event-loop latency independently.
 
-Reuse accepted model-backed inventory and bounded admission
-patterns where they resolve measured problems.
+Use representative 10,000-item selections where
+operation constraints permit.
 
 Preserve composition ordering, drag-and-drop membership,
-manual reordering, source identity deduplication and
-operation-specific limits.
+identity deduplication and operation-specific limits.
 
-Maintain incremental counters and coalesced updates.
-Avoid whole-inventory refresh for viewport-local changes.
+Maintain incremental counters and viewport-bounded work.
 
-Native qualification must measure useful responsiveness,
-not merely fast initial dispatch.
+Do not rebuild accepted inventory architecture without
+a demonstrated defect.
+
+Synthetic candidate benchmarks do not establish final
+integrated performance.
 
 ### Resize inventory responsiveness
 
-Priority: High.
+Priority: Normal.
 
-A previous 5,000-item synthetic workload measured first
-window latency of approximately 1,005 ms for Resize and
-261 ms for Convert.
+The previous model migration was rejected during native
+acceptance. The established item-based inventory has
+corrected mixed-selection admission and expandable layout.
 
-Inspect synchronous QTableWidget construction in Resize.
+Rebenchmark current first paint, interactive readiness,
+protected inspection and geometry planning independently.
 
-Reuse compatible model-backed or batched inventory
-infrastructure.
+Reuse compatible bounded admission or model-backed
+infrastructure only where measured benefit is established.
 
-Measure first paint and first interactive readiness
-separately from decoding, planning and execution.
+Preserve per-image eligibility, geometry, progress,
+thumbnails, ordering and Review Changes navigation.
 
-Preserve selection state, ordering, per-image geometry
-and eligibility.
+Require native acceptance. Synthetic table construction
+benchmarks alone are insufficient.
 
 ### CREATE-05: Shared preview and image preparation
 
@@ -742,24 +820,30 @@ or processing policy into generic inspection.
 
 Coordinate with ARCH-07 and ARCH-12.
 
-### ARCH-10: Shared startup diagnostics
+### ARCH-10: Remaining shared startup diagnostics
 
-Priority: High.
+Priority: Normal.
 
-Compare remaining Convert, Resize, Transform, Compression
-and compatible video startup helpers.
+Inspect remaining Convert, Resize, Transform, Compression
+and compatible video startup responsibilities.
 
-Reuse kim_diagnostics and existing application services
-for dependency checks, display detection, translation
-setup and error presentation.
+Video Audio, Video Frames and Video GIF already use
+shared dependency checks.
 
-Preserve native parented error dialogs where appropriate.
+Investigate remaining duplicated display detection,
+translation setup, dependency qualification and error
+presentation.
+
+Reuse kim_diagnostics and existing application services.
+
+Preserve native parented errors, exit statuses and
+cancellation distinctions.
 
 Do not load Qt merely to diagnose unavailable Qt
-components. Do not run full installation diagnostics
-during ordinary application startup.
+components or run full installation diagnostics during
+ordinary application startup.
 
-Preserve exit statuses and cancellation distinctions.
+Coordinate with PY-VIDEO-01.
 
 ### ARCH-12: Foundational dependency boundaries
 
@@ -965,33 +1049,35 @@ infrastructure.
 
 Coordinate with C07, CROP-CAMERA and PY-INSPECT-01.
 
-### NA15: Pixel Ultra HDR-aware Resize
+### NA15: Remaining Pixel JPEG Resize qualification
 
-Status: Implementation present; remaining qualification
-and regression coverage outstanding.
+Status: Implemented; remaining output qualification.
 
-Qualified proportional Resize of still Ultra HDR JPEGs
-already uses the shared kim_jpeg_gainmap backend,
-review-bound authorization, primary and gain-map
-reconstruction and output verification.
+Qualified HDR Resize uses the existing gain-map backend.
+Identified HDR and Motion Photo JPEGs whose auxiliary
+representation cannot be preserved can produce standard
+JPEG derivatives through explicitly reviewed authorization.
 
-Do not rebuild the implemented processing path.
+Preserve source identity, original bytes and attributes,
+qualified HDR preservation and warnings about discarded
+gain maps, motion content and invalidated credentials.
 
 Remaining obligations:
 
-- Reconcile existing camera-fixture and native acceptance
-  evidence before scheduling additional qualification.
-- Add focused regression coverage for reviewed authorization,
-  gain-map reconstruction and fail-closed rejection.
-- Verify exact approved dimensions, HDR parameters,
-  spatial alignment, applicable metadata and profiles.
-- Verify MPF and container offsets and lengths.
-- Preserve reviewed re-encoding and Content Credentials
-  removal disclosures where applicable.
+- Establish successful native publication where not
+  already verified.
+- Verify reviewed dimensions, retained metadata and ICC.
+- Verify preserved gain-map geometry and container
+  integrity where HDR preservation applies.
+- Verify discarded auxiliary references and payloads
+  are absent from standard JPEG derivatives.
 
-Motion Photo, Samsung-specific auxiliary resizing and
-arbitrary auxiliary layouts remain separately scoped
-compatibility extensions.
+Do not rebuild accepted qualification or fallback paths.
+
+Unknown auxiliary layouts remain fail-closed.
+Embedded motion-video preservation during Resize and
+additional Samsung auxiliary representations remain
+separate compatibility assignments.
 
 ## 7. Approved future functionality
 
@@ -1407,13 +1493,8 @@ Outstanding candidates:
 - Historical Compression navigation and adapter tests.
 - Previously identified Settings failures.
 - Obsolete Bash-oriented test fixtures.
-- Creation ordered-animation moveRows assertion.
 - Creation selection-count assertion.
-- PSD advisory filtering and stale IPTC digest policy.
-- Installer inventory regression coverage: verify and
-  correct the obsolete retired_documentation_files
-  reference in tests/test_installation_inventory.py
-  against the authoritative retired_runtime_files inventory.
+- Remaining stale IPTC digest policy, if reproducible.
 
 Reproduce against current source before treating any
 historical failure as outstanding.
@@ -1437,29 +1518,6 @@ Conversion production-boundary test maintenance:
   oriented raster fallback, identity-bound verification
   reuse and cancellation without unintended fallback.
 
-### Installer and Doctor policy reconciliation
-
-Priority: Normal. Investigation.
-
-Reconcile dependency severity between the installer and
-Doctor, specifically missing isolated-resvg support.
-
-Distinguish required installation dependencies from
-capabilities that may safely remain unavailable.
-
-Verify jpegtran automatic provisioning behavior against
-the accepted package-installation consent policy and
-public installation documentation.
-
-Distinguish explicit environment authorization from
-implicit noninteractive or privileged execution.
-
-Do not introduce automatic repairs, broaden privileged
-operations or change accepted installation behavior
-without separate approval.
-
-Reuse existing dependency inventories and diagnostics.
-
 ### Release readiness
 
 - Complete outstanding installed native acceptance.
@@ -1479,6 +1537,8 @@ Renewed approval is required before development.
 | Feature | Disposition |
 |---|---|
 | GPU worker integration | Shelved |
+| CREATE-RAW: RAW Creation support | Deferred |
+| CREATE-GALLERY-DOWNLOAD: Downloadable originals | Deferred |
 | CSV metadata import | Deferred |
 | Broader video editing | Deferred |
 | Video metadata writing | Deferred |
@@ -1490,6 +1550,55 @@ Renewed approval is required before development.
 | CREATE-03E: Extreme-scale PDF optimization | Deferred; lowest priority |
 
 Previously declined features are not active proposals.
+
+### CREATE-RAW: Qualified RAW image development
+
+Disposition: Deferred. Not an active implementation assignment.
+
+Consider admitting supported CR2, CR3 and other camera RAW
+images into compatible Creation workflows.
+
+Establish actual decoder and qualification limitations.
+Reuse existing protected RAW inspection, decoding,
+orientation, color handling and composition preparation.
+
+Develop private raster intermediates appropriate to the
+requested output resolution.
+
+Distinguish full RAW development from embedded JPEG
+preview extraction and disclose applicable limitations.
+
+Preserve original RAW bytes, filesystem attributes,
+source identity, bounded resources and reviewed output.
+
+RAW writing, native RAW output and original replacement
+remain outside scope.
+
+### CREATE-GALLERY-DOWNLOAD: Optional downloadable originals
+
+Disposition: Deferred. Not an active implementation assignment.
+
+Consider optional downloadable originals in HTML Gallery,
+including qualified RAW files.
+
+Use browser-compatible display derivatives separately
+from byte-identical downloadable originals.
+
+The option must default to disabled.
+
+Review Changes must disclose original-file inclusion,
+storage requirements and possible privacy exposure,
+including retained GPS and camera metadata.
+
+Reuse existing gallery, archive, destination and
+publication infrastructure.
+
+Require safe relative download paths, collision protection,
+URL encoding, complete output inventory and original-copy
+verification.
+
+Do not introduce an independent gallery generator or
+modify original files.
 
 ### F01: Metadata Editor writing
 
@@ -1558,48 +1667,56 @@ without demonstrated safe replacement behavior.
 Subject to individual assignment approval and reconciliation
 with concurrent development.
 
-### Immediate
+Prioritize measured performance, shared infrastructure,
+elimination of redundant processing and removal of verified
+obsolete implementations.
 
-1. Resolve or separately qualify outstanding correctness
-   and native acceptance obligations.
-2. CLI-01: Opt-in execution tracing and profiling, with
-   the applicable shared reporting contract.
-3. I03: Shared destination allocation scalability.
-4. ARCH-11: Verified ordinary obsolete adapter removal.
-5. ARCH-07 and ARCH-05D: Foundational planning boundaries.
-6. PY-CACHE-01: Resize cache redundancy.
-7. ARCH-04: Asynchronous transformation previews.
+Consolidation should reduce duplicated responsibility or
+processing, not merely redistribute source lines.
 
-### Subsequent performance and consolidation
+### Immediate performance and infrastructure
 
-8. PY-CAP-01 and PY-CAP-02: Shared capability discovery.
-9. CREATE-06 and Resize inventory responsiveness.
-10. ARCH-08 and UI-CONSISTENCY: Remaining review reuse.
-11. PY-WORKER-01: Remaining worker consolidation.
-12. ARCH-10: Shared startup diagnostics.
-13. ARCH-13: Directory alias consistency.
-14. ARCH-05A/B/C, ARCH-09 and ARCH-12: Dependency ownership.
-15. CREATE-05: Demonstrated preview and preparation reuse.
-16. Remaining inspection, sorting and video bootstrap work.
+1. Resolve independently established correctness defects
+   and remaining targeted acceptance obligations.
+2. CLI-01 and CLI-10: Execution tracing, shared structured
+   reporting and repeatable performance baselines.
+3. PY-BATCH-01: Bounded derivative execution concurrency.
+4. PY-OBS-01: Cross-stage source observation reuse.
+5. PY-WORKER-01: Shared worker and executor consolidation,
+   coordinated with bounded execution.
+6. PY-CACHE-01: Resize inspection and geometry redundancy.
+7. I03: Measure remaining destination allocation costs.
+8. ARCH-04: Asynchronous transformation previews.
+
+### Subsequent shared infrastructure
+
+9. PY-CAP-01 and PY-CAP-02: Shared backend capabilities.
+10. ARCH-07 and ARCH-05D: Foundational planning boundaries.
+11. ARCH-11: Verified obsolete implementation removal.
+12. CREATE-06 and Resize inventory performance qualification.
+13. ARCH-08 and UI-CONSISTENCY: Shared review lifecycle.
+14. ARCH-10 and PY-VIDEO-01: Remaining startup consolidation.
+15. ARCH-13: Logical directory alias consistency.
+16. ARCH-05A/B/C, ARCH-09 and ARCH-12: Dependency ownership.
+17. CREATE-05: Shared composition preparation and previews.
+18. Remaining protected inspection and sorting investigations.
 
 ### Compatibility and future development
 
-- Resolve camera preservation correctness defects before
-  optimizing affected inspection paths.
-- Qualify remaining camera compatibility and preservation
-  scope independently.
-- Develop CLI capabilities using existing shared services.
+- Resolve demonstrated camera preservation defects.
+- Qualify additional camera representations independently.
+- Develop remaining CLI capabilities through shared services.
 - Address practical PDF reliability after higher-priority
   ordinary image workflows.
-- Implement CONVERT-ENCODERS after conversion stabilization,
-  reusing existing encoding and review infrastructure.
-- Coordinate PY-JXL-01 with the applicable JPEG XL encoder
-  control and preservation work.
+- Implement CONVERT-ENCODERS after conversion stabilization.
+- Coordinate remaining JPEG XL optimization with qualified
+  encoder controls and preservation behavior.
 - Qualify CONVERT-XCF as first-class layered-document input.
 - Extend Apple Live Photo processing when approved.
 - Complete release qualification and documentation.
 
-Deferred features remain outside this sequence.
+Deferred RAW Creation, gallery downloads, metadata writing
+and other deferred features remain outside this sequence.
 
 Remove each assignment when its remaining obligations
 are complete. Do not append completion reports, previous

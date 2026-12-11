@@ -5,6 +5,7 @@ Codec decoding and profile decisions belong to their format-specific modules.
 """
 import contextlib
 import contextvars
+from functools import lru_cache
 import os
 from pathlib import Path
 import re
@@ -23,6 +24,109 @@ class ProcessError(ValueError):
 class ProcessCancelled(ProcessError):
     """Raised exclusively when the active inspection/execution context is cancelled."""
     pass
+
+
+_ENCODER_THREADS = contextvars.ContextVar(
+    'kim_encoder_threads', default=None
+)
+
+
+@contextlib.contextmanager
+def encoder_thread_context(threads=None):
+    """Limit compatible owned encoders for one execution context."""
+    token = _ENCODER_THREADS.set(threads)
+
+    try:
+        yield
+    finally:
+        _ENCODER_THREADS.reset(token)
+
+
+@lru_cache(maxsize=16)
+def _djxl_thread_option_supported(executable, identity):
+    """Cache optional decoder capability by executable identity."""
+    try:
+        result = run_process(
+            [executable, "-v", "-v", "--help"],
+            timeout=15,
+        )
+
+        output = result.stdout + result.stderr
+
+        return bool(
+            re.search(rb"--num_threads\b", output)
+        )
+
+    except ProcessCancelled:
+        raise
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return False
+
+
+def djxl_thread_option_supported(command):
+    """Resolve the installed decoder before probing its options."""
+    import shutil
+
+    executable = shutil.which(command)
+
+    if executable is None:
+        return False
+
+    try:
+        executable = str(Path(executable).resolve(strict=True))
+        observed = Path(executable).stat()
+
+        identity = (
+            observed.st_dev,
+            observed.st_ino,
+            observed.st_size,
+            observed.st_mtime_ns,
+            observed.st_ctime_ns,
+        )
+
+    except OSError:
+        return False
+
+    return _djxl_thread_option_supported(
+        executable, identity
+    )
+
+
+def encoder_process_arguments(args, env=None):
+    """Apply experimental thread limits without global environment changes."""
+    threads = _ENCODER_THREADS.get()
+
+    if threads is None or not args:
+        return args, env
+
+    executable = Path(str(args[0])).name
+
+    if executable == "magick":
+        env = dict(os.environ if env is None else env)
+
+        env["MAGICK_THREAD_LIMIT"] = str(threads)
+        env["OMP_NUM_THREADS"] = str(threads)
+
+    elif executable == "djxl":
+        # Capability probes themselves must not receive
+        # the optional argument they are testing.
+        if (
+            not any(
+                str(arg) in ("-h", "--help", "-V", "--version")
+                for arg in args[1:]
+            )
+            and not any(
+                str(arg).startswith("--num_threads")
+                for arg in args[1:]
+            )
+            and djxl_thread_option_supported(str(args[0]))
+        ):
+            args = [
+                *args,
+                f"--num_threads={threads}",
+            ]
+
+    return args, env
 
 
 _PROGRESS = contextvars.ContextVar('kim_image_progress', default=None)
@@ -86,14 +190,178 @@ def inspection_worker_count(count):
     return max(1, min(count, 8, max(1, cpus // 2)))
 
 
+
+def derivative_worker_budget(entries, requested):
+    """Estimate conservative concurrency for qualified still images.
+
+    Admission estimates are not enforced codec memory ceilings.
+    Missing observations retain sequential execution.
+    """
+    import shutil
+    import tempfile
+
+    report = {
+        "requested_workers": requested,
+        "workers": 1,
+        "entries": len(entries),
+        "reason": "Sequential execution",
+    }
+
+    if requested <= 1 or len(entries) <= 1:
+        return report
+
+    try:
+        cpus = len(os.sched_getaffinity(0))
+    except (AttributeError, OSError):
+        cpus = os.cpu_count() or 1
+
+    try:
+        available = next(
+            int(line.split()[1]) * 1024
+            for line in Path("/proc/meminfo").read_text().splitlines()
+            if line.startswith("MemAvailable:")
+        )
+
+        # Account for a readable cgroup v2 resource limit.
+        cpu_limit = Path("/sys/fs/cgroup/cpu.max")
+
+        if cpu_limit.is_file():
+            quota, period = cpu_limit.read_text().split()
+
+            if quota != "max":
+                cpus = min(
+                    cpus,
+                    max(1, int(quota) // int(period)),
+                )
+
+        memory_limit = Path("/sys/fs/cgroup/memory.max")
+        memory_current = Path("/sys/fs/cgroup/memory.current")
+
+        if memory_limit.is_file() and memory_current.is_file():
+            maximum = memory_limit.read_text().strip()
+
+            if maximum != "max":
+                available = min(
+                    available,
+                    max(
+                        0,
+                        int(maximum)
+                        - int(memory_current.read_text().strip()),
+                    ),
+                )
+
+        largest_memory = 0
+        largest_scratch = 0
+        scratch = {}
+
+        def observe_storage(directory):
+            directory = Path(directory).resolve(strict=True)
+            device = directory.stat().st_dev
+
+            if device not in scratch:
+                scratch[device] = shutil.disk_usage(directory).free
+
+        observe_storage(tempfile.gettempdir())
+
+        for entry in entries:
+            facts = entry["preview_source"]
+            width = facts["width"]
+            height = facts["height"]
+            size = entry["identity"][2]
+
+            if (
+                type(width) is not int
+                or type(height) is not int
+                or width <= 0
+                or height <= 0
+                or size <= 0
+                or facts.get("frames") != 1
+                or facts.get("animated")
+            ):
+                raise ValueError("Incomplete still-image observations")
+
+            pixels = width * height
+
+            largest_memory = max(
+                largest_memory,
+                pixels * 96 + size * 3 + 256 * 1024 ** 2,
+            )
+
+            largest_scratch = max(
+                largest_scratch,
+                pixels * 48 + size * 4 + 128 * 1024 ** 2,
+            )
+
+            observe_storage(Path(entry["target"]).parent)
+
+        free_scratch = min(scratch.values())
+
+        memory_budget = available // 3
+        scratch_budget = free_scratch // 3
+
+        workers = max(
+            1,
+            min(
+                requested,
+                len(entries),
+                4,
+                max(1, cpus // 4),
+                memory_budget // largest_memory,
+                scratch_budget // largest_scratch,
+            ),
+        )
+
+        report.update(
+            workers=workers,
+            cpu_allowance=cpus,
+            memory_available_bytes=available,
+            memory_budget_bytes=memory_budget,
+            scratch_available_bytes=free_scratch,
+            estimated_peak_job_bytes=largest_memory,
+            estimated_scratch_job_bytes=largest_scratch,
+            reason=(
+                "Qualified concurrent experiment"
+                if workers > 1
+                else "Resource admission retained sequential execution"
+            ),
+        )
+
+    except (
+        OSError, ValueError, KeyError,
+        TypeError, StopIteration, ZeroDivisionError,
+    ) as error:
+        report["reason"] = (
+            "Resource observations unavailable: "
+            + type(error).__name__
+        )
+
+    return report
+
+
 @contextlib.contextmanager
-def ordered_inspections(inspect, inputs, *, workers):
+def ordered_inspections(
+    inspect, inputs, *, workers, settle_started=False,
+    completion_order=False,
+):
     """Yield ordered results with bounded admission and owned cancellation.
 
     Each task receives the caller's context. Closing the result iterator
     cancels outstanding work and waits for owned subprocess cleanup.
+
+    settle_started preserves terminal execution outcomes after
+    cancellation, including successfully published derivatives.
+    Such tasks own their internal cancellation checkpoints.
+    Inspection retains its original cancellation behavior.
+
+    Completion-order delivery replenishes available worker
+    slots without waiting for an earlier input. Consumers
+    requiring final selection order restore it separately.
     """
-    from concurrent.futures import ThreadPoolExecutor
+    from concurrent.futures import (
+        FIRST_COMPLETED,
+        ThreadPoolExecutor,
+        wait,
+    )
     from collections import deque
     from threading import Event
 
@@ -108,6 +376,9 @@ def ordered_inspections(inspect, inputs, *, workers):
     def task(item):
         token = _CANCELLED.set(is_cancelled)
         try:
+            if settle_started:
+                return inspect(item)
+
             checkpoint()
             result = inspect(item)
             checkpoint()
@@ -122,6 +393,8 @@ def ordered_inspections(inspect, inputs, *, workers):
     if workers == 1:
         def serial():
             for item in source:
+                if settle_started and is_cancelled():
+                    break
                 yield task(item)
 
         results = serial()
@@ -138,7 +411,11 @@ def ordered_inspections(inspect, inputs, *, workers):
     )
 
     def admit():
-        checkpoint()
+        if settle_started:
+            if is_cancelled():
+                return
+        else:
+            checkpoint()
 
         try:
             item = next(source)
@@ -155,14 +432,48 @@ def ordered_inspections(inspect, inputs, *, workers):
             admit()
 
         while pending:
-            checkpoint()
+            if not settle_started:
+                checkpoint()
+
             future = pending.popleft()
             result = future.result()
-            checkpoint()
+
+            if not settle_started:
+                checkpoint()
+
             yield result
             admit()
 
-    results = ordered()
+    def completed():
+        for _ in range(workers):
+            admit()
+
+        while pending:
+            if not settle_started:
+                checkpoint()
+
+            ready, _ = wait(
+                tuple(pending),
+                return_when=FIRST_COMPLETED,
+            )
+
+            # The queue contains at most the admitted worker
+            # count. Preserve submission order for futures
+            # observed ready in the same completion cycle.
+            for future in tuple(pending):
+                if future not in ready:
+                    continue
+
+                result = future.result()
+                pending.remove(future)
+
+                if not settle_started:
+                    checkpoint()
+
+                yield result
+                admit()
+
+    results = completed() if completion_order else ordered()
 
     try:
         yield results
@@ -226,6 +537,14 @@ def run_process(args, timeout=150, *, on_poll=None,
                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, **kwargs):
     """Own delegates too; cancellation reaps the group before workspace cleanup."""
     own_group = not _SHELL_GROUP.get()
+
+    args, effective_env = encoder_process_arguments(
+        args, kwargs.get("env")
+    )
+
+    if effective_env is not None:
+        kwargs["env"] = effective_env
+
     process = subprocess.Popen(args, stdout=stdout, stderr=stderr,
                                start_new_session=own_group, **kwargs)
     started = time.monotonic()

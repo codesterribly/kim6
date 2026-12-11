@@ -2407,9 +2407,79 @@ Retain the existing ImageMagick encoder and validation
 contract. Do not introduce an alternative encoder solely
 for this workload.
 
-Independent image execution concurrency is a measured
-performance opportunity, subject to bounded resource
-admission and existing publication safety requirements.
+Independent ordinary still-image conversion now supports
+resource-aware concurrent execution through the shared
+reviewed image executor and ordered worker infrastructure.
+
+The initial admitted formats are ordinary JPEG, PNG, WebP
+and JPEG XL sources with qualified JPEG, PNG or WebP output.
+Other execution categories retain sequential processing.
+
+The default policy requests up to four concurrent jobs,
+subject to CPU, estimated decoded memory, scratch storage
+and source observations. When concurrency is admitted,
+compatible encoder subprocesses default to two internal
+threads. Sequential execution retains established threading.
+
+Optional decoder thread control is discovered through the
+installed executable and cached by executable identity.
+Unsupported optional controls retain established behavior.
+
+The scheduler stops admitting work on cancellation, settles
+already-admitted outcomes and preserves successfully published
+outputs. All workers retain independent source validation,
+private staging, output verification and exact reviewed
+publication authority.
+
+Publication uses the existing atomic no-replace publisher,
+with serialized publication within the concurrent batch.
+Completed derivative outcomes are delivered to the
+progress controller in completion order. Available worker
+slots are replenished without waiting for slower preceding
+inputs. The final execution report restores reviewed
+selection order.
+
+Read-only inspection consumers retain ordered delivery.
+Both delivery modes reuse the same bounded scheduler,
+cancellation context and owned-worker cleanup.
+
+The following measurements were obtained through complete
+reviewed production execution of five independently stored
+8000 x 6250, 8-bit RGB synthetic JPEG XL sources to WebP.
+
+| Batch workers | Encoder threads | Wall time (s) | Child CPU (s) | Peak threads | Aggregate RSS (GiB) |
+|---:|---|---:|---:|---:|---:|
+| 1 | Unrestricted | 72.986 | 83.163 | 19 | 0.711 |
+| 2 | 2 | 44.924 | 77.265 | 10 | 1.386 |
+| 2 | 4 | 44.840 | 78.584 | 14 | 1.383 |
+| 4 | Unrestricted | 30.182 | 85.850 | 74 | 2.734 |
+| 4 | 1 | 31.319 | 78.512 | 14 | 2.737 |
+| 4 | 2 | 30.313 | 78.805 | 18 | 2.736 |
+| 4 | 4 | 29.940 | 81.890 | 26 | 2.735 |
+
+All 35 outputs were byte-identical across configurations.
+Original hashes and filesystem attributes were preserved.
+Exact reviewed targets and staging cleanup were verified.
+
+The selected four-worker, two-thread policy reduced wall
+time by approximately 58.5 percent versus sequential
+execution. Relative to unrestricted four-worker execution,
+peak process-tree thread count fell by approximately
+75.7 percent and aggregate child CPU time by 8.2 percent,
+with comparable elapsed time.
+
+These are synthetic workload measurements, not universal
+format performance guarantees. Resource estimates remain
+conservative admission heuristics rather than hard codec
+memory or scratch limits.
+
+Real encoder cancellation, late destination collision
+isolation, completed-publication retention and mixed ordinary
+conversion have focused regression coverage.
+
+Native acceptance, broader photographic workloads and
+additional compatible derivative operations remain separate
+qualification obligations.
 
 Metadata-bearing JPEG XL inputs retain their qualified
 PNG staging path until an equivalent preservation-safe
