@@ -5,7 +5,7 @@ import re
 
 from kim_metadata_execution import (
     color_profiles, execute_metadata_batch, execute_staged_metadata, image_fingerprint,
-    verify_metadata_scope, verify_preservation, write_exiftool,
+    verify_metadata_edit, write_exiftool,
 )
 from kim_preview import (
     PostPublicationDurabilityError, verify_dependencies, verify_entry,
@@ -22,8 +22,10 @@ def _edit_date(snapshot, output, assignments, fmt):
     if not assignments or not all(_DATE_ASSIGNMENT.fullmatch(item) for item in assignments):
         raise ValueError("Invalid reviewed date assignments.")
 
-    stage("Inspecting original pixels and color")
+    stage("Inspecting original decoded image")
     before_pixels = image_fingerprint(snapshot)
+
+    stage("Inspecting original color profiles")
     before_icc = color_profiles(snapshot)
     coder = before_pixels.split(None, 1)[0].decode("ascii")
     if coder not in ("JPEG", "PNG", "TIFF", "WEBP", "HEIC", "HEIF", "AVIF", "JP2", "JXL", "PSD"):
@@ -33,8 +35,11 @@ def _edit_date(snapshot, output, assignments, fmt):
             raise ValueError("Image decoders disagree on the file format.")
 
     write_exiftool(snapshot, output, assignments)
-    verify_metadata_scope(snapshot, output, assignments, encoded_format=fmt.upper())
-    verify_preservation(snapshot, output, before_pixels, before_icc, encoded_format=fmt.upper())
+    verify_metadata_edit(
+        snapshot, output, assignments,
+        before_pixels, before_icc,
+        encoded_format=fmt.upper(),
+    )
 
 
 def _update_original_time(plan, entry, before, epoch, authorized):

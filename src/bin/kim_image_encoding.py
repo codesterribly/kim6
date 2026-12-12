@@ -5182,6 +5182,10 @@ def inspect_resize_preservation(
         if auxiliary is not None and auxiliary[0] == "ordinary":
             checkpoint()
             check_source(source, expected)
+
+            if auxiliary[2]:
+                return "Samsung capture metadata will be preserved."
+
             return None
 
     if coder in ("JPEG", "HEIC", "AVIF"):
@@ -6110,6 +6114,110 @@ def verify_image_approval_against_request(plan, expected_request):
     raise ValueError(f"Unsupported image operation: {operation!r}")
 
 
+
+def transform_resource_observation(
+    entry, operation, observation, loss_plan
+):
+    """Retain resource facts for qualified ordinary transformations.
+
+    These observations do not authorize publication or replace
+    the existing independent preservation checks.
+    """
+    from kim_jpeg_lossless import normalize_operation
+
+    if (
+        observation is None
+        or loss_plan is None
+        or entry.get("method") not in ("lossless", "reencode")
+        or entry.get("preservation")
+        or entry.get("warnings")
+        or entry.get("preservation_class") != "Ready"
+    ):
+        return None
+
+    token, records = observation
+
+    if (
+        tuple(token) != tuple(entry["identity"][:5])
+        or len(records) != 1
+    ):
+        return None
+
+    coder, width, height = records[0]
+
+    if (
+        coder not in {"JPEG", "PNG", "WEBP"}
+        or type(width) is not int
+        or type(height) is not int
+        or width <= 0
+        or height <= 0
+    ):
+        return None
+
+    # Explicitly exclude specialized lossless JPEG summaries,
+    # including descriptive Samsung SEF preservation.
+    if coder == "JPEG":
+        if (
+            loss_plan.summary != "Lossless JPEG"
+            or entry["method"] != "lossless"
+            or not loss_plan.is_jpeg
+        ):
+            return None
+    elif entry["method"] != "reencode":
+        return None
+
+    arguments = _transform_arguments(operation, entry)
+
+    canonical = normalize_operation(
+        arguments[0],
+        arguments[1] if len(arguments) == 2 else "",
+    )
+
+    if canonical is None or canonical == "auto_orient":
+        return None
+
+    # Orthogonal transformations never increase pixel count.
+    # JPEG lossless plans contain authoritative raw and target
+    # geometry, including composed EXIF orientation.
+    if coder == "JPEG":
+        if (
+            (loss_plan.raw_width, loss_plan.raw_height)
+            != (width, height)
+        ):
+            return None
+
+        output_width = loss_plan.target_width
+        output_height = loss_plan.target_height
+
+        if (
+            output_width <= 0
+            or output_height <= 0
+            or output_width * output_height != width * height
+        ):
+            return None
+
+    elif canonical in ("rotate_90", "rotate_270"):
+        output_width, output_height = height, width
+
+    elif canonical == "auto_orient":
+        # Non-JPEG orientation is not part of this observation.
+        # Retain sequential execution rather than infer geometry.
+        return None
+
+    else:
+        output_width, output_height = width, height
+
+    return {
+        "format": coder,
+        "width": width,
+        "height": height,
+        "frames": 1,
+        "animated": False,
+        "output_width": output_width,
+        "output_height": output_height,
+    }
+
+
 def execute_reviewed_image_batch(
     plan,
     *,
@@ -6182,8 +6290,8 @@ def execute_reviewed_image_batch(
 
     requested = max(1, min(4, requested))
 
-    # Concurrent qualification is restricted to ordinary
-    # still raster conversions. Specialized processing
+    # Concurrent qualification covers ordinary still raster
+    # conversion and Resize. Specialized preservation paths
     # and other derivative operations remain sequential.
     eligible = (
         operation == "convert"
@@ -6201,6 +6309,47 @@ def execute_reviewed_image_batch(
             )
         )
     )
+
+    if resize:
+        eligible = all(
+            entry.get("preview_source", {}).get("format")
+            in {"JPEG", "PNG", "WEBP"}
+            and entry["preview_source"].get("frames") == 1
+            and entry["preview_source"].get("animated") is False
+            and "output_width" in entry["preview_source"]
+            and "output_height" in entry["preview_source"]
+            and not entry.get("hdr_resize_authorization")
+            for entry in entries
+        )
+
+    if transform:
+        eligible = (
+            os.environ.get("KIMNG_TRANSFORM_CONCURRENCY", "1")
+            == "1"
+            and all(
+                entry.get("preview_source", {}).get("format")
+                in {"JPEG", "PNG", "WEBP"}
+                and entry["preview_source"].get("frames") == 1
+                and entry["preview_source"].get("animated") is False
+                and "output_width" in entry["preview_source"]
+                and "output_height" in entry["preview_source"]
+                and not entry.get("preservation")
+                and not entry.get("warnings")
+                and entry.get("preservation_class") == "Ready"
+                and (
+                    (
+                        entry["preview_source"]["format"] == "JPEG"
+                        and entry.get("method") == "lossless"
+                        and entry.get("method_summary") == "Lossless JPEG"
+                    )
+                    or (
+                        entry["preview_source"]["format"] in {"PNG", "WEBP"}
+                        and entry.get("method") == "reencode"
+                    )
+                )
+                for entry in entries
+            )
+        )
 
     budget = derivative_worker_budget(
         entries,

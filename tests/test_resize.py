@@ -1,5 +1,6 @@
 """K20 resizing at the isolated dispatcher boundary, with real geometry/codec tests."""
 import ast
+import textwrap
 import base64
 import json
 import os
@@ -98,202 +99,158 @@ class ResizeTests(unittest.TestCase):
         self.workspace = Workspace()
         self.addCleanup(self.workspace.close)
 
-        # These dispatcher tests run in an isolated offscreen workspace.
-        # Exercise the real Resize review, including its enabled-state
-        # validation, by supplying the missing test-user Apply click.
-        # Never alter the production dialog or its approval behavior.
         helper = self.workspace.control / "kim_action_dialog.py"
         helper_source = helper.read_text(encoding="utf-8")
 
-        # Isolated test workspace only. Locate the actual
-        # Resize review event loop without assuming indentation.
-        review_start = helper_source.index(
-            "def resize_output_review("
-        )
-        review_tail = helper_source[review_start:]
+        # Drive the actual Resize review Apply button in the
+        # isolated workspace. Do not manufacture approved plans,
+        # bypass disabled controls, or modify production source.
+        #
+        # Locate the review event-loop statement structurally,
+        # rather than matching its incidental formatting.
 
-        next_function = re.search(
-            r"^def [A-Za-z_]\w*\(",
-            review_tail[len("def resize_output_review("):],
-            re.MULTILINE,
-        )
+        tree = ast.parse(helper_source)
 
-        review_end = (
-            len("def resize_output_review(") + next_function.start()
-            if next_function else len(review_tail)
-        )
-
-        review_source = review_tail[:review_end]
-
-        # Verify the shared approval controls structurally,
-        # rather than requiring the retired button constructor.
-        review_tree = ast.parse(review_source)
-
-        # Recognize both the original native button construction
-        # and the shared review_buttons implementation.
-        button_bound = any(
-            isinstance(node, ast.Name)
-            and node.id == "apply_button"
-            and isinstance(node.ctx, ast.Store)
-            for node in ast.walk(review_tree)
-        )
-
-        approval_callback = any(
-            isinstance(node, ast.FunctionDef)
-            and node.name == "approve_changes"
-            for node in ast.walk(review_tree)
-        )
-
-        dialog_accept = any(
-            isinstance(node, ast.Call)
-            and isinstance(node.func, ast.Attribute)
-            and isinstance(node.func.value, ast.Name)
-            and node.func.value.id == "dialog"
-            and node.func.attr == "accept"
-            for node in ast.walk(review_tree)
-        )
-
-        if not (
-            button_bound
-            and approval_callback
-            and dialog_accept
-        ):
-            raise RuntimeError(
-                "Resize review approval controls changed: "
-                f"button={button_bound}, "
-                f"callback={approval_callback}, "
-                f"accept={dialog_accept}"
-            )
-
-        event_loops = list(re.finditer(
-            r"^([ \t]*)([^\n]*\bdialog\.exec\(\)[^\n]*)$",
-            review_source,
-            re.MULTILINE,
-        ))
-
-        if len(event_loops) != 1:
-            raise RuntimeError(
-                "Resize review event loop changed"
-            )
-
-        event_loop = event_loops[0]
-        indent = event_loop.group(1)
-        approval_anchor = event_loop.group(0) + chr(10)
-
-        hook_lines = [
-            "# Isolated test workspace only.",
-            "_test_review_attempts = [0]",
-            "def _test_approve_resize_review():",
-            "    if __import__('os').environ.get('KIM_POLICY') == 'prompt':",
-            "        if policy == 'create':",
-            "            overwrite_radio.click()",
-            "            return",
-            "        if policy == 'overwrite':",
-            "            QMessageBox.warning = lambda *args, **kwargs: QMessageBox.Yes",
-            "    _test_review_attempts[0] += 1",
-            "    if _test_review_attempts[0] > 160:",
-            "        dialog.reject()",
-            "        return",
-            "    if apply_button.isEnabled():",
-            "        apply_button.click()",
-            "    else:",
-            "        QTimer.singleShot(",
-            "            25, _test_approve_resize_review",
-            "        )",
-            "QTimer.singleShot(0, _test_approve_resize_review)",
+        reviews = [
+            node
+            for node in tree.body
+            if isinstance(node, ast.FunctionDef)
+            and node.name == "resize_output_review"
         ]
 
-        approval_hook = (
-            chr(10).join(
-                indent + line if line else ""
-                for line in hook_lines
-            )
-            + chr(10)
-        )
+        if len(reviews) != 1:
+            raise RuntimeError("Resize review boundary changed")
 
-        if helper_source.count(approval_anchor) != 1:
+        review = reviews[0]
+
+        event_statements = []
+
+        for statement in review.body:
+            if isinstance(statement, ast.FunctionDef):
+                continue
+
+            calls = [
+                node
+                for node in ast.walk(statement)
+                if isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Attribute)
+                and isinstance(node.func.value, ast.Name)
+                and node.func.value.id == "dialog"
+                and node.func.attr == "exec"
+            ]
+
+            if calls:
+                event_statements.append(statement)
+
+        if len(event_statements) != 1:
             raise RuntimeError(
-                "Resize review event-loop anchor is not unique"
+                "Resize review event-loop boundary changed"
             )
 
-        helper_source = helper_source.replace(
-            approval_anchor,
-            approval_hook + approval_anchor,
-            1,
+        statement = event_statements[0]
+        lines = helper_source.splitlines(keepends=True)
+
+        hook = textwrap.indent(
+            textwrap.dedent("""
+            _test_review_attempts = [0]
+
+            def _test_approve_resize_review():
+                _test_review_attempts[0] += 1
+
+                if _test_review_attempts[0] > 160:
+                    dialog.reject()
+                    return
+
+                if apply_button.isEnabled():
+                    apply_button.click()
+                else:
+                    QTimer.singleShot(
+                        25, _test_approve_resize_review
+                    )
+
+            QTimer.singleShot(0, _test_approve_resize_review)
+            """).strip() + "\n",
+            " " * statement.col_offset,
         )
 
-        # Percentage presets open a first-stage options dialog.
-        # Approve it only after asynchronous source inspection and
-        # geometry planning have completed successfully.
-        percent_anchor = (
-            "    if dialog.exec()!=QDialog.Accepted: return 130 if kind in "
-            "('compress','resize','convert','copyright','strip','rename','rotate') else 1"
+        helper_source = (
+            "".join(lines[:statement.lineno - 1])
+            + hook
+            + "".join(lines[statement.lineno - 1:])
         )
 
-        if helper_source.count(percent_anchor) != 1:
-            raise RuntimeError(
-                "Resize options approval anchor changed"
-            )
+        # Settings is now owned by kim_resize._open_resize_settings.
+        # Wrap the public modal execution boundary, after the
+        # real controller has configured its requested geometry.
 
-        percent_hook = """
-    if kind == 'resize' and resize_percent is not None:
+        helper_source += """
+
+    # Isolated Resize test automation only.
+    _original_test_resize_action_exec = ActionDialog.exec
+    _test_resize_settings_invocations = 0
+
+    def _test_resize_action_exec(self):
+        global _test_resize_settings_invocations
+
+        _test_resize_settings_invocations += 1
+
+        # A rejected Review Changes dialog returns to Settings.
+        # Close resumed Settings rather than automatically
+        # approving an endless cancellation/review loop.
+        if _test_resize_settings_invocations > 1:
+            return QDialog.Rejected
+
         attempts = [0]
+        filter_selected = [False]
 
-        def approve_percent_options():
+        def approve_settings():
             attempts[0] += 1
 
             if attempts[0] > 160:
-                dialog.reject()
+                self.reject()
                 return
+
+            timer = getattr(self, "timer", None)
 
             if (
-                dialog.worker is not None
-                or dialog.timer.isActive()
+                getattr(self, "worker", None) is not None
+                or (timer is not None and timer.isActive())
             ):
-                QTimer.singleShot(
-                    25, approve_percent_options
-                )
+                QTimer.singleShot(25, approve_settings)
                 return
 
-            if dialog.apply.isEnabled():
-                requested_filter = __import__("os").environ.get(
-                    "KIM_TEST_RESIZE_FILTER"
-                )
+            requested_filter = __import__("os").environ.get(
+                "KIM_TEST_RESIZE_FILTER"
+            )
 
-                if requested_filter:
-                    selector = dialog.fields["resize_filter"]
-                    index = selector.findData(requested_filter)
+            if requested_filter and not filter_selected[0]:
+                selector = self.fields["resize_filter"]
+                index = selector.findData(requested_filter)
 
-                    if index < 0:
-                        dialog.reject()
-                        return
+                if index < 0:
+                    self.reject()
+                    return
 
-                    selector.setCurrentIndex(index)
-                    dialog.refresh()
+                filter_selected[0] = True
+                selector.setCurrentIndex(index)
+                self.refresh()
 
-                    if not dialog.apply.isEnabled():
-                        dialog.reject()
-                        return
+                QTimer.singleShot(25, approve_settings)
+                return
 
-                dialog.apply.click()
+            if self.apply.isEnabled():
+                self.apply.click()
             else:
-                dialog.reject()
+                QTimer.singleShot(25, approve_settings)
 
-        QTimer.singleShot(0, approve_percent_options)
+        QTimer.singleShot(0, approve_settings)
 
-"""
+        return _original_test_resize_action_exec(self)
 
-        helper_source = helper_source.replace(
-            percent_anchor,
-            percent_hook + percent_anchor,
-            1,
-        )
+    ActionDialog.exec = _test_resize_action_exec
+    """
 
-        compile(
-            helper_source,
-            str(helper),
-            "exec",
-        )
+        compile(helper_source, str(helper), "exec")
 
         helper.write_text(
             helper_source,

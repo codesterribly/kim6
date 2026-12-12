@@ -2413,7 +2413,9 @@ reviewed image executor and ordered worker infrastructure.
 
 The initial admitted formats are ordinary JPEG, PNG, WebP
 and JPEG XL sources with qualified JPEG, PNG or WebP output.
-Other execution categories retain sequential processing.
+Ordinary single-frame JPEG, PNG and WebP Resize also
+uses this shared concurrency policy. Other execution
+categories retain sequential processing.
 
 The default policy requests up to four concurrent jobs,
 subject to CPU, estimated decoded memory, scratch storage
@@ -2484,3 +2486,106 @@ qualification obligations.
 Metadata-bearing JPEG XL inputs retain their qualified
 PNG staging path until an equivalent preservation-safe
 alternative is established.
+
+### Ordinary Resize concurrent execution
+
+Resize reuses identity-bound structured frame observations
+from the existing protected frame-inspection cache.
+Review retains numeric source and planned output dimensions
+rather than reconstructing geometry from display strings.
+
+The shared resource estimator accounts for the larger of
+source and output pixel counts. Enlargement therefore
+increases memory and scratch admission estimates.
+
+Concurrency requires complete reviewed single-frame
+observations and ordinary JPEG, PNG or WebP processing.
+HDR gain-map resizing, standard JPEG fallback from
+auxiliary-bearing sources, dependent camera previews,
+descriptive Samsung SEF preservation and unqualified
+multi-frame processing retain sequential execution.
+
+Production execution continues to revalidate source
+identity, inspect the source, enforce preservation
+requirements, verify the encoded derivative and publish
+only the exact reviewed target.
+
+The following measurements used six independently stored
+6000 x 4000 synthetic JPEG, PNG and WebP images.
+
+| Geometry | Workers | Encoder threads | Execution (s) | Child CPU (s) | Peak aggregate RSS (GiB) |
+|---|---:|---|---:|---:|---:|
+| 50% | 1 | Unrestricted | 12.622 | 24.965 | 0.287 |
+| 50% | 2 | 2 | 7.709 | 17.967 | 0.468 |
+| 50% | 4 | 2 | 4.723 | 17.605 | 0.840 |
+| 125% | 1 | Unrestricted | 55.615 | 84.476 | 0.617 |
+| 125% | 2 | 2 | 40.491 | 71.249 | 1.095 |
+| 125% | 4 | 2 | 23.690 | 71.246 | 2.005 |
+
+Four concurrent workers reduced execution time by
+62.58 percent for reduction and 57.40 percent for
+enlargement. All 36 reviewed outputs were produced,
+source attributes and hashes were preserved, and
+private staging was removed.
+
+JPEG and WebP outputs were byte-identical across the
+tested configurations. PNG outputs differed only in
+encoder-generated tIME and date:timestamp fields.
+Repeated sequential controls reproduced these differences.
+PNG compressed pixel data, decoded pixels and remaining
+observed metadata were equivalent.
+
+Regression comparisons preserve every other PNG chunk,
+including its order and CRC validation. No production
+metadata is removed to obtain deterministic test results.
+
+Resource measurements are sampled process-tree RSS and
+destination allocation, not enforced resource ceilings.
+The default remains resource-aware, with sequential
+fallback for incomplete or unsuitable observations.
+
+### Ordinary transformation concurrent execution
+
+Orthogonal Rotate, Flip and Flop share the existing
+resource-aware derivative executor used by Convert and Resize.
+The transformation review retains identity-bound protected
+frame observations for resource admission.
+
+Qualified ordinary lossless JPEG and single-frame PNG/WebP
+raster transformations may execute with up to four concurrent
+workers and two encoder threads per worker.
+
+Custom angles, EXIF auto-orientation, JPEG re-encoding,
+specialized preservation paths, multi-frame images and
+incomplete observations remain sequential.
+
+Repeated sequential controls established that the existing
+PNG transformation backend regenerates date:create and
+date:modify. Transformation equivalence tests exclude these
+fields in addition to tIME and date:timestamp. Resize retains
+its stricter comparison. Production metadata is not modified
+by these test rules.
+
+Six synthetic 24MP mixed-format images were processed for
+each operation and worker configuration.
+
+| Operation | Workers | Execution (s) | Child CPU (s) | Speedup |
+|---|---:|---:|---:|---:|
+| 90 | 1 | 21.862 | 22.287 | 1.00x |
+| 90 | 4 | 7.307 | 22.287 | 2.99x |
+| 180 | 1 | 22.469 | 24.378 | 1.00x |
+| 180 | 4 | 7.015 | 22.928 | 3.20x |
+| 270 | 1 | 22.394 | 22.800 | 1.00x |
+| 270 | 4 | 7.303 | 22.487 | 3.07x |
+| flip | 1 | 22.660 | 24.593 | 1.00x |
+| flip | 4 | 7.222 | 23.492 | 3.14x |
+| flop | 1 | 22.372 | 24.468 | 1.00x |
+| flop | 4 | 7.049 | 23.341 | 3.17x |
+
+
+All 60 benchmark derivatives passed output equivalence,
+source invariance and staging cleanup checks. Focused
+regressions cover publication collision isolation and
+cancellation after successful publication.
+
+Native acceptance remains separate from automated qualification.

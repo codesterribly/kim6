@@ -3162,6 +3162,21 @@ def _build_transform_review_plan(self, operation):
             if loss_plan.preservation is not None:
                 entry['preservation'] = loss_plan.preservation
             finish_entry(entry, target, policy)
+
+            from kim_image_encoding import (
+                transform_resource_observation,
+            )
+
+            observation = transform_resource_observation(
+                entry,
+                operation,
+                row.get("transform_observation"),
+                loss_plan,
+            )
+
+            if observation is not None:
+                entry["preview_source"] = observation
+
             entries.append(entry)
         except CollisionSkippedError as exc:
             collision_skip = str(exc)
@@ -3654,7 +3669,9 @@ class RotateBatchDialog(QDialog):
 
             row['source'] = source
             row['stamp'] = stamp
-            row['orig_dims'] = self._read_image_dimensions(row['path'])
+            row['orig_dims'] = self._read_image_dimensions(
+                row['path'], observation_row=row
+            )
 
             self.display_image(
                 row['original'],
@@ -3663,7 +3680,9 @@ class RotateBatchDialog(QDialog):
 
         except Exception as exc:
             row['error'] = str(exc)
-            row['orig_dims'] = self._read_image_dimensions(row['path'])
+            row['orig_dims'] = self._read_image_dimensions(
+                row['path'], observation_row=row
+            )
             row['original'].setText(
                 'Preview unavailable'
             )
@@ -3679,18 +3698,30 @@ class RotateBatchDialog(QDialog):
             QTimer.singleShot(0, self.load_next)
 
     @staticmethod
-    def _read_image_dimensions(path):
+    def _read_image_dimensions(path, *, observation_row=None):
         from kim_image_encoding import inspect_protected_image
         from kim_process import source_token, ProcessCancelled
 
         try:
             source = Path(path)
 
+            token = tuple(source_token(source.lstat()))
+
             records = inspect_protected_image(
                 source,
-                source_token(source.lstat()),
+                token,
                 timeout=30,
             )
+
+            if tuple(source_token(source.lstat())) != token:
+                raise ValueError(
+                    "Source changed during transformation inspection"
+                )
+
+            if observation_row is not None:
+                observation_row["transform_observation"] = (
+                    token, records
+                )
 
             _, width, height = records[0]
             return width, height
@@ -4773,11 +4804,15 @@ class FlipBatchDialog(QDialog):
 
             row['source'] = source
             row['stamp'] = stamp
-            row['orig_dims'] = RotateBatchDialog._read_image_dimensions(row['path'])
+            row['orig_dims'] = RotateBatchDialog._read_image_dimensions(
+                row['path'], observation_row=row
+            )
             RotateBatchDialog.display_image(row['original'], source)
         except Exception as exc:
             row['error'] = str(exc)
-            row['orig_dims'] = RotateBatchDialog._read_image_dimensions(row['path'])
+            row['orig_dims'] = RotateBatchDialog._read_image_dimensions(
+                row['path'], observation_row=row
+            )
             row['original'].setText('Preview unavailable')
             row['original'].setToolTip(str(exc))
             row['result'].setText('Preview unavailable')
@@ -5077,27 +5112,15 @@ def resize_output_review(
     def inspect_dimensions(source):
         # No source access-time changes. Use the established protected
         # stdin inspection method, rather than opening images normally.
-        source_stamp, lines = resize_frame_inspection(
-            source, cache_dir
+        source_stamp, observations = resize_frame_inspection(
+            source, cache_dir, include_records=True
         )
 
         frames = []
+        resource_observation = None
         unchanged = True
 
-        for line in lines:
-            fields = line.split()
-
-            if (
-                len(fields) != 3
-                or not fields[0].isdigit()
-                or not fields[1].isdigit()
-            ):
-                raise ValueError(
-                    "Invalid ImageMagick dimension information"
-                )
-
-            width, height = map(int, fields[:2])
-
+        for coder, width, height, orientation in observations:
             if not (0 < width <= 100000 and
                     0 < height <= 100000):
                 raise ValueError(
@@ -5111,7 +5134,7 @@ def resize_output_review(
             # execution mode, rather than inferring it from the label.
             if (
                 auto_orient
-                and fields[2] in (
+                and orientation in (
                     "LeftTop", "RightTop",
                     "RightBottom", "LeftBottom",
                 )
@@ -5133,12 +5156,23 @@ def resize_output_review(
 
             result_width, result_height = geometry_cache[key]
 
+            if len(observations) == 1:
+                resource_observation = {
+                    "format": coder,
+                    "width": width,
+                    "height": height,
+                    "frames": 1,
+                    "animated": False,
+                    "output_width": result_width,
+                    "output_height": result_height,
+                }
+
             if (
                 (width, height)
                 != (result_width, result_height)
                 or (
                     auto_orient
-                    and fields[2] not in (
+                    and orientation not in (
                         "Undefined", "TopLeft"
                     )
                 )
@@ -5181,6 +5215,7 @@ def resize_output_review(
             detail,
             source_stamp,
             unchanged,
+            resource_observation,
         )
 
     def prepare_records(emit):
@@ -5188,6 +5223,7 @@ def resize_output_review(
         source_identities = {}
         destination_identities = {}
         hdr_authorizations = {}
+        resource_observations = {}
 
         for row, (source, target, status, note) in enumerate(records):
             from kim_process import checkpoint
@@ -5207,6 +5243,7 @@ def resize_output_review(
                         dimension_detail,
                         source_stamp,
                         unchanged,
+                        resource_observation,
                     ) = inspect_dimensions(source)
 
                     reviewed_source = logical_absolute(source)
@@ -5227,10 +5264,14 @@ def resize_output_review(
                             source,
                             source_stamp,
                             geometry=geometry,
-                            planned_dimensions=tuple(
-                                int(value.strip())
-                                for value in planned_size.split("×")
-                            ) if "(" not in planned_size else None,
+                            planned_dimensions=(
+                                (
+                                    resource_observation["output_width"],
+                                    resource_observation["output_height"],
+                                )
+                                if resource_observation is not None
+                                else None
+                            ),
                             resize_filter=resize_filter,
                             observe_hdr=lambda observation: (
                                 hdr_authorizations.__setitem__(
@@ -5241,6 +5282,21 @@ def resize_output_review(
 
                         if preservation_note:
                             display_note = preservation_note
+
+                        # Resource observations do not authorize
+                        # preservation exceptions. Only ordinary
+                        # still images qualify for concurrency.
+                        if (
+                            resource_observation is not None
+                            and resource_observation["format"] in {
+                                "JPEG", "PNG", "WEBP"
+                            }
+                            and not preservation_note
+                            and reviewed_source not in hdr_authorizations
+                        ):
+                            resource_observations[reviewed_source] = (
+                                resource_observation
+                            )
 
                         destination_identities[reviewed_source] = (
                             target_snapshot(logical_absolute(target))
@@ -5270,9 +5326,11 @@ def resize_output_review(
             source_identities,
             destination_identities,
             hdr_authorizations,
+            resource_observations,
         )
 
     reviewed_hdr_authorizations = {}
+    reviewed_resource_observations = {}
 
     def populate_review_row(row, record):
         (
@@ -5800,6 +5858,15 @@ def resize_output_review(
             )
 
             for entry in approved_plan["entries"]:
+                resource_observation = reviewed_resource_observations.get(
+                    entry["source"]
+                )
+
+                if resource_observation is not None:
+                    entry["preview_source"] = dict(
+                        resource_observation
+                    )
+
                 observation = reviewed_hdr_authorizations.get(
                     entry["source"]
                 )
@@ -6006,10 +6073,14 @@ def resize_output_review(
             identities,
             destinations,
             hdr_authorizations,
+            resource_observations,
         ) = preparation.result
 
         reviewed_hdr_authorizations.clear()
         reviewed_hdr_authorizations.update(hdr_authorizations)
+
+        reviewed_resource_observations.clear()
+        reviewed_resource_observations.update(resource_observations)
 
         if len(prepared) != len(records):
             summary.setText(

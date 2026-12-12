@@ -2342,7 +2342,7 @@ def fit_review_table(table, maximum_rows=6):
 STRIP_MODE_LABELS = {
     'gps': 'GPS location metadata',
     'ai': 'AI metadata',
-    'all': 'Descriptive metadata',
+    'all': 'All metadata',
 }
 
 STRIP_MODE_EXPLANATIONS = {
@@ -2366,7 +2366,7 @@ STRIP_MODE_EXPLANATIONS = {
 STRIP_MODE_SHORT_NOTES = {
     'gps': 'Remove supported GPS and location metadata. Other metadata and originals are preserved.',
     'ai': 'Remove supported AI-generation metadata. Unrecognized provenance may remain.',
-    'all': 'Remove descriptive metadata, including dates and rights. Preserve color profiles, orientation and filesystem timestamps.',
+    'all': 'Remove all supported metadata, including GPS, capture dates and rights. Preserve color profiles, orientation and filesystem timestamps.',
 }
 
 
@@ -2973,7 +2973,6 @@ def qt_classes():
 
             if source_item is None:
                 self.rights_issue.hide()
-                self._resize_rights_parent()
                 return
 
             field = cell(1)
@@ -2993,7 +2992,6 @@ def qt_classes():
 
             if entry is None:
                 self.rights_issue.hide()
-                self._resize_rights_parent()
                 return
 
             field_lower = field.casefold()
@@ -3085,15 +3083,6 @@ def qt_classes():
 
             self.rights_issue.setText(explanation)
             self.rights_issue.setVisible(bool(explanation))
-            self._resize_rights_parent()
-
-        def _resize_rights_parent(self):
-            parent = self.parentWidget()
-            if (
-                parent is not None
-                and hasattr(parent, 'resize_rights_review')
-            ):
-                parent.resize_rights_review()
 
         def prepare_progressive_table(self, operation='convert'):
             if operation not in ('convert', 'webexport', 'strip'):
@@ -4094,6 +4083,267 @@ def qt_classes():
 
 
 
+    class RightsReviewTree(QWidget):
+        """Group reviewed rights assignments without modifying the plan."""
+
+        def __init__(self, parent=None):
+            super().__init__(parent)
+
+            from PySide6.QtWidgets import (
+                QTreeWidget, QTreeWidgetItem,
+            )
+
+            self.item_type = QTreeWidgetItem
+            layout = QVBoxLayout(self)
+            layout.setContentsMargins(0, 0, 0, 0)
+            layout.setSpacing(4)
+
+            controls = QHBoxLayout()
+            controls.addWidget(QLabel('Show:'))
+
+            self.filter = QComboBox()
+
+            for label, state in (
+                ('All images', ''),
+                ('Ready images', 'change'),
+                ('Unchanged images', 'skip'),
+                ('Blocked images', 'error'),
+            ):
+                self.filter.addItem(label, state)
+
+            controls.addWidget(self.filter, 1)
+            layout.addLayout(controls)
+
+            self.tree = QTreeWidget(self)
+            self.tree.setColumnCount(4)
+            self.tree.setHeaderLabels([
+                'Image / field',
+                'Current',
+                'Proposed',
+                'Status',
+            ])
+
+            self.tree.setRootIsDecorated(True)
+            self.tree.setAlternatingRowColors(True)
+            self.tree.setUniformRowHeights(True)
+            self.tree.setWordWrap(False)
+            self.tree.setMinimumHeight(180)
+
+            self.tree.setHorizontalScrollMode(
+                QAbstractItemView.ScrollPerPixel
+            )
+            self.tree.setVerticalScrollMode(
+                QAbstractItemView.ScrollPerPixel
+            )
+            self.tree.setSizePolicy(
+                QSizePolicy.Expanding,
+                QSizePolicy.Expanding,
+            )
+
+            header = self.tree.header()
+            header.setStretchLastSection(False)
+            header.setSectionResizeMode(
+                0, QHeaderView.Stretch
+            )
+
+            for column in (1, 2, 3):
+                header.setSectionResizeMode(
+                    column, QHeaderView.Interactive
+                )
+
+            self.tree.setColumnWidth(1, 170)
+            self.tree.setColumnWidth(2, 190)
+            self.tree.setColumnWidth(3, 110)
+
+            layout.addWidget(self.tree, 1)
+
+            self.filter.currentIndexChanged.connect(
+                self.apply_filter
+            )
+
+        def clear(self):
+            self.tree.clear()
+
+        def add_item(self, parent, values):
+            item = self.item_type(
+                [str(value) for value in values]
+            )
+
+            if parent is None:
+                self.tree.addTopLevelItem(item)
+            else:
+                parent.addChild(item)
+
+            for column, value in enumerate(values):
+                item.setToolTip(column, str(value))
+
+            return item
+
+        def apply_filter(self, *_):
+            state = self.filter.currentData()
+
+            for index in range(
+                self.tree.topLevelItemCount()
+            ):
+                item = self.tree.topLevelItem(index)
+                item.setHidden(
+                    bool(state)
+                    and item.data(0, Qt.UserRole) != state
+                )
+
+        @staticmethod
+        def summarize(values):
+            distinct = list(dict.fromkeys(values))
+
+            if not distinct:
+                return ''
+
+            if len(distinct) == 1:
+                return distinct[0]
+
+            return 'Mixed values'
+
+        def show_plan(self, plan):
+            self.tree.setUpdatesEnabled(False)
+
+            try:
+                self.clear()
+
+                entries = plan['entries']
+
+                for entry in entries:
+                    source = entry['source']
+                    target = entry.get('target')
+                    state = entry['status']
+
+                    status = {
+                        'change': 'Ready',
+                        'skip': 'Unchanged',
+                        'error': 'Blocked',
+                    }.get(state, state)
+
+                    image = self.add_item(None, (
+                        Path(source).name,
+                        '',
+                        '',
+                        status,
+                    ))
+
+                    image.setData(0, Qt.UserRole, state)
+                    image.setToolTip(0, source)
+
+                    font = image.font(0)
+                    font.setBold(True)
+                    image.setFont(0, font)
+
+                    if target:
+                        output = self.add_item(image, (
+                            'Output',
+                            '',
+                            Path(target).name,
+                            '',
+                        ))
+                        output.setToolTip(2, target)
+
+                    groups = {}
+
+                    for row in entry.get('rows', ()):
+                        if len(row) != 5:
+                            raise ValueError(
+                                'Unexpected rights review row.'
+                            )
+
+                        _, label, current, proposed, action = row
+
+                        field, separator, representation = (
+                            label.rpartition(' (')
+                        )
+
+                        if (
+                            not separator
+                            or not representation.endswith(')')
+                        ):
+                            field = label
+                            representation = label
+                        else:
+                            representation = representation[:-1]
+
+                        field = {
+                            'Creator / Artist': 'Creator',
+                            'Copyright Notice': 'Copyright',
+                            'Usage Rights': 'Usage terms',
+                        }.get(field, field)
+
+                        groups.setdefault(field, []).append((
+                            representation,
+                            current,
+                            proposed,
+                            action,
+                        ))
+
+                    for field, representations in groups.items():
+                        current = self.summarize([
+                            value[1]
+                            for value in representations
+                        ])
+
+                        proposed = self.summarize([
+                            value[2]
+                            for value in representations
+                        ])
+
+                        action = (
+                            'Set / replace'
+                            if any(
+                                value[3] == 'Set / replace'
+                                for value in representations
+                            )
+                            else 'Unchanged'
+                        )
+
+                        group = self.add_item(image, (
+                            f'{field} ({len(representations)})',
+                            current,
+                            proposed,
+                            action,
+                        ))
+
+                        for representation in representations:
+                            self.add_item(
+                                group, representation
+                            )
+
+                    if entry.get('error'):
+                        error = entry['error']
+
+                        self.add_item(image, (
+                            'Blocked reason',
+                            '',
+                            error,
+                            'Blocked',
+                        ))
+
+                        image.setToolTip(3, error)
+
+                    for warning in entry.get('warnings', ()):
+                        self.add_item(image, (
+                            'Warning',
+                            '',
+                            warning,
+                            '',
+                        ))
+
+                    image.setExpanded(
+                        len(entries) == 1
+                        or state == 'error'
+                    )
+
+                self.apply_filter()
+
+            finally:
+                self.tree.setUpdatesEnabled(True)
+
+
     class PlanWorker(QThread):
         progress=Signal(int,int,str)
         entries_ready=Signal(object)
@@ -4282,22 +4532,30 @@ def qt_classes():
                     spec['operation']
                 )
 
+            self.rights_tree = None
+
             if spec['operation'] == 'copyright':
-                layout.setAlignment(Qt.AlignTop)
-                self.view.layout().setSpacing(4)
-                self.view.layout().setContentsMargins(
-                    0, 0, 0, 0
+                self.view.table.hide()
+                self.view.table_controls.hide()
+                self.view.rights_issue.hide()
+
+                self.rights_tree = RightsReviewTree(self.view)
+
+                self.view.layout().insertWidget(
+                    1, self.rights_tree, 1
                 )
-                self.view.summary.setFixedHeight(38)
-                self.view.summary.setAlignment(
-                    Qt.AlignLeft | Qt.AlignVCenter
-                )
+
                 self.view.setSizePolicy(
                     QSizePolicy.Expanding,
-                    QSizePolicy.Fixed,
+                    QSizePolicy.Expanding,
                 )
-                layout.addWidget(
-                    self.view, 0, Qt.AlignTop
+
+                layout.addWidget(self.view, 1)
+
+                remember_dialog_size(
+                    self,
+                    'GroupedRightsReview',
+                    QSize(1000, 540),
                 )
             elif spec['operation'] in ('convert', 'webexport'):
                 layout.addWidget(self.view, 1)
@@ -4539,6 +4797,9 @@ def qt_classes():
             self.failure = None
             self.apply.setEnabled(False)
 
+            if self.rights_tree is not None:
+                self.rights_tree.clear()
+
             config, seeds = self.requested_outputs()
 
             if self.spec['operation'] in ('convert', 'webexport', 'strip'):
@@ -4658,50 +4919,6 @@ def qt_classes():
             else:
                 self.start_plan()
 
-        def resize_rights_review(self):
-            if self.spec['operation'] != 'copyright':
-                return
-
-            issue = self.view.rights_issue
-
-            if issue.isVisible():
-                available = max(
-                    200,
-                    self.width() - 65,
-                )
-                text_height = issue.fontMetrics().boundingRect(
-                    0, 0, available, 2000,
-                    Qt.TextWordWrap,
-                    issue.text(),
-                ).height()
-
-                issue.setFixedHeight(
-                    min(160, max(32, text_height + 12))
-                )
-
-            details_height = (
-                issue.height() + 8
-                if issue.isVisible()
-                else 0
-            )
-
-            view_height = (
-                self.view.table.height()
-                + self.view.summary.height()
-                + details_height
-                + 12
-            )
-
-            self.view.setFixedHeight(view_height)
-
-            target_height = max(
-                290,
-                view_height + 62,
-            )
-
-            self.setFixedHeight(target_height)
-            self.resize(900, target_height)
-
         def plan_finished(self):
             worker, self.worker = self.worker, None
 
@@ -4775,7 +4992,33 @@ def qt_classes():
                             if key[:2] in identities
                         }
 
-                    self.view.show_plan(self.plan)
+                    if self.rights_tree is not None:
+                        self.rights_tree.show_plan(self.plan)
+
+                        entries = self.plan['entries']
+
+                        ready = sum(
+                            entry['status'] == 'change'
+                            for entry in entries
+                        )
+                        skipped = sum(
+                            entry['status'] == 'skip'
+                            for entry in entries
+                        )
+                        blocked = sum(
+                            entry['status'] == 'error'
+                            for entry in entries
+                        )
+
+                        self.view.summary.setText(
+                            'Review creator, copyright and usage changes.\n'
+                            f'{len(entries)} images · '
+                            f'{ready} ready · '
+                            f'{skipped} unchanged · '
+                            f'{blocked} blocked'
+                        )
+                    else:
+                        self.view.show_plan(self.plan)
 
                     errors = [
                         entry['error']
@@ -4802,10 +5045,9 @@ def qt_classes():
                     width = 880 if self.mode_select else 1050
                     extra = 178 if self.mode_select else 125
 
-                    if self.spec['operation'] == 'copyright':
-                        self.resize_rights_review()
-                    elif self.spec['operation'] not in (
-                        'convert', 'webexport', 'strip'
+                    if self.spec['operation'] not in (
+                        'copyright', 'convert',
+                        'webexport', 'strip'
                     ):
                         self.resize(
                             width,
@@ -4934,8 +5176,28 @@ def qt_classes():
                 self.apply.setToolTip('')
 
         def accept(self):
+            import os
+            import sys
+            import time
+
+            timing = (
+                os.environ.get('KIMNG_METADATA_TIMING') == '1'
+                and self.spec['operation'] in (
+                    'copyright', 'strip', 'date'
+                )
+            )
+            started = time.perf_counter()
+
             try:
                 approved = self.approved_review()
+
+                if timing:
+                    print(
+                        'KIMNG_TIMING review approval: '
+                        f'{time.perf_counter() - started:.3f}s',
+                        file=sys.stderr,
+                        flush=True,
+                    )
 
                 if (
                     self.spec['operation'] == 'strip'

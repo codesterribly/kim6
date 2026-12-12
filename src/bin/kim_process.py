@@ -280,7 +280,24 @@ def derivative_worker_budget(entries, requested):
             ):
                 raise ValueError("Incomplete still-image observations")
 
-            pixels = width * height
+            output_width = facts.get("output_width", width)
+            output_height = facts.get("output_height", height)
+
+            if (
+                type(output_width) is not int
+                or type(output_height) is not int
+                or output_width <= 0
+                or output_height <= 0
+            ):
+                raise ValueError("Incomplete output geometry")
+
+            # Enlargement can dominate the resource requirement.
+            # Preserve the established Convert estimate when source
+            # and output dimensions are equal.
+            pixels = max(
+                width * height,
+                output_width * output_height,
+            )
 
             largest_memory = max(
                 largest_memory,

@@ -1436,7 +1436,7 @@ class SetDatesDialog(QDialog):
             'KIMng - Set dates - Review Changes'
         )
         review.resize(
-            900,
+            1280,
             min(560, 290 + 35 * max(1, len(rows)))
         )
         review.setMinimumWidth(760)
@@ -1517,12 +1517,41 @@ class SetDatesDialog(QDialog):
         )
         layout.addWidget(summary)
 
-        table = QTableWidget(len(rows), 4, review)
+        date_heading = (
+            'Modification date'
+            if self.target == 'file'
+            else 'Capture date'
+        )
+
+        def reviewed_date_rows():
+            publication = publication_rows(self.plan)
+            result = []
+
+            for index, values in enumerate(publication):
+                current = self.table.item(index, 1)
+                proposed = self.table.item(index, 2)
+
+                result.append((
+                    values[0],
+                    current.text() if current is not None else '',
+                    proposed.text() if proposed is not None else '',
+                    values[1],
+                    values[2],
+                    values[3],
+                ))
+
+            return result
+
+        displayed_rows = reviewed_date_rows()
+
+        table = QTableWidget(len(displayed_rows), 6, review)
         table.setHorizontalHeaderLabels([
             'Original image',
+            'Current ' + date_heading.lower(),
+            'Proposed ' + date_heading.lower(),
             'Output filename',
             'Destination directory',
-            'Action',
+            'Publication',
         ])
 
         table.setEditTriggers(
@@ -1542,17 +1571,17 @@ class SetDatesDialog(QDialog):
         header = table.horizontalHeader()
         header.setStretchLastSection(False)
 
-        for column in range(4):
+        for column in range(6):
             header.setSectionResizeMode(
                 column, QHeaderView.Interactive
             )
 
         for column, width in enumerate(
-            (195, 255, 255, 130)
+            (190, 210, 210, 245, 255, 125)
         ):
             table.setColumnWidth(column, width)
 
-        for index, values in enumerate(rows):
+        for index, values in enumerate(displayed_rows):
             for column, value in enumerate(values):
                 item = QTableWidgetItem(str(value))
                 item.setToolTip(str(value))
@@ -1604,8 +1633,7 @@ class SetDatesDialog(QDialog):
 
         button_row = QHBoxLayout()
         back = QPushButton('Back')
-        style_button(back)
-        style_button(back, 'back')
+        style_button(back, 'back', workflow_colors=True)
         back.clicked.connect(review.reject)
         button_row.addWidget(back)
         button_row.addStretch(1)
@@ -1613,9 +1641,9 @@ class SetDatesDialog(QDialog):
         action_buttons = QDialogButtonBox(
             QDialogButtonBox.Ok | QDialogButtonBox.Cancel
         )
-        style_button_box(action_buttons)
         confirm = action_buttons.button(QDialogButtonBox.Ok)
-        confirm.setText('Apply changes')
+        confirm.setText('Apply Changes')
+        style_button_box(action_buttons, workflow_colors=True)
         confirm.setIcon(confirm.style().standardIcon(QStyle.SP_DialogApplyButton))
         review_cancel = action_buttons.button(
             QDialogButtonBox.Cancel
@@ -1654,9 +1682,12 @@ class SetDatesDialog(QDialog):
 
                 # Reject a plan whose publication details changed
                 # while the final review was open.
-                if publication_rows(self.plan) != rows:
+                if (
+                    publication_rows(self.plan) != rows
+                    or reviewed_date_rows() != displayed_rows
+                ):
                     raise ValueError(
-                        'Output destinations changed. '
+                        'Reviewed dates or output destinations changed. '
                         'Review a fresh plan.'
                     )
 

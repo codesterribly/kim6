@@ -1523,6 +1523,52 @@ def batch_result_dialog(result, *, decision=None, outputs=()):
         layout.addWidget(QLabel('Saved as:'))
         layout.addWidget(destinations)
 
+        output_actions = QHBoxLayout()
+
+        reveal = QPushButton(
+            'Show in Dolphin'
+            if len(outputs) == 1
+            else 'Open output folders'
+        )
+        reveal.setAutoDefault(False)
+
+        from PySide6.QtGui import QIcon
+
+        reveal.setIcon(QIcon.fromTheme('folder-open'))
+
+        def reveal_outputs():
+            import subprocess
+            from pathlib import Path
+            from PySide6.QtWidgets import QMessageBox
+
+            try:
+                if len(outputs) == 1:
+                    subprocess.Popen([
+                        'dolphin', '--select',
+                        str(outputs[0]),
+                    ])
+                else:
+                    directories = dict.fromkeys(
+                        str(Path(output).parent)
+                        for output in outputs
+                    )
+
+                    subprocess.Popen([
+                        'dolphin', *directories,
+                    ])
+            except OSError as exc:
+                QMessageBox.warning(
+                    dialog,
+                    'Open output location',
+                    str(exc),
+                )
+
+        reveal.clicked.connect(reveal_outputs)
+        output_actions.addWidget(reveal)
+        output_actions.addStretch(1)
+
+        layout.addLayout(output_actions)
+
     details_text = batch_result_details(result)
 
     dialog.details = QPlainTextEdit()

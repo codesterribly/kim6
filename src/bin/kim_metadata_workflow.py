@@ -122,7 +122,7 @@ def _prepare_strip(plan, entry, snapshot, output):
         checked_metadata_tool([
             'exiftool', '-all=', '-tagsfromfile', str(snapshot), '-icc_profile',
             '-Orientation', '-o', str(output), '--', str(snapshot),
-        ])
+        ], reject_diagnostics=True)
         _assert_removed(output, _FULL_REMOVAL_CHECKS)
     else:
         allowed = set(GPS_TAGS if mode == 'gps' else ())
@@ -157,16 +157,25 @@ def _prepare_rights(entry, snapshot, output):
     if not assignments:
         raise ValueError('No reviewed creator, copyright or usage assignments.')
 
-    stage('Inspecting original image and color')
+    stage('Inspecting original decoded image')
     pixels = image_fingerprint(snapshot)
+
+    stage('Inspecting original color profiles')
     profiles = color_profiles(snapshot)
+
     coder = pixels.split(None, 1)[0].decode('ascii')
     approved = fmt.upper()
     if coder != approved and not {coder, approved} <= _BMFF_FORMATS:
         raise ValueError('Image decoders disagree on the rights-edit container.')
     write_exiftool(snapshot, output, assignments)
-    verify_metadata_scope(snapshot, output, assignments, encoded_format=approved)
-    verify_preservation(snapshot, output, pixels, profiles, encoded_format=approved)
+
+    from kim_metadata_execution import verify_metadata_edit
+
+    verify_metadata_edit(
+        snapshot, output, assignments,
+        pixels, profiles,
+        encoded_format=approved,
+    )
     return True
 
 
@@ -236,7 +245,24 @@ def run_metadata_progress(title, plan, excluded, work):
         build_batch_result, present_batch_completion,
         published_batch_outputs,
     )
+    import os
+    import sys
+    import time
+
+    timing = os.environ.get('KIMNG_METADATA_TIMING') == '1'
+    started = time.perf_counter()
+
     results, error, active = run_metadata_worker(title, plan, work)
+
+    if timing:
+        print(
+            'KIMNG_TIMING metadata worker: '
+            f'{time.perf_counter() - started:.3f}s',
+            file=sys.stderr,
+            flush=True,
+        )
+
+    completion_started = time.perf_counter()
     scheduled = [entry['source'] for entry in plan['entries'] if entry['status'] == 'change']
     observed = {row['source'] for row in results}
     summary = build_batch_result(
@@ -250,6 +276,15 @@ def run_metadata_progress(title, plan, excluded, work):
         active=active,
         force_report=bool(error),
     )
+    if timing:
+        print(
+            'KIMNG_TIMING completion presentation '
+            '(includes report dismissal): '
+            f'{time.perf_counter() - completion_started:.3f}s',
+            file=sys.stderr,
+            flush=True,
+        )
+
     if summary['stopped']:
         return 130
     return int(bool(summary['failed'] or summary['excluded'] or summary['groups']['diagnostic']))
@@ -357,7 +392,7 @@ def run(args):
         'KIM_AFFIX_AI': 'ai', 'KIM_AFFIX_COPYRIGHT': 'copyright',
     })
     privacy_profile = None
-    effective_remove_ai = args.remove_ai
+    effective_remove_ai = args.remove_ai if is_strip else False
 
     if is_strip:
         effective_mode = args.mode
