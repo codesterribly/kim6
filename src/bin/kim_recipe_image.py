@@ -1030,24 +1030,19 @@ def planned_srgb_profile():
 
 
 def encoder_capabilities():
-    """Reuse successful writer observations within one inspection scope."""
-    from kim_process import checkpoint
-    checkpoint()
-
-    cache = _ENCODER_CAPABILITIES.get()
-
-    if cache is not None and 'registry' in cache:
-        return cache['registry']
-
-    registry = FormatRegistry.parse(
-        run(['magick', '-list', 'format'])
-    )
+    """Return the shared identity-bound ImageMagick FormatRegistry."""
+    import subprocess
+    from kim_image_encoding import magick_format_registry
+    from kim_process import ProcessCancelled, checkpoint
 
     checkpoint()
-
-    if cache is not None:
-        cache['registry'] = registry
-
+    try:
+        registry = magick_format_registry()
+    except ProcessCancelled:
+        raise
+    except (OSError, ValueError, subprocess.SubprocessError) as exc:
+        raise RecipeError(str(exc)) from exc
+    checkpoint()
     return registry
 
 
@@ -1513,14 +1508,7 @@ def input_name_filters():
     return list(_input_name_filters())
 
 
-@lru_cache(maxsize=1)
-def _input_name_filters():
-    try:
-        registry = encoder_capabilities()
-    except (OSError,RecipeError):
-        from kim_process import checkpoint
-        checkpoint()  # A cancelled probe must not cache an empty capability list.
-        registry = FormatRegistry.parse('')
+def _format_input_filters(registry):
     groups = [
         ('JPEG Images',('JPEG',),('jpg','jpeg','jpe','jfif')),
         ('PNG Images',('PNG',),('png',)),
@@ -1539,6 +1527,34 @@ def _input_name_filters():
                for label,coders,extensions in groups if all(registry.supports(coder, "read") for coder in coders)]
     return ['All Supported Images ('+' '.join(patterns for _,patterns in enabled)+')'] + [
         label+' ('+patterns+')' for label,patterns in enabled] + ['All Files (*)']
+
+
+def _input_name_filters():
+    import subprocess
+    from kim_process import ProcessCancelled, checkpoint
+
+    checkpoint()
+    try:
+        return tuple(_format_input_filters(encoder_capabilities()))
+    except ProcessCancelled:
+        raise
+    except (OSError, RecipeError, ValueError, subprocess.SubprocessError):
+        checkpoint()  # A failed or cancelled probe must not cache an empty capability list.
+        return tuple(_format_input_filters(FormatRegistry.parse('')))
+
+
+def _clear_input_name_filters_cache():
+    from kim_process import _MAGICK_FORMAT_CACHE
+    _MAGICK_FORMAT_CACHE.clear()
+
+
+def _input_name_filters_cache_info():
+    from kim_process import _MAGICK_FORMAT_CACHE
+    return _MAGICK_FORMAT_CACHE.cache_info()
+
+
+_input_name_filters.cache_clear = _clear_input_name_filters_cache
+_input_name_filters.cache_info = _input_name_filters_cache_info
 
 
 def capture_date(info):

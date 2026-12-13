@@ -5,12 +5,14 @@ The accepted Editor/Review UI remains authoritative for visible drafts.
 """
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass, replace
+from dataclasses import asdict, dataclass, fields, replace
+from copy import deepcopy
 import hashlib
 import json
 import os
 from pathlib import Path
 import stat
+from types import MappingProxyType
 
 
 @dataclass(frozen=True)
@@ -465,6 +467,112 @@ def _seal(images):
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
+def _immutable_contract_value(value):
+    """Accept only the contract's frozen records and immutable value leaves."""
+    if value is None or isinstance(value, (str, int)):
+        return True
+    if isinstance(value, tuple):
+        return all(_immutable_contract_value(item) for item in value)
+    if type(value) in (
+        FileIdentity, OutputIdentity, Target, Change, ImageContract,
+    ):
+        return all(
+            _immutable_contract_value(getattr(value, field.name))
+            for field in fields(value)
+        )
+    return False
+
+
+@dataclass(frozen=True, slots=True, init=False)
+class _ExecutionSession:
+    """One validated approval with private, indexed image snapshots."""
+
+    _images: object
+    seal: str
+
+    def image(self, source: str) -> ImageContract:
+        try:
+            return deepcopy(self._images[source])
+        except (KeyError, TypeError) as exc:
+            raise ValueError(
+                "Source is not uniquely present in the approved contract"
+            ) from exc
+
+
+def open_execution_session(
+    plan: ExecutionContract, *, approved_seal: str,
+) -> _ExecutionSession:
+    """Validate the complete approved contract once before batch execution."""
+    from kim_process import checkpoint
+
+    checkpoint()
+    if (
+        not isinstance(plan, ExecutionContract)
+        or plan.schema_version != 1
+        or not isinstance(plan.images, tuple)
+        or not isinstance(approved_seal, str)
+        or approved_seal != plan.seal
+    ):
+        raise ValueError("Execution contract was not approved")
+
+    try:
+        images = deepcopy(plan.images)
+        if not all(isinstance(image, ImageContract) for image in images):
+            raise ValueError("Malformed execution contract")
+        if _seal(images) != approved_seal:
+            raise ValueError("Execution contract was not approved")
+    except (TypeError, AttributeError) as exc:
+        raise ValueError("Malformed execution contract") from exc
+
+    index = {}
+    destinations = set()
+    has_change = False
+    for image in images:
+        checkpoint()
+        if not _immutable_contract_value(image):
+            raise ValueError("Execution contract contains mutable values")
+        if not isinstance(image.source, str) or not image.source:
+            raise ValueError("Malformed execution contract source")
+        if image.source in index:
+            raise ValueError("Duplicate source in approved contract")
+        if (
+            not isinstance(image.identity, FileIdentity)
+            or image.identity.path != image.source
+            or not isinstance(image.sidecars, tuple)
+            or not all(isinstance(sidecar, FileIdentity) for sidecar in image.sidecars)
+        ):
+            raise ValueError("Malformed execution contract identity")
+        if image.output is not None:
+            if (
+                not isinstance(image.output, OutputIdentity)
+                or not isinstance(image.output.path, str)
+                or not image.output.path
+                or not isinstance(image.output.parent, str)
+            ):
+                raise ValueError("Malformed execution contract output")
+            if image.output.path in destinations:
+                raise ValueError("Duplicate output in approved contract")
+            destinations.add(image.output.path)
+        if (
+            not isinstance(image.changes, tuple)
+            or not all(isinstance(change, Change) for change in image.changes)
+        ):
+            raise ValueError("Malformed execution contract changes")
+        if any(change.status == "blocked" for change in image.changes):
+            raise ValueError("Execution contract contains blocked operations")
+        if any(change.status == "valid" for change in image.changes):
+            has_change = True
+        index[image.source] = image
+
+    if not has_change:
+        raise ValueError("Execution contract has no changes to publish")
+
+    session = object.__new__(_ExecutionSession)
+    object.__setattr__(session, "_images", MappingProxyType(index))
+    object.__setattr__(session, "seal", approved_seal)
+    return session
+
+
 def build_execution_contract(
     paths, records, drafts, batch_sessions=(),
     source_drafts=(), gps_drafts=None, priority=(),
@@ -728,7 +836,7 @@ def compile_image_assignments(image: ImageContract):
 
 
 def execute_approved_image(
-    plan: ExecutionContract,
+    plan: ExecutionContract | _ExecutionSession,
     source: str,
     *,
     approved_seal: str,
@@ -736,7 +844,7 @@ def execute_approved_image(
     """Publish one explicitly approved, create-only Editor derivative.
 
     The caller must supply the exact seal accepted in final review.
-    No GUI path invokes this bridge until writing is enabled.
+    The Editor batch worker passes a session validated before its first image.
     """
     from kim_metadata_execution import (
         image_fingerprint,
@@ -748,25 +856,13 @@ def execute_approved_image(
     from kim_destination import target_snapshot
     from kim_process import identity, stage, checkpoint
 
-    if (
-        plan.schema_version != 1
-        or approved_seal != plan.seal
-        or plan.seal != _seal(plan.images)
-    ):
+    session = (
+        plan if isinstance(plan, _ExecutionSession)
+        else open_execution_session(plan, approved_seal=approved_seal)
+    )
+    if approved_seal != session.seal:
         raise ValueError("Execution contract was not approved")
-
-    if plan.blocked:
-        raise ValueError("Execution contract contains blocked operations")
-
-    matches = [
-        image for image in plan.images
-        if image.source == source
-    ]
-
-    if len(matches) != 1:
-        raise ValueError("Source is not uniquely present in the approved contract")
-
-    image = matches[0]
+    image = session.image(source)
 
     if image.output is None or not image.output.expected_absent:
         raise ValueError("No approved create-only output")

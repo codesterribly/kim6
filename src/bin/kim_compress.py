@@ -34,10 +34,9 @@ from kim_compress_core import (
 )
 from kim_compress_core import VerifiedCompressionSource
 from kim_job import (
-    completion_decision,
-    completion_preferences_or_default,
-    perform_completion_actions,
-    show_compression_result,
+    build_batch_result,
+    present_batch_completion,
+    published_batch_outputs,
 )
 from kim_preview import (
     build_compression_plan,
@@ -55,6 +54,8 @@ class CompressionSettingsOutcome:
     expected_identities: dict[str, tuple[int, int, int, int, int]]
     preset_adjusted: bool
     inspected_formats: dict[str, tuple[str, int, int]] | None = None
+    inspected_auxiliary: dict[str, bool] | None = None
+    excluded_entries: tuple[dict, ...] = ()
     settings_dialog: object | None = None
 
 
@@ -140,6 +141,8 @@ def run_compression_settings(
     approved_files: list[str] = []
     expected_identities: dict[str, tuple[int, int, int, int, int]] = {}
     inspected_formats: dict[str, tuple[str, int, int]] = {}
+    inspected_auxiliary: dict[str, bool] = {}
+    header_auxiliary = getattr(dialog, "header_auxiliary", {})
 
     for path in list(dialog.compress_eligible):
         if path not in allowed or path in seen:
@@ -174,9 +177,33 @@ def run_compression_settings(
         approved_files.append(path)
         expected_identities[path] = token
         inspected_formats[path] = (coder, width, height)
+        if path in header_auxiliary:
+            inspected_auxiliary[path] = bool(header_auxiliary[path])
 
     if not approved_files:
         raise ValueError("No eligible images were selected for compression.")
+
+    header_errors = getattr(dialog, "header_errors", {}) or {}
+    excluded_entries: list[dict] = []
+    for path in all_files:
+        if path in seen:
+            continue
+        reason = header_errors.get(path, "")
+        if not reason:
+            hdr = dialog.headers.get(path)
+            if hdr and hdr[2] == "PDF":
+                reason = "PDF files are not supported for image compression."
+            elif hdr and hdr[2]:
+                reason = f"{hdr[2]} format is not supported for compression."
+            else:
+                reason = "Image is not eligible for compression."
+        excluded_entries.append({
+            "source": logical_absolute(path),
+            "target": "",
+            "status": "error",
+            "error": str(reason),
+            "note": str(reason),
+        })
 
     return CompressionSettingsOutcome(
         options=options,
@@ -184,6 +211,8 @@ def run_compression_settings(
         expected_identities=expected_identities,
         preset_adjusted=preset_adjusted,
         inspected_formats=inspected_formats,
+        inspected_auxiliary=inspected_auxiliary or None,
+        excluded_entries=tuple(excluded_entries),
         settings_dialog=dialog,
     )
 
@@ -280,6 +309,135 @@ def _run_with_progress(
     return worker.result_batch
 
 
+def _compression_statistics_rows(batch: CompressionBatchResult) -> list[tuple[str, str]]:
+    """Format size statistics strictly for successfully published and measured outputs."""
+    if not batch.ok:
+        return [
+            ("Size statistics", "Not applicable (no outputs were published)")
+        ]
+    if batch.measured != batch.ok:
+        return [
+            ("Measured outputs", f"{batch.measured:,} of {batch.ok:,}"),
+            (
+                "Size statistics",
+                "Unavailable: a published output size could not be read.",
+            ),
+        ]
+
+    original = int(batch.original_bytes)
+    output = int(batch.output_bytes)
+    factor, unit = 1, "B"
+    for candidate in ("KiB", "MiB", "GiB", "TiB", "PiB"):
+        if max(original, output) < factor * 1024:
+            break
+        factor *= 1024
+        unit = candidate
+
+    def _fmt(value: int) -> str:
+        return f"{value / factor:,.2f} {unit} ({value:,} bytes)"
+
+    saved = original - output
+    percent = (
+        f"{abs(saved) * 100 / original:.2f}%"
+        if original > 0
+        else "Not applicable (zero original size)"
+    )
+    return [
+        ("Original total size", _fmt(original)),
+        ("Output total size", _fmt(output)),
+        ("Size increase" if saved < 0 else "Bytes saved", _fmt(abs(saved))),
+        ("Percentage increased" if saved < 0 else "Percentage saved", percent),
+    ]
+
+
+def _normalize_compression_results(
+    approved_plan: dict, batch: CompressionBatchResult
+) -> list[dict]:
+    """Translate CompressionItemResult records for shared build_batch_result.
+
+    Distinguishes collision-skipped plan entries from unstarted cancellation tails
+    (which are omitted here so build_batch_result classifies them as unprocessed).
+    """
+    entry_by_source = {
+        os.path.abspath(entry["source"]): entry
+        for entry in approved_plan.get("entries", ())
+    }
+    normalized: list[dict] = []
+    for item in batch.results:
+        source_abs = os.path.abspath(item.source)
+        plan_entry = entry_by_source.get(source_abs)
+        if item.status == "ok":
+            normalized.append({
+                "source": item.source,
+                "target": item.target,
+                "ok": True,
+                "warning": item.durability_warning,
+            })
+        elif item.status == "failed":
+            normalized.append({
+                "source": item.source,
+                "ok": False,
+                "error": item.error,
+            })
+        elif item.status == "cancelled":
+            normalized.append({
+                "source": item.source,
+                "cancelled": True,
+                "error": item.error,
+            })
+        elif item.status == "skipped":
+            if (
+                not item.unprocessed
+                and plan_entry is not None
+                and plan_entry.get("status") == "skip"
+            ):
+                normalized.append({
+                    "source": item.source,
+                    "skipped": True,
+                    "error": item.error or plan_entry.get("skip_reason", ""),
+                })
+            # Unreached entries (including cancellation before admission or
+            # unreached collision-skipped entries) are left unobserved so
+            # build_batch_result classifies them as unprocessed.
+    return normalized
+
+
+def build_compression_batch_report(
+    approved_plan: dict,
+    batch: CompressionBatchResult,
+    *,
+    normalized_results: list[dict] | None = None,
+) -> dict:
+    """Build the shared structured batch report for Compression completion."""
+    plan_entries = list(approved_plan.get("entries", ()))
+    excluded_entries = list(approved_plan.get("excluded_entries", ()))
+    all_entries = plan_entries + excluded_entries
+    stats = _compression_statistics_rows(batch)
+    normalized = (
+        _normalize_compression_results(approved_plan, batch)
+        if normalized_results is None
+        else normalized_results
+    )
+    sources = [entry["source"] for entry in plan_entries]
+    report = build_batch_result(
+        "Compress",
+        all_entries,
+        sources,
+        normalized,
+        stopped=batch.stopped,
+        statistics=stats,
+        settings_summary=batch.settings_summary,
+    )
+
+    existing_diag = set(report["groups"]["diagnostic"])
+    for warning in batch.warnings:
+        if warning and not any(warning in item for item in existing_diag):
+            report["groups"]["diagnostic"].append(warning)
+            existing_diag.add(warning)
+
+    return report
+
+
 
 
 
@@ -350,6 +508,8 @@ def run_compression_workflow(argv: list[str] | tuple[str, ...]) -> int:
     expected_identities: dict[str, tuple[int, int, int, int, int]] | None = None
     previous_plan: dict | None = None
     inspected_formats: dict[str, tuple[str, int, int]] | None = None
+    inspected_auxiliary: dict[str, bool] | None = None
+    excluded_entries: tuple[dict, ...] = ()
     preset_adjusted = False
     edit_settings = request.interactive
     settings_dialog = None
@@ -400,6 +560,8 @@ def run_compression_workflow(argv: list[str] | tuple[str, ...]) -> int:
                 files = list(settings_outcome.approved_files)
                 expected_identities = settings_outcome.expected_identities
                 inspected_formats = settings_outcome.inspected_formats
+                inspected_auxiliary = settings_outcome.inspected_auxiliary
+                excluded_entries = settings_outcome.excluded_entries
                 preset_adjusted = settings_outcome.preset_adjusted
                 edit_settings = False
 
@@ -424,6 +586,8 @@ def run_compression_workflow(argv: list[str] | tuple[str, ...]) -> int:
                     expected_identities=expected_identities,
                     previous_plan=previous_plan,
                     inspected_formats=inspected_formats,
+                    inspected_auxiliary=inspected_auxiliary,
+                    excluded_entries=excluded_entries,
                     check_eligibility=True,
                     collision_policy=collision_policy,
                 )
@@ -481,6 +645,8 @@ def run_compression_workflow(argv: list[str] | tuple[str, ...]) -> int:
                     expected_identities=expected_identities,
                     previous_plan=current_plan,
                     inspected_formats=inspected_formats,
+                    inspected_auxiliary=inspected_auxiliary,
+                    excluded_entries=excluded_entries,
                     check_eligibility=True,
                     collision_policy=collision_policy,
                 )
@@ -560,66 +726,22 @@ def run_compression_workflow(argv: list[str] | tuple[str, ...]) -> int:
             _show_error(tr("KIMng – Compress"), f"Compression failed: {exc}")
             return 1
 
-        preferences = completion_preferences_or_default()
-        graphical = has_display()
-        active = getattr(batch, 'completion_active', None)
-
-        outputs = tuple(dict.fromkeys(
-            str(Path(item.target))
-            for item in batch.results
-            if item.status == "ok"
-            and Path(item.target).is_absolute()
-            and Path(item.target).is_file()
-        ))
-
-        decision = completion_decision(
-            preferences,
-            succeeded=batch.ok,
-            failed=batch.failed,
-            cancelled=max(batch.cancelled, int(batch.stopped)),
-            skipped=batch.skipped,
-            warnings=bool(batch.warnings),
-            outputs=outputs,
-            active=active is not False,
+        normalized_results = _normalize_compression_results(approved_plan, batch)
+        report = build_compression_batch_report(
+            approved_plan,
+            batch,
+            normalized_results=normalized_results,
         )
-
-        if batch.failed or batch.warnings:
-            from dataclasses import replace
-
-            decision = replace(
-                decision,
-                show_report=True,
-                show_destinations=preferences.show_destinations,
-                expand_details=preferences.expand_details,
-            )
-
-        if graphical:
-            message = (
-                f"{batch.ok} succeeded; "
-                f"{batch.failed} failed; "
-                f"{batch.cancelled} cancelled; "
-                f"{batch.skipped} skipped."
-            )
-
-            perform_completion_actions(
-                "Compress",
-                decision,
-                message=message,
-            )
-
-        if decision.show_report:
-            show_compression_result(
-                ok=batch.ok,
-                failed=batch.failed,
-                cancelled=batch.cancelled,
-                skipped=batch.skipped,
-                original=batch.original_bytes,
-                output=batch.output_bytes,
-                measured=batch.measured,
-                settings=batch.settings_summary,
-                stopped=batch.stopped,
-                detail_lines=batch.detail_lines(),
-            )
+        outputs = published_batch_outputs(
+            approved_plan["entries"],
+            normalized_results,
+        )
+        present_batch_completion(
+            report,
+            outputs=outputs,
+            graphical=has_display(),
+            active=getattr(batch, "completion_active", None),
+        )
         return 0 if batch.succeeded_all else 1
 
 

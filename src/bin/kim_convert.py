@@ -376,20 +376,17 @@ def run_convert_controller(argv: list[str]) -> int:
     }
 
     try:
-        verify_image_approval_against_request(approved_plan, expected_request)
-        admit_conversion_plan(approved_plan)
+        return run_reviewed_image_batch(
+            approved_plan,
+            "convert",
+            expected_request=expected_request,
+        )
     except (OSError, ValueError) as exc:
         show_action_error(
             "KIMng - Convert",
             f"Invalid conversion approval: {exc}\n\nNo images were changed.",
         )
         return 1
-
-    return run_reviewed_image_batch(
-        approved_plan,
-        "convert",
-        expected_request=expected_request,
-    )
 
 
 def main(argv: list[str] | None = None) -> int:

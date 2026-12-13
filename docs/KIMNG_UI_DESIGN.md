@@ -1847,3 +1847,43 @@ inspector, preserving its inventory and presentation state.
 Only Apply Changes authorizes execution of the reviewed plan.
 
 Accepted on natacha with a 3,108-file native Dolphin selection.
+
+## Compression review and shared completion presentation
+
+Accepted December 2026.
+
+Compression settings retain the complete selected inventory.
+The All tab counts every selected image. Encoder-specific tabs count
+only eligible images of the corresponding format.
+
+Encoder tabs are derived from the authoritative eligibility results.
+They must not be rebuilt unnecessarily when encoder settings change.
+
+Compression Review Changes retains excluded images as inspectable
+non-executable records, including their inspection reasons.
+Previously excluded images must not prevent eligible images from
+proceeding. Newly invalid approval conditions remain blocking.
+
+Back navigation and destination changes preserve inventory accounting.
+
+The review inventory absorbs available vertical space. Show details
+retains its natural compact height, and collapsed disclosures consume
+no unnecessary space. Preserve usable splitter adjustment, comparison
+canvases and persisted geometry.
+
+Compression uses the shared completion dialog, including:
+
+- Structured outcome counts.
+- Operation-specific size statistics and settings.
+- Exact successfully published output paths.
+- Shared destination actions.
+- Expandable diagnostics.
+- Copy Report with complete structured report text.
+- Shared completion preferences, notifications and sound.
+
+Copy Report respects the destination-visibility preference.
+Successful completion does not require redundant explanatory text.
+Output filenames should remain individually readable without arbitrary
+mid-filename wrapping.
+
+Remaining presentation refinements are tracked in the backlog.

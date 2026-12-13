@@ -203,10 +203,16 @@ class ConsumerIntegrationTests(unittest.TestCase):
         combo.model.return_value.item.side_effect = items.__getitem__
         settings = SimpleNamespace(fields={'format': combo}, apply=Mock(), message=Mock())
         listing = 'JPEG* rw- JPEG\nJXL* JXL r-- JPEG XL\nPNG PNG bad invalid entry\n'
-        with patch('shutil.which', side_effect={'magick': '/test/magick'}.get), patch(
-                'subprocess.run', return_value=CompletedProcess([], 0, listing, '')) as probe:
+        import kim_image_encoding as encoding
+        import kim_process as process
+        process._MAGICK_FORMAT_CACHE.clear()
+        self.addCleanup(process._MAGICK_FORMAT_CACHE.clear)
+        fake_backend = ('/test/magick', '/test/magick', 1, 1, 100, 1, 1, ())
+        with patch.object(encoding, 'magick_backend_identity', return_value=fake_backend), \
+                patch.object(encoding, 'reference_jxl_available', return_value=False), \
+                patch.object(process, 'run_process', return_value=CompletedProcess([], 0, listing, '')) as probe:
             self.assertTrue(ActionDialog.configure_convert_formats(settings))
-        self.assertEqual(probe.call_args.args[0], ['/test/magick', 'identify', '-list', 'format'])
+        self.assertEqual(probe.call_args.args[0], ['/test/magick', '-list', 'format'])
         self.assertEqual(probe.call_args.kwargs['timeout'], 12)
         combo.setCurrentIndex.assert_called_once_with(0)
         items[0].setEnabled.assert_not_called()
@@ -236,9 +242,12 @@ class ConsumerIntegrationTests(unittest.TestCase):
             args = ['--format', 'jp2', '--jp2-mode', 'lossless', '--', *files]
             config = kim_convert._build_convert_config('jp2', kim_convert.parse_convert_args(args))
             seeds = [str(source.with_suffix('.jp2')) for source in sources]
-            with patch.object(preview, 'run_process', wraps=preview.run_process) as probe:
+            import kim_process as process
+            process._MAGICK_FORMAT_CACHE.clear()
+            self.addCleanup(process._MAGICK_FORMAT_CACHE.clear)
+            with patch.object(process, 'run_process', wraps=process.run_process) as probe:
                 plan = preview.build_plan('convert', 'create', files, config, seeds)
-            self.assertEqual(sum(call.args[0] == ['magick', '-list', 'format']
+            self.assertEqual(sum(len(call.args[0]) == 3 and call.args[0][1:] == ['-list', 'format']
                                  for call in probe.call_args_list), 1)
             approved = preview.convert_approval_plan(plan)
             expected = dict(operation='convert', policy='create', sources=files,

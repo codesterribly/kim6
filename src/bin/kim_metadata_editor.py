@@ -3877,6 +3877,7 @@ class MetadataEditor(QMainWindow, ListThumbnails):
             build_execution_contract,
             qualify_editor_review,
             editor_review_rows,
+            open_execution_session,
             execute_approved_image,
         )
         from kim_preview import PostPublicationDurabilityError
@@ -4023,6 +4024,15 @@ class MetadataEditor(QMainWindow, ListThumbnails):
         ]
 
         def work(*, cancelled, progress, finished):
+            if cancelled():
+                return
+            try:
+                with inspection_context(cancelled=cancelled):
+                    session = open_execution_session(
+                        approved, approved_seal=approved.seal,
+                    )
+            except ProcessCancelled:
+                return
             for index, entry in enumerate(entries, 1):
                 if cancelled():
                     break
@@ -4044,7 +4054,7 @@ class MetadataEditor(QMainWindow, ListThumbnails):
                         progress=report_stage,
                     ):
                         result["ok"] = execute_approved_image(
-                            approved, path,
+                            session, path,
                             approved_seal=approved.seal,
                         )
 

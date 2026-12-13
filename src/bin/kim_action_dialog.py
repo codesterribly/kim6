@@ -21,6 +21,7 @@ from PySide6.QtWidgets import (
 
 
 from kim_preview import (
+    FrameInspectionCache,
     cached_frame_inspection as resize_frame_inspection,
     resize_image_geometry,
     planning_timing as resize_timing,
@@ -95,23 +96,13 @@ class SourceHeaders(QThread):
         self.files = list(files)
         self.headers = {}
         self.stamps = {}
+        self.auxiliary = {}
         self.problems = {}
         self.error = None
         self.kind = getattr(parent, 'kind', None)
-        self.inspection_workspace = getattr(
-            parent, "cache_dir", None
+        self.frame_cache = getattr(
+            parent, "frame_cache", None
         )
-
-        if (
-            self.inspection_workspace is None
-            and self.kind in ("resize", "percent")
-            and len(sys.argv) >= 3
-            and sys.argv[1] in ("resize", "percent")
-            and Path(sys.argv[2]).name == "options"
-        ):
-            self.inspection_workspace = Path(
-                sys.argv[2]
-            ).parent
         self.compression_inspection = (
             getattr(parent, 'kind', None) == 'compress'
         )
@@ -158,15 +149,15 @@ class SourceHeaders(QThread):
 
                     token = source_token(info)
 
-                    workspace = self.inspection_workspace
+                    frame_cache = self.frame_cache
 
                     if (
                         self.kind in ("resize", "percent")
-                        and workspace is not None
+                        and frame_cache is not None
                     ):
                         stamp, records = resize_frame_inspection(
                             path,
-                            workspace,
+                            frame_cache,
                             include_records=True,
                         )
 
@@ -228,6 +219,7 @@ class SourceHeaders(QThread):
 
         self.headers = {}
         self.stamps = {}
+        self.auxiliary = {}
         self.problems = {}
         self.error = None
 
@@ -270,12 +262,15 @@ class SourceHeaders(QThread):
                                 None, None, coder, None
                             )
 
+                        observed_aux = []
+
                         coder, width, height = (
                             check_compression_eligibility(
                                 Path(path),
                                 before_stamp,
                                 timeout=30,
                                 observed_format=remember_format,
+                                observe_auxiliary=observed_aux.append,
                             )
                         )
 
@@ -294,6 +289,8 @@ class SourceHeaders(QThread):
                         )
 
                         self.stamps[path] = source_token(after)
+                        if observed_aux:
+                            self.auxiliary[path] = bool(observed_aux[-1])
 
                     except ProcessCancelled:
                         return
@@ -346,16 +343,6 @@ class GeometryPlan(QThread):
         started = time.monotonic()
 
         try:
-            workspace = getattr(self.parent(), 'cache_dir', None)
-
-            if (
-                workspace is None
-                and len(sys.argv) >= 3
-                and sys.argv[1] in ("resize", "percent")
-                and Path(sys.argv[2]).name == "options"
-            ):
-                workspace = Path(sys.argv[2]).parent
-
             with inspection_context(
                 cancelled=self.isInterruptionRequested
             ):
@@ -464,16 +451,16 @@ class GeometryPlan(QThread):
 
 class ActionDialog(QDialog):
     def __init__(self, kind, files=(), parent=None, policy='create', preset='custom',
-                 resume_options=None, cache_dir=None):
+                 resume_options=None, frame_cache=None):
         super().__init__(parent); self.policy=policy; self.kind=kind; self.files=list(files); self.values=[]; self.fields={}
         self.compression_preset=preset
         self._compression_resume_options=resume_options
-        self.cache_dir = Path(cache_dir) if cache_dir else None
+        self.frame_cache = frame_cache
         if kind == 'compress' and not self.files:
             raise ValueError(
                 'Compress received no selected files from Dolphin'
             )
-        self.worker=None; self.headers={}; self.header_stamps={}; self.compress_eligible=[]; self.header_error=None; self.closing=False; self.geometry_cache={}
+        self.worker=None; self.headers={}; self.header_stamps={}; self.header_auxiliary={}; self.compress_eligible=[]; self.header_error=None; self.closing=False; self.geometry_cache={}
         self.setWindowTitle('KIMng - '+{'rotate':'Rotate','resize':'Resize images','percent':'Resize by percentage',
             'convert':'Convert format','compress':'Compress custom','copyright':'Set creator and copyright','strip':'Remove metadata','rename':'Rename images'}[kind])
         self.layout=QVBoxLayout(self)
@@ -1492,34 +1479,20 @@ class ActionDialog(QDialog):
 
     def configure_convert_formats(self):
         """Disable output formats without qualified encoder support."""
-        import shutil
-        import subprocess
-
         from kim_image_encoding import (
             FormatRegistry,
             conversion_coder_supported,
+            magick_format_registry,
             output_coder,
         )
 
         combo = self.fields['format']
-        magick = shutil.which('magick')
-        registry = ''
+        import subprocess
 
-        if magick:
-            try:
-                result = subprocess.run(
-                    [magick, 'identify', '-list', 'format'],
-                    capture_output=True,
-                    text=True,
-                    timeout=12,
-                    check=False,
-                )
-                if result.returncode == 0:
-                    registry = result.stdout
-            except (OSError, subprocess.TimeoutExpired):
-                pass
-
-        capabilities = FormatRegistry.parse(registry)
+        try:
+            capabilities = magick_format_registry(timeout=12)
+        except (OSError, ValueError, subprocess.SubprocessError):
+            capabilities = FormatRegistry.parse('')
         available = []
 
         for index in range(combo.count()):
@@ -1758,6 +1731,7 @@ class ActionDialog(QDialog):
 
         self.headers = dict(worker.headers)
         self.header_stamps = dict(worker.stamps)
+        self.header_auxiliary = dict(getattr(worker, 'auxiliary', {}))
         self.header_errors = dict(worker.problems)
 
         worker.deleteLater()
@@ -1802,13 +1776,7 @@ class ActionDialog(QDialog):
 
         self.schedule_compression_thumbnails()
 
-    def populate_compression_types(self):
-        from collections import Counter
-        counts = Counter(
-            record[2]
-            for record in self.headers.values()
-            if record and len(record) > 2 and record[2]
-        )
+    def populate_compression_types(self, counts):
         previous=self.compression_type.currentData()
         self.compression_type.blockSignals(True)
         self.compression_type.clear()
@@ -2099,6 +2067,7 @@ class ActionDialog(QDialog):
 
         self.headers = dict(worker.headers)
         self.header_stamps = dict(worker.stamps)
+        self.header_auxiliary = dict(getattr(worker, 'auxiliary', {}))
         self.header_error = worker.error
 
         self.header_errors = dict(
@@ -2140,7 +2109,6 @@ class ActionDialog(QDialog):
 
         self._compression_thumbnail_scheduler.invalidate()
         self.compression_details.setVisible(True)
-        self.populate_compression_types()
         self.refresh()
         self.populate_compression_table()
 
@@ -2687,6 +2655,14 @@ class ActionDialog(QDialog):
                 counts={kind:sum(formats.get(path)==kind for path in self.compress_eligible)
                         for kind in allowed}
                 has_eligible = bool(self.compress_eligible)
+
+                tab_signature = (
+                    len(self.files),
+                    tuple(counts[kind] for kind in allowed),
+                )
+                if getattr(self, '_compression_tab_signature', None) != tab_signature:
+                    self.populate_compression_types(counts)
+                    self._compression_tab_signature = tab_signature
 
                 self.form.setRowVisible(
                     self.compression_type, has_eligible
@@ -4502,10 +4478,6 @@ def _review_transform_configuration(
 
         verifier(plan)
 
-        verify_image_approval_against_request(
-            plan, request
-        )
-
         return {
             'status': 'approved',
             'plan': plan,
@@ -4975,7 +4947,7 @@ def grouped_resize_details(records):
 
 
 def resize_output_review(
-    records, seeds, cache_dir, destination, geometry,
+    records, seeds, frame_cache, destination, geometry,
     resize_filter, auto_orient=False
 ):
     """Review exact Resize output paths in-process before publication."""
@@ -5005,7 +4977,8 @@ def resize_output_review(
         raise ValueError("Invalid Resize output plan")
 
     policy = "create"
-    cache_dir = Path(cache_dir)
+    if frame_cache is None:
+        frame_cache = FrameInspectionCache()
 
     from kim_settings_file import read_workflow_planning_preferences
 
@@ -5113,7 +5086,7 @@ def resize_output_review(
         # No source access-time changes. Use the established protected
         # stdin inspection method, rather than opening images normally.
         source_stamp, observations = resize_frame_inspection(
-            source, cache_dir, include_records=True
+            source, frame_cache, include_records=True
         )
 
         frames = []

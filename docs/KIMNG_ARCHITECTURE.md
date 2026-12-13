@@ -2709,3 +2709,96 @@ regressions cover publication collision isolation and
 cancellation after successful publication.
 
 Native acceptance remains separate from automated qualification.
+
+## Reviewed execution and inspection consolidation
+
+Accepted December 2026.
+
+### Approval validation
+
+Reviewed derivative execution validates the approved plan once at the
+execution boundary. The validated approval is recursively immutable and
+execution receives its own private working representation. Controllers
+must not repeat equivalent approval validation unnecessarily.
+
+Metadata execution uses an indexed, sealed approval session rather than
+revalidating the complete batch for every selected image. Source identity,
+approved destinations, collision checks, independent output verification,
+and publication protections remain mandatory.
+
+### Invocation-scoped inspection reuse
+
+Resize settings and review share a bounded in-memory frame inspection
+cache. Cache entries are associated with verified source identities.
+Reusing an inspection must not bypass identity validation, cancellation,
+or protected source access.
+
+The cache is limited to 10,000 entries and 100,000 frame records.
+Invocation-scoped inspection reuse replaces the previous temporary
+frame-inspection JSON cache.
+
+### Protected decoding
+
+Qualified ordinary single-frame JPEG, PNG and WebP sources may use
+header-based admission without an additional preliminary full decode.
+Encoding failures and diagnostics remain fail-closed, and independently
+decoded output verification remains mandatory.
+
+Specialized, auxiliary-image, animated, HDR and otherwise unqualified
+sources retain their applicable inspection and preservation requirements.
+
+Orientation observations should be reused across compatible encoding
+and conversion stages rather than repeating equivalent inspection.
+
+JPEG scan validation uses native byte searches to locate candidate
+marker boundaries while retaining existing structural validation rules.
+
+### Backend capabilities
+
+Compatible ImageMagick and FFmpeg capability consumers share bounded,
+identity-aware, single-flight capability inspection.
+
+Successful capability observations, including qualified negative
+observations, may be reused. Failed or incomplete probes are not
+authoritative cached capabilities.
+
+Executable identity and relevant environment changes invalidate
+associated observations. In-place configuration or policy changes that
+do not alter the observed executable identity or environment remain
+a limitation of this cache.
+
+### Compression execution
+
+Ordinary qualified compression batches reuse the shared derivative
+worker-budget and bounded scheduling infrastructure. Encoder thread
+budgets remain bounded. Specialized or insufficiently qualified
+sources retain conservative execution behavior.
+
+Concurrency must preserve approved output paths, protected source
+identity, private staging, collision-safe publication, cancellation,
+and retention of successfully published outputs.
+
+### Shared completion accounting
+
+Compression uses the shared structured batch-result and completion
+presentation infrastructure.
+
+Every selected source belongs to exactly one outcome category:
+succeeded, failed, excluded, collision-skipped, cancelled during
+processing, or not processed.
+
+Unreached cancellation tails are distinguished from processed skips
+using actual execution evidence.
+
+Compression size statistics describe successfully published outputs.
+Incomplete measurements must be disclosed instead of presenting
+misleading aggregate savings.
+
+Completion preferences are shared across compatible workflows.
+Operation-specific presentation must not introduce an independent
+completion-notification policy.
+
+The combined optimization and reporting regression suite passed
+220 tests and 143 subtests before native workflow acceptance.
+Performance measurements for individual optimizations must not be
+represented as cumulative whole-workflow speedups.

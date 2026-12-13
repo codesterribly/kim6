@@ -8,6 +8,8 @@ import shutil
 import subprocess
 
 from kim_process import (
+    SingleFlightCapabilityCache,
+    backend_executable_identity,
     checkpoint,
     descriptor_identity,
     identity,
@@ -18,28 +20,15 @@ from kim_process import (
 
 
 _VIDEO_ENCODER_LINE = re.compile(r"(?m)^\s*V[A-Z.]{5}\s+(\S+)")
-_FFMPEG_ENCODER_CACHE = {}
+_FFMPEG_ENCODER_CACHE = SingleFlightCapabilityCache(maxsize=8)
 
 
 def ffmpeg_backend_identity():
     """Return the verified executable identity of the active ffmpeg binary."""
-    ffmpeg = shutil.which("ffmpeg")
-    if not ffmpeg:
+    backend = backend_executable_identity("ffmpeg")
+    if backend is None:
         return None
-    try:
-        resolved = os.path.realpath(ffmpeg)
-        info = os.stat(resolved)
-    except OSError:
-        return None
-    return (
-        ffmpeg,
-        resolved,
-        info.st_dev,
-        info.st_ino,
-        info.st_size,
-        info.st_mtime_ns,
-        info.st_ctime_ns,
-    )
+    return backend[:7]
 
 
 def ffmpeg_video_encoders():
@@ -51,40 +40,39 @@ def ffmpeg_video_encoders():
             "FFmpeg encoder capabilities could not be queried."
         )
 
-    cached = _FFMPEG_ENCODER_CACHE.get(backend)
-    if cached is not None:
-        return cached
+    def probe():
+        try:
+            result = run_bounded_process(
+                [backend[0], "-hide_banner", "-encoders"],
+                limit=4 * 1024 * 1024,
+                timeout=30,
+            )
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise ValueError(
+                "FFmpeg encoder capabilities could not be queried."
+            ) from exc
+
+        if result.returncode:
+            raise ValueError(
+                "FFmpeg encoder capabilities could not be queried."
+            )
+
+        output = result.stdout.decode("utf-8", "replace")
+        return frozenset(
+            match.group(1)
+            for match in _VIDEO_ENCODER_LINE.finditer(output)
+        )
 
     try:
-        result = run_bounded_process(
-            [backend[1], "-hide_banner", "-encoders"],
-            limit=4 * 1024 * 1024,
-            timeout=30,
+        return _FFMPEG_ENCODER_CACHE.get_or_probe(
+            backend,
+            probe,
+            revalidate=lambda: ffmpeg_backend_identity() == backend,
         )
-    except OSError as exc:
+    except ValueError:
         raise ValueError(
             "FFmpeg encoder capabilities could not be queried."
-        ) from exc
-
-    if result.returncode:
-        raise ValueError(
-            "FFmpeg encoder capabilities could not be queried."
-        )
-
-    output = result.stdout.decode("utf-8", "replace")
-    encoders = frozenset(
-        match.group(1)
-        for match in _VIDEO_ENCODER_LINE.finditer(output)
-    )
-    checkpoint()
-    if ffmpeg_backend_identity() != backend:
-        raise ValueError(
-            "FFmpeg encoder capabilities could not be queried."
-        )
-
-    _FFMPEG_ENCODER_CACHE.clear()
-    _FFMPEG_ENCODER_CACHE[backend] = encoders
-    return encoders
+        ) from None
 
 
 def run_ffmpeg_progress(

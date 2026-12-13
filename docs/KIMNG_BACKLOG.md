@@ -1722,3 +1722,44 @@ writing and other deferred features remain outside this sequence.
 Remove each assignment when its remaining obligations
 are complete. Do not append completion reports, previous
 roadmaps or historical acceptance inventories.
+
+## December 2026 accepted optimization checkpoint
+
+The following implementation assignments are complete and accepted:
+
+- CX01: Indexed metadata execution approval.
+- ME01: JPEG scan-boundary validation optimization.
+- COMP-UI: Compression review layout, complete inventory accounting
+  and shared completion reporting.
+- IM01: Bounded ordinary-image compression concurrency.
+- IM02: Shared identity-aware backend capability caching.
+- IM03: Single-boundary immutable derivative approval validation.
+- IM04: Invocation-scoped frame inspection cache.
+- IM05: Qualified decode and orientation inspection reuse.
+
+Combined qualification: 220 tests and 143 subtests passed, followed
+by native Dolphin workflow acceptance.
+
+Earlier descriptions of these completed assignments are historical
+where retained elsewhere in this document.
+
+### Remaining presentation refinements
+
+- Constrain the shared completion output-path field so a small number
+  of published paths does not produce an excessively tall dialog.
+  Preserve useful expansion for larger inventories.
+- Ensure exact byte counts display their explicit units consistently
+  in the graphical completion report and copied report.
+- Preserve safely available original thumbnails for excluded images
+  in Compression Review Changes. Reuse protected inspection identities
+  and existing thumbnail infrastructure. Do not authorize execution
+  or bypass protected reads for excluded sources.
+
+### Investigation follow-up
+
+Reconcile outstanding investigation findings against this accepted
+checkpoint before approving additional implementations.
+
+Metadata ICC inspection reuse remains subject to separate
+implementation and qualification. Do not assume completion from
+the derivative capability-cache consolidation.

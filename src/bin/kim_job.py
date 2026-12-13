@@ -1067,78 +1067,10 @@ def requires_actionable_result(*, failed, diagnostics=()):
     return bool(failed or diagnostics)
 
 
-def show_compression_result(
-    *,
-    ok: int,
-    failed: int,
-    cancelled: int,
-    skipped: int,
-    original: int,
-    output: int,
-    measured: int,
-    settings: str,
-    stopped: bool,
-    detail_lines: list[str] | tuple[str, ...] = (),
-) -> None:
-    """Present one native compression result for success, failure or cancellation."""
-    import gettext
-    import sys
-    tr = gettext.translation('kimng', localedir=os.environ.get('TEXTDOMAINDIR') or
-                             Path(__file__).resolve().parent.parent/'locale', fallback=True).gettext
-    if stopped or cancelled:
-        heading = tr('Compression cancelled. Successfully saved results were kept')
-    elif failed and not ok:
-        heading = tr('Compression failed')
-    elif failed or skipped:
-        heading = tr('Compression partially completed')
-    else:
-        heading = tr('Compression completed')
-    lines = [heading, '', tr('Files successfully processed:') + f' {ok}',
-             tr('Files failed:') + f' {failed}']
-    if cancelled or skipped or stopped:
-        lines += [tr('Files cancelled:') + f' {cancelled}', tr('Files skipped:') + f' {skipped}']
-    if measured == ok:
-        factor, unit = 1, 'B'
-        for candidate in ('KiB', 'MiB', 'GiB', 'TiB', 'PiB'):
-            if max(original, output) < factor * 1024: break
-            factor *= 1024
-            unit = candidate
-        def size(value): return f'{value / factor:,.2f} {unit} ({value:,} ' + tr('bytes') + ')'
-        saved = original - output
-        lines += ['', tr('Original total size:') + ' ' + size(original),
-                  tr('Output total size:') + ' ' + size(output),
-                  (tr('Size increase:') if saved < 0 else tr('Bytes saved:')) + ' ' + size(abs(saved))]
-        percent = f'{abs(saved) * 100 / original:.2f}%' if original and ok else tr('Not applicable (zero original size)')
-        lines.append((tr('Percentage increased:') if saved < 0 else tr('Percentage saved:')) + ' ' + percent)
-    elif ok:
-        lines += ['', tr('Size statistics unavailable: a published output size could not be read.')]
-    if not ok:
-        lines += ['', tr('No outputs were successfully published; size savings are not applicable.')]
-    if settings: lines += ['', tr('Compression settings:'), settings]
-    message = '\n'.join(lines)
-    details = '\n'.join(detail_lines)
-    if not (os.environ.get('DISPLAY') or os.environ.get('WAYLAND_DISPLAY')):
-        print(message + ('\n\n' + details if details else ''), file=sys.stderr)
-        return
-    from PySide6.QtCore import Qt
-    from PySide6.QtWidgets import QApplication, QMessageBox
-    app = QApplication.instance() or QApplication([])
-    dialog = QMessageBox()
-    dialog.setWindowTitle(tr('KIMng - Compression results'))
-    dialog.setTextFormat(Qt.PlainText)
-    dialog.setText(message)
-    if details: dialog.setDetailedText(details)
-    dialog.setIcon(QMessageBox.Warning if failed or cancelled or stopped else QMessageBox.Information)
-    dialog.exec()
-
-
-
-
-
-
 def build_batch_result(
     action, entries, sources, results,
     stopped=False, error=None,
+    *, statistics=None, settings_summary='',
 ):
     """Translate ordinary execution outcomes into a structured batch report."""
     groups = {
@@ -1162,6 +1094,12 @@ def build_batch_result(
         'excluded': 0,
         'groups': groups,
     }
+    if statistics:
+        report['statistics'] = [
+            (str(label), str(value)) for label, value in statistics
+        ]
+    if settings_summary:
+        report['settings_summary'] = str(settings_summary)
 
     observed = set()
 
@@ -1193,15 +1131,21 @@ def build_batch_result(
             report['failed'] += 1
             groups['failed'].append(detail)
 
+    accounted = set(observed)
+
     for source in sources:
-        if os.path.abspath(source) not in observed:
+        source_abs = os.path.abspath(source)
+        if source_abs not in accounted:
+            accounted.add(source_abs)
             report['unprocessed'] += 1
             groups['unprocessed'].append(str(source))
 
     for entry in entries:
-        if entry['status'] == 'change':
+        source_abs = os.path.abspath(entry['source'])
+        if entry['status'] == 'change' or source_abs in accounted:
             continue
 
+        accounted.add(source_abs)
         report['excluded'] += 1
 
         reason = (
@@ -1232,6 +1176,8 @@ def build_batch_result(
 
 def batch_result_heading(result):
     action = result['action']
+    if action == 'Compress':
+        action = 'Compression'
 
     if result['stopped'] or result['cancelled']:
         if result['failed']:
@@ -1288,6 +1234,36 @@ def batch_result_details(result):
             )
 
     return '\n\n'.join(sections)
+
+
+def batch_result_report_text(result, *, outputs=(), show_destinations=True):
+    """Format the complete structured batch report for Copy Report and headless logs."""
+    blocks = [batch_result_heading(result)]
+    blocks.append('\n'.join(
+        f'{label}: {count:,}' for label, count in batch_result_rows(result)
+    ))
+
+    stats = result.get('statistics') or ()
+    if stats:
+        blocks.append('\n'.join(f'{label}: {value}' for label, value in stats))
+
+    settings_summary = result.get('settings_summary') or ''
+    if settings_summary:
+        settings_heading = (
+            'Compression settings'
+            if result['action'] == 'Compress'
+            else 'Settings'
+        )
+        blocks.append(settings_heading + ':\n' + settings_summary)
+
+    if show_destinations and outputs:
+        blocks.append('Saved as:\n' + '\n'.join(str(p) for p in outputs))
+
+    details = batch_result_details(result)
+    if details:
+        blocks.append(details)
+
+    return '\n\n'.join(blocks)
 
 
 def published_batch_outputs(entries, results):
@@ -1421,19 +1397,14 @@ def present_batch_completion(
         return decision
 
     if not graphical:
-        print(batch_result_heading(report), file=sys.stderr)
-
-        for label, count in batch_result_rows(report):
-            print(f'{label}: {count}', file=sys.stderr)
-
-        if decision.show_destinations and outputs:
-            print('Saved as: ' + '; '.join(outputs), file=sys.stderr)
-
-        details = batch_result_details(report)
-
-        if details:
-            print(details, file=sys.stderr)
-
+        print(
+            batch_result_report_text(
+                report,
+                outputs=outputs,
+                show_destinations=decision.show_destinations,
+            ),
+            file=sys.stderr,
+        )
         return decision
 
     batch_result_dialog(
@@ -1496,11 +1467,10 @@ def batch_result_dialog(result, *, decision=None, outputs=()):
             'Processing was cancelled. '
             'Previously saved results have been kept.'
         )
+    elif result['failed'] and result['succeeded']:
+        explanation = 'Successfully saved results have been kept.'
     else:
-        explanation = (
-            'Review the results below. '
-            'Successfully saved results have been kept.'
-        )
+        explanation = ''
 
     message = QLabel(explanation)
     message.setTextFormat(Qt.PlainText)
@@ -1509,6 +1479,7 @@ def batch_result_dialog(result, *, decision=None, outputs=()):
         QSizePolicy.Preferred, QSizePolicy.Maximum
     )
     layout.addWidget(message)
+    message.setVisible(bool(explanation))
 
     counts = QFormLayout()
 
@@ -1517,8 +1488,40 @@ def batch_result_dialog(result, *, decision=None, outputs=()):
         number.setTextInteractionFlags(Qt.TextSelectableByMouse)
         counts.addRow(label + ':', number)
 
+    for label, value in result.get('statistics') or ():
+        stat_label = QLabel(str(value))
+        stat_label.setTextFormat(Qt.PlainText)
+        stat_label.setWordWrap(True)
+        stat_label.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        counts.addRow(label + ':', stat_label)
+
     counts.setFormAlignment(Qt.AlignTop | Qt.AlignLeft)
     layout.addLayout(counts)
+
+    settings_summary = result.get('settings_summary') or ''
+    if settings_summary:
+        settings_heading = QLabel(
+            'Compression settings'
+            if result['action'] == 'Compress'
+            else 'Settings'
+        )
+        heading_font = settings_heading.font()
+        heading_font.setBold(True)
+        settings_heading.setFont(heading_font)
+        settings_heading.setSizePolicy(
+            QSizePolicy.Preferred, QSizePolicy.Maximum
+        )
+        layout.addWidget(settings_heading)
+
+        settings_label = QLabel(settings_summary)
+        settings_label.setTextFormat(Qt.PlainText)
+        settings_label.setWordWrap(True)
+        settings_label.setSizePolicy(
+            QSizePolicy.Preferred, QSizePolicy.Maximum
+        )
+        settings_label.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        layout.addWidget(settings_label)
+        dialog.settings_label = settings_label
 
     if (
         decision is not None
@@ -1527,8 +1530,16 @@ def batch_result_dialog(result, *, decision=None, outputs=()):
     ):
         destinations = QPlainTextEdit()
         destinations.setReadOnly(True)
+        destinations.setLineWrapMode(QPlainTextEdit.NoWrap)
         destinations.setPlainText('\n'.join(outputs))
-        destinations.setMinimumHeight(90)
+        line_height = destinations.fontMetrics().lineSpacing()
+        visible_lines = min(6, max(2, len(outputs)))
+        destinations.setMinimumHeight(
+            line_height * visible_lines
+            + destinations.horizontalScrollBar().sizeHint().height()
+            + destinations.frameWidth() * 2
+            + 12
+        )
         destinations.setSizePolicy(
             QSizePolicy.Expanding, QSizePolicy.Expanding
         )
@@ -1608,15 +1619,29 @@ def batch_result_dialog(result, *, decision=None, outputs=()):
         )
     )
 
+    dialog.copy_report_button = QPushButton('Copy Report')
+    dialog.copy_report_button.setAutoDefault(False)
+    dialog.copy_report_button.clicked.connect(
+        lambda: QApplication.clipboard().setText(
+            batch_result_report_text(
+                result,
+                outputs=outputs,
+                show_destinations=bool(
+                    outputs and (decision is None or decision.show_destinations)
+                ),
+            )
+        )
+    )
+
     button_row.addWidget(dialog.details_button)
     button_row.addWidget(copy)
+    button_row.addWidget(dialog.copy_report_button)
     button_row.addStretch()
 
     buttons = QDialogButtonBox(QDialogButtonBox.Close)
     buttons.rejected.connect(dialog.reject)
     button_row.addWidget(buttons)
 
-    layout.addStretch(1)
     layout.addLayout(button_row)
 
     def expand(opened):

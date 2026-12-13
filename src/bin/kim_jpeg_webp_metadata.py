@@ -82,9 +82,10 @@ def validate_jpeg_scan(data, start):
     pos = start
 
     while pos < len(data):
-        if data[pos] != 0xff:
-            pos += 1
-            continue
+        pos = data.find(b'\xff', pos)
+
+        if pos < 0:
+            break
 
         marker_start = pos
 

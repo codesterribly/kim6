@@ -12,7 +12,6 @@ import os
 from pathlib import Path
 import re
 import sys
-import tempfile
 
 from kim_diagnostics import (
     require_action_dependencies,
@@ -24,7 +23,7 @@ from kim_image_encoding import (
     run_reviewed_image_batch,
     verify_image_approval_against_request,
 )
-from kim_preview import build_resize_records
+from kim_preview import FrameInspectionCache, build_resize_records
 from kim_process import (
     has_apng_control_chunk,
     open_inspection_fd,
@@ -130,13 +129,13 @@ def _open_resize_settings(
     preset_percent: str = "",
     resume_geometry: str = "",
     resume_filter: str = "",
-    cache_dir: str | None = None,
+    frame_cache: FrameInspectionCache | None = None,
 ) -> tuple[str, str] | None:
     """Open ActionDialog('resize') with optional preset or resumed geometry."""
     from PySide6.QtWidgets import QDialog
     from kim_action_dialog import ActionDialog
 
-    dialog = ActionDialog("resize", files, cache_dir=cache_dir)
+    dialog = ActionDialog("resize", files, frame_cache=frame_cache)
     if preset_size:
         m = _SIZE_RE.fullmatch(preset_size)
         if not m:
@@ -279,26 +278,25 @@ def run_resize_controller(argv: list[str]) -> int:
 
     approved_plan: dict | None = None
 
-    # Local frame/geometry inspection cache shared across Settings, Review,
-    # and any Back-to-Settings hops.
-    with tempfile.TemporaryDirectory(prefix="kim-resize-cache.") as cache_dir:
-        os.chmod(cache_dir, 0o700)
-
+    # Invocation-private in-memory frame inspection cache shared across
+    # Settings, Review, and any Back-to-Settings hops.
+    frame_cache = FrameInspectionCache()
+    try:
         if req["used_flags"]:
             try:
                 if req["custom"]:
-                    chosen = _open_resize_settings(files, cache_dir=cache_dir)
+                    chosen = _open_resize_settings(files, frame_cache=frame_cache)
                 elif req["custom_percent"]:
                     chosen = _open_resize_settings(
-                        files, preset_percent="50", cache_dir=cache_dir
+                        files, preset_percent="50", frame_cache=frame_cache
                     )
                 elif req["percent"]:
                     chosen = _open_resize_settings(
-                        files, preset_percent=req["percent"], cache_dir=cache_dir
+                        files, preset_percent=req["percent"], frame_cache=frame_cache
                     )
                 else:
                     chosen = _open_resize_settings(
-                        files, preset_size=req["scale"], cache_dir=cache_dir
+                        files, preset_size=req["scale"], frame_cache=frame_cache
                     )
             except ValueError as exc:
                 show_action_error("KIMng - Resize", str(exc))
@@ -322,7 +320,7 @@ def run_resize_controller(argv: list[str]) -> int:
             outcome = resize_output_review(
                 records,
                 seeds,
-                cache_dir,
+                frame_cache,
                 destination,
                 geometry,
                 resize_filter,
@@ -343,7 +341,7 @@ def run_resize_controller(argv: list[str]) -> int:
                         files,
                         resume_geometry=geometry,
                         resume_filter=resize_filter,
-                        cache_dir=cache_dir,
+                        frame_cache=frame_cache,
                     )
                 except ValueError as exc:
                     show_action_error("KIMng - Resize", str(exc))
@@ -354,6 +352,8 @@ def run_resize_controller(argv: list[str]) -> int:
                 continue
 
             return 130
+    finally:
+        frame_cache.clear()
 
     if destination:
         if not (Path(destination).is_dir() and os.access(destination, os.W_OK | os.X_OK)):
@@ -373,19 +373,17 @@ def run_resize_controller(argv: list[str]) -> int:
         "destination": destination,
     }
     try:
-        verify_image_approval_against_request(approved_plan, expected_request)
+        return run_reviewed_image_batch(
+            approved_plan,
+            "resize",
+            expected_request=expected_request,
+        )
     except (OSError, ValueError) as exc:
         show_action_error(
             "KIMng - Resize",
             f"Invalid Resize approval: {exc}\n\nNo images were changed.",
         )
         return 1
-
-    return run_reviewed_image_batch(
-        approved_plan,
-        "resize",
-        expected_request=expected_request,
-    )
 
 
 def main(argv: list[str] | None = None) -> int:

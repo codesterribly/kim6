@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QPushButton,
     QRadioButton,
+    QSizePolicy,
     QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
@@ -261,9 +262,15 @@ def run_compression_review(
     dialog.setWindowTitle(review_title("Compress"))
     layout = QVBoxLayout(dialog)
 
-    count = len(records)
-    noun = "image" if count == 1 else "images"
-    layout.addWidget(QLabel(f"{count} eligible {noun}"))
+    eligible_count = sum(record[2] != "Excluded" for record in records)
+    excluded_count = sum(record[2] == "Excluded" for record in records)
+    noun = "image" if eligible_count == 1 else "images"
+    heading_text = f"{eligible_count} eligible {noun}"
+    if excluded_count:
+        heading_text += f" ({excluded_count} excluded)"
+    heading_label = QLabel(heading_text)
+    heading_label.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Maximum)
+    layout.addWidget(heading_label)
 
     create = QRadioButton(
         "Create new files (originals untouched)"
@@ -322,7 +329,7 @@ def run_compression_review(
     vertical.setSectionResizeMode(QHeaderView.Fixed)
     vertical.setDefaultSectionSize(60)
 
-    fit_review_rows(table)
+    fit_review_rows(table, expandable=True, resize_rows=False)
 
     # Shared row fitting may choose text-only row heights.
     # Compression has original thumbnails in its inventory; QHeaderView.Fixed
@@ -330,8 +337,10 @@ def run_compression_review(
     vertical.setMinimumSectionSize(56)
     vertical.setDefaultSectionSize(56)
 
-    # The inventory must remain scrollable when the comparison
-    # panes and other controls consume the available height.
+    # Allow the inventory to absorb available vertical space when the dialog is
+    # enlarged or maximized while keeping a compact minimum for splitter drags.
+    table.setMaximumHeight(16777215)
+    table.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
     table.setMinimumHeight(
         table.horizontalHeader().height()
         + min(2, table.rowCount()) * 56
@@ -448,6 +457,7 @@ def run_compression_review(
 
     details_button = QPushButton("Show details")
     details_button.setAutoDefault(False)
+    details_button.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
     details_button.setMinimumHeight(
         details_button.sizeHint().height()
     )
@@ -456,11 +466,12 @@ def run_compression_review(
     details = QLabel()
     details.setWordWrap(True)
     details.setTextFormat(Qt.PlainText)
+    details.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Maximum)
     details.setTextInteractionFlags(
         Qt.TextSelectableByMouse
     )
     details.hide()
-    inventory_layout.addWidget(details)
+    inventory_layout.addWidget(details, 0)
 
     def toggle_details():
         visible = not details.isVisible()
@@ -515,12 +526,14 @@ def run_compression_review(
 
     statistics = QLabel("Estimated size change: calculating…")
     statistics.setWordWrap(True)
+    statistics.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Maximum)
     layout.addWidget(statistics)
 
     preview_note = QLabel(
         "Selected-image preview. Final size may vary."
     )
     preview_note.setWordWrap(True)
+    preview_note.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Maximum)
     layout.addWidget(preview_note)
 
     blocked = sum(record[2] == "Blocked" for record in records)
@@ -539,7 +552,14 @@ def run_compression_review(
     preview_request = [None]
     summary = QLabel()
     summary.setWordWrap(True)
+    summary.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Maximum)
     layout.addWidget(summary)
+
+    dialog.table = table
+    dialog.details_button = details_button
+    dialog.details = details
+    dialog.review_splitter = review_splitter
+    dialog.canvases = tuple(canvases)
 
     def display_size(value):
         if value >= 1024**2:
@@ -641,6 +661,9 @@ def run_compression_review(
 
     def update_summary():
         blocked_total = blocked + len(errors)
+        excluded_total = sum(
+            record[2] == "Excluded" for record in records
+        )
         skipped = sum(
             record[2] == "Skipped" and index not in errors
             for index, record in enumerate(records)
@@ -654,6 +677,9 @@ def run_compression_review(
 
         if skipped:
             message += f"; {skipped} Skipped"
+
+        if excluded_total:
+            message += f"; {excluded_total} Excluded"
 
         if blocked_total:
             message += f"; {blocked_total} Blocked"
@@ -935,7 +961,9 @@ def run_compression_review(
         nonlocal plan_error
         if not apply.isEnabled():
             return
-        for index, (source, _, _, _, source_identity) in enumerate(records):
+        for index, (source, _, status, _, source_identity) in enumerate(records):
+            if status == "Excluded":
+                continue
             try:
                 check_source(Path(source), source_identity)
             except (OSError, ValueError) as error:

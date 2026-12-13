@@ -81,6 +81,7 @@ class CompressionItemResult:
     output_bytes: int | None = None
     used_artifact: bool = False
     durability_warning: str = ""
+    unprocessed: bool = False
 
 
 @dataclass
@@ -464,6 +465,7 @@ def check_compression_eligibility(
     env: dict[str, str] | None = None,
     timeout: int = 60,
     observed_format=None,
+    observe_auxiliary=None,
 ) -> tuple[str, int, int]:
     """Shared headless eligibility & format inspection boundary (R02, R03).
 
@@ -546,12 +548,17 @@ def check_compression_eligibility(
             verify_raster_transform_input(source, coder)
 
         if coder == "JPEG":
-            _verify_jpeg_has_no_auxiliary_payload(
+            has_mpf = []
+            sef_suffix = _verify_jpeg_has_no_auxiliary_payload(
                 stream.fileno(),
                 info.st_size,
                 allow_descriptive_sef=True,
-                observe_dependent_mpf=lambda data, observation: None,
+                observe_dependent_mpf=lambda data, observation: has_mpf.append(True),
             )
+            if observe_auxiliary is not None:
+                observe_auxiliary(bool(sef_suffix or has_mpf))
+        elif observe_auxiliary is not None:
+            observe_auxiliary(False)
 
         if source_token(os.fstat(stream.fileno())) != token:
             raise ValueError("Source changed during compression inspection")
@@ -842,6 +849,88 @@ def _stage_filename(target: Path) -> str:
     return f"output{ext}"
 
 
+_LARGE_AVIF_PIXELS = 12_000_000
+
+
+def _compression_concurrency_budget(entries: list[dict]) -> tuple[dict, int | None]:
+    """Compute resource-aware concurrency and encoder-thread limits for Compression."""
+    from kim_process import derivative_worker_budget
+
+    checkpoint()
+
+    try:
+        requested = int(os.environ.get("KIMNG_BATCH_WORKERS", "4"))
+    except ValueError:
+        requested = 1
+    requested = max(1, min(4, requested))
+
+    change_entries = [
+        entry for entry in entries
+        if entry.get("status") == "change" and entry.get("target")
+    ]
+
+    eligible = len(change_entries) > 1
+    has_large_avif = False
+
+    if eligible:
+        for entry in change_entries:
+            checkpoint()
+            facts = entry.get("preview_source")
+            if (
+                entry.get("publication") != "create"
+                or not isinstance(facts, dict)
+                or facts.get("format") not in SUPPORTED_FORMATS
+                or type(facts.get("width")) is not int
+                or type(facts.get("height")) is not int
+                or facts["width"] <= 0
+                or facts["height"] <= 0
+                or facts.get("frames") != 1
+                or facts.get("animated") is not False
+                or entry.get("auxiliary_preservation") is True
+            ):
+                eligible = False
+                break
+
+            fmt = facts["format"]
+            if fmt == "AVIF" and facts["width"] * facts["height"] > _LARGE_AVIF_PIXELS:
+                has_large_avif = True
+            elif fmt == "JPEG" and entry.get("auxiliary_preservation") is not False:
+                # Conservative sequential fallback whenever authoritative JPEG
+                # auxiliary classification was not carried from inspection.
+                eligible = False
+                break
+
+    effective_requested = (
+        min(requested, 2) if (eligible and has_large_avif) else requested
+    )
+
+    budget = derivative_worker_budget(
+        change_entries,
+        effective_requested if eligible else 1,
+    )
+    if not eligible and requested > 1:
+        budget["reason"] = "Compression path remains sequential"
+    budget["requested_workers"] = requested
+    workers = budget["workers"]
+
+    try:
+        encoder_threads = int(
+            os.environ.get(
+                "KIMNG_ENCODER_THREADS",
+                "2" if workers > 1 else "0",
+            )
+        )
+    except ValueError:
+        encoder_threads = 0
+
+    encoder_threads = (
+        max(1, min(32, encoder_threads))
+        if encoder_threads > 0 and eligible
+        else None
+    )
+    return budget, encoder_threads
+
+
 def execute_compression(
     approved_plan: dict,
     artifact_cache: ArtifactCache | None = None,
@@ -860,6 +949,14 @@ def execute_compression(
     Never launches dialogs, allocates new filenames, changes settings,
     or refreshes source identities.
     """
+    from contextvars import copy_context
+    from threading import Lock
+    from kim_process import (
+        cancelled as processing_cancelled,
+        encoder_thread_context,
+        ordered_inspections,
+    )
+
     if approved_plan.get("operation") != "compress":
         raise ValueError("Expected an approved compression plan")
 
@@ -885,8 +982,10 @@ def execute_compression(
     def _is_cancelled() -> bool:
         return bool(cancelled is not None and cancelled())
 
-    def _record(item: CompressionItemResult) -> None:
+    def _record(item: CompressionItemResult, *, notify: bool = True) -> None:
         batch.results.append(item)
+        if item.format_name and item.format_name not in batch.formats_used:
+            batch.formats_used.append(item.format_name)
         if item.status == "ok":
             batch.ok += 1
             if item.output_bytes is not None:
@@ -901,66 +1000,89 @@ def execute_compression(
             batch.cancelled += 1
         elif item.status == "skipped":
             batch.skipped += 1
-        if on_item_done is not None:
+        if notify and on_item_done is not None:
             on_item_done(item)
 
-    for index, entry in enumerate(entries, start=1):
+    def _finish_cancelled() -> CompressionBatchResult:
+        batch.stopped = True
+        for remaining in entries:
+            _record(
+                CompressionItemResult(
+                    source=remaining["source"],
+                    target=remaining.get("target", ""),
+                    status="skipped",
+                    unprocessed=True,
+                )
+            )
+        batch.settings_summary = _format_settings_summary(
+            options,
+            batch.formats_used,
+            preset_label=preset_label,
+            preset_adjusted=preset_adjusted,
+        )
+        return batch
+
+    if _is_cancelled():
+        return _finish_cancelled()
+
+    try:
+        with inspection_context(cancelled=_is_cancelled):
+            checkpoint()
+            budget, encoder_threads = _compression_concurrency_budget(entries)
+            checkpoint()
+    except ProcessCancelled:
+        return _finish_cancelled()
+
+    workers = budget["workers"]
+    publication_lock = Lock()
+    serial_progress = progress if workers == 1 else None
+
+    def _execute_entry(
+        index: int,
+        entry: dict,
+        *,
+        serial_progress: Callable[[int, int, str, str], None] | None,
+        active_cancel: Callable[[], bool],
+    ) -> CompressionItemResult:
         source_str = entry["source"]
         target_str = entry.get("target", "")
         source_path = Path(source_str)
         target_path = Path(target_str)
 
-        if _is_cancelled():
-            batch.stopped = True
-            for remaining in entries[index - 1:]:
-                _record(
-                    CompressionItemResult(
-                        source=remaining["source"],
-                        target=remaining.get("target", ""),
-                        status="skipped",
-                    )
-                )
-            break
-
-        if progress is not None:
-            progress(index, total, source_str, "Inspecting source")
+        if serial_progress is not None:
+            serial_progress(index, total, source_str, "Inspecting source")
 
         if entry.get("status") == "skip":
-            _record(
-                CompressionItemResult(
-                    source=source_str,
-                    target="",
-                    status="skipped",
-                    error=entry.get("skip_reason", ""),
-                )
+            return CompressionItemResult(
+                source=source_str,
+                target="",
+                status="skipped",
+                error=entry.get("skip_reason", ""),
             )
-            continue
 
         if entry.get("status") != "change" or not target_str:
-            _record(
-                CompressionItemResult(
-                    source=source_str,
-                    target=target_str,
-                    status="failed",
-                    error="Entry is not approved for compression",
-                )
+            return CompressionItemResult(
+                source=source_str,
+                target=target_str,
+                status="failed",
+                error="Entry is not approved for compression",
             )
-            continue
 
         expected_token = tuple(entry["identity"][:5])
         original_bytes = int(expected_token[2])
         source_mode = stat.S_IMODE(int(entry["identity"][5]))
         published = None
+        coder = ""
 
         try:
             with inspection_context(
                 progress=(
-                    (lambda msg, idx=index, src=source_str: progress(idx, total, src, msg))
-                    if progress is not None
+                    (lambda msg, idx=index, src=source_str: serial_progress(idx, total, src, msg))
+                    if serial_progress is not None
                     else None
                 ),
-                cancelled=_is_cancelled,
-            ), ExitStack() as staging:
+                cancelled=active_cancel,
+            ), encoder_thread_context(encoder_threads), ExitStack() as staging:
                 verify_entry(entry)
                 checkpoint()
 
@@ -982,8 +1104,6 @@ def execute_compression(
                             source_path, expected_token
                         )
                     )
-                if coder not in batch.formats_used:
-                    batch.formats_used.append(coder)
 
                 verify_entry(entry)
                 checkpoint()
@@ -1029,15 +1149,17 @@ def execute_compression(
 
                 report_stage("Writing / publishing output")
                 durability_warning = ""
-                try:
-                    if entry.get("publication") != "create":
-                        raise ValueError(
-                            "Overwrite publication is temporarily unavailable pending safe overwrite publication support."
-                        )
-                    publish_reviewed_derivative(entry, stage_path)
-                except PostPublicationDurabilityError as exc:
-                    # Publication already succeeded irreversibly; record as committed with warning (R11).
-                    durability_warning = str(exc)
+                with publication_lock:
+                    checkpoint()
+                    try:
+                        if entry.get("publication") != "create":
+                            raise ValueError(
+                                "Overwrite publication is temporarily unavailable pending safe overwrite publication support."
+                            )
+                        publish_reviewed_derivative(entry, stage_path)
+                    except PostPublicationDurabilityError as exc:
+                        # Publication already succeeded irreversibly; record as committed with warning (R11).
+                        durability_warning = str(exc)
 
                 published = CompressionItemResult(
                     source=source_str,
@@ -1051,43 +1173,100 @@ def execute_compression(
                 )
 
         except ProcessCancelled:
-            batch.stopped = True
-            _record(
-                CompressionItemResult(
-                    source=source_str,
-                    target=target_str,
-                    status="cancelled",
-                )
+            if published is not None:
+                return published
+            return CompressionItemResult(
+                source=source_str,
+                target=target_str,
+                status="cancelled",
+                format_name=coder,
             )
-            for remaining in entries[index:]:
-                _record(
-                    CompressionItemResult(
-                        source=remaining["source"],
-                        target=remaining.get("target", ""),
-                        status="skipped",
-                    )
-                )
-            break
         except Exception as exc:
             if published is None:
-                outcome = CompressionItemResult(
+                if active_cancel():
+                    return CompressionItemResult(
+                        source=source_str,
+                        target=target_str,
+                        status="cancelled",
+                        format_name=coder,
+                    )
+                return CompressionItemResult(
                     source=source_str,
                     target=target_str,
                     status="failed",
+                    format_name=coder,
                     error=str(exc),
                 )
-            else:
-                warning = f"Output published, but stage cleanup failed: {exc}"
-                outcome = replace(
-                    published,
-                    durability_warning="\n".join(
-                        filter(None, (published.durability_warning, warning))
-                    ),
-                )
-        else:
-            outcome = published
+            warning = f"Output published, but stage cleanup failed: {exc}"
+            return replace(
+                published,
+                durability_warning="\n".join(
+                    filter(None, (published.durability_warning, warning))
+                ),
+            )
+        return published
 
-        _record(outcome)
+    if workers > 1 and progress is not None:
+        progress(
+            0,
+            total,
+            "",
+            f"Compressing images concurrently ({workers} workers)",
+        )
+
+    def _worker_task(item: tuple[int, dict]) -> tuple[int, CompressionItemResult]:
+        index, entry = item
+        parent_context = copy_context()
+
+        def _active_cancel() -> bool:
+            return bool(parent_context.run(processing_cancelled))
+
+        return index, _execute_entry(
+            index,
+            entry,
+            serial_progress=serial_progress,
+            active_cancel=_active_cancel,
+        )
+
+    indexed_results: dict[int, CompressionItemResult] = {}
+
+    with inspection_context(cancelled=_is_cancelled):
+        with ordered_inspections(
+            _worker_task,
+            enumerate(entries, start=1),
+            workers=workers,
+            settle_started=True,
+            completion_order=workers > 1,
+        ) as outcomes:
+            for index, outcome in outcomes:
+                indexed_results[index] = outcome
+                if outcome.status == "cancelled":
+                    batch.stopped = True
+                if workers > 1 and progress is not None:
+                    progress(
+                        len(indexed_results),
+                        total,
+                        "",
+                        f"Compressing images concurrently ({workers} workers)",
+                    )
+                if on_item_done is not None:
+                    on_item_done(outcome)
+
+    if len(indexed_results) < total and _is_cancelled():
+        batch.stopped = True
+
+    for index, entry in enumerate(entries, start=1):
+        if index in indexed_results:
+            _record(indexed_results[index], notify=False)
+        else:
+            skipped = CompressionItemResult(
+                source=entry["source"],
+                target=entry.get("target", ""),
+                status="skipped",
+                error=entry.get("skip_reason", "") if entry.get("status") == "skip" else "",
+                unprocessed=True,
+            )
+            _record(skipped, notify=True)
 
     batch.settings_summary = _format_settings_summary(
         options,

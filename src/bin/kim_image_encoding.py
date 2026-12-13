@@ -5,7 +5,9 @@ from functools import cache
 from pathlib import Path
 import re
 import stat
+import subprocess
 import sys
+from types import MappingProxyType
 
 
 _CODER = re.compile(r"[A-Za-z0-9][A-Za-z0-9_+-]*\*?")
@@ -15,8 +17,16 @@ _MODE = re.compile(r"[r-][w-][+-]")
 class FormatRegistry:
     """Interpret exact coder permissions from either ImageMagick listing layout."""
 
+    __slots__ = ("_modes",)
+
     def __init__(self, modes):
-        self._modes = modes
+        object.__setattr__(self, "_modes", MappingProxyType(dict(modes)))
+
+    def __setattr__(self, name, value):
+        raise AttributeError("FormatRegistry is immutable")
+
+    def __delattr__(self, name):
+        raise AttributeError("FormatRegistry is immutable")
 
     @classmethod
     def parse(cls, listing):
@@ -43,6 +53,101 @@ class FormatRegistry:
         mode = self._modes.get(coder.upper())
         position = {"read": 0, "write": 1}.get(operation)
         return mode is not None and position is not None and mode[position] != "-"
+
+
+MAGICK_CAPABILITY_ENV_KEYS = (
+    "MAGICK_CODER_FILTER_PATH",
+    "MAGICK_CODER_MODULE_PATH",
+    "MAGICK_CONFIGURE_PATH",
+    "MAGICK_HOME",
+)
+
+def magick_backend_identity():
+    """Return verified ImageMagick executable + configuration identity, or None.
+
+    Limitations: captures executable stat identity and MAGICK_CONFIGURE_PATH /
+    MAGICK_CODER_* / MAGICK_HOME env vars; in-place edits to system-wide
+    policy.xml without changing those env vars are not auto-invalidated.
+    """
+    from kim_process import backend_executable_identity
+
+    return backend_executable_identity(
+        "magick", env_keys=MAGICK_CAPABILITY_ENV_KEYS
+    )
+
+
+def magick_format_listing(*, timeout=15):
+    """Return (raw_listing, FormatRegistry) cached per verified ImageMagick backend.
+
+    Raises ValueError if ImageMagick is unavailable or probing fails; failed
+    or cancelled probes are never cached.
+    """
+    import kim_process
+
+    kim_process.checkpoint()
+    backend = magick_backend_identity()
+    if backend is None:
+        raise ValueError("ImageMagick is unavailable")
+
+    def probe():
+        result = kim_process.run_process(
+            [backend[0], "-list", "format"],
+            text=True,
+            timeout=timeout,
+        )
+        if result.returncode != 0:
+            raise ValueError("ImageMagick format capabilities could not be queried.")
+        listing = result.stdout or ""
+        registry = FormatRegistry.parse(listing)
+        if not registry._modes:
+            raise ValueError("ImageMagick format listing was empty or malformed.")
+        return listing, registry
+
+    return kim_process._MAGICK_FORMAT_CACHE.get_or_probe(
+        backend,
+        probe,
+        revalidate=lambda: magick_backend_identity() == backend,
+    )
+
+
+def magick_format_registry(*, timeout=15):
+    """Return the parsed FormatRegistry for the active ImageMagick backend."""
+    _, registry = magick_format_listing(timeout=timeout)
+    return registry
+
+
+def magick_native_quantum_supported(*, timeout=10):
+    """Return whether ImageMagick is Q16 non-HDRI, cached per verified backend."""
+    import kim_process
+
+    kim_process.checkpoint()
+    backend = magick_backend_identity()
+    if backend is None:
+        return False
+
+    def probe():
+        result = kim_process.run_process(
+            [backend[0], "-version"],
+            timeout=timeout,
+        )
+        if result.returncode != 0:
+            raise ValueError("ImageMagick version query failed")
+        version = result.stdout.decode("ascii", errors="replace")
+        return (
+            re.search(r"\bQ16\b", version) is not None
+            and "HDRI" not in version
+        )
+
+    try:
+        return kim_process._MAGICK_QUANTUM_CACHE.get_or_probe(
+            backend,
+            probe,
+            revalidate=lambda: magick_backend_identity() == backend,
+        )
+    except kim_process.ProcessCancelled:
+        raise
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return False
 
 
 # Keys are the runtime schema. Values and profile precedence come from the table.
@@ -2932,9 +3037,11 @@ def encode_verified_conversion(
 
 
     stage("Validating source image")
+    need_orientation = coder in ("AVIF", "HEIC", "JXL")
     source_records = inspect_protected_image(
         source,
         expected_identity,
+        include_orientation=need_orientation,
         timeout=timeout,
     )
 
@@ -2943,7 +3050,11 @@ def encode_verified_conversion(
             "Ordinary conversion requires one source frame"
         )
 
-    input_format, width, height = source_records[0]
+    if need_orientation:
+        input_format, width, height, source_orientation = source_records[0]
+    else:
+        input_format, width, height = source_records[0]
+        source_orientation = "Undefined"
 
     if (
         format_class(input_format) not in ORDINARY_CONVERSION_CODERS
@@ -2988,18 +3099,8 @@ def encode_verified_conversion(
     output_dimensions = expected_dimensions
 
     if coder in ("AVIF", "HEIC"):
-        oriented = inspect_protected_image(
-            source,
-            expected_identity,
-            include_orientation=True,
-            timeout=timeout,
-        )
-
-        if len(oriented) != 1 or oriented[0][1:3] != expected_dimensions:
-            raise ValueError("Source orientation inspection changed.")
-
         output_dimensions = conversion_output_geometry(
-            width, height, coder, oriented[0][3]
+            width, height, coder, source_orientation
         )
 
     if (
@@ -3071,34 +3172,23 @@ def encode_verified_conversion(
         )
 
         if color_eligible:
-            oriented = inspect_protected_image(
-                source,
-                expected_identity,
-                include_orientation=True,
-                timeout=timeout,
+            orientation_codes = {
+                "Undefined": 1,
+                "TopLeft": 1,
+                "TopRight": 2,
+                "BottomRight": 3,
+                "BottomLeft": 4,
+                "LeftTop": 5,
+                "RightTop": 6,
+                "RightBottom": 7,
+                "LeftBottom": 8,
+            }
+
+            direct_jpeg_observation = (
+                *expected_dimensions,
+                orientation_codes[source_orientation],
+                expected_channels,
             )
-
-            if (
-                len(oriented) == 1
-                and oriented[0][1:3] == expected_dimensions
-            ):
-                orientation_codes = {
-                    "Undefined": 1,
-                    "TopLeft": 1,
-                    "TopRight": 2,
-                    "BottomRight": 3,
-                    "BottomLeft": 4,
-                    "LeftTop": 5,
-                    "RightTop": 6,
-                    "RightBottom": 7,
-                    "LeftBottom": 8,
-                }
-
-                direct_jpeg_observation = (
-                    *expected_dimensions,
-                    orientation_codes[oriented[0][3]],
-                    expected_channels,
-                )
 
     stage("Encoding output image")
 
@@ -3956,6 +4046,8 @@ def _encode_specialized_still(entry, destination, config, *, timeout=180):
     is_svg = source_format == "SVG"
     is_psd = bool(entry.get("psd"))
 
+    orientation = "Undefined"
+
     if is_svg:
         pixels, pixel_identity = _prepare_svg_raster(
             source, expected, expected_dims, destination.parent
@@ -3965,12 +4057,19 @@ def _encode_specialized_still(entry, destination, config, *, timeout=180):
             source, expected, destination.parent
         )
     else:
+        need_orientation = output_class in ("AVIF", "HEIC")
         source_records = inspect_protected_image(
-            source, expected, timeout=timeout
+            source,
+            expected,
+            include_orientation=need_orientation,
+            timeout=timeout,
         )
         if len(source_records) != 1:
             raise ValueError("Specialized still conversion requires one source frame.")
-        actual_in_fmt, width, height = source_records[0]
+        if need_orientation:
+            actual_in_fmt, width, height, orientation = source_records[0]
+        else:
+            actual_in_fmt, width, height = source_records[0]
         actual_format = format_class(actual_in_fmt)
 
         if actual_format != source_format:
@@ -3982,9 +4081,7 @@ def _encode_specialized_still(entry, destination, config, *, timeout=180):
         verify_still_container(source, expected, actual_format)
         check_source(source, expected)
 
-    orientation = "Undefined"
-
-    if output_class in ("AVIF", "HEIC"):
+    if output_class in ("AVIF", "HEIC") and (is_svg or is_psd):
         records = inspect_protected_image(
             pixels,
             pixel_identity,
@@ -5225,21 +5322,49 @@ def encode_resized_image(
         raise ValueError("Animated PNG cannot be resized safely")
 
     stage("Inspecting source frames")
-    inspected = inspect_image_source(
-        source, identity,
-        fields=fmt,
-        full_decode=True,
-        operand=operand,
-    )
-    if inspected.returncode and suffix in {"TGA", "ICB", "VDA", "VST"}:
-        operand = "TGA:-"
+    qualified_header_coders = ("JPEG", "PNG", "WEBP")
+    deferred_full_decode = False
+    originals = None
+
+    if (
+        expected_format in qualified_header_coders
+        and hdr_authorization is None
+    ):
+        header_inspected = inspect_image_source(
+            source, identity,
+            fields=fmt,
+            full_decode=False,
+            operand=operand,
+        )
+        if header_inspected.returncode == 0 and not header_inspected.stderr:
+            try:
+                candidate = _decode_raster_frame_records(header_inspected)
+            except ValueError:
+                candidate = None
+            if (
+                candidate is not None
+                and len(candidate) == 1
+                and candidate[0][0] == expected_format
+            ):
+                originals = candidate
+                deferred_full_decode = True
+
+    if originals is None:
         inspected = inspect_image_source(
             source, identity,
             fields=fmt,
             full_decode=True,
             operand=operand,
         )
-    originals = _decode_raster_frame_records(inspected)
+        if inspected.returncode and suffix in {"TGA", "ICB", "VDA", "VST"}:
+            operand = "TGA:-"
+            inspected = inspect_image_source(
+                source, identity,
+                fields=fmt,
+                full_decode=True,
+                operand=operand,
+            )
+        originals = _decode_raster_frame_records(inspected)
     source_format = originals[0][0]
     expected_format = expected_format or source_format
     dependent = None
@@ -5296,6 +5421,26 @@ def encode_resized_image(
             source,
             geometry,
         )
+
+    if deferred_full_decode and (
+        primary_jpeg
+        or (auxiliary is not None and auxiliary[0] != "ordinary")
+        or (auxiliary is not None and auxiliary[0] == "ordinary" and bool(auxiliary[2]))
+    ):
+        inspected = inspect_image_source(
+            source, identity,
+            fields=fmt,
+            full_decode=True,
+            operand=operand,
+        )
+        full_originals = _decode_raster_frame_records(inspected)
+        if full_originals != originals:
+            raise ValueError(
+                "Full source decode differs from header observation"
+            )
+        originals = full_originals
+        source_format = originals[0][0]
+        deferred_full_decode = False
 
     if auxiliary is not None and auxiliary[0] == "hdr":
         import tempfile
@@ -5588,7 +5733,7 @@ def encode_resized_image(
             ["magick", operand, *options, "-resize", geometry,
              "-format", r"%w %h\n", "-write", "info:", output],
         )
-    if result.returncode:
+    if result.returncode or (deferred_full_decode and result.stderr.strip()):
         raise ValueError("ImageMagick could not resize the image")
     dimensions = result.stdout.decode("ascii").splitlines()
 
@@ -5868,6 +6013,82 @@ def require_create_only_image_plan(plan, operation):
             )
 
 
+def _freeze_approval_value(value):
+    """Recursively freeze approval containers into immutable views."""
+    from collections.abc import Mapping
+    from types import MappingProxyType
+
+    if isinstance(value, Mapping):
+        return MappingProxyType(
+            {k: _freeze_approval_value(v) for k, v in value.items()}
+        )
+    if isinstance(value, list):
+        return tuple(_freeze_approval_value(v) for v in value)
+    if isinstance(value, tuple):
+        return tuple(_freeze_approval_value(v) for v in value)
+    if isinstance(value, (set, frozenset)):
+        return frozenset(_freeze_approval_value(v) for v in value)
+    return value
+
+
+def _thaw_approval_value(value):
+    """Materialize a private mutable copy of a frozen approval structure."""
+    from collections.abc import Mapping
+
+    if isinstance(value, Mapping):
+        return {k: _thaw_approval_value(v) for k, v in value.items()}
+    if isinstance(value, tuple):
+        return [_thaw_approval_value(v) for v in value]
+    return value
+
+
+class ValidatedImageApproval:
+    """Immutable snapshot produced by verify_image_approval_against_request."""
+
+    __slots__ = (
+        "operation",
+        "plan",
+        "expected_request",
+        "conversion_categories",
+    )
+
+    def __init__(
+        self,
+        operation,
+        plan,
+        expected_request,
+        *,
+        conversion_categories=(),
+    ):
+        object.__setattr__(self, "operation", operation)
+        object.__setattr__(self, "plan", _freeze_approval_value(plan))
+        object.__setattr__(
+            self, "expected_request", _freeze_approval_value(expected_request)
+        )
+        object.__setattr__(
+            self,
+            "conversion_categories",
+            tuple(conversion_categories) if conversion_categories else (),
+        )
+
+    def __setattr__(self, name, value):
+        raise AttributeError("ValidatedImageApproval is immutable")
+
+    def __delattr__(self, name):
+        raise AttributeError("ValidatedImageApproval is immutable")
+
+
+def _make_validated_approval(
+    operation, plan, expected_request, *, conversion_categories=()
+):
+    return ValidatedImageApproval(
+        operation,
+        plan,
+        expected_request,
+        conversion_categories=conversion_categories,
+    )
+
+
 def verify_image_approval_against_request(plan, expected_request):
     """Independently verify an approved plan against the authoritative request.
 
@@ -5926,7 +6147,7 @@ def verify_image_approval_against_request(plan, expected_request):
             plan, "resize", "create", expected_config, expected_norm
         )
         verify_plan(plan)
-        return
+        return _make_validated_approval("resize", plan, expected_request)
 
     entries = plan.get("entries", [])
     excluded = plan.get("excluded_entries", [])
@@ -5967,9 +6188,14 @@ def verify_image_approval_against_request(plan, expected_request):
                 raise ValueError(
                     f"Approved Convert setting '{key}' differs from request."
                 )
-        admit_conversion_plan(plan)
+        categories = admit_conversion_plan(plan)
         verify_plan(plan)
-        return
+        return _make_validated_approval(
+            "convert",
+            plan,
+            expected_request,
+            conversion_categories=tuple(categories),
+        )
 
     if operation in ("rotate-batch", "transform"):
         verify_reviewed_transform(plan)
@@ -6109,7 +6335,7 @@ def verify_image_approval_against_request(plan, expected_request):
                 raise ValueError("Transformation output aliases a selected source.")
 
         verify_plan(plan)
-        return
+        return _make_validated_approval(operation, plan, expected_request)
 
     raise ValueError(f"Unsupported image operation: {operation!r}")
 
@@ -6231,7 +6457,22 @@ def execute_reviewed_image_batch(
     All output filenames are binding. No unreviewed replacement,
     late renumbering or unreviewed publication is permitted.
     """
+    validated = verify_image_approval_against_request(plan, expected_request)
+    return _execute_validated_image_batch(
+        validated,
+        progress=progress,
+        item_finished=item_finished,
+        cancelled=cancelled,
+    )
 
+
+def _execute_validated_image_batch(
+    validated,
+    *,
+    progress=None,
+    item_finished=None,
+    cancelled=None,
+):
     import os
 
     from kim_preview import (
@@ -6246,8 +6487,11 @@ def execute_reviewed_image_batch(
         inspection_context,
     )
 
-    operation = plan.get("operation")
-    require_create_only_image_plan(plan, operation)
+    if not isinstance(validated, ValidatedImageApproval):
+        raise ValueError("Expected a validated image approval.")
+
+    plan = _thaw_approval_value(validated.plan)
+    operation = validated.operation
     resize = operation == "resize"
     transform = operation in ("transform", "rotate-batch")
     conversion_categories = None
@@ -6256,12 +6500,10 @@ def execute_reviewed_image_batch(
     elif resize:
         admitted = _reviewed_resize_admitted(plan)
     else:
-        conversion_categories = admit_conversion_plan(plan)
+        conversion_categories = list(validated.conversion_categories)
         admitted = bool(conversion_categories)
     if not admitted:
         raise ValueError("Batch is outside qualified reviewed image execution")
-
-    verify_image_approval_against_request(plan, expected_request)
 
     config = plan["config"]
     entries = plan["entries"]
@@ -6655,8 +6897,17 @@ def run_reviewed_image_batch(
     import os
 
     require_create_only_image_plan(plan, operation)
-    verify_image_approval_against_request(plan, expected_request)
-    run_fn = execute_reviewed_image_batch if executor is None else executor
+    validated = verify_image_approval_against_request(plan, expected_request)
+    if executor is None:
+        def _invoke(**kwargs):
+            return _execute_validated_image_batch(validated, **kwargs)
+    else:
+        def _invoke(**kwargs):
+            return executor(
+                validated.plan,
+                expected_request=validated.expected_request,
+                **kwargs,
+            )
     action = {
         "resize": "Resize",
         "convert": "Convert",
@@ -6684,14 +6935,14 @@ def run_reviewed_image_batch(
             format_class(
                 entry.get("preview_source", {}).get("format", "")
             ) == "SVG"
-            for entry in plan["entries"]
+            for entry in validated.plan["entries"]
         ):
             os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
             from PySide6.QtWidgets import QApplication
 
             app = QApplication.instance() or QApplication([])
 
-        results = run_fn(plan, expected_request=expected_request)
+        results = _invoke()
 
     else:
         from PySide6.QtCore import QThread, Signal
@@ -6702,7 +6953,7 @@ def run_reviewed_image_batch(
         )
 
         app = QApplication.instance() or QApplication(sys.argv[:1])
-        total = len(plan["entries"])
+        total = len(validated.plan["entries"])
 
         class Worker(QThread):
             progressed = Signal(int, int, str, str)
@@ -6715,9 +6966,7 @@ def run_reviewed_image_batch(
 
             def run(self):
                 try:
-                    self.results = run_fn(
-                        plan,
-                        expected_request=expected_request,
+                    self.results = _invoke(
                         progress=self.progressed.emit,
                         item_finished=self.item_done.emit,
                         cancelled=self.isInterruptionRequested,

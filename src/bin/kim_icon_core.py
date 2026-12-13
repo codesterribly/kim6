@@ -478,8 +478,12 @@ def _runtime(source, outputs, settings):
     if magick_writers and not shutil.which('magick'):
         blocked.append('ImageMagick is unavailable')
     elif magick_writers:
-        result = run_process(['magick', '-list', 'format'], text=True, timeout=15)
-        registry = FormatRegistry.parse(result.stdout if result.returncode == 0 else '')
+        import subprocess
+        from kim_image_encoding import magick_format_registry
+        try:
+            registry = magick_format_registry(timeout=15)
+        except (OSError, ValueError, subprocess.SubprocessError):
+            registry = FormatRegistry.parse('')
         blocked.extend(f'ImageMagick {name} writer is unavailable'
                        for name in sorted(magick_writers) if not registry.supports(name, "write"))
     return tuple(sorted(needed)), tuple(blocked)

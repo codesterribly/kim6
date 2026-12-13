@@ -23,27 +23,10 @@ def checked_metadata_tool(arguments, *, reject_diagnostics=False):
     return result.stdout
 
 
-from functools import lru_cache
-
-
-@lru_cache(maxsize=1)
 def _native_quantum_supported():
-    result = run_process(
-        ["magick", "-version"],
-        timeout=10,
-    )
+    from kim_image_encoding import magick_native_quantum_supported
 
-    if result.returncode:
-        return False
-
-    version = result.stdout.decode(
-        "ascii", errors="replace"
-    )
-
-    return (
-        re.search(r"\bQ16\b", version) is not None
-        and "HDRI" not in version
-    )
+    return magick_native_quantum_supported()
 
 
 def _native_pixel_fingerprint(path):

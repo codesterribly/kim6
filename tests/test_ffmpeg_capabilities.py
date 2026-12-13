@@ -124,7 +124,7 @@ class FFmpegCapabilityDiscoveryTests(unittest.TestCase):
             with patch.dict(os.environ, {"PATH": str(bin_dir)}):
                 with self.assertRaises(ValueError):
                     kim_video_process.ffmpeg_video_encoders()
-                self.assertEqual(kim_video_process._FFMPEG_ENCODER_CACHE, {})
+                self.assertEqual(len(kim_video_process._FFMPEG_ENCODER_CACHE), 0)
 
             # Failing ffmpeg probe (exit code 1) must not be cached
             ffmpeg = bin_dir / "ffmpeg"
@@ -132,7 +132,7 @@ class FFmpegCapabilityDiscoveryTests(unittest.TestCase):
             with patch.dict(os.environ, {"PATH": str(bin_dir)}):
                 with self.assertRaises(ValueError):
                     kim_video_process.ffmpeg_video_encoders()
-                self.assertEqual(kim_video_process._FFMPEG_ENCODER_CACHE, {})
+                self.assertEqual(len(kim_video_process._FFMPEG_ENCODER_CACHE), 0)
 
                 # Fixing the binary immediately succeeds
                 _write_stub_ffmpeg(ffmpeg, "printf ' V....D libx264  H.264\\n'")
@@ -168,7 +168,7 @@ class FFmpegCapabilityDiscoveryTests(unittest.TestCase):
 
         self.assertEqual(probe.call_args.args[0][0], first[1])
         self.assertEqual(
-            kim_video_process._FFMPEG_ENCODER_CACHE, {}
+            len(kim_video_process._FFMPEG_ENCODER_CACHE), 0
         )
 
     def test_cancellation_checkpoint_respected(self):

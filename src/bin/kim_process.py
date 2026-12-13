@@ -3,17 +3,19 @@
 The shell job adapter owns its group; library/Qt callers own each tool group.
 Codec decoding and profile decisions belong to their format-specific modules.
 """
+from collections import OrderedDict, namedtuple
 import contextlib
 import contextvars
-from functools import lru_cache
 import os
 from pathlib import Path
 import re
+import shutil
 import stat
 import signal
 import selectors
 import subprocess
 import sys
+import threading
 import time
 
 
@@ -42,54 +44,201 @@ def encoder_thread_context(threads=None):
         _ENCODER_THREADS.reset(token)
 
 
-@lru_cache(maxsize=16)
-def _djxl_thread_option_supported(executable, identity):
-    """Cache optional decoder capability by executable identity."""
+_CapabilityCacheInfo = namedtuple(
+    "CapabilityCacheInfo", ("hits", "misses", "maxsize", "currsize")
+)
+
+
+def backend_executable_identity(command, *, env_keys=(), env=None):
+    """Return a verified executable + configuration identity tuple, or None.
+
+    Limitations: captures resolved executable path, filesystem stat identity
+    (dev, ino, size, mtime_ns, ctime_ns), and relevant environment variables.
+    In-place edits to system-wide backend configuration files (such as
+    /etc/ImageMagick-7/policy.xml) without changing the executable or
+    configuration environment variables are not detected automatically.
+    """
+    source_env = os.environ if env is None else env
+    executable = shutil.which(
+        str(command),
+        path=source_env.get("PATH"),
+    )
+    if executable is None:
+        return None
+
     try:
+        resolved = str(Path(executable).resolve(strict=True))
+        observed = os.stat(resolved)
+    except OSError:
+        return None
+
+    env_tuple = tuple(
+        (key, source_env.get(key))
+        for key in sorted(env_keys)
+    )
+    return (
+        executable,
+        resolved,
+        observed.st_dev,
+        observed.st_ino,
+        observed.st_size,
+        observed.st_mtime_ns,
+        observed.st_ctime_ns,
+        env_tuple,
+    )
+
+
+class _InFlightCapability:
+    __slots__ = ("done", "has_value", "value")
+
+    def __init__(self):
+        self.done = threading.Event()
+        self.has_value = False
+        self.value = None
+
+
+class SingleFlightCapabilityCache:
+    """Bounded, thread-safe, single-flight cache for backend capability probes.
+
+    Concurrent callers for the same cold key share one probe. Different keys
+    probe concurrently without global serialization. Waiters remain
+    cancellable, failed or cancelled probes never poison the cache, and a
+    failed/cancelled leader never strands waiting callers.
+    """
+
+    def __init__(self, *, maxsize=16):
+        if maxsize < 1:
+            raise ValueError("Capability cache maxsize must be positive")
+        self.maxsize = int(maxsize)
+        self._lock = threading.Lock()
+        self._values = OrderedDict()
+        self._inflight = {}
+        self._hits = 0
+        self._misses = 0
+
+    def get_or_probe(self, key, probe, *, revalidate=None):
+        """Return a cached capability value or execute one single-flight probe."""
+        while True:
+            checkpoint()
+            leader = False
+            slot = None
+
+            with self._lock:
+                if key in self._values:
+                    self._hits += 1
+                    self._values.move_to_end(key)
+                    return self._values[key]
+
+                slot = self._inflight.get(key)
+                if slot is None:
+                    self._misses += 1
+                    slot = _InFlightCapability()
+                    self._inflight[key] = slot
+                    leader = True
+
+            if not leader:
+                while not slot.done.wait(timeout=0.05):
+                    checkpoint()
+                checkpoint()
+                if revalidate is not None and not revalidate():
+                    raise ValueError("Backend identity changed while waiting for capability probe")
+                if slot.has_value:
+                    with self._lock:
+                        self._hits += 1
+                    return slot.value
+                # Leader failed or was cancelled; loop to re-check or elect new leader.
+                continue
+
+            try:
+                value = probe()
+                checkpoint()
+                if revalidate is not None and not revalidate():
+                    raise ValueError("Backend identity changed during capability probe")
+                with self._lock:
+                    slot.value = value
+                    slot.has_value = True
+                    self._values[key] = value
+                    self._values.move_to_end(key)
+                    while len(self._values) > self.maxsize:
+                        self._values.popitem(last=False)
+                return value
+            finally:
+                with self._lock:
+                    if self._inflight.get(key) is slot:
+                        del self._inflight[key]
+                slot.done.set()
+
+    def clear(self):
+        with self._lock:
+            self._values.clear()
+            self._hits = 0
+            self._misses = 0
+
+    def cache_info(self):
+        with self._lock:
+            return _CapabilityCacheInfo(
+                self._hits, self._misses, self.maxsize, len(self._values)
+            )
+
+    def __len__(self):
+        with self._lock:
+            return len(self._values)
+
+
+_DJXL_CAPABILITY_CACHE = SingleFlightCapabilityCache(maxsize=16)
+_MAGICK_FORMAT_CACHE = SingleFlightCapabilityCache(maxsize=8)
+_MAGICK_QUANTUM_CACHE = SingleFlightCapabilityCache(maxsize=8)
+
+
+def _djxl_thread_option_supported(executable, identity):
+    """Probe optional djxl --num_threads capability for one verified executable."""
+    key = (executable, identity)
+
+    def probe():
         result = run_process(
             [executable, "-v", "-v", "--help"],
             timeout=15,
         )
-
+        if result.returncode != 0:
+            raise ValueError("djxl capability probe failed")
         output = result.stdout + result.stderr
+        return bool(re.search(rb"--num_threads\b", output))
 
-        return bool(
-            re.search(rb"--num_threads\b", output)
+    def revalidate():
+        try:
+            resolved = str(Path(executable).resolve(strict=True))
+            observed = os.stat(resolved)
+        except OSError:
+            return False
+        return (
+            resolved,
+            observed.st_dev,
+            observed.st_ino,
+            observed.st_size,
+            observed.st_mtime_ns,
+            observed.st_ctime_ns,
+        ) == identity
+
+    try:
+        return _DJXL_CAPABILITY_CACHE.get_or_probe(
+            key, probe, revalidate=revalidate
         )
-
     except ProcessCancelled:
         raise
     except (OSError, ValueError, subprocess.SubprocessError):
         return False
 
 
+_djxl_thread_option_supported.cache_clear = _DJXL_CAPABILITY_CACHE.clear
+_djxl_thread_option_supported.cache_info = _DJXL_CAPABILITY_CACHE.cache_info
+
+
 def djxl_thread_option_supported(command):
     """Resolve the installed decoder before probing its options."""
-    import shutil
-
-    executable = shutil.which(command)
-
-    if executable is None:
+    backend = backend_executable_identity(command)
+    if backend is None:
         return False
-
-    try:
-        executable = str(Path(executable).resolve(strict=True))
-        observed = Path(executable).stat()
-
-        identity = (
-            observed.st_dev,
-            observed.st_ino,
-            observed.st_size,
-            observed.st_mtime_ns,
-            observed.st_ctime_ns,
-        )
-
-    except OSError:
-        return False
-
-    return _djxl_thread_option_supported(
-        executable, identity
-    )
+    return _djxl_thread_option_supported(backend[0], backend[1:7])
 
 
 def encoder_process_arguments(args, env=None):

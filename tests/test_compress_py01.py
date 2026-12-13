@@ -207,7 +207,9 @@ class Py01ExecutionAndSafetyTests(unittest.TestCase):
                 if idx == 2 and stg == "Inspecting source" and not late.exists():
                     late.write_bytes(b"do-not-overwrite")
 
-            batch = kcc.execute_compression(plan2, progress=inject_late_collision)
+            from unittest import mock
+            with mock.patch.dict(os.environ, {"KIMNG_BATCH_WORKERS": "1"}):
+                batch = kcc.execute_compression(plan2, progress=inject_late_collision)
             self.assertEqual(batch.ok, 1)
             self.assertEqual(batch.failed, 1)
             self.assertEqual(late.read_bytes(), b"do-not-overwrite")
@@ -511,7 +513,9 @@ class Py01CorrectiveReviewTests(unittest.TestCase):
                     # Mutate second source mid-batch so item 2 fails cleanly during execution.
                     bad_src.write_bytes(bad_src.read_bytes() + b"\x00")
 
-            batch = kcc.execute_compression(plan, on_item_done=on_done)
+            from unittest import mock
+            with mock.patch.dict(os.environ, {"KIMNG_BATCH_WORKERS": "1"}):
+                batch = kcc.execute_compression(plan, on_item_done=on_done)
             self.assertEqual(batch.ok, 1)
             self.assertEqual(batch.failed, 1)
             self.assertEqual(seen, [("ok", 1, 0, 1), ("failed", 1, 1, 0)])
@@ -562,9 +566,11 @@ class Py01CorrectiveReviewTests(unittest.TestCase):
             def stop_after_first(_item):
                 cancel_state["stop"] = True
 
-            b5 = kcc.execute_compression(
-                p5, cancelled=lambda: cancel_state["stop"], on_item_done=stop_after_first
-            )
+            from unittest import mock
+            with mock.patch.dict(os.environ, {"KIMNG_BATCH_WORKERS": "1"}):
+                b5 = kcc.execute_compression(
+                    p5, cancelled=lambda: cancel_state["stop"], on_item_done=stop_after_first
+                )
             self.assertTrue(b5.stopped)
             self.assertEqual((b5.ok, b5.cancelled, b5.skipped), (1, 0, 1))
             self.assertTrue((td_path / "s1_compressed.jpg").is_file())
@@ -739,58 +745,179 @@ class Py01CorrectiveReviewTests(unittest.TestCase):
         from unittest import mock
         import kim_compress as kc
         import kim_compress_review as kcr
+        import kim_job
 
         with tempfile.TemporaryDirectory() as td:
             td_path = Path(td)
             src = _make_image(td_path / "ok.jpg", "JPEG")
+            src2 = _make_image(td_path / "second.jpg", "JPEG")
+            src3 = _make_image(td_path / "third.jpg", "JPEG")
 
-            def _run_with_batch(batch_obj):
+            def _run_with_batch(batch_obj, prefs, files=None):
+                target_files = [str(src)] if files is None else [str(f) for f in files]
                 with mock.patch.object(
                     kcr,
                     "run_compression_review",
                     side_effect=lambda plan, **_kw: kcr.ReviewOutcome("apply", approved_plan=plan),
                 ), mock.patch.object(
                     kc, "_run_with_progress", return_value=batch_obj
-                ), mock.patch.object(kc, "show_compression_result") as show_result:
-                    rc = kc.run_compression_workflow(["--quality", "80", "--", str(src)])
-                    return rc, show_result
+                ), mock.patch.object(
+                    kc, "has_display", return_value=True
+                ), mock.patch.object(
+                    kim_job, "completion_preferences_or_default", return_value=prefs
+                ), mock.patch.object(
+                    kim_job, "perform_completion_actions"
+                ), mock.patch.object(
+                    kim_job, "batch_result_dialog"
+                ) as dialog_mock:
+                    rc = kc.run_compression_workflow(["--quality", "80", "--", *target_files])
+                    return rc, dialog_mock
 
             opts = kca.CompressionOptions.from_args(*_default_options())
+            issues_prefs = kim_job.CompletionPreferences(report_mode="issues")
+            always_prefs = kim_job.CompletionPreferences(report_mode="always")
+            never_prefs = kim_job.CompletionPreferences(report_mode="never")
+            out1 = str(td_path / "ok_compressed.jpg")
 
-            # 1. Ordinary success: NO completion dialog, returns 0, stats retained.
+            # 1. Ordinary success under issues-only: NO completion dialog, returns 0, stats retained.
             ok_batch = kcc.CompressionBatchResult(
-                policy="create", options=opts, ok=1, original_bytes=1000, output_bytes=700, measured=1
+                policy="create",
+                options=opts,
+                results=[
+                    kcc.CompressionItemResult(
+                        source=str(src),
+                        target=out1,
+                        status="ok",
+                        format_name="JPEG",
+                        original_bytes=1000,
+                        output_bytes=700,
+                    )
+                ],
+                ok=1,
+                original_bytes=1000,
+                output_bytes=700,
+                measured=1,
             )
-            rc, show_result = _run_with_batch(ok_batch)
+            rc, dialog_mock = _run_with_batch(ok_batch, issues_prefs)
             self.assertEqual(rc, 0)
-            show_result.assert_not_called()
+            dialog_mock.assert_not_called()
             self.assertEqual((ok_batch.original_bytes, ok_batch.output_bytes, ok_batch.measured), (1000, 700, 1))
 
-            # 2. Ordinary cancellation: NO completion dialog, returns 1.
-            cancel_batch = kcc.CompressionBatchResult(
-                policy="create", options=opts, ok=1, cancelled=1, skipped=1, stopped=True
-            )
-            rc, show_result = _run_with_batch(cancel_batch)
-            self.assertEqual(rc, 1)
-            show_result.assert_not_called()
-
-            # 3. Actionable failure: completion dialog IS shown, returns 1.
-            fail_batch = kcc.CompressionBatchResult(
-                policy="create", options=opts, ok=0, failed=1
-            )
-            rc, show_result = _run_with_batch(fail_batch)
-            self.assertEqual(rc, 1)
-            show_result.assert_called_once()
-            self.assertEqual(show_result.call_args.kwargs["failed"], 1)
-
-            # 4. Durability warning: completion dialog IS shown, returns 0.
-            warn_batch = kcc.CompressionBatchResult(
-                policy="create", options=opts, ok=1, warnings=["durability sync failed"]
-            )
-            rc, show_result = _run_with_batch(warn_batch)
+            # 1b. Ordinary success under always: completion dialog IS shown with statistics.
+            rc, dialog_mock = _run_with_batch(ok_batch, always_prefs)
             self.assertEqual(rc, 0)
-            show_result.assert_called_once()
-            self.assertIn("Warnings:", show_result.call_args.kwargs["detail_lines"])
+            dialog_mock.assert_called_once()
+            report_arg = dialog_mock.call_args.args[0]
+            self.assertTrue(any(label == "Bytes saved" for label, _ in report_arg.get("statistics", ())))
+
+            # 2a. Cancellation before any publication (cancelled_only): NO completion dialog, returns 1.
+            cancel_only = kcc.CompressionBatchResult(
+                policy="create",
+                options=opts,
+                results=[
+                    kcc.CompressionItemResult(
+                        source=str(src), target=out1, status="cancelled"
+                    )
+                ],
+                ok=0,
+                cancelled=1,
+                stopped=True,
+            )
+            rc, dialog_mock = _run_with_batch(cancel_only, issues_prefs)
+            self.assertEqual(rc, 1)
+            dialog_mock.assert_not_called()
+
+            # 2b. Partial completion following cancellation (ok=1, cancelled=1, unprocessed=1): actionable under shared policy, IS shown.
+            partial_cancel = kcc.CompressionBatchResult(
+                policy="create",
+                options=opts,
+                results=[
+                    kcc.CompressionItemResult(
+                        source=str(src),
+                        target=out1,
+                        status="ok",
+                        format_name="JPEG",
+                        original_bytes=1000,
+                        output_bytes=700,
+                    ),
+                    kcc.CompressionItemResult(
+                        source=str(src2),
+                        target=str(td_path / "second_compressed.jpg"),
+                        status="cancelled",
+                    ),
+                    kcc.CompressionItemResult(
+                        source=str(src3),
+                        target=str(td_path / "third_compressed.jpg"),
+                        status="skipped",
+                        unprocessed=True,
+                    ),
+                ],
+                ok=1,
+                cancelled=1,
+                skipped=1,
+                original_bytes=1000,
+                output_bytes=700,
+                measured=1,
+                stopped=True,
+            )
+            rc, dialog_mock = _run_with_batch(
+                partial_cancel, issues_prefs, files=[src, src2, src3]
+            )
+            self.assertEqual(rc, 1)
+            dialog_mock.assert_called_once()
+
+            # 3. Actionable failure: completion dialog IS shown under issues, suppressed under never; returns 1.
+            fail_batch = kcc.CompressionBatchResult(
+                policy="create",
+                options=opts,
+                results=[
+                    kcc.CompressionItemResult(
+                        source=str(src),
+                        target=out1,
+                        status="failed",
+                        error="encoder error",
+                    )
+                ],
+                ok=0,
+                failed=1,
+            )
+            rc, dialog_mock = _run_with_batch(fail_batch, issues_prefs)
+            self.assertEqual(rc, 1)
+            dialog_mock.assert_called_once()
+            self.assertEqual(dialog_mock.call_args.args[0]["failed"], 1)
+
+            rc, dialog_mock = _run_with_batch(fail_batch, never_prefs)
+            self.assertEqual(rc, 1)
+            dialog_mock.assert_not_called()
+
+            # 4. Durability warning: completion dialog IS shown under issues, returns 0.
+            warn_batch = kcc.CompressionBatchResult(
+                policy="create",
+                options=opts,
+                results=[
+                    kcc.CompressionItemResult(
+                        source=str(src),
+                        target=out1,
+                        status="ok",
+                        format_name="JPEG",
+                        original_bytes=1000,
+                        output_bytes=700,
+                        durability_warning="durability sync failed",
+                    )
+                ],
+                ok=1,
+                original_bytes=1000,
+                output_bytes=700,
+                measured=1,
+                warnings=["durability sync failed"],
+            )
+            rc, dialog_mock = _run_with_batch(warn_batch, issues_prefs)
+            self.assertEqual(rc, 0)
+            dialog_mock.assert_called_once()
+            self.assertIn(
+                "durability sync failed",
+                "\n".join(dialog_mock.call_args.args[0]["groups"]["diagnostic"]),
+            )
 
     def test_native_acceptance_b_settings_uses_shared_eligibility_and_mixed_batches(self):
         if shutil.which("exiftool") is None:

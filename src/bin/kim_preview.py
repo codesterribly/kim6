@@ -1318,42 +1318,19 @@ def build_plan(operation,policy,files,config=None,seeds=None,progress=lambda *_:
     registry = None
     conversion_context = None
     if operation == 'convert':
-        from kim_image_encoding import FormatRegistry
+        import subprocess
+        from kim_image_encoding import FormatRegistry, magick_format_listing
 
         config_key = json.dumps(config, sort_keys=True)
-
-        cached_registries = {
-            key[2][1]
-            for key in (conversion_cache or {})
-            if (
-                isinstance(key, tuple)
-                and len(key) == 3
-                and isinstance(key[2], tuple)
-                and len(key[2]) == 2
-                and key[2][0] == config_key
-                and isinstance(key[2][1], str)
-                and key[2][1]
-            )
-        }
 
         with inspection_context(cancelled=cancelled):
             checkpoint()
 
-            if len(cached_registries) == 1:
-                registry_output = next(iter(cached_registries))
-            else:
-                result = run_process(
-                    ['magick', '-list', 'format'],
-                    text=True,
-                )
-
-                registry_output = (
-                    result.stdout
-                    if result.returncode == 0
-                    else ''
-                )
-
-            registry = FormatRegistry.parse(registry_output)
+            try:
+                registry_output, registry = magick_format_listing()
+            except (OSError, ValueError, subprocess.SubprocessError):
+                registry_output = ''
+                registry = FormatRegistry.parse('')
 
             conversion_context = (
                 config_key,
@@ -1628,8 +1605,94 @@ def verify_plan(plan):
         verify_entry(entry)
 
 
+class FrameInspectionCache:
+    """Bounded, thread-safe, invocation-private frame inspection cache.
+
+    Stores immutable, source-identity-bound frame geometry and orientation
+    observations in memory for the lifetime of a single workflow invocation.
+    Entries never persist to disk and never substitute for execution-time
+    validation or operation-specific preservation checks.
+    """
+
+    def __init__(self, *, max_entries=10000, max_frames=100000):
+        max_entries = int(max_entries)
+        max_frames = int(max_frames)
+        if max_entries <= 0:
+            raise ValueError("Invalid frame cache entry limit")
+        if max_frames <= 0:
+            raise ValueError("Invalid frame cache frame limit")
+
+        from collections import OrderedDict
+        from threading import Lock
+
+        self.max_entries = max_entries
+        self.max_frames = max_frames
+        self._entries = OrderedDict()
+        self._lock = Lock()
+        self._total_frames = 0
+        self.hits = 0
+        self.misses = 0
+        self.evictions = 0
+
+    def __len__(self):
+        with self._lock:
+            return len(self._entries)
+
+    @property
+    def total_frames(self):
+        with self._lock:
+            return self._total_frames
+
+    def get(self, source, source_stamp):
+        stamp_key = tuple(source_stamp)
+        with self._lock:
+            entry = self._entries.get(source)
+            if entry is None:
+                self.misses += 1
+                return None
+            cached_stamp, records = entry
+            if cached_stamp != stamp_key:
+                self._entries.pop(source, None)
+                self._total_frames -= len(records)
+                self.misses += 1
+                return None
+            self._entries.move_to_end(source)
+            self.hits += 1
+            return records
+
+    def put(self, source, source_stamp, records):
+        stamp_key = tuple(source_stamp)
+        records = tuple(tuple(record) for record in records)
+        frame_count = len(records)
+        if frame_count > self.max_frames:
+            return False
+
+        with self._lock:
+            previous = self._entries.pop(source, None)
+            if previous is not None:
+                self._total_frames -= len(previous[1])
+
+            self._entries[source] = (stamp_key, records)
+            self._total_frames += frame_count
+
+            while self._entries and (
+                len(self._entries) > self.max_entries
+                or self._total_frames > self.max_frames
+            ):
+                _, (_, evicted_records) = self._entries.popitem(last=False)
+                self._total_frames -= len(evicted_records)
+                self.evictions += 1
+
+        return True
+
+    def clear(self):
+        with self._lock:
+            self._entries.clear()
+            self._total_frames = 0
+
+
 def cached_frame_inspection(
-    source, workspace, *, include_records=False
+    source, cache=None, *, include_records=False
 ):
     """Reuse identity-bound frame geometry and orientation observations.
 
@@ -1637,14 +1700,19 @@ def cached_frame_inspection(
     complete pixel decode. Execution retains independent full
     decoding and output verification.
 
-    Cache entries are private to the current invocation and
-    never substitute for operation-specific preservation checks.
+    Cache entries are stored in memory only, private to the current
+    invocation, and never substitute for operation-specific
+    preservation checks.
     """
-    import hashlib
-    import json
-    import os
-    from kim_process import check_source
+    from kim_process import ProcessCancelled, check_source
     from kim_image_encoding import inspect_protected_image
+
+    checkpoint()
+
+    if cache is not None and not isinstance(cache, FrameInspectionCache):
+        raise TypeError(
+            "Frame inspection cache must be a FrameInspectionCache or None"
+        )
 
     source = logical_absolute(source)
     source_stamp = identity(source)
@@ -1652,11 +1720,8 @@ def cached_frame_inspection(
 
     check_source(Path(source), token)
 
-    key = hashlib.sha256(os.fsencode(source)).hexdigest()
-    cache = Path(workspace) / ("resize-frames-" + key + ".json")
-
     def validated_records(records):
-        if not isinstance(records, list) or not records:
+        if not isinstance(records, (list, tuple)) or not records:
             raise ValueError("Missing image observations")
 
         if len(records) > 10000:
@@ -1694,35 +1759,17 @@ def cached_frame_inspection(
                 (coder, width, height, orientation)
             )
 
-        return checked
+        return tuple(checked)
 
-    observed = None
-
-    try:
-        payload = json.loads(cache.read_text())
-
-        if (
-            payload.get("source") == source
-            and payload.get("identity") == source_stamp
-            and payload.get("schema") == 2
-        ):
-            observed = validated_records(
-                payload["records"]
-            )
-
-    except (
-        OSError, ValueError, TypeError,
-        AttributeError, KeyError,
-    ):
-        observed = None
+    observed = cache.get(source, source_stamp) if cache is not None else None
 
     if observed is None:
+        checkpoint()
+
         # Fast protected inspection for all supported
         # representations. Preserve explicit fallback to
         # complete decoding where header inspection cannot
         # establish the required frame observations.
-        from kim_process import ProcessCancelled
-
         try:
             observed = validated_records(list(
                 inspect_protected_image(
@@ -1750,19 +1797,8 @@ def cached_frame_inspection(
                 "Source changed during frame inspection"
             )
 
-        payload = dict(
-            schema=2,
-            source=source,
-            identity=source_stamp,
-            records=observed,
-        )
-
-        try:
-            temporary = cache.with_suffix(".tmp")
-            temporary.write_text(json.dumps(payload))
-            temporary.replace(cache)
-        except OSError:
-            pass
+        if cache is not None:
+            cache.put(source, source_stamp, observed)
 
     if identity(source) != source_stamp:
         raise ValueError(
@@ -1770,7 +1806,7 @@ def cached_frame_inspection(
         )
 
     if include_records:
-        return tuple(source_stamp), tuple(observed)
+        return tuple(source_stamp), observed
 
     lines = [
         f"{width} {height} {orientation}"
@@ -5536,8 +5572,9 @@ def build_resize_records(
 def build_compression_plan(
     policy, destination, affix, position, settings, sources, *,
     expected_identities=None, previous_plan=None,
-    inspected_formats=None, check_eligibility=True,
-    collision_policy="number",
+    inspected_formats=None, inspected_auxiliary=None,
+    excluded_entries=None,
+    check_eligibility=True, collision_policy="number",
 ):
     """Construct one authoritative compression review plan in-process.
 
@@ -5579,6 +5616,10 @@ def build_compression_plan(
     inspected = {
         logical_absolute(source): tuple(value)
         for source, value in (inspected_formats or {}).items()
+    }
+    aux_observed = {
+        logical_absolute(source): bool(value)
+        for source, value in (inspected_auxiliary or {}).items()
     }
 
     if inspected and (
@@ -5654,9 +5695,14 @@ def build_compression_plan(
                 # Identity was checked against settings and any previous
                 # review above. Reuse only the associated inspection.
                 prev_entry = previous.get(source)
+                auxiliary = None
 
                 if source in inspected:
                     coder, width, height = inspected[source]
+                    if source in aux_observed:
+                        auxiliary = aux_observed[source]
+                    elif coder != 'JPEG':
+                        auxiliary = False
                 elif (
                     prev_entry
                     and prev_entry.get('status') in ('change', 'skip')
@@ -5665,13 +5711,28 @@ def build_compression_plan(
                 ):
                     coder = prev_entry['format']
                     width, height = prev_entry['dimensions']
+                    auxiliary = prev_entry.get('auxiliary_preservation')
                 else:
+                    observed_aux = []
                     coder, width, height = check_compression_eligibility(
-                        Path(source), tuple(observed[:5])
+                        Path(source),
+                        tuple(observed[:5]),
+                        observe_auxiliary=observed_aux.append,
                     )
+                    if observed_aux:
+                        auxiliary = bool(observed_aux[-1])
 
                 entry['format'] = coder
                 entry['dimensions'] = [width, height]
+                entry['preview_source'] = {
+                    'format': coder,
+                    'width': width,
+                    'height': height,
+                    'frames': 1,
+                    'animated': False,
+                }
+                if auxiliary is not None:
+                    entry['auxiliary_preservation'] = bool(auxiliary)
 
             seed = derivative_filename_seed(
                 source, affix, position
@@ -5709,6 +5770,27 @@ def build_compression_plan(
 
         entries.append(entry)
 
+    normalized_excluded = []
+    seen_excluded = set(selected)
+    for item in excluded_entries or ():
+        src = logical_absolute(item['source'])
+        if src in seen_excluded:
+            continue
+        seen_excluded.add(src)
+        reason = str(
+            item.get('error')
+            or item.get('note')
+            or item.get('skip_reason')
+            or 'Excluded during settings inspection.'
+        )
+        normalized_excluded.append({
+            'source': src,
+            'target': '',
+            'status': 'error',
+            'error': reason,
+            'note': reason,
+        })
+
     return dict(
         operation='compress',
         policy=policy,
@@ -5718,13 +5800,13 @@ def build_compression_plan(
         },
         total=len(entries),
         entries=entries,
-        excluded_entries=[],
+        excluded_entries=normalized_excluded,
     )
 
 
 def compression_review_records(plan):
     """Derive presentation records without a second plan format."""
-    return [
+    records = [
         (
             entry['source'],
             entry.get('target', ''),
@@ -5738,6 +5820,20 @@ def compression_review_records(plan):
         )
         for entry in plan['entries']
     ]
+    for entry in plan.get('excluded_entries') or ():
+        reason = (
+            entry.get('note')
+            or entry.get('error')
+            or 'Excluded during settings inspection.'
+        )
+        records.append((
+            entry['source'],
+            '',
+            'Excluded',
+            reason,
+            (),
+        ))
+    return records
 
 
 

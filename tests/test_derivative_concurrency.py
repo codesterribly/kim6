@@ -1190,6 +1190,8 @@ class ResizeConcurrencyTests(ReviewedConcurrencyTests):
         destinations = {}
         observations = {}
 
+        frame_cache = preview.FrameInspectionCache()
+
         for source in self.sources:
             target = str(
                 self.outputs / Path(source).name
@@ -1197,7 +1199,7 @@ class ResizeConcurrencyTests(ReviewedConcurrencyTests):
 
             stamp, frames = preview.cached_frame_inspection(
                 source,
-                self.root,
+                frame_cache,
                 include_records=True,
             )
 
@@ -1509,7 +1511,7 @@ class ResizeConcurrencyTests(ReviewedConcurrencyTests):
         source = self.sources[0]
         stamp, _ = preview.cached_frame_inspection(
             source,
-            self.root,
+            preview.FrameInspectionCache(),
             include_records=True,
         )
 
