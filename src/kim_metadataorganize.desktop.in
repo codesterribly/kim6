@@ -7,22 +7,22 @@ X-KDE-Protocol=file
 _X-KDE-Submenu=KIMng - Metadata/Organize
 X-KIMng-Managed=true
 MimeType=image/*;application/x-photoshop;application/pdf;
-Actions=010ViewMetadata;020CompareMetadata;030EditMetadata;040StripMetadata;050SetCopyright;_SEPARATOR_;060Rename;070SetDates;080CheckExtensions;090Overlay;
+Actions=010ViewMetadata;020EditMetadata;030CompareMetadata;040StripMetadata;050SetCopyright;_SEPARATOR_;060Rename;070SetDates;080CheckExtensions;090Overlay;
 
 [Desktop Action 010ViewMetadata]
 _Name=View metadata
 Icon=document-preview
 Exec=python3 kim_metadata_launch.py browser -- %F
 
-[Desktop Action 020CompareMetadata]
-_Name=Compare metadata
-Icon=view-split-left-right
-Exec=python3 kim_metadata_launch.py compare -- %F
-
-[Desktop Action 030EditMetadata]
+[Desktop Action 020EditMetadata]
 _Name=Edit metadata…
 Icon=document-edit
 Exec=python3 kim_metadata_launch.py editor -- %F
+
+[Desktop Action 030CompareMetadata]
+_Name=Compare metadata
+Icon=view-split-left-right
+Exec=python3 kim_metadata_launch.py compare -- %F
 
 [Desktop Action 040StripMetadata]
 _Name=Remove metadata…

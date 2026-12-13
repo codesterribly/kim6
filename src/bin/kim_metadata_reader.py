@@ -322,27 +322,49 @@ def _container_proves_no_embedded_metadata(fd: int) -> bool:
     return False
 
 
-def embedded_fields(path, tags, *, warnings=None):
+def embedded_fields(path, tags, *, warnings=None, staged_output=False):
     """Read one embedded document from verified no-atime stdin."""
     from kim_process import open_inspection_fd
 
-    expected = _source_identity(os.lstat(path))
+    if staged_output:
+        directory = Path(path).parent
+        info = directory.lstat()
+
+        if (
+            not directory.name.startswith(".kimng-stage.")
+            or not stat.S_ISDIR(info.st_mode)
+            or info.st_uid != os.geteuid()
+            or stat.S_IMODE(info.st_mode) != 0o700
+        ):
+            raise ValueError("Expected a private staged output.")
+
+    def inspection_identity(info):
+        identity = _source_identity(info)
+
+        # Access by another desktop process does not invalidate
+        # disposable output. Original-image checks remain strict.
+        if staged_output:
+            return identity[:7] + identity[8:]
+
+        return identity
+
+    expected = inspection_identity(os.lstat(path))
     with os.fdopen(open_inspection_fd(path), 'rb') as stream:
-        if _source_identity(os.fstat(stream.fileno())) != expected:
+        if inspection_identity(os.fstat(stream.fileno())) != expected:
             raise ValueError('Source changed before metadata inspection.')
         if (
             _tags_are_embedded_block_only(tags)
             and _container_proves_no_embedded_metadata(stream.fileno())
         ):
-            if (_source_identity(os.fstat(stream.fileno())) != expected
-                    or _source_identity(os.lstat(path)) != expected):
+            if (inspection_identity(os.fstat(stream.fileno())) != expected
+                    or inspection_identity(os.lstat(path)) != expected):
                 raise ValueError('Source changed during metadata inspection.')
             return []
         os.lseek(stream.fileno(), 0, os.SEEK_SET)
         result = run_process(['exiftool', '-j', '-a', '-G1:4', '-struct', *tags,
                               '-Error', '-Warning', '--', '-'], stdin=stream)
-        if (_source_identity(os.fstat(stream.fileno())) != expected
-                or _source_identity(os.lstat(path)) != expected):
+        if (inspection_identity(os.fstat(stream.fileno())) != expected
+                or inspection_identity(os.lstat(path)) != expected):
             raise ValueError('Source changed during metadata inspection.')
     if result.stderr.strip():
         raise ValueError(

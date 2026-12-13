@@ -97,6 +97,11 @@ class IneligibleMetadata(ValueError):
 
 def rights_plan(entry, config):
     from kim_recipe_image import COPYRIGHT_TAGS, NO_LEGACY_IPTC
+    from kim_metadata_execution import (
+        metadata_assignment_target,
+        reviewed_metadata_assignments,
+        validate_iptc_encoding,
+    )
     tags=['-FileType','-DateTimeOriginal']+['-'+t for group in COPYRIGHT_TAGS.values() for t in group]
     data=read_metadata(entry['source'],tags); fmt=field(data,'FileType').lower()
     if not fmt:
@@ -113,11 +118,20 @@ def rights_plan(entry, config):
         if key=='notice': value=value.replace('{YEAR}',year)
         for tag in tags:
             current=field(data,tag)
+            tag=metadata_assignment_target(tag)
             state='Preserve unchanged' if not value else 'Already correct' if current==value else 'Set / replace'
             entry['rows'].append([Path(entry['source']).name,label+' ('+tag+')',current or '(absent)',value or 'Preserve unchanged',state])
             if value:
                 entry['args'].append('-'+tag+'='+value)
                 changed |= current!=value
+    try:
+        validate_iptc_encoding(
+            entry['source'],
+            reviewed_metadata_assignments(entry['args']),
+        )
+    except ValueError as exc:
+        raise IneligibleMetadata(str(exc)) from exc
+
     if not changed: entry['status']='skip'
     if '{YEAR}' in config.get('notice','') and not re.match(r'^\d{4}:',field(data,'DateTimeOriginal')) and not config.get('year'):
         entry['warnings'].append('No capture year; the existing operation uses the current calendar year ('+year+').')
@@ -4143,17 +4157,17 @@ def qt_classes():
             header = self.tree.header()
             header.setStretchLastSection(False)
             header.setSectionResizeMode(
-                0, QHeaderView.Stretch
+                QHeaderView.Interactive
             )
 
-            for column in (1, 2, 3):
-                header.setSectionResizeMode(
-                    column, QHeaderView.Interactive
-                )
-
-            self.tree.setColumnWidth(1, 170)
-            self.tree.setColumnWidth(2, 190)
+            self.tree.setColumnWidth(0, 300)
+            self.tree.setColumnWidth(1, 220)
+            self.tree.setColumnWidth(2, 330)
             self.tree.setColumnWidth(3, 110)
+
+            header.setSectionResizeMode(
+                2, QHeaderView.Stretch
+            )
 
             layout.addWidget(self.tree, 1)
 

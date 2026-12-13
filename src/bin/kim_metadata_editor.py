@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
-"""Standalone KIMng metadata editor and read-only change planner.
+"""Standalone KIMng metadata editor.
 
-Phase 1 deliberately has no metadata writer. It reads selected files through
-the browser's read-only metadata service, keeps edits in memory, and produces
-an inspectable plan only.
+Descriptive edits use mandatory combined review and protected,
+create-only publication. Inspection and drafting remain read-only.
 """
 from __future__ import annotations
 from kim_dialog_buttons import style_button, style_button_box
@@ -197,7 +196,7 @@ def aggregate_field_state(paths: list[str], records: dict[str, MetadataRecord],
             per_image.append("Scanning")
             continue
         state, _shown, _sources = field_state(record, spec)
-        if not record.error and detected_file_type(record) != "JPEG":
+        if not record.error and not metadata_write_format(record):
             state = "Unsupported"
         per_image.append(state)
         if state == "Present populated":
@@ -212,7 +211,7 @@ def aggregate_field_state(paths: list[str], records: dict[str, MetadataRecord],
         labels = {
             "Not present": "not present", "Present but empty": "empty",
             "Present populated": "populated", "Unreadable": "unreadable",
-            "Conflicting": "conflicting", "Read-only · JPEG format not confirmed": "unsupported",
+            "Conflicting": "conflicting", "Unsupported": "unsupported",
             "Unsupported": "unsupported",
         }
         detail = ", ".join(f"{count} {labels.get(state, state.casefold())}"
@@ -254,15 +253,48 @@ def detected_file_type(record: MetadataRecord) -> str | None:
     return next(iter(values)) if len(values) == 1 else None
 
 
+# Containers with an existing encoded-content preservation verifier.
+_METADATA_WRITE_EXTENSIONS = {
+    "JPEG": frozenset({'.jpe', '.jpeg', '.jpg'}),
+    "PNG": frozenset({'.png'}),
+    "TIFF": frozenset({'.tif', '.tiff'}),
+    "HEIF": frozenset({'.heic', '.heif'}),
+    "AVIF": frozenset({'.avif'}),
+    "JP2": frozenset({'.jp2'}),
+    "WEBP": frozenset({'.webp'}),
+    "JXL": frozenset({'.jxl'}),
+}
+
+
+def metadata_write_format(record):
+    if record is None or record.error:
+        return None
+
+    fmt = detected_file_type(record)
+
+    if fmt == "EXTENDED WEBP":
+        fmt = "WEBP"
+
+    extensions = _METADATA_WRITE_EXTENSIONS.get(fmt, ())
+
+    if Path(record.path).suffix.lower() in extensions:
+        return fmt
+
+    return None
+
+
 def proposed_output(source: str | Path) -> Path:
+    from kim_destination import allocate_derivative
+
     source = Path(source)
-    base = source.with_name(f"{source.stem}-metadata{source.suffix}")
-    candidate = base
-    version = 2
-    while candidate.exists():
-        candidate = source.with_name(f"{source.stem}-metadata-{version}{source.suffix}")
-        version += 1
-    return candidate
+    target, _snapshot = allocate_derivative(
+        str(source),
+        f"{source.stem}-metadata{source.suffix}",
+        "",
+        set(),
+        collision_policy="number",
+    )
+    return Path(target)
 
 
 def _plan_draft(path, spec, drafts, mode, batch_sessions):
@@ -414,9 +446,9 @@ def build_plan(paths: list[str], records: dict[str, MetadataRecord],
     for path in paths:
         resolved = str(Path(path).resolve(strict=False))
         record = records.get(resolved, MetadataRecord(resolved, error="Metadata scan is incomplete."))
-        if detected_file_type(record) != "JPEG":
+        if not metadata_write_format(record):
             reason = (f"Could not read image: {record.error}" if record.error else
-                      "JPEG format could not be confirmed from file contents")
+                      "No qualified metadata writer for this image format")
             plan.append({"image": Path(path).name, "path": path, "field": "Image eligibility",
                          "operation": "Blocked", "status": "blocked", "before": "Not checked",
                          "after": reason, "warning": reason, "sources": "", "value": f"Current: Not checked\nPlanned: {reason}",
@@ -859,15 +891,21 @@ def candidate_conflict_entries(record, spec):
 
 class ReviewDialog(QDialog):
     """Read-only, image-grouped review with a vertical value detail pane."""
-    def __init__(self, plan, parent=None, selected_count=None):
+    def __init__(
+        self, plan, parent=None, selected_count=None,
+        *, execution_contract=None, destination_directory="",
+    ):
         super().__init__(parent)
+        self.execution_contract = execution_contract
+        self.destination_directory = destination_directory
+        self.approved_contract = None
         self.plan = list(plan)
         plan = [row for row in self.plan if not row.get("gps_detail")]
         self.has_proposals = any(row.get("status") in ("valid", "blocked") or row.get("gps") or
                                  (row.get("status") == "noop" and row.get("field")) for row in plan)
         if not self.has_proposals:
             return
-        self.setWindowTitle("Review changes")
+        self.setWindowTitle("KIMng - Metadata Editor - Review Changes")
         self.resize(1080, 700)
         self.setMinimumSize(760, 520)
         layout = QVBoxLayout(self)
@@ -892,7 +930,13 @@ class ReviewDialog(QDialog):
         self.summary.setWordWrap(True)
         self.summary.setStyleSheet("padding: 8px; border: 1px solid palette(mid); border-radius: 4px;")
         layout.addWidget(self.summary)
-        self.copy_notice = QLabel("Read-only plan. No images, copies, or sidecars will be created.")
+        self.copy_notice = QLabel(
+            "Create new files only. Original images and existing files "
+            "will not be overwritten."
+            if execution_contract is not None
+            else "Read-only plan. No images, copies, or sidecars will be created."
+        )
+        self.copy_notice.setWordWrap(True)
         layout.addWidget(self.copy_notice)
 
         self.splitter = QSplitter(Qt.Vertical)
@@ -984,9 +1028,51 @@ class ReviewDialog(QDialog):
             self.tree.setCurrentItem(first_change)
 
         self.writing_notice = QLabel(
-            "Metadata writing is not yet available.\nYour proposed changes remain in the Editor.")
+            "Only qualified embedded descriptive metadata changes "
+            "will be written."
+            if execution_contract is not None
+            else "Metadata writing is not yet available. "
+                 "Your proposed changes remain in the Editor."
+        )
         self.writing_notice.setWordWrap(True)
         layout.addWidget(self.writing_notice)
+
+        self.exclusion_confirm = QCheckBox(
+            "Exclude blocked images from this operation"
+        )
+
+        self.exclusion_confirm.setVisible(
+            execution_contract is not None
+            and execution_contract.blocked
+        )
+
+        layout.addWidget(self.exclusion_confirm)
+
+        if execution_contract is not None:
+            destination_row = QHBoxLayout()
+            destination_text = QLabel(
+                destination_directory or "Beside each source"
+            )
+            destination_text.setWordWrap(True)
+            destination_text.setTextInteractionFlags(
+                Qt.TextSelectableByMouse
+            )
+            destination_row.addWidget(destination_text, 1)
+
+            change_destination = QPushButton("Change Destination…")
+            change_destination.clicked.connect(
+                self.choose_execution_destination
+            )
+            destination_row.addWidget(change_destination)
+
+            beside_source = QPushButton("Beside each source")
+            beside_source.setEnabled(bool(destination_directory))
+            beside_source.clicked.connect(
+                lambda: self.change_execution_destination("")
+            )
+            destination_row.addWidget(beside_source)
+            layout.addLayout(destination_row)
+
         button_row = QHBoxLayout()
         self.back_button = QPushButton("Back")
         style_button(self.back_button, "back")
@@ -997,8 +1083,14 @@ class ReviewDialog(QDialog):
         buttons = QDialogButtonBox()
         self.apply_button = buttons.addButton(
             "Apply changes", QDialogButtonBox.AcceptRole)
-        style_button(self.apply_button, "apply")
+        style_button(
+            self.apply_button, "apply", workflow_colors=True
+        )
         self.apply_button.setEnabled(False)
+        self.apply_button.clicked.connect(self.accept)
+        self.exclusion_confirm.toggled.connect(
+            self.update_execution_approval
+        )
         self.apply_button.setAutoDefault(False)
         self.apply_button.setDefault(False)
         self.cancel_button = buttons.addButton(QDialogButtonBox.Cancel)
@@ -1008,13 +1100,62 @@ class ReviewDialog(QDialog):
         button_row.addWidget(buttons)
         self.back_button.setDefault(True)
         layout.addLayout(button_row)
+        self.update_execution_approval()
+
+    def change_execution_destination(self, directory):
+        self.destination_directory = directory
+        self.done(131)
+
+    def choose_execution_destination(self):
+        from PySide6.QtWidgets import QFileDialog
+        from kim_destination import validate_shared_directory
+
+        directory = QFileDialog.getExistingDirectory(
+            self,
+            "Choose output directory",
+            self.destination_directory,
+        )
+
+        if directory:
+            try:
+                directory = validate_shared_directory(directory)
+            except ValueError as exc:
+                QMessageBox.warning(
+                    self, "Invalid destination", str(exc)
+                )
+                return
+
+            self.change_execution_destination(directory)
+
+    def update_execution_approval(self, *_):
+        from kim_metadata_execution_plan import approved_editor_subset
+
+        self.approved_contract = None
+
+        if self.execution_contract is not None:
+            try:
+                self.approved_contract = approved_editor_subset(
+                    self.execution_contract,
+                    exclude_blocked=self.exclusion_confirm.isChecked(),
+                )
+            except ValueError:
+                pass
+
+        self.apply_button.setEnabled(
+            self.approved_contract is not None
+        )
 
     def accept(self):
-        """Preview only: neither Return nor a direct callback can apply a plan."""
-        return
+        self.update_execution_approval()
+
+        if self.approved_contract is not None:
+            super().accept()
 
     def done(self, result):
-        if result != QDialog.DialogCode.Accepted:
+        if (
+            result != QDialog.DialogCode.Accepted
+            or self.approved_contract is not None
+        ):
             super().done(result)
 
     def exec(self):
@@ -1064,7 +1205,18 @@ class ReviewDialog(QDialog):
             self.after_view.setPlainText(
                 f"{valid} valid changes\n{noops} no-op operations\n{len(blocked)} blocked operations\n"
                 f"{unchanged} unchanged fields")
-            self.result_label.setText("Preview only. No output will be created.")
+            self.result_label.setText(
+                "Output: " + next(
+                    (
+                        value["result"] for value in siblings
+                        if value.get("result")
+                        and value["result"] != "No output planned"
+                    ),
+                    "No output planned",
+                )
+                if self.execution_contract is not None
+                else "Preview only. No output will be created."
+            )
             self.source_label.clear()
             self.technical.setPlainText(f"Full path: {row.get('path', '')}" if isinstance(row, dict) else "")
             return
@@ -1079,7 +1231,11 @@ class ReviewDialog(QDialog):
         self.before_view.setPlainText(row.get("before", ""))
         self.after_view.setPlainText(row.get("after", ""))
         self.source_label.clear()
-        self.result_label.setText("Preview only. No output will be created.")
+        self.result_label.setText(
+            "Output: " + row.get("result", "No output planned")
+            if self.execution_contract is not None
+            else "Preview only. No output will be created."
+        )
         technical = [f"Image: {row.get('image', '')}"]
         if row.get("path"):
             technical.append(f"Full path: {row['path']}")
@@ -1138,8 +1294,8 @@ def _batch_value_summary(paths, records, spec, priority=SOURCE_PRIORITY_DEFAULT)
             state, value = "Scanning", ""
         elif record.error:
             state, value = "Unreadable", record.error
-        elif detected_file_type(record) != "JPEG":
-            state, value = "Unsupported", "Not editable in Phase 1"
+        elif not metadata_write_format(record):
+            state, value = "Unsupported", "No qualified metadata writer"
         else:
             preferred, _all = preferred_representation(record, spec, priority, QLocale().name())
             if preferred:
@@ -1186,7 +1342,7 @@ class BatchEditDialog(QDialog):
         blocked = [path for path in self.paths
                    if (self.records.get(str(Path(path).resolve(strict=False))) is None
                        or self.records[str(Path(path).resolve(strict=False))].error
-                       or detected_file_type(self.records[str(Path(path).resolve(strict=False))]) != "JPEG")]
+                       or not metadata_write_format(self.records[str(Path(path).resolve(strict=False))]))]
         self.blocked_notice = QLabel()
         self.blocked_notice.setWordWrap(True)
         self.blocked_notice.setText(
@@ -1556,7 +1712,7 @@ class MetadataEditor(QMainWindow, ListThumbnails):
         self.retry_metadata.clicked.connect(self._retry_metadata)
         self.retry_metadata.hide()
         self.fields_layout.addWidget(self.retry_metadata)
-        self.target_notice = QLabel('Planning only. Your image files will not be changed.')
+        self.target_notice = QLabel('Changes require review and are saved to new image files.')
         self.target_notice.setWordWrap(True)
         self.fields_layout.addWidget(self.target_notice)
         pin_row = QVBoxLayout()
@@ -1712,16 +1868,15 @@ class MetadataEditor(QMainWindow, ListThumbnails):
         footer.addWidget(self.pending_label, 1)
         self.buttons = QDialogButtonBox(QDialogButtonBox.Cancel)
         style_button_box(self.buttons)
-        self.buttons.button(QDialogButtonBox.Cancel).setIcon(QIcon.fromTheme('dialog-cancel', self.style().standardIcon(QStyle.SP_DialogCancelButton)))
         self.review_button = self.buttons.addButton('Review changes', QDialogButtonBox.AcceptRole)
         from kim_dialog_buttons import style_button
-        style_button(self.review_button, 'review')
+        style_button(self.review_button, 'review', workflow_colors=True)
         self.review_button.setDefault(True)
         self.review_button.clicked.connect(self.review_changes)
         self.buttons.rejected.connect(self.close)
         footer.addWidget(self.buttons)
         layout.addLayout(footer)
-        self.statusBar().showMessage("Read-only change planner. No metadata will be written.")
+        self.statusBar().showMessage("Metadata changes require review. New files only.")
 
         if self.paths:
             for path in self.paths:
@@ -3142,7 +3297,7 @@ class MetadataEditor(QMainWindow, ListThumbnails):
 
     def _field_is_editable(self, path):
         record = self._record(path)
-        return bool(record and not record.error and detected_file_type(record) == "JPEG")
+        return bool(record and not record.error and metadata_write_format(record))
 
     def _image_changed(self, row):
         path = self.paths[row] if 0 <= row < len(self.paths) else None
@@ -3182,7 +3337,7 @@ class MetadataEditor(QMainWindow, ListThumbnails):
                 dims = f"{width} × {height}" if width and height else "Dimensions unavailable"
                 if record.error:
                     dims += " · Could not read metadata"
-                elif fmt != "JPEG":
+                elif not metadata_write_format(record):
                     dims += " · Read-only inspection"
                 self.image_info.setText(f"{Path(path).name}\n{fmt} · {dims}")
             self.image_heading.setText(f"Editing image {row + 1} of {len(self.paths)}")
@@ -3254,6 +3409,18 @@ class MetadataEditor(QMainWindow, ListThumbnails):
         self._refreshing = True
         record = self._record(path) if path else None
         editable = bool(path and self._field_is_editable(path))
+
+        if record and not record.error and not editable:
+            self.target_notice.setText(
+                "Read-only: metadata writing is not supported "
+                "for this image format."
+            )
+        else:
+            self.target_notice.setText(
+                "Changes require review and are saved "
+                "to new image files."
+            )
+
         for spec in FIELD_SPECS:
             control = self.field_controls[spec.key]
             representation = self._active_representation(path, spec) if record else None
@@ -3300,7 +3467,7 @@ class MetadataEditor(QMainWindow, ListThumbnails):
             elif value == "" and representation and representation.value not in ("", None, [], {}):
                 note = "A blank input will not clear metadata. Use Clear to remove it."
             elif record and not editable:
-                note = "Editing is available for eligible JPEG images."
+                note = "Editing requires a qualified image format."
             else:
                 note = ""
             control["note"].setText(note)
@@ -3373,10 +3540,30 @@ class MetadataEditor(QMainWindow, ListThumbnails):
             operation = "Fill empty"
         else:
             operation = "Replace"
+        control = self.field_controls[spec.key]
+        authorize_new = control["create_target"].isChecked()
+
+        if (
+            operation == "Fill empty"
+            and target is not None
+            and target.is_new
+            and target.source in ("Embedded XMP", "IPTC-IIM")
+            and not self._representations(path, spec)
+        ):
+            authorize_new = True
+
+            self.creation_authorizations.setdefault(
+                path, {}
+            ).setdefault(spec.key, {})[target.key] = True
+
+            blocker = QSignalBlocker(control["create_target"])
+            control["create_target"].setChecked(True)
+            del blocker
+
         self.drafts.setdefault(path, {})[spec.key] = Draft(
-            operation, value, target, self.field_controls[spec.key]["sync"].isChecked(),
-            self.field_controls[spec.key]["create_counterpart"].isChecked(),
-            self.field_controls[spec.key]["create_target"].isChecked())
+            operation, value, target, control["sync"].isChecked(),
+            control["create_counterpart"].isChecked(),
+            authorize_new)
         note = self.field_controls[spec.key]["note"]
         if not value and baseline:
             note.setText("A blank input will not clear metadata. Use Clear to remove it.")
@@ -3465,7 +3652,7 @@ class MetadataEditor(QMainWindow, ListThumbnails):
                 per_image = {}
                 for path in paths:
                     record = self._record(str(Path(path).resolve(strict=False)))
-                    if not record or record.error or detected_file_type(record) != "JPEG":
+                    if not record or record.error or not metadata_write_format(record):
                         continue
                     preferred, available = preferred_representation(
                         record, spec, self.preferences.priority, QLocale().name())
@@ -3547,7 +3734,7 @@ class MetadataEditor(QMainWindow, ListThumbnails):
             descriptions.append(f"{spec.label}: {description}")
 
         lines = [
-            "Planning only. Your image files will not be changed.",
+            "Changes require review and are saved to new image files.",
             "",
         ]
 
@@ -3628,7 +3815,7 @@ class MetadataEditor(QMainWindow, ListThumbnails):
         self.previews.update(previews)
         self._image_changed(self.file_list.editing_row)
         self._selection_changed()
-        self.statusBar().showMessage("Read-only change planner. No metadata will be written.")
+        self.statusBar().showMessage("Metadata changes require review. New files only.")
 
     def _worker_finished(self, worker=None):
         worker = worker or self.worker
@@ -3671,7 +3858,266 @@ class MetadataEditor(QMainWindow, ListThumbnails):
         if not any(row.get("status") in ("valid", "blocked") or row.get("gps") for row in plan):
             self._refresh_pending()
             return
-        ReviewDialog(plan, self, len(paths)).exec()
+        self.review_and_publish_metadata(paths)
+
+    def review_and_publish_metadata(self, paths):
+        """Prepare and approve immutable create-only changes."""
+        from copy import deepcopy
+        from kim_job import (
+            create_job_progress_dialog,
+            run_progress_worker,
+            build_batch_result,
+            present_batch_completion,
+            published_batch_outputs,
+        )
+        from kim_metadata_workflow import run_metadata_worker
+        from kim_metadata_execution_plan import (
+            _snapshot,
+            _sidecar_names,
+            build_execution_contract,
+            qualify_editor_review,
+            editor_review_rows,
+            execute_approved_image,
+        )
+        from kim_preview import PostPublicationDurabilityError
+        from kim_process import ProcessCancelled, checkpoint
+
+        drafts = deepcopy(self.drafts)
+        sessions = deepcopy(self.batch_sessions)
+        source_drafts = deepcopy(self.source_drafts)
+        gps_drafts = deepcopy(self.gps_drafts)
+        priority = tuple(self.preferences.priority)
+        locale = QLocale().name()
+
+        destination = ""
+
+        class PrepareWorker(QThread):
+            def __init__(worker):
+                super().__init__()
+                worker.contract = None
+                worker.rows = None
+                worker.error = None
+
+            def run(worker):
+                try:
+                    with inspection_context(
+                        cancelled=worker.isInterruptionRequested
+                    ):
+                        snapshots = {}
+
+                        for path in paths:
+                            checkpoint()
+                            snapshots[path] = (
+                                _snapshot(path),
+                                tuple(
+                                    _snapshot(name)
+                                    for name in _sidecar_names(path)
+                                ),
+                            )
+
+                        records = read_metadata(
+                            paths, fields=EDITOR_FIELDS
+                        )
+
+                        contract = build_execution_contract(
+                            paths, records, drafts, sessions,
+                            source_drafts, gps_drafts, priority,
+                            destination_directory=destination or None,
+                            locale=locale,
+                        )
+
+                        for image in contract.images:
+                            checkpoint()
+
+                            if snapshots.get(image.source) != (
+                                image.identity, image.sidecars
+                            ):
+                                raise ValueError(
+                                    "Image or sidecars changed during "
+                                    "review preparation: " + image.source
+                                )
+
+                        contract = qualify_editor_review(contract)
+
+                        worker.contract = contract
+                        worker.rows = editor_review_rows(
+                            contract, records
+                        )
+
+                except ProcessCancelled:
+                    pass
+                except Exception as exc:
+                    worker.error = str(exc)
+
+        while True:
+            worker = PrepareWorker()
+
+            progress_dialog = create_job_progress_dialog(
+                "Preparing metadata review…",
+                "Cancel", 0, 0, self,
+            )
+
+            run_progress_worker(progress_dialog, worker)
+
+            if worker.error:
+                QMessageBox.warning(
+                    self, "Metadata review", worker.error
+                )
+                return
+
+            if (
+                worker.contract is None
+                or worker.isInterruptionRequested()
+            ):
+                return
+
+            review = ReviewDialog(
+                worker.rows,
+                self,
+                len(paths),
+                execution_contract=worker.contract,
+                destination_directory=destination,
+            )
+
+            result = review.exec()
+
+            if result == 131:
+                destination = review.destination_directory
+                continue
+
+            if (
+                result != QDialog.Accepted
+                or review.approved_contract is None
+            ):
+                return
+
+            approved = review.approved_contract
+            break
+
+        entries = [
+            {
+                "source": image.source,
+                "target": image.output.path,
+                "status": "change",
+            }
+            for image in approved.images
+        ]
+
+        selected = {entry["source"] for entry in entries}
+
+        excluded = [
+            {
+                "source": image.source,
+                "status": "error",
+                "error": "; ".join(
+                    change.reason for change in image.changes
+                    if change.status == "blocked"
+                ),
+            }
+            for image in worker.contract.images
+            if image.source not in selected
+            and any(
+                change.status == "blocked"
+                for change in image.changes
+            )
+        ]
+
+        def work(*, cancelled, progress, finished):
+            for index, entry in enumerate(entries, 1):
+                if cancelled():
+                    break
+
+                path = entry["source"]
+
+                result = {
+                    "source": path,
+                    "output": entry["target"],
+                    "ok": False,
+                }
+
+                def report_stage(label):
+                    progress(index, len(entries), path, label)
+
+                try:
+                    with inspection_context(
+                        cancelled=cancelled,
+                        progress=report_stage,
+                    ):
+                        result["ok"] = execute_approved_image(
+                            approved, path,
+                            approved_seal=approved.seal,
+                        )
+
+                except PostPublicationDurabilityError as exc:
+                    result.update(ok=True, warning=str(exc))
+                except ProcessCancelled:
+                    result["cancelled"] = True
+                except Exception as exc:
+                    result["error"] = str(exc)
+
+                finished(result)
+
+                if result.get("cancelled"):
+                    break
+
+        batch = {"entries": entries}
+
+        results, error, active = run_metadata_worker(
+            "Write metadata", batch, work
+        )
+
+        completed = {
+            result["source"] for result in results
+            if result.get("ok")
+        }
+
+        for path in completed:
+            self.drafts.pop(path, None)
+
+        self.source_drafts[:] = [
+            item for item in self.source_drafts
+            if item[0] not in completed
+        ]
+
+        remaining_sessions = []
+
+        for session in self.batch_sessions:
+            remaining = tuple(
+                path for path in session["paths"]
+                if path not in completed
+            )
+
+            if remaining:
+                session["paths"] = remaining
+
+                for targets in session.get("targets", {}).values():
+                    for path in completed:
+                        targets.pop(path, None)
+
+                remaining_sessions.append(session)
+
+        self.batch_sessions[:] = remaining_sessions
+
+        self._image_changed(self.file_list.editing_row)
+        self._refresh_pending()
+
+        observed = {result["source"] for result in results}
+
+        report = build_batch_result(
+            "Write metadata",
+            excluded,
+            [entry["source"] for entry in entries],
+            results,
+            stopped=not error and bool(selected - observed),
+            error=error,
+        )
+
+        present_batch_completion(
+            report,
+            outputs=published_batch_outputs(entries, results),
+            active=active,
+            force_report=bool(error),
+        )
 
     def closeEvent(self, event):
         paths = self._proposal_paths()

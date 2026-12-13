@@ -821,17 +821,20 @@ be presented as graphical review acceptance.
 - A05-002 MUST default metadata reading priority to embedded
   XMP, XMP sidecar, IPTC-IIM, EXIF, subject to established
   configurable preferences.
-- A05-003 MUST keep Metadata Editor a read-only change planner
-  until actual writing receives separate authorization.
+- A05-003 MUST restrict Metadata Editor writing to qualified,
+  explicitly reviewed metadata assignments published as new files.
+  Original images and existing output files must not be overwritten.
 - A05-004 MUST preserve explicit metadata representation,
   source and language targeting. Never silently retarget.
 - A05-005 MUST distinguish Leave unchanged, Fill empty,
   Replace and Clear, including mixed, absent and empty values.
 - A05-006 MUST keep IPTC/XMP synchronization off by default
   and never silently involve sidecars.
-- A05-007 MUST require combined review, transaction and
-  rollback protection, safe RAW/sidecar handling and
-  validation before enabling metadata writing.
+- A05-007 MUST require combined review, frozen source and
+  destination identity, exact assignment verification and
+  atomic create-only publication. Failed verification must
+  prevent publication. RAW and sidecar writing require
+  separate transaction and rollback qualification.
 - A05-008 MUST reuse existing GPS viewer, map, planner and
   safe writer. Preserve unsaved drafts and return proposals
   without premature writes.
@@ -886,8 +889,10 @@ Reuse never silently rebases a stale proposal or authorizes
 writing. Ordinary Editor inspection caches do not unnecessarily
 retain the proposal dialog's raw observation inventory.
 
-The metadata Editor remains a change planner. This consolidation
-does not authorize new metadata-writing capabilities.
+Metadata Editor now executes qualified descriptive metadata
+proposals through the shared metadata execution and publication
+services. Inspection and drafting remain non-mutating. Only an
+explicitly approved execution contract authorizes publication.
 
 ## A06: Performance, scalability and concurrency
 
@@ -1976,8 +1981,35 @@ metadata processing and reviewed publication services.
 Explicit original-update authorization for dedicated actions
 does not establish general overwrite-originals support.
 
-Metadata Editor remains a read-only planner until separately
-approved writing functionality is qualified.
+Metadata Editor supports create-only embedded descriptive
+metadata writing for qualified JPEG, PNG, TIFF, WebP, HEIC,
+HEIF, AVIF, JPEG XL and JPEG 2000 still images.
+
+Individual and batch proposals share the same sealed execution
+contract, typed assignments, explicit representation and language
+targets, combined review, protected inspection and atomic
+publication services.
+
+The verifier preserves unrelated embedded metadata and compares
+reviewed scalar and list assignments without losing literal
+numeric text. XMP default-language edits must preserve other
+language alternatives. Legacy IPTC writes remain subject to
+container and character-encoding qualification.
+
+JPEG, PNG and TIFF retain encoded-content preservation checks.
+Additional qualified formats use decoded-image and ICC-profile
+preservation together with exact metadata verification. JPEG XL
+uses the existing reference decoder. This does not establish
+encoded-byte, auxiliary-image, HDR or proprietary-container
+preservation for every variant.
+
+Private staged derivatives may tolerate access-time changes
+during metadata extraction. This exception does not authorize
+changes to their other identity attributes or relax protected
+original-image inspection.
+
+RAW writing, sidecar writing, IPTC/XMP synchronization and
+original replacement are not enabled by this qualification.
 
 ### Desktop and installer ownership
 

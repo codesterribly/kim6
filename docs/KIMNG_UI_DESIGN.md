@@ -729,8 +729,10 @@ Settings acceptance remain separate verification requirements.
 - UI15-001 MUST present the actual safety contract defined
   by KIMNG_ARCHITECTURE.md.
 - UI15-002 MUST preserve explicit metadata source, language
-  and sidecar targets. Metadata Editor remains a read-only
-  change planner until separately authorized writing exists.
+  and sidecar targets. Qualified embedded descriptive changes
+  require combined Review Changes and create-only publication.
+  Unsupported writing targets must remain read-only with a
+  visible explanation.
 - UI15-003 MUST preserve source provenance, rights controls,
   alternate representations and operation-specific warnings.
 - UI15-004 MUST keep GPS proposals separate from actual
@@ -740,8 +742,20 @@ Settings acceptance remain separate verification requirements.
 
 Shared GPS action button styling (NA11) and Metadata Compare's
 Details selection behavior (NA12) are implemented but still
-await native confirmation. Metadata Editor writing remains
-separately authorized work.
+await native confirmation.
+
+Metadata Editor review presents current and proposed values,
+explicit representation targets, blocked operations and the
+exact output path. Beside each source is the default destination.
+Changing the destination updates the reviewed publication plan.
+
+Successful operations clear their completed drafts. Failed
+operations retain their pending drafts. Completion reporting
+uses the shared result dialog with output-location actions and
+compact summary layout at normal and expanded window sizes.
+
+Metadata menu order is View metadata, Edit metadata,
+Compare metadata, followed by the remaining existing actions.
 
 ## UI16: Dialog archetypes
 

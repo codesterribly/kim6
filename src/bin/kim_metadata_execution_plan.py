@@ -60,6 +60,7 @@ class Change:
     synchronization_requested: bool = False
     warnings: tuple[str, ...] = ()
     gps_removed_fields: tuple[str, ...] = ()
+    assignment_value: str | tuple[str, ...] | None = None
 
 
 @dataclass(frozen=True)
@@ -69,6 +70,7 @@ class ImageContract:
     sidecars: tuple[FileIdentity, ...]
     output: OutputIdentity | None
     changes: tuple[Change, ...]
+    metadata_format: str = ""
 
 
 @dataclass(frozen=True)
@@ -120,7 +122,10 @@ def _snapshot(path: str | Path) -> FileIdentity:
         if _stat_key(os.fstat(fd)) != _stat_key(before):
             raise ValueError("Source changed before protected inspection")
         digest = hashlib.sha256()
+        from kim_process import checkpoint
+
         while True:
+            checkpoint()
             chunk = os.read(fd, 1024 * 1024)
             if not chunk:
                 break
@@ -174,24 +179,29 @@ def _sidecar_names(source: str) -> tuple[str, ...]:
     return tuple(sorted(names, key=lambda name: (name.casefold(), name)))
 
 
-def _output(source: str, directory: str | None) -> OutputIdentity:
-    """Freeze a filename and directory identity, without creating either."""
-    from kim_metadata_editor import proposed_output
+def _output(
+    source: str, directory: str | None, reserved=None,
+) -> OutputIdentity:
+    """Freeze the shared allocator's create-only destination."""
+    from kim_destination import allocate_derivative
 
-    candidate = proposed_output(source)
-    parent = (
-        Path(directory) if directory is not None
-        else Path(source).parent
+    image = Path(source)
+    seed = f"{image.stem}-metadata{image.suffix}"
+
+    target, snapshot = allocate_derivative(
+        source,
+        seed,
+        directory or "",
+        reserved if reserved is not None else set(),
+        collision_policy="number",
     )
-    parent = parent.resolve(strict=True)
-    if not parent.is_dir():
-        raise ValueError("Destination is not a directory")
 
-    target = parent / candidate.name
-    info = os.stat(parent)
+    parent = str(Path(target).parent.resolve(strict=True))
+    target = str(Path(parent) / Path(target).name)
+
     return OutputIdentity(
-        str(target), str(parent), info.st_dev, info.st_ino,
-        not os.path.lexists(target),
+        target, parent, *snapshot["parent"],
+        snapshot["entry"] is None,
     )
 
 
@@ -205,20 +215,31 @@ def _typed_target(value) -> Target | None:
 
 
 def _description(path, record, spec, draft, priority, conflict="") -> Change:
-    from kim_metadata_editor import _targeted_plan_row, detected_file_type
+    from kim_metadata_editor import _targeted_plan_row, metadata_write_format
     from kim_metadata_sources import metadata_representations
 
     target = _typed_target(draft.target)
     errors = [conflict] if conflict else []
     status = "blocked"
     value = draft.value
+    assignment_value = None
+
+    fmt = metadata_write_format(record)
+
+    if not fmt:
+        errors.append(
+            "No qualified metadata writer for this image format"
+        )
+
+    from kim_recipe_image import NO_LEGACY_IPTC
 
     if (
-        detected_file_type(record) != "JPEG"
-        or Path(path).suffix.lower() not in (".jpg", ".jpeg")
+        fmt and target is not None
+        and target.source == "IPTC-IIM"
+        and fmt.lower() in NO_LEGACY_IPTC
     ):
         errors.append(
-            "Descriptive writing requires verified JPEG content and extension"
+            "This container does not support qualified legacy IPTC writing"
         )
     if record.error:
         errors.append(record.error)
@@ -286,11 +307,61 @@ def _description(path, record, spec, draft, priority, conflict="") -> Change:
                 errors.append(str(row["warning"]))
                 status = "blocked"
 
+            if status == "valid":
+                if draft.operation == "Clear":
+                    assignment_value = (
+                        () if spec.multiple else ""
+                    )
+                elif spec.multiple:
+                    requested = tuple(
+                        item for item in draft.value.splitlines()
+                        if item
+                    )
+
+                    existing = (
+                        matches[0].value if matches else None
+                    )
+
+                    current = (
+                        tuple(existing)
+                        if isinstance(existing, list)
+                        else (existing,)
+                        if isinstance(existing, str) and existing
+                        else ()
+                    )
+
+                    if draft.operation == "Add keywords":
+                        assignment_value = tuple(dict.fromkeys(
+                            current + requested
+                        ))
+                    elif draft.operation == "Remove keywords":
+                        assignment_value = tuple(
+                            item for item in current
+                            if item not in requested
+                        )
+                    elif draft.operation in (
+                        "Replace", "Replace keywords", "Fill empty"
+                    ):
+                        assignment_value = requested
+                    else:
+                        errors.append(
+                            "Unsupported list operation"
+                        )
+                elif draft.operation in (
+                    "Replace", "Fill empty"
+                ):
+                    assignment_value = draft.value
+                else:
+                    errors.append(
+                        "Unsupported scalar operation"
+                    )
+
     return Change(
         "descriptive", spec.key, draft.operation, value, target,
         status if not errors else "blocked",
         "; ".join(filter(None, errors)),
         bool(draft.sync),
+        assignment_value=assignment_value,
     )
 
 
@@ -400,14 +471,19 @@ def build_execution_contract(
     destination_directory=None, locale=""
 ) -> ExecutionContract:
     """Build a non-executable snapshot from current in-memory drafts."""
-    from kim_metadata_editor import FIELD_SPECS, _plan_draft
+    from kim_metadata_editor import FIELD_SPECS, _plan_draft, metadata_write_format
     from kim_metadata_reader import MetadataRecord
     from kim_preview import absolute
 
+    from kim_destination import DestinationReservations
+    from kim_process import checkpoint
+
     gps_drafts = gps_drafts or {}
     images = []
+    reserved = DestinationReservations()
 
     for item in dict.fromkeys(paths):
+        checkpoint()
         path = absolute(item)
         issues = []
         identity = None
@@ -472,7 +548,9 @@ def build_execution_contract(
 
         if any(change.status == "valid" for change in changes):
             try:
-                output = _output(path, destination_directory)
+                output = _output(
+                    path, destination_directory, reserved,
+                )
                 if not output.expected_absent:
                     issues.append("Planned output filename is occupied")
             except (OSError, ValueError) as exc:
@@ -485,7 +563,8 @@ def build_execution_contract(
             ))
 
         images.append(ImageContract(
-            path, identity, sidecars, output, tuple(changes)
+            path, identity, sidecars, output, tuple(changes),
+            metadata_write_format(record) or "",
         ))
 
     destinations = {}
@@ -530,26 +609,421 @@ def verify_execution_contract(plan: ExecutionContract) -> None:
         raise ValueError("Execution contract has no changes to publish")
 
     for image in plan.images:
+        verify_image_contract(image)
+
+
+def verify_image_contract(image: ImageContract) -> None:
+    """Recheck one frozen image and its exact destination."""
+    if (
+        image.identity is None
+        or _snapshot(image.source) != image.identity
+    ):
+        raise ValueError("Image changed after review")
+
+    current_sidecars = tuple(
+        _snapshot(name) for name in _sidecar_names(image.source)
+    )
+    if current_sidecars != image.sidecars:
+        raise ValueError("Sidecar or membership changed after review")
+
+    if image.output is not None:
+        info = os.stat(image.output.parent)
         if (
-            image.identity is None
-            or _snapshot(image.source) != image.identity
+            info.st_dev, info.st_ino
+        ) != (
+            image.output.parent_device,
+            image.output.parent_inode,
         ):
-            raise ValueError("Image changed after review")
+            raise ValueError("Output directory changed after review")
+        if os.path.lexists(image.output.path):
+            raise ValueError("Approved output filename is now occupied")
 
-        current_sidecars = tuple(
-            _snapshot(name) for name in _sidecar_names(image.source)
+
+def compile_image_assignments(image: ImageContract):
+    """Compile only explicitly qualified descriptive changes."""
+    from kim_metadata_execution import (
+        reviewed_metadata_assignments,
+        validate_iptc_encoding,
+    )
+    from kim_metadata_editor import FIELD_SPECS
+
+    specs = {spec.key: spec for spec in FIELD_SPECS}
+    assignments = []
+
+    if any(change.status == "blocked" for change in image.changes):
+        raise ValueError("Image contains blocked operations")
+
+    for change in image.changes:
+        if change.status in ("noop", "unchanged"):
+            continue
+
+        if (
+            change.status != "valid"
+            or change.kind != "descriptive"
+            or change.synchronization_requested
+            or change.target is None
+        ):
+            raise ValueError("Unqualified Editor operation")
+
+        target = change.target
+        spec = specs.get(change.field)
+
+        if (
+            spec is None
+            or target.source_path != image.source
+            or target.source not in ("Embedded XMP", "IPTC-IIM")
+        ):
+            raise ValueError("Unqualified metadata target")
+
+        expected = (
+            spec.xmp if target.source == "Embedded XMP"
+            else spec.iim
         )
-        if current_sidecars != image.sidecars:
-            raise ValueError("Sidecar or membership changed after review")
 
-        if image.output is not None:
-            info = os.stat(image.output.parent)
-            if (
-                info.st_dev, info.st_ino
-            ) != (
-                image.output.parent_device,
-                image.output.parent_inode,
+        if not expected or target.qualified_tag != expected:
+            raise ValueError("Metadata target does not match its field")
+
+        field = expected
+
+        if target.source == "Embedded XMP" and spec.language_alt:
+            import re
+
+            if not target.language or not re.fullmatch(
+                r"[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*",
+                target.language,
             ):
-                raise ValueError("Output directory changed after review")
-            if os.path.lexists(image.output.path):
-                raise ValueError("Approved output filename is now occupied")
+                raise ValueError("Invalid or missing language target")
+
+            field += "-" + target.language
+
+        elif target.language is not None:
+            raise ValueError("Unexpected metadata language target")
+
+        value = change.assignment_value
+
+        if spec.multiple:
+            if not isinstance(value, tuple):
+                raise ValueError("Expected a typed metadata list")
+        elif not isinstance(value, str):
+            raise ValueError("Expected a typed scalar value")
+
+        if target.source == "IPTC-IIM" and spec.iim_limit:
+            values = value if isinstance(value, tuple) else (value,)
+
+            if any(
+                len(item.encode("utf-8")) > spec.iim_limit
+                for item in values
+            ):
+                raise ValueError("Legacy IPTC byte limit exceeded")
+
+        assignments.append((field, value))
+
+    if not assignments:
+        raise ValueError("No qualified metadata assignments")
+
+    edits = reviewed_metadata_assignments(assignments)
+    validate_iptc_encoding(image.source, edits)
+
+    return tuple(edits.items())
+
+
+def execute_approved_image(
+    plan: ExecutionContract,
+    source: str,
+    *,
+    approved_seal: str,
+):
+    """Publish one explicitly approved, create-only Editor derivative.
+
+    The caller must supply the exact seal accepted in final review.
+    No GUI path invokes this bridge until writing is enabled.
+    """
+    from kim_metadata_execution import (
+        image_fingerprint,
+        color_profiles,
+        write_exiftool,
+        verify_metadata_edit,
+        execute_staged_metadata,
+    )
+    from kim_destination import target_snapshot
+    from kim_process import identity, stage, checkpoint
+
+    if (
+        plan.schema_version != 1
+        or approved_seal != plan.seal
+        or plan.seal != _seal(plan.images)
+    ):
+        raise ValueError("Execution contract was not approved")
+
+    if plan.blocked:
+        raise ValueError("Execution contract contains blocked operations")
+
+    matches = [
+        image for image in plan.images
+        if image.source == source
+    ]
+
+    if len(matches) != 1:
+        raise ValueError("Source is not uniquely present in the approved contract")
+
+    image = matches[0]
+
+    if image.output is None or not image.output.expected_absent:
+        raise ValueError("No approved create-only output")
+
+    from kim_metadata_editor import _METADATA_WRITE_EXTENSIONS
+
+    approved_format = image.metadata_format
+
+    if (
+        approved_format not in _METADATA_WRITE_EXTENSIONS
+        or Path(image.source).suffix.lower()
+            not in _METADATA_WRITE_EXTENSIONS[approved_format]
+    ):
+        raise ValueError("Editor writing is not qualified for this container")
+
+    verify_image_contract(image)
+
+    assignments = compile_image_assignments(image)
+
+    entry = {
+        "source": image.source,
+        "identity": identity(image.source),
+        "target": image.output.path,
+        "destination": target_snapshot(image.output.path),
+        "publication": "create",
+        "status": "change",
+    }
+
+    if entry["destination"] != {
+        "parent": [
+            image.output.parent_device,
+            image.output.parent_inode,
+        ],
+        "entry": None,
+    }:
+        raise ValueError("Destination differs from the approved contract")
+
+    def revalidate():
+        checkpoint()
+        verify_image_contract(image)
+
+    def prepare(snapshot, output):
+        stage("Inspecting original decoded image")
+        pixels = image_fingerprint(snapshot)
+
+        coder = pixels.split(None, 1)[0].decode("ascii")
+
+        heif_formats = {"HEIC", "HEIF"}
+
+        if (
+            coder != approved_format
+            and not {coder, approved_format} <= heif_formats
+            and not (
+                approved_format == "AVIF" and coder == "HEIC"
+            )
+        ):
+            raise ValueError(
+                "Decoded container differs from the approved format"
+            )
+
+        stage("Inspecting original color profiles")
+        profiles = color_profiles(snapshot)
+
+        write_exiftool(snapshot, output, assignments)
+
+        verify_metadata_edit(
+            snapshot, output, assignments,
+            pixels, profiles,
+            encoded_format=approved_format,
+            decoded_only=approved_format in (
+                "WEBP", "HEIC", "HEIF", "AVIF", "JXL", "JP2",
+            ),
+        )
+
+        return True
+
+    return execute_staged_metadata(
+        entry,
+        prepare,
+        original_update_authorized=False,
+        revalidate=revalidate,
+    )
+
+
+def qualify_editor_review(plan):
+    """Mark unsupported operations before final approval."""
+    from kim_process import checkpoint
+
+    images = []
+
+    for image in plan.images:
+        checkpoint()
+        changes = image.changes
+
+        if any(
+            change.kind == "gps"
+            for change in changes
+        ):
+            changes += (
+                Change(
+                    "safety", "Publication",
+                    "Block publication", "", None, "blocked",
+                    "This writing phase supports descriptive "
+                    "embedded metadata only. GPS drafts are retained.",
+                ),
+            )
+
+        if (
+            any(change.status == "valid" for change in changes)
+            and not any(change.status == "blocked" for change in changes)
+        ):
+            try:
+                compile_image_assignments(image)
+            except (OSError, ValueError) as exc:
+                changes += (
+                    Change(
+                        "safety", "Publication",
+                        "Block publication", "", None,
+                        "blocked", str(exc),
+                    ),
+                )
+
+        blocked = any(
+            change.status == "blocked"
+            for change in changes
+        )
+
+        images.append(replace(
+            image,
+            changes=changes,
+            output=None if blocked else image.output,
+        ))
+
+    frozen = tuple(images)
+    return ExecutionContract(frozen, _seal(frozen))
+
+
+def approved_editor_subset(plan, *, exclude_blocked=False):
+    """Freeze the qualified subset of the reviewed contract."""
+    if plan.schema_version != 1 or plan.seal != _seal(plan.images):
+        raise ValueError("Review contract changed")
+
+    if plan.blocked and not exclude_blocked:
+        raise ValueError("Explicitly exclude blocked images")
+
+    images = tuple(
+        image for image in plan.images
+        if image.output is not None
+        and image.output.expected_absent
+        and not any(
+            change.status == "blocked"
+            for change in image.changes
+        )
+        and any(
+            change.status == "valid"
+            for change in image.changes
+        )
+    )
+
+    if not images:
+        raise ValueError("No qualified images to publish")
+
+    return ExecutionContract(images, _seal(images))
+
+
+def editor_review_rows(plan, records):
+    """Present the exact frozen targets and typed values."""
+    from kim_metadata_editor import FIELD_SPECS
+    from kim_metadata_sources import metadata_representations
+
+    specs = {spec.key: spec for spec in FIELD_SPECS}
+    rows = []
+
+    def display(value):
+        if isinstance(value, (tuple, list)):
+            return "\n".join(map(str, value))
+        return "" if value is None else str(value)
+
+    for image in plan.images:
+        record = records.get(image.source)
+
+        blocked = any(
+            change.status == "blocked"
+            for change in image.changes
+        )
+
+        for change in image.changes:
+            target = change.target
+            spec = specs.get(change.field)
+
+            before = "Not present"
+            targets = ""
+            untouched = []
+
+            if target is not None:
+                targets = (
+                    target.source + ": " + target.qualified_tag
+                    + (
+                        " (" + target.language + ")"
+                        if target.language else ""
+                    )
+                )
+
+            if (
+                record is not None
+                and spec is not None
+                and target is not None
+            ):
+                for representation in metadata_representations(
+                    record, spec
+                ):
+                    if _typed_target(representation.target) == target:
+                        before = display(representation.value)
+                    else:
+                        untouched.append(
+                            representation.source + ": "
+                            + representation.qualified_tag
+                            + (
+                                " (" + representation.language + ")"
+                                if representation.language else ""
+                            )
+                        )
+
+            value = change.assignment_value
+
+            if change.status == "valid" and value is not None:
+                after = display(value) if value else "(cleared)"
+            else:
+                after = change.value
+
+            status = change.status
+            warning = change.reason
+
+            if blocked and status == "valid":
+                status = "blocked"
+                warning = (
+                    "Another operation blocks publication "
+                    "of this image."
+                )
+
+            rows.append({
+                "image": Path(image.source).name,
+                "path": image.source,
+                "field": spec.label if spec else change.field,
+                "operation": change.operation,
+                "status": status,
+                "before": before,
+                "after": after,
+                "warning": warning,
+                "sources": target.source if target else "",
+                "targets": targets,
+                "untouched": "; ".join(untouched),
+                "result": (
+                    image.output.path
+                    if image.output is not None and not blocked
+                    else "No output planned"
+                ),
+            })
+
+    return rows

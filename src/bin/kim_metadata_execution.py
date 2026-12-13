@@ -1,5 +1,4 @@
 """Protected staging, verification and execution for reviewed metadata actions."""
-import json
 import os
 from pathlib import Path
 import re
@@ -202,6 +201,34 @@ def _native_pixel_fingerprint(path):
 
 
 def image_fingerprint(path):
+    from kim_image_encoding import (
+        protected_jxl_signature,
+        decode_reference_jxl,
+    )
+
+    path = Path(path)
+
+    if protected_jxl_signature(
+        path, source_token(path.lstat())
+    ):
+        from tempfile import TemporaryDirectory
+
+        with TemporaryDirectory(
+            prefix="kimng-jxl-fingerprint-"
+        ) as directory:
+            raster = Path(directory) / "decoded.png"
+
+            decode_reference_jxl(
+                path,
+                source_token(path.lstat()),
+                raster,
+                180,
+            )
+
+            fingerprint = image_fingerprint(raster)
+
+            return b"JXL " + fingerprint
+
     if _native_quantum_supported():
         result = _native_pixel_fingerprint(path)
 
@@ -241,15 +268,29 @@ def _legacy_image_fingerprint(path):
 
 
 def color_profiles(path):
-    records, = json.loads(checked_metadata_tool(
-        ["exiftool", "-j", "-b", "-f", "-a", "-G1:4", "-ICC_Profile", "--", str(path)]
-    ), object_pairs_hook=list)
-    profiles = [(tag, value) for tag, value in records if tag.split(":")[-1] == "ICC_Profile"]
-    if any(tag.split(":")[-1] == "Error" for tag, _ in records) or any(
-        not isinstance(value, str) or not _PROFILE_VALUE.fullmatch(value)
+    from kim_metadata_reader import embedded_fields
+
+    profiles = [
+        (tag, value)
+        for tag, value in embedded_fields(
+            path, ["-b", "-ICC_Profile"],
+            staged_output=(
+                Path(path).name.startswith("output.")
+                and Path(path).parent.name.startswith(".kimng-stage.")
+            )
+        )
+        if tag.split(":")[-1] == "ICC_Profile"
+    ]
+
+    if any(
+        not isinstance(value, str)
+        or not _PROFILE_VALUE.fullmatch(value)
         for _, value in profiles
     ):
-        raise ValueError("Could not verify all embedded color profiles.")
+        raise ValueError(
+            "Could not verify all embedded color profiles."
+        )
+
     return sorted(profiles)
 
 
@@ -481,6 +522,8 @@ class JPEGMetadataVerification:
 
 
 def verify_encoded_data(before, after, coder):
+    from kim_jpeg_gainmap import protected_read
+
     if coder in ("JPEG", "WEBP"):
         from kim_jpeg_webp_metadata import verify_selective
 
@@ -490,13 +533,13 @@ def verify_encoded_data(before, after, coder):
             ).verify_encoded()
         else:
             verify_selective(
-                before.read_bytes(), after.read_bytes(), "webp"
+                protected_read(before), protected_read(after), "webp"
             )
     elif coder in ("PNG", "APNG"):
         from kim_png_metadata import IMAGE, PRESENTATION, selected_chunks
 
         kinds = IMAGE | PRESENTATION
-        if selected_chunks(before.read_bytes(), kinds) != selected_chunks(after.read_bytes(), kinds):
+        if selected_chunks(protected_read(before), kinds) != selected_chunks(protected_read(after), kinds):
             raise ValueError("Encoded PNG image, animation or presentation chunks changed.")
     elif coder == "TIFF":
         from kim_tiff_verify import encoded_payloads
@@ -506,24 +549,156 @@ def verify_encoded_data(before, after, coder):
     elif coder in ("HEIC", "HEIF", "AVIF"):
         from kim_isobmff_verify import verify
 
-        verify(before.read_bytes(), after.read_bytes(),
+        verify(protected_read(before), protected_read(after),
                "avif" if coder == "AVIF" else "heif")
     else:
         raise ValueError(f"No encoded-content verifier is available for {coder}.")
 
 
+# ExifTool writes these language alternatives explicitly,
+# but reports their default-language observations without
+# the x-default suffix.
+_XMP_DEFAULT_LANGUAGE_FIELDS = frozenset({
+    'XMP-dc:Rights',
+    'XMP-xmpRights:UsageTerms',
+    'XMP-dc:Title',
+    'XMP-dc:Description',
+})
+
+
+def metadata_assignment_target(field):
+    if field in _XMP_DEFAULT_LANGUAGE_FIELDS:
+        return field + '-x-default'
+    return field
+
+
+def metadata_assignment_observation(field):
+    if field.endswith('-x-default'):
+        base = field[:-len('-x-default')]
+        if base in _XMP_DEFAULT_LANGUAGE_FIELDS:
+            return base
+    return field
+
+
+_LIST_METADATA_FIELDS = frozenset({
+    'XMP-dc:Creator',
+    'XMP-dc:Subject',
+    'IPTC:By-line',
+    'IPTC:Keywords',
+})
+
+
+def metadata_values(value):
+    """Return literal values without splitting or interpreting text."""
+    return value if isinstance(value, tuple) else (value,)
+
+
+def reviewed_metadata_assignments(assignments, *, removal=False):
+    """Validate literal assignments and normalize language targets."""
+    edits = {}
+
+    for assignment in assignments:
+        if isinstance(assignment, str):
+            name, separator, value = assignment.partition('=')
+
+            if (
+                not separator
+                or not name.startswith('-')
+                or len(name) < 2
+            ):
+                raise ValueError('Invalid metadata assignment.')
+
+            field = name[1:]
+
+        elif (
+            not removal
+            and isinstance(assignment, tuple)
+            and len(assignment) == 2
+        ):
+            field, value = assignment
+        else:
+            raise ValueError('Invalid metadata assignment.')
+
+        if not isinstance(field, str):
+            raise ValueError('Invalid metadata assignment target.')
+
+        if isinstance(value, tuple):
+            if field not in _LIST_METADATA_FIELDS:
+                raise ValueError(
+                    'List assignment is not supported for ' + field
+                )
+            if any(
+                not isinstance(item, str) or not item
+                or '\x00' in item
+                for item in value
+            ):
+                raise ValueError('Invalid metadata list value.')
+        elif not isinstance(value, str) or '\x00' in value:
+            raise ValueError('Invalid metadata assignment value.')
+
+        if not removal:
+            if not re.fullmatch(
+                r'[A-Za-z0-9_-]+(?::[A-Za-z0-9_-]+)?',
+                field,
+            ):
+                raise ValueError(
+                    'Unsupported metadata assignment: ' + field
+                )
+
+            field = metadata_assignment_target(field)
+
+        if field in edits:
+            raise ValueError(
+                'Duplicate reviewed metadata assignment: ' + field
+            )
+
+        edits[field] = value
+
+    return edits
+
+
+def validate_iptc_encoding(snapshot, edits):
+    """Do not introduce ambiguous non-ASCII legacy IPTC."""
+    if not any(
+        field.startswith('IPTC:')
+        and any(not item.isascii() for item in metadata_values(value))
+        for field, value in edits.items()
+    ):
+        return
+
+    from kim_metadata_reader import embedded_fields
+
+    fields = embedded_fields(
+        snapshot,
+        ['-IPTC:CodedCharacterSet'],
+    )
+
+    encodings = [
+        value for key, value in fields
+        if key.split(':')[-1] == 'CodedCharacterSet'
+    ]
+
+    if encodings != ['UTF8']:
+        raise ValueError(
+            'Non-ASCII IPTC requires an existing, '
+            'unambiguous UTF-8 encoding. '
+            'The existing IPTC record was not modified.'
+        )
+
+
 def verify_metadata_scope(
     snapshot, output, assignments, *,
     removal=False, encoded_format='', jpeg_verification=None,
+    decoded_only=False,
 ):
     """Compare qualified embedded representations before releasing a private stage."""
     from collections import defaultdict
     from fnmatch import fnmatchcase
     from kim_metadata_reader import embedded_fields
 
-    edits = dict(item[1:].split('=', 1) for item in assignments)
-    if len(edits) != len(assignments):
-        raise ValueError('Duplicate reviewed metadata assignment.')
+    edits = reviewed_metadata_assignments(
+        assignments, removal=removal,
+    )
 
     def inventory(path):
         observed = defaultdict(list)
@@ -531,9 +706,14 @@ def verify_metadata_scope(
 
         fields = embedded_fields(
             path,
-            ['-G0:1:4', '-b', '-u', '-all:all',
+            ['-api', 'StructFormat=JSONQ',
+             '-G0:1:4', '-b', '-u', '-all:all',
              '-XMP:*', '-MakerNotes'],
             warnings=warnings,
+            staged_output=(
+                Path(path) == Path(output)
+                and Path(path).parent.name.startswith(".kimng-stage.")
+            ),
         )
 
         if warnings:
@@ -584,6 +764,26 @@ def verify_metadata_scope(
                 continue
             if isinstance(value, str) and value.startswith('(Binary data ') and 'extract' in value:
                 raise ValueError('Cannot compare the embedded binary value of ' + key)
+            # These aggregate container observations describe
+            # storage layout, not independent descriptive fields.
+            if decoded_only and not removal:
+                if (
+                    encoded_format in ("HEIC", "HEIF", "AVIF")
+                    and key in (
+                        "QuickTime:MediaData",
+                        "QuickTime:MediaDataSize",
+                        "QuickTime:MediaDataOffset",
+                    )
+                ):
+                    continue
+
+                if (
+                    encoded_format == "WEBP"
+                    and key == "File:FileType"
+                    and value in ("WEBP", "Extended WEBP")
+                ):
+                    value = "WEBP"
+
             observed[key].append(value)
         if not observed:
             raise ValueError('No embedded metadata inventory was available.')
@@ -593,7 +793,11 @@ def verify_metadata_scope(
         groups = key.split(':')[:-1]
         name = key.rsplit(':', 1)[-1]
         for field in edits:
-            group, separator, tag = field.partition(':')
+            observed_field = (
+                field if removal
+                else metadata_assignment_observation(field)
+            )
+            group, separator, tag = observed_field.partition(':')
             if not separator:
                 group, tag = 'EXIF', group
             if group not in groups:
@@ -708,6 +912,58 @@ def verify_metadata_scope(
     after_counts = assignment_observations(after)
 
     if not removal:
+        # An existing encoding marker must not be changed
+        # as a side effect of an ordinary metadata edit.
+        for field in edits:
+            if field == 'IPTC:CodedCharacterSet':
+                raise ValueError(
+                    'IPTC encoding migration requires '
+                    'separate qualification.'
+                )
+
+        if any(
+            field.startswith('IPTC:')
+            and any(not item.isascii() for item in metadata_values(value))
+            for field, value in edits.items()
+        ):
+            for observed in (before, after):
+                encodings = [
+                    value
+                    for key, values in observed.items()
+                    if key.split(':')[0] == 'IPTC'
+                    and key.split(':')[-1] == 'CodedCharacterSet'
+                    for value in values
+                ]
+
+                if encodings != ['UTF8']:
+                    raise ValueError(
+                        'Non-ASCII IPTC encoding is not qualified.'
+                    )
+
+    # Removing the final reviewed XMP value can remove
+    # the packet's toolkit identifier as well.
+    removes_last_xmp = (
+        not removal
+        and any(
+            field.startswith('XMP-') and value == ''
+            for field, value in edits.items()
+        )
+        and not any(
+            key.startswith('XMP:')
+            for key in after
+        )
+        and all(
+            key == 'XMP:XMP-x:XMPToolkit'
+            or (
+                target(key) is not None
+                and not edits[target(key)]
+            )
+            for key in before
+            if key.startswith('XMP:')
+        )
+    )
+
+    if not removal:
         for field in edits:
             if before_counts[field] > 1 or after_counts[field] > 1:
                 raise ValueError('Ambiguous assignment target: ' + field)
@@ -758,6 +1014,14 @@ def verify_metadata_scope(
             ):
                 continue
 
+            if (
+                key == 'XMP:XMP-x:XMPToolkit'
+                and previous is not None
+                and current is None
+                and removes_last_xmp
+            ):
+                continue
+
             # Creating the first XMP packet introduces the
             # writer's toolkit identifier. Authorize only this
             # specific structural addition.
@@ -800,6 +1064,27 @@ def verify_metadata_scope(
                 continue
 
             if previous != current:
+                if decoded_only and encoded_format == "WEBP":
+                    if (
+                        key == "RIFF:WebP_Flags"
+                        and previous is None
+                        and current == ["XMP"]
+                        and creates_xmp
+                    ):
+                        continue
+
+                    if (
+                        key in (
+                            "RIFF:Copy1:ImageWidth",
+                            "RIFF:Copy1:ImageHeight",
+                        )
+                        and previous is None
+                        and current == before.get(
+                            key.replace(":Copy1:", ":")
+                        )
+                    ):
+                        continue
+
                 if (
                     encoded_format == "JPEG"
                     and is_jpeg_thumbnail_offset(key)
@@ -820,7 +1105,7 @@ def verify_metadata_scope(
         values = after.get(key, [])
         if (
             not removal
-            and edits[field] != ''
+            and bool(edits[field])
             and not values
             and before_counts[field] == 1
             and after_counts[field] == 1
@@ -829,7 +1114,7 @@ def verify_metadata_scope(
             # its own iteration. This old observation key is no
             # longer emitted by ExifTool.
             continue
-        if removal or edits[field] == '':
+        if removal or not edits[field]:
             if values:
                 raise ValueError('Reviewed metadata is still present: ' + key)
         else:
@@ -838,18 +1123,57 @@ def verify_metadata_scope(
                     or len(values) != 1 or field in verified):
                 raise ValueError('Ambiguous assignment target: ' + key)
             actual = values[0]
-            if isinstance(actual, (dict, list)):
-                matches = actual == [edits[field]]
+            expected = edits[field]
+
+            if isinstance(expected, tuple):
+                observed_list = (
+                    actual if isinstance(actual, list)
+                    else [actual]
+                )
+                matches = (
+                    all(isinstance(item, str)
+                        for item in observed_list)
+                    and tuple(observed_list) == expected
+                )
+            elif isinstance(actual, (dict, list)):
+                matches = actual == [expected]
             else:
-                matches = str(actual) == edits[field]
+                matches = str(actual) == expected
             if not matches:
-                raise ValueError('Unexpected reviewed value: ' + key)
+                raise ValueError(
+                    'Unexpected reviewed value: ' + key
+                    + '\nExpected: ' + repr(edits[field])
+                    + '\nObserved: ' + repr(actual)
+                    + '\nOriginal: ' + repr(before.get(key, []))
+                )
             verified.add(field)
     if not removal and any(value and field not in verified for field, value in edits.items()):
         raise ValueError('A requested metadata assignment was not verified.')
 
 
 def write_exiftool(snapshot, output, assignments):
+    edits = reviewed_metadata_assignments(assignments)
+
+    if 'IPTC:CodedCharacterSet' in edits:
+        raise ValueError(
+            'IPTC encoding migration requires separate qualification.'
+        )
+
+    validate_iptc_encoding(snapshot, edits)
+
+    assignments = []
+
+    for field, value in edits.items():
+        if isinstance(value, tuple):
+            assignments.append('-' + field + '=')
+
+            assignments.extend(
+                '-' + field + '=' + item
+                for item in value
+            )
+        else:
+            assignments.append('-' + field + '=' + value)
+
     stage_verified_copy(snapshot, output, source_token(snapshot.lstat()))
     mode = stat.S_IMODE(output.stat().st_mode)
     os.chmod(output, mode | stat.S_IWUSR)
@@ -871,9 +1195,13 @@ def verify_preservation(snapshot, output, pixels, profiles, *, encoded_format=No
 
 def verify_metadata_edit(
     snapshot, output, assignments, pixels, profiles, *,
-    encoded_format,
+    encoded_format, decoded_only=False,
 ):
     """Verify reviewed assignments and image preservation."""
+    if decoded_only and encoded_format not in (
+        "WEBP", "HEIC", "HEIF", "AVIF", "JXL", "JP2",
+    ):
+        raise ValueError("Unsupported decoded-only verification format")
     jpeg = None
 
     if encoded_format == 'JPEG':
@@ -890,6 +1218,7 @@ def verify_metadata_edit(
         assignments,
         encoded_format=encoded_format,
         jpeg_verification=jpeg,
+        decoded_only=decoded_only,
     )
 
     stage("Verifying decoded image content")
@@ -908,7 +1237,7 @@ def verify_metadata_edit(
 
     if jpeg is not None:
         jpeg.check_identity()
-    else:
+    elif not decoded_only:
         stage("Verifying encoded image preservation")
         verify_encoded_data(
             snapshot, output, encoded_format

@@ -349,6 +349,17 @@ def _representations_from_entries(record, spec, entries):
         if not mapping:
             continue
         language = entry.language if spec.language_alt else None
+
+        # ExifTool reports the default language without a suffix.
+        # Normalize only known XMP language-alternative fields.
+        if (
+            spec.language_alt
+            and source in ("Embedded XMP", "XMP sidecar")
+            and mapping == spec.xmp
+            and language is None
+            and entry.name.casefold() == spec.xmp.rsplit(":", 1)[-1].casefold()
+        ):
+            language = "x-default"
         # A list property is one representation. Repeated IPTC list entries
         # share a qualified property and retain their input order/multiplicity.
         key = (source, str(Path(entry.source).resolve(strict=False)),

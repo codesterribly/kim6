@@ -153,7 +153,9 @@ class ReadDates(QThread):
 
                 modified = dt.datetime.fromtimestamp(
                     seconds, dt.timezone.utc
-                ).astimezone().strftime('%Y-%m-%d %H:%M:%S')
+                ).astimezone().strftime(
+                    '%Y-%m-%d %H:%M:%S %Z (%z)'
+                )
 
                 value, fraction, _, _ = source_date(
                     path,
@@ -1242,6 +1244,11 @@ class SetDatesDialog(QDialog):
                                 + f'{nanos:09d}'.rstrip('0')
                             )
 
+                        proposed += dt.datetime.fromtimestamp(
+                            seconds,
+                            dt.timezone.utc,
+                        ).astimezone().strftime(' %Z (%z)')
+
                     except (
                         ValueError,
                         OverflowError,
@@ -1644,15 +1651,6 @@ class SetDatesDialog(QDialog):
         confirm = action_buttons.button(QDialogButtonBox.Ok)
         confirm.setText('Apply Changes')
         style_button_box(action_buttons, workflow_colors=True)
-        confirm.setIcon(confirm.style().standardIcon(QStyle.SP_DialogApplyButton))
-        review_cancel = action_buttons.button(
-            QDialogButtonBox.Cancel
-        )
-        review_cancel.setIcon(
-            review_cancel.style().standardIcon(
-                QStyle.SP_DialogCancelButton
-            )
-        )
         action_buttons.rejected.connect(review.reject)
         button_row.addWidget(action_buttons)
 

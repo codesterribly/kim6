@@ -555,7 +555,8 @@ cleanup.
 Treat metadata snapshot and JPEG process changes as
 independent assignments.
 
-Metadata writing remains deferred.
+RAW and sidecar writing remain deferred. Qualified embedded
+descriptive metadata writing is available through Metadata Editor.
 
 ### PY-VIDEO-01: Remaining video launcher bootstrap consolidation
 
@@ -1543,8 +1544,8 @@ Renewed approval is required before development.
 | Broader video editing | Deferred |
 | Video metadata writing | Deferred |
 | Dedicated color-management settings | Shelved |
-| F01: Metadata Editor writing | Deferred; lowest priority |
-| F02: Batch metadata writing | Deferred; lowest priority |
+| F01: Advanced metadata container qualification | Deferred |
+| F02: Extended batch metadata qualification | Deferred |
 | F03: RAW and XMP sidecar writing | Deferred; lowest priority |
 | F04: Safe overwrite originals | Deferred; lowest priority |
 | CREATE-03E: Extreme-scale PDF optimization | Deferred; lowest priority |
@@ -1600,28 +1601,28 @@ verification.
 Do not introduce an independent gallery generator or
 modify original files.
 
-### F01: Metadata Editor writing
+### F01: Advanced metadata container qualification
 
-Execute existing explicitly approved metadata proposals.
+Qualify advanced image variants beyond ordinary still-image
+metadata writing. Include auxiliary images, HDR payloads,
+animation and proprietary container structures where applicable.
 
-Reuse the existing read-only Editor, proposal model
-and combined Review Changes.
+Reuse existing container inspection and preservation services.
+Do not infer advanced-container safety from ordinary decoded
+image equivalence.
 
-Preserve explicit storage and language targets,
-unrelated metadata and encoded image content.
+Extend legacy IPTC encoding and IPTC/XMP synchronization only
+through explicitly qualified representation and assignment
+contracts.
 
-Require exact assignment verification, transactional
-publication, rollback and source identity protection.
+### F02: Extended batch metadata qualification
 
-### F02: Batch metadata writing
+Extend qualification of existing batch execution to additional
+mixed-source, mixed-representation, cancellation, partial-failure
+and large-selection cases.
 
-Depends on F01.
-
-Execute existing batch proposals, preserving
-Leave unchanged, Fill empty, Replace and Clear.
-
-Require per-image validation, transaction handling
-and accurate result accounting.
+Preserve explicit operation semantics, per-image validation,
+create-only publication and accurate result accounting.
 
 ### F03: RAW and XMP sidecar writing
 
@@ -1715,8 +1716,8 @@ processing, not merely redistribute source lines.
 - Extend Apple Live Photo processing when approved.
 - Complete release qualification and documentation.
 
-Deferred RAW Creation, gallery downloads, metadata writing
-and other deferred features remain outside this sequence.
+Deferred RAW Creation, gallery downloads, advanced metadata
+writing and other deferred features remain outside this sequence.
 
 Remove each assignment when its remaining obligations
 are complete. Do not append completion reports, previous

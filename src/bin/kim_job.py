@@ -1452,6 +1452,7 @@ def batch_result_dialog(result, *, decision=None, outputs=()):
         QApplication, QDialog, QDialogButtonBox,
         QFormLayout, QHBoxLayout, QLabel,
         QPlainTextEdit, QPushButton, QStyle, QVBoxLayout,
+        QSizePolicy,
     )
     from kim_review_ui import clamp_review_geometry
 
@@ -1483,6 +1484,10 @@ def batch_result_dialog(result, *, decision=None, outputs=()):
     font.setBold(True)
     title.setFont(font)
     header.addWidget(title, 1)
+    title.setSizePolicy(
+        QSizePolicy.Preferred, QSizePolicy.Maximum
+    )
+    header.setAlignment(Qt.AlignTop)
 
     layout.addLayout(header)
 
@@ -1500,6 +1505,9 @@ def batch_result_dialog(result, *, decision=None, outputs=()):
     message = QLabel(explanation)
     message.setTextFormat(Qt.PlainText)
     message.setWordWrap(True)
+    message.setSizePolicy(
+        QSizePolicy.Preferred, QSizePolicy.Maximum
+    )
     layout.addWidget(message)
 
     counts = QFormLayout()
@@ -1509,6 +1517,7 @@ def batch_result_dialog(result, *, decision=None, outputs=()):
         number.setTextInteractionFlags(Qt.TextSelectableByMouse)
         counts.addRow(label + ':', number)
 
+    counts.setFormAlignment(Qt.AlignTop | Qt.AlignLeft)
     layout.addLayout(counts)
 
     if (
@@ -1519,9 +1528,12 @@ def batch_result_dialog(result, *, decision=None, outputs=()):
         destinations = QPlainTextEdit()
         destinations.setReadOnly(True)
         destinations.setPlainText('\n'.join(outputs))
-        destinations.setMaximumHeight(90)
+        destinations.setMinimumHeight(90)
+        destinations.setSizePolicy(
+            QSizePolicy.Expanding, QSizePolicy.Expanding
+        )
         layout.addWidget(QLabel('Saved as:'))
-        layout.addWidget(destinations)
+        layout.addWidget(destinations, 1)
 
         output_actions = QHBoxLayout()
 
@@ -1604,6 +1616,7 @@ def batch_result_dialog(result, *, decision=None, outputs=()):
     buttons.rejected.connect(dialog.reject)
     button_row.addWidget(buttons)
 
+    layout.addStretch(1)
     layout.addLayout(button_row)
 
     def expand(opened):

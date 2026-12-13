@@ -146,9 +146,15 @@ def _prepare_strip(plan, entry, snapshot, output):
 
 def _prepare_rights(entry, snapshot, output):
     from kim_recipe_image import NO_LEGACY_IPTC
+    from kim_metadata_execution import metadata_assignment_target
 
     fmt = entry['metadata_format']
-    allowed = {tag for tag in _RIGHTS_TAGS if fmt not in NO_LEGACY_IPTC or not tag.startswith('IPTC:')}
+    allowed = {
+        metadata_assignment_target(tag)
+        for tag in _RIGHTS_TAGS
+        if fmt not in NO_LEGACY_IPTC
+        or not tag.startswith('IPTC:')
+    }
     assignments = entry['args']
     for assignment in assignments:
         tag, delimiter, value = assignment.partition('=')
