@@ -731,8 +731,11 @@ Settings acceptance remain separate verification requirements.
 - UI15-002 MUST preserve explicit metadata source, language
   and sidecar targets. Qualified embedded descriptive changes
   require combined Review Changes and create-only publication.
-  Unsupported writing targets must remain read-only with a
-  visible explanation.
+  Unsupported writing targets must remain read-only with an
+  immediately visible explanation near the affected editing
+  controls. Do not rely exclusively on tooltips, disabled
+  controls or secondary image information to communicate
+  why an operation is unavailable.
 - UI15-003 MUST preserve source provenance, rights controls,
   alternate representations and operation-specific warnings.
 - UI15-004 MUST keep GPS proposals separate from actual
@@ -746,16 +749,40 @@ await native confirmation.
 
 Metadata Editor review presents current and proposed values,
 explicit representation targets, blocked operations and the
-exact output path. Beside each source is the default destination.
+exact output path.
+
+Blocked operations must identify the specific reason and,
+where applicable, the corrective action. Distinguish the
+operation causing an image to be blocked from other valid
+operations prevented from publishing with that image. Beside each source is the default destination.
 Changing the destination updates the reviewed publication plan.
 
-Successful operations clear their completed drafts. Failed
-operations retain their pending drafts. Completion reporting
-uses the shared result dialog with output-location actions and
-compact summary layout at normal and expanded window sizes.
+Successful operations clear only their completed drafts.
+Failed and excluded operations retain their pending drafts.
+Cancellation and navigation back from review must not
+silently discard unsaved proposals.
+
+Completion reporting uses the shared result dialog with
+output-location actions and compact summary layout at normal
+and expanded window sizes.
+
+Keep headings, explanatory text, counts and action buttons
+at their natural compact sizes. Allocate surplus vertical
+space to useful scrollable output lists or expanded technical
+details rather than gaps between summary labels.
+
+Error reports should identify the affected resource, failing
+operation or attribute, and expected versus observed values
+where practical. Keep technical evidence available through
+selectable and copyable details without overwhelming the
+ordinary completion summary.
 
 Metadata menu order is View metadata, Edit metadata,
 Compare metadata, followed by the remaining existing actions.
+
+Related menu actions should follow their natural user workflow,
+not the chronology in which they were implemented. Keep menu
+action ordering and numbered identifiers consistent.
 
 ## UI16: Dialog archetypes
 
@@ -1636,6 +1663,16 @@ read-only, selectable values rather than editable-looking boxes.
 
 Retain text selection, copying and complete path tooltips.
 
+Allocate review table columns according to their content and
+purpose. Reserve sufficient width for meaningful filenames,
+paths, current and proposed values, and actionable warnings.
+Short status labels should not consume disproportionate space.
+
+Use sensible initial widths, responsive resizing and complete
+value tooltips or selectable details for unavoidable clipping.
+Do not require users to repeatedly resize columns to inspect
+ordinary reviewed operations.
+
 For read-only destinations:
 
 - Place Change Destination immediately beside the displayed path.
@@ -1655,6 +1692,12 @@ selection or publication semantics as part of presentation work.
 
 Back, Apply Changes and Cancel retain their established positions,
 icons and behavior.
+
+Use shared workflow button styling for semantic roles and
+colors. Local dialogs must not override the centrally assigned
+Review, Apply or Cancel icons with generic standard icons.
+Preserve native dialog roles, enabled-state behavior and
+keyboard interaction.
 
 The read-only field appearance and compact destination placement
 were accepted December 8, 2026.

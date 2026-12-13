@@ -475,6 +475,15 @@ prepared attachments or other user files.
   and ctime. Use verified O_NOATIME and protected stdin.
   Reopening /proc/self/fd can alter access times.
   Never restore timestamps to conceal unsafe reads.
+
+  Distinguish original inputs, associated source resources,
+  disposable staged derivatives and published outputs.
+  Original and associated-source inspection remains strictly
+  non-mutating. Harmless access-time changes on explicitly
+  identified private staged derivatives need not invalidate
+  verification. Other identity and content protections remain
+  mandatory. A filename or directory naming convention alone
+  must not establish authorization to relax source protection.
 - A04-003 MUST verify source identity and replacement risks
   using appropriate device, inode, size, mtime and ctime
   observations and protected handles. Restored mtime does
@@ -486,11 +495,28 @@ prepared attachments or other user files.
   Late collisions block publication or require renewed review.
 - A04-006 MUST privately stage complete outputs, validate them
   and publish using appropriate verified atomic primitives.
+
+  Staging must remain proportionate to the operation. Reuse
+  established atomic publication infrastructure and the
+  minimum necessary temporary resources. Additional copies,
+  workspaces, isolation mechanisms or publication layers
+  require a demonstrated correctness or resource benefit.
 - A04-007 MUST preserve specialized archive/bundle validation,
   safe relative paths, symlink handling, output inventories
   and exact folder/ZIP destinations.
 - A04-008 MUST preserve approved metadata, rights, color,
   format and encoded-data guarantees.
+
+  Verification must be proportionate to the operation and
+  its stated preservation contract. Do not impose an
+  additional encoded-byte equality requirement where the
+  approved contract requires decoded-image equivalence,
+  exact metadata assignments and color-profile preservation.
+
+  Decoded-image equivalence must not be represented as proof
+  of encoded-byte, auxiliary-image, HDR, animation or
+  proprietary-container preservation. Operations promising
+  those properties require independent qualification.
 
   Resize SHOULD preserve qualified JPEG HDR gain maps and
   proprietary camera metadata where supported. Identified
@@ -1218,6 +1244,28 @@ Release qualification verifies the combined implementation.
   Historical measurements and implementation records belong
   in Git and development records.
 
+- A08-010 MUST establish the specific risk addressed by a
+  proposed safety mechanism, whether existing safeguards
+  already address that risk, and whether the additional
+  mechanism is proportionate to the operation.
+
+  Prefer removing unnecessary restrictions, redundant
+  processing and failed experimental complexity over
+  introducing infrastructure to accommodate them.
+  Do not weaken established safety guarantees without
+  explicit approval.
+
+- A08-011 MUST distinguish a demonstrated defect from a
+  suspected cause. After an unsuccessful correction,
+  reassess the evidence. Repeated failures require targeted
+  measurement at the actual failing boundary before
+  additional implementation.
+
+  Remove unsuccessful experimental changes unless they
+  provide independently established value. Avoid diagnostic
+  tooling or environmental changes when a simpler
+  application-level observation can establish the cause.
+
 An audit finding does not authorize implementation.
 Scope approval and focused qualification remain mandatory.
 
@@ -1539,6 +1587,27 @@ dependencies.
   closing implementation milestones.
 - A12-010 MUST distinguish component benchmarks from
   actual installed end-to-end behavior.
+
+- A12-011 MUST exercise the actual supported codec,
+  inspection, execution and publication paths during
+  qualification. Do not substitute an unsupported generic
+  encoder or decoder for an established native backend.
+
+- A12-012 MUST verify diagnostic prerequisites before
+  requesting manual testing. Prefer reproducible automated
+  qualification for backend defects. Manual acceptance
+  must identify the exact inputs, operation, relevant
+  settings and expected result.
+
+- A12-013 MUST limit repeated acceptance testing to affected
+  behavior and credible regression risks. Previously accepted
+  workflows need not be manually retested merely because
+  unrelated work has changed.
+
+- A12-014 MUST qualify independent format capabilities
+  independently. Failure to qualify one format must not
+  unnecessarily delay working formats or prevent eligible
+  images from proceeding through a mixed-format operation.
 
 Standard live qualification:
 
@@ -1992,14 +2061,33 @@ publication services.
 
 The verifier preserves unrelated embedded metadata and compares
 reviewed scalar and list assignments without losing literal
-numeric text. XMP default-language edits must preserve other
+numeric text. Preserve list order, duplicate values and
+literal textual representations where the metadata contract
+requires them. Serialization coercion must not turn numeric
+text into a different metadata value.
+
+XMP default-language edits must preserve other
 language alternatives. Legacy IPTC writes remain subject to
 container and character-encoding qualification.
 
 JPEG, PNG and TIFF retain encoded-content preservation checks.
 Additional qualified formats use decoded-image and ICC-profile
 preservation together with exact metadata verification. JPEG XL
-uses the existing reference decoder. This does not establish
+uses the existing reference decoder.
+
+Reuse established native codec and protected inspection
+services where the generic image backend lacks support.
+Do not create competing decoding implementations solely
+for metadata verification.
+
+Distinguish legitimate container bookkeeping changes from
+unauthorized changes to descriptive metadata or image
+content. Structural exceptions must be specific to their
+qualified meaning and supported by the remaining approved
+preservation checks. Do not broadly discard unmatched
+metadata or suppress verification failures.
+
+This does not establish
 encoded-byte, auxiliary-image, HDR or proprietary-container
 preservation for every variant.
 
