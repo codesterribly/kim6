@@ -2995,3 +2995,27 @@ Original-file credential removal is not authorized by this workflow.
 Unrelated metadata changes and unsupported or ambiguous container structures
 remain fail-closed. Publication must preserve the reviewed destination and
 leave the original unchanged for create-only operations.
+
+### Video representation preservation and shared previews
+
+Video conversion discovers encoder pixel-format capabilities through
+the shared backend-identity-aware capability cache.
+
+Encoder selection is source-specific. AV1 prefers SVT where the source
+pixel format is supported and selects AOM where necessary to retain
+higher sample depth or chroma resolution. Unsupported representations
+and incompatible custom encoder settings are explicitly blocked.
+
+The reviewed representation is bound to encoding and independently
+verified before publication. Known color signaling is explicitly
+requested and checked. Qualified signaling exceptions require disclosure.
+Full HDR and logarithmic color fidelity require additional qualification.
+
+Shared video settings reuse existing protected video inspection,
+contact sheet sampling, interruptible preview tasks and visible-row
+thumbnail scheduling.
+
+Selected-video previews use bounded, chronological frame samples.
+Preview generation is demand-driven and independently cancellable.
+Preview frames do not authorize publication or establish encoded
+color fidelity.

@@ -21,6 +21,7 @@ from kim_process import (
 
 _VIDEO_ENCODER_LINE = re.compile(r"(?m)^\s*V[A-Z.]{5}\s+(\S+)")
 _FFMPEG_ENCODER_CACHE = SingleFlightCapabilityCache(maxsize=8)
+_FFMPEG_ENCODER_FORMAT_CACHE = SingleFlightCapabilityCache(maxsize=32)
 
 
 def ffmpeg_backend_identity():
@@ -73,6 +74,55 @@ def ffmpeg_video_encoders():
         raise ValueError(
             "FFmpeg encoder capabilities could not be queried."
         ) from None
+
+
+def ffmpeg_encoder_pixel_formats(encoder):
+    """Return advertised formats for a verified FFmpeg encoder."""
+    checkpoint()
+
+    backend = ffmpeg_backend_identity()
+
+    if backend is None:
+        raise ValueError("FFmpeg capabilities are unavailable.")
+
+    if encoder not in ffmpeg_video_encoders():
+        raise ValueError(f"Required encoder unavailable: {encoder}")
+
+    def probe():
+        result = run_bounded_process(
+            [backend[0], "-hide_banner", "-h", f"encoder={encoder}"],
+            limit=4 * 1024 * 1024,
+            timeout=30,
+        )
+
+        if result.returncode:
+            raise ValueError(
+                f"Cannot inspect pixel formats for {encoder}."
+            )
+
+        formats = set()
+
+        for data in (result.stdout, result.stderr):
+            for line in data.decode("utf-8", "replace").splitlines():
+                label, separator, values = line.strip().partition(":")
+
+                if separator and label == "Supported pixel formats":
+                    formats.update(values.split())
+
+        formats = frozenset(formats)
+
+        if not formats:
+            raise ValueError(
+                f"No supported pixel formats reported for {encoder}."
+            )
+
+        return formats
+
+    return _FFMPEG_ENCODER_FORMAT_CACHE.get_or_probe(
+        (backend, encoder),
+        probe,
+        revalidate=lambda: ffmpeg_backend_identity() == backend,
+    )
 
 
 def run_ffmpeg_progress(

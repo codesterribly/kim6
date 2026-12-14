@@ -737,7 +737,10 @@ def create_job_progress_dialog(
             layout.activate()
 
             minimum = layout.minimumSize()
-            height = minimum.height()
+            height = max(
+                minimum.height(),
+                layout.sizeHint().height(),
+            )
 
             if layout.hasHeightForWidth():
                 required = layout.heightForWidth(self.width())
@@ -835,9 +838,15 @@ def create_job_progress_dialog(
             ):
                 self.count_labels[key].setText(f"{value:,}")
 
-            self.accounting.setVisible(
-                self._item_progress_total > 1
+            show_accounting = self._item_progress_total > 1
+            visibility_changed = (
+                self.accounting.isHidden() == show_accounting
             )
+
+            self.accounting.setVisible(show_accounting)
+
+            if visibility_changed and self.isVisible():
+                self._fit_visible_progress()
 
         def setBatchStatus(self, job):
             succeeded, failed, cancelled, skipped, remaining = (

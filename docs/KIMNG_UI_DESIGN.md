@@ -2013,3 +2013,27 @@ and review action controls remain outside the splitter.
 
 Required C2PA Content Credentials removal is disclosed before Apply Changes,
 with explicit confirmation that the original remains unchanged.
+
+### Shared video source inventory and contact sheet previews
+
+Shared video settings display a searchable source inventory with
+thumbnails and operation readiness alongside a selected-video
+contact sheet.
+
+The contact sheet displays six chronological timestamped frames.
+Individual frames can be enlarged. Technical source information
+includes dimensions, codec, pixel format, duration, frame rate,
+audio streams and available color characteristics.
+
+Inventory and preview panels are resizable, with persisted splitter
+positions. Preview generation is asynchronous and bounded.
+
+HDR and logarithmic footage previews are identified as display
+approximations rather than authoritative color representations.
+
+Video conversion review identifies the selected encoder and
+planned pixel format. Review columns retain readable widths,
+with horizontal scrolling when necessary.
+
+Progress dialogs accommodate visible batch accounting labels
+and action buttons without clipping.

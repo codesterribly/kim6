@@ -35,6 +35,7 @@ from kim_video_frames import validate_output_filename
 from kim_video_process import (
     encode_with_progress,
     ffmpeg_video_encoders as encoder_capabilities,
+    ffmpeg_encoder_pixel_formats,
     protected_video_command,
 )
 from kim_video_workflow import check_source
@@ -181,6 +182,80 @@ def resolve_settings(config, capabilities):
         "container": container,
         "limit": RESOLUTIONS[size],
     }
+
+
+def resolve_source_representation(video, settings, config, formats):
+    """Select an encoder without reducing the source pixel format."""
+    pixel_format = video.get("pix_fmt")
+
+    if not pixel_format or pixel_format in ("unknown", "none"):
+        raise ValueError("Source pixel format is unavailable.")
+
+    selected = dict(settings)
+
+    if selected["codec"] == "av1":
+        candidates = ("libsvtav1", "libaom-av1")
+    else:
+        candidates = (selected["encoder"],)
+
+    compatible = [
+        encoder for encoder in candidates
+        if pixel_format in formats.get(encoder, ())
+    ]
+
+    if not compatible:
+        raise ValueError(
+            f"No available encoder can preserve {pixel_format}. "
+            "Choose another codec."
+        )
+
+    encoder = compatible[0]
+
+    if (
+        selected["codec"] == "av1"
+        and config.get("av1_quality") == "custom"
+    ):
+        low, high = (
+            (-2, 13) if encoder == "libsvtav1" else (0, 8)
+        )
+
+        selected["speed"] = integer_option(
+            selected["speed"],
+            low,
+            high,
+            f"AV1 speed for {encoder}",
+        )
+
+    selected["encoder"] = encoder
+    selected["pixel_format"] = pixel_format
+
+    color = {}
+
+    for key in (
+        "color_range",
+        "color_space",
+        "color_transfer",
+        "color_primaries",
+        "chroma_location",
+    ):
+        value = video.get(key)
+
+        if value not in (None, "", "unknown", "unspecified"):
+            color[key] = value
+
+    selected["color"] = color
+
+    # Qualified AOM conversions may omit the left chroma-location
+    # designation despite preserving the complete pixel format.
+    selected["optional_chroma_location"] = (
+        encoder == "libaom-av1"
+        and color.get("chroma_location") == "left"
+        and pixel_format in (
+            "yuv420p", "yuv420p10le",
+        )
+    )
+
+    return selected
 
 
 def video_rotation(stream):
@@ -344,6 +419,18 @@ def build_conversion_plan(sources, config, destination):
     naming = config["naming"]
     names = config.get("filenames", {})
 
+    candidates = (
+        ("libsvtav1", "libaom-av1")
+        if settings["codec"] == "av1"
+        else (settings["encoder"],)
+    )
+
+    formats = {
+        encoder: ffmpeg_encoder_pixel_formats(encoder)
+        for encoder in candidates
+        if encoder in config["capabilities"]
+    }
+
     reserved = DestinationReservations()
     entries = {}
 
@@ -373,6 +460,10 @@ def build_conversion_plan(sources, config, destination):
 
             info = entry["info"]
             video = info["video"][0]
+
+            source_settings = resolve_source_representation(
+                video, settings, config, formats
+            )
 
             geometry = conversion_geometry(
                 video, settings["limit"]
@@ -409,6 +500,18 @@ def build_conversion_plan(sources, config, destination):
             if settings["speed"] is not None:
                 detail += (
                     f" Encoder speed: {settings['speed']}."
+                )
+
+            detail += (
+                f" Encoder: {source_settings['encoder']}."
+                f" Preserve pixel format: "
+                f"{source_settings['pixel_format']}."
+            )
+
+            if source_settings["optional_chroma_location"]:
+                detail += (
+                    " Warning: The left chroma-location designation "
+                    "may not be retained by this AV1 encoder."
                 )
 
             if omitted:
@@ -461,7 +564,7 @@ def build_conversion_plan(sources, config, destination):
                 entry=None,
                 format=extension,
                 muxer=muxer,
-                settings=dict(settings),
+                settings=source_settings,
                 geometry=geometry,
                 duration=info["duration"],
                 omitted_streams=omitted,
@@ -522,6 +625,31 @@ def verify_conversion(entry, output, progress):
     if video.get("codec_name") != CODECS[settings["codec"]]:
         raise ValueError(
             "Converted video has the wrong codec."
+        )
+
+    if video.get("pix_fmt") != settings["pixel_format"]:
+        raise ValueError(
+            "Output pixel format differs from review: "
+            f"expected {settings['pixel_format']}, "
+            f"received {video.get('pix_fmt', 'unknown')}."
+        )
+
+    for field, expected in settings["color"].items():
+        actual = video.get(field)
+
+        if actual == expected:
+            continue
+
+        if (
+            field == "chroma_location"
+            and settings["optional_chroma_location"]
+            and actual in (None, "", "unknown", "unspecified")
+        ):
+            continue
+
+        raise ValueError(
+            f"Output {field.replace('_', ' ')} differs from review: "
+            f"expected {expected}, received {actual}."
         )
 
     expected_audio = [
@@ -666,10 +794,21 @@ def render_conversion(entry, config, output, cancelled, progress):
         "-fps_mode", "passthrough",
         "-c:v", settings["encoder"],
         "-crf", str(settings["crf"]),
+        "-pix_fmt", settings["pixel_format"],
     ]
 
+    color_options = {
+        "color_range": "-color_range",
+        "color_space": "-colorspace",
+        "color_transfer": "-color_trc",
+        "color_primaries": "-color_primaries",
+        "chroma_location": "-chroma_sample_location",
+    }
+
+    for field, value in settings["color"].items():
+        arguments += [color_options[field], value]
+
     if settings["codec"] == "av1":
-        arguments += ["-pix_fmt", "yuv420p"]
 
         if settings["encoder"] == "libsvtav1":
             arguments += [
@@ -684,7 +823,7 @@ def render_conversion(entry, config, output, cancelled, progress):
     arguments += ["-c:a", "copy"]
 
     if entry["muxer"] == "mp4":
-        arguments += ["-movflags", "+faststart"]
+        arguments += ["-movflags", "+faststart+write_colr"]
 
     arguments += [
         "-f", entry["muxer"],
@@ -725,6 +864,7 @@ CONVERSION_COLUMNS = (
     "Original size",
     "Output size",
     "Codec",
+    "Pixel format",
     "Quality",
     "Audio streams",
     "Output filename",
@@ -733,7 +873,7 @@ CONVERSION_COLUMNS = (
 )
 
 CONVERSION_WIDTHS = (
-    215, 110, 110, 90, 80, 125, 250, 210, 85,
+    215, 110, 110, 110, 130, 80, 125, 250, 210, 85,
 )
 
 
@@ -755,7 +895,14 @@ def conversion_review_values(entry, config):
         Path(entry["source"]).name,
         dimensions("original"),
         dimensions("output"),
-        CODEC_NAMES.get(settings.get("codec"), ""),
+        (
+            "AV1 (AOM)"
+            if settings.get("encoder") == "libaom-av1"
+            else "AV1 (SVT)"
+            if settings.get("encoder") == "libsvtav1"
+            else CODEC_NAMES.get(settings.get("codec"), "")
+        ),
+        settings.get("pixel_format", ""),
         (
             f"CRF {settings['crf']}"
             if settings else ""
@@ -971,7 +1118,9 @@ def conversion_operation_fields(form, state):
         explanation.setText(
             "Re-encode video without upscaling. "
             "Copy audio without re-encoding. "
-            "Review any omitted streams before applying."
+            "Preserve the source pixel format. "
+            "AV1 selects a compatible encoder for each video. "
+            "Review any preservation warnings before applying."
         )
 
         return {

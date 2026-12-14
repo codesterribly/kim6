@@ -4,6 +4,656 @@ from pathlib import Path
 
 from kim_destination import validate_shared_directory
 
+
+def sample_video_preview(record, columns=3, rows=2, edge=480):
+    """Reuse protected contact sheet extraction without re-probing."""
+    from fractions import Fraction
+
+    from kim_video_contactsheet import contact_extract
+    from kim_video_workflow import check_source
+
+    check_source(record)
+
+    info = dict(record["info"])
+    stream = info["video"][0]
+
+    fps = 1.0
+
+    for key in ("avg_frame_rate", "r_frame_rate"):
+        try:
+            candidate = float(Fraction(stream.get(key, "0/1")))
+            if candidate > 0:
+                fps = candidate
+                break
+        except (TypeError, ValueError, ZeroDivisionError):
+            continue
+
+    info["fps"] = fps
+
+    config = {
+        "range": "entire",
+        "columns": columns,
+        "rows": rows,
+    }
+
+    frames = contact_extract(
+        record["source"],
+        config,
+        info,
+        edge,
+    )
+
+    check_source(record)
+
+    return frames
+
+
+def create_video_inventory(dialog, sources):
+    """Shared source inventory and demand-driven contact sheet."""
+    from collections import OrderedDict
+    from fractions import Fraction
+
+    from PySide6.QtCore import Qt, QTimer, QSize, QSettings
+    from PySide6.QtGui import QIcon, QPixmap
+    from PySide6.QtWidgets import (
+        QWidget,
+        QVBoxLayout,
+        QHBoxLayout,
+        QGridLayout,
+        QSplitter,
+        QLabel,
+        QLineEdit,
+        QTableWidget,
+        QTableWidgetItem,
+        QHeaderView,
+        QAbstractItemView,
+        QSizePolicy,
+        QPushButton,
+        QDialog,
+        QDialogButtonBox,
+    )
+
+    from kim_review_ui import (
+        InventoryThumbnailScheduler,
+        ReviewPreviewTask,
+    )
+
+    from kim_video_contactsheet import contact_time_label
+
+    records = {
+        record["source"]: record
+        for record in sources
+    }
+
+    settings = QSettings("KIMng", "VideoWorkflow")
+
+    host = QWidget(dialog)
+    host_layout = QVBoxLayout(host)
+    host_layout.setContentsMargins(0, 0, 0, 0)
+
+    splitter = QSplitter(Qt.Horizontal)
+    splitter.setChildrenCollapsible(False)
+
+    # Source inventory.
+
+    inventory = QWidget()
+    inventory_layout = QVBoxLayout(inventory)
+    inventory_layout.setContentsMargins(0, 0, 0, 0)
+
+    search = QLineEdit()
+    search.setPlaceholderText("Find a video…")
+    search.setClearButtonEnabled(True)
+    search.setAccessibleName("Find a video by filename")
+
+    inventory_layout.addWidget(search)
+
+    table = QTableWidget(len(sources), 2)
+    table.setHorizontalHeaderLabels(["Filename", "State"])
+    table.setAccessibleName("Selected videos and readiness")
+    table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+    table.setSelectionBehavior(QAbstractItemView.SelectRows)
+    table.setSelectionMode(QAbstractItemView.SingleSelection)
+    table.setTextElideMode(Qt.ElideMiddle)
+    table.setWordWrap(False)
+    table.setAlternatingRowColors(True)
+    table.setShowGrid(False)
+    table.setIconSize(QSize(64, 40))
+
+    table.verticalHeader().hide()
+    table.verticalHeader().setDefaultSectionSize(48)
+
+    header = table.horizontalHeader()
+    header.setSectionResizeMode(0, QHeaderView.Stretch)
+    header.setSectionResizeMode(1, QHeaderView.Interactive)
+    header.setMinimumSectionSize(80)
+    table.setColumnWidth(1, 100)
+
+    table.setMinimumWidth(280)
+
+    placeholder = QIcon.fromTheme("video-x-generic")
+    items = {}
+    statuses = {}
+
+    table.setUpdatesEnabled(False)
+
+    try:
+        for row, record in enumerate(sources):
+            source = record["source"]
+
+            item = QTableWidgetItem(Path(source).name)
+            item.setData(Qt.UserRole, source)
+            item.setToolTip(source)
+            item.setIcon(placeholder)
+
+            state = QTableWidgetItem(
+                "Blocked" if record.get("error") else "Inspected"
+            )
+
+            if record.get("error"):
+                state.setToolTip(str(record["error"]))
+
+            table.setItem(row, 0, item)
+            table.setItem(row, 1, state)
+
+            items[source] = item
+            statuses[source] = state
+
+    finally:
+        table.setUpdatesEnabled(True)
+
+    inventory_layout.addWidget(table, 1)
+
+    count = QLabel(f"{len(sources):,} videos")
+    inventory_layout.addWidget(count)
+
+    splitter.addWidget(inventory)
+
+    # Selected-video preview.
+
+    preview = QWidget()
+    preview_layout = QVBoxLayout(preview)
+    preview_layout.setContentsMargins(0, 0, 0, 0)
+
+    title = QLabel("Selected video")
+    title.setTextFormat(Qt.PlainText)
+    title.setWordWrap(True)
+
+    font = title.font()
+    font.setBold(True)
+    title.setFont(font)
+
+    preview_layout.addWidget(title)
+
+    grid = QGridLayout()
+    grid.setSpacing(6)
+
+    frame_buttons = []
+    frame_labels = []
+
+    for index in range(6):
+        cell = QWidget()
+        cell_layout = QVBoxLayout(cell)
+        cell_layout.setContentsMargins(0, 0, 0, 0)
+        cell_layout.setSpacing(2)
+
+        button = QPushButton()
+        button.setEnabled(False)
+        button.setFlat(True)
+        button.setMinimumSize(80, 60)
+        button.setSizePolicy(
+            QSizePolicy.Expanding,
+            QSizePolicy.Expanding,
+        )
+        button.setAccessibleName(
+            f"Enlarge preview frame {index + 1}"
+        )
+
+        timestamp = QLabel("")
+        timestamp.setAlignment(Qt.AlignCenter)
+
+        cell_layout.addWidget(button, 1)
+        cell_layout.addWidget(timestamp)
+
+        grid.addWidget(cell, index // 3, index % 3)
+
+        frame_buttons.append(button)
+        frame_labels.append(timestamp)
+
+    for column in range(3):
+        grid.setColumnStretch(column, 1)
+
+    for row in range(2):
+        grid.setRowStretch(row, 1)
+
+    preview_layout.addLayout(grid, 1)
+
+    technical = QLabel("")
+    technical.setWordWrap(True)
+    technical.setTextFormat(Qt.PlainText)
+    technical.setTextInteractionFlags(Qt.TextSelectableByMouse)
+    preview_layout.addWidget(technical)
+
+    message = QLabel("")
+    message.setWordWrap(True)
+    message.setTextFormat(Qt.PlainText)
+    preview_layout.addWidget(message)
+
+    preview.setMinimumWidth(300)
+    splitter.addWidget(preview)
+
+    splitter.setStretchFactor(0, 2)
+    splitter.setStretchFactor(1, 3)
+    splitter.setSizes([370, 570])
+
+    saved = settings.value("inventorySplitter")
+
+    if saved is not None:
+        splitter.restoreState(saved)
+
+    host_layout.addWidget(splitter, 1)
+
+    host.setMinimumHeight(300)
+
+    # Keep only a bounded number of decoded preview frames.
+    # Cache identity is bound to the existing inspected record.
+
+    cache = OrderedDict()
+    max_sheets = 4
+
+    icons = OrderedDict()
+    max_icons = 192
+
+    state = {
+        "task": None,
+        "generation": 0,
+        "closed": False,
+        "frames": [],
+        "source": None,
+    }
+
+    timer = QTimer(dialog)
+    timer.setSingleShot(True)
+    timer.setInterval(150)
+
+    def selected_source():
+        item = table.item(table.currentRow(), 0)
+
+        if item is None or table.isRowHidden(item.row()):
+            return None
+
+        return item.data(Qt.UserRole)
+
+    def update_icons():
+        for index, button in enumerate(frame_buttons):
+            if index >= len(state["frames"]):
+                button.setIcon(QIcon())
+                button.setEnabled(False)
+                frame_labels[index].clear()
+                continue
+
+            timestamp, image = state["frames"][index]
+
+            width = min(480, max(32, button.width() - 12))
+            height = min(480, max(24, button.height() - 12))
+
+            pixmap = QPixmap.fromImage(image).scaled(
+                width,
+                height,
+                Qt.KeepAspectRatio,
+                Qt.SmoothTransformation,
+            )
+
+            button.setIcon(QIcon(pixmap))
+            button.setIconSize(pixmap.size())
+            button.setEnabled(True)
+
+            frame_labels[index].setText(
+                contact_time_label(timestamp)
+            )
+
+    def show_frames(frames):
+        state["frames"] = frames
+        update_icons()
+
+        message.setText(
+            "Preview frames are display approximations; "
+            "HDR and logarithmic footage may not appear "
+            "as intended."
+        )
+
+    def enlarge(index):
+        if index >= len(state["frames"]):
+            return
+
+        timestamp, image = state["frames"][index]
+
+        popup = QDialog(dialog)
+        popup.setWindowTitle(
+            "KIMng - Video preview - "
+            + contact_time_label(timestamp)
+        )
+
+        layout = QVBoxLayout(popup)
+
+        label = QLabel()
+        label.setAlignment(Qt.AlignCenter)
+        label.setPixmap(QPixmap.fromImage(image))
+        layout.addWidget(label, 1)
+
+        buttons = QDialogButtonBox(QDialogButtonBox.Close)
+        buttons.rejected.connect(popup.reject)
+        layout.addWidget(buttons)
+
+        popup.exec()
+
+    for index, button in enumerate(frame_buttons):
+        button.clicked.connect(
+            lambda checked=False, i=index: enlarge(i)
+        )
+
+    def technical_text(record):
+        info = record.get("info")
+
+        if not info:
+            return str(record.get("error", "Inspection unavailable."))
+
+        video = info["video"][0]
+
+        values = [
+            f"{video.get('width', '?')} × {video.get('height', '?')}",
+            str(video.get("codec_name", "Unknown")).upper(),
+            str(video.get("pix_fmt", "Unknown pixel format")),
+        ]
+
+        try:
+            fps = float(Fraction(
+                video.get("avg_frame_rate", "0/1")
+            ))
+
+            if fps > 0:
+                values.append(f"{fps:.2f} fps")
+
+        except (TypeError, ValueError, ZeroDivisionError):
+            pass
+
+        duration = format_video_duration(info["duration"])
+
+        color = [
+            str(video[key])
+            for key in (
+                "color_primaries",
+                "color_transfer",
+                "color_space",
+                "color_range",
+            )
+            if video.get(key) not in (
+                None, "", "unknown", "unspecified"
+            )
+        ]
+
+        lines = [
+            " · ".join(values),
+            f"Duration: {duration} · "
+            f"{len(info['audio'])} audio stream(s)",
+        ]
+
+        if color:
+            lines.append("Color: " + " · ".join(color))
+
+        return "\n".join(lines)
+
+    def apply_thumbnail(source, item, value, error):
+        if state["closed"] or error or not value:
+            return True
+
+        _, image = value[0]
+
+        icon = QIcon(QPixmap.fromImage(image))
+
+        item.setIcon(icon)
+
+        icons[source] = icon
+        icons.move_to_end(source)
+
+        while len(icons) > max_icons:
+            old, _ = icons.popitem(last=False)
+            old_item = items.get(old)
+
+            if old_item is not None:
+                old_item.setIcon(placeholder)
+
+            scheduler.invalidate([old])
+
+        return True
+
+    def render_thumbnail(source, record):
+        return sample_video_preview(
+            record, columns=1, rows=1, edge=96
+        )
+
+    scheduler = InventoryThumbnailScheduler(
+        table,
+        dialog,
+        render_fn=render_thumbnail,
+        apply_fn=apply_thumbnail,
+        prepare_fn=lambda source, item: (
+            records[source]
+            if records[source].get("info")
+            else None
+        ),
+        is_eligible_fn=lambda: (
+            host.isVisible()
+            and not state["closed"]
+            and state["task"] is None
+            and not timer.isActive()
+        ),
+    )
+
+    for source, item in items.items():
+        scheduler.bind_item(source, item)
+
+    def start_preview():
+        if state["closed"] or state["task"] is not None:
+            return
+
+        source = state["source"]
+
+        if not source:
+            scheduler.schedule()
+            return
+
+        record = records[source]
+
+        if not record.get("info"):
+            scheduler.schedule()
+            return
+
+        generation = state["generation"]
+
+        key = (
+            source,
+            tuple(record["identity"]),
+        )
+
+        if key in cache:
+            cache.move_to_end(key)
+            show_frames(cache[key])
+            scheduler.schedule()
+            return
+
+        def completed(task, frames, error, cancelled):
+            if state["task"] is not task:
+                return
+
+            state["task"] = None
+
+            if state["closed"]:
+                return
+
+            if generation != state["generation"]:
+                timer.start()
+                return
+
+            if cancelled:
+                scheduler.schedule()
+                return
+
+            if error or not frames:
+                message.setText(
+                    "Preview unavailable: "
+                    + (error or "No decoded frames")
+                )
+            else:
+                cache[key] = frames
+                cache.move_to_end(key)
+
+                while len(cache) > max_sheets:
+                    cache.popitem(last=False)
+
+                show_frames(frames)
+
+                if source not in icons:
+                    apply_thumbnail(
+                        source,
+                        items[source],
+                        frames,
+                        None,
+                    )
+
+                    scheduler.mark_loaded(source)
+
+            scheduler.schedule()
+
+        task = ReviewPreviewTask(
+            lambda: sample_video_preview(record),
+            completed,
+            dialog,
+        )
+
+        state["task"] = task
+        task.start()
+
+    timer.timeout.connect(start_preview)
+
+    def selection_changed(*_):
+        if state["closed"]:
+            return
+
+        source = selected_source()
+
+        if source == state["source"]:
+            return
+
+        state["generation"] += 1
+        state["source"] = source
+        state["frames"] = []
+
+        timer.stop()
+
+        if state["task"] is not None:
+            state["task"].requestInterruption()
+
+        update_icons()
+
+        if not source:
+            title.setText("Selected video")
+            technical.clear()
+            message.clear()
+        else:
+            record = records[source]
+
+            title.setText(Path(source).name)
+            title.setToolTip(source)
+            technical.setText(technical_text(record))
+
+            if record.get("info"):
+                message.setText("Loading video frames…")
+            else:
+                message.setText("Video preview unavailable.")
+
+        timer.start()
+
+    table.currentItemChanged.connect(selection_changed)
+
+    def filter_inventory(value):
+        query = value.strip().casefold()
+        visible = 0
+        first = None
+
+        for source, item in items.items():
+            match = query in item.text().casefold()
+            table.setRowHidden(item.row(), not match)
+
+            if match:
+                visible += 1
+                if first is None:
+                    first = item
+
+        count.setText(
+            f"{visible:,} of {len(items):,} videos"
+        )
+
+        if selected_source() is None and first is not None:
+            table.setCurrentItem(first)
+            table.selectRow(first.row())
+
+        selection_changed()
+        scheduler.schedule()
+
+    search.textChanged.connect(filter_inventory)
+
+    def update_readiness(entries):
+        for entry in entries:
+            item = statuses.get(entry["source"])
+
+            if item is None:
+                continue
+
+            status = {
+                "change": "Ready",
+                "skip": "Skipped",
+                "error": "Blocked",
+            }.get(entry["status"], entry["status"])
+
+            item.setText(status)
+            item.setToolTip(entry.get("detail", ""))
+
+    def shutdown(*_):
+        state["closed"] = True
+        timer.stop()
+
+        if state["task"] is not None:
+            state["task"].discard(wait=True)
+            state["task"] = None
+
+        scheduler.shutdown()
+
+        settings.setValue(
+            "inventorySplitter", splitter.saveState()
+        )
+
+        cache.clear()
+        icons.clear()
+        state["frames"] = []
+
+    dialog.finished.connect(shutdown)
+
+    splitter.splitterMoved.connect(
+        lambda *_: (
+            update_icons(),
+            scheduler.schedule(),
+        )
+    )
+
+    if sources:
+        table.setCurrentCell(0, 0)
+        table.selectRow(0)
+
+    QTimer.singleShot(0, scheduler.schedule)
+
+    return host, update_readiness
+
+
 def video_settings(
     sources, config, destination, *,
     action_name, plan, populate_source, populate_operation,
@@ -49,11 +699,14 @@ def video_settings(
         "Source video" if single else "Selected videos"
     )
 
-    source_layout = QFormLayout(source_group)
+    source_layout = QVBoxLayout(source_group)
 
-    populate_source(source_layout, sources)
+    inventory, update_inventory = create_video_inventory(
+        dialog, sources
+    )
 
-    layout.addWidget(source_group)
+    source_layout.addWidget(inventory, 1)
+    layout.addWidget(source_group, 1)
 
     operation_group = QGroupBox("Operation")
     operation_layout = QFormLayout(operation_group)
@@ -173,6 +826,8 @@ def video_settings(
             review.setEnabled(False)
             return
 
+        update_inventory(planned)
+
         ready = sum(
             entry["status"] == "change"
             for entry in planned
@@ -275,12 +930,27 @@ def video_settings(
 
     refresh()
 
+    available = dialog.screen().availableGeometry()
+
+    preferred_width = min(
+        1040, available.width() * 95 // 100
+    )
+
     dialog.resize(
-        680, dialog.sizeHint().height()
+        preferred_width,
+        min(
+            available.height() * 95 // 100,
+            max(760, dialog.sizeHint().height()),
+        ),
     )
 
     configure_video_dialog_geometry(
         dialog, action_name, "settings"
+    )
+
+    dialog.resize(
+        max(dialog.width(), preferred_width),
+        max(dialog.height(), dialog.minimumSizeHint().height()),
     )
 
     if dialog.exec() != QDialog.Accepted:
@@ -715,15 +1385,45 @@ def video_review(
 
     layout.addLayout(row)
 
-    dialog.resize(
-        1180,
-        min(720, 310 + 31 * min(len(entries), 12)),
+    fit_video_review_columns(table, widths)
+
+    available = dialog.screen().availableGeometry()
+
+    visible_rows = min(max(len(entries), 1), 12)
+    table_height = (
+        header.sizeHint().height()
+        + visible_rows * table.verticalHeader().defaultSectionSize()
+        + table.horizontalScrollBar().sizeHint().height()
+        + table.frameWidth() * 2
+        + 8
     )
 
-    fit_video_review_columns(table, widths)
+    table.setMinimumHeight(
+        min(table_height, available.height() // 2)
+    )
+
+    preferred_width = min(
+        sum(widths)
+        + table.verticalScrollBar().sizeHint().width()
+        + 40,
+        available.width() * 95 // 100,
+    )
+
+    dialog.resize(
+        preferred_width,
+        min(
+            available.height() * 90 // 100,
+            max(440, layout.sizeHint().height()),
+        ),
+    )
 
     configure_video_dialog_geometry(
         dialog, action_name, "review"
+    )
+
+    dialog.resize(
+        max(dialog.width(), preferred_width),
+        max(dialog.height(), dialog.minimumSizeHint().height()),
     )
 
     dialog.exec()
@@ -769,26 +1469,15 @@ def configure_video_dialog_geometry(dialog, action, role):
 
 
 def fit_video_review_columns(table, widths):
-    """Keep narrow status columns visible without hiding filenames."""
+    """Preserve readable columns and allow horizontal scrolling."""
     from PySide6.QtWidgets import QHeaderView
 
     header = table.horizontalHeader()
 
     header.setStretchLastSection(False)
+    header.setSectionResizeMode(QHeaderView.Interactive)
 
-    columns = table.columnCount()
-
-    flexible = {
-        column
-        for column in range(columns)
-        if table.horizontalHeaderItem(column).text() in (
-            "Source video",
-            "Output filename",
-            "Destination",
-        )
-    }
-
-    for column in range(columns):
+    for column, width in enumerate(widths):
         label = table.horizontalHeaderItem(column).text()
 
         minimum = (
@@ -796,18 +1485,9 @@ def fit_video_review_columns(table, widths):
             + 26
         )
 
-        if column in flexible:
-            header.setSectionResizeMode(
-                column, QHeaderView.Stretch
-            )
-        else:
-            header.setSectionResizeMode(
-                column, QHeaderView.Interactive
-            )
-
-            table.setColumnWidth(
-                column, max(minimum, widths[column])
-            )
+        table.setColumnWidth(
+            column, max(minimum, width)
+        )
 
 
 def run_video_settings_review(

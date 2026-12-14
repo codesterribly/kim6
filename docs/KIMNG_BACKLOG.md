@@ -181,38 +181,37 @@ Do not reopen them without a demonstrated defect.
 
 Coordinate with NA15.
 
-### VIDEO-PRESERVATION: Bit depth and color fidelity
+### VIDEO-PRESERVATION: Remaining HDR and color fidelity qualification
 
-Priority: High. Investigation candidate.
+Priority: High. Remaining investigation.
 
-Investigate whether existing video conversion workflows
-silently reduce source bit depth or alter color representation.
+Qualify actual PQ and HLG transfer characteristics, color primaries,
+HDR mastering metadata and representative DJI D-Log M footage.
 
-The current AV1 encoding path requests yuv420p.
-Establish actual output behavior across supported encoders
-and installed FFmpeg builds.
+Include genuine downscaling, additional supported pixel formats,
+container-specific signaling and semantic comparison of HDR metadata.
 
-Compare Review Changes disclosures and output verification
-with observed source and derivative properties:
+Investigate remaining chroma-location signaling differences and
+unavoidable ancillary representation losses.
 
-- Pixel format and bit depth.
-- Color primaries, transfer characteristics and color space.
-- Color range and applicable HDR information.
-- Dimensions, orientation, timing and audio preservation.
+Retain exact reviewed pixel-format verification and source-compatible
+encoder selection. Add focused permanent regression coverage.
 
-Reuse existing protected video inspection, capability
-discovery and verification infrastructure.
+Do not reopen accepted ordinary video bit-depth preservation without
+new evidence. Broader video editing and metadata writing remain
+outside scope.
 
-Distinguish intentional, disclosed conversion from
-unapproved preservation loss.
+### VIDEO-UI-02: Remaining shared video preview adoption
 
-Use representative disposable fixtures, including 10-bit
-HEVC and DJI D-Log M where available.
+Investigate reuse of the accepted shared video inventory and
+contact sheet preview infrastructure in specialized frame extraction
+and Video Contact Sheet settings.
 
-Do not introduce broader video editing or video metadata
-writing under this assignment.
+Retain specialized sampling controls and exact output planning.
 
-Coordinate with C07 and PY-CAP-02.
+Qualify large-inventory responsiveness, preview cancellation,
+bounded memory and worker teardown. Do not introduce competing
+preview or thumbnail implementations.
 
 ## 2. Performance and runtime consolidation
 
