@@ -1856,6 +1856,23 @@ def real_video_tool(tools, tool, args, plan):
     if tool == "ffmpeg" and args == ["-hide_banner", "-encoders"]:
         return subprocess.run([executable, *args], timeout=10,
                               env=dict(os.environ, PATH=os.defpath)).returncode
+    if (
+        tool == "ffmpeg"
+        and len(args) == 3
+        and args[:2] == ["-hide_banner", "-h"]
+        and args[2] in {
+            "encoder=libx264",
+            "encoder=libx265",
+            "encoder=libsvtav1",
+            "encoder=libaom-av1",
+        }
+    ):
+        return subprocess.run(
+            [executable, *args],
+            timeout=10,
+            env=dict(os.environ, PATH=os.defpath),
+        ).returncode
+
     if tool == "ffmpeg" and plan.get("video_fail_encoding"):
         if "-progress" in args:
             progress_path = Path(

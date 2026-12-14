@@ -3019,3 +3019,39 @@ Selected-video previews use bounded, chronological frame samples.
 Preview generation is demand-driven and independently cancellable.
 Preview frames do not authorize publication or establish encoded
 color fidelity.
+
+### Shared video preview lifecycle and preservation qualification
+
+Ordinary video settings and specialized frame extraction
+reuse the shared searchable inventory, protected frame
+sampling and bounded preview infrastructure.
+
+Both ordinary video and specialized contact observations
+are consumed without redundant FFprobe inspection.
+
+Selected-video contact sheets interrupt background
+thumbnail work and wait asynchronously for worker
+retirement. Inventory icons retain thumbnail-sized
+representations rather than full preview frames.
+
+The dedicated video contact sheet designer retains its
+specialized sampling controls and composed-output preview.
+Appearance-only changes reuse existing decoded frames.
+
+Permanent video regression coverage includes source-specific
+encoder selection, exact pixel-format preservation,
+known color signaling, cancellation and reviewed publication.
+
+Generated fixtures establish actual PQ, HLG, BT.2020,
+BT.709, full-range and 10-bit chroma preservation through
+real downscaling.
+
+For FFmpeg 8.1.2 qualification, synthetic fixture generation
+must explicitly bind color properties to frames using
+setparams. Encoder options alone did not establish
+transfer and primary signaling.
+
+Synthetic HDR mastering observations establish exact
+sampled H.264 and H.265 metadata preservation and
+representation-precision differences for SVT-AV1.
+This does not establish universal HDR metadata preservation.

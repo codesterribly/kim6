@@ -2268,6 +2268,18 @@ class InventoryThumbnailScheduler:
         self._paused = True
         self._timer.stop()
 
+    def suspend(self):
+        """Pause scheduling and interrupt outstanding thumbnail work."""
+        self.pause()
+        self._retire_active()
+
+    def is_idle(self):
+        """Return whether all thumbnail workers have stopped."""
+        return (
+            self._active_task is None
+            and not self._retiring_tasks
+        )
+
     def resume(self):
         self._paused = False
         if not self._closed:

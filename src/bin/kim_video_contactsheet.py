@@ -643,16 +643,23 @@ class ContactFrameWorker(QThread):
     ready = Signal(object, object, object)
     failed = Signal(object, str)
 
-    def __init__(self, key, source, config, parent=None):
+    def __init__(
+        self, key, source, config, parent=None, *, info=None
+    ):
         super().__init__(parent)
         self.key = key
         self.source = source
         self.config = dict(config)
+        self.info = info
 
     def run(self):
         try:
-            info = contact_probe(
-                self.source, self.isInterruptionRequested
+            info = (
+                self.info
+                if self.info is not None
+                else contact_probe(
+                    self.source, self.isInterruptionRequested
+                )
             )
 
             frames = contact_extract(
@@ -697,6 +704,7 @@ class ContactPreview(QWidget):
         self.cache = None
         self.source = None
         self.config = None
+        self.observation = None
         self.pixmap = None
         self.closing = False
 
@@ -705,12 +713,13 @@ class ContactPreview(QWidget):
         self.timer.setInterval(300)
         self.timer.timeout.connect(self.start)
 
-    def request(self, source, config):
+    def request(self, source, config, *, info=None):
         if self.closing:
             return
 
         self.source = str(source)
         self.config = dict(config)
+        self.observation = info
 
         try:
             validate_contact_settings(config)
@@ -771,7 +780,8 @@ class ContactPreview(QWidget):
             return
 
         worker = ContactFrameWorker(
-            self.key, self.source, self.config, self
+            self.key, self.source, self.config, self,
+            info=self.observation,
         )
 
         self.worker = worker
@@ -803,7 +813,14 @@ class ContactPreview(QWidget):
             if (
                 not self.closing
                 and self.key is not None
-                and self.key != previous
+                and (
+                    self.key != previous
+                    or worker.isInterruptionRequested()
+                )
+                and (
+                    self.cache is None
+                    or self.cache[0] != self.key
+                )
             ):
                 self.timer.start()
 
@@ -863,7 +880,8 @@ class ContactPreview(QWidget):
 
 class VideoContactDesigner(QDialog):
     def __init__(self, grid, fmt, sources, *,
-                 previous=None, destination="", naming=None):
+                 previous=None, destination="", naming=None,
+                 inspected=None):
         super().__init__()
 
         from kim_video_frames import video_naming_preferences
@@ -880,6 +898,32 @@ class VideoContactDesigner(QDialog):
         self.approved_settings = None
         self.approved_observations = {}
         self.sources = list(sources)
+
+        if inspected is None:
+            from kim_video_workflow import (
+                inspect_sources,
+                selected_sources,
+            )
+
+            inspected = inspect_sources(
+                selected_sources(self.sources),
+                contact_probe,
+            )
+
+        self.inspected_records = {
+            record["source"]: record
+            for record in inspected
+        }
+
+        self.preview_source = next(
+            (
+                record["source"]
+                for record in inspected
+                if record.get("info")
+            ),
+            None,
+        )
+
         self.preferences = QSettings("KIMng", "VideoContactSheet")
         self.controls = {}
         self.colors = {}
@@ -952,18 +996,52 @@ class VideoContactDesigner(QDialog):
         splitter.setStretchFactor(1, 2)
         splitter.setSizes([430, 730])
 
-        self.source_selector = QComboBox()
-
-        for source in sources:
-            self.source_selector.addItem(Path(source).name, source)
-
-        self.source_selector.setAccessibleName("Preview video")
-
-        right.addWidget(QLabel("Preview video:"))
-        right.addWidget(self.source_selector)
+        from kim_video_workflow_ui import create_video_inventory
 
         self.preview = ContactPreview(self)
-        right.addWidget(self.preview, 1)
+
+        preview_splitter = QSplitter(Qt.Horizontal)
+        preview_splitter.setChildrenCollapsible(False)
+
+        def select_preview_source(source):
+            self.preview_source = source
+
+            if hasattr(self, "review_button"):
+                self.refresh()
+
+        inventory, self.update_inventory = create_video_inventory(
+            self,
+            inspected,
+            show_contact_sheet=False,
+            source_changed=select_preview_source,
+            settings_key="contactDesignerInventory",
+        )
+
+        self.update_inventory([
+            {
+                "source": record["source"],
+                "status": "change" if record.get("info") else "error",
+                "detail": record.get("error", "Inspected video"),
+            }
+            for record in inspected
+        ])
+
+        preview_splitter.addWidget(inventory)
+        preview_splitter.addWidget(self.preview)
+        preview_splitter.setStretchFactor(0, 1)
+        preview_splitter.setStretchFactor(1, 2)
+        preview_splitter.setSizes([300, 550])
+
+        self.preview_splitter = preview_splitter
+
+        saved_preview_splitter = self.preferences.value(
+            "previewSplitter"
+        )
+
+        if saved_preview_splitter is not None:
+            preview_splitter.restoreState(saved_preview_splitter)
+
+        right.addWidget(preview_splitter, 1)
 
         self.estimate = QLabel()
         self.estimate.setTextFormat(Qt.PlainText)
@@ -1266,7 +1344,6 @@ class VideoContactDesigner(QDialog):
             else:
                 widget.valueChanged.connect(self.refresh)
 
-        self.source_selector.currentIndexChanged.connect(self.refresh)
         self.preview.changed.connect(preview_changed)
 
         geometry = self.preferences.value("geometry")
@@ -1321,8 +1398,20 @@ class VideoContactDesigner(QDialog):
 
             self.update_output_controls()
 
+            record = self.inspected_records.get(
+                self.preview_source
+            )
+
+            if not record or not record.get("info"):
+                self.preview.invalidate(
+                    "Select an inspected video."
+                )
+                return
+
             self.preview.request(
-                self.source_selector.currentData(), config
+                self.preview_source,
+                config,
+                info=record["info"],
             )
 
         except Exception as exc:
@@ -1399,7 +1488,7 @@ class VideoContactDesigner(QDialog):
 
             preview_info = self.preview.cache[1]
 
-            source = self.source_selector.currentData()
+            source = self.preview_source
 
             if contact_stamp(source) != preview_info["identity"]:
                 raise ValueError("Video changed; refresh the preview")
@@ -1454,5 +1543,9 @@ class VideoContactDesigner(QDialog):
         self.preferences.setValue("geometry", self.saveGeometry())
         self.preferences.setValue(
             "splitter", self.settings_splitter.saveState()
+        )
+        self.preferences.setValue(
+            "previewSplitter",
+            self.preview_splitter.saveState(),
         )
         super().done(result)

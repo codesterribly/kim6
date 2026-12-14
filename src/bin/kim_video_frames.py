@@ -477,6 +477,15 @@ def cli(arguments):
     observations = {}
 
     while True:
+        inspected = inspect_video_batch(
+            sources, contact_probe, observations, graphical
+        )
+
+        observations.update({
+            entry["source"]: entry["info"]
+            for entry in inspected if "info" in entry
+        })
+
         if graphical and args.interactive:
             if args.mode == "contact":
                 designer = VideoContactDesigner(
@@ -484,6 +493,7 @@ def cli(arguments):
                     previous=config if observations else None,
                     destination=destination,
                     naming=config,
+                    inspected=inspected,
                 )
 
                 if designer.exec() != QDialog.Accepted:
@@ -504,21 +514,13 @@ def cli(arguments):
                     config["format"],
                     paths,
                     previous=config,
+                    inspected=inspected,
                 )
 
                 if settings is None:
                     return 130
 
                 config.update(settings)
-
-        inspected = inspect_video_batch(
-            sources, contact_probe, observations, graphical
-        )
-
-        observations.update({
-            entry["source"]: entry["info"]
-            for entry in inspected if "info" in entry
-        })
 
         while True:
             entries = build_plan(

@@ -181,37 +181,44 @@ Do not reopen them without a demonstrated defect.
 
 Coordinate with NA15.
 
-### VIDEO-PRESERVATION: Remaining HDR and color fidelity qualification
+### VIDEO-PRESERVATION: Remaining camera and HDR metadata qualification
 
-Priority: High. Remaining investigation.
+Ordinary representation preservation, encoder selection,
+explicit PQ and HLG signaling, color primaries and genuine
+downscaling have permanent automated regression coverage.
 
-Qualify actual PQ and HLG transfer characteristics, color primaries,
-HDR mastering metadata and representative DJI D-Log M footage.
+Remaining investigation:
 
-Include genuine downscaling, additional supported pixel formats,
-container-specific signaling and semantic comparison of HDR metadata.
+- Representative DJI D-Log M footage.
+- Broader static and dynamic HDR metadata qualification.
+- Semantic comparison of encoder-specific mastering metadata.
+- Remaining container-specific chroma-location differences.
+- Qualified representation alternatives under A04A.
 
-Investigate remaining chroma-location signaling differences and
-unavoidable ancillary representation losses.
+Do not reopen accepted representation preservation without
+new evidence.
 
-Retain exact reviewed pixel-format verification and source-compatible
-encoder selection. Add focused permanent regression coverage.
+### VIDEO-UI-02: Remaining native acceptance and preview qualification
 
-Do not reopen accepted ordinary video bit-depth preservation without
-new evidence. Broader video editing and metadata writing remain
-outside scope.
+Shared inventory adoption, individual frame selection,
+batch timestamp overrides and composed contact sheet
+preview reuse have passed automated qualification.
 
-### VIDEO-UI-02: Remaining shared video preview adoption
+Native KDE acceptance remains outstanding.
 
-Investigate reuse of the accepted shared video inventory and
-contact sheet preview infrastructure in specialized frame extraction
-and Video Contact Sheet settings.
+Synthetic inventory construction and filtering have been
+qualified through 10,000 records. Representative preview
+tests establish bounded concurrency, thumbnail dimensions,
+source integrity and worker teardown.
 
-Retain specialized sampling controls and exact output planning.
+Remaining follow-up:
 
-Qualify large-inventory responsiveness, preview cancellation,
-bounded memory and worker teardown. Do not introduce competing
-preview or thumbnail implementations.
+- Reuse composed preview frames as inventory thumbnails.
+- Qualify sustained large real-media selections and
+  long high-resolution camera recordings.
+
+Do not replace working inventory infrastructure without
+a demonstrated defect or performance limitation.
 
 ## 2. Performance and runtime consolidation
 

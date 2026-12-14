@@ -227,6 +227,7 @@ class VideoTests(unittest.TestCase):
     def test_av1_falls_back_to_libaom_only_when_svt_is_not_advertised(self):
         self.w.sequence("ffmpeg", [
             {"stdout": " V..... libaom-av1 AV1 encoder\n"},
+            {"stdout": "    Supported pixel formats: yuv420p yuv420p10le\n"},
             {"status": 19, "stderr": "injected producer failure\n"},
         ])
         result = self.w.dispatch("video", "--size", "hd720", "--codec", "av1",

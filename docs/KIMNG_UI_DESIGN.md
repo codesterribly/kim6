@@ -2037,3 +2037,27 @@ with horizontal scrolling when necessary.
 
 Progress dialogs accommodate visible batch accounting labels
 and action buttons without clipping.
+
+### Specialized video inventory and frame selection
+
+Extract Video Frame uses the shared video inventory
+and six-frame chronological preview.
+
+Selecting a preview frame populates the selected video's
+extraction timestamp. Manual entry and explicit Apply to all
+remain available.
+
+Individual timestamps are retained independently without
+creating a separate editor widget for every selected video.
+
+Automatic thumbnail extraction retains midpoint sampling
+and its existing launch behavior.
+
+Create Video Contact Sheet uses the shared searchable
+inventory alongside its configurable composed-output preview.
+
+Appearance changes reuse compatible sampled frames.
+Sampling changes request new frames.
+
+All specialized workflows retain mandatory Review Changes,
+exact approved outputs and protected create-only publication.

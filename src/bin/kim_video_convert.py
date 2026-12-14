@@ -1092,9 +1092,25 @@ def conversion_operation_fields(form, state):
         state["container"],
     )
 
-    explanation = QLabel()
-    explanation.setWordWrap(True)
-    form.addRow(explanation)
+    codec.setToolTip(
+        "Preserve the source pixel format. "
+        "AV1 selects a compatible encoder for each video. "
+        "Audio streams are copied without re-encoding."
+    )
+
+    size.setToolTip(
+        "Maximum output resolution. Smaller videos "
+        "are not upscaled."
+    )
+
+    container.setToolTip(
+        "Choose the output container without changing "
+        "the approved video representation."
+    )
+
+    av1.setToolTip(
+        "Choose an AV1 quality preset or custom settings."
+    )
 
     def show_field(widget, visible):
         widget.setVisible(visible)
@@ -1114,14 +1130,6 @@ def conversion_operation_fields(form, state):
         show_field(av1, is_av1)
         show_field(custom_crf, custom)
         show_field(speed, custom)
-
-        explanation.setText(
-            "Re-encode video without upscaling. "
-            "Copy audio without re-encoding. "
-            "Preserve the source pixel format. "
-            "AV1 selects a compatible encoder for each video. "
-            "Review any preservation warnings before applying."
-        )
 
         return {
             "codec": selected,

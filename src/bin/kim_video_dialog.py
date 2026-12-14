@@ -349,117 +349,209 @@ def frame_review(records, destination, contact_config=None, *,
             contact_preview.shutdown()
 
 
-def frame_options(mode, initial_at, initial_format, sources, *,
-                  previous=None):
-    """Per-video timestamps with a shared output format."""
-    import os
-    import re
 
+def frame_options(
+    mode, initial_at, initial_format, sources, *,
+    previous=None, inspected=None,
+):
+    """Shared video inventory with individual extraction timestamps."""
     from PySide6.QtWidgets import (
-        QApplication,
-        QAbstractItemView,
-        QComboBox,
-        QDialog,
-        QDialogButtonBox,
         QHBoxLayout,
-        QLabel,
-        QLineEdit,
-        QMessageBox,
         QPushButton,
-        QTableWidget,
-        QTableWidgetItem,
-        QVBoxLayout,
     )
+
+    from kim_video_contactsheet import contact_probe
+
+    from kim_video_frames import timestamp_seconds
+
+    from kim_video_workflow import (
+        inspect_sources,
+        selected_sources,
+    )
+
+    from kim_video_workflow_ui import (
+        create_video_inventory,
+        configure_video_dialog_geometry,
+    )
+
+    from kim_dialog_buttons import configure_review_button
 
     if mode not in ("single", "thumbnail") or not sources:
         raise ValueError("Invalid frame options")
 
     app = QApplication.instance() or QApplication(sys.argv)
+
+    if inspected is None:
+        inspected = inspect_sources(
+            selected_sources(sources), contact_probe
+        )
+
+    records = {
+        record["source"]: record
+        for record in inspected
+    }
+
     dialog = QDialog()
-    dialog.setWindowTitle(
-        "KIMng - Extract frame options"
+
+    action = (
+        "Extract Video Frame"
         if mode == "single"
-        else "KIMng - Thumbnail options"
+        else "Extract Video Thumbnail"
+    )
+
+    dialog.setWindowTitle(
+        f"KIMng - {action} - Settings"
     )
 
     layout = QVBoxLayout(dialog)
-    layout.setContentsMargins(12, 10, 12, 10)
-    layout.setSpacing(7)
 
-    count = len(sources)
-
-    heading = QLabel(
-        f"{count} selected video(s) | "
-        + (
-            "Extract frame at timestamp"
-            if mode == "single"
-            else "Extract automatic thumbnail"
+    times = {
+        source: (previous or {}).get("times", {}).get(
+            source, initial_at or "00:00:01"
         )
-    )
-    layout.addWidget(heading)
+        for source in sources
+    }
 
-    editors = []
+    selected = None
     approved = None
 
+    timestamp_editor = QLineEdit()
+    timestamp_editor.setAccessibleName(
+        "Selected video's extraction timestamp"
+    )
+    timestamp_editor.setPlaceholderText(
+        "HH:MM:SS[.sss]"
+    )
+
+    feedback = QLabel()
+    feedback.setWordWrap(True)
+
+    def update_readiness():
+        if mode != "single":
+            return
+
+        entries = []
+
+        for source, record in records.items():
+            error = record.get("error")
+
+            if not error:
+                try:
+                    value = timestamp_seconds(times[source])
+
+                    if value >= record["info"]["duration"]:
+                        raise ValueError(
+                            "Timestamp is outside this video."
+                        )
+                except (ValueError, KeyError) as exc:
+                    error = str(exc)
+
+            entries.append({
+                "source": source,
+                "status": "error" if error else "change",
+                "detail": error or times[source],
+            })
+
+        update_inventory(entries)
+
+        ready = sum(
+            entry["status"] == "change"
+            for entry in entries
+        )
+
+        feedback.setText(
+            f"{ready:,} ready | "
+            f"{len(entries)-ready:,} blocked"
+        )
+
+        review.setEnabled(ready > 0)
+
+    def select_source(source):
+        nonlocal selected
+        selected = source
+
+        if source is None:
+            timestamp_editor.clear()
+            timestamp_editor.setEnabled(False)
+            return
+
+        timestamp_editor.setEnabled(mode == "single")
+
+        timestamp_editor.setText(
+            times.get(source, initial_at)
+        )
+
+    def select_frame(source, timestamp):
+        if mode != "single" or source is None:
+            return
+
+        times[source] = timestamp
+
+        if source == selected:
+            timestamp_editor.setText(timestamp)
+
+        update_readiness()
+
+    inventory, update_inventory = create_video_inventory(
+        dialog,
+        inspected,
+        frame_selected=(
+            select_frame if mode == "single" else None
+        ),
+        source_changed=select_source,
+        settings_key="frameInventorySplitter",
+    )
+
+    layout.addWidget(inventory, 1)
+
     if mode == "single":
-        bulk_row = QHBoxLayout()
-        bulk_row.setSpacing(8)
-
-        bulk_row.addWidget(QLabel("Set all timestamps to:"))
-
-        bulk_time = QLineEdit(initial_at or "00:00:01")
-        bulk_time.setPlaceholderText("HH:MM:SS[.sss]")
-        bulk_row.addWidget(bulk_time, 1)
+        row = QHBoxLayout()
+        row.addWidget(QLabel("Selected video timestamp:"))
+        row.addWidget(timestamp_editor, 1)
 
         apply_all = QPushButton("Apply to all")
-        bulk_row.addWidget(apply_all)
-
-        layout.addLayout(bulk_row)
-
-        table = QTableWidget(count, 2)
-        table.setHorizontalHeaderLabels([
-            "Source video",
-            "Extract at",
-        ])
-        table.verticalHeader().setVisible(False)
-        table.setSelectionBehavior(QAbstractItemView.SelectRows)
-        table.setEditTriggers(QAbstractItemView.NoEditTriggers)
-        table.setColumnWidth(0, 330)
-        table.setColumnWidth(1, 180)
-
-        for index, source in enumerate(sources):
-            item = QTableWidgetItem(os.path.basename(source))
-            item.setToolTip(source)
-            table.setItem(index, 0, item)
-
-            editor = QLineEdit(
-                (previous or {}).get("times", {}).get(
-                    source, initial_at or "00:00:01"
-                )
-            )
-            editor.setPlaceholderText("HH:MM:SS[.sss]")
-            table.setCellWidget(index, 1, editor)
-            editors.append(editor)
-
-        table.setFixedHeight(
-            48 + 33 * min(count, 8)
+        apply_all.setToolTip(
+            "Use this timestamp for every selected video"
         )
-        layout.addWidget(table)
+
+        row.addWidget(apply_all)
+        layout.addLayout(row)
+
+        def edit_timestamp(value):
+            if selected is not None:
+                times[selected] = value.strip()
+                update_readiness()
 
         def apply_timestamp_to_all():
-            value = bulk_time.text().strip()
-            for editor in editors:
-                editor.setText(value)
+            value = timestamp_editor.text().strip()
 
+            try:
+                timestamp_seconds(value)
+            except ValueError as exc:
+                feedback.setText(str(exc))
+                return
+
+            for source in times:
+                times[source] = value
+
+            update_readiness()
+
+        timestamp_editor.textEdited.connect(edit_timestamp)
         apply_all.clicked.connect(apply_timestamp_to_all)
 
-    else:
-        note = QLabel(
-            "KIMng automatically selects the midpoint "
-            "of each video."
+        hint = QLabel(
+            "Select a preview frame to set this video's timestamp, "
+            "or enter a timestamp manually."
         )
-        note.setWordWrap(True)
-        layout.addWidget(note)
+
+    else:
+        hint = QLabel(
+            "Each thumbnail is extracted at the midpoint "
+            "of its source video."
+        )
+
+    hint.setWordWrap(True)
+    layout.addWidget(hint)
 
     format_row = QHBoxLayout()
     format_row.addWidget(QLabel("Output format:"))
@@ -467,16 +559,18 @@ def frame_options(mode, initial_at, initial_format, sources, *,
     output_format = QComboBox()
     output_format.addItem("PNG (lossless)", "png")
     output_format.addItem("JPEG", "jpg")
+
     index = output_format.findData(initial_format)
-    output_format.setCurrentIndex(index if index >= 0 else 0)
+    output_format.setCurrentIndex(max(0, index))
 
     format_row.addWidget(output_format, 1)
     layout.addLayout(format_row)
 
+    layout.addWidget(feedback)
+
     note = QLabel(
-        "Original videos are never modified. "
-        "Each timestamp and output destination "
-        "will be checked before extraction."
+        "Original videos are not modified. "
+        "Exact outputs are approved in Review Changes."
     )
     note.setWordWrap(True)
     layout.addWidget(note)
@@ -484,59 +578,68 @@ def frame_options(mode, initial_at, initial_format, sources, *,
     buttons = QDialogButtonBox(
         QDialogButtonBox.Ok | QDialogButtonBox.Cancel
     )
-    from kim_dialog_buttons import configure_review_button
 
     style_button_box(buttons)
-    configure_review_button(
-        buttons.button(QDialogButtonBox.Ok)
-    )
 
-    pattern = (
-        r"[0-9]{2,}:[0-5][0-9]:"
-        r"[0-5][0-9](?:\.[0-9]{1,3})?"
-    )
+    review = buttons.button(QDialogButtonBox.Ok)
+    configure_review_button(review)
 
     def accept_options():
         nonlocal approved
-        times = []
-
-        if mode == "single":
-            for row, editor in enumerate(editors):
-                value = editor.text().strip()
-
-                if re.fullmatch(pattern, value) is None:
-                    QMessageBox.warning(
-                        dialog,
-                        "Invalid timestamp",
-                        "Enter HH:MM:SS or HH:MM:SS.sss "
-                        f"for {os.path.basename(sources[row])}."
-                    )
-                    editor.setFocus()
-                    editor.selectAll()
-                    return
-
-                times.append(value)
-
-        selected_format = output_format.currentData()
-
-        if selected_format not in ("png", "jpg"):
-            return
 
         approved = {
-            "format": selected_format,
-            "at": times[0] if times else initial_at,
-            "times": dict(zip(sources, times)),
+            "format": output_format.currentData(),
+            "at": initial_at,
+            "times": dict(times) if mode == "single" else {},
         }
 
         dialog.accept()
 
     buttons.accepted.connect(accept_options)
     buttons.rejected.connect(dialog.reject)
+
     layout.addWidget(buttons)
 
+    if mode == "single":
+        update_readiness()
+    else:
+        ready = sum(
+            bool(record.get("info"))
+            and not record.get("error")
+            for record in inspected
+        )
+
+        update_inventory([
+            {
+                "source": record["source"],
+                "status": "change" if record.get("info") else "error",
+                "detail": record.get("error", "Automatic midpoint"),
+            }
+            for record in inspected
+        ])
+
+        review.setEnabled(ready > 0)
+
+    available = dialog.screen().availableGeometry()
+
     dialog.resize(
-        570 if mode == "single" else 480,
-        min(740, 225 + (33 * min(count, 8) if mode == "single" else 0))
+        min(1040, available.width() * 95 // 100),
+        min(720, available.height() * 95 // 100),
+    )
+
+    configure_video_dialog_geometry(
+        dialog, action, "settings"
+    )
+
+    dialog.resize(
+        max(
+            dialog.width(),
+            min(1040, available.width() * 95 // 100),
+        ),
+        max(
+            dialog.height(),
+            dialog.minimumSizeHint().height(),
+        ),
     )
 
     if dialog.exec() != QDialog.Accepted:

@@ -15,20 +15,27 @@ def sample_video_preview(record, columns=3, rows=2, edge=480):
     check_source(record)
 
     info = dict(record["info"])
-    stream = info["video"][0]
 
-    fps = 1.0
+    if "video" in info:
+        stream = info["video"][0]
+        fps = 1.0
 
-    for key in ("avg_frame_rate", "r_frame_rate"):
-        try:
-            candidate = float(Fraction(stream.get(key, "0/1")))
-            if candidate > 0:
-                fps = candidate
-                break
-        except (TypeError, ValueError, ZeroDivisionError):
-            continue
+        for key in ("avg_frame_rate", "r_frame_rate"):
+            try:
+                candidate = float(
+                    Fraction(stream.get(key, "0/1"))
+                )
+                if candidate > 0:
+                    fps = candidate
+                    break
+            except (
+                TypeError, ValueError, ZeroDivisionError
+            ):
+                continue
 
-    info["fps"] = fps
+        info["fps"] = fps
+
+    info["identity"] = list(info["identity"])
 
     config = {
         "range": "entire",
@@ -48,7 +55,13 @@ def sample_video_preview(record, columns=3, rows=2, edge=480):
     return frames
 
 
-def create_video_inventory(dialog, sources):
+def create_video_inventory(
+    dialog, sources, *,
+    show_contact_sheet=True,
+    frame_selected=None,
+    source_changed=None,
+    settings_key="inventorySplitter",
+):
     """Shared source inventory and demand-driven contact sheet."""
     from collections import OrderedDict
     from fractions import Fraction
@@ -133,6 +146,7 @@ def create_video_inventory(dialog, sources):
     placeholder = QIcon.fromTheme("video-x-generic")
     items = {}
     statuses = {}
+    searchable_names = {}
 
     table.setUpdatesEnabled(False)
 
@@ -157,6 +171,7 @@ def create_video_inventory(dialog, sources):
 
             items[source] = item
             statuses[source] = state
+            searchable_names[source] = Path(source).name.casefold()
 
     finally:
         table.setUpdatesEnabled(True)
@@ -184,6 +199,12 @@ def create_video_inventory(dialog, sources):
 
     preview_layout.addWidget(title)
 
+    summary = QLabel()
+    summary.setTextFormat(Qt.PlainText)
+    summary.setWordWrap(True)
+    summary.setTextInteractionFlags(Qt.TextSelectableByMouse)
+    preview_layout.addWidget(summary)
+
     grid = QGridLayout()
     grid.setSpacing(6)
 
@@ -205,8 +226,17 @@ def create_video_inventory(dialog, sources):
             QSizePolicy.Expanding,
         )
         button.setAccessibleName(
-            f"Enlarge preview frame {index + 1}"
+            (
+                "Select preview frame "
+                if frame_selected is not None
+                else "Enlarge preview frame "
+            ) + str(index + 1)
         )
+
+        if frame_selected is not None:
+            button.setToolTip(
+                "Use this frame's timestamp for extraction"
+            )
 
         timestamp = QLabel("")
         timestamp.setAlignment(Qt.AlignCenter)
@@ -231,7 +261,23 @@ def create_video_inventory(dialog, sources):
     technical.setWordWrap(True)
     technical.setTextFormat(Qt.PlainText)
     technical.setTextInteractionFlags(Qt.TextSelectableByMouse)
+    details_button = QPushButton("Details")
+    details_button.setCheckable(True)
+    details_button.setMaximumWidth(110)
+    details_button.setToolTip(
+        "Show complete video technical information"
+    )
+
+    details_row = QHBoxLayout()
+    details_row.addWidget(details_button)
+    details_row.addStretch(1)
+
+    preview_layout.addLayout(details_row)
     preview_layout.addWidget(technical)
+
+    technical.hide()
+
+    details_button.toggled.connect(technical.setVisible)
 
     message = QLabel("")
     message.setWordWrap(True)
@@ -245,14 +291,18 @@ def create_video_inventory(dialog, sources):
     splitter.setStretchFactor(1, 3)
     splitter.setSizes([370, 570])
 
-    saved = settings.value("inventorySplitter")
+    saved = settings.value(settings_key)
 
     if saved is not None:
         splitter.restoreState(saved)
 
     host_layout.addWidget(splitter, 1)
 
-    host.setMinimumHeight(300)
+    if show_contact_sheet:
+        host.setMinimumHeight(340)
+    else:
+        preview.hide()
+        host.setMinimumHeight(180)
 
     # Keep only a bounded number of decoded preview frames.
     # Cache identity is bound to the existing inspected record.
@@ -315,10 +365,12 @@ def create_video_inventory(dialog, sources):
         state["frames"] = frames
         update_icons()
 
-        message.setText(
-            "Preview frames are display approximations; "
-            "HDR and logarithmic footage may not appear "
-            "as intended."
+        message.clear()
+        message.hide()
+
+        preview.setToolTip(
+            technical.text()
+            + "\n\nPreview colors are approximate."
         )
 
     def enlarge(index):
@@ -326,6 +378,13 @@ def create_video_inventory(dialog, sources):
             return
 
         timestamp, image = state["frames"][index]
+
+        if frame_selected is not None:
+            frame_selected(
+                state["source"],
+                contact_time_label(timestamp),
+            )
+            return
 
         popup = QDialog(dialog)
         popup.setWindowTitle(
@@ -351,11 +410,86 @@ def create_video_inventory(dialog, sources):
             lambda checked=False, i=index: enlarge(i)
         )
 
+    def compact_technical_text(record):
+        import re
+
+        info = record.get("info")
+
+        if not info:
+            return "Inspection unavailable"
+
+        if "video" in info:
+            stream = info["video"][0]
+
+            width = stream.get("width", "?")
+            height = stream.get("height", "?")
+            codec = stream.get("codec_name", "Unknown").upper()
+
+            pixel_format = stream.get("pix_fmt", "")
+
+            match = re.fullmatch(
+                r"yuvj?(420|422|444|440|411|410)p"
+                r"(?:(9|10|12|14|16)(?:le|be))?",
+                pixel_format,
+            )
+
+            if match:
+                chroma, depth = match.groups()
+                representation = (
+                    f"{depth or '8'}-bit "
+                    + ":".join(chroma)
+                )
+            else:
+                representation = pixel_format
+
+            try:
+                fps = float(Fraction(
+                    stream.get("avg_frame_rate", "0/1")
+                ))
+            except (
+                TypeError, ValueError, ZeroDivisionError
+            ):
+                fps = 0
+
+        else:
+            width = info.get("display_width") or "?"
+            height = info.get("display_height") or "?"
+            codec = info.get("codec", "Unknown").upper()
+            representation = ""
+            fps = info.get("fps", 0)
+
+        parts = [
+            f"{width} × {height}",
+            codec,
+        ]
+
+        if representation:
+            parts.append(representation)
+
+        if fps > 0:
+            parts.append(f"{fps:.3g} fps")
+
+        parts.append(
+            format_video_duration(info["duration"])
+        )
+
+        return " · ".join(parts)
+
     def technical_text(record):
         info = record.get("info")
 
         if not info:
             return str(record.get("error", "Inspection unavailable."))
+
+        if "video" not in info:
+            return (
+                f"{info.get('display_width') or '?'} × "
+                f"{info.get('display_height') or '?'} · "
+                f"{info.get('codec', 'Unknown').upper()} · "
+                f"{info.get('fps', 0):.2f} fps\\n"
+                "Duration: "
+                + format_video_duration(info["duration"])
+            )
 
         video = info["video"][0]
 
@@ -378,27 +512,30 @@ def create_video_inventory(dialog, sources):
 
         duration = format_video_duration(info["duration"])
 
-        color = [
-            str(video[key])
-            for key in (
-                "color_primaries",
-                "color_transfer",
-                "color_space",
-                "color_range",
-            )
-            if video.get(key) not in (
-                None, "", "unknown", "unspecified"
-            )
-        ]
-
         lines = [
             " · ".join(values),
             f"Duration: {duration} · "
             f"{len(info['audio'])} audio stream(s)",
         ]
 
-        if color:
-            lines.append("Color: " + " · ".join(color))
+        color_labels = (
+            ("color_primaries", "Color primaries"),
+            ("color_transfer", "Transfer characteristics"),
+            ("color_space", "Color matrix"),
+            ("color_range", "Color range"),
+            ("chroma_location", "Chroma location"),
+        )
+
+        for key, label in color_labels:
+            value = video.get(key)
+
+            lines.append(
+                f"{label}: {value or 'Unspecified'}"
+            )
+
+        lines.append(
+            "Preview colors are approximate."
+        )
 
         return "\n".join(lines)
 
@@ -408,7 +545,13 @@ def create_video_inventory(dialog, sources):
 
         _, image = value[0]
 
-        icon = QIcon(QPixmap.fromImage(image))
+        thumbnail = image.scaled(
+            96, 96,
+            Qt.KeepAspectRatio,
+            Qt.SmoothTransformation,
+        )
+
+        icon = QIcon(QPixmap.fromImage(thumbnail))
 
         item.setIcon(icon)
 
@@ -442,7 +585,8 @@ def create_video_inventory(dialog, sources):
             else None
         ),
         is_eligible_fn=lambda: (
-            host.isVisible()
+            show_contact_sheet
+            and host.isVisible()
             and not state["closed"]
             and state["task"] is None
             and not timer.isActive()
@@ -456,16 +600,20 @@ def create_video_inventory(dialog, sources):
         if state["closed"] or state["task"] is not None:
             return
 
+        if not scheduler.is_idle():
+            timer.start(30)
+            return
+
         source = state["source"]
 
         if not source:
-            scheduler.schedule()
+            scheduler.resume()
             return
 
         record = records[source]
 
         if not record.get("info"):
-            scheduler.schedule()
+            scheduler.resume()
             return
 
         generation = state["generation"]
@@ -478,7 +626,7 @@ def create_video_inventory(dialog, sources):
         if key in cache:
             cache.move_to_end(key)
             show_frames(cache[key])
-            scheduler.schedule()
+            scheduler.resume()
             return
 
         def completed(task, frames, error, cancelled):
@@ -495,10 +643,11 @@ def create_video_inventory(dialog, sources):
                 return
 
             if cancelled:
-                scheduler.schedule()
+                scheduler.resume()
                 return
 
             if error or not frames:
+                message.show()
                 message.setText(
                     "Preview unavailable: "
                     + (error or "No decoded frames")
@@ -522,7 +671,7 @@ def create_video_inventory(dialog, sources):
 
                     scheduler.mark_loaded(source)
 
-            scheduler.schedule()
+            scheduler.resume()
 
         task = ReviewPreviewTask(
             lambda: sample_video_preview(record),
@@ -550,6 +699,13 @@ def create_video_inventory(dialog, sources):
 
         timer.stop()
 
+        if not show_contact_sheet:
+            if source_changed is not None:
+                source_changed(source)
+            return
+
+        scheduler.suspend()
+
         if state["task"] is not None:
             state["task"].requestInterruption()
 
@@ -557,21 +713,42 @@ def create_video_inventory(dialog, sources):
 
         if not source:
             title.setText("Selected video")
+            summary.clear()
             technical.clear()
+            details_button.setEnabled(False)
             message.clear()
+            message.hide()
         else:
             record = records[source]
 
             title.setText(Path(source).name)
-            title.setToolTip(source)
+
+            summary.setText(
+                compact_technical_text(record)
+            )
+
             technical.setText(technical_text(record))
+            details_button.setEnabled(
+                bool(record.get("info"))
+            )
+
+            title.setToolTip(
+                source + "\n\n" + technical.text()
+            )
+
+            preview.setToolTip(technical.text())
+
+            message.show()
 
             if record.get("info"):
-                message.setText("Loading video frames…")
+                message.setText("Loading…")
             else:
                 message.setText("Video preview unavailable.")
 
-        timer.start()
+        if source_changed is not None:
+            source_changed(source)
+
+        timer.start(150)
 
     table.currentItemChanged.connect(selection_changed)
 
@@ -581,8 +758,10 @@ def create_video_inventory(dialog, sources):
         first = None
 
         for source, item in items.items():
-            match = query in item.text().casefold()
-            table.setRowHidden(item.row(), not match)
+            match = query in searchable_names[source]
+
+            if table.isRowHidden(item.row()) == match:
+                table.setRowHidden(item.row(), not match)
 
             if match:
                 visible += 1
@@ -629,7 +808,7 @@ def create_video_inventory(dialog, sources):
         scheduler.shutdown()
 
         settings.setValue(
-            "inventorySplitter", splitter.saveState()
+            settings_key, splitter.saveState()
         )
 
         cache.clear()
@@ -747,14 +926,6 @@ def video_settings(
 
         output_layout.addLayout(filename_row)
 
-    else:
-        naming = QLabel(
-            'Filenames are generated from the source names and your naming preferences. Individual filenames can be edited in Review Changes.'
-        )
-
-        naming.setWordWrap(True)
-        output_layout.addWidget(naming)
-
     initial = (
         destination
         or str(Path(sources[0]["source"]).parent)
@@ -773,12 +944,6 @@ def video_settings(
     output_layout.addWidget(feedback)
 
     layout.addWidget(output_group)
-
-    notice = QLabel(
-        "Original videos are not modified."
-    )
-
-    layout.addWidget(notice)
 
     buttons = QDialogButtonBox(
         QDialogButtonBox.Ok
@@ -863,20 +1028,28 @@ def video_settings(
                 source_name in state["filenames"]
             )
 
-            if (
-                entry["status"] == "change"
-                and config.get("mode") == "mute"
-            ):
-                feedback.clear()
+            detail = entry.get("detail", "")
+            feedback.setToolTip(detail)
+
+            if entry["status"] == "change":
+                warning = detail.find("Warning:")
+
+                feedback.setText(
+                    detail[warning:] if warning >= 0 else ""
+                )
             else:
-                feedback.setText(entry.get("detail", ""))
+                feedback.setText(detail)
 
         else:
-            feedback.setText(
-                f"{ready:,} ready | "
-                f"{skipped:,} skipped | "
-                f"{blocked:,} blocked"
-            )
+            counts = [f"{ready:,} ready"]
+
+            if skipped:
+                counts.append(f"{skipped:,} skipped")
+
+            if blocked:
+                counts.append(f"{blocked:,} blocked")
+
+            feedback.setText(" | ".join(counts))
 
         review.setEnabled(
             ready > 0
@@ -1413,12 +1586,16 @@ def video_review(
         preferred_width,
         min(
             available.height() * 90 // 100,
-            max(440, layout.sizeHint().height()),
+            max(
+                400,
+                table_height + 210,
+                dialog.minimumSizeHint().height(),
+            ),
         ),
     )
 
     configure_video_dialog_geometry(
-        dialog, action_name, "review"
+        dialog, action_name, "reviewCompact"
     )
 
     dialog.resize(

@@ -405,12 +405,12 @@ class VideoUtilityTests(unittest.TestCase):
         self.assertEqual(set(executable_ids), set(actions))
 
         expected_routes = {
-            "010ExtractVideoAudio": ("videoaudio", "--mode extract"),
-            "020ExtractVideoFrame": ("videoframes", "--mode single"),
-            "030ExtractVideoThumbnail": ("videoframes", "--mode thumbnail"),
-            "040RemoveVideoAudio": ("videoaudio", "--mode mute"),
-            "050VideoContactSheet": ("videoframes", "--mode contact"),
-            "060VideoToGIF": ("videogif", "--interactive"),
+            "010ExtractVideoAudio": ("kim_video_audio.py", "--mode extract"),
+            "020ExtractVideoFrame": ("kim_video_frames.py", "--mode single"),
+            "030ExtractVideoThumbnail": ("kim_video_frames.py", "--mode thumbnail"),
+            "040RemoveVideoAudio": ("kim_video_audio.py", "--mode mute"),
+            "050VideoContactSheet": ("kim_video_frames.py", "--mode contact"),
+            "060VideoToGIF": ("kim_video_gif.py", "--interactive"),
         }
 
         for action_id, (route, required_option) in expected_routes.items():
@@ -419,7 +419,7 @@ class VideoUtilityTests(unittest.TestCase):
                 self.assertTrue(entry["label"])
                 self.assertIsNotNone(entry["command"])
                 self.assertTrue(
-                    entry["command"].startswith(f"kim_all {route} "),
+                    entry["command"].startswith(f"python3 {route} "),
                     entry["command"],
                 )
                 self.assertIn(required_option, entry["command"])
