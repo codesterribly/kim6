@@ -3055,3 +3055,41 @@ Synthetic HDR mastering observations establish exact
 sampled H.264 and H.265 metadata preservation and
 representation-precision differences for SVT-AV1.
 This does not establish universal HDR metadata preservation.
+
+
+### Batch-scoped metadata verification transport
+
+Complete duplicate-aware source and output ICC observations
+are retained from the existing metadata verification inventories.
+Specialized profile reads remain independent where their
+observation contracts differ.
+
+Reviewed metadata execution MAY reuse one lazy, read-only
+ExifTool process for compatible private-stage inventories.
+
+Persistent requests MUST be restricted to the established
+complete verification inventory and the currently authorized,
+execution-owned private staging directory.
+
+Original-source inspection MUST retain protected no-atime
+stdin access. Arbitrary metadata commands, metadata writes
+and incompatible inspection requests MUST NOT enter the
+persistent verification transport.
+
+Each request MUST establish independent response framing,
+exit status, diagnostics, source identity and bounded output.
+Timeouts, cancellation and incomplete responses MUST terminate
+and reap the affected process. A failed transport MUST NOT
+authorize publication.
+
+The reader lifecycle belongs to the execution batch, not the
+GUI application or a global process pool.
+
+Approved Editor execution MUST retain independent complete
+source and sidecar verification before private staging and
+at final publication. Repeating an identical verification
+at adjacent boundaries is unnecessary where no intervening
+operation requires separate authorization.
+
+Destination identity, exact filenames and atomic no-replace
+publication remain independently enforced.

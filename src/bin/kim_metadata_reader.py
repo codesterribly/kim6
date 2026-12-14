@@ -6,7 +6,11 @@ callers can inspect conflicts without flattening the metadata.
 """
 from __future__ import annotations
 
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
+import selectors
+import uuid
 import json
 import os
 from pathlib import Path
@@ -322,6 +326,286 @@ def _container_proves_no_embedded_metadata(fd: int) -> bool:
     return False
 
 
+
+# Only an explicit metadata execution batch owns a persistent reader.
+# Original-source inspections and unrelated workflows retain protected stdin.
+_staged_reader = ContextVar("kim_staged_metadata_reader", default=None)
+_owned_metadata_stage = ContextVar("kim_owned_metadata_stage", default=None)
+
+
+@contextmanager
+def owned_metadata_stage(workspace):
+    """Authorize only the current execution-owned staging directory."""
+    path = Path(workspace)
+    info = path.lstat()
+
+    if (
+        not path.is_absolute()
+        or not path.name.startswith(".kimng-stage.")
+        or not stat.S_ISDIR(info.st_mode)
+        or info.st_uid != os.geteuid()
+        or stat.S_IMODE(info.st_mode) != 0o700
+    ):
+        raise ValueError("Expected an owned private metadata stage")
+
+    token = _owned_metadata_stage.set(
+        (path, info.st_dev, info.st_ino)
+    )
+
+    try:
+        yield
+    finally:
+        _owned_metadata_stage.reset(token)
+
+
+def _authorized_stage_path(path):
+    authorization = _owned_metadata_stage.get()
+
+    if authorization is None:
+        return False
+
+    directory, device, inode = authorization
+
+    if Path(path).parent != directory:
+        return False
+
+    info = directory.lstat()
+
+    return (
+        (info.st_dev, info.st_ino) == (device, inode)
+        and stat.S_ISDIR(info.st_mode)
+        and info.st_uid == os.geteuid()
+        and stat.S_IMODE(info.st_mode) == 0o700
+    )
+
+
+_PERSISTENT_LIMIT = 32 * 1024 * 1024
+
+# Accept only the existing complete verification inventory.
+# Arbitrary ExifTool options, writes and external argument files are forbidden.
+_PERSISTENT_TAGS = (
+    "-api", "StructFormat=JSONQ",
+    "-G0:1:4", "-b", "-u", "-all:all",
+    "-XMP:*", "-MakerNotes", "-ICC_Profile",
+)
+
+
+class _StagedMetadataReader:
+    """Sequential, bounded ExifTool transport owned by one execution batch."""
+
+    def __init__(self):
+        self.process = None
+        self.number = 0
+        self.starts = 0
+        self.requests = 0
+
+    def _start(self):
+        from kim_process import checkpoint
+
+        checkpoint()
+
+        self.process = subprocess.Popen(
+            ["exiftool", "-stay_open", "True", "-@", "-"],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            start_new_session=True,
+            bufsize=0,
+        )
+
+        self.starts += 1
+
+        try:
+            os.set_blocking(self.process.stdin.fileno(), False)
+        except BaseException:
+            self.close()
+            raise
+
+    def close(self):
+        from kim_process import stop_owned_group
+
+        process, self.process = self.process, None
+
+        if process is None:
+            return
+
+        try:
+            stop_owned_group(process)
+        finally:
+            try:
+                process.wait(timeout=5)
+            finally:
+                process.stdin.close()
+                process.stdout.close()
+                process.stderr.close()
+
+    def read(self, path, tags, *, timeout=150):
+        from kim_process import checkpoint
+
+        path = os.fspath(path)
+
+        if tuple(tags) != _PERSISTENT_TAGS:
+            raise ValueError("Unsupported persistent metadata request")
+
+        if (
+            not os.path.isabs(path)
+            or "\n" in path
+            or "\r" in path
+        ):
+            raise ValueError("Unsafe persistent metadata path")
+
+        parent = Path(path).parent
+        directory = parent.lstat()
+        source = os.lstat(path)
+
+        if (
+            not parent.name.startswith(".kimng-stage.")
+            or not stat.S_ISDIR(directory.st_mode)
+            or directory.st_uid != os.geteuid()
+            or stat.S_IMODE(directory.st_mode) != 0o700
+            or not stat.S_ISREG(source.st_mode)
+            or source.st_uid != os.geteuid()
+            or source.st_nlink != 1
+        ):
+            raise ValueError("Persistent metadata requires a private stage")
+
+        if not _authorized_stage_path(path):
+            raise ValueError("Persistent metadata requires an authorized private stage")
+
+        if self.process is None:
+            self._start()
+
+        self.number += 1
+        self.requests += 1
+
+        marker = ("KIMNG_" + uuid.uuid4().hex + "_").encode()
+        ready = f"{{ready{self.number}}}".encode()
+
+        args = [
+            "-j", "-a", "-G1:4", "-struct",
+            *tags,
+            "-Error", "-Warning",
+            "-echo4", marker.decode() + "${status}",
+            path,
+            f"-execute{self.number}",
+        ]
+
+        pending = memoryview(
+            ("\n".join(args) + "\n").encode("utf-8")
+        )
+
+        buffers = [bytearray(), bytearray()]
+        deadline = time.monotonic() + timeout
+
+        try:
+            with selectors.DefaultSelector() as selector:
+                selector.register(
+                    self.process.stdin, selectors.EVENT_WRITE, 2
+                )
+                selector.register(
+                    self.process.stdout, selectors.EVENT_READ, 0
+                )
+                selector.register(
+                    self.process.stderr, selectors.EVENT_READ, 1
+                )
+
+                while True:
+                    checkpoint()
+                    remaining = deadline - time.monotonic()
+
+                    if remaining <= 0:
+                        raise subprocess.TimeoutExpired(
+                            ["exiftool", "-stay_open"], timeout
+                        )
+
+                    for key, _ in selector.select(
+                        min(0.05, remaining)
+                    ):
+                        checkpoint()
+
+                        if key.data == 2:
+                            try:
+                                written = os.write(key.fd, pending)
+                            except BlockingIOError:
+                                continue
+
+                            pending = pending[written:]
+
+                            if not pending:
+                                selector.unregister(key.fileobj)
+
+                            continue
+
+                        data = os.read(key.fd, 65536)
+
+                        if not data:
+                            raise ValueError(
+                                "Persistent metadata reader exited"
+                            )
+
+                        buffers[key.data].extend(data)
+
+                        if sum(map(len, buffers)) > _PERSISTENT_LIMIT:
+                            raise ValueError(
+                                "Persistent metadata output exceeds limit"
+                            )
+
+                    status = re.search(
+                        rb"(?:^|\n)" + re.escape(marker)
+                        + rb"([0-9]+)\r?\n\Z",
+                        buffers[1],
+                    )
+
+                    if (
+                        not pending
+                        and buffers[0].rstrip().endswith(ready)
+                        and status is not None
+                    ):
+                        break
+
+            checkpoint()
+
+            payload = bytes(buffers[0]).rstrip()
+            payload = payload[:-len(ready)].rstrip()
+
+            diagnostics = bytes(
+                buffers[1][:status.start()]
+            )
+
+            return subprocess.CompletedProcess(
+                args,
+                int(status.group(1)),
+                payload,
+                diagnostics,
+            )
+
+        except BaseException:
+            # A partially received request can never be reused.
+            self.close()
+            raise
+
+
+@contextmanager
+def staged_metadata_session():
+    """Own a lazy persistent reader for one sequential execution batch."""
+    current = _staged_reader.get()
+
+    if current is not None:
+        yield current
+        return
+
+    reader = _StagedMetadataReader()
+    token = _staged_reader.set(reader)
+
+    try:
+        yield reader
+    finally:
+        try:
+            reader.close()
+        finally:
+            _staged_reader.reset(token)
+
+
 def embedded_fields(path, tags, *, warnings=None, staged_output=False):
     """Read one embedded document from verified no-atime stdin."""
     from kim_process import open_inspection_fd
@@ -364,8 +648,35 @@ def embedded_fields(path, tags, *, warnings=None, staged_output=False):
                 raise ValueError('Source changed during metadata inspection.')
             return []
         os.lseek(stream.fileno(), 0, os.SEEK_SET)
-        result = run_process(['exiftool', '-j', '-a', '-G1:4', '-struct', *tags,
-                              '-Error', '-Warning', '--', '-'], stdin=stream)
+        persistent = _staged_reader.get()
+
+        use_persistent = (
+            persistent is not None
+            and private_stage
+            and _authorized_stage_path(path)
+            and tuple(tags) == _PERSISTENT_TAGS
+            and os.path.isabs(os.fspath(path))
+            and "\n" not in os.fspath(path)
+            and "\r" not in os.fspath(path)
+        )
+
+        if use_persistent:
+            result = persistent.read(path, tags)
+
+            if not _authorized_stage_path(path):
+                persistent.close()
+                raise ValueError(
+                    "Private metadata stage changed during inspection."
+                )
+
+            expected_record = os.fspath(path)
+        else:
+            result = run_process(
+                ['exiftool', '-j', '-a', '-G1:4', '-struct', *tags,
+                 '-Error', '-Warning', '--', '-'],
+                stdin=stream,
+            )
+            expected_record = '-'
         if (inspection_identity(os.fstat(stream.fileno())) != expected
                 or inspection_identity(os.lstat(path)) != expected):
             raise ValueError('Source changed during metadata inspection.')
@@ -388,7 +699,7 @@ def embedded_fields(path, tags, *, warnings=None, staged_output=False):
                 len(documents) == 1
                 and len(documents[0]) == 2
                 and dict(documents[0]) == {
-                    'SourceFile': '-',
+                    'SourceFile': expected_record,
                     'ExifTool:Error': 'Unknown file type',
                 }
             ):
@@ -402,7 +713,9 @@ def embedded_fields(path, tags, *, warnings=None, staged_output=False):
         doc, = document_fields(result.stdout)
     except MetadataReadError as exc:
         raise ValueError(str(exc)) from exc
-    if [value for key, value in doc if key == 'SourceFile'] != ['-']:
+    if [value for key, value in doc if key == 'SourceFile'] != [expected_record]:
+        if use_persistent:
+            persistent.close()
         raise ValueError('Unexpected metadata input record.')
     fields = []
     for key, value in doc:

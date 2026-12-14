@@ -879,8 +879,9 @@ def execute_approved_image(
     ):
         raise ValueError("Editor writing is not qualified for this container")
 
-    verify_image_contract(image)
-
+    # Shared staging performs the complete approved image
+    # and sidecar verification before creating a private copy.
+    # Do not repeat the same full verification here.
     assignments = compile_image_assignments(image)
 
     entry = {
@@ -892,14 +893,14 @@ def execute_approved_image(
         "status": "change",
     }
 
-    if entry["destination"] != {
-        "parent": [
-            image.output.parent_device,
-            image.output.parent_inode,
-        ],
-        "entry": None,
-    }:
-        raise ValueError("Destination differs from the approved contract")
+    if entry["destination"]["parent"] != [
+        image.output.parent_device,
+        image.output.parent_inode,
+    ]:
+        raise ValueError("Output directory changed after review")
+
+    if entry["destination"]["entry"] is not None:
+        raise ValueError("Approved output filename is now occupied")
 
     def revalidate():
         checkpoint()

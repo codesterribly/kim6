@@ -1655,7 +1655,18 @@ def execute_location(
 
             stderr = result.stderr
 
-            if result.returncode == 0:
+            repair_advisory = (
+                result.returncode == 0
+                and any(
+                    line.startswith('Warning:')
+                    and diagnostic_text(
+                        line, (str(output),)
+                    ) == '[minor] Entries in IFD0 were out of sequence. Fixed.'
+                    for line in stderr.splitlines()
+                )
+            )
+
+            if repair_advisory:
                 inspected = inspect_location_metadata(
                     source, complete=True
                 )

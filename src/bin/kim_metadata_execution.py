@@ -1600,6 +1600,8 @@ def verify_metadata_edit(
 def execute_staged_metadata(entry, prepare, *, mtime_ns=None, original_update_authorized=False,
                             revalidate=lambda: None):
     """Stage a validated edit or a timestamp-only copy, then publish exactly once."""
+    from kim_metadata_reader import owned_metadata_stage
+
     source, target = Path(entry["source"]), Path(entry["target"])
     revalidate()
     verify_entry(entry)
@@ -1622,8 +1624,9 @@ def execute_staged_metadata(entry, prepare, *, mtime_ns=None, original_update_au
                 else:
                     snapshot = workspace / ("source" + source.suffix)
                     stage_verified_copy(source, snapshot, source_token(before))
-                    if prepare(snapshot, output) is False:
-                        return False
+                    with owned_metadata_stage(workspace):
+                        if prepare(snapshot, output) is False:
+                            return False
                     with snapshot.open("rb") as original, output.open("rb") as staged:
                         _preserve_attributes(original.fileno(), staged.fileno(), before)
                 timestamps = (before.st_atime_ns, before.st_mtime_ns if mtime_ns is None else mtime_ns)
@@ -1635,8 +1638,8 @@ def execute_staged_metadata(entry, prepare, *, mtime_ns=None, original_update_au
                 stage("Publishing approved metadata update")
                 if source.lstat().st_atime_ns != before.st_atime_ns:
                     raise ValueError("Source access time changed during the metadata update.")
-                revalidate()
                 if replace:
+                    revalidate()
                     replace_reviewed_original(
                         entry, output, before, authorized=original_update_authorized, revalidate=revalidate,
                     )
@@ -1661,71 +1664,74 @@ def execute_staged_metadata(entry, prepare, *, mtime_ns=None, original_update_au
 def execute_metadata_batch(plan, apply, *, cancelled, progress, finished,
                            stop_on_failure=False):
     """Account for the results of independent reviewed metadata operations."""
-    verify_plan(plan)
-    results = []
-    total = len(plan["entries"])
-    for index, entry in enumerate(plan["entries"], 1):
-        if cancelled():
-            break
-        source = entry["source"]
-        result = dict(source=source, output=entry["target"], ok=False)
-        import sys
-        import time
+    from kim_metadata_reader import staged_metadata_session
 
-        timing = os.environ.get('KIMNG_METADATA_TIMING') == '1'
-        previous_stage = None
-        stage_started = time.perf_counter()
+    with staged_metadata_session():
+        verify_plan(plan)
+        results = []
+        total = len(plan["entries"])
+        for index, entry in enumerate(plan["entries"], 1):
+            if cancelled():
+                break
+            source = entry["source"]
+            result = dict(source=source, output=entry["target"], ok=False)
+            import sys
+            import time
 
-        def report_stage(label):
-            nonlocal previous_stage, stage_started
+            timing = os.environ.get('KIMNG_METADATA_TIMING') == '1'
+            previous_stage = None
+            stage_started = time.perf_counter()
 
-            now = time.perf_counter()
+            def report_stage(label):
+                nonlocal previous_stage, stage_started
 
+                now = time.perf_counter()
+
+                if timing and previous_stage is not None:
+                    print(
+                        f'KIMNG_TIMING {previous_stage}: '
+                        f'{now - stage_started:.3f}s',
+                        file=sys.stderr,
+                        flush=True,
+                    )
+
+                previous_stage = label
+                stage_started = now
+
+                progress(index, total, source, label)
+
+            try:
+                with inspection_context(
+                    cancelled=cancelled, progress=report_stage
+                ):
+                    stage("Checking approved metadata change")
+                    if entry["status"] == "skip":
+                        result["skipped"] = True
+                    else:
+                        result["skipped"] = apply(entry) is False
+                        result["ok"] = not result["skipped"]
+            except PostPublicationDurabilityError as exc:
+                result.update(ok=True, warning="\n".join([str(exc), *getattr(exc, "__notes__", ())]))
+            except ProcessCancelled as exc:
+                result["cancelled"] = True
+                if getattr(exc, "__notes__", ()):
+                    result["error"] = "\n".join(exc.__notes__)
+            except Exception as exc:
+                result["error"] = "\n".join([str(exc), *getattr(exc, "__notes__", ())])
             if timing and previous_stage is not None:
                 print(
                     f'KIMNG_TIMING {previous_stage}: '
-                    f'{now - stage_started:.3f}s',
+                    f'{time.perf_counter() - stage_started:.3f}s',
                     file=sys.stderr,
                     flush=True,
                 )
 
-            previous_stage = label
-            stage_started = now
-
-            progress(index, total, source, label)
-
-        try:
-            with inspection_context(
-                cancelled=cancelled, progress=report_stage
+            results.append(result)
+            finished(result)
+            if result.get("cancelled") or (
+                stop_on_failure
+                and not result.get("ok")
+                and not result.get("skipped")
             ):
-                stage("Checking approved metadata change")
-                if entry["status"] == "skip":
-                    result["skipped"] = True
-                else:
-                    result["skipped"] = apply(entry) is False
-                    result["ok"] = not result["skipped"]
-        except PostPublicationDurabilityError as exc:
-            result.update(ok=True, warning="\n".join([str(exc), *getattr(exc, "__notes__", ())]))
-        except ProcessCancelled as exc:
-            result["cancelled"] = True
-            if getattr(exc, "__notes__", ()):
-                result["error"] = "\n".join(exc.__notes__)
-        except Exception as exc:
-            result["error"] = "\n".join([str(exc), *getattr(exc, "__notes__", ())])
-        if timing and previous_stage is not None:
-            print(
-                f'KIMNG_TIMING {previous_stage}: '
-                f'{time.perf_counter() - stage_started:.3f}s',
-                file=sys.stderr,
-                flush=True,
-            )
-
-        results.append(result)
-        finished(result)
-        if result.get("cancelled") or (
-            stop_on_failure
-            and not result.get("ok")
-            and not result.get("skipped")
-        ):
-            break
-    return results
+                break
+        return results

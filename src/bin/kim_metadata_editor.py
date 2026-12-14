@@ -970,8 +970,23 @@ class ReviewDialog(QDialog):
             preservation_notice.setWordWrap(True)
             layout.addWidget(preservation_notice)
 
+        expansion_row = QHBoxLayout()
+        self.expand_all_button = QPushButton("Expand all")
+        self.collapse_all_button = QPushButton("Collapse all")
+
+        self.expand_all_button.setAutoDefault(False)
+        self.collapse_all_button.setAutoDefault(False)
+
+        expansion_row.addWidget(self.expand_all_button)
+        expansion_row.addWidget(self.collapse_all_button)
+        expansion_row.addStretch(1)
+        layout.addLayout(expansion_row)
+
         self.splitter = QSplitter(Qt.Vertical)
         self.tree = QTreeWidget()
+
+        self.expand_all_button.clicked.connect(self.tree.expandAll)
+        self.collapse_all_button.clicked.connect(self._collapse_changes)
         self.tree.setHeaderHidden(True)
         self.tree.setUniformRowHeights(False)
         self.tree.setMinimumHeight(150)
@@ -1052,18 +1067,34 @@ class ReviewDialog(QDialog):
                 child.setData(0, Qt.UserRole, row)
                 parent_item.addChild(child)
                 self.items.append(child)
-        if len(rows_by_image) == 1:
-            self.tree.expandAll()
-        else:
-            self.tree.collapseAll()
         self.tree.currentItemChanged.connect(self._show_item)
-        if self.items:
+
+        if self.tree.topLevelItemCount():
             first_image = self.tree.topLevelItem(0)
-            first_image.setExpanded(True)
-            first_change = next((self.items[index] for index, row in enumerate(plan)
-                                 if row.get("status") in ("valid", "blocked", "noop")),
-                                first_image.child(0))
-            self.tree.setCurrentItem(first_change)
+
+            if self.tree.topLevelItemCount() == 1:
+                first_image.setExpanded(True)
+
+                first_change = next(
+                    (
+                        item for item in self.items
+                        if item.data(0, Qt.UserRole).get("status")
+                        in ("valid", "blocked", "noop")
+                    ),
+                    first_image.child(0),
+                )
+
+                self.tree.setCurrentItem(first_change)
+            else:
+                self.tree.collapseAll()
+                self.tree.setCurrentItem(first_image)
+
+        self.expand_all_button.setVisible(
+            self.tree.topLevelItemCount() > 1
+        )
+        self.collapse_all_button.setVisible(
+            self.tree.topLevelItemCount() > 1
+        )
 
         self.writing_notice = QLabel(
             "Only qualified embedded descriptive metadata changes "
@@ -1145,6 +1176,14 @@ class ReviewDialog(QDialog):
         self._detail_height_before_technical = None
         detail_hint = self.detail.sizeHint().height()
         self.splitter.setSizes([max(260, 560 - detail_hint), detail_hint])
+
+    def _collapse_changes(self):
+        current = self.tree.currentItem()
+
+        if current is not None and current.parent() is not None:
+            self.tree.setCurrentItem(current.parent())
+
+        self.tree.collapseAll()
 
     def _toggle_technical_details(self, opened):
         sizes = self.splitter.sizes()
@@ -4147,61 +4186,64 @@ class MetadataEditor(QMainWindow, ListThumbnails):
         }
 
         def work(*, cancelled, progress, finished):
-            if cancelled():
-                return
-            try:
-                with inspection_context(cancelled=cancelled):
-                    session = open_execution_session(
-                        approved, approved_seal=approved.seal,
-                    )
-            except ProcessCancelled:
-                return
-            for index, entry in enumerate(entries, 1):
+            from kim_metadata_reader import staged_metadata_session
+
+            with staged_metadata_session():
                 if cancelled():
-                    break
-
-                path = entry["source"]
-
-                result = {
-                    "source": path,
-                    "output": entry["target"],
-                    "ok": False,
-                }
-
-                def report_stage(label):
-                    progress(index, len(entries), path, label)
-
+                    return
                 try:
-                    with inspection_context(
-                        cancelled=cancelled,
-                        progress=report_stage,
-                    ):
-                        result["ok"] = execute_approved_image(
-                            session, path,
-                            approved_seal=approved.seal,
+                    with inspection_context(cancelled=cancelled):
+                        session = open_execution_session(
+                            approved, approved_seal=approved.seal,
                         )
-
-                except PostPublicationDurabilityError as exc:
-                    result.update(ok=True, warning=str(exc))
                 except ProcessCancelled:
-                    result["cancelled"] = True
-                except Exception as exc:
-                    result["error"] = str(exc)
+                    return
+                for index, entry in enumerate(entries, 1):
+                    if cancelled():
+                        break
 
-                if result.get("ok") and path in preservation_warnings:
-                    from kim_jpeg_descriptive import CREDENTIAL_COMPLETION_NOTICE
+                    path = entry["source"]
 
-                    result["warning"] = "; ".join(filter(
-                        None, (
-                            result.get("warning", ""),
-                            CREDENTIAL_COMPLETION_NOTICE,
-                        )
-                    ))
+                    result = {
+                        "source": path,
+                        "output": entry["target"],
+                        "ok": False,
+                    }
 
-                finished(result)
+                    def report_stage(label):
+                        progress(index, len(entries), path, label)
 
-                if result.get("cancelled"):
-                    break
+                    try:
+                        with inspection_context(
+                            cancelled=cancelled,
+                            progress=report_stage,
+                        ):
+                            result["ok"] = execute_approved_image(
+                                session, path,
+                                approved_seal=approved.seal,
+                            )
+
+                    except PostPublicationDurabilityError as exc:
+                        result.update(ok=True, warning=str(exc))
+                    except ProcessCancelled:
+                        result["cancelled"] = True
+                    except Exception as exc:
+                        result["error"] = str(exc)
+
+                    if result.get("ok") and path in preservation_warnings:
+                        from kim_jpeg_descriptive import CREDENTIAL_COMPLETION_NOTICE
+
+                        result["warning"] = "; ".join(filter(
+                            None, (
+                                result.get("warning", ""),
+                                CREDENTIAL_COMPLETION_NOTICE,
+                            )
+                        ))
+
+                    finished(result)
+
+                    if result.get("cancelled"):
+                        break
 
         batch = {"entries": entries}
 

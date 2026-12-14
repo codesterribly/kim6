@@ -204,7 +204,7 @@ Shared inventory adoption, individual frame selection,
 batch timestamp overrides and composed contact sheet
 preview reuse have passed automated qualification.
 
-Native KDE acceptance remains outstanding.
+Native KDE acceptance has been completed.
 
 Synthetic inventory construction and filtering have been
 qualified through 10,000 records. Representative preview
@@ -222,36 +222,6 @@ a demonstrated defect or performance limitation.
 
 ## 2. Performance and runtime consolidation
 
-### ME04: Source ICC observation consolidation
-
-Status: Audit finding; implementation outstanding.
-
-Capture source and output ICC observations in the existing
-duplicate-aware verification inventories. Reuse the qualified
-output ICC consolidation.
-
-Inspect all compatible Editor, rights, removal, date and GPS
-consumers. Eliminate separate source ICC extraction only where
-the same observation contract is established.
-
-Investigate redundant IPTC encoding checks separately within
-the same observation boundary. Retain exact profile verification.
-
-Measure actual ExifTool invocations and execution time.
-
-### ME05: Redundant source and sidecar revalidation
-
-Status: Audit finding; implementation outstanding.
-
-Examine repeated verify_image_contract calls, source hashing
-and sidecar membership scans before staging and publication.
-
-Remove only checks demonstrated redundant at the same safety
-boundary. Retain independent pre-staging and final publication
-authorization, including sidecar and source mutation rejection.
-
-Measure hash bytes, directory scans and complete execution time.
-
 ### ME06: Shared Metadata Editor batch lifecycle
 
 Status: Audit finding; implementation outstanding.
@@ -262,22 +232,6 @@ metadata execution contract.
 
 Preserve cancellation, progress, exclusions, error notes,
 timing diagnostics, exact outputs and independent failures.
-
-### ME07: Batch-scoped persistent ExifTool verification
-
-Status: Investigation and bounded implementation candidate.
-
-After ME04 and ME06, evaluate reusing a read-only ExifTool
-process for compatible private staged metadata inventories.
-
-Require strict request/result framing, isolated diagnostics,
-bounded output, cancellation, timeout recovery and process
-reaping. Keep writes isolated. Preserve protected source access
-and independent source/output identity verification.
-
-Measure actual cold starts, per-image latency and complete
-batch throughput. Reject the optimization if it adds unsafe
-process or observation sharing.
 
 ### GUI02: Recipe Runner incremental classification counts
 
@@ -1716,7 +1670,7 @@ processing, not merely redistribute source lines.
 
 1. Integrate remaining independently verified QA01 corrections.
 2. Correct ARCH-04 / GUI01 and GUI02.
-3. Implement ME04, ME05, ME06 and qualify ME07 independently.
+3. Implement ME06: shared Metadata Editor batch lifecycle.
 4. Execute PRES01, PRES02 and PRES03 in bounded operation groups.
 5. Resolve remaining correctness and native acceptance obligations.
 6. Reconcile remaining measured performance assignments, including
