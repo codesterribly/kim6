@@ -1,6 +1,6 @@
 # KIMng architecture
 
-Version 1.5 | December 9, 2026
+Version 1.6 | December 14, 2026
 
 This document governs KIMng's architecture, engineering,
 dependencies, processing, safety and performance.
@@ -79,6 +79,7 @@ and qualification assignments.
 | D22 | Remove superseded internal interfaces after caller verification |
 | D23 | Performance and scalability requirements enforced throughout architectural development |
 | D24 | Retain qualified native codecs and external processing tools |
+| D25 | Prefer maximum preservation with reviewed ancillary losses over unnecessary derivative restrictions |
 
 ## A02: Modularity and maintainability
 
@@ -406,9 +407,11 @@ acceptance remains a separate requirement.
 - A03-003 MUST invalidate approval after material changes.
   Execution consumes the approved plan rather than recreating
   filenames, destinations or settings.
-- A03-004 MUST preserve format-specific guarantees, including
-  GIF animation, APNG fail-closed, promised lossless JPEG,
-  metadata retention, container validation and SVG isolation.
+- A03-004 MUST fulfill the requested operation and approved
+  format-specific guarantees. Ancillary preservation follows
+  A04A. Promised losslessness, required animation semantics,
+  container validation and SVG isolation remain mandatory.
+  Unqualified APNG processing remains unsupported.
 - A03-005 MUST preserve ordered derivative-only Recipe
   execution, explicit rights settings and intermediate
   semantics. Reuse processing services, not whole dialogs
@@ -518,17 +521,15 @@ prepared attachments or other user files.
   proprietary-container preservation. Operations promising
   those properties require independent qualification.
 
-  Resize SHOULD preserve qualified JPEG HDR gain maps and
-  proprietary camera metadata where supported. Identified
-  HDR and Motion Photo JPEGs that cannot retain their
-  auxiliary representation MAY produce standard JPEG
-  derivatives following explicit Review Changes disclosure.
-  The approved primary-image mode MUST be bound to the
-  source identity, geometry and processing parameters.
+  All derivative-producing operations follow A04A.
+  Unsupported ancillary preservation alone is not grounds
+  for blocking an otherwise safe derivative.
+  Bind the approved processing method and disclosed losses
+  to source identity, operation and output characteristics.
   Output MUST exclude discarded auxiliary payloads, stale
-  references and invalidated credentials. Unknown auxiliary
-  layouts, unsafe inputs and failed verification remain blocked.
-  Original images MUST remain unchanged.
+  references and invalidated credentials.
+  Original integrity and verification of the approved
+  output contract remain mandatory.
 
 - A04-009 MUST distinguish successful per-output atomicity
   from whole-batch transactional guarantees. Do not claim
@@ -599,7 +600,22 @@ authorized atomic replacement contract.
 
 Do not remove final safety checks merely to improve speed.
 
-## A04A: Auxiliary content and preservation planning
+## A04A: Derivative preservation and auxiliary content
+
+KIMng exists to perform useful image operations. Preservation
+limitations must not unnecessarily prevent those operations.
+
+Original-file integrity and correct fulfillment of the requested
+operation are mandatory. Ancillary preservation is best effort,
+with explicit disclosure and approval of unavoidable losses.
+
+Preserve everything safely possible, disclose consequential
+losses, execute exactly what was approved and protect originals.
+
+This policy applies to all derivative-producing workflows,
+including same-format transformations, conversion, compression,
+metadata and GPS edits, Web Export, creation and Recipes.
+It does not authorize new original-update capabilities.
 
 - A04A-001 MUST inspect recognized auxiliary images, HDR gain maps,
   embedded video, EXIF previews, extended metadata, container
@@ -609,57 +625,105 @@ Do not remove final safety checks merely to improve speed.
   Source format, camera manufacturer and filename suffix alone do
   not determine preservation compatibility.
 - A04A-003 MUST plan each component independently where the format
-  permits it. A primary JPEG may remain coefficient-lossless while
-  an auxiliary gain map requires disclosed re-encoding.
+  permits it. Inability to preserve one auxiliary component must
+  not unnecessarily discard unrelated preservable components.
 - A04A-004 MUST preserve complete pixel geometry. Never silently
   trim an image or gain map to satisfy MCU alignment.
 - A04A-005 MUST record any approved fallback method and consequential
   loss in the frozen plan, revalidate the source at execution,
   and verify the final derivative before publication.
-- A04A-006 MUST remove invalidated C2PA credentials from a
-  derivative only under explicit disclosure. The original source
-  and its credentials remain unchanged.
+- A04A-006 MUST disclose removal of invalidated C2PA credentials
+  from derivatives. Never represent invalid credentials as valid.
+  Credential presence alone MUST NOT block safe derivative creation.
+  The original source and its credentials remain unchanged.
 - A04A-007 MUST rebuild and validate applicable MPF offsets,
-  component lengths and supported HDR metadata after transformation.
-  Unqualified structures remain blocked until safely supported.
+  component lengths and structural metadata for retained components.
+  Discarded components must not leave invalid or stale references.
 - A04A-008 MUST verify the primary image, applicable auxiliary
   content, geometry, metadata and source identity under the
   preservation guarantees actually promised by the plan.
 - A04A-009 MUST distinguish ready, partial and blocked preservation
   from execution success, failure and cancellation. These are
   different dimensions of status.
-- A04A-010 MUST use a shared classification contract across
-  derivative-producing workflows, not incompatible definitions
-  implemented independently by dialogs.
-- A04A-011 MUST distinguish cross-format conversion and Web Export
-  from same-format transformations. When Convert or Web Export creates
-  a derivative of a decodable primary image (leaving the original
-  untouched), recognized auxiliary representations (Ultra HDR gain
-  maps, MPF auxiliary JPEGs, Motion Photo embedded video, Samsung SEF,
-  or ISO BMFF linked/HDR items) produce specific Review Changes
-  warnings rather than blocking primary-image conversion. Same-format
-  transformations (Compress, Resize, Rotate, Flip/Flop) and metadata
-  modifications retain their strict fail-closed preservation contracts.
-  Actual animated image contracts (GIF, WebP, APNG) remain fail-closed.
-- A04A-012 MUST retain explicit Review Changes approval for
-  partial preservation and must never treat warnings as permission
-  to ignore corruption, inconsistent references or unsafe output.
+- A04A-010 MUST use a shared preservation classification across
+  derivative-producing workflows:
+
+  - Ready: the requested operation can proceed without consequential
+    ancillary losses requiring disclosure.
+  - Partial: the requested operation can proceed safely with specific
+    disclosed ancillary losses or representation changes.
+  - Blocked: safe execution, requested operation correctness or
+    verification of the proposed result cannot be established.
+
+  Ready and Partial entries are actionable. Blocked entries remain
+  visible and excluded. Partial preservation is not execution failure.
+- A04A-011 MUST apply equivalent preservation policy to same-format
+  and cross-format derivatives. A safely decodable primary image
+  must not be rejected solely because ancillary content cannot
+  be retained.
+
+  Qualified fallbacks may include omission of HDR gain maps,
+  Motion Photo video, dependent images, embedded previews,
+  proprietary camera metadata, invalidated Content Credentials
+  and unsupported metadata representations.
+
+  Preserve every independently supported component. Disclose
+  the specific loss and expected result before approval.
+  A reviewed SDR or still-image derivative is permitted when
+  HDR or animation is not essential to the requested operation.
+- A04A-012 MUST disclose consequential preservation losses in
+  Review Changes. Ordinary approval of the reviewed Partial
+  entry authorizes those specific losses without redundant
+  confirmation dialogs.
+
+  Warnings do not authorize corruption, inconsistent retained
+  references, unsafe output or failed verification. Unexpected
+  additional losses require renewed review before publication.
 - A04A-013 MUST retain the existing atomic publication, collision,
   cancellation and original-integrity requirements for every
   preservation class.
-- A04A-014 MUST distinguish standalone Crop from transformations
-  that promise complete auxiliary-content preservation. Standalone
-  Crop may create a qualified primary-image derivative with explicitly
-  reviewed omission of unsupported auxiliary representations,
-  including HDR gain maps, dependent images and embedded video,
-  even when the output format matches the source format.
-  Preserve safely supported metadata and color information.
-  Any consequential metadata reduction or auxiliary-content loss
-  must be disclosed before approval. Unsupported, malformed or
-  inconsistent representations remain blocked when safe processing
-  and the reviewed preservation contract cannot be established.
-  This policy does not authorize general diagnostic suppression,
-  unsafe metadata restoration or weaker publication verification.
+- A04A-014 MUST prefer exact encoded-image preservation for
+  metadata-only operations. Do not re-encode primary image data
+  merely to simplify metadata processing.
+
+  Preserve unrelated metadata, language alternatives, color
+  information and auxiliary content wherever safely supported.
+  Unavoidable ancillary losses may be reviewed and approved
+  when the requested metadata assignments and primary image
+  fidelity remain independently verifiable.
+
+- A04A-015 MUST distinguish unsupported preservation from
+  unsupported execution. Unknown or malformed auxiliary content
+  may be omitted when the primary image can be safely isolated,
+  decoded and processed, and the resulting derivative contains
+  no invalid retained structures.
+
+  Block when safe isolation, decoding, requested operation
+  correctness or output verification cannot be established.
+
+- A04A-016 MUST retain essential requested output semantics.
+  Ancillary-loss approval cannot silently authorize a lossy
+  substitute for promised losslessness, a still image for a
+  requested animation, SDR for a requested HDR output or
+  omission of a requested metadata assignment.
+
+- A04A-017 MUST report actual preservation outcomes through
+  shared completion reporting. Distinguish successful outputs
+  with approved losses from blocked, failed, skipped, cancelled
+  and unprocessed entries.
+
+- A04A-018 MUST reuse shared preservation observations, format
+  validators, review classifications and publication services.
+  Do not introduce competing preservation policies or processing
+  implementations for equivalent operations.
+
+- A04A-019 MUST distinguish policy from implemented capability.
+  Replace unnecessary restrictions with qualified fallback
+  processing and explicit review disclosures. Do not simply
+  suppress exceptions or remove existing safety checks.
+  Outstanding implementation work belongs in the backlog.
+
+### Existing qualified preservation implementations
 
 Implemented production support and automated qualification as of
 December 3, 2026:
@@ -706,7 +770,11 @@ untouched):
   minimal gain-side EXIF relocation, benign 2-byte APP11, and
   HDR + Motion Photo layouts.
 
-Remaining blocked representations (fail closed):
+Previously unqualified complete-preservation representations:
+
+These are existing implementation limitations, not permanent
+prohibitions on otherwise valid derivatives. Apply A04A and
+qualify safe partial-preservation alternatives.
 - Multi-image Portrait / depth-map MPF containers (`> 2` MPF images).
 - Stale/detached MPF or XMP headers whose offsets disagree with file
   boundaries (e.g., third-party edited JPEGs with stripped trailers).
@@ -843,7 +911,9 @@ be presented as graphical review acceptance.
 
 - A05-001 MUST preserve duplicate tags, group provenance,
   structured values, XMP language variants, associated
-  sidecars and alternate representations.
+  sidecars and alternate representations during inspection.
+  Derivative retention follows A04A; original sidecars and
+  source metadata remain protected.
 - A05-002 MUST default metadata reading priority to embedded
   XMP, XMP sidecar, IPTC-IIM, EXIF, subject to established
   configurable preferences.
@@ -891,7 +961,8 @@ metadata executor and batch accounting in
 `kim_metadata_execution.py`, with operation-specific planners
 and preservation checks remaining in their respective workflows.
 GPS inspection records an opaque MakerNotes digest when ExifTool
-cannot decode the payload; publication must verify preservation.
+cannot decode the payload. Verify its preservation where retained;
+any qualified omission from a derivative follows A04A.
 The previously blocked GoPro reduction case has focused
 inspection evidence, while full coordinate, pixel, profile and
 unrelated-metadata preservation qualification remains pending.
@@ -1150,6 +1221,11 @@ Release qualification verifies the combined implementation.
   Never weaken safety assertions to obtain passing results.
 - A07-004 MUST use complete copy-paste Bash heredocs for
   operational instructions unless otherwise requested.
+
+  Keep development reports, backups, diagnostic evidence,
+  benchmarks and agent artifacts under a designated audit
+  directory outside the repository. Reuse assignment-specific
+  directories and avoid unnecessary full repository copies.
 - A07-005 MUST preserve the user's control of scope,
   acceptance, commits and pushes.
 - A07-006 MUST apply equivalent engineering and scope
@@ -2091,6 +2167,11 @@ This does not establish
 encoded-byte, auxiliary-image, HDR or proprietary-container
 preservation for every variant.
 
+Metadata-only derivatives follow A04A. Inability to preserve
+ancillary content alone must not prevent verified execution
+of the requested metadata assignments. Prefer the qualified
+path retaining the greatest image fidelity and unrelated metadata.
+
 Private staged derivatives may tolerate access-time changes
 during metadata extraction. This exception does not authorize
 changes to their other identity attributes or relax protected
@@ -2446,9 +2527,11 @@ independently derives the requested primary dimensions using the
 existing ImageMagick geometry planner before accepting the reviewed
 authorization.
 
-Unknown auxiliary representations, unsupported orientation changes,
-nonproportional geometry, malformed MPF references, conflicting HDR
-parameters and unsupported Motion Photo Resize remain blocked.
+Complete preservation of unknown auxiliary representations,
+unsupported orientation changes, nonproportional geometry, malformed
+MPF references, conflicting HDR parameters and unsupported Motion
+Photo Resize requires further qualification. Apply A04A to permit
+independently qualified derivatives with disclosed ancillary losses.
 GoPro and DJI orthogonal transformations, custom rotation and Crop
 require further proprietary metadata and embedded-preview
 qualification.
@@ -2745,7 +2828,8 @@ Encoding failures and diagnostics remain fail-closed, and independently
 decoded output verification remains mandatory.
 
 Specialized, auxiliary-image, animated, HDR and otherwise unqualified
-sources retain their applicable inspection and preservation requirements.
+sources retain applicable inspection and verification requirements.
+When complete ancillary preservation is unavailable, apply A04A.
 
 Orientation observations should be reused across compatible encoding
 and conversion stages rather than repeating equivalent inspection.
@@ -2802,3 +2886,90 @@ The combined optimization and reporting regression suite passed
 220 tests and 143 subtests before native workflow acceptance.
 Performance measurements for individual optimizations must not be
 represented as cumulative whole-workflow speedups.
+
+## Descriptive JPEG preservation and verified publication
+
+Descriptive metadata edits MUST preserve the encoded primary image,
+decoded pixels, color profiles and independently preservable auxiliary
+resources. Metadata-only publication MUST NOT re-encode the raster.
+
+The descriptive JPEG inspector owns structural qualification for
+supported progressive JPEGs, Extended XMP, Ultra HDR, Motion Photo,
+qualified Samsung SEF and GoPro dependent-thumbnail containers.
+Operation-specific qualification remains mandatory; recognition of a
+container does not qualify every operation on that container.
+
+Extended XMP packet relationships and unedited chunks MUST survive
+descriptive edits. Auxiliary JPEG and video payloads MUST remain exact
+where preservation is promised. MPF relocation MAY update verified
+structural offsets and lengths without modifying auxiliary resources.
+
+When an approved descriptive edit invalidates recognized primary C2PA
+Content Credentials, the review MUST disclose their removal from the
+derivative. The approved loss MUST be bound to the immutable execution
+contract. Execution MUST reject preservation requirements that differ
+from the approved contract.
+
+Credential removal MUST be limited to the qualified packets. A private
+credential-free reference MAY be used for subsequent metadata and
+encoded-container verification. Unrelated metadata and auxiliary
+resources remain subject to independent verification. The original
+image MUST remain unchanged.
+
+For structurally qualified GoPro descriptive edits, opaque MakerNotes
+MAY be retained without interpretation. The specifically qualified
+read diagnostics do not authorize MakerNote modification or arbitrary
+suppression of ExifTool diagnostics. Exact EXIF preservation and
+independent primary JPEG, dependent-thumbnail and proprietary APP6
+verification remain required. Writer diagnostics remain strict.
+
+Unknown, damaged or unsupported structures remain subject to
+operation-specific qualification. Support for recognized primary
+C2PA packets does not imply support for arbitrary JUMBF structures
+or credential removal from every camera container.
+
+## Private staging, inspection and bounded verification
+
+Original-image inspection MUST retain strict identity protection,
+including access time, and use the protected inspection interfaces.
+
+Private staged inputs and outputs MAY tolerate access-time changes
+caused by independent desktop readers when their staging directory
+has been validated as an owned private directory. All other identity
+attributes remain subject to verification. This exception MUST NOT
+be applied to original-image inspection or used to excuse content
+changes, inode replacement or changed modification/change times.
+
+Verification MUST NOT restore original timestamps to conceal unsafe
+inspection.
+
+Decoded-image verification SHOULD reuse qualified native
+fingerprinting where its supported-format, orientation, channel,
+sample-depth and decoded-byte requirements are satisfied. Unsupported
+or ambiguous cases MUST retain the independently qualified fallback.
+
+Output ICC observations SHOULD be reused from the duplicate-aware
+metadata verification inventory instead of requesting an additional
+identical inspection. Independent image and encoded-container
+verification MUST remain intact.
+
+Destination allocation SHOULD reuse bounded directory and filename
+family observations. Dense collisions MUST NOT cause repeated
+quadratic candidate searches. Cached allocation observations never
+replace final destination qualification, exact reviewed filenames
+or collision-safe publication.
+
+## Metadata removal and completion accounting
+
+Metadata removal assignments MUST use the shared reviewed writer
+through an explicitly qualified removal mode. Removal authorization
+is operation-specific and limited to the approved removable fields.
+Ordinary descriptive assignments MUST NOT inherit removal privileges.
+
+Completion reports MUST derive counts, published paths, diagnostics
+and retained results from actual execution outcomes. Planned output
+paths MUST NOT be represented as successful publications.
+
+Successful derivatives with approved ancillary losses remain
+successful publications. Their completion diagnostics MUST identify
+the losses that actually occurred.

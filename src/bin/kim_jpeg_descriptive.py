@@ -1,0 +1,245 @@
+"""JPEG container proofs for create-only descriptive metadata edits."""
+from dataclasses import dataclass, replace
+from pathlib import Path
+import struct
+import tempfile
+
+import kim_jpeg_gainmap as jpeg
+from kim_samsung_sef import qualify_descriptive_sef_data
+
+
+@dataclass(frozen=True)
+class Inspection:
+    end: int
+    segments: list[jpeg.Segment]
+    kind: str
+    layout: jpeg.ContainerLayout | None = None
+    index: tuple | None = None
+
+
+def validate_image(data, segments):
+    jpeg.header(data)
+    for s in segments:
+        if s.marker == 0xda:
+            header = jpeg.payload(data, s)
+            if not header or not 1 <= header[0] <= 4 or len(header) != 4 + 2 * header[0]:
+                raise ValueError('Malformed JPEG scan header.')
+        if s.marker == 0xeb:
+            app = jpeg.payload(data, s)
+            if jpeg._is_c2pa_app11(app):
+                raise ValueError('C2PA Content Credentials bind image content and offsets. '
+                                 'This edit cannot preserve the signed manifest.')
+            if not jpeg._is_benign_empty_app11(app):
+                raise ValueError('Unsupported JPEG APP11/JUMBF structure.')
+
+
+def validate_extension(data, segments, packet):
+    extension = jpeg._validate_extended_xmp(data, segments)
+    if packet and b'HasExtendedXMP' in packet and extension is None:
+        raise ValueError('Missing referenced Extended XMP packet.')
+    if extension is not None:
+        # The writer edits the main packet only. Do not introduce a second
+        # representation of a descriptive field held in the extension.
+        editable = ('{http://purl.org/dc/elements/1.1/}',
+                    '{http://ns.adobe.com/xap/1.0/rights/}')
+        if any(name.startswith(editable) for node in jpeg.xml_root(extension).iter()
+               for name in (node.tag, *node.attrib)):
+            raise ValueError('Descriptive properties in Extended XMP are unsupported.')
+    return extension is not None
+
+
+def inspect(data):
+    end, segments = jpeg.scan(data)
+    validate_image(data, segments)
+    packet = jpeg.payload(data, jpeg.locate(data, segments, 0xe1, jpeg.XMP), jpeg.XMP)
+    directory = jpeg.parse_container_directory(packet) if packet else None
+    legacy = jpeg.parse_microvideo_xmp(packet) if packet else None
+    mpf = jpeg.locate(data, segments, 0xe2, jpeg.MPF)
+    iso = jpeg.locate(data, segments, 0xe2, jpeg.ISO)
+    if end < len(data) and data.endswith(b'SEFT'):
+        qualify_descriptive_sef_data(data, end=end, segments=segments)
+        return Inspection(end, segments, 'sef')
+    if mpf and jpeg.locate(data, segments, 0xe6, b'GoPro\0DEVC'):
+        jpeg.inspect_gopro_thumbnail_mpf(data)
+        index = jpeg._mp_index_with_offset(data, segments, gopro_thumbnail=True)
+        return Inspection(end, segments, 'gopro', index=index)
+    if packet and not (directory or legacy or mpf):
+        root = jpeg.xml_root(packet)
+        names = {name for node in root.iter() for name in (node.tag, *node.attrib)}
+        if names & {jpeg.GCAMERA + 'MotionPhoto', jpeg.HDR + 'Version'}:
+            raise ValueError('JPEG auxiliary metadata has no component directory or MPF reference.')
+    extended = validate_extension(data, segments, packet)
+    if end == len(data) and not (mpf or iso or directory or legacy):
+        return Inspection(end, segments, 'extended' if extended else 'plain')
+
+    layout = jpeg.split_components_full(data)
+    if layout.video and not (directory or legacy):
+        raise ValueError('Motion Photo video has no XMP length reference.')
+    if legacy and (not layout.video or data[-legacy:] != layout.video):
+        raise ValueError('Legacy MicroVideo offset disagrees with video boundaries.')
+    if layout.container_type == 'microvideo' and layout.primary_padding:
+        raise ValueError('Unreferenced bytes before legacy Motion Photo video.')
+    if layout.gain:
+        gain_segments = jpeg.scan(layout.gain)[1]
+        validate_image(layout.gain, gain_segments)
+        jpeg.check_app_segments(layout.gain, gain_segments, False)
+        jpeg.gainmap_parameters(layout.primary, segments, layout.gain, gain_segments, len(layout.video))
+    elif iso:
+        raise ValueError('Primary ISO gain-map metadata has no gain image.')
+    index = jpeg._mp_index_with_offset(data, segments) if mpf else None
+    if index and index[3][1] != end:
+        raise ValueError('MPF primary image length disagrees with JPEG boundary.')
+    return Inspection(end, segments, layout.container_type, layout, index)
+
+
+CREDENTIAL_DISCLOSURE = (
+    "C2PA Content Credentials will be removed from the new image. "
+    "The original remains unchanged."
+)
+
+
+CREDENTIAL_COMPLETION_NOTICE = (
+    "C2PA Content Credentials were removed from the new image. "
+    "The original remains unchanged."
+)
+
+
+def descriptive_reference(data):
+    """Return a qualified reference and the required credential loss.
+
+    The only permitted preparatory changes are removal of recognized
+    primary credentials and relocation of established MPF boundaries.
+    """
+    end, segments = jpeg.scan(data)
+    unsigned, removed = jpeg.remove_primary_c2pa(data, segments)
+
+    if not removed:
+        return data, False, inspect(data)
+
+    mpf = jpeg.locate(data, segments, 0xe2, jpeg.MPF)
+
+    if mpf or end < len(data):
+        layout = jpeg.split_components_full(data)
+        index = (
+            jpeg._mp_index_with_offset(data, segments)
+            if mpf else None
+        )
+        original = Inspection(
+            end, segments, layout.container_type, layout, index,
+        )
+    else:
+        original = Inspection(end, segments, "plain")
+
+    unsigned = relocate_mpf(unsigned, original)
+    qualified = inspect(unsigned)
+
+    if data[end:] != unsigned[qualified.end:]:
+        raise ValueError("Credential removal changed JPEG auxiliary bytes.")
+
+    return unsigned, True, qualified
+
+
+def review_preservation(path, expected_digest):
+    data = jpeg.protected_read(path)
+
+    if jpeg.digest(data) != expected_digest:
+        raise ValueError("JPEG content changed during review preparation.")
+
+    _, removed, _ = descriptive_reference(data)
+    return removed
+
+
+def inspect_path(path, expected_digest=None):
+    data = jpeg.protected_read(path)
+    if expected_digest is not None and jpeg.digest(data) != expected_digest:
+        raise ValueError('JPEG content changed during review preparation.')
+    return inspect(data)
+
+
+def primary_core(data, info, editable):
+    """Remove only editable pre-scan packets; compare all other bytes in order."""
+    pieces = []
+    cursor = 0
+    for s in info.segments:
+        if s.marker == 0xda:
+            break
+        if info.index and s == info.index[0]:
+            _, base, _, _, _, entry = info.index
+            # These two words are checked against the component boundaries.
+            for pos in (base + entry + 4, base + entry + 24):
+                pieces.append(data[cursor:pos])
+                cursor = pos + 4
+        elif any(s.marker == marker and data.startswith(prefix, s.payload, s.end)
+                 for marker, prefix in editable):
+            pieces.append(data[cursor:s.start])
+            cursor = s.end
+    pieces.append(data[cursor:info.end])
+    return b''.join(pieces)
+
+
+def verify(before, after, edits):
+    editable = []
+    if any(key.startswith("XMP-") for key in edits):
+        editable.append((0xe1, jpeg.XMP))
+    if any(key.startswith("IPTC:") for key in edits):
+        editable.append((0xed, b"Photoshop 3.0\0"))
+    original, updated = inspect(before), inspect(after)
+    if original.kind != updated.kind or before[original.end:] != after[updated.end:]:
+        raise ValueError('JPEG auxiliary representation or payload changed.')
+    if original.layout and replace(original.layout, primary=updated.layout.primary) != updated.layout:
+        raise ValueError('JPEG auxiliary component boundaries changed.')
+    if primary_core(before, original, editable) != primary_core(after, updated, editable):
+        raise ValueError('JPEG encoded image or protected metadata changed.')
+    if original.kind == 'gopro':
+        jpeg.inspect_gopro_thumbnail_mpf(after, require_exact_primary=True)
+    relocations = {}
+    if original.index:
+        relocations['MPF:MPImage2:MPImageStart'] = (
+            original.index[1] + original.index[4][2],
+            updated.index[1] + updated.index[4][2],
+        )
+        relocations['MPF:MPImage1:Copy1:MPImageLength'] = (original.index[3][1], updated.end)
+    return original.kind == 'sef', relocations
+
+
+def relocate_mpf(data, source):
+    """Bind the two mutable MPF words to the preserved auxiliary layout."""
+    if not source.index:
+        return data
+    end, segments = jpeg.scan(data)
+    _, base, order, _, _, entry = jpeg._mp_index_with_offset(
+        data, segments, gopro_thumbnail=source.kind == 'gopro',
+    )
+    original_start = source.index[1] + source.index[4][2]
+    result = bytearray(data)
+    struct.pack_into(order + 'I', result, base + entry + 4, end)
+    struct.pack_into(order + 'I', result, base + entry + 24,
+                     end + original_start - source.end - base)
+    return bytes(result)
+
+
+def write_primary_xmp(data, info, arguments, directory, run):
+    """Edit only the standard packet. Keep every original extension chunk."""
+    segment = jpeg.locate(data, info.segments, 0xe1, jpeg.XMP, required=True)
+    packet = jpeg.payload(data, segment, jpeg.XMP)
+    with tempfile.TemporaryDirectory(dir=directory) as temporary:
+        path = Path(temporary) / 'primary.xmp'
+        path.write_bytes(packet)
+        toolkit = jpeg.xml_root(packet).get(jpeg.XMPMETA + 'xmptk', '')
+        run(['exiftool', '-overwrite_original', *arguments,
+             '-XMP-x:XMPToolkit=' + toolkit, '--', str(path)], reject_diagnostics=True)
+        written = path.read_bytes()
+    if b'HasExtendedXMP' in packet:
+        # ExifTool drops this JPEG-only pointer when writing standalone XMP.
+        guid = jpeg.extended_xmp_guid(packet)
+        close = b'</rdf:RDF>'
+        if written.count(close) != 1:
+            raise ValueError('Cannot restore the Extended XMP packet reference.')
+        reference = (b'<rdf:Description rdf:about="" xmlns:n="http://ns.adobe.com/xmp/note/"'
+                     b' n:HasExtendedXMP="' + guid + b'"/>')
+        written = written.replace(close, reference + close)
+    size = len(jpeg.XMP) + len(written) + 2
+    if size > 65535:
+        raise ValueError('Edited primary XMP exceeds JPEG segment capacity.')
+    return (data[:segment.start] + b'\xff\xe1' + struct.pack('>H', size)
+            + jpeg.XMP + written + data[segment.end:])

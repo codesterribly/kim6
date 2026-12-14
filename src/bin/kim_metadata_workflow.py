@@ -132,7 +132,7 @@ def _prepare_strip(plan, entry, snapshot, output):
         scoped_assignments = {'-' + field + '=' for field in allowed}
         if not assignments or any(tag not in scoped_assignments for tag in assignments):
             raise ValueError('Invalid reviewed selective removal.')
-        write_exiftool(snapshot, output, assignments)
+        write_exiftool(snapshot, output, assignments, removal=True)
         verify_metadata_scope(snapshot, output, assignments, removal=True, encoded_format=fmt.upper())
 
     encoded_format = fmt.upper()

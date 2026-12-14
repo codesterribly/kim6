@@ -5783,13 +5783,23 @@ def build_compression_plan(
             or item.get('skip_reason')
             or 'Excluded during settings inspection.'
         )
-        normalized_excluded.append({
+        raw_id = item.get('identity')
+        clean_id = ()
+        if isinstance(raw_id, (tuple, list)) and len(raw_id) == 5:
+            try:
+                clean_id = tuple(int(part) for part in raw_id)
+            except (TypeError, ValueError):
+                clean_id = ()
+        excluded_record = {
             'source': src,
             'target': '',
             'status': 'error',
             'error': reason,
             'note': reason,
-        })
+        }
+        if clean_id:
+            excluded_record['identity'] = clean_id
+        normalized_excluded.append(excluded_record)
 
     return dict(
         operation='compress',
@@ -5826,12 +5836,18 @@ def compression_review_records(plan):
             or entry.get('error')
             or 'Excluded during settings inspection.'
         )
+        raw_id = entry.get('identity')
+        clean_id = (
+            tuple(raw_id)
+            if isinstance(raw_id, (tuple, list)) and len(raw_id) == 5
+            else ()
+        )
         records.append((
             entry['source'],
             '',
             'Excluded',
             reason,
-            (),
+            clean_id,
         ))
     return records
 

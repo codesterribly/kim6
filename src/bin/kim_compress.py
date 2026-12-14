@@ -184,6 +184,7 @@ def run_compression_settings(
         raise ValueError("No eligible images were selected for compression.")
 
     header_errors = getattr(dialog, "header_errors", {}) or {}
+    header_stamps = getattr(dialog, "header_stamps", {}) or {}
     excluded_entries: list[dict] = []
     for path in all_files:
         if path in seen:
@@ -197,13 +198,27 @@ def run_compression_settings(
                 reason = f"{hdr[2]} format is not supported for compression."
             else:
                 reason = "Image is not eligible for compression."
-        excluded_entries.append({
+        excluded_identity = ()
+        raw_stamp = header_stamps.get(path)
+        if isinstance(raw_stamp, (tuple, list)) and len(raw_stamp) == 5:
+            from kim_process import check_source
+
+            try:
+                token = tuple(int(part) for part in raw_stamp)
+                check_source(Path(path), token)
+                excluded_identity = token
+            except (OSError, TypeError, ValueError):
+                excluded_identity = ()
+        entry_dict = {
             "source": logical_absolute(path),
             "target": "",
             "status": "error",
             "error": str(reason),
             "note": str(reason),
-        })
+        }
+        if excluded_identity:
+            entry_dict["identity"] = excluded_identity
+        excluded_entries.append(entry_dict)
 
     return CompressionSettingsOutcome(
         options=options,

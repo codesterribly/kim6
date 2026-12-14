@@ -68,15 +68,27 @@ class DesktopExecTests(unittest.TestCase):
             (fixture.base / 'test-bin/id').chmod(0o755)
             result = fixture.run_installer('install.sh')
             self.assertNotIn('Recipes shortcuts were not synchronized', result.stderr)
+            from kim_desktop_exec import DIRECT_MODULES
+
             encoded = menu.exec_argument(str(fixture.runtime / 'bin/kim_all'))
             for template in (ROOT / 'src').glob('kim_*.desktop.in'):
                 before = template.read_text()
                 after = (fixture.prefix / template.name.removesuffix('.in')).read_text()
                 expected = re.sub(r'^Exec=kim_all(?=[ \t]|$)', lambda _: 'Exec=' + encoded,
                                   before, flags=re.M)
+                expected = re.sub(
+                    r'^Exec=python3 ([A-Za-z0-9_.-]+\.py)(?=[ \t]|$)',
+                    lambda match: (
+                        'Exec=python3 ' + menu.exec_argument(str(fixture.runtime / 'bin' / match.group(1)))
+                        if match.group(1) in DIRECT_MODULES
+                        else match.group(0)
+                    ),
+                    expected,
+                    flags=re.M,
+                )
                 expected = re.sub(r'^_(Name|X-KDE-Submenu)=', r'\1=', expected, flags=re.M)
                 if template.name == 'kim_recipes.desktop.in':
-                    expected = menu.render(RecipeLibrary(), fixture.runtime / 'bin/kim_all')
+                    expected = menu.render(RecipeLibrary(), fixture.runtime / 'bin/kim_recipe_core.py')
                 self.assertEqual(after, expected)
             # Run the installed headless synchronizer, using only fixture paths.
             for _ in range(2):

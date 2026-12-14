@@ -176,6 +176,7 @@ def allocate(source, candidate, policy, reserved, separator='_',
             reserved,
             collision_policy="number" if rename else collision_policy,
             family=family,
+            _dir_info=(parent_dir, parent_info) if parent_info is not None else None,
         )
 
         return target
@@ -293,21 +294,79 @@ class CollisionBlockedError(ValueError):
     """Raised during planning when collision policy blocks an occupied target."""
 
 
+_MAX_WATERMARK_DIRECTORIES = 64
+_MAX_WATERMARK_ENTRIES = 4_096
+_MAX_WATERMARK_RETRIES = 2
+
+
 class DestinationReservations(set):
-    """Plan-scoped reservation set with reserved-run skip tracking.
+    """Plan-scoped reservation set with reserved-run and live-probed watermark tracking.
 
     Behaves as a standard set of reserved physical destination keys
-    while tracking contiguous runs of already-reserved numbers per
-    naming family so repeated allocations do not rescan previously
-    reserved slots.
+    while tracking:
+    - Contiguous runs of already-reserved numbers per naming family.
+    - Bounded, directory-stamp-qualified watermarks over live-probed
+      contiguous filesystem collision runs, eliminating full directory
+      enumeration while avoiding repeated O(N*K) probing on dense
+      existing collisions.
 
-    Filesystem-occupied slots are never added to skip runs, so
-    candidates that become free on disk remain eligible.
+    Watermarks are strictly advisory acceleration hints scoped to one
+    plan and invalidated in O(1) whenever directory timestamps change
+    or reservations are mutated. Live os.path.lexists() and
+    authoritative target_snapshot() checks always govern reservation
+    and publication safety.
     """
 
     def __init__(self, iterable=()):
+        from collections import OrderedDict
+
         super().__init__(iterable)
         self._reserved_runs = {}
+        self._fs_watermarks = OrderedDict()
+        self._fs_watermark_count = 0
+
+    def invalidate_directory(self, dir_key):
+        """Invalidate cached watermarks for one directory in O(1)."""
+        removed = self._fs_watermarks.pop(dir_key, None)
+        if removed is not None:
+            self._fs_watermark_count -= len(removed[1])
+
+    def next_unoccupied(self, dir_key, family, number, dir_stamp):
+        entry = self._fs_watermarks.get(dir_key)
+        if entry is None:
+            return number
+        if entry[0] != dir_stamp:
+            self.invalidate_directory(dir_key)
+            return number
+        self._fs_watermarks.move_to_end(dir_key)
+        wm = entry[1].get(family)
+        if wm is not None and number < wm:
+            return wm
+        return number
+
+    def advance_fs_watermark(self, dir_key, family, number, dir_stamp):
+        entry = self._fs_watermarks.get(dir_key)
+        if entry is not None and entry[0] != dir_stamp:
+            self.invalidate_directory(dir_key)
+            entry = None
+        if entry is None:
+            entry = (dir_stamp, {})
+            self._fs_watermarks[dir_key] = entry
+        else:
+            self._fs_watermarks.move_to_end(dir_key)
+        families = entry[1]
+        prev = families.get(family)
+        if prev is None:
+            families[family] = number
+            self._fs_watermark_count += 1
+        elif number > prev:
+            families[family] = number
+        while (
+            len(self._fs_watermarks) > _MAX_WATERMARK_DIRECTORIES
+            or self._fs_watermark_count > _MAX_WATERMARK_ENTRIES
+        ):
+            _, (_, evicted_families) = self._fs_watermarks.popitem(last=False)
+            self._fs_watermark_count -= len(evicted_families)
 
     def next_unreserved(self, family, number):
         state = self._reserved_runs.get(family)
@@ -361,6 +420,8 @@ class DestinationReservations(set):
 
     def _reset_runs(self):
         self._reserved_runs.clear()
+        self._fs_watermarks.clear()
+        self._fs_watermark_count = 0
 
     def clear(self):
         super().clear()
@@ -425,6 +486,7 @@ def reserve_numbered_destination(
     maximum=None,
     collision_policy="number",
     family=None,
+    _dir_info=None,
 ):
     """Reserve an available destination candidate according to collision policy.
 
@@ -455,10 +517,27 @@ def reserve_numbered_destination(
     )
     skip_runs = track_runs and collision_policy == "number"
 
+    dir_key = None
+    dir_stamp = None
+    parent_dir = None
+
+    if skip_runs and _dir_info is not None:
+        parent_dir, parent_info = _dir_info
+        dir_key = (parent_info.st_dev, parent_info.st_ino)
+        dir_stamp = (parent_info.st_mtime_ns, parent_info.st_ctime_ns)
+
+    watermark_restarts = 0
+    used_watermark_skip = False
+    probed_fs_collision = False
     number = start
 
     if skip_runs:
         skipped = reserved.next_unreserved(family, number)
+        if dir_key is not None:
+            fs_skipped = reserved.next_unoccupied(dir_key, family, skipped, dir_stamp)
+            if fs_skipped > skipped:
+                skipped = fs_skipped
+                used_watermark_skip = True
         if maximum is not None and number <= maximum < skipped:
             checkpoint()
         number = skipped
@@ -475,10 +554,35 @@ def reserve_numbered_destination(
                 number = reserved.next_unreserved(family, number + 1)
                 continue
         elif not os.path.lexists(candidate):
+            if (used_watermark_skip or probed_fs_collision) and parent_dir is not None and dir_key is not None:
+                try:
+                    live_dir = os.stat(parent_dir)
+                except OSError:
+                    live_dir = None
+                if (
+                    live_dir is None
+                    or (live_dir.st_dev, live_dir.st_ino) != dir_key
+                    or (live_dir.st_mtime_ns, live_dir.st_ctime_ns) != dir_stamp
+                ):
+                    reserved.invalidate_directory(dir_key)
+                    used_watermark_skip = False
+                    probed_fs_collision = False
+                    if watermark_restarts < _MAX_WATERMARK_RETRIES:
+                        watermark_restarts += 1
+                        number = reserved.next_unreserved(family, start)
+                        continue
+                    parent_dir = None
+                    number = reserved.next_unreserved(family, start)
+                    continue
+
             reserved.add(key)
             if track_runs and (number > 0 or family in reserved._reserved_runs):
                 reserved.mark_reserved(family, number)
+            if (used_watermark_skip or probed_fs_collision) and parent_dir is not None and dir_key is not None:
+                reserved.advance_fs_watermark(dir_key, family, number + 1, dir_stamp)
             return candidate, number
+        else:
+            probed_fs_collision = True
 
         if number == start:
             if collision_policy == "skip":

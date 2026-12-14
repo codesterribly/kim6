@@ -300,16 +300,25 @@ class SourceHeaders(QThread):
                         # already collected for other images.
                         self.problems[path] = str(exc)
 
-                        # Retain format information only if the inspected
-                        # source still has the same identity.
+                        # Retain format and protected source identity only if
+                        # the inspected source is an unchanged regular file.
                         try:
+                            current = Path(path).lstat()
                             if (
                                 before is None
-                                or source_token(Path(path).lstat()) != source_token(before)
+                                or not stat.S_ISREG(before.st_mode)
+                                or before.st_nlink != 1
+                                or source_token(current) != source_token(before)
                             ):
                                 self.headers.pop(path, None)
+                                self.stamps.pop(path, None)
+                            elif path in self.headers:
+                                self.stamps[path] = source_token(before)
+                            else:
+                                self.stamps.pop(path, None)
                         except OSError:
                             self.headers.pop(path, None)
+                            self.stamps.pop(path, None)
                     finally:
                         if not self.isInterruptionRequested():
                             self.compression_progress.emit(

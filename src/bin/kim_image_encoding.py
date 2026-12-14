@@ -327,7 +327,7 @@ _RASTER_POLICY_LOCK = _RasterPolicyLock()
 _RASTER_POLICY_DIRECTORY = None
 
 
-def _run_raster_process(arguments, *, stdin, timeout, env=None):
+def _run_raster_process(arguments, *, stdin, timeout, env=None, stdout=subprocess.PIPE):
     """Run ordinary raster processing without unqualified SVG decoding."""
     import os
 
@@ -335,7 +335,7 @@ def _run_raster_process(arguments, *, stdin, timeout, env=None):
 
     if Path(str(arguments[0])).name != "magick":
         return run_process(
-            arguments, stdin=stdin, timeout=timeout, env=env
+            arguments, stdin=stdin, timeout=timeout, env=env, stdout=stdout
         )
 
     effective_env = dict(os.environ if env is None else env)
@@ -352,6 +352,7 @@ def _run_raster_process(arguments, *, stdin, timeout, env=None):
         stdin=stdin,
         timeout=timeout,
         env=effective_env,
+        stdout=stdout,
     )
 
 

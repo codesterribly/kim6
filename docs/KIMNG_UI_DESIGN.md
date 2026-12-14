@@ -1,6 +1,6 @@
 # KIMng UI design
 
-Version 1.3 | December 3, 2026
+Version 1.4 | December 14, 2026
 
 This is the sole authoritative KIMng user-interface and interaction
 design standard.
@@ -137,7 +137,8 @@ and 600 DPI, plus Custom.
   execution and provide a discoverable reason for disabled actions.
 - UI04-006 SHOULD use recognizable icons with text. Icon-only
   controls require meaningful accessible names and tooltips.
-- UI04-007 MUST verify actual Breeze icon appearance on homebase.
+- UI04-007 MUST verify actual Breeze icon appearance in the
+  designated native KDE acceptance environment.
   Do not install additional icon packages without approval.
 
 Standard navigation:
@@ -147,7 +148,7 @@ Standard navigation:
 Candidate theme mappings include go-previous, dialog-ok-apply,
 dialog-cancel, document-open-folder, search, configure, list-add,
 list-remove and edit-delete. These are semantic candidates,
-not proof that every mapping is qualified on homebase.
+not proof that every mapping is qualified in the active desktop.
 
 Use kim_dialog_buttons.py for established icon presentation.
 Use the applicable shared review/layout components for navigation.
@@ -249,7 +250,9 @@ including supported HEIC inputs. Metadata Compare keeps selected
 previews responsive to inventory changes. PDF Pages and PDF Extract
 render a selected output preview without publishing it. These
 previews do not certify final output preservation or arbitrary
-JPEG auxiliary-content handling; HDR-aware Resize remains deferred.
+JPEG auxiliary-content handling. Qualified HDR-aware Resize
+support exists; further preservation and fallback qualification
+is governed by A04A.
 
 ## UI08: Destination
 
@@ -351,14 +354,16 @@ composition plan.
 - UI10-004 MUST retain specialized review models where
   operation semantics differ, including bundle inventories,
   PDF pages and metadata proposals.
-- UI10-005 MUST enable Apply only after required planning,
-  validation and previews are complete.
+- UI10-005 MUST enable Apply only after authoritative planning
+  and required validation are complete. Optional visual previews
+  must not prevent otherwise qualified execution.
 - UI10-006 MUST bind execution to the exact approved plan.
   Material input changes invalidate approval.
 - UI10-007 MUST display the exact folder or ZIP name and
   output inventory for Icons and applicable bundle publishers.
 - UI10-008 MUST show concise counts of selected sources,
-  ready outputs, skipped items, warnings and blocked items.
+  Ready and Partial outputs, skipped items and blocked items.
+  Distinguish preservation warnings from excluded entries.
   Distinguish source counts from output counts.
 - UI10-009 MUST show readable selected-entry details and
   applicable diagnostic reasons. Use real line breaks.
@@ -370,14 +375,15 @@ composition plan.
   diagnostics and background results with stable entry
   identities, not mutable display row positions.
 - UI10-012 MUST provide status filtering for large review
-  inventories, including Ready, Skipped and Blocked where
-  those states are applicable.
+  inventories, including Ready, Partial, Skipped and Blocked
+  where those states are applicable.
 - UI10-013 MUST ensure sorting and filtering change only
   presentation, never execution order, selection authorization
   or approved source-to-output mappings.
-- UI10-014 MUST permit explicit partial approval of ready
-  entries in independent derivative-producing batches
-  where the operation's safety contract permits it.
+- UI10-014 MUST permit approval of both Ready and Partial
+  entries in independent derivative-producing batches.
+  Apply the architecture A04A preservation policy without
+  weakening operation-specific safety requirements.
 - UI10-015 MUST disclose the exact number and identity of
   excluded blocked and skipped items, including reasons.
   Apply must remain disabled if no actionable entries remain.
@@ -397,8 +403,9 @@ to be displayed for a selected image.
   Actionable counts belong in the review summary.
 - UI10-018 MUST omit irrelevant zero-count warning, skipped
   and blocked categories from review summaries.
-- UI10-019 MUST disclose independent partial approval concisely.
-  Use Only ready images will be processed where appropriate.
+- UI10-019 MUST disclose independent batch exclusions concisely.
+  When exclusions exist, explain that Ready and Partial images
+  will be processed and Blocked images will not.
   Retain individual reasons and status filtering.
 
 - UI10-020 MUST keep the status of every reviewed entry
@@ -462,6 +469,13 @@ change or other material plan change requires fresh approval.
 These classifications apply to each planned derivative independently.
 They are not execution outcomes or file-type classifications.
 
+Architecture A04A governs preservation policy across all derivative
+operations. Prefer preservation, disclose unavoidable losses and
+block only when safe execution or correct output cannot be established.
+
+The same policy applies to same-format and cross-format derivatives,
+including metadata editing and metadata removal.
+
 - UI10A-001 MUST classify a reviewed derivative as **Ready**,
   **Partial** or **Blocked**.
 - UI10A-002 **Ready** means the requested operation can produce a
@@ -474,11 +488,24 @@ They are not execution outcomes or file-type classifications.
 - UI10A-004 **Blocked** means the requested derivative cannot
   currently be produced and verified safely under an approved plan.
 - UI10A-005 MUST permit Ready and Partial entries to proceed through
-  the same mandatory Review Changes authorization. Partial does
-  not bypass validation, source protection, or publication guards.
-- UI10A-006 MUST show the exact limitation and affected component
-  for every Partial entry. Multiple applicable limitations must
-  all be represented.
+  the same mandatory Review Changes authorization. Approval includes
+  authorization of the specifically disclosed ancillary losses.
+  No redundant confirmation dialog is required for those losses.
+  Partial does not bypass validation, source protection or
+  publication guards.
+- UI10A-006 MUST show the affected component and expected
+  consequence for every Partial entry. Multiple applicable losses
+  must all be represented. Use concise user-facing language.
+
+  Examples:
+
+  - Motion Photo video will not be retained.
+  - HDR gain map will not be retained; the result will be SDR.
+  - Content Credentials will be removed from the new image.
+  - Unsupported camera metadata will not be retained.
+
+  Explain that the original remains unchanged. Avoid repetitive
+  safety notices for every image in a batch.
 - UI10A-007 MUST summarize Ready, Partial and Blocked counts
   independently. Do not count Partial entries as Ready.
 - UI10A-008 MUST provide filtering by the three classifications
@@ -491,13 +518,18 @@ They are not execution outcomes or file-type classifications.
 - UI10A-011 MUST distinguish preservation warnings from ordinary
   progress and informational messages. Only substantive known
   preservation losses make an otherwise valid entry Partial.
-- UI10A-012 MUST not silently drop unsupported auxiliary content.
-  When a safe, verified fallback exists, offer Partial with
-  explicit disclosure rather than blocking unnecessarily.
+- UI10A-012 MUST NOT silently drop unsupported auxiliary content.
+  When a qualified fallback exists, classify the entry as Partial
+  with specific disclosure rather than blocking unnecessarily.
+  Unsupported ancillary preservation alone is not a reason to
+  exclude an otherwise safely processable image.
 - UI10A-013 MUST not reclassify an invalid derivative as Partial
   merely because the user would accept losing content.
 
-- UI10A-014 MUST avoid duplicating preservation warnings in selected-image property tables when Show Details already provides them.
+- UI10A-014 MUST avoid duplicating preservation warnings across
+  property tables and technical details. Consequential losses must
+  remain discoverable before Apply without requiring the user to
+  expand technical diagnostics.
 - UI10A-015 MUST use Ready, Partial and Blocked as the user-facing classifications.
 
 The Review Changes execution count includes both Ready and Partial
@@ -541,6 +573,18 @@ workflows retain their publication contracts.
   italic text and readable theme-aware contrast.
   Styling an unrelated flat table does not satisfy
   this requirement.
+- UI10A-026 MUST distinguish approved ancillary losses from
+  unexpected execution-time losses. A material additional loss
+  invalidates approval for the affected output and requires
+  renewed review before publication.
+
+- UI10A-027 MUST preserve actionable Partial entries in settings
+  inventories, format tabs, review filters and execution counts.
+  Do not style them as disabled or excluded.
+
+- UI10A-028 MUST use shared warnings and classifications rather
+  than independent operation-specific definitions.
+
 - UI10A-025 MUST distinguish Blocked images in the
   source inventory using explicit status and appropriate
   italic or subdued styling while keeping them selectable,
@@ -552,7 +596,7 @@ workflows retain their publication contracts.
 ### Accepted unavailable and blocked presentation (December 2, 2026)
 
 The Recipe Review Changes implementation was visually accepted
-on homebase using KDE Plasma 6 and Breeze on December 2, 2026.
+using KDE Plasma 6 and Breeze on December 2, 2026.
 The following behavior is the common standard for KIMng.
 
 - UI-PRES-001 MUST distinguish absent, unset, unavailable
@@ -701,6 +745,18 @@ termination and worker completion lifecycle.
   without duplicating information already available in
   the selected-entry or completion details.
 
+- UI13-013 MUST include actual approved preservation losses in
+  shared completion reporting and copied reports. A successfully
+  published Partial derivative is a success, not a failure.
+
+- UI13-014 MUST distinguish approved losses from unexpected
+  verification failures. Respect completion preferences without
+  suppressing actionable execution failures.
+
+- UI13-015 MUST keep small output inventories compact and give
+  useful expandable lists and diagnostics the available surplus
+  space. Do not inflate gaps between summary sections.
+
 ## UI14: Persistence
 
 - UI14-001 MUST persist appropriate non-sensitive preferences,
@@ -748,8 +804,13 @@ Details selection behavior (NA12) are implemented but still
 await native confirmation.
 
 Metadata Editor review presents current and proposed values,
-explicit representation targets, blocked operations and the
-exact output path.
+explicit representation targets, preservation warnings,
+blocked operations and the exact output path.
+
+The proposed-changes tree receives available additional vertical
+space when the window expands. Current and Proposed values
+remain readable. Preserve manual splitter adjustment and
+keep destination controls and primary buttons accessible.
 
 Blocked operations must identify the specific reason and,
 where applicable, the corrective action. Distinguish the
@@ -929,6 +990,17 @@ architectural consolidation.
   selections must remain readable across environments,
   while larger selections provide usable scrolling.
 
+- UI18A-026 MUST bound heavy row widgets and thumbnail work
+  to visible inventory regions. Incremental construction
+  of thousands of permanent per-row widgets is not
+  virtualization. Reuse native model/view infrastructure
+  for large compatible inventories.
+
+- UI18A-027 MUST retain pending inspection work when an
+  individual action changes. Reject obsolete results using
+  source identity and per-request generation, including
+  repeated A-B-A setting changes.
+
 ### Compression reference workflow
 
 Compression is the first complete Python-first
@@ -970,7 +1042,7 @@ tooltip `"Temporarily unavailable pending safe overwrite publication support."`,
 and safe overwrite publication is deferred as a separate architectural
 backlog item requiring explicit approval and qualification. Compression
 settings inspection shares `check_compression_eligibility()` so unsupported
-Motion Photo, HDR, Samsung SEF, APNG, and malformed sources appear as
+Motion Photo, HDR, Samsung SEF, APNG, and malformed sources appeared as
 `Blocked` before Review Changes while eligible images in a mixed batch remain
 usable; ordinary successful completion and ordinary cancellation close the
 progress window and return directly to Dolphin without a completion dialog
@@ -978,6 +1050,10 @@ progress window and return directly to Dolphin without a completion dialog
 durability warnings require user attention). Dual-host installation and
 native KDE/Dolphin user acceptance completed on December 3, 2026.
 Compression is an accepted architectural reference.
+
+The historical eligibility restrictions above are not permanent
+preservation policy. Their implementation must be reconciled
+with architecture A04A and UI10A.
 
 ### UI migration acceptance
 
@@ -1045,7 +1121,9 @@ not establish installed graphical acceptance.
 
 ## UI20: Acceptance
 
-Verify affected requirements in actual KDE/Dolphin on homebase.
+Verify affected requirements in the designated native KDE
+and Dolphin acceptance environment. Additional systems
+require explicit authorization.
 
 Check titles, native widgets, icon appearance, button ordering,
 keyboard behavior, theme readability, window sizing, selection,
@@ -1053,7 +1131,8 @@ preview stability, sorting, filtering, destination mapping,
 warnings, progress and cancellation as applicable.
 
 For scalable workflows, verify selections of 1, 10, 100,
-500 and 1,000 images, including mixed valid and blocked inputs.
+500, 1,000 and 10,000 images where operation constraints permit,
+including mixed Ready, Partial and Blocked inputs.
 
 Headless Qt tests do not establish graphical acceptance.
 Only explicit user acceptance closes an implementation milestone.
@@ -1065,11 +1144,12 @@ treated as visually equivalent merely because both run Qt 6.
 
 The December 2, 2026 investigation observed materially
 different native row heights and palette behavior between
-natacha's native Wayland/Breeze Dark desktop and homebase's
+a native Wayland/Breeze Dark desktop and a
 forwarded X11/Fusion environment.
 
-- UI20-001 MUST verify affected widgets in native KDE
-  on natacha and installed Dolphin on homebase.
+- UI20-001 MUST verify affected widgets in the designated
+  native KDE and installed Dolphin environment.
+  Additional environments require explicit approval.
   Forwarded X11 testing remains useful but does not
   establish native Breeze rendering equivalence.
 - UI20-002 MUST exercise applicable light and dark palettes
@@ -1124,7 +1204,9 @@ Web Export uses the shared progressive Review Changes table. Optional Recipe det
 
 Compression settings distinguish image-format identification from
 processing eligibility. A positively identified JPEG remains labeled
-JPEG when unsupported auxiliary content prevents compression.
+JPEG when an unsupported processing representation prevents
+compression. Ancillary preservation limitations alone follow
+the actionable Partial policy in UI10A.
 
 Blocked images do not contribute to available compression format tabs.
 
@@ -1153,7 +1235,9 @@ Accepted behavior includes:
 
 - Mandatory Review Changes for eligible images.
 - Create-only publication with Overwrite originals disabled.
-- Content-based Motion Photo and HDR eligibility restrictions.
+- Content-based Motion Photo and HDR eligibility restrictions,
+  as qualified at this historical checkpoint. Architecture A04A
+  now governs replacement of unnecessary preservation blockers.
 - Mixed selections with usable eligible images.
 - Accurate format identification for blocked images.
 - Compact settings when no selected images are eligible.
@@ -1496,7 +1580,7 @@ which remain separate verification activities.
 
 ## Accepted creation workflow presentation
 
-Accepted on natacha, December 7, 2026.
+Accepted in native KDE testing, December 7, 2026.
 
 ### Configuration
 
@@ -1589,7 +1673,7 @@ tracked in `docs/KIMNG_BACKLOG.md`.
 ## Accepted creation stabilization: December 8, 2026
 
 The following shared creation and review presentation corrections
-were accepted in installed natacha testing.
+were accepted in installed native KDE testing.
 
 ### Ordered image inventories
 
@@ -1789,8 +1873,9 @@ The existing Review Changes and create-only publication contracts
 remain authoritative. Lossless JPEG transformations must not be
 presented as equivalent to full-frame re-encoding.
 
-Unknown or unsupported auxiliary representations retain their
-existing blocked or explicitly disclosed behavior.
+Unknown or unsupported auxiliary representations follow A04A.
+Qualified partial-preservation derivatives remain actionable
+with appropriate Review Changes disclosures.
 
 Backend qualification does not constitute native KDE/Dolphin
 acceptance of the installed dialogs.
@@ -1846,7 +1931,7 @@ inspector, preserving its inventory and presentation state.
 
 Only Apply Changes authorizes execution of the reviewed plan.
 
-Accepted on natacha with a 3,108-file native Dolphin selection.
+Accepted with a 3,108-file native Dolphin selection.
 
 ## Compression review and shared completion presentation
 
@@ -1887,3 +1972,29 @@ Output filenames should remain individually readable without arbitrary
 mid-filename wrapping.
 
 Remaining presentation refinements are tracked in the backlog.
+
+## Metadata preservation disclosures and completion presentation
+
+- Metadata Review MUST distinguish executable derivatives with
+  disclosed ancillary losses from blocked operations. Partial is an
+  actionable preservation status, not a publication failure.
+- Recognized C2PA credential removal MUST be disclosed before Apply.
+  Review uses prospective wording; successful completion uses
+  past-tense wording describing the actual removal.
+- Approved ancillary losses MUST NOT require a second redundant
+  confirmation after the shared mandatory review.
+- Completion counts MUST reflect actual publication outcomes.
+  Successful derivatives with preservation warnings remain successful.
+- Completion details and Copy Report MUST retain specific warnings,
+  failures, successful output paths and retained-result information.
+  Each report section MUST appear once within its respective report.
+- Retained-result summaries MUST use correct singular and plural
+  wording.
+- Metadata Review MUST allocate additional vertical space primarily
+  to its changes tree. Technical disclosures MUST remain independently
+  expandable without displacing the primary review inventory.
+- Shared completion dialogs SHOULD remain compact for small output
+  sets and use bounded, scrollable output presentation for large sets.
+- Excluded images SHOULD retain meaningful original previews where
+  available. A blocked or excluded image MUST NOT display a misleading
+  planned derivative preview.

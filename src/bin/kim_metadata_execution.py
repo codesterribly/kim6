@@ -31,35 +31,45 @@ def _native_quantum_supported():
 
 def _native_pixel_fingerprint(path):
     """Hash qualified native quantum channels with bounded memory."""
-    import hashlib
-    from threading import Thread
     from kim_image_encoding import inspect_image_source
-    from kim_process import open_inspection_fd, checkpoint
 
     path = Path(path)
     expected = source_token(path.lstat())
-
     fields = (
         r"%m|%w|%h|%[orientation]|"
         r"%[colorspace]|%[gamma]|%g|%T|%D|"
         r"%[channels]|%z|%A\n"
     )
 
-    observation = inspect_image_source(
-        path,
-        expected,
-        fields=fields,
-        full_decode=True,
-        timeout=180,
-    )
+    # These coders have qualified header inventories. Use them only to
+    # select the raw exporter. Its full decode must reproduce every record.
+    if path.suffix.lower() in {".jpg", ".jpeg", ".jpe", ".png", ".tif", ".tiff", ".webp"}:
+        header = inspect_image_source(path, expected, fields=fields, timeout=180)
+        if (not header.returncode and not header.stderr.strip()
+                and header.stdout.partition(b"|")[0] in {b"JPEG", b"PNG", b"TIFF", b"WEBP"}):
+            result = _export_fingerprint(path, expected, header.stdout, fields)
+            if result is not None:
+                return result
 
+    observation = inspect_image_source(
+        path, expected, fields=fields, full_decode=True, timeout=180,
+    )
     if observation.returncode or observation.stderr.strip():
         raise ValueError(
             observation.stderr.decode(errors="replace")[:1000]
             or "Could not verify decoded image content."
         )
 
-    records = observation.stdout.decode("ascii").splitlines()
+    return _export_fingerprint(path, expected, observation.stdout)
+
+
+def _export_fingerprint(path, expected, inventory, confirm_fields=None):
+    import hashlib
+    from threading import Thread
+    from kim_image_encoding import _run_raster_process
+    from kim_process import open_inspection_fd, checkpoint
+
+    records = inventory.decode("ascii").splitlines()
 
     if not records:
         raise ValueError("Empty decoded image inventory.")
@@ -114,13 +124,18 @@ def _native_pixel_fingerprint(path):
     layout = layouts.pop()
     coder = coders.pop()
 
-    digest = hashlib.sha256(observation.stdout)
+    digest = hashlib.sha256(inventory)
     reader, writer = os.pipe()
-    observed = {"bytes": 0, "error": None}
+    observed = {"bytes": 0, "error": None, "matching_inventory": True}
 
     def consume():
         try:
             with os.fdopen(reader, "rb") as stream:
+                if confirm_fields:
+                    # The blank line also catches extra decoded frame records.
+                    observed["matching_inventory"] = (
+                        stream.read(len(inventory)) == inventory and stream.read(1) == b"\n"
+                    )
                 while chunk := stream.read(1024 * 1024):
                     digest.update(chunk)
                     observed["bytes"] += len(chunk)
@@ -139,9 +154,12 @@ def _native_pixel_fingerprint(path):
             if source_token(os.fstat(stream.fileno())) != expected:
                 raise ValueError("Image changed before pixel export.")
 
-            result = run_process(
+            prefix = []
+            if confirm_fields:
+                prefix = ["-format", confirm_fields, "-write", "info:-", "-print", r"\n"]
+            result = _run_raster_process(
                 [
-                    "magick", "-regard-warnings", "-",
+                    "magick", "-regard-warnings", "-", *prefix,
                     "-depth", "16",
                     "-endian", "MSB",
                     layout + ":-",
@@ -161,6 +179,17 @@ def _native_pixel_fingerprint(path):
     if observed["error"]:
         raise observed["error"]
 
+    if source_token(path.lstat()) != expected:
+        raise ValueError("Image changed during fingerprint verification.")
+
+    checkpoint()
+
+    if confirm_fields and (
+        not observed["matching_inventory"] or result.returncode or result.stderr.strip()
+    ):
+        # The header suggested an export that could not be confirmed.
+        # Repeat the original strict qualification with the same identity.
+        return None
     if result.returncode or result.stderr.strip():
         raise ValueError(
             result.stderr.decode(errors="replace")[:1000]
@@ -169,11 +198,6 @@ def _native_pixel_fingerprint(path):
 
     if observed["bytes"] != expected_bytes:
         raise ValueError("Decoded pixel byte count differs.")
-
-    if source_token(path.lstat()) != expected:
-        raise ValueError("Image changed during fingerprint verification.")
-
-    checkpoint()
 
     return (
         coder.encode("ascii")
@@ -250,18 +274,10 @@ def _legacy_image_fingerprint(path):
     return result
 
 
-def color_profiles(path):
-    from kim_metadata_reader import embedded_fields
-
+def _observed_color_profiles(fields):
     profiles = [
         (tag, value)
-        for tag, value in embedded_fields(
-            path, ["-b", "-ICC_Profile"],
-            staged_output=(
-                Path(path).name.startswith("output.")
-                and Path(path).parent.name.startswith(".kimng-stage.")
-            )
-        )
+        for tag, value in fields
         if tag.split(":")[-1] == "ICC_Profile"
     ]
 
@@ -276,6 +292,40 @@ def color_profiles(path):
 
     return sorted(profiles)
 
+
+_GOPRO_OPAQUE_MAKERNOTE_WARNINGS = frozenset((
+    "[minor] Unrecognized MakerNotes",
+    "Error rebuilding maker notes (may be corrupt)",
+))
+
+
+def qualified_gopro_read_warnings(warnings):
+    return bool(warnings) and all(
+        warning in _GOPRO_OPAQUE_MAKERNOTE_WARNINGS
+        for warning in warnings
+    )
+
+
+def color_profiles(path, *, opaque_gopro=False):
+    from kim_metadata_reader import embedded_fields
+
+    warnings = [] if opaque_gopro else None
+
+    profiles = _observed_color_profiles(embedded_fields(
+        path, ["-b", "-ICC_Profile"],
+        warnings=warnings,
+        staged_output=(
+            Path(path).name.startswith("output.")
+            and Path(path).parent.name.startswith(".kimng-stage.")
+        )
+    ))
+
+    if warnings and not qualified_gopro_read_warnings(warnings):
+        raise ValueError(
+            "Metadata inspection warning: " + "; ".join(warnings)
+        )
+
+    return profiles
 
 
 def jpeg_preservation_data(path):
@@ -366,7 +416,7 @@ def verify_descriptive_sef_metadata(before, after):
 
     original_end, original_segments = scan(before)
 
-    if original_end == len(before):
+    if original_end == len(before) or not before.endswith(b"SEFT"):
         return False
 
     original_suffix = qualify_descriptive_sef_data(
@@ -424,7 +474,9 @@ def verify_descriptive_sef_metadata(before, after):
 class JPEGMetadataVerification:
     """Transaction-local verification of private staged JPEGs."""
 
-    def __init__(self, before, after):
+    def __init__(self, before, after, *, descriptive_edits=None):
+        self.descriptive_edits = descriptive_edits
+        self.mpf_relocations = {}
         self.before = Path(before)
         self.after = Path(after)
 
@@ -466,7 +518,13 @@ class JPEGMetadataVerification:
         if self.encoded_verified:
             return
 
-        if qualify_gopro_source(
+        if self.descriptive_edits is not None:
+            from kim_jpeg_descriptive import verify
+
+            self.descriptive_sef, self.mpf_relocations = verify(
+                self.original, self.updated, self.descriptive_edits,
+            )
+        elif qualify_gopro_source(
             self.before, data=self.original
         ) is not None:
             verify_gopro_metadata_edit(
@@ -672,7 +730,7 @@ def validate_iptc_encoding(snapshot, edits):
 def verify_metadata_scope(
     snapshot, output, assignments, *,
     removal=False, encoded_format='', jpeg_verification=None,
-    decoded_only=False,
+    decoded_only=False, capture_output_profiles=False,
 ):
     """Compare qualified embedded representations before releasing a private stage."""
     from collections import defaultdict
@@ -686,18 +744,45 @@ def verify_metadata_scope(
     def inventory(path):
         observed = defaultdict(list)
         warnings = []
+        is_output = Path(path) == Path(output)
+
+        tags = ['-api', 'StructFormat=JSONQ',
+                '-G0:1:4', '-b', '-u', '-all:all',
+                '-XMP:*', '-MakerNotes']
+        if capture_output_profiles and is_output:
+            tags.append('-ICC_Profile')
 
         fields = embedded_fields(
             path,
-            ['-api', 'StructFormat=JSONQ',
-             '-G0:1:4', '-b', '-u', '-all:all',
-             '-XMP:*', '-MakerNotes'],
+            tags,
             warnings=warnings,
             staged_output=(
-                Path(path) == Path(output)
+                is_output
                 and Path(path).parent.name.startswith(".kimng-stage.")
             ),
         )
+
+        if (
+            warnings
+            and not removal
+            and encoded_format == 'JPEG'
+            and jpeg_verification is not None
+            and qualified_gopro_read_warnings(warnings)
+            and qualify_gopro_source(snapshot) is not None
+        ):
+            jpeg_verification.verify_encoded()
+
+            from kim_jpeg_descriptive import verify
+
+            verify(
+                jpeg_preservation_data(snapshot),
+                jpeg_preservation_data(output),
+                edits,
+            )
+
+            # The descriptive verifier compares the opaque EXIF
+            # block, proprietary APP6 and secondary JPEG exactly.
+            warnings = []
 
         if warnings:
             allowed = (
@@ -736,9 +821,17 @@ def verify_metadata_scope(
                     'qualified descriptive SEF preservation.'
                 )
 
+        profiles = (
+            _observed_color_profiles(fields)
+            if capture_output_profiles and is_output
+            else None
+        )
+
         for key, value in fields:
             parts = key.split(':')
             group, name = parts[0], parts[-1]
+            if capture_output_profiles and name == 'ICC_Profile':
+                continue
             if group in ('Composite', 'ExifTool') or parts[:2] == ['File', 'System']:
                 continue
             if (encoded_format == 'TIFF' and group == 'EXIF'
@@ -770,7 +863,7 @@ def verify_metadata_scope(
             observed[key].append(value)
         if not observed:
             raise ValueError('No embedded metadata inventory was available.')
-        return observed
+        return observed, profiles
 
     def target(key):
         groups = key.split(':')[:-1]
@@ -794,7 +887,8 @@ def verify_metadata_scope(
                 return field
         return None
 
-    before, after = inventory(snapshot), inventory(output)
+    before, _ = inventory(snapshot)
+    after, output_profiles = inventory(output)
 
     if encoded_format == 'JPEG':
         for observed in (before, after):
@@ -1047,6 +1141,11 @@ def verify_metadata_scope(
                 continue
 
             if previous != current:
+                if jpeg_verification and key in jpeg_verification.mpf_relocations:
+                    old, new = jpeg_verification.mpf_relocations[key]
+                    if previous in ([old], [str(old)]) and current in ([new], [str(new)]):
+                        continue
+
                 if decoded_only and encoded_format == "WEBP":
                     if (
                         key == "RIFF:WebP_Flags"
@@ -1132,10 +1231,23 @@ def verify_metadata_scope(
             verified.add(field)
     if not removal and any(value and field not in verified for field, value in edits.items()):
         raise ValueError('A requested metadata assignment was not verified.')
+    return output_profiles
 
 
-def write_exiftool(snapshot, output, assignments):
-    edits = reviewed_metadata_assignments(assignments)
+def write_exiftool(snapshot, output, assignments, *, auxiliary=None, removal=False):
+    edits = reviewed_metadata_assignments(assignments, removal=removal)
+
+    if removal:
+        from kim_recipe_image import AI_TAGS, GPS_TAGS
+
+        allowed = set(GPS_TAGS) | set(AI_TAGS) | {
+            'XMP-iptcExt:DigitalSourceType',
+        }
+        if not edits or any(
+            field not in allowed or value != ''
+            for field, value in edits.items()
+        ):
+            raise ValueError('Invalid reviewed selective removal.')
 
     if 'IPTC:CodedCharacterSet' in edits:
         raise ValueError(
@@ -1161,11 +1273,26 @@ def write_exiftool(snapshot, output, assignments):
     mode = stat.S_IMODE(output.stat().st_mode)
     os.chmod(output, mode | stat.S_IWUSR)
     stage("Writing metadata to the private copy")
+    if auxiliary is not None:
+        from kim_jpeg_descriptive import relocate_mpf, write_primary_xmp
+        from kim_jpeg_gainmap import XMP, locate
+
+        data = jpeg_preservation_data(output)
+        xmp_args = [arg for arg in assignments if arg.startswith('-XMP-')]
+        if xmp_args and locate(data, auxiliary.segments, 0xe1, XMP):
+            data = write_primary_xmp(data, auxiliary, xmp_args, output.parent,
+                                     checked_metadata_tool)
+            output.write_bytes(relocate_mpf(data, auxiliary))
+            assignments = [arg for arg in assignments if not arg.startswith('-XMP-')]
+        if not assignments:
+            return
     checked_metadata_tool(
         ["exiftool", "-overwrite_original_in_place", "-P", *assignments,
          "--", str(output)],
         reject_diagnostics=True,
     )
+    if auxiliary is not None and auxiliary.index:
+        output.write_bytes(relocate_mpf(jpeg_preservation_data(output), auxiliary))
 
 
 def verify_preservation(snapshot, output, pixels, profiles, *, encoded_format=None):
@@ -1178,7 +1305,7 @@ def verify_preservation(snapshot, output, pixels, profiles, *, encoded_format=No
 
 def verify_metadata_edit(
     snapshot, output, assignments, pixels, profiles, *,
-    encoded_format, decoded_only=False,
+    encoded_format, decoded_only=False, descriptive=False,
 ):
     """Verify reviewed assignments and image preservation."""
     if decoded_only and encoded_format not in (
@@ -1190,30 +1317,35 @@ def verify_metadata_edit(
     if encoded_format == 'JPEG':
         stage("Verifying encoded JPEG preservation")
         jpeg = JPEGMetadataVerification(
-            snapshot, output
+            snapshot, output, descriptive_edits=(
+                reviewed_metadata_assignments(assignments) if descriptive else None
+            ),
         )
         jpeg.verify_encoded()
 
     stage("Verifying reviewed metadata assignments")
-    verify_metadata_scope(
+    output_identity = source_token(Path(output).lstat())
+    output_profiles = verify_metadata_scope(
         snapshot,
         output,
         assignments,
         encoded_format=encoded_format,
         jpeg_verification=jpeg,
         decoded_only=decoded_only,
+        capture_output_profiles=True,
     )
 
     stage("Verifying decoded image content")
 
-    if image_fingerprint(output) != pixels:
+    decoded = image_fingerprint(output)
+    if decoded != pixels:
         raise ValueError(
             "The metadata edit changed decoded image content."
         )
 
     stage("Verifying embedded color profiles")
 
-    if color_profiles(output) != profiles:
+    if output_profiles != profiles:
         raise ValueError(
             "The metadata edit changed embedded color profiles."
         )
@@ -1225,6 +1357,8 @@ def verify_metadata_edit(
         verify_encoded_data(
             snapshot, output, encoded_format
         )
+    if source_token(Path(output).lstat()) != output_identity:
+        raise ValueError("Private output changed during verification.")
 
 
 def execute_staged_metadata(entry, prepare, *, mtime_ns=None, original_update_authorized=False,

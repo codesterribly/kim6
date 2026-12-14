@@ -326,24 +326,27 @@ def embedded_fields(path, tags, *, warnings=None, staged_output=False):
     """Read one embedded document from verified no-atime stdin."""
     from kim_process import open_inspection_fd
 
-    if staged_output:
-        directory = Path(path).parent
-        info = directory.lstat()
+    directory = Path(path).parent
+    private_stage = False
 
-        if (
-            not directory.name.startswith(".kimng-stage.")
-            or not stat.S_ISDIR(info.st_mode)
-            or info.st_uid != os.geteuid()
-            or stat.S_IMODE(info.st_mode) != 0o700
-        ):
-            raise ValueError("Expected a private staged output.")
+    if directory.name.startswith(".kimng-stage."):
+        info = directory.lstat()
+        private_stage = (
+            stat.S_ISDIR(info.st_mode)
+            and info.st_uid == os.geteuid()
+            and stat.S_IMODE(info.st_mode) == 0o700
+        )
+
+    if staged_output and not private_stage:
+        raise ValueError("Expected a private staged output.")
 
     def inspection_identity(info):
         identity = _source_identity(info)
 
-        # Access by another desktop process does not invalidate
-        # disposable output. Original-image checks remain strict.
-        if staged_output:
+        # Private staged inputs and outputs are disposable copies.
+        # Desktop access must not invalidate their content identity.
+        # Original-image inspection remains strict, including atime.
+        if private_stage:
             return identity[:7] + identity[8:]
 
         return identity

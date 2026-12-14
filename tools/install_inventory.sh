@@ -111,6 +111,7 @@ src/bin/kim_png_metadata.py|bin/kim_png_metadata.py|0644
 src/bin/kim_jpeg_webp_metadata.py|bin/kim_jpeg_webp_metadata.py|0644
 src/bin/kim_jpeg_lossless.py|bin/kim_jpeg_lossless.py|0644
 src/bin/kim_jpeg_gainmap.py|bin/kim_jpeg_gainmap.py|0644
+src/bin/kim_jpeg_descriptive.py|bin/kim_jpeg_descriptive.py|0644
 src/bin/kim_live_photo.py|bin/kim_live_photo.py|0644
 src/bin/kim_samsung_sef.py|bin/kim_samsung_sef.py|0644
 src/bin/kim_gif_metadata.py|bin/kim_gif_metadata.py|0644

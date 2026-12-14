@@ -73,6 +73,7 @@ class ImageContract:
     output: OutputIdentity | None
     changes: tuple[Change, ...]
     metadata_format: str = ""
+    c2pa_removed: bool = False
 
 
 @dataclass(frozen=True)
@@ -924,18 +925,65 @@ def execute_approved_image(
             )
 
         stage("Inspecting original color profiles")
-        profiles = color_profiles(snapshot)
+        opaque_gopro = False
 
-        write_exiftool(snapshot, output, assignments)
+        if approved_format == 'JPEG':
+            from kim_metadata_execution import qualify_gopro_source
 
-        verify_metadata_edit(
-            snapshot, output, assignments,
-            pixels, profiles,
-            encoded_format=approved_format,
-            decoded_only=approved_format in (
-                "WEBP", "HEIC", "HEIF", "AVIF", "JXL", "JP2",
-            ),
+            opaque_gopro = qualify_gopro_source(snapshot) is not None
+
+        profiles = (
+            color_profiles(snapshot, opaque_gopro=True)
+            if opaque_gopro else color_profiles(snapshot)
         )
+
+        def write_and_verify(reference, container=None):
+            options = {}
+            if container is not None and container.kind not in ('plain', 'sef'):
+                options['auxiliary'] = container
+
+            write_exiftool(reference, output, assignments, **options)
+
+            verify_metadata_edit(
+                reference, output, assignments,
+                pixels, profiles,
+                encoded_format=approved_format, descriptive=True,
+                decoded_only=approved_format in (
+                    "WEBP", "HEIC", "HEIF", "AVIF", "JXL", "JP2",
+                ),
+            )
+
+        if approved_format == 'JPEG':
+            import tempfile
+            from kim_jpeg_gainmap import protected_read
+            from kim_jpeg_descriptive import descriptive_reference
+
+            reference_data, removed, container = descriptive_reference(
+                protected_read(snapshot)
+            )
+
+            if removed != image.c2pa_removed:
+                raise ValueError(
+                    "JPEG preservation requirements differ from the approved review."
+                )
+
+            if removed:
+                stage("Removing approved invalidated Content Credentials")
+
+                with tempfile.TemporaryDirectory(
+                    prefix=".kimng-credentials.",
+                    dir=Path(snapshot).parent,
+                ) as directory:
+                    reference = Path(directory) / snapshot.name
+                    reference.write_bytes(reference_data)
+                    write_and_verify(reference, container)
+            else:
+                write_and_verify(snapshot, container)
+        else:
+            if image.c2pa_removed:
+                raise ValueError("Unexpected JPEG credential removal authorization.")
+
+            write_and_verify(snapshot)
 
         return True
 
@@ -956,6 +1004,7 @@ def qualify_editor_review(plan):
     for image in plan.images:
         checkpoint()
         changes = image.changes
+        c2pa_removed = False
 
         if any(
             change.kind == "gps"
@@ -976,6 +1025,12 @@ def qualify_editor_review(plan):
         ):
             try:
                 compile_image_assignments(image)
+                if image.metadata_format == 'JPEG':
+                    from kim_jpeg_descriptive import review_preservation
+
+                    c2pa_removed = review_preservation(
+                        image.source, image.identity.sha256
+                    )
             except (OSError, ValueError) as exc:
                 changes += (
                     Change(
@@ -994,6 +1049,7 @@ def qualify_editor_review(plan):
             image,
             changes=changes,
             output=None if blocked else image.output,
+            c2pa_removed=c2pa_removed and not blocked,
         ))
 
     frozen = tuple(images)
@@ -1103,7 +1159,20 @@ def editor_review_rows(plan, records):
                     "of this image."
                 )
 
+            preservation_warning = ""
+
+            if image.c2pa_removed and not blocked:
+                from kim_jpeg_descriptive import CREDENTIAL_DISCLOSURE
+
+                preservation_warning = CREDENTIAL_DISCLOSURE
+
+                if status == "valid":
+                    warning = "; ".join(filter(
+                        None, (warning, preservation_warning)
+                    ))
+
             rows.append({
+                "preservation_warning": preservation_warning,
                 "image": Path(image.source).name,
                 "path": image.source,
                 "field": spec.label if spec else change.field,

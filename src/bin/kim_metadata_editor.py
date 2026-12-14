@@ -284,14 +284,14 @@ def metadata_write_format(record):
 
 
 def proposed_output(source: str | Path) -> Path:
-    from kim_destination import allocate_derivative
+    from kim_destination import DestinationReservations, allocate_derivative
 
     source = Path(source)
     target, _snapshot = allocate_derivative(
         str(source),
         f"{source.stem}-metadata{source.suffix}",
         "",
-        set(),
+        DestinationReservations(),
         collision_policy="number",
     )
     return Path(target)
@@ -317,7 +317,7 @@ def _plan_draft(path, spec, drafts, mode, batch_sessions):
     return individual, ""
 
 
-def _targeted_plan_row(path, record, spec, draft, priority):
+def _targeted_plan_row(path, record, spec, draft, priority, *, proposed_out=None):
     """Plan one explicitly pinned representation, optionally with a qualified pair."""
     target = draft.target
     source_entries = field_entries(record, spec)
@@ -435,7 +435,15 @@ def _targeted_plan_row(path, record, spec, draft, priority):
             "before": str(before), "after": "(cleared)" if draft.operation == "Clear" else planned_value,
             "warning": issue, "sources": target.display, "targets": "; ".join(target_names),
             "sync": str(bool(draft.sync)), "untouched": "; ".join(untouched),
-            "result": "No output planned" if issue else str(proposed_output(path))}
+            "result": (
+                "No output planned"
+                if issue
+                else (
+                    proposed_out()
+                    if callable(proposed_out)
+                    else (str(proposed_out) if proposed_out is not None else str(proposed_output(path)))
+                )
+            )}
 
 
 def build_plan(paths: list[str], records: dict[str, MetadataRecord],
@@ -454,7 +462,12 @@ def build_plan(paths: list[str], records: dict[str, MetadataRecord],
                          "after": reason, "warning": reason, "sources": "", "value": f"Current: Not checked\nPlanned: {reason}",
                          "targets": "Not applicable", "result": "No output planned"})
             continue
-        out = str(proposed_output(path))
+        out_cache = [None]
+
+        def _get_out(p=path, cache=out_cache):
+            if cache[0] is None:
+                cache[0] = str(proposed_output(p))
+            return cache[0]
         for spec in FIELD_SPECS:
             draft, draft_conflict = _plan_draft(path, spec, drafts, mode, batch_sessions)
             if draft.operation != "Leave unchanged" and mode == "Combined" and draft.target is None:
@@ -512,13 +525,13 @@ def build_plan(paths: list[str], records: dict[str, MetadataRecord],
                 target_keys = [item.target.key for item in targeted]
                 if len(set(target_keys)) != len(target_keys):
                     for item in targeted:
-                        row = _targeted_plan_row(path, record, spec, item, priority)
+                        row = _targeted_plan_row(path, record, spec, item, priority, proposed_out="No output planned")
                         row.update(status="blocked", operation=f"Blocked · {item.operation}",
                                    warning="More than one pending draft targets this representation",
                                    result="No output planned")
                         plan.append(row)
                 else:
-                    plan.extend(_targeted_plan_row(path, record, spec, item, priority) for item in targeted)
+                    plan.extend(_targeted_plan_row(path, record, spec, item, priority, proposed_out=_get_out) for item in targeted)
                 continue
             state, existing, _sources = field_state(record, spec)
             display_before = existing if state == "Conflicting" else _field_summary(record, spec)[1]
@@ -596,7 +609,7 @@ def build_plan(paths: list[str], records: dict[str, MetadataRecord],
                          "before": display_before or "Not present", "after": planned, "warning": issue,
                          "sources": _sources,
                          "value": value, "targets": ", ".join(intended_targets(spec)),
-                         "result": "No output planned" if issue else out})
+                         "result": "No output planned" if issue else _get_out()})
     return plan
 
 
@@ -913,6 +926,11 @@ class ReviewDialog(QDialog):
         selected = selected_count if selected_count is not None else len({row.get("path", row["image"]) for row in plan})
         valid_rows = [row for row in plan if row.get("status") == "valid"]
         valid_images = {row.get("path", row["image"]) for row in valid_rows}
+        partial_images = {
+            row.get("path", row["image"])
+            for row in valid_rows
+            if row.get("preservation_warning")
+        }
         blocked_rows = [row for row in plan if row.get("status") == "blocked"]
         blocked_images = {row.get("path", row["image"]) for row in blocked_rows}
         noop_count = sum(row.get("status") == "noop" for row in plan)
@@ -927,6 +945,11 @@ class ReviewDialog(QDialog):
             f"{'image' if len(blocked_images) == 1 else 'images'} "
             f"({len(blocked_rows)} blocked {'operation' if len(blocked_rows) == 1 else 'operations'})" +
             (f" | {noop_count} no-op {'operation' if noop_count == 1 else 'operations'}" if noop_count else ""))
+        if partial_images:
+            self.summary.setText(
+                self.summary.text()
+                + f" | {len(partial_images)} Partial"
+            )
         self.summary.setWordWrap(True)
         self.summary.setStyleSheet("padding: 8px; border: 1px solid palette(mid); border-radius: 4px;")
         layout.addWidget(self.summary)
@@ -938,6 +961,13 @@ class ReviewDialog(QDialog):
         )
         self.copy_notice.setWordWrap(True)
         layout.addWidget(self.copy_notice)
+
+        if partial_images:
+            from kim_jpeg_descriptive import CREDENTIAL_DISCLOSURE
+
+            preservation_notice = QLabel(CREDENTIAL_DISCLOSURE)
+            preservation_notice.setWordWrap(True)
+            layout.addWidget(preservation_notice)
 
         self.splitter = QSplitter(Qt.Vertical)
         self.tree = QTreeWidget()
@@ -960,11 +990,13 @@ class ReviewDialog(QDialog):
         self.after_view = self._value_view()
         before_panel = self._value_panel("Current", self.before_view)
         after_panel = self._value_panel("Proposed", self.after_view)
+        before_panel.setMinimumHeight(96)
+        after_panel.setMinimumHeight(96)
         before_panel.setMaximumHeight(160)
         after_panel.setMaximumHeight(160)
         value_columns.addWidget(before_panel, 1)
         value_columns.addWidget(after_panel, 1)
-        detail_layout.addLayout(value_columns)
+        detail_layout.addLayout(value_columns, 1)
         self.result_label = QLabel()
         self.result_label.setWordWrap(True)
         detail_layout.addWidget(self.result_label)
@@ -976,16 +1008,19 @@ class ReviewDialog(QDialog):
         self.technical_button.setCheckable(True)
         self.technical = QPlainTextEdit()
         self.technical.setReadOnly(True)
+        self.technical.setMinimumHeight(96)
         self.technical.setMaximumHeight(150)
         self.technical.hide()
-        self.technical_button.toggled.connect(self.technical.setVisible)
+        self.technical_button.toggled.connect(self._toggle_technical_details)
         detail_layout.addWidget(self.technical_button)
         detail_layout.addWidget(self.technical)
-        detail_layout.addStretch(1)
+        self.tree.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+        self.detail.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Preferred)
         self.splitter.addWidget(self.tree)
         self.splitter.addWidget(self.detail)
+        self.splitter.setChildrenCollapsible(False)
         self.splitter.setStretchFactor(0, 1)
-        self.splitter.setStretchFactor(1, 2)
+        self.splitter.setStretchFactor(1, 0)
         layout.addWidget(self.splitter, 1)
 
         self.items = []
@@ -998,7 +1033,9 @@ class ReviewDialog(QDialog):
             if "blocked" in statuses:
                 image_status = "Blocked"
             elif "valid" in statuses:
-                image_status = "Proposed changes"
+                image_status = (
+                    "Partial" if key in partial_images else "Ready"
+                )
             elif "noop" in statuses:
                 image_status = "No change required"
             else:
@@ -1101,6 +1138,34 @@ class ReviewDialog(QDialog):
         self.back_button.setDefault(True)
         layout.addLayout(button_row)
         self.update_execution_approval()
+        self._detail_height_before_technical = None
+        detail_hint = self.detail.sizeHint().height()
+        self.splitter.setSizes([max(260, 560 - detail_hint), detail_hint])
+
+    def _toggle_technical_details(self, opened):
+        sizes = self.splitter.sizes()
+        total = sum(sizes)
+        self.technical.setVisible(opened)
+        if self.detail.layout() is not None:
+            self.detail.layout().invalidate()
+            self.detail.layout().activate()
+        if total <= 0:
+            return
+        if opened:
+            self._detail_height_before_technical = sizes[1]
+            needed = max(sizes[1], self.detail.sizeHint().height())
+            max_detail = max(self.detail.minimumSizeHint().height(), total - self.tree.minimumHeight())
+            detail_h = min(needed, max_detail)
+            self.splitter.setSizes([max(self.tree.minimumHeight(), total - detail_h), detail_h])
+        else:
+            target = (
+                self._detail_height_before_technical
+                if self._detail_height_before_technical is not None
+                else self.detail.sizeHint().height()
+            )
+            self._detail_height_before_technical = None
+            detail_h = max(self.detail.minimumSizeHint().height(), min(target, total - self.tree.minimumHeight()))
+            self.splitter.setSizes([max(self.tree.minimumHeight(), total - detail_h), detail_h])
 
     def change_execution_destination(self, directory):
         self.destination_directory = directory
@@ -1199,8 +1264,17 @@ class ReviewDialog(QDialog):
             valid = sum(value.get("status") == "valid" for value in siblings)
             noops = sum(value.get("status") == "noop" for value in siblings)
             unchanged = sum(value.get("status") == "unchanged" for value in siblings)
-            self.warning_label.setText("This image has blocked operations. No output is planned."
-                                       if blocked else "Expand the image to inspect its field details.")
+            warnings = tuple(dict.fromkeys(
+                value["preservation_warning"]
+                for value in siblings
+                if value.get("preservation_warning")
+            ))
+            self.warning_label.setText(
+                "This image has blocked operations. No output is planned."
+                if blocked else
+                "\n".join(warnings) if warnings else
+                "Expand the image to inspect its field details."
+            )
             self.before_view.setPlainText("Current values are available under each field.")
             self.after_view.setPlainText(
                 f"{valid} valid changes\n{noops} no-op operations\n{len(blocked)} blocked operations\n"
@@ -4023,6 +4097,11 @@ class MetadataEditor(QMainWindow, ListThumbnails):
             )
         ]
 
+        preservation_warnings = {
+            image.source for image in approved.images
+            if image.c2pa_removed
+        }
+
         def work(*, cancelled, progress, finished):
             if cancelled():
                 return
@@ -4064,6 +4143,16 @@ class MetadataEditor(QMainWindow, ListThumbnails):
                     result["cancelled"] = True
                 except Exception as exc:
                     result["error"] = str(exc)
+
+                if result.get("ok") and path in preservation_warnings:
+                    from kim_jpeg_descriptive import CREDENTIAL_COMPLETION_NOTICE
+
+                    result["warning"] = "; ".join(filter(
+                        None, (
+                            result.get("warning", ""),
+                            CREDENTIAL_COMPLETION_NOTICE,
+                        )
+                    ))
 
                 finished(result)
 

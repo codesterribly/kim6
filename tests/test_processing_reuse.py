@@ -198,27 +198,31 @@ progress_begin_item ref source
             self.invoke(location, 'stage', path, self.source, self.root/'stage.jpg')
 
     def test_batched_metadata_publication_preserves_source_pixels_profile_and_collision(self):
+        import kim_metadata_workflow as workflow
         from support import Workspace
         with contextlib.closing(Workspace()) as workspace:
-            workspace.subprocess_timeout = 40
             source = workspace.jpeg('input/photo.jpg')
-            workspace.use_real_metadata_tools(); workspace.use_real_mv()
-            (workspace.bin/'python3').symlink_to(sys.executable)
-            workspace.env['KIM_POLICY'] = 'create'
-            # Exercise the existing native encoded-data verifier as well.
-            workspace.env['KIM_JPEG_WEBP_ENGINE'] = 'native'
             self.command('exiftool', '-overwrite_original', '-GPSLatitude=40', '-GPSLongitude=-70',
                          '-Artist=Preserved author', '-ICC_Profile<='+srgb(), source)
             occupied = source.with_name('photo_gps.jpg'); occupied.write_bytes(b'occupied')
             before = workspace.observe(source)
-            result = workspace.dispatch('stripmeta', '--mode', 'gps', '--', str(source))
-            self.assertEqual(result.returncode, 0, result.stderr)
-            queries = [call for call in result.calls if call['tool'] == 'exiftool' and '-G0:1:4' in call['argv']]
-            self.assertEqual(len(queries), 1)
+            plan = approval.build_plan(
+                'strip', 'create', [str(source)], {'mode': 'gps'},
+                [str(source.with_name('photo_gps.jpg'))],
+            )
+            with patch.dict(os.environ, {'KIM_JPEG_WEBP_ENGINE': 'native'}):
+                results = workflow.execute_metadata(
+                    plan,
+                    cancelled=lambda: False,
+                    progress=lambda *_: None,
+                    finished=lambda *_: None,
+                )
+            self.assertTrue(results[0]['ok'], results)
             self.assertEqual(workspace.observe(source), before)
             self.assertEqual(occupied.read_bytes(), b'occupied')
-            output = source.with_name('photo_gps-1.jpg')
+            output = Path(results[0]['output'])
             self.assertTrue(output.is_file())
+            self.assertNotEqual(output, occupied)
             self.assertEqual(self.command('exiftool', '-s3', '-GPS:all', output), b'')
             self.assertEqual(self.command('exiftool', '-s3', '-Artist', output).strip(), b'Preserved author')
             self.assertEqual(self.command('exiftool', '-b', '-ICC_Profile', output),

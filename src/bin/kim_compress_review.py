@@ -97,6 +97,25 @@ class PreviewWorker(QThread):
                 source, _, status, _, source_identity = self.records[index]
                 if self.isInterruptionRequested():
                     return
+                if status == "Excluded":
+                    if (
+                        len(source_identity or ()) != 5
+                        or cache.original_cache is None
+                    ):
+                        continue
+                    try:
+                        image = cache.original_cache.get(
+                            source, source_identity
+                        )
+                    except ProcessCancelled:
+                        return
+                    except Exception:
+                        if self.isInterruptionRequested():
+                            return
+                        self.original_ready.emit(index, QImage())
+                    else:
+                        self.original_ready.emit(index, image)
+                    continue
                 if status != "Ready":
                     continue
                 try:
@@ -377,7 +396,7 @@ def run_compression_review(
         if idx is None:
             return False
         _, _, status, _, expected = records[idx]
-        if status != "Ready" or not expected:
+        if status not in ("Ready", "Excluded") or len(expected or ()) != 5:
             return False
         expected_tuple = tuple(expected)
         if original_cache.decoding(source, expected_tuple):
@@ -394,7 +413,7 @@ def run_compression_review(
         if idx is None:
             return None
         _, _, status, _, expected = records[idx]
-        if status != "Ready" or not expected:
+        if status not in ("Ready", "Excluded") or len(expected or ()) != 5:
             thumbnail_scheduler.mark_loaded(source)
             return None
         return tuple(expected)
@@ -415,7 +434,7 @@ def run_compression_review(
                 current = records[idx]
                 if (
                     current[0] == source
-                    and current[2] == "Ready"
+                    and current[2] in ("Ready", "Excluded")
                     and tuple(current[4] or ()) == tuple(expected)
                 ):
                     try:
@@ -540,6 +559,7 @@ def run_compression_review(
     results = {}
     unavailable = {}
     originals = {}
+    excluded_original_unavailable = set()
     errors = {}
     destination_dirty = False
 
@@ -560,6 +580,7 @@ def run_compression_review(
     dialog.details = details
     dialog.review_splitter = review_splitter
     dialog.canvases = tuple(canvases)
+    dialog._originals_ref = originals
 
     def display_size(value):
         if value >= 1024**2:
@@ -593,14 +614,24 @@ def run_compression_review(
         )
 
         for column, canvas in enumerate(canvases):
-            if pair:
+            if pair and status == "Ready":
                 canvas.image = QImage(pair[column])
             elif column == 0 and index in originals and not error:
                 canvas.image = originals[index]
             else:
                 canvas.image = QImage()
 
-            if error or status != "Ready":
+            if status == "Excluded":
+                if column == 0:
+                    has_id = len(records[index][4] or ()) == 5
+                    canvas.message = (
+                        "Loading original…"
+                        if has_id and index not in excluded_original_unavailable
+                        else "Original preview unavailable"
+                    )
+                else:
+                    canvas.message = "No output planned"
+            elif error or status != "Ready":
                 canvas.message = "Preview unavailable"
             elif limitation:
                 canvas.message = (
@@ -705,11 +736,30 @@ def run_compression_review(
     def receive_original(index, image):
         if (
             dialog.pending_result is not None
-            or records[index][2] != "Ready"
+            or records[index][2] not in ("Ready", "Excluded")
         ):
             return
 
-        if not image.isNull():
+        source, _, status, _, expected = records[index]
+        if len(expected or ()) != 5:
+            if status == "Excluded":
+                excluded_original_unavailable.add(index)
+                if table.currentRow() == index:
+                    originals.clear()
+                    update_details()
+            return
+
+        try:
+            check_source(Path(source), tuple(expected))
+        except (OSError, ValueError):
+            if status == "Excluded":
+                excluded_original_unavailable.add(index)
+                if table.currentRow() == index:
+                    originals.clear()
+                    update_details()
+            return
+
+        if image is not None and not image.isNull():
             thumbnail = image.scaled(
                 QSize(72, 54),
                 Qt.KeepAspectRatio,
@@ -719,11 +769,14 @@ def run_compression_review(
             table.item(index, 0).setIcon(
                 _inventory_icon(thumbnail)
             )
-            thumbnail_scheduler.mark_loaded(records[index][0])
+            thumbnail_scheduler.mark_loaded(source)
+        elif status == "Excluded":
+            excluded_original_unavailable.add(index)
 
         if table.currentRow() == index:
             originals.clear()
-            originals[index] = image
+            if image is not None and not image.isNull():
+                originals[index] = image
             update_details()
 
     def receive_unavailable(index, message):
@@ -1042,12 +1095,22 @@ def run_compression_review(
         if index is None or index < 0:
             return
 
-        if (
-            index in results
-            or index in unavailable
-            or index in errors
-            or records[index][2] != "Ready"
-        ):
+        status = records[index][2]
+        if status == "Ready":
+            if (
+                index in results
+                or index in unavailable
+                or index in errors
+            ):
+                return
+        elif status == "Excluded":
+            if (
+                len(records[index][4] or ()) != 5
+                or index in originals
+                or index in excluded_original_unavailable
+            ):
+                return
+        else:
             return
 
         current = dialog.preview_worker
@@ -1089,21 +1152,22 @@ def run_compression_review(
     def selection_changed():
         preview_request[0] = table.currentRow()
         index = preview_request[0]
+        originals.clear()
 
         if index is not None and index >= 0:
             source, _, status, _, expected = records[index]
 
-            if status == "Ready" and expected:
+            if status in ("Ready", "Excluded") and len(expected or ()) == 5:
                 try:
                     cached = original_cache.peek(
                         source, expected
                     )
 
                     if cached is not None:
-                        originals.clear()
                         originals[index] = cached
                 except (OSError, ValueError):
-                    pass
+                    if status == "Excluded":
+                        excluded_original_unavailable.add(index)
 
         update_details()
         start_selected_preview()

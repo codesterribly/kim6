@@ -1822,6 +1822,23 @@ def _is_c2pa_app11(p):
     )
 
 
+def remove_primary_c2pa(data, segments=None):
+    """Remove recognized primary C2PA packets, retaining other bytes."""
+    if segments is None:
+        _, segments = scan(data)
+
+    manifests = [
+        segment for segment in segments
+        if segment.marker == 0xeb
+        and _is_c2pa_app11(payload(data, segment))
+    ]
+
+    for segment in reversed(manifests):
+        data = data[:segment.start] + data[segment.end:]
+
+    return data, len(manifests)
+
+
 def _is_benign_empty_app11(p):
     """Pixel 9 camera writes a 2-byte zero APP11 segment (\\xff\\xeb\\x00\\x04\\x00\\x00)."""
     return p == b"\x00\x00"
@@ -1986,6 +2003,8 @@ def _validate_extended_xmp(base, bs):
             "Extended XMP checksum mismatch."
         )
 
+    return content
+
 
 @dataclass(frozen=True)
 class InspectedContainer:
@@ -1994,6 +2013,46 @@ class InspectedContainer:
     base_header: object
     gain_header: object | None
     iso_xmp_reconcile_values: tuple[float, ...] | None = None
+
+
+def gainmap_parameters(base, bs, gain, gs, video_length):
+    """Validate the primary and gain-image metadata without transforming either."""
+    primary_iso = payload(
+        base, locate(base, bs, 0xe2, ISO), ISO
+    )
+
+    gain_iso = payload(
+        gain, locate(gain, gs, 0xe2, ISO), ISO
+    )
+
+    primary_xmp = directory(base, bs, len(gain), video_length)
+
+    gain_xmp = payload(
+        gain, locate(gain, gs, 0xe1, XMP), XMP
+    )
+
+    if (
+        (primary_iso is None) != (gain_iso is None)
+        or (gain_iso is None and gain_xmp is None)
+        or (gain_xmp is not None and primary_xmp is None)
+        or (primary_xmp is not None and gain_xmp is None and gain_iso is None)
+    ):
+        raise GainMapError("Incomplete or unknown gain-map representation.")
+
+    iso_values = None
+    iso_denoms = None
+    xmp_values = None
+
+    if gain_iso is not None:
+        if primary_iso != b"\0\0\0\0":
+            raise GainMapError("Unsupported primary ISO version.")
+
+        iso_values, iso_denoms = _iso_parameters_with_denoms(gain_iso)
+
+    if gain_xmp is not None:
+        xmp_values = xmp_parameters(gain_xmp)
+
+    return iso_values, iso_denoms, xmp_values
 
 
 def inspect_container_full(data, *, allow_iso_xmp_reconcile=False):
@@ -2029,42 +2088,8 @@ def inspect_container_full(data, *, allow_iso_xmp_reconcile=False):
     gs = scan(gain)[1]
     check_app_segments(gain, gs, False, samsung_sef=samsung_sef)
 
-    primary_iso = payload(
-        base, locate(base, bs, 0xe2, ISO), ISO
-    )
-
-    gain_iso = payload(
-        gain, locate(gain, gs, 0xe2, ISO), ISO
-    )
-
-    primary_xmp = directory(base, bs, len(gain), len(video))
-
-    gain_xmp = payload(
-        gain, locate(gain, gs, 0xe1, XMP), XMP
-    )
-
-    if (
-        (primary_iso is None) != (gain_iso is None)
-        or (gain_iso is None and gain_xmp is None)
-        or (gain_xmp is not None and primary_xmp is None)
-        or (primary_xmp is not None and gain_xmp is None and gain_iso is None)
-    ):
-        raise GainMapError("Incomplete or unknown gain-map representation.")
-
-    iso_values = None
-    iso_denoms = None
-    xmp_values = None
+    iso_values, iso_denoms, xmp_values = gainmap_parameters(base, bs, gain, gs, len(video))
     reconcile_values = None
-
-    if gain_iso is not None:
-        if primary_iso != b"\0\0\0\0":
-            raise GainMapError("Unsupported primary ISO version.")
-
-        iso_values, iso_denoms = _iso_parameters_with_denoms(gain_iso)
-
-    if gain_xmp is not None:
-        xmp_values = xmp_parameters(gain_xmp)
-
     if iso_values is not None and xmp_values is not None:
         if not _iso_xmp_within_rational_quantization(iso_values, iso_denoms, xmp_values):
             # Per ISO/TS 21496-1 and Android Ultra HDR v1.1, ISO 21496-1 is
@@ -2077,10 +2102,10 @@ def inspect_container_full(data, *, allow_iso_xmp_reconcile=False):
                 raise GainMapError("Conflicting ISO and XMP gain-map parameters.")
 
     if samsung_sef:
-        representation = "Samsung SEF Dual ISO/XMP" if (gain_iso and gain_xmp) else "Samsung SEF HDR"
-    elif gain_iso is not None and gain_xmp is not None:
+        representation = "Samsung SEF Dual ISO/XMP" if (iso_values and xmp_values) else "Samsung SEF HDR"
+    elif iso_values is not None and xmp_values is not None:
         representation = "Dual ISO/XMP"
-    elif gain_iso is not None:
+    elif iso_values is not None:
         representation = "ISO 21496-1"
     else:
         representation = "Ultra HDR XMP"
@@ -3244,20 +3269,12 @@ def execute(source, output, approved, orientation):
         )
 
     if approved.get("c2pa_removed"):
-        _, segments = scan(base)
+        base, removed = remove_primary_c2pa(base)
 
-        manifests = [
-            s for s in segments
-            if s.marker == 0xeb and _is_c2pa_app11(payload(base, s))
-        ]
-
-        if not manifests:
+        if not removed:
             raise GainMapError(
                 "Approved C2PA removal no longer matches the source."
             )
-
-        for s in reversed(manifests):
-            base = base[:s.start] + base[s.end:]
 
     with tempfile.TemporaryDirectory(
         prefix=".kimng-hdr.", dir=Path(output).parent

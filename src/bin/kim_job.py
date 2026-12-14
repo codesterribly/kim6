@@ -1167,7 +1167,8 @@ def build_batch_result(
         or report['unprocessed']
     ):
         groups['retained'].append(
-            f"{report['succeeded']:,} successfully saved images."
+            f"{report['succeeded']:,} successfully saved "
+            f"{'image' if report['succeeded'] == 1 else 'images'}."
         )
 
     return report
@@ -1482,18 +1483,25 @@ def batch_result_dialog(result, *, decision=None, outputs=()):
     message.setVisible(bool(explanation))
 
     counts = QFormLayout()
+    counts.setFieldGrowthPolicy(QFormLayout.ExpandingFieldsGrow)
 
     for label, value in batch_result_rows(result):
         number = QLabel(f'{value:,}')
         number.setTextInteractionFlags(Qt.TextSelectableByMouse)
         counts.addRow(label + ':', number)
 
+    dialog.statistic_labels = {}
     for label, value in result.get('statistics') or ():
-        stat_label = QLabel(str(value))
+        stat_text = str(value)
+        stat_label = QLabel(stat_text)
         stat_label.setTextFormat(Qt.PlainText)
-        stat_label.setWordWrap(True)
+        stat_label.setWordWrap(len(stat_text) > 48)
+        stat_label.setSizePolicy(
+            QSizePolicy.Expanding, QSizePolicy.Preferred
+        )
         stat_label.setTextInteractionFlags(Qt.TextSelectableByMouse)
         counts.addRow(label + ':', stat_label)
+        dialog.statistic_labels[str(label)] = stat_label
 
     counts.setFormAlignment(Qt.AlignTop | Qt.AlignLeft)
     layout.addLayout(counts)
@@ -1523,28 +1531,62 @@ def batch_result_dialog(result, *, decision=None, outputs=()):
         layout.addWidget(settings_label)
         dialog.settings_label = settings_label
 
+    dialog.destinations = None
     if (
         decision is not None
         and decision.show_destinations
         and outputs
     ):
-        destinations = QPlainTextEdit()
+        from PySide6.QtCore import QSize
+
+        class _OutputsTextEdit(QPlainTextEdit):
+            def __init__(self, preferred_h, *args, **kwargs):
+                super().__init__(*args, **kwargs)
+                self._preferred_h = preferred_h
+
+            def sizeHint(self):
+                return QSize(420, self._preferred_h)
+
+            def minimumSizeHint(self):
+                # QAbstractScrollArea reports a larger minimum than its
+                # natural list height; keep one to three outputs compact.
+                return QSize(120, self.minimumHeight())
+
+        probe_edit = QPlainTextEdit()
+        line_height = probe_edit.fontMetrics().lineSpacing()
+        hbar_h = probe_edit.horizontalScrollBar().sizeHint().height()
+        frame_h = probe_edit.frameWidth() * 2
+        margin_h = int(probe_edit.document().documentMargin() * 2)
+        chrome_h = hbar_h + frame_h + margin_h + 6
+        probe_edit.deleteLater()
+
+        output_count = len(outputs)
+        visible_lines = min(8, max(1, output_count))
+        preferred_height = line_height * visible_lines + chrome_h
+        min_lines = min(3, max(1, output_count))
+        min_height = line_height * min_lines + chrome_h
+
+        destinations = _OutputsTextEdit(preferred_height)
         destinations.setReadOnly(True)
         destinations.setLineWrapMode(QPlainTextEdit.NoWrap)
         destinations.setPlainText('\n'.join(outputs))
-        line_height = destinations.fontMetrics().lineSpacing()
-        visible_lines = min(6, max(2, len(outputs)))
-        destinations.setMinimumHeight(
-            line_height * visible_lines
-            + destinations.horizontalScrollBar().sizeHint().height()
-            + destinations.frameWidth() * 2
-            + 12
-        )
-        destinations.setSizePolicy(
-            QSizePolicy.Expanding, QSizePolicy.Expanding
-        )
-        layout.addWidget(QLabel('Saved as:'))
-        layout.addWidget(destinations, 1)
+        destinations.setMinimumHeight(min_height)
+        if output_count <= 6:
+            destinations.setMaximumHeight(preferred_height + 4)
+            destinations.setSizePolicy(
+                QSizePolicy.Expanding, QSizePolicy.Preferred
+            )
+            dest_stretch = 0
+        else:
+            destinations.setSizePolicy(
+                QSizePolicy.Expanding, QSizePolicy.Expanding
+            )
+            dest_stretch = 1
+        saved_label = QLabel('Saved as:')
+        saved_label.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Maximum)
+        layout.addWidget(saved_label)
+        layout.addWidget(destinations, dest_stretch)
+        dialog.destinations = destinations
 
         output_actions = QHBoxLayout()
 
@@ -1605,6 +1647,26 @@ def batch_result_dialog(result, *, decision=None, outputs=()):
     dialog.details.hide()
     layout.addWidget(dialog.details, 1)
 
+    # Surplus height (enlarged or restored geometry) goes to expanded
+    # details first, then the scrollable output list; with neither it
+    # collects below the content instead of widening section gaps.
+    spacer_index = layout.count()
+    layout.addStretch(1)
+
+    def distribute_surplus():
+        details_open = dialog.details.isVisible()
+        has_list = dialog.destinations is not None
+        scrollable_list = has_list and len(outputs) > 6
+        layout.setStretch(
+            spacer_index,
+            0 if details_open or scrollable_list else 1,
+        )
+        if has_list:
+            layout.setStretchFactor(
+                dialog.destinations,
+                1 if (scrollable_list and not details_open) else 0,
+            )
+
     button_row = QHBoxLayout()
 
     dialog.details_button = QPushButton('Show details')
@@ -1650,6 +1712,7 @@ def batch_result_dialog(result, *, decision=None, outputs=()):
         )
         dialog.details.setVisible(opened)
         copy.setVisible(opened)
+        distribute_surplus()
         layout.invalidate()
         layout.activate()
 
@@ -1671,6 +1734,7 @@ def batch_result_dialog(result, *, decision=None, outputs=()):
     if decision is not None and decision.expand_details and details_text:
         dialog.details_button.setChecked(True)
 
+    distribute_surplus()
     dialog.ensurePolished()
     layout.activate()
     dialog.adjustSize()
