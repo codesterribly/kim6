@@ -924,20 +924,7 @@ def execute_approved_image(
                 "Decoded container differs from the approved format"
             )
 
-        stage("Inspecting original color profiles")
-        opaque_gopro = False
-
-        if approved_format == 'JPEG':
-            from kim_metadata_execution import qualify_gopro_source
-
-            opaque_gopro = qualify_gopro_source(snapshot) is not None
-
-        profiles = (
-            color_profiles(snapshot, opaque_gopro=True)
-            if opaque_gopro else color_profiles(snapshot)
-        )
-
-        def write_and_verify(reference, container=None):
+        def write_and_verify(reference, container=None, profiles=None):
             options = {}
             if container is not None and container.kind not in ('plain', 'sef'):
                 options['auxiliary'] = container
@@ -968,6 +955,9 @@ def execute_approved_image(
                 )
 
             if removed:
+                stage("Inspecting original color profiles")
+                profiles = color_profiles(snapshot)
+
                 stage("Removing approved invalidated Content Credentials")
 
                 with tempfile.TemporaryDirectory(
@@ -976,7 +966,7 @@ def execute_approved_image(
                 ) as directory:
                     reference = Path(directory) / snapshot.name
                     reference.write_bytes(reference_data)
-                    write_and_verify(reference, container)
+                    write_and_verify(reference, container, profiles)
             else:
                 write_and_verify(snapshot, container)
         else:

@@ -10,7 +10,7 @@ from kim_metadata_execution import (
     checked_metadata_tool, color_profiles, execute_metadata_batch, execute_staged_metadata,
     image_fingerprint, verify_encoded_data, verify_metadata_scope, verify_preservation, write_exiftool,
 )
-from kim_process import _apng_result, open_inspection_fd, stage
+from kim_process import _apng_result, open_inspection_fd, source_token, stage
 from kim_recipe_image import AI_TAGS, COPYRIGHT_TAGS, GPS_TAGS, copyright_settings, literal_settings
 
 
@@ -100,7 +100,10 @@ def _prepare_strip(plan, entry, snapshot, output):
             verify_metadata_scope(snapshot, output, ['-' + tag + '=' for tag in tags], removal=True)
         return mode == 'all' or changed
 
-    profiles = color_profiles(snapshot)
+    jpeg_verification = None
+    reference = snapshot
+    original_profiles = None
+    profiles = color_profiles(snapshot) if mode == 'all' else None
     coder = pixels.split(None, 1)[0].decode('ascii')
     if coder.lower() in _NATIVE_FORMATS and coder.lower() != fmt:
         raise ValueError('Image decoders disagree on the metadata container.')
@@ -132,15 +135,75 @@ def _prepare_strip(plan, entry, snapshot, output):
         scoped_assignments = {'-' + field + '=' for field in allowed}
         if not assignments or any(tag not in scoped_assignments for tag in assignments):
             raise ValueError('Invalid reviewed selective removal.')
-        write_exiftool(snapshot, output, assignments, removal=True)
-        verify_metadata_scope(snapshot, output, assignments, removal=True, encoded_format=fmt.upper())
+        if fmt == 'jpeg' and mode == 'gps' and not remove_ai:
+            from kim_metadata_execution import gps_unsigned_reference
+
+            reference = gps_unsigned_reference(
+                snapshot,
+                snapshot.with_name('unsigned' + snapshot.suffix),
+                entry,
+            )
+
+            if reference != snapshot:
+                original_profiles = color_profiles(snapshot)
+
+        write_exiftool(reference, output, assignments, removal=True)
+
+        if fmt == 'jpeg' and mode == 'gps' and not remove_ai:
+            from kim_metadata_execution import normalize_staged_gps_mpf
+
+            normalize_staged_gps_mpf(reference, output)
+
+        source_identity = source_token(snapshot.lstat())
+        output_identity = source_token(output.lstat())
+
+        if fmt == 'jpeg' and mode == 'gps' and not remove_ai:
+            from kim_metadata_execution import JPEGMetadataVerification
+
+            jpeg_verification = JPEGMetadataVerification(
+                reference, output, gps=True
+            )
+            jpeg_verification.verify_encoded()
+
+        source_profiles, output_profiles = verify_metadata_scope(
+            reference, output, assignments,
+            removal=True, encoded_format=fmt.upper(),
+            jpeg_verification=jpeg_verification,
+            capture_profiles=True,
+        )
 
     encoded_format = fmt.upper()
     if coder in _BMFF_FORMATS and encoded_format not in _BMFF_FORMATS:
         raise ValueError('Image decoders disagree on the encoded format.')
     if coder == 'TIFF' and encoded_format != 'TIFF':
         raise ValueError('The TIFF source format could not be established.')
-    verify_preservation(snapshot, output, pixels, profiles, encoded_format=encoded_format)
+    if mode == 'all':
+        verify_preservation(
+            snapshot, output, pixels, profiles,
+            encoded_format=encoded_format,
+        )
+    else:
+        stage('Verifying image and color preservation')
+        if (
+            image_fingerprint(output) != pixels
+            or output_profiles != source_profiles
+            or (
+                original_profiles is not None
+                and output_profiles != original_profiles
+            )
+        ):
+            raise ValueError(
+                'The metadata edit changed decoded pixels or color information.'
+            )
+        if jpeg_verification is not None:
+            jpeg_verification.check_identity()
+        else:
+            verify_encoded_data(snapshot, output, encoded_format)
+
+        if source_token(snapshot.lstat()) != source_identity:
+            raise ValueError('Private source changed during verification.')
+        if source_token(output.lstat()) != output_identity:
+            raise ValueError('Private output changed during verification.')
     return True
 
 
@@ -166,9 +229,6 @@ def _prepare_rights(entry, snapshot, output):
     stage('Inspecting original decoded image')
     pixels = image_fingerprint(snapshot)
 
-    stage('Inspecting original color profiles')
-    profiles = color_profiles(snapshot)
-
     coder = pixels.split(None, 1)[0].decode('ascii')
     approved = fmt.upper()
     if coder != approved and not {coder, approved} <= _BMFF_FORMATS:
@@ -179,7 +239,7 @@ def _prepare_rights(entry, snapshot, output):
 
     verify_metadata_edit(
         snapshot, output, assignments,
-        pixels, profiles,
+        pixels,
         encoded_format=approved,
     )
     return True
@@ -375,7 +435,7 @@ def resolve_rights_configuration(args):
     return config, supplied
 
 
-def run(args):
+def run(args, *, force_create=False):
     from PySide6.QtWidgets import QDialog, QInputDialog, QMessageBox
     from kim_preview import identity, logical_absolute, qt_classes
 
@@ -468,7 +528,11 @@ def run(args):
         create_only = open_settings
 
     policy = 'create'
-    if not create_only and settings['KIM_POLICY'] != 'create':
+    if (
+        not force_create
+        and not create_only
+        and settings['KIM_POLICY'] != 'create'
+    ):
         choices = ('Create separate images', 'Update selected originals')
         value, accepted = QInputDialog.getItem(None, 'KIMng - ' + title, 'Save changes',
                                                choices, editable=False)
@@ -527,6 +591,18 @@ def run(args):
         title, plan, review.excluded_entries,
         lambda **callbacks: execute_metadata(plan, original_update_authorized=overwrite, **callbacks),
     )
+
+
+def remove_gps_from_images(paths):
+    """Open the existing reviewed GPS removal workflow, create-only."""
+    if not paths:
+        return 130
+
+    args = parse_arguments([
+        'stripmeta', '--mode', 'gps', '--', *map(str, paths)
+    ])
+
+    return run(args, force_create=True)
 
 
 def main(argv=None):

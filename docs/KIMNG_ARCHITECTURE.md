@@ -2973,3 +2973,25 @@ paths MUST NOT be represented as successful publications.
 Successful derivatives with approved ancillary losses remain
 successful publications. Their completion diagnostics MUST identify
 the losses that actually occurred.
+
+### GPS metadata preservation for auxiliary JPEG containers
+
+GPS editing and GPS-only removal share auxiliary-aware JPEG preservation
+verification. Qualified JPEG derivatives must retain encoded primary image
+content, decoded pixels, ICC profiles and exact auxiliary payload bytes,
+including HDR gain maps and Motion Photo video.
+
+Extended XMP reference changes require independent validation of the primary
+reference, chunk identifiers, bounds, complete assembly and checksum.
+EXIF thumbnail relocation requires verification of the retained thumbnail.
+MPF relocation uses the existing shared relocation implementation and
+validated component boundaries rather than trusting rewritten offsets.
+
+When GPS editing invalidates recognized C2PA Content Credentials, removal
+from a derivative must be disclosed during review and authorized by the
+approved plan. Credential removal is performed on a private reference.
+Original-file credential removal is not authorized by this workflow.
+
+Unrelated metadata changes and unsupported or ambiguous container structures
+remain fail-closed. Publication must preserve the reviewed destination and
+leave the original unchanged for create-only operations.

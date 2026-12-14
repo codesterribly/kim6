@@ -471,11 +471,134 @@ def verify_descriptive_sef_metadata(before, after):
     return True
 
 
+def qualify_gps_credentials(entry, policy):
+    """Record required credential removal before final review."""
+    from kim_jpeg_descriptive import (
+        descriptive_reference, CREDENTIAL_DISCLOSURE,
+    )
+    from kim_preview import identity
+
+    source = entry["source"]
+
+    if identity(source) != entry["identity"]:
+        raise ValueError("GPS source changed before credential inspection.")
+
+    data = jpeg_preservation_data(source)
+    _, removed, _ = descriptive_reference(data, gps=True)
+
+    if identity(source) != entry["identity"]:
+        raise ValueError("GPS source changed during credential inspection.")
+
+    entry["c2pa_removed"] = bool(removed)
+
+    if removed:
+        if policy != "create":
+            raise ValueError(
+                "GPS changes requiring Content Credentials removal "
+                "must create a separate image."
+            )
+
+        entry["warnings"].append(CREDENTIAL_DISCLOSURE)
+        entry["rows"].append([
+            Path(source).name,
+            "C2PA Content Credentials",
+            "Present",
+            "Remove from new image",
+            CREDENTIAL_DISCLOSURE,
+        ])
+
+
+def gps_unsigned_reference(snapshot, reference, entry):
+    """Materialize only the credential removal authorized by review."""
+    from kim_jpeg_descriptive import descriptive_reference
+    from kim_jpeg_gainmap import scan, payload, _is_c2pa_app11
+    from kim_jpeg_webp_metadata import selective_jpeg_core
+
+    data = jpeg_preservation_data(snapshot)
+    unsigned, removed, qualified = descriptive_reference(
+        data, gps=True
+    )
+
+    if bool(removed) != entry.get("c2pa_removed", False):
+        raise ValueError(
+            "GPS credential removal differs from the approved review."
+        )
+
+    if not removed:
+        return Path(snapshot)
+
+    if entry["publication"] != "create":
+        raise ValueError(
+            "Content Credentials removal requires create-only publication."
+        )
+
+    original_end, _ = scan(data)
+
+    if selective_jpeg_core(
+        data[:original_end]
+    ) != selective_jpeg_core(unsigned[:qualified.end]):
+        raise ValueError(
+            "Credential removal changed encoded image or color data."
+        )
+
+    if data[original_end:] != unsigned[qualified.end:]:
+        raise ValueError(
+            "Credential removal changed auxiliary resources."
+        )
+
+    if any(
+        segment.marker == 0xeb
+        and _is_c2pa_app11(payload(unsigned, segment))
+        for segment in qualified.segments
+    ):
+        raise ValueError("Content Credentials remain in the reference.")
+
+    reference = Path(reference)
+
+    with reference.open("xb") as stream:
+        stream.write(unsigned)
+
+    return reference
+
+
+def normalize_staged_gps_mpf(reference, output):
+    """Relocate MPF references after verified GPS staging."""
+    from kim_jpeg_descriptive import (
+        inspect, relocate_mpf, verify_gps,
+    )
+    from kim_jpeg_gainmap import scan
+
+    source = jpeg_preservation_data(reference)
+    qualified = inspect(source, gps=True)
+
+    if not qualified.index:
+        return False
+
+    staged = jpeg_preservation_data(output)
+    staged_end, _ = scan(staged)
+
+    if source[qualified.end:] != staged[staged_end:]:
+        raise ValueError("GPS staging changed JPEG auxiliary bytes.")
+
+    normalized = relocate_mpf(staged, qualified)
+
+    verify_gps(source, normalized)
+
+    if normalized == staged:
+        return False
+
+    Path(output).write_bytes(normalized)
+    return True
+
+
 class JPEGMetadataVerification:
     """Transaction-local verification of private staged JPEGs."""
 
-    def __init__(self, before, after, *, descriptive_edits=None):
+    def __init__(self, before, after, *, descriptive_edits=None,
+                 gps=False):
         self.descriptive_edits = descriptive_edits
+        self.gps = gps
+        self._xmp_observations = None
         self.mpf_relocations = {}
         self.before = Path(before)
         self.after = Path(after)
@@ -518,7 +641,13 @@ class JPEGMetadataVerification:
         if self.encoded_verified:
             return
 
-        if self.descriptive_edits is not None:
+        if self.gps:
+            from kim_jpeg_descriptive import verify_gps
+
+            self.mpf_relocations = verify_gps(
+                self.original, self.updated
+            )
+        elif self.descriptive_edits is not None:
             from kim_jpeg_descriptive import verify
 
             self.descriptive_sef, self.mpf_relocations = verify(
@@ -546,6 +675,96 @@ class JPEGMetadataVerification:
 
         self.check_identity()
         self.encoded_verified = True
+
+    def verified_xmp_observations(self):
+        """Return independently validated structural XMP observations."""
+        from kim_jpeg_gainmap import (
+            scan, locate, payload, XMP, XMPMETA, xml_root,
+            _validate_extended_xmp, extended_xmp_guid,
+        )
+
+        self.check_identity()
+
+        if self._xmp_observations is None:
+            observations = []
+
+            for data in (self.original, self.updated):
+                _, segments = scan(data)
+                packet = payload(
+                    data, locate(data, segments, 0xe1, XMP), XMP
+                )
+                extension = _validate_extended_xmp(data, segments)
+                guid = None
+                toolkit = None
+
+                if packet:
+                    toolkit = xml_root(packet).get(
+                        XMPMETA + "xmptk"
+                    )
+
+                    if b"HasExtendedXMP" in packet:
+                        if extension is None:
+                            raise ValueError(
+                                "Missing referenced Extended XMP."
+                            )
+                        guid = extended_xmp_guid(packet).decode("ascii")
+
+                observations.append((guid, toolkit))
+
+            self._xmp_observations = tuple(observations)
+
+        self.check_identity()
+        return self._xmp_observations
+
+    def permits_xmp_bookkeeping(self, key, previous, current):
+        """Permit only exact, independently observed packet bookkeeping."""
+        if not self.gps:
+            return False
+
+        parts = key.split(":")
+        name = parts[-1]
+
+        is_guid = (
+            name == "HasExtendedXMP"
+            and "XMP-xmpNote" in parts[:-1]
+        )
+        is_toolkit = (
+            name == "XMPToolkit"
+            and "XMP-x" in parts[:-1]
+        )
+
+        if not (is_guid or is_toolkit):
+            return False
+
+        def singleton(value):
+            if isinstance(value, list):
+                return value[0] if len(value) == 1 else None
+            return value
+
+        old = singleton(previous)
+        new = singleton(current)
+
+        if not isinstance(old, str) or not isinstance(new, str):
+            return False
+
+        original, updated = self.verified_xmp_observations()
+
+        if is_guid:
+            return (
+                original[0] is not None
+                and updated[0] is not None
+                and old.upper() == original[0]
+                and new.upper() == updated[0]
+            )
+
+        return (
+            old == original[1]
+            and new == updated[1]
+            and re.fullmatch(
+                r"Image::ExifTool [0-9]+(?:[.][0-9]+)+",
+                new,
+            ) is not None
+        )
 
     def verify_thumbnail(self):
         from kim_jpeg_webp_metadata import (
@@ -730,7 +949,7 @@ def validate_iptc_encoding(snapshot, edits):
 def verify_metadata_scope(
     snapshot, output, assignments, *,
     removal=False, encoded_format='', jpeg_verification=None,
-    decoded_only=False, capture_output_profiles=False,
+    decoded_only=False, capture_profiles=False,
 ):
     """Compare qualified embedded representations before releasing a private stage."""
     from collections import defaultdict
@@ -749,7 +968,7 @@ def verify_metadata_scope(
         tags = ['-api', 'StructFormat=JSONQ',
                 '-G0:1:4', '-b', '-u', '-all:all',
                 '-XMP:*', '-MakerNotes']
-        if capture_output_profiles and is_output:
+        if capture_profiles:
             tags.append('-ICC_Profile')
 
         fields = embedded_fields(
@@ -823,14 +1042,14 @@ def verify_metadata_scope(
 
         profiles = (
             _observed_color_profiles(fields)
-            if capture_output_profiles and is_output
+            if capture_profiles
             else None
         )
 
         for key, value in fields:
             parts = key.split(':')
             group, name = parts[0], parts[-1]
-            if capture_output_profiles and name == 'ICC_Profile':
+            if capture_profiles and name == 'ICC_Profile':
                 continue
             if group in ('Composite', 'ExifTool') or parts[:2] == ['File', 'System']:
                 continue
@@ -887,7 +1106,7 @@ def verify_metadata_scope(
                 return field
         return None
 
-    before, _ = inventory(snapshot)
+    before, source_profiles = inventory(snapshot)
     after, output_profiles = inventory(output)
 
     if encoded_format == 'JPEG':
@@ -1141,6 +1360,14 @@ def verify_metadata_scope(
                 continue
 
             if previous != current:
+                if (
+                    jpeg_verification is not None
+                    and jpeg_verification.permits_xmp_bookkeeping(
+                        key, previous, current
+                    )
+                ):
+                    continue
+
                 if jpeg_verification and key in jpeg_verification.mpf_relocations:
                     old, new = jpeg_verification.mpf_relocations[key]
                     if previous in ([old], [str(old)]) and current in ([new], [str(new)]):
@@ -1231,7 +1458,10 @@ def verify_metadata_scope(
             verified.add(field)
     if not removal and any(value and field not in verified for field, value in edits.items()):
         raise ValueError('A requested metadata assignment was not verified.')
-    return output_profiles
+    return (
+        (source_profiles, output_profiles)
+        if capture_profiles else None
+    )
 
 
 def write_exiftool(snapshot, output, assignments, *, auxiliary=None, removal=False):
@@ -1304,7 +1534,7 @@ def verify_preservation(snapshot, output, pixels, profiles, *, encoded_format=No
 
 
 def verify_metadata_edit(
-    snapshot, output, assignments, pixels, profiles, *,
+    snapshot, output, assignments, pixels, profiles=None, *,
     encoded_format, decoded_only=False, descriptive=False,
 ):
     """Verify reviewed assignments and image preservation."""
@@ -1324,15 +1554,16 @@ def verify_metadata_edit(
         jpeg.verify_encoded()
 
     stage("Verifying reviewed metadata assignments")
+    source_identity = source_token(Path(snapshot).lstat())
     output_identity = source_token(Path(output).lstat())
-    output_profiles = verify_metadata_scope(
+    source_profiles, output_profiles = verify_metadata_scope(
         snapshot,
         output,
         assignments,
         encoded_format=encoded_format,
         jpeg_verification=jpeg,
         decoded_only=decoded_only,
-        capture_output_profiles=True,
+        capture_profiles=True,
     )
 
     stage("Verifying decoded image content")
@@ -1345,7 +1576,10 @@ def verify_metadata_edit(
 
     stage("Verifying embedded color profiles")
 
-    if output_profiles != profiles:
+    if (
+        output_profiles != source_profiles
+        or (profiles is not None and source_profiles != profiles)
+    ):
         raise ValueError(
             "The metadata edit changed embedded color profiles."
         )
@@ -1357,6 +1591,8 @@ def verify_metadata_edit(
         verify_encoded_data(
             snapshot, output, encoded_format
         )
+    if source_token(Path(snapshot).lstat()) != source_identity:
+        raise ValueError("Private source changed during verification.")
     if source_token(Path(output).lstat()) != output_identity:
         raise ValueError("Private output changed during verification.")
 

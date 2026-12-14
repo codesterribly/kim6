@@ -250,6 +250,12 @@ def removal_plan(entry, config):
         if not entry['args']:
             entry['status'] = 'skip'
             entry['skip_reason'] = 'No matching recognized metadata.'
+        elif mode == 'gps' and not do_ai and entry['metadata_format'] == 'jpeg':
+            from kim_metadata_execution import qualify_gps_credentials
+
+            # Removal qualification runs before destination allocation.
+            # Execution separately enforces create-only publication.
+            qualify_gps_credentials(entry, 'create')
 
 
 

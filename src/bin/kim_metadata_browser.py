@@ -1601,6 +1601,16 @@ class OverviewPresentation:
 
                 camera_location_shown = True
 
+            remove_button = gps_removal_button(
+                owner, camera_context
+            )
+
+            if remove_button is not None:
+                self._location_header.insertWidget(
+                    self._location_header.count() - 1,
+                    remove_button,
+                )
+
         if not camera_location_shown:
             self._section_heading('Camera GPS location', first=section is None)
             card = QWidget()
@@ -1609,11 +1619,42 @@ class OverviewPresentation:
             from kim_location_ui import position_text
             text = position_text(context.position) if context.position is not None else 'No verified embedded camera coordinates in this view.'
             row.addWidget(self._content_label('GPS location · ' + text), 1)
-            add_field_controls(row, action_owner(self), context)
+            owner = action_owner(self)
+            add_field_controls(row, owner, context)
+
+            remove_button = gps_removal_button(owner, context)
+
+            if remove_button is not None:
+                row.addWidget(remove_button)
+
             self._overview_section.add_field(card, True)
         if section is None:
             self.overview_layout.addWidget(self._subdued_label('No configured metadata values are present.'))
         self.overview_layout.addStretch(1)
+
+
+def gps_removal_button(owner, context):
+    """Create a Browser-only reviewed GPS removal control."""
+    handler = getattr(owner, 'remove_gps_from_browser', None)
+
+    if not callable(handler) or context.position is None:
+        return None
+
+    button = QToolButton()
+    button.setObjectName("removeGpsMetadata")
+    button.setText("Remove GPS metadata…")
+    button.setIcon(QIcon.fromTheme("edit-clear"))
+    button.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+    button.setAutoRaise(False)
+    button.setToolTip(
+        "Remove GPS metadata using Review Changes. "
+        "Originals remain untouched."
+    )
+    button.clicked.connect(
+        lambda checked=False, target=context.path: handler(target)
+    )
+
+    return button
 
 
 class MetadataOverview(QWidget, OverviewPresentation):
@@ -3039,6 +3080,24 @@ class MetadataBrowser(QMainWindow, OverviewPresentation, ListThumbnails):
 
         if len(actions) > 1:
             dispatch(self, context, actions[1])
+
+    def remove_gps_from_browser(self, path):
+        """Run reviewed removal for the currently inspected image."""
+        if getattr(self, '_closing', False):
+            return
+
+        if not path or path != self._current_path():
+            return
+
+        try:
+            from kim_metadata_workflow import remove_gps_from_images
+
+            remove_gps_from_images([path])
+
+        except (ImportError, OSError, RuntimeError, ValueError) as exc:
+            QMessageBox.warning(
+                self, "Remove GPS metadata", str(exc)
+            )
 
     def view_gps_on_map(self):
         """Open the existing read-only GPS report for the current image."""

@@ -64,7 +64,7 @@ class ICCConsolidationTests(unittest.TestCase):
             approved_seal=contract.seal,
         )
 
-    def test_output_icc_uses_metadata_inspection_process(self):
+    def test_both_icc_observations_use_metadata_inspection_processes(self):
         contract = self.contract()
         calls = []
         reader = kim_metadata_reader.run_process
@@ -81,7 +81,16 @@ class ICCConsolidationTests(unittest.TestCase):
              patch.object(kim_metadata_execution, 'run_process', count(execution)):
             self.assertTrue(self.execute(contract))
 
-        self.assertEqual(len(calls), 4)
+        self.assertEqual(len(calls), 3)
+        combined = [
+            args for args in calls
+            if '-ICC_Profile' in args and '-all:all' in args
+        ]
+        self.assertEqual(len(combined), 2)
+        self.assertFalse(any(
+            '-ICC_Profile' in args and '-all:all' not in args
+            for args in calls
+        ))
         self.assertEqual(
             color_profiles(self.source),
             color_profiles(Path(contract.images[0].output.path)),
@@ -228,6 +237,42 @@ class ICCConsolidationTests(unittest.TestCase):
         with inspection_context(progress=on_stage):
             with self.assertRaisesRegex(ValueError, 'color|profile|changed'):
                 self.execute(contract)
+        self.assertTrue(changed)
+        self.assertFalse(Path(contract.images[0].output.path).exists())
+
+    def test_source_profile_change_after_inventory_is_rejected(self):
+        webp = self.root / 'source.webp'
+        subprocess.run(
+            [self.magick, str(self.source), str(webp)],
+            check=True, capture_output=True, timeout=15,
+        )
+        subprocess.run(
+            [self.exiftool, '-overwrite_original',
+             '-XMP-dc:Title=Existing title', str(webp)],
+            check=True, capture_output=True, timeout=15,
+        )
+        self.source = webp
+        self.assertTrue(color_profiles(self.source))
+        contract = self.contract('caption')
+        changed = []
+
+        def on_stage(label):
+            if label != 'Verifying embedded color profiles':
+                return
+            snapshot, = self.output_dir.glob('.kimng-stage.*/source.webp')
+            subprocess.run(
+                [self.exiftool, '-overwrite_original',
+                 '-ICC_Profile=', str(snapshot)],
+                check=True, capture_output=True, timeout=15,
+            )
+            changed.append(True)
+
+        with inspection_context(progress=on_stage):
+            with self.assertRaisesRegex(
+                ValueError, 'Private source changed during verification'
+            ):
+                self.execute(contract)
+
         self.assertTrue(changed)
         self.assertFalse(Path(contract.images[0].output.path).exists())
 

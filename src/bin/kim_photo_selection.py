@@ -1000,9 +1000,15 @@ class ImageList(QWidget):
         header.setSectionResizeMode(0, QHeaderView.Stretch)
         header.setSectionResizeMode(1, QHeaderView.Interactive)
 
-        default_width = (
-            self.fontMetrics().horizontalAdvance('GPS data exists') + 24
-        )
+        default_width = max(
+            self.fontMetrics().horizontalAdvance(label)
+            for label in (
+                'GPS data exists',
+                'GPS change pending',
+                'Replace existing GPS',
+                'No GPS data',
+            )
+        ) + 24
 
         try:
             width = int(
@@ -1012,7 +1018,7 @@ class ImageList(QWidget):
             width = default_width
 
         self.table.setColumnWidth(
-            1, max(100, min(280, width))
+            1, max(default_width, width)
         )
 
         self.controls = ReviewTableControls(

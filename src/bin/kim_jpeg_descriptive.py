@@ -33,11 +33,11 @@ def validate_image(data, segments):
                 raise ValueError('Unsupported JPEG APP11/JUMBF structure.')
 
 
-def validate_extension(data, segments, packet):
+def validate_extension(data, segments, packet, *, gps=False):
     extension = jpeg._validate_extended_xmp(data, segments)
     if packet and b'HasExtendedXMP' in packet and extension is None:
         raise ValueError('Missing referenced Extended XMP packet.')
-    if extension is not None:
+    if extension is not None and not gps:
         # The writer edits the main packet only. Do not introduce a second
         # representation of a descriptive field held in the extension.
         editable = ('{http://purl.org/dc/elements/1.1/}',
@@ -48,7 +48,45 @@ def validate_extension(data, segments, packet):
     return extension is not None
 
 
-def inspect(data):
+def inspect_descriptive_thumbnail(data, end, segments, index):
+    """Qualify an aligned, opaque large-thumbnail MPF representation."""
+    _, base, _, primary, secondary, _ = index
+
+    start = base + secondary[2]
+    stop = start + secondary[1]
+
+    if (
+        primary[1] != end
+        or start < end
+        or secondary[1] <= 0
+        or stop != len(data)
+        or start % 512
+        or start - end >= 512
+    ):
+        raise ValueError(
+            "Descriptive MPF references disagree with JPEG boundaries."
+        )
+
+    # The alignment gap is opaque camera data, not disposable padding.
+    # The complete suffix is compared byte-for-byte during verification.
+    secondary_data = data[start:stop]
+    secondary_end, secondary_segments = jpeg.scan(secondary_data)
+
+    if secondary_end != len(secondary_data):
+        raise ValueError("Descriptive MPF secondary JPEG length is invalid.")
+
+    validate_image(secondary_data, secondary_segments)
+
+    if (
+        jpeg.locate(secondary_data, secondary_segments, 0xe2, jpeg.MPF)
+        or jpeg.locate(secondary_data, secondary_segments, 0xe2, jpeg.ISO)
+    ):
+        raise ValueError("Nested auxiliary JPEG representation is unsupported.")
+
+    return Inspection(end, segments, "descriptive-thumbnail", index=index)
+
+
+def inspect(data, *, gps=False):
     end, segments = jpeg.scan(data)
     validate_image(data, segments)
     packet = jpeg.payload(data, jpeg.locate(data, segments, 0xe1, jpeg.XMP), jpeg.XMP)
@@ -68,7 +106,34 @@ def inspect(data):
         names = {name for node in root.iter() for name in (node.tag, *node.attrib)}
         if names & {jpeg.GCAMERA + 'MotionPhoto', jpeg.HDR + 'Version'}:
             raise ValueError('JPEG auxiliary metadata has no component directory or MPF reference.')
-    extended = validate_extension(data, segments, packet)
+    extended = validate_extension(data, segments, packet, gps=gps)
+
+    if mpf and not (iso or directory or legacy):
+        try:
+            index = jpeg._mp_index_with_offset(
+                data, segments, descriptive_thumbnail=True,
+            )
+        except jpeg.GainMapError:
+            pass
+        else:
+            if packet:
+                root = jpeg.xml_root(packet)
+                names = {
+                    name for node in root.iter()
+                    for name in (node.tag, *node.attrib)
+                }
+                if names & {
+                    jpeg.GCAMERA + 'MotionPhoto',
+                    jpeg.HDR + 'Version',
+                }:
+                    raise ValueError(
+                        "Conflicting auxiliary JPEG declarations."
+                    )
+
+            return inspect_descriptive_thumbnail(
+                data, end, segments, index,
+            )
+
     if end == len(data) and not (mpf or iso or directory or legacy):
         return Inspection(end, segments, 'extended' if extended else 'plain')
 
@@ -104,7 +169,7 @@ CREDENTIAL_COMPLETION_NOTICE = (
 )
 
 
-def descriptive_reference(data):
+def descriptive_reference(data, *, gps=False):
     """Return a qualified reference and the required credential loss.
 
     The only permitted preparatory changes are removal of recognized
@@ -114,7 +179,7 @@ def descriptive_reference(data):
     unsigned, removed = jpeg.remove_primary_c2pa(data, segments)
 
     if not removed:
-        return data, False, inspect(data)
+        return data, False, inspect(data, gps=gps)
 
     mpf = jpeg.locate(data, segments, 0xe2, jpeg.MPF)
 
@@ -131,7 +196,7 @@ def descriptive_reference(data):
         original = Inspection(end, segments, "plain")
 
     unsigned = relocate_mpf(unsigned, original)
-    qualified = inspect(unsigned)
+    qualified = inspect(unsigned, gps=gps)
 
     if data[end:] != unsigned[qualified.end:]:
         raise ValueError("Credential removal changed JPEG auxiliary bytes.")
@@ -202,13 +267,57 @@ def verify(before, after, edits):
     return original.kind == 'sef', relocations
 
 
+def verify_gps(before, after):
+    """Verify GPS-only JPEG container preservation independently."""
+    original = inspect(before, gps=True)
+    updated = inspect(after, gps=True)
+
+    if (
+        original.kind != updated.kind
+        or before[original.end:] != after[updated.end:]
+    ):
+        raise ValueError("GPS staging changed JPEG auxiliary payloads.")
+
+    if original.layout and replace(
+        original.layout, primary=updated.layout.primary
+    ) != updated.layout:
+        raise ValueError("GPS staging changed JPEG auxiliary boundaries.")
+
+    editable = (
+        (0xe1, b"Exif\x00\x00"),
+        (0xe1, jpeg.XMP),
+        (0xe1, jpeg.EXTENDED_XMP),
+    )
+
+    if primary_core(
+        before, original, editable
+    ) != primary_core(after, updated, editable):
+        raise ValueError(
+            "GPS staging changed encoded JPEG or protected metadata."
+        )
+
+    relocations = {}
+    if original.index:
+        relocations["MPF:MPImage2:MPImageStart"] = (
+            original.index[1] + original.index[4][2],
+            updated.index[1] + updated.index[4][2],
+        )
+        relocations["MPF:MPImage1:Copy1:MPImageLength"] = (
+            original.index[3][1], updated.end,
+        )
+
+    return relocations
+
+
 def relocate_mpf(data, source):
     """Bind the two mutable MPF words to the preserved auxiliary layout."""
     if not source.index:
         return data
     end, segments = jpeg.scan(data)
     _, base, order, _, _, entry = jpeg._mp_index_with_offset(
-        data, segments, gopro_thumbnail=source.kind == 'gopro',
+        data, segments,
+        gopro_thumbnail=source.kind == 'gopro',
+        descriptive_thumbnail=source.kind == 'descriptive-thumbnail',
     )
     original_start = source.index[1] + source.index[4][2]
     result = bytearray(data)
@@ -238,6 +347,24 @@ def write_primary_xmp(data, info, arguments, directory, run):
         reference = (b'<rdf:Description rdf:about="" xmlns:n="http://ns.adobe.com/xmp/note/"'
                      b' n:HasExtendedXMP="' + guid + b'"/>')
         written = written.replace(close, reference + close)
+    if info.kind == "descriptive-thumbnail":
+        # Preserve the observed secondary-image alignment without
+        # adding, deleting or interpreting opaque inter-image bytes.
+        padding = (len(packet) - len(written)) % 512
+
+        if padding:
+            marker = b'<?xpacket end='
+            position = written.rfind(marker)
+
+            if position < 0:
+                position = len(written)
+
+            written = (
+                written[:position]
+                + b' ' * padding
+                + written[position:]
+            )
+
     size = len(jpeg.XMP) + len(written) + 2
     if size > 65535:
         raise ValueError('Edited primary XMP exceeds JPEG segment capacity.')

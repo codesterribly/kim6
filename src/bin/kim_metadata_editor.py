@@ -954,8 +954,7 @@ class ReviewDialog(QDialog):
         self.summary.setStyleSheet("padding: 8px; border: 1px solid palette(mid); border-radius: 4px;")
         layout.addWidget(self.summary)
         self.copy_notice = QLabel(
-            "Create new files only. Original images and existing files "
-            "will not be overwritten."
+            "Originals untouched. New files only."
             if execution_contract is not None
             else "Read-only plan. No images, copies, or sidecars will be created."
         )
@@ -963,9 +962,11 @@ class ReviewDialog(QDialog):
         layout.addWidget(self.copy_notice)
 
         if partial_images:
-            from kim_jpeg_descriptive import CREDENTIAL_DISCLOSURE
-
-            preservation_notice = QLabel(CREDENTIAL_DISCLOSURE)
+            preservation_notice = QLabel(
+                f"{len(partial_images)} "
+                f"{'image' if len(partial_images) == 1 else 'images'}: "
+                "C2PA Content Credentials will be removed from new files."
+            )
             preservation_notice.setWordWrap(True)
             layout.addWidget(preservation_notice)
 
@@ -1072,6 +1073,9 @@ class ReviewDialog(QDialog):
                  "Your proposed changes remain in the Editor."
         )
         self.writing_notice.setWordWrap(True)
+        self.writing_notice.setVisible(
+            execution_contract is None
+        )
         layout.addWidget(self.writing_notice)
 
         self.exclusion_confirm = QCheckBox(
@@ -1292,7 +1296,24 @@ class ReviewDialog(QDialog):
                 else "Preview only. No output will be created."
             )
             self.source_label.clear()
-            self.technical.setPlainText(f"Full path: {row.get('path', '')}" if isinstance(row, dict) else "")
+            technical = [
+                f"Full path: {row.get('path', '')}"
+                if isinstance(row, dict) else "",
+                self.copy_notice.text(),
+            ]
+
+            if self.execution_contract is not None:
+                technical.append(
+                    "Only qualified embedded descriptive metadata "
+                    "changes will be written."
+                )
+
+            if warnings:
+                technical.extend(warnings)
+
+            self.technical.setPlainText(
+                "\n".join(filter(None, technical))
+            )
             return
         self.detail_heading.setText(f"{row['field']} · {row['operation']}")
         status = row.get("status", "unchanged")
@@ -1328,6 +1349,29 @@ class ReviewDialog(QDialog):
                              f"Provenance: {detail['sources']}\nTargets: {detail['targets']}\n{detail['warning']}")
         if row.get('warning'):
             technical.append('Warnings and blocked reasons: ' + row['warning'])
+
+        technical.append(self.copy_notice.text())
+
+        if self.execution_contract is not None:
+            technical.append(
+                "Only qualified embedded descriptive metadata "
+                "changes will be written."
+            )
+
+        parent_item = item.parent()
+
+        if parent_item is not None:
+            warnings = tuple(dict.fromkeys(
+                value["preservation_warning"]
+                for value in (
+                    parent_item.child(i).data(0, Qt.UserRole)
+                    for i in range(parent_item.childCount())
+                )
+                if isinstance(value, dict)
+                and value.get("preservation_warning")
+            ))
+            technical.extend(warnings)
+
         self.technical.setPlainText("\n".join(technical))
 
 

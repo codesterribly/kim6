@@ -176,7 +176,16 @@ def gps_metadata_changes(entry, raw):
     """Explain existing planned actions. Never decides whether an image is a no-op."""
     approved = entry.get('approved_location'); info = entry.get('location_before')
     if entry['status'] != 'change' or not approved or not info: return []
-    removed = {key.split(':')[-1] for key in entry.get('removed_fields', [])}
+    existing = {
+        key.split(':')[-1]
+        for key in info.get('gps', {})
+    }
+
+    removed = {
+        key.split(':')[-1]
+        for key in entry.get('removed_fields', [])
+        if key.split(':')[-1] in existing
+    }
     changes = []
     if info['position'] is None: changes.append('Set camera GPS coordinates')
     elif not same_position(info['position'], approved['position']): changes.append('Replace camera coordinates')

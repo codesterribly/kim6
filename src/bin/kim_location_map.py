@@ -339,6 +339,7 @@ class TileMap(QWidget):
     def __init__(self, parent=None, interactive=False, units='metric', persistent=True):
         super().__init__(parent)
         self.interactive = interactive; self.units = units; self.zoom = 13
+        self.selection_available = True
         self.selected = None; self.centre = world_point([0, 0], self.zoom)
         self.empty_text = 'No camera coordinates recorded'; self.drag_origin = None; self.dragged = False
         self.store = tile_store() if persistent else TileStore(self, persistent=False)
@@ -350,16 +351,46 @@ class TileMap(QWidget):
         self.fetch_timer.timeout.connect(self.publish_view)
         if interactive: self.zoom = 2; self.centre = world_point([0, 0], self.zoom)
 
+    def set_interactive(self, enabled):
+        enabled = bool(enabled)
+
+        if enabled == self.interactive:
+            return
+
+        self.interactive = enabled
+
+        self.setAccessibleName(
+            'Location map. Arrow keys pan; plus and minus zoom.'
+            + (' Space selects the center.' if enabled else '')
+        )
+
+        self.update()
+        self.fetch_timer.start()
+
     def set_position(self, position, empty_text='No camera coordinates recorded'):
         value = None if position is None else [coordinate(position[0], None, True), coordinate(position[1], None, False)]
         if value != self.selected:
-            self.store.release(self)
-            self.selected = value
-            if value is not None:
-                if not self.interactive:
-                    self.zoom = 13
+            # Ignore insignificant coordinate serialization differences.
+            # GPS drafts store decimal text at twelve decimal places.
+            if (
+                self.interactive
+                and value is not None
+                and self.selected is not None
+                and all(
+                    abs(a - b) <= 1e-10
+                    for a, b in zip(value, self.selected)
+                )
+            ):
+                value = self.selected
 
-                self.centre = world_point(value, self.zoom)
+            if value != self.selected:
+                self.store.release(self)
+                self.selected = value
+                if value is not None:
+                    if not self.interactive:
+                        self.zoom = 13
+
+                    self.centre = world_point(value, self.zoom)
             debug_map('position', coordinates=value, zoom=self.zoom, projected_center=[self.centre.x(), self.centre.y()])
         self.empty_text = empty_text; self.update(); self.fetch_timer.start()
         if value is None and not self.interactive: self.store.release(self)
@@ -407,7 +438,7 @@ class TileMap(QWidget):
             painter.drawLine(point + QPointF(-16, 0), point + QPointF(16, 0)); painter.drawLine(point + QPointF(0, -16), point + QPointF(0, 16))
         if self.interactive:
             # The map center is a navigation guide, not the
-            # selected GPS point. A click sets the selected point.
+            # selected GPS point. Assignment requires an explicit action.
             painter.setRenderHint(QPainter.Antialiasing)
             center = QPointF(
                 self.width() / 2,
@@ -487,14 +518,41 @@ class TileMap(QWidget):
             self.last_drag = event.position()
 
     def select_at(self, point):
-        if not self.interactive: return
+        if not self.interactive or not self.selection_available:
+            return
         self.selected = geographic_point(self.centre + point - QPointF(self.width()/2, self.height()/2), self.zoom)
         self.position_changed.emit(list(self.selected)); self.update(); self.fetch_timer.start()
 
     def mouseReleaseEvent(self, event):
         if event.button() == Qt.LeftButton and self.drag_origin is not None:
-            if not self.dragged: self.select_at(event.position())
-            self.drag_origin = None; self.setCursor(Qt.OpenHandCursor); self.update()
+            if not self.dragged and self.interactive:
+                # Navigation only. Never assign coordinates here.
+                self.centre += (
+                    event.position()
+                    - QPointF(self.width()/2, self.height()/2)
+                )
+                self.reposition()
+
+            self.drag_origin = None
+            self.setCursor(Qt.OpenHandCursor)
+            self.update()
+
+    def mouseDoubleClickEvent(self, event):
+        if event.button() == Qt.LeftButton:
+            # Suppress the release following a double-click.
+            self.drag_origin = None
+            self.dragged = False
+            self.setCursor(Qt.OpenHandCursor)
+            self.zoom_by(1, event.position())
+            event.accept()
+        else:
+            super().mouseDoubleClickEvent(event)
+
+    def select_center(self):
+        if self.interactive:
+            self.select_at(
+                QPointF(self.width()/2, self.height()/2)
+            )
 
     def keyPressEvent(self, event):
         directions = {Qt.Key_Left: (-80, 0), Qt.Key_Right: (80, 0), Qt.Key_Up: (0, -80), Qt.Key_Down: (0, 80)}
@@ -502,7 +560,7 @@ class TileMap(QWidget):
             x, y = directions[event.key()]; self.centre += QPointF(x, y); self.reposition()
         elif event.key() in (Qt.Key_Plus, Qt.Key_Equal): self.zoom_by(1)
         elif event.key() == Qt.Key_Minus: self.zoom_by(-1)
-        elif event.key() == Qt.Key_Space and self.interactive: self.select_at(QPointF(self.width()/2, self.height()/2))
+        elif event.key() == Qt.Key_Space and self.interactive: self.select_center()
         else: super().keyPressEvent(event)
 
     def stop_requests(self):
@@ -563,6 +621,21 @@ class LocationMap(QWidget):
         self.retry_button = retry
         self.center_button = centre
 
+        self.set_gps_point = QPushButton(
+            QIcon.fromTheme('mark-location'),
+            'Set GPS point',
+        )
+        self.set_gps_point.setAutoDefault(False)
+        self.set_gps_point.setToolTip(
+            'Assign the coordinates under the center crosshair. '
+            'The image is not modified until changes are reviewed and applied.'
+        )
+        self.set_gps_point.clicked.connect(
+            self.canvas.select_center
+        )
+        row.addWidget(self.set_gps_point)
+        self.set_gps_point.setVisible(interactive)
+
         if self.compact:
             centre.hide()
             retry.hide()
@@ -603,9 +676,14 @@ class LocationMap(QWidget):
         if self.canvas.selected is None and not self.canvas.interactive: text = self.canvas.empty_text
         elif not self.store.enabled:
             text = ('Online maps are off in KIMng Settings. The coordinate marker remains available.' if self.store.persistent else
-                    'Click to select coordinates. Enable maps for geographic imagery in this session; no settings or disk cache are saved.')
+                    'Set GPS point assigns the center coordinates. Enable maps for geographic imagery in this session; no settings or disk cache are saved.')
         elif has_failure: text = MAP_FAILURE_TEXT
         elif self.store.active: text = 'Loading geographic imagery…'
+        elif self.canvas.interactive:
+            text = (
+                'Drag or click to position the crosshair. '
+                'Double-click to zoom. Set GPS point or press Space to assign.'
+            )
         else: text = 'Drag or use arrow keys to pan.'
         for button in self.zoom_buttons:
             button.setEnabled(has_position)
@@ -614,12 +692,37 @@ class LocationMap(QWidget):
             self.canvas.selected is not None
         )
 
+        self.set_gps_point.setVisible(
+            self.canvas.interactive and not self.compact
+        )
+        self.set_gps_point.setEnabled(
+            self.canvas.interactive
+            and self.canvas.selection_available
+        )
+
         self.retry_button.setEnabled(has_failure)
 
         # The empty canvas already explains the missing GPS
         # position. Do not repeat that explanation below it.
         if not has_position:
             text = ''
+
+        if self.canvas.interactive:
+            # Loading and ready messages must occupy the same space.
+            # Otherwise the map canvas changes height during tile updates.
+            if not has_failure:
+                text = (
+                    'Drag to pan. Double-click to zoom. '
+                    'Set GPS point or press Space to assign.'
+                )
+
+            lines = 3
+            height = self.status.fontMetrics().lineSpacing() * lines
+            self.status.setMinimumHeight(height)
+            self.status.setMaximumHeight(height)
+        else:
+            self.status.setMinimumHeight(0)
+            self.status.setMaximumHeight(16777215)
 
         self.status.setText(text); self.status.setToolTip(text)
         self.status.setVisible(bool(text))
@@ -658,10 +761,9 @@ def choose_location(parent, initial=None, units='metric'):
         dialog.resize(min(800, available.width()*9//10), min(680, available.height()*9//10))
         layout = QVBoxLayout(dialog)
         help_label = QLabel(
-            'Click a location to place the selection marker. '
-            'Drag to pan the map. The center crosshair is a '
-            'navigation guide, not the selected location. '
-            'Press Space to select the center.'
+            'Navigate to the desired location using the center crosshair. '
+            'Drag to pan or double-click to zoom. '
+            'Click Set GPS point or press Space to assign the location.'
         )
         help_label.setWordWrap(True); layout.addWidget(help_label)
         map_view = LocationMap(dialog, interactive=True, units=units); layout.addWidget(map_view, 1)

@@ -1242,6 +1242,15 @@ def build_plan(kind, policy, files, config, seeds=None, progress=lambda *_: None
                 entry['removed_fields'] = changes['removed_fields']
                 entry['warnings'].extend(changes['warnings'])
                 if changes['noop']: entry['status'] = 'skip'
+
+                if (
+                    entry['status'] == 'change'
+                    and Path(path).suffix.lower() in ('.jpg', '.jpeg', '.jpe')
+                ):
+                    from kim_metadata_execution import qualify_gps_credentials
+
+                    qualify_gps_credentials(entry, policy)
+
                 candidate = seeds[index] if seeds else path
                 target = allocate(path, candidate, policy, reserved, '-')
                 if policy == 'create' and target == path: raise ValueError('Create policy cannot replace an original')
@@ -1337,7 +1346,8 @@ def approval_digest(plan):
     # presentation tables. Source metadata has its own stable digest.
     frozen = {k: plan[k] for k in ('operation', 'policy', 'total', 'config', 'dependencies')}
     keys = ('source', 'identity', 'status', 'target', 'destination', 'publication',
-            'args', 'approved_location', 'metadata_digest', 'removed_fields', 'match')
+            'args', 'approved_location', 'metadata_digest', 'removed_fields',
+            'match', 'c2pa_removed')
     frozen['entries'] = [{k: entry[k] for k in keys if k in entry} for entry in plan['entries']]
     return hashlib.sha256(json.dumps(frozen, sort_keys=True).encode()).hexdigest()
 
@@ -1410,7 +1420,8 @@ def png_core(path):
 
 
 
-def verify_output(plan, source, output, *, entry):
+def verify_output(plan, source, output, *, entry,
+                  jpeg_verification=None, reference=None):
     verify_dependencies(plan, integrity=False)
     verify_entry(entry)
     records = read_many([source, output])
@@ -1421,7 +1432,17 @@ def verify_output(plan, source, output, *, entry):
     if not matches_approved(info, raw, entry['approved_location']): raise ValueError('Staged GPS / location metadata differs from the approved plan')
     if metadata_digest(records[source]['raw']) != entry['metadata_digest']:
         raise ValueError('Source metadata changed after approval')
-    before = preserved_metadata(records[source]['raw'], entry['approved_location']['reduce'])
+    reference_raw = records[source]['raw']
+
+    if reference is not None:
+        inspected = inspect_location_metadata(
+            str(reference), complete=True
+        )
+        if inspected.get('error'):
+            raise ValueError(inspected['error'])
+        reference_raw = inspected['raw']
+
+    before = preserved_metadata(reference_raw, entry['approved_location']['reduce'])
     after = preserved_metadata(raw, entry['approved_location']['reduce'])
     defaults = {'IFD0:XResolution': 1, 'IFD0:YResolution': 1, 'IFD0:ResolutionUnit': 1,
                 'IFD0:YCbCrPositioning': 1, 'ExifIFD:ExifVersion': '0232',
@@ -1430,6 +1451,16 @@ def verify_output(plan, source, output, *, entry):
     for key in list(after):
         canonical = key.split(':')[0] + ':' + key.split(':')[-1]
         if key not in before and canonical in defaults and after[key] == defaults[canonical]: after.pop(key)
+    if jpeg_verification is not None:
+        for key in list(before.keys() & after.keys()):
+            if before[key] != after[key] and (
+                jpeg_verification.permits_xmp_bookkeeping(
+                    key, before[key], after[key]
+                )
+            ):
+                before.pop(key)
+                after.pop(key)
+
     if before != after and Path(source).suffix.lower() in (
         '.jpg', '.jpeg', '.jpe'
     ):
@@ -1457,7 +1488,10 @@ def verify_output(plan, source, output, *, entry):
         }
 
         if offsets:
-            verify_thumbnail_relocation(source, output)
+            if jpeg_verification is not None:
+                jpeg_verification.verify_thumbnail()
+            else:
+                verify_thumbnail_relocation(source, output)
 
             for key in offsets:
                 before.pop(key)
@@ -1591,8 +1625,19 @@ def execute_location(
                         'GPS image format differs from the approved container.'
                     )
 
+            reference = snapshot
+
+            if coder == 'JPEG':
+                from kim_metadata_execution import gps_unsigned_reference
+
+                reference = gps_unsigned_reference(
+                    snapshot,
+                    snapshot.with_name('unsigned' + snapshot.suffix),
+                    entry,
+                )
+
             stage_verified_copy(
-                snapshot, output, source_token(snapshot.lstat())
+                reference, output, source_token(reference.lstat())
             )
 
             os.chmod(
@@ -1642,20 +1687,34 @@ def execute_location(
                 )
 
             if coder == 'JPEG':
-                from kim_metadata_execution import normalize_staged_gopro_mpf
+                from kim_metadata_execution import normalize_staged_gps_mpf
 
-                normalize_staged_gopro_mpf(snapshot, output)
+                normalize_staged_gps_mpf(reference, output)
 
             stage('Verifying approved GPS assignments')
 
+            jpeg_verification = None
+            if coder == 'JPEG':
+                from kim_metadata_execution import JPEGMetadataVerification
+
+                jpeg_verification = JPEGMetadataVerification(
+                    reference, output, gps=True
+                )
+                jpeg_verification.verify_encoded()
+
             verify_output(
                 plan, source, str(output), entry=entry,
+                jpeg_verification=jpeg_verification,
+                reference=reference if reference != snapshot else None,
             )
 
             verify_preservation(
                 snapshot, output, pixels, profiles,
-                encoded_format=coder,
+                encoded_format=None if jpeg_verification else coder,
             )
+
+            if jpeg_verification:
+                jpeg_verification.check_identity()
 
             return True
 

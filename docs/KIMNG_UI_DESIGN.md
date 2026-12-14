@@ -1998,3 +1998,18 @@ Remaining presentation refinements are tracked in the backlog.
 - Excluded images SHOULD retain meaningful original previews where
   available. A blocked or excluded image MUST NOT display a misleading
   planned derivative preview.
+
+### GPS review space allocation
+
+GPS Review Changes uses a vertical splitter between the image list and
+the side-by-side Current and Proposed maps. Small selections receive a
+compact image list. Larger selections receive approximately 40 percent
+of the available splitter space for the image list, with the remainder
+allocated to the maps.
+
+Users can adjust the vertical divider to inspect larger selections without
+unnecessary scrolling. Additional changes, output filename, destination
+and review action controls remain outside the splitter.
+
+Required C2PA Content Credentials removal is disclosed before Apply Changes,
+with explicit confirmation that the original remains unchanged.

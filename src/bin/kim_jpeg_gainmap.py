@@ -312,7 +312,7 @@ def _is_minimal_gain_mpf(segment_payload):
 
 def _mp_index_with_offset(
     data, segments, *, gopro_thumbnail=False,
-    dji_thumbnail=False,
+    dji_thumbnail=False, descriptive_thumbnail=False,
 ):
     s = locate(data, segments, 0xe2, MPF, True)
     t = s.payload + len(MPF)
@@ -380,7 +380,18 @@ def _mp_index_with_offset(
     a = unpack("IIIHH", entry_offset)
     g = unpack("IIIHH", entry_offset + 16)
 
-    if gopro_thumbnail or dji_thumbnail:
+    if descriptive_thumbnail:
+        # Metadata-only qualification of a large-thumbnail MPF.
+        if (
+            a[0] != 0x80030000
+            or a[2:] != (0, 2, 0)
+            or g[0] != 0x40010002
+            or g[3:] != (0, 0)
+        ):
+            raise GainMapError(
+                "Unsupported descriptive MPF thumbnail attributes."
+            )
+    elif gopro_thumbnail or dji_thumbnail:
         dependencies = (
             (0, 0, 2) if dji_thumbnail else (0, 2, 0)
         )

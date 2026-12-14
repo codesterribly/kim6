@@ -4,7 +4,7 @@ from pathlib import Path
 import re
 
 from kim_metadata_execution import (
-    color_profiles, execute_metadata_batch, execute_staged_metadata, image_fingerprint,
+    execute_metadata_batch, execute_staged_metadata, image_fingerprint,
     verify_metadata_edit, write_exiftool,
 )
 from kim_preview import (
@@ -25,8 +25,6 @@ def _edit_date(snapshot, output, assignments, fmt):
     stage("Inspecting original decoded image")
     before_pixels = image_fingerprint(snapshot)
 
-    stage("Inspecting original color profiles")
-    before_icc = color_profiles(snapshot)
     coder = before_pixels.split(None, 1)[0].decode("ascii")
     if coder not in ("JPEG", "PNG", "TIFF", "WEBP", "HEIC", "HEIF", "AVIF", "JP2", "JXL", "PSD"):
         raise ValueError("This format cannot safely store the reviewed date fields.")
@@ -37,7 +35,7 @@ def _edit_date(snapshot, output, assignments, fmt):
     write_exiftool(snapshot, output, assignments)
     verify_metadata_edit(
         snapshot, output, assignments,
-        before_pixels, before_icc,
+        before_pixels,
         encoded_format=fmt.upper(),
     )
 

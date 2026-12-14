@@ -188,6 +188,7 @@ class LocationDialog(QDialog):
         self.report_edit_busy = False
         self.report_edit = None
         self.report_reduce = None
+        self.report_remove_gps = None
 
         if kind == 'report':
             from kim_metadata_gps_actions import configure_gps_location_button
@@ -208,18 +209,48 @@ class LocationDialog(QDialog):
                 self.reduce_report_location
             )
 
-            # Fixed two-row arrangement.
-            grid = QGridLayout()
+            self.report_remove_gps = QPushButton(
+                QIcon.fromTheme('edit-clear'),
+                'Remove GPS metadata…',
+            )
+            self.report_remove_gps.setObjectName(
+                'reportRemoveGpsMetadata'
+            )
+            self.report_remove_gps.setEnabled(False)
+            self.report_remove_gps.clicked.connect(
+                self.remove_report_gps
+            )
+
+            # Compact inspection utilities, separate from editing actions.
             action_row.removeWidget(self.report_copy)
             action_row.removeWidget(self.report_map)
-            grid.addWidget(self.report_map, 0, 0)
-            grid.addWidget(self.report_edit, 0, 1)
-            grid.addWidget(self.report_copy, 1, 0)
-            grid.addWidget(self.report_reduce, 1, 1)
-            grid.setColumnStretch(0, 1)
-            grid.setColumnStretch(1, 1)
-            photo_layout.addLayout(grid)
+
+            utilities = QHBoxLayout()
+
+            for button in (self.report_map, self.report_copy):
+                button.setSizePolicy(
+                    QSizePolicy.Fixed, QSizePolicy.Fixed
+                )
+                utilities.addWidget(button)
+
+            utilities.addStretch(1)
+            photo_layout.addLayout(utilities)
+
+            actions = QHBoxLayout()
+            actions.addWidget(self.report_edit)
+            actions.addWidget(self.report_reduce)
+            photo_layout.addLayout(actions)
+
+            removal_actions = QHBoxLayout()
+            removal_actions.addWidget(self.report_remove_gps)
+            removal_actions.addStretch(1)
+            photo_layout.addLayout(removal_actions)
         else:
+            for button in (self.report_copy, self.report_map):
+                button.setSizePolicy(
+                    QSizePolicy.Fixed, QSizePolicy.Fixed
+                )
+            action_row.addStretch(1)
             photo_layout.addLayout(action_row)
         self.reference_options = QWidget(); options = QVBoxLayout(self.reference_options); options.setContentsMargins(0, 0, 0, 0)
         self.copy_altitude = QCheckBox('Copy altitude'); self.copy_altitude.setChecked(False)
@@ -240,6 +271,10 @@ class LocationDialog(QDialog):
         self.map_subject.setCurrentIndex(1 if kind == 'reduce' else 0)
         self.map_subject.currentIndexChanged.connect(self.update_visual); map_layout.addWidget(self.map_subject); self.map_subject.hide()
         self.location_map = LocationMap(self, units=self.units, interactive=True, persistent=False) if self.proposal_only else LocationMap(self, units=self.units)
+        if self.selection_only and kind == 'apply':
+            self.location_map.position_changed.connect(
+                self.select_inline_map_point
+            )
         map_layout.addWidget(self.location_map, 1)
         self.map_panel = map_panel; self.visual_splitter.addWidget(map_panel); self.visual_splitter.setSizes([420, 420])
         visual_host = QWidget(); visual_host.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Expanding)
@@ -370,7 +405,10 @@ class LocationDialog(QDialog):
             self.setTabOrder(self.report_edit, self.report_copy)
             self.setTabOrder(self.report_copy, self.report_reduce)
             self.setTabOrder(
-                self.report_reduce, self.location_map.online
+                self.report_reduce, self.report_remove_gps
+            )
+            self.setTabOrder(
+                self.report_remove_gps, self.location_map.online
             )
         else:
             self.setTabOrder(self.report_map, self.report_copy)
@@ -952,7 +990,6 @@ class LocationDialog(QDialog):
 
     def open_map(self, checked=False, initial=None, into_manual=False):
         from kim_location_map import choose_location
-        from kim_location import same_position
 
         individual = (
             self.selection_only
@@ -999,26 +1036,7 @@ class LocationDialog(QDialog):
             if point is None:
                 return
 
-            # The picker may return its initial coordinates.
-            # An unchanged location is not a new GPS edit.
-            previous = self.draft_position(path)
-
-            if previous is not None and same_position(previous, point):
-                pass
-            elif recorded is not None and same_position(recorded, point):
-                self.image_drafts.pop(path, None)
-            else:
-                self.image_drafts[path] = dict(
-                    latitude=f'{point[0]:.12f}',
-                    longitude=f'{point[1]:.12f}',
-                    altitude='',
-                    direction='',
-                    direction_ref='T',
-                )
-
-            self.refresh_draft_controls()
-            self.schedule_plan()
-            self.update_visual()
+            self.apply_individual_map_point(path, entry, point)
             return
 
         if initial is None:
@@ -1146,7 +1164,14 @@ class LocationDialog(QDialog):
         self.accept_after_thumbnails = False; self.plan = None
         if hasattr(self, 'report_copy'):
             self.report_copy.setEnabled(False); self.report_map.setEnabled(False)
-            self.location_map.set_position(None, 'Refreshing GPS location…')
+            # Keep the current map marker and viewport while rebuilding
+            # individual GPS proposals. Review remains invalidated below.
+            if not (
+                self.selection_only and self.individual_map_mode()
+            ):
+                self.location_map.set_position(
+                    None, 'Refreshing GPS location…'
+                )
             self.refresh_report_edit_action()
         if self.apply_button: self.apply_button.setEnabled(False)
         if self.worker: self.pending = True; self.worker.requestInterruption()
@@ -1453,7 +1478,7 @@ class LocationDialog(QDialog):
 
         return self.image_list.selected_paths()
 
-    def report_action_targets(self, *, reduce=False):
+    def report_action_targets(self, *, reduce=False, remove=False):
         if (
             self.kind != 'report'
             or self.closing
@@ -1494,7 +1519,7 @@ class LocationDialog(QDialog):
             ):
                 continue
 
-            if reduce and state != 'GPS data exists':
+            if (reduce or remove) and state != 'GPS data exists':
                 continue
 
             valid.append(path)
@@ -1502,7 +1527,7 @@ class LocationDialog(QDialog):
         if not valid:
             return [], (
                 'Select images with valid GPS coordinates.'
-                if reduce else
+                if reduce or remove else
                 'No selected images are eligible for GPS editing.'
             )
 
@@ -1522,6 +1547,15 @@ class LocationDialog(QDialog):
 
         self.run_report_operation('reduce', paths)
 
+    def remove_report_gps(self):
+        paths, reason = self.report_action_targets(remove=True)
+
+        if not paths or reason:
+            self.refresh_report_edit_action()
+            return
+
+        self.run_report_operation('remove-gps', paths)
+
     def run_report_operation(self, kind, paths):
         self.report_edit_busy = True
         self.refresh_report_edit_action()
@@ -1538,9 +1572,14 @@ class LocationDialog(QDialog):
                 if kind == 'apply' else None
             )
 
-            run_location(
-                kind, ['--', *paths], initial=initial
-            )
+            if kind == 'remove-gps':
+                from kim_metadata_workflow import remove_gps_from_images
+
+                remove_gps_from_images(paths)
+            else:
+                run_location(
+                    kind, ['--', *paths], initial=initial
+                )
 
         except Exception as exc:
             QMessageBox.warning(
@@ -1612,6 +1651,18 @@ class LocationDialog(QDialog):
                 'using Review Changes.'
             )
 
+
+        if self.report_remove_gps is not None:
+            targets, reason = self.report_action_targets(remove=True)
+
+            self.report_remove_gps.setEnabled(
+                bool(targets) and not reason
+            )
+            self.report_remove_gps.setToolTip(
+                reason or
+                'Remove GPS metadata using Review Changes. '
+                'Originals remain untouched.'
+            )
 
     def edit_report_location(self):
         if self.kind != 'report' or self.report_edit_busy:
@@ -2248,6 +2299,66 @@ class LocationDialog(QDialog):
 
         self.refresh_inspector()
 
+    def apply_individual_map_point(self, path, entry, point):
+        """Register an individual GPS proposal without writing metadata."""
+        from kim_location import same_position
+
+        if point is None or not path or not entry:
+            return False
+
+        if not self.selection_only or not self.individual_map_mode():
+            return False
+
+        if entry['source'] != path or blocked_destination(entry, True):
+            return False
+
+        point = [
+            coordinate(point[0], None, True),
+            coordinate(point[1], None, False),
+        ]
+
+        recorded = (entry.get('location_before') or {}).get('position')
+        previous = self.draft_position(path)
+
+        if previous is not None and same_position(previous, point):
+            pass
+        elif recorded is not None and same_position(recorded, point):
+            self.image_drafts.pop(path, None)
+        else:
+            self.image_drafts[path] = dict(
+                latitude=f'{point[0]:.12f}',
+                longitude=f'{point[1]:.12f}',
+                altitude='',
+                direction='',
+                direction_ref='T',
+            )
+
+        self.refresh_draft_controls()
+        self.schedule_plan()
+        self.update_visual()
+        return True
+
+    def select_inline_map_point(self, point):
+        if (
+            not self.selection_only
+            or not self.individual_map_mode()
+            or not self.plan
+            or self.worker is not None
+        ):
+            self.update_visual()
+            return
+
+        path = self.image_list.current_path()
+
+        entry = next(
+            (item for item in self.display_entries
+             if item['source'] == path),
+            None,
+        )
+
+        if not self.apply_individual_map_point(path, entry, point):
+            self.update_visual()
+
     def individual_map_mode(self):
         return (
             self.kind == 'apply'
@@ -2324,7 +2435,9 @@ class LocationDialog(QDialog):
             approved['position'] if approved else None
         )
 
-        if (
+        if path and self.selection_only and self.individual_map_mode():
+            proposed_position = self.draft_position(path)
+        elif (
             proposed_position is None
             and path
             and not reference
@@ -2371,7 +2484,41 @@ class LocationDialog(QDialog):
             else 'GPS Location'
         )
         empty = ('Choose a GPS source image with camera GPS.' if reference else 'Select an image to see its GPS location.') if not path else camera_status(info) + '. No camera marker can be shown.'
-        self.location_map.set_position(position, empty)
+        # Interaction mode describes the selected location method,
+        # not the transient readiness of its background plan.
+        interactive = bool(
+            self.selection_only
+            and self.individual_map_mode()
+        )
+
+        self.location_map.canvas.set_interactive(interactive)
+
+        selection_available = bool(
+            interactive
+            and self.plan
+            and self.worker is None
+            and path
+            and entry
+            and not blocked_destination(entry, True)
+        )
+
+        self.location_map.canvas.selection_available = (
+            selection_available
+        )
+
+        if interactive:
+            # A pending plan must not erase the current marker.
+            # Only a different image or an authoritative coordinate
+            # change should replace the displayed position.
+            if position is not None or (
+                self.plan is not None and self.worker is None
+            ):
+                self.location_map.set_position(position, empty)
+        else:
+            self.location_map.set_position(position, empty)
+
+        self.location_map.update_status()
+
         if reference:
             limitations = []
             if data and data.get('error'): limitations.append(data['error'])
@@ -2529,12 +2676,15 @@ class GPSReviewDialog(QDialog):
 
         table_height = (
             header.sizeHint().height()
-            + min(max(len(self.entries), 1), 4) * 28
+            + min(max(len(self.entries), 1), 2) * 28
             + 8
         )
 
-        self.table.setFixedHeight(table_height)
-        layout.addWidget(self.table)
+        self.table.setMinimumHeight(table_height)
+
+        self.review_splitter = QSplitter(Qt.Vertical)
+        self.review_splitter.setChildrenCollapsible(False)
+        self.review_splitter.addWidget(self.table)
 
         maps = QSplitter(Qt.Horizontal)
 
@@ -2572,7 +2722,18 @@ class GPSReviewDialog(QDialog):
             )
 
         maps.setSizes([480, 480])
-        layout.addWidget(maps, 1)
+        self.review_splitter.addWidget(maps)
+
+        if len(self.entries) <= 2:
+            self.review_splitter.setStretchFactor(0, 0)
+            self.review_splitter.setStretchFactor(1, 1)
+            self.review_splitter.setSizes([table_height, 500])
+        else:
+            self.review_splitter.setStretchFactor(0, 2)
+            self.review_splitter.setStretchFactor(1, 3)
+            self.review_splitter.setSizes([240, 360])
+
+        layout.addWidget(self.review_splitter, 1)
 
         changes_heading = QLabel('Additional changes')
         font = changes_heading.font()
