@@ -252,17 +252,19 @@ def jpeg_options(scan="", *, optimize=False, quality=None, depth=None):
 
 TIFF_COMPRESSION_CHOICES = (
     ("Automatic", "auto"), ("Uncompressed", "none"),
-    ("LZW", "lzw"), ("ZIP", "zip"),
+    ("LZW", "lzw"), ("ZIP", "zip"), ("JPEG (lossy)", "jpeg"),
 )
-_TIFF_COMPRESSION = {"none": "None", "lzw": "LZW", "zip": "Zip"}
+_TIFF_COMPRESSION = {"none": "None", "lzw": "LZW", "zip": "Zip", "jpeg": "JPEG"}
 
 
 def tiff_options(mode="auto"):
-    """Build lossless TIFF compression flags shared by Convert and Recipes."""
+    """Build qualified TIFF compression flags."""
     if mode == "auto":
         return []
     if not isinstance(mode, str) or mode not in _TIFF_COMPRESSION:
         raise ValueError("Invalid TIFF compression mode.")
+    if mode == "jpeg":
+        return ["-depth", "8", "-compress", "JPEG", "-quality", "90"]
     return ["-compress", _TIFF_COMPRESSION[mode]]
 
 
@@ -276,12 +278,39 @@ def conversion_tiff_mode(config):
 
 def tiff_recompression_requested(config, source_format, frames, animated):
     """Share explicit TIFF admission between review and execution."""
-    if conversion_tiff_mode(config) == "auto":
+    mode = conversion_tiff_mode(config)
+    if mode == "auto":
+        return False
+    if mode == "jpeg":
+        if frames != 1 or animated:
+            raise ValueError("JPEG-compressed TIFF requires one opaque 8-bit still image.")
+        if format_class(source_format) not in ("JPEG", "PNG", "TIFF", "BMP"):
+            raise ValueError("JPEG-compressed TIFF requires a qualified ordinary raster source.")
         return False
     tiff_source = format_class(source_format) == "TIFF"
     if animated or (frames != 1 and not tiff_source):
         raise ValueError("Explicit TIFF compression requires a still image or qualified TIFF pages.")
     return tiff_source
+
+
+def qualify_tiff_jpeg(source, identity, *, timeout=180):
+    """Qualify the source or staged JPEG-compressed TIFF representation."""
+    result = inspect_image_source(
+        source, identity,
+        fields="%z|%[channels]|%[colorspace]\\n",
+        timeout=timeout,
+    )
+    records = result.stdout.decode("ascii", errors="replace").splitlines()
+    if result.returncode or len(records) != 1:
+        raise ValueError("Cannot establish JPEG-compressed TIFF raster properties.")
+    parts = records[0].split("|")
+    if (
+        len(parts) != 3
+        or parts[0] != "8"
+        or parts[1].partition(" ")[0].lower() not in ("srgb", "gray")
+        or parts[2] not in ("sRGB", "Gray")
+    ):
+        raise ValueError("JPEG-compressed TIFF requires an opaque 8-bit RGB or grayscale image.")
 
 
 def qualify_tiff_recompression(source, identity, frames, dimensions):
@@ -342,6 +371,8 @@ def verify_tiff_compression(destination, mode, *, timeout=180):
     if result.returncode:
         raise ValueError("Encoded TIFF compression differs from reviewed settings.")
     _require_tiff_compression(result.stdout.decode("ascii").splitlines(), mode, 1)
+    if mode == "jpeg":
+        qualify_tiff_jpeg(destination, source_token(destination.lstat()), timeout=timeout)
 
 
 PNG_DEPTH_CHOICES = (("Automatic", "auto"), ("8-bit", "8"), ("16-bit", "16"))
@@ -3758,6 +3789,8 @@ def encode_verified_conversion(
     if tiff_compression != "auto":
         if coder != "TIFF":
             raise ValueError("Explicit TIFF compression requires TIFF output.")
+        if tiff_compression == "jpeg":
+            qualify_tiff_jpeg(source, expected_identity, timeout=timeout)
         flags.extend(tiff_options(tiff_compression))
 
     if coder == "JP2":
@@ -4226,7 +4259,7 @@ _CONVERT_SPECIALIZED_STILL_OUTPUTS = (
         "bmp2", "bmp3", "gif87", "tiff64",
         "png00", "png8", "png24", "png32", "png48", "png64",
         "ppm", "pgm", "pbm", "pnm", "pam",
-        "tga", "ico", "cur",
+        "tga", "ico", "cur", "dds", "exr",
     })
 )
 
@@ -4717,6 +4750,218 @@ def _encode_psd_to_pdf(entry, destination, config, *, timeout=180):
     checkpoint()
 
 
+
+EXR_COLOR_FLAGS = ('-colorspace', 'RGB')
+
+
+def exr_options():
+    return [
+        *EXR_COLOR_FLAGS,
+        "-alpha", "off",
+        "-define", "exr:color-type=RGB",
+        "-compress", "ZIP",
+    ]
+
+
+def qualify_exr_source(source, identity, source_format, *, timeout=180):
+    """Qualified opaque SDR source for half-float linear OpenEXR."""
+    if format_class(source_format) not in ("JPEG", "PNG", "BMP", "TIFF"):
+        raise ValueError("OpenEXR requires a qualified ordinary SDR raster source.")
+
+    result = inspect_image_source(
+        source, identity,
+        fields="%z|%[channels]|%[colorspace]\\n",
+        timeout=timeout,
+    )
+
+    records = result.stdout.decode("ascii", errors="replace").splitlines()
+
+    if result.returncode or len(records) != 1:
+        raise ValueError("Cannot establish OpenEXR source properties.")
+
+    parts = records[0].split("|")
+
+    if (
+        len(parts) != 3
+        or parts[0] != "8"
+        or parts[1].partition(" ")[0].lower() != "srgb"
+        or parts[2] != "sRGB"
+    ):
+        raise ValueError("OpenEXR requires opaque 8-bit SDR sRGB.")
+
+    if inspect_protected_icc(source, identity, timeout=timeout):
+        raise ValueError("Profiled OpenEXR inputs require additional color qualification.")
+
+
+def verify_exr_output(destination, dimensions):
+    """Validate half-float RGB scanline EXR and ZIP compression."""
+    import struct
+
+    def read_exact(stream, length):
+        data = stream.read(length)
+        if len(data) != length:
+            raise ValueError("Truncated OpenEXR header.")
+        return data
+
+    def string(stream):
+        value = bytearray()
+
+        for _ in range(256):
+            byte = read_exact(stream, 1)
+
+            if byte == bytes(1):
+                return bytes(value)
+
+            value.extend(byte)
+
+        raise ValueError("Oversized OpenEXR attribute name.")
+
+    fields = {}
+
+    with Path(destination).open("rb") as stream:
+        magic, version = struct.unpack("<II", read_exact(stream, 8))
+
+        if magic != 20000630 or version != 2:
+            raise ValueError("Unqualified OpenEXR container version or flags.")
+
+        for _ in range(256):
+            name = string(stream)
+
+            if not name:
+                break
+
+            kind = string(stream)
+            length = struct.unpack("<I", read_exact(stream, 4))[0]
+
+            if (
+                name in fields
+                or length > 1024 * 1024
+                or stream.tell() + length > 4 * 1024 * 1024
+            ):
+                raise ValueError("Unqualified OpenEXR header attributes.")
+
+            fields[name] = (kind, read_exact(stream, length))
+        else:
+            raise ValueError("Unterminated OpenEXR header.")
+
+    for name in (b"dataWindow", b"displayWindow"):
+        kind, value = fields.get(name, (None, b""))
+
+        if kind != b"box2i" or len(value) != 16:
+            raise ValueError("Invalid OpenEXR image window.")
+
+        x0, y0, x1, y1 = struct.unpack("<4i", value)
+
+        if (x0, y0, x1 + 1, y1 + 1) != (0, 0, *dimensions):
+            raise ValueError("OpenEXR image geometry differs.")
+
+    if fields.get(b"compression") != (b"compression", bytes([3])):
+        raise ValueError("OpenEXR compression differs from ZIP.")
+
+    kind, channels = fields.get(b"channels", (None, b""))
+
+    if kind != b"chlist":
+        raise ValueError("Missing OpenEXR channel inventory.")
+
+    observed = {}
+    pos = 0
+
+    while pos < len(channels) and channels[pos]:
+        end = channels.find(bytes(1), pos)
+
+        if end < 0 or end + 17 > len(channels):
+            raise ValueError("Malformed OpenEXR channel inventory.")
+
+        name = channels[pos:end]
+        pos = end + 1
+
+        pixel_type, linear, xs, ys = struct.unpack_from(
+            "<iB3xii", channels, pos
+        )
+
+        pos += 16
+
+        if name in observed or xs != 1 or ys != 1:
+            raise ValueError("Unqualified OpenEXR channel sampling.")
+
+        observed[name] = pixel_type
+
+    if channels[pos:] != bytes(1):
+        raise ValueError("Malformed OpenEXR channel terminator.")
+
+    if observed != {b"R": 1, b"G": 1, b"B": 1}:
+        raise ValueError("OpenEXR output must contain half-float RGB channels.")
+
+
+def qualify_dds_source(source, identity, source_format, *, timeout=180):
+    """Basic DDS output: opaque, unsigned 8-bit ordinary sRGB raster."""
+    if format_class(source_format) not in ("JPEG", "PNG", "BMP", "TIFF"):
+        raise ValueError("DDS requires a qualified ordinary raster source.")
+
+    result = inspect_image_source(
+        source, identity,
+        fields="%z|%[channels]|%[colorspace]\\n",
+        timeout=timeout,
+    )
+
+    records = result.stdout.decode("ascii", errors="replace").splitlines()
+
+    if result.returncode or len(records) != 1:
+        raise ValueError("Cannot establish DDS source properties.")
+
+    parts = records[0].split("|")
+
+    if (
+        len(parts) != 3
+        or parts[0] != "8"
+        or parts[1].partition(" ")[0].lower() != "srgb"
+        or parts[2] != "sRGB"
+    ):
+        raise ValueError("DDS requires an opaque 8-bit sRGB image.")
+
+    if inspect_protected_icc(source, identity, timeout=timeout):
+        raise ValueError(
+            "DDS cannot retain an embedded ICC profile; "
+            "profiled inputs require additional color qualification."
+        )
+
+
+def verify_dds_output(destination, dimensions):
+    """Verify a single ordinary DXT1 surface without mipmaps."""
+    import struct
+
+    destination = Path(destination)
+
+    with destination.open("rb") as stream:
+        header = stream.read(128)
+
+    if len(header) != 128 or header[:4] != b"DDS ":
+        raise ValueError("Invalid DDS output header.")
+
+    values = struct.unpack("<31I", header[4:])
+
+    width = values[3]
+    height = values[2]
+
+    if (
+        values[0] != 124
+        or (width, height) != tuple(dimensions)
+        or values[5] not in (0, 1)
+        or values[6] not in (0, 1)
+        or values[18] != 32
+        or not values[19] & 4
+        or header[84:88] != b"DXT1"
+        or values[27] != 0
+        or values[26] & 0x400008
+    ):
+        raise ValueError("DDS output differs from the qualified DXT1 surface.")
+
+    expected_size = 128 + ((width + 3) // 4) * ((height + 3) // 4) * 8
+
+    if destination.stat().st_size != expected_size:
+        raise ValueError("DDS compressed payload length differs.")
+
+
 def _encode_specialized_still(entry, destination, config, *, timeout=180):
     """Encode and fully validate a specialized still-image conversion."""
     from kim_process import check_source, checkpoint, source_token
@@ -4828,6 +5073,8 @@ def _encode_specialized_still(entry, destination, config, *, timeout=180):
     jpeg_scan = str(config.get("jpeg_scan", ""))
     jpeg_optimize = config.get("jpeg_optimize") in ("true", True)
     flags = jpeg_options(jpeg_scan, optimize=jpeg_optimize)
+    if conversion_tiff_mode(config) == "jpeg":
+        qualify_tiff_jpeg(pixels, pixel_identity, timeout=timeout)
     flags.extend(tiff_options(conversion_tiff_mode(config)))
     flags.extend(png_depth_options(conversion_png_depth(config)))
     webp_mode, webp_quality = conversion_webp_settings(config)
@@ -4842,6 +5089,19 @@ def _encode_specialized_still(entry, destination, config, *, timeout=180):
             flags.extend(encoder_definition("jp2-lossless"))
         else:
             flags.extend(("-quality", str(int(config.get("jp2_quality", 75)))))
+
+    if output_class == "EXR":
+        qualify_exr_source(
+            pixels, pixel_identity, source_format, timeout=timeout)
+        flags.extend(exr_options())
+
+    if output_class == "DDS":
+        qualify_dds_source(
+            pixels, pixel_identity, source_format, timeout=timeout)
+        flags.extend((
+            "-define", "dds:compression=dxt1",
+            "-define", "dds:mipmaps=0",
+        ))
 
     coder = _explicit_convert_coder(fmt)
     checkpoint()
@@ -4877,6 +5137,12 @@ def _encode_specialized_still(entry, destination, config, *, timeout=180):
     _verify_encoded_frames(
         destination, fmt, [output_dimensions], timeout=timeout
     )
+
+    if output_class == "EXR":
+        verify_exr_output(destination, output_dimensions)
+
+    if output_class == "DDS":
+        verify_dds_output(destination, output_dimensions)
 
     if output_class == "PNG":
         verify_png_depth(destination, conversion_png_depth(config))

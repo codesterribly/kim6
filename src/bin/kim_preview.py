@@ -451,6 +451,17 @@ def conversion_rules(input_format,frames,apng,webp_animation,config,extension):
         'tif', 'tiff', 'tiff64', 'jp2', 'j2k', 'jpc', 'jxl',
     ):
         raise ValueError('Unsupported SVG raster output format.')
+    if fmt == 'exr' and (
+        frames != 1 or apng or webp_animation
+        or source not in ('JPEG', 'PNG', 'BMP', 'TIFF')
+    ):
+        raise InapplicableConversion(
+            'OpenEXR requires one qualified ordinary SDR still image.')
+    if fmt == 'dds' and (
+        frames != 1 or apng or webp_animation
+        or source not in ('JPEG', 'PNG', 'BMP', 'TIFF')
+    ):
+        raise InapplicableConversion('DDS requires one qualified ordinary still image.')
     if source in ('EXR','HDR') and input_format.upper()!=fmt.upper():
         raise InapplicableConversion('HDR / OpenEXR requires explicit tone mapping before conversion.')
     if apng and fmt!='apng': raise InapplicableConversion('Animated PNG requires APNG output to preserve playback.')
@@ -459,7 +470,7 @@ def conversion_rules(input_format,frames,apng,webp_animation,config,extension):
     # Same-format conversion without explicit processing is unnecessary.
     # Keep processing if the extension does not describe the actual format.
     if (source==format_class(fmt) and format_class(extension)==source and
-        not heif and not tiff_recompression and png_depth == 'auto' and webp_mode == 'auto' and jxl_mode == 'auto' and
+        not heif and not tiff_recompression and config.get('tiff_compression', 'auto') != 'jpeg' and png_depth == 'auto' and webp_mode == 'auto' and jxl_mode == 'auto' and
         not config.get('jpeg_scan') and
         config.get('jpeg_optimize')!='true' and
         config.get('bmp5')!='true' and
@@ -768,7 +779,56 @@ def conversion_plan(entry,config,registry):
         entry['skip_reason']='Already '+format_class(input_format)+'; no conversion required.'
         return
 
-    from kim_image_encoding import qualify_tiff_recompression, tiff_recompression_requested
+    if output == 'EXR':
+        from kim_image_encoding import qualify_exr_source
+        try:
+            qualify_exr_source(
+                Path(entry['source']), tuple(entry['identity'][:5]),
+                input_format)
+        except ValueError as exc:
+            from kim_process import ProcessError
+            if isinstance(exc, ProcessError):
+                raise
+            raise InapplicableConversion(str(exc)) from exc
+
+        entry['warnings'].append(
+            'OpenEXR: linear-light RGB, 16-bit half-precision floating-point '
+            'channels and lossless ZIP compression. Color conversion may '
+            'round samples. SDR conversion does not create HDR detail. '
+            'Embedded photographic metadata may not be retained.'
+        )
+
+    if output == 'DDS':
+        from kim_image_encoding import qualify_dds_source
+        try:
+            qualify_dds_source(
+                Path(entry['source']), tuple(entry['identity'][:5]),
+                input_format)
+        except ValueError as exc:
+            from kim_process import ProcessError
+            if isinstance(exc, ProcessError):
+                raise
+            raise InapplicableConversion(str(exc)) from exc
+
+        entry['warnings'].append(
+            'DDS: lossy DXT1 texture compression; one surface without '
+            'mipmaps. Color detail may change. Embedded photographic '
+            'metadata is not guaranteed to survive.'
+        )
+
+    from kim_image_encoding import qualify_tiff_recompression, tiff_recompression_requested, qualify_tiff_jpeg
+    if config.get('tiff_compression') == 'jpeg':
+        try:
+            qualify_tiff_jpeg(Path(entry['source']), tuple(entry['identity'][:5]))
+        except ValueError as exc:
+            from kim_process import ProcessError
+            if isinstance(exc, ProcessError):
+                raise
+            raise InapplicableConversion(str(exc)) from exc
+        entry['warnings'].append(
+            'JPEG-compressed TIFF: lossy encoding at quality 90. '
+            'Decoded color samples may change. The original is preserved.'
+        )
     if tiff_recompression_requested(config, input_format, frames, animated):
         facts = entry['preview_source']
         try:

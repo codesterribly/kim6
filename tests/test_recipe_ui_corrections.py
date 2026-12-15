@@ -45,7 +45,7 @@ from kim_recipe_core import PreviewRow, builtins
 from kim_crop_standalone import CropReview
 app = QApplication([])
 row = PreviewRow('/tmp/unsupported.img', problems=['Source format is unsupported'])
-with patch('kim_crop_standalone.preview', return_value=[row]):
+with patch('kim_crop_standalone.inspect_review_source', return_value=(row, False)):
     d = CropReview(builtins()[0], ['/tmp/unsupported.img']); d.show()
     end = time.monotonic()+5
     while (d.worker is not None or not d.review_rows) and time.monotonic()<end:

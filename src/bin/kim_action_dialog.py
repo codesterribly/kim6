@@ -792,7 +792,7 @@ class ActionDialog(QDialog):
 
             self.apply.setText('Review Changes…')
             style_button_box(self.buttons, workflow_colors=True)
-            self.choice('format','Output format',[(f.upper(),f) for f in ('jpeg','png','webp','avif','heic','bmp','gif','pdf','tiff','jp2','jxl')])
+            self.choice('format','Output format',[(f.upper(),f) for f in ('jpeg','png','webp','avif','heic','bmp','gif','pdf','tiff','jp2','jxl','dds','pam','exr')])
             self.configure_convert_formats()
             try:
                 from kim_settings_file import read_processing_preferences

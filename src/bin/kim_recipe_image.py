@@ -3377,7 +3377,17 @@ else [])
         if state['encode']:
             args = []  # Final encoder options; shared overlays precede these.
             if state['quality'] is not None:
-                args += ['-quality', str(state['quality'])]
+                if state['format'] == 'webp':
+                    from kim_image_encoding import webp_options
+
+                    quality = int(state['quality'])
+
+                    # Preserve the established automatic WebP policy,
+                    # including ImageMagick's quality-100 behavior.
+                    args += webp_options('auto', '')
+                    args += ['-quality', str(quality)]
+                else:
+                    args += ['-quality', str(state['quality'])]
             # JPEG cannot represent transparency: flatten explicitly onto white.
             if state['format'] in ('jpeg','bmp','pdf','heic','heif'):
                 args += ['-background', 'white', '-alpha', 'remove', '-alpha', 'off']

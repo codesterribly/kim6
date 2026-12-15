@@ -36,12 +36,14 @@ def pixels(path):
 class TiffOptionTests(unittest.TestCase):
     def test_shared_options_and_cli_validation(self):
         self.assertEqual(encoding.tiff_options(), [])
-        for mode, flag in [('none', 'None'), ('lzw', 'LZW'), ('zip', 'Zip')]:
-            self.assertEqual(encoding.tiff_options(mode), ['-compress', flag])
+        for mode, flag in [('none', 'None'), ('lzw', 'LZW'), ('zip', 'Zip'), ('jpeg', 'JPEG')]:
+            expected = ['-compress', flag] if mode != 'jpeg' else [
+                '-depth', '8', '-compress', 'JPEG', '-quality', '90']
+            self.assertEqual(encoding.tiff_options(mode), expected)
             req = kim_convert.parse_convert_args([
                 '--format', 'tiff', '--tiff-compression', mode, '--', 'input.png'])
             self.assertEqual(kim_convert._build_convert_config('tiff', req)['tiff_compression'], mode)
-        for fmt, mode in [('png', 'lzw'), ('tiff', 'jpeg'), ('tiff', 'unknown')]:
+        for fmt, mode in [('png', 'lzw'), ('png', 'jpeg'), ('tiff', 'unknown')]:
             with self.subTest(format=fmt, mode=mode), self.assertRaises(ValueError):
                 kim_convert.parse_convert_args([
                     '--format', fmt, '--tiff-compression', mode, '--', 'input.png'])
@@ -215,6 +217,55 @@ class TiffNativeTests(unittest.TestCase):
         self.assertNotEqual(plan['entries'][0]['status'], 'change', plan)
         self.assertIn('unsigned 8/16-bit', str(plan))
         self.assertEqual(snapshot(self.source), before)
+
+    def test_jpeg_tiff_native_publication(self):
+        for suffix in ("png", "tiff"):
+            with self.subTest(source=suffix):
+                self.source = self.root / ("opaque." + suffix)
+                subprocess.run([
+                    "magick", "-size", "128x96", "gradient:red-blue",
+                    "-alpha", "off", "-depth", "8",
+                    ("PNG24:" if suffix == "png" else "TIFF:") + str(self.source)
+                ], check=True)
+                before = snapshot(self.source)
+                approved, request, target = self.plan("jpeg")
+                self.assertIn("lossy encoding at quality 90", str(approved))
+                result = encoding.execute_reviewed_image_batch(
+                    approved, expected_request=request)
+                self.assertTrue(result[0]["ok"], result)
+                facts = subprocess.run([
+                    "magick", "identify", "+ping", "-format", "%m|%C|%z|%wx%h", "-"
+                ], input=protected_bytes(target), capture_output=True,
+                    check=True).stdout.decode()
+                self.assertEqual(facts, "TIFF|JPEG|8|128x96")
+                self.assertEqual(snapshot(self.source), before)
+                target.unlink()
+                target.parent.rmdir()
+
+    def test_jpeg_tiff_blocks_alpha_high_depth_and_multiple_pages(self):
+        for name, args in (
+            ("alpha.png", ["-alpha", "set", "-channel", "A", "-evaluate", "set", "50%", "+channel", "-depth", "8"]),
+            ("high.png", ["-alpha", "off", "-depth", "16"]),
+        ):
+            source = self.root / name
+            subprocess.run([
+                "magick", "-size", "32x32",
+                "gradient:#123456789abcdef0-#fedcba9876543210",
+                *args, str(source)
+            ], check=True)
+            before = snapshot(source)
+            config = {"format": "tiff", "tiff_compression": "jpeg"}
+            plan = preview.build_plan(
+                "convert", "create", [str(source)], config,
+                [str(source.with_suffix(".tiff"))])
+            self.assertNotEqual(plan["entries"][0]["status"], "change", plan)
+            self.assertIn("opaque 8-bit", str(plan))
+            self.assertEqual(snapshot(source), before)
+
+        with self.assertRaisesRegex(ValueError, "one opaque 8-bit"):
+            preview.conversion_rules(
+                "TIFF", 2, False, False,
+                {"format": "tiff", "tiff_compression": "jpeg"}, "tiff")
 
     def test_changed_approval_rejected(self):
         approved, request, target = self.plan('lzw')

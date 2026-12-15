@@ -1227,6 +1227,9 @@ class RunRecipeDialog(QDialog):
 
             self.review_stack = QStackedWidget()
             self.review_stack.setMinimumSize(0, 0)
+            self.review_stack.setSizePolicy(
+                QSizePolicy.Expanding, QSizePolicy.Ignored
+            )
 
             welcome = QWidget()
             welcome_layout = QVBoxLayout(welcome)
@@ -1267,6 +1270,10 @@ class RunRecipeDialog(QDialog):
             welcome_layout.addStretch(1)
 
             self.review_stack.addWidget(welcome)
+            right.setMinimumHeight(0)
+            right.setSizePolicy(
+                QSizePolicy.Expanding, QSizePolicy.Ignored
+            )
             self.review_stack.addWidget(right)
 
             from kim_recipe_param_ui import RecipeSettingsPage
@@ -1285,14 +1292,26 @@ class RunRecipeDialog(QDialog):
             self.properties_button.setChecked(True)
             self.operations_button.setChecked(True)
 
-            self.properties.setMinimumHeight(100)
-            self.operations_panel.setMinimumHeight(100)
+            for tree in (self.properties, self.operations):
+                tree.setMinimumHeight(0)
+                tree.setSizePolicy(
+                    QSizePolicy.Expanding, QSizePolicy.Ignored
+                )
+
+            self.operations_panel.setMinimumHeight(110)
+            right_layout.setSpacing(4)
+            right_layout.setContentsMargins(8, 8, 8, 8)
+            op_layout.setSpacing(4)
+            op_layout.setContentsMargins(6, 6, 6, 6)
 
             self.planned_output_group = right
             self.output_properties_group = properties_group = QGroupBox(
                 'Output properties'
             )
             properties_layout = QVBoxLayout(properties_group)
+            properties_layout.setSpacing(4)
+            properties_layout.setContentsMargins(6, 6, 6, 6)
+            properties_group.setMinimumHeight(110)
             self.property_tools = QWidget()
             property_tools_layout = QHBoxLayout(self.property_tools)
             property_tools_layout.setContentsMargins(0, 0, 0, 0)
@@ -1383,16 +1402,20 @@ class RunRecipeDialog(QDialog):
             self.review_sections.setChildrenCollapsible(False)
             self.review_sections.addWidget(properties_group)
             self.review_sections.addWidget(self.operations_panel)
-            self.review_sections.setStretchFactor(0, 3)
-            self.review_sections.setStretchFactor(1, 2)
-            self.review_sections.setSizes([260, 180])
+            self.review_sections.setStretchFactor(0, 1)
+            self.review_sections.setStretchFactor(1, 1)
+            self.review_sections.setSizes([200, 240])
+            self.review_sections.setSizePolicy(
+                QSizePolicy.Expanding, QSizePolicy.Expanding
+            )
+            self.review_sections.setMinimumHeight(0)
 
             right_layout.addWidget(self.review_sections, 1)
 
             preview_scroll.setWidget(self.review_stack)
             preview_scroll.setFrameShape(QScrollArea.NoFrame)
             preview_scroll.setVerticalScrollBarPolicy(
-                Qt.ScrollBarAlwaysOff
+                Qt.ScrollBarAsNeeded
             )
             preview_scroll.setHorizontalScrollBarPolicy(
                 Qt.ScrollBarAlwaysOff

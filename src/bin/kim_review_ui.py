@@ -495,6 +495,7 @@ class DestinationControls(QWidget):
             path_row.addWidget(self.entry, 1)
 
             def fit_read_only_path(*_):
+                self.entry.setVisible(bool(self.entry.text()))
                 metrics = self.entry.fontMetrics()
                 margins = self.entry.textMargins()
 
