@@ -42,7 +42,7 @@ from kim_process import (
 )
 from kim_image_encoding import verify_encoded_still_image
 
-SUPPORTED_FORMATS = ("JPEG", "PNG", "WEBP", "AVIF")
+SUPPORTED_FORMATS = ("JPEG", "PNG", "WEBP", "AVIF", "JXL")
 from kim_selection import pdf_descriptor
 
 
@@ -481,7 +481,15 @@ def check_compression_eligibility(
             raise ValueError("Source changed while opening for compression")
         token = expected_token if expected_token is not None else observed
 
-        from kim_image_encoding import inspect_image_descriptor
+        from kim_image_encoding import (
+            inspect_image_descriptor, is_jxl_signature, qualify_jxl_recompression,
+        )
+        if is_jxl_signature(os.pread(stream.fileno(), 12, 0)):
+            if observed_format is not None:
+                observed_format("JXL")
+            header = qualify_jxl_recompression(source, token, timeout)
+            check_source(source, token)
+            return "JXL", header.width, header.height
 
         completed = inspect_image_descriptor(
             stream.fileno(),
@@ -542,6 +550,10 @@ def check_compression_eligibility(
         if coder == "PNG" and has_apng_control_chunk(os.dup(stream.fileno())):
             raise ValueError("Animated PNG cannot be compressed as a still image")
 
+        if coder == "WEBP":
+            from kim_image_encoding import verify_still_container
+            verify_still_container(source, token, coder)
+
         if coder == "AVIF":
             from kim_image_encoding import verify_raster_transform_input
 
@@ -580,9 +592,7 @@ class VerifiedCompressionSource:
     def __post_init__(self):
         if (
             len(self.identity) != 5
-            or self.coder not in (
-                "JPEG", "PNG", "WEBP", "AVIF"
-            )
+            or self.coder not in SUPPORTED_FORMATS
             or type(self.width) is not int
             or type(self.height) is not int
             or self.width <= 0
@@ -626,6 +636,11 @@ def encode_compression_image(
         run_protected_image_encoder,
         verify_raster_transform_input,
     )
+
+    if coder == "JXL":
+        from kim_image_encoding import recompress_jxl
+        recompress_jxl(source, expected_token, Path(output_path), options.settings(coder), timeout)
+        return
 
     if coder == "AVIF":
         check_source(source, expected_token)
@@ -832,8 +847,8 @@ def _format_settings_summary(
             )
         elif fmt == "PNG":
             sections.append(f"{tr('Compression level:')} {options.png_level}")
-        elif fmt == "WEBP":
-            sections.append(f"{tr('WebP lossy quality:')} {options.webp_quality}")
+        elif fmt in ("WEBP", "JXL"):
+            sections.append(options.description(fmt))
         elif fmt == "AVIF":
             sections.append(f"{tr('AVIF lossy quality:')} {options.avif_quality}")
 
@@ -870,7 +885,7 @@ def _compression_concurrency_budget(entries: list[dict]) -> tuple[dict, int | No
     ]
 
     eligible = len(change_entries) > 1
-    has_large_avif = False
+    limit_workers = False
 
     if eligible:
         for entry in change_entries:
@@ -892,8 +907,8 @@ def _compression_concurrency_budget(entries: list[dict]) -> tuple[dict, int | No
                 break
 
             fmt = facts["format"]
-            if fmt == "AVIF" and facts["width"] * facts["height"] > _LARGE_AVIF_PIXELS:
-                has_large_avif = True
+            if fmt == "JXL" or (fmt == "AVIF" and facts["width"] * facts["height"] > _LARGE_AVIF_PIXELS):
+                limit_workers = True
             elif fmt == "JPEG" and entry.get("auxiliary_preservation") is not False:
                 # Conservative sequential fallback whenever authoritative JPEG
                 # auxiliary classification was not carried from inspection.
@@ -901,7 +916,7 @@ def _compression_concurrency_budget(entries: list[dict]) -> tuple[dict, int | No
                 break
 
     effective_requested = (
-        min(requested, 2) if (eligible and has_large_avif) else requested
+        min(requested, 2) if (eligible and limit_workers) else requested
     )
 
     budget = derivative_worker_budget(
@@ -969,10 +984,15 @@ def execute_compression(
         raise ValueError("Invalid compression plan policy")
 
     raw_options = approved_plan.get("config", {}).get("options")
-    if not isinstance(raw_options, list) or len(raw_options) != 6:
+    if not isinstance(raw_options, list) or len(raw_options) not in (6, 10):
         raise ValueError("Invalid compression plan options")
 
     options = CompressionOptions.from_args(*raw_options)
+    keys = {fmt: list(options.encoding_key(fmt)) for fmt in ("WEBP", "JXL")}
+    for entry in approved_plan["entries"]:
+        fmt = entry.get("format")
+        if fmt in keys and entry.get("encoding_key") != keys[fmt]:
+            raise ValueError("Compression settings differ from the reviewed encoder.")
     verify_plan(approved_plan)
 
     entries = list(approved_plan["entries"])
@@ -1115,7 +1135,7 @@ def execute_compression(
                 stage_path = stage_dir / _stage_filename(target_path)
 
                 used_artifact = False
-                if artifact_cache is not None:
+                if artifact_cache is not None and coder != "JXL":
                     report_stage("Checking verified preview artifact")
                     # Invalid/corrupt artifacts raise ValueError and fail closed.
                     # Only False (missing artifact) falls through to normal encoding.
@@ -1131,8 +1151,16 @@ def execute_compression(
                     )
 
                 report_stage("Verifying output")
-                verify_encoded_still_image(stage_path, coder, width, height)
+                if coder != "JXL":  # Reference encoder already verified private output.
+                    verify_encoded_still_image(stage_path, coder, width, height)
 
+                if coder == "WEBP":
+                    from kim_image_encoding import inspect_protected_icc, verify_webp_samples
+                    verify_webp_samples(source_path, expected_token, stage_path,
+                                        options.webp_mode, options.webp_quality)
+                    if inspect_protected_icc(source_path, expected_token) != inspect_protected_icc(
+                            stage_path, source_token(stage_path.lstat())):
+                        raise ValueError("WebP changed the embedded ICC profile.")
                 if coder == "JPEG":
                     verify_compression_jpeg_preservation(
                         source_path,

@@ -1075,8 +1075,13 @@ Remaining scope:
   decoded samples, precision, orientation and ICC verified.
   Native Dolphin acceptance completed. Remaining: TIFF JPEG
   compression and additional raster representations.
-- Compatible Compress and Recipes integration for remaining
-  encoder options, including WebP and JPEG XL.
+- WebP and JPEG XL modes implemented for qualified still images in
+  Compress and Recipe conversion and compression. Native Dolphin
+  acceptance remains open for mixed selections, previews, settings,
+  review, cancellation, saved Recipes and transformed JPEG XL outputs.
+  JPEG XL recompression excludes reconstruction data, non-normal
+  orientation and unsupported metadata boxes. Additional layouts and
+  metadata policies require separate qualification.
 - Qualified animation interoperability.
 - First-class OpenEXR output.
 - Radiance HDR output only with qualified HDR and

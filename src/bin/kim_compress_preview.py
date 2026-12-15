@@ -242,7 +242,7 @@ class PreviewCache:
 
         retain = None
 
-        if self.artifacts is not None:
+        if self.artifacts is not None and coder != "JXL":
             def retain(encoded):
                 return self.artifacts.retain(
                     source,

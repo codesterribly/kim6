@@ -132,7 +132,7 @@ def run_compression_settings(
         raise ValueError("Compression settings dialog returned incomplete values.")
 
     options = CompressionOptions.from_args(
-        values[0], values[1], values[2], values[3], values[4], values[5]
+        values[0], values[1], values[2], values[3], values[4], values[5], *values[7:]
     )
     preset_adjusted = values[6] == "true"
 
@@ -166,7 +166,7 @@ def run_compression_settings(
 
         width, height, coder, _ = header
         if (
-            coder not in ("JPEG", "PNG", "WEBP", "AVIF")
+            coder not in ("JPEG", "PNG", "WEBP", "AVIF", "JXL")
             or not isinstance(width, int)
             or not isinstance(height, int)
             or width <= 0
@@ -588,6 +588,7 @@ def run_compression_workflow(argv: list[str] | tuple[str, ...]) -> int:
                 str(options.png_level),
                 options.jpeg_scan,
                 "true" if options.jpeg_optimize else "false",
+                *options.encoder_args(),
             ]
 
             try:
@@ -706,6 +707,8 @@ def run_compression_workflow(argv: list[str] | tuple[str, ...]) -> int:
 
         assert approved_plan is not None
         try:
+            if approved_plan['config']['options'] != option_args:
+                raise ValueError("Approved compression settings changed after review.")
             verify_plan(approved_plan)
         except (OSError, ValueError) as exc:
             _show_error(

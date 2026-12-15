@@ -2093,6 +2093,8 @@ def parameter_from_field(recipe, step_index, field, definitions=None):
                     'JPEG' if choice == 'jpeg' else
                     'PNG' if choice == 'png' else
                     'WebP' if choice == 'webp' else
+                    'JPEG XL' if choice == 'jxl' else
+                    'Automatic' if choice == 'auto' and field in ('webp_mode', 'jxl_mode') else
                     'AVIF' if choice == 'avif' else
                     'TIFF' if choice == 'tiff' else
                     'sRGB' if choice == 'srgb' else

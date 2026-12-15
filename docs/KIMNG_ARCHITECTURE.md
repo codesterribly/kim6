@@ -2862,6 +2862,25 @@ a limitation of this cache.
 
 ### Compression execution
 
+Convert owns WebP and JPEG XL mode validation in kim_image_encoding.
+CompressionOptions and schema-4 Recipe image steps adapt quality and
+effort through still_encoder_settings. Automatic WebP keeps the existing
+quality-driven behavior, including lossless at 100. Explicit lossy 100
+selects VP8. Existing Recipe conversions without a JPEG XL mode map
+quality 100 to lossless and lower qualities to lossy. New Automatic JPEG XL
+and both Compression presets use lossless effort 3. A final compression
+step controls the single output encode. Reviewed settings are part of the
+approved operation and the Compression preview key.
+
+JPEG XL uses cjxl, djxl and jxlinfo. Compress qualifies normalized
+8/16-bit stills and compares supported EXIF and XMP boxes before
+publication. Reconstruction data and unsupported boxes block recompression.
+Only an eligible original JPEG can use verified reconstruction. Recipe
+pixel operations feed a private PNG to the reference encoder. Verification
+uses decoded ICC bytes because metadata tools may omit codestream profiles.
+WebP checks the encoded mode and qualified sample and ICC preservation,
+including reused preview artifacts.
+
 Ordinary qualified compression batches reuse the shared derivative
 worker-budget and bounded scheduling infrastructure. Encoder thread
 budgets remain bounded. Specialized or insufficiently qualified

@@ -1,6 +1,5 @@
 from PySide6.QtCore import Signal
-#!/usr/bin/env python3
-"""Parameter-only standalone retrofits; Bash retains policy and publication."""
+"""Shared action settings and review dialogs."""
 from kim_dialog_buttons import style_button, style_button_box
 import sys
 from pathlib import Path
@@ -995,6 +994,7 @@ class ActionDialog(QDialog):
                 ('PNG', 'Compression level'),
                 ('WEBP', 'WebP quality'),
                 ('AVIF', 'AVIF quality'),
+                ('JXL', 'JPEG XL lossy quality'),
             ):
                 page = QWidget()
                 page_layout = QFormLayout(page)
@@ -1017,6 +1017,27 @@ class ActionDialog(QDialog):
                     control.setRange(1, 100)
                     control.setValue(base_quality)
 
+                if codec == 'JXL':
+                    from kim_image_encoding import JXL_MODE_CHOICES, JXL_DEFAULT_QUALITY, JXL_DEFAULT_EFFORT
+                    mode = self.fields['jxl_mode'] = QComboBox()
+                    for label, value in JXL_MODE_CHOICES:
+                        mode.addItem(label, value)
+                    page_layout.addRow('JPEG XL encoding mode', mode)
+                    effort = self.fields['jxl_effort'] = QSpinBox()
+                    effort.setRange(1, 9)
+                    effort.setValue(JXL_DEFAULT_EFFORT)
+                    page_layout.addRow('JPEG XL encoder effort', effort)
+                    control.setRange(1, 99)
+                    control.setValue(JXL_DEFAULT_QUALITY)
+                    explanation = QLabel('Automatic uses lossless encoding at effort 3.')
+                    page_layout.addRow(explanation)
+                    self.jxl_automatic_note = explanation
+                if codec == 'WEBP':
+                    from kim_image_encoding import WEBP_MODE_CHOICES
+                    mode = self.fields['webp_mode'] = QComboBox()
+                    for label, value in WEBP_MODE_CHOICES:
+                        mode.addItem(label, value)
+                    page_layout.addRow('WebP encoding mode', mode)
                 self.fields[key] = control
                 page_layout.addRow(title, control)
 
@@ -1102,9 +1123,34 @@ class ActionDialog(QDialog):
 
             resume_opts = getattr(self, '_compression_resume_options', None)
 
+            if preset == 'custom':
+                from PySide6.QtCore import QSettings
+                preferences = QSettings('KIMng', 'CustomCompression')
+                keys = ('webp_quality', 'jxl_quality', 'jxl_effort')
+                for name in keys:
+                    spin = self.fields[name]
+                    try:
+                        value = int(preferences.value(name, spin.value()))
+                    except (TypeError, ValueError):
+                        continue
+                    if spin.minimum() <= value <= spin.maximum():
+                        spin.setValue(value)
+
+                def remember_encoder_values():
+                    for name in keys:
+                        preferences.setValue(name, self.fields[name].value())
+
+                self.accepted.connect(remember_encoder_values)
+
             if resume_opts is not None:
                 self.fields['jpeg_quality'].setValue(int(resume_opts.jpeg_quality))
                 self.fields['webp_quality'].setValue(int(resume_opts.webp_quality))
+                jxl = self.fields['jxl_mode']
+                jxl.setCurrentIndex(jxl.findData(resume_opts.jxl_mode))
+                self.fields['jxl_quality'].setValue(resume_opts.jxl_quality)
+                self.fields['jxl_effort'].setValue(resume_opts.jxl_effort)
+                mode = self.fields['webp_mode']
+                mode.setCurrentIndex(mode.findData(resume_opts.webp_mode))
                 self.fields['avif_quality'].setValue(int(resume_opts.avif_quality))
                 self.fields['png'].setValue(int(resume_opts.png_level))
                 scan_index = self.fields['progressive'].findData(
@@ -1663,7 +1709,7 @@ class ActionDialog(QDialog):
             status = 'Blocked'
             explanation = problem
         elif record and record[2] in (
-            'JPEG', 'PNG', 'WEBP', 'AVIF'
+            'JPEG', 'PNG', 'WEBP', 'AVIF', 'JXL'
         ):
             status = 'Ready'
             explanation = 'Eligible for format-specific compression'
@@ -1813,7 +1859,7 @@ class ActionDialog(QDialog):
             f'All ({len(self.files)})',
             'ALL',
         )
-        for kind, label in (('JPEG', 'JPEG'), ('PNG', 'PNG'), ('WEBP', 'WebP'), ('AVIF', 'AVIF')):
+        for kind, label in (('JPEG', 'JPEG'), ('PNG', 'PNG'), ('WEBP', 'WebP'), ('AVIF', 'AVIF'), ('JXL', 'JPEG XL')):
             count = counts[kind]
             if count:
                 self.compression_type.addItem(f'{label} ({count})', kind)
@@ -1887,7 +1933,7 @@ class ActionDialog(QDialog):
                 status = 'Skipped'
                 explanation = (
                     'Compression supports JPEG, PNG, '
-                    'WebP and AVIF'
+                    'WebP, AVIF and JPEG XL'
                 )
 
             else:
@@ -2710,17 +2756,25 @@ class ActionDialog(QDialog):
                     )
 
                 problems = getattr(self, 'header_errors', {})
-                formats={path:record[2] for path,record in self.headers.items()}
-                allowed=('JPEG','PNG','WEBP','AVIF')
-                self.compress_eligible=[path for path in self.files
-                    if path not in problems and formats.get(path) in allowed]
-                counts={kind:sum(formats.get(path)==kind for path in self.compress_eligible)
-                        for kind in allowed}
+                # Header dictionaries are replaced when an inspection completes.
+                # Changing quality or effort must not reclassify the full selection.
+                if getattr(self, '_counted_headers', None) is not self.headers:
+                    from kim_compress_core import SUPPORTED_FORMATS
+                    self._counted_headers = self.headers
+                    self._compression_counts = dict.fromkeys(SUPPORTED_FORMATS, 0)
+                    self.compress_eligible = []
+                    for path in self.files:
+                        record = self.headers.get(path)
+                        if path not in problems and record and record[2] in self._compression_counts:
+                            self.compress_eligible.append(path)
+                            self._compression_counts[record[2]] += 1
+                    self._filtered_codec = None
+                counts = self._compression_counts
                 has_eligible = bool(self.compress_eligible)
 
                 tab_signature = (
                     len(self.files),
-                    tuple(counts[kind] for kind in allowed),
+                    tuple(counts.values()),
                 )
                 if getattr(self, '_compression_tab_signature', None) != tab_signature:
                     self.populate_compression_types(counts)
@@ -2741,12 +2795,20 @@ class ActionDialog(QDialog):
                 if notice is not None:
                     notice.setVisible(has_eligible)
 
-                self.filter_compression_inventory()
-                self.schedule_compression_thumbnails()
+                if self.compression_type.currentData() != self._filtered_codec:
+                    self.filter_compression_inventory()
+                    self._filtered_codec = self.compression_type.currentData()
+                    self.schedule_compression_thumbnails()
 
+                webp_mode = self.fields['webp_mode'].currentData()
+                webp_page = self.compression_stack.widget(self.compression_pages['WEBP'])
+                webp_page.layout().setRowVisible(self.fields['webp_quality'], webp_mode != 'lossless')
+                jxl_mode = self.fields['jxl_mode'].currentData()
+                layout = self.compression_stack.widget(self.compression_pages['JXL']).layout()
+                layout.setRowVisible(self.fields['jxl_quality'], jxl_mode == 'lossy')
+                layout.setRowVisible(self.fields['jxl_effort'], jxl_mode != 'auto')
+                layout.setRowVisible(self.jxl_automatic_note, jxl_mode == 'auto')
                 chosen=self.compression_type.currentData()
-                field={'JPEG':'jpeg_quality','WEBP':'webp_quality',
-                       'AVIF':'avif_quality','PNG':'png'}.get(chosen)
                 if chosen in self.compression_pages:
                     self.compression_stack.setCurrentIndex(
                         self.compression_pages[chosen]
@@ -2760,7 +2822,7 @@ class ActionDialog(QDialog):
                     self.layout.invalidate()
                     self.layout.activate()
                 baseline_q,baseline_png=(70,9) if self.compression_preset=='maximum' else (85,6)
-                adjusted=(any(counts[kind] and self.fields[key].value()!=baseline_q
+                adjusted=(jxl_mode != 'auto' or webp_mode != 'auto' or any(counts[kind] and self.fields[key].value()!=baseline_q
                     for kind,key in (('JPEG','jpeg_quality'),('WEBP','webp_quality'),
                                      ('AVIF','avif_quality')))
                     or counts['PNG'] and self.fields['png'].value()!=baseline_png
@@ -2771,6 +2833,9 @@ class ActionDialog(QDialog):
                 self.values += [self.fields['progressive'].currentData(),
                     'true' if self.fields['optimize'].isChecked() else 'false',
                     'true' if adjusted else 'false']
+                if webp_mode != 'auto' or jxl_mode != 'auto':
+                    self.values.extend([webp_mode, jxl_mode, str(self.fields['jxl_quality'].value()),
+                                        str(self.fields['jxl_effort'].value())])
                 self.message.clear()
                 if not self.compress_eligible:
                     blocked_count = sum(
@@ -2793,7 +2858,7 @@ class ActionDialog(QDialog):
                         summary += '\nNo supported images are eligible.'
 
                     raise ValueError(summary)
-                blocked_count = sum(1 for path in self.files if path in problems)
+                blocked_count = len(problems)
                 skipped_count = len(self.files) - len(self.compress_eligible) - blocked_count
                 parts = [f'{len(self.compress_eligible)} Ready']
                 if skipped_count:
@@ -2842,9 +2907,6 @@ class ActionDialog(QDialog):
 
         if self.kind == 'convert' and self.worker is not None:
             self.apply.setEnabled(False)
-
-        if self.kind == 'compress':
-            self.update_compression_tab_summary()
 
 
     def rename_request(self):

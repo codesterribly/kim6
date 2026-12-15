@@ -531,21 +531,26 @@ def qualify_heif_source(source, identity, source_format, coder, profile, depth):
 
 
 def avif_alpha_digest(source, identity, timeout, *, normalize=False):
-    """Hash decoded 8-bit alpha using bounded memory."""
+    return _sample_digest(source, identity, timeout, normalize=normalize)
+
+
+def _sample_digest(source, identity, timeout, *, normalize=False, rgba=False):
+    """Hash decoded 8-bit alpha or RGBA using bounded memory."""
     import hashlib
     import tempfile
     from kim_process import checkpoint
 
-    with tempfile.TemporaryDirectory(prefix=".kimng-avif-alpha.") as private:
+    with tempfile.TemporaryDirectory(prefix=".kimng-samples.") as private:
         raw = Path(private) / "alpha.raw"
         result = run_protected_image_encoder(source, identity, [
             "magick", "-",
             *(conversion_geometry_flags("AVIF") if normalize else []),
-            "-alpha", "extract", "-depth", "8", f"gray:{raw}",
+            *(["-alpha", "on"] if rgba else ["-alpha", "extract"]),
+            "-depth", "8", ("rgba:" if rgba else "gray:") + str(raw),
         ], timeout=timeout)
 
         if result.returncode or not raw.is_file() or not raw.stat().st_size:
-            raise ValueError("Cannot verify AVIF alpha samples.")
+            raise ValueError("Cannot verify decoded image samples.")
 
         digest = hashlib.sha256()
         with raw.open("rb") as stream:
@@ -797,6 +802,28 @@ def conversion_jxl_settings(config):
     if not raw.isascii() or not raw.isdigit() or not 1 <= int(raw) <= 99:
         raise ValueError("JPEG XL lossy quality must be between 1 and 99.")
     return mode, str(int(raw)), str(effort)
+
+
+def still_encoder_settings(fmt, options, quality):
+    """Adapt shared quality controls to Convert's strict, mode-specific settings."""
+    fmt = fmt.lower()
+    if fmt == "webp":
+        mode = options.get("webp_mode", "auto")
+        return conversion_webp_settings(dict(format=fmt, webp_mode=mode,
+                                             webp_quality=quality if mode == "lossy" else ""))
+    if fmt == "jxl":
+        mode = options.get("jxl_mode", "auto")
+        effort = options.get("jxl_effort", JXL_DEFAULT_EFFORT)
+        return conversion_jxl_settings(dict(format=fmt, jxl_mode=mode,
+            jxl_quality=quality if mode == "lossy" else "",
+            jxl_effort=effort if mode != "auto" else ""))
+    raise ValueError("Expected WebP or JPEG XL")
+
+
+def webp_quality_options(mode, quality):
+    """Automatic preserves the pre-existing quality-driven WebP policy."""
+    settings = still_encoder_settings("webp", {"webp_mode": mode}, quality)
+    return webp_options(*settings) if mode != "auto" else ["-quality", str(quality)]
 
 
 def jxl_options(settings=("auto", "", "")):
@@ -1523,6 +1550,84 @@ def _verify_pam_file(
         )
 
 
+def jxl_metadata_digests(source, identity):
+    """Read only bounded EXIF/XMP boxes. Reject reconstruction and unknown boxes."""
+    import hashlib
+    import os
+    from kim_isobmff_verify import read_box_header
+    from kim_process import check_source, checkpoint, open_inspection_fd, source_token
+
+    check_source(source, identity)
+    result = {}
+    with os.fdopen(open_inspection_fd(source), "rb") as stream:
+        fd = stream.fileno()
+        if source_token(os.fstat(fd)) != identity:
+            raise ValueError("JPEG XL source changed.")
+        position = 0
+        for _ in range(4096):
+            checkpoint()
+            if position == identity[2]:
+                break
+            header = os.pread(fd, 16, position)
+            if header.startswith(bytes.fromhex("ff0a")) and position == 0:
+                break
+            if len(header) < 8 or (header[:4] == bytes.fromhex("00000001") and len(header) < 16):
+                raise ValueError("Truncated JPEG XL box header.")
+            kind, start, end = read_box_header(header, 0, identity[2] - position)
+            if kind in (b"Exif", b"xml "):
+                if kind in result or not 0 < end - start <= 16 * 1024**2:
+                    raise ValueError("Unsupported JPEG XL metadata size or duplicate box.")
+                data = os.pread(fd, end - start, position + start)
+                if len(data) != end - start:
+                    raise ValueError("Truncated JPEG XL metadata.")
+                result[kind] = hashlib.sha256(data).digest()
+            elif kind.decode("latin1") not in _JXL_NON_METADATA_BOXES or kind == b"jbrd":
+                raise ValueError("Cannot preserve compressed or unknown JPEG XL boxes.")
+            position += end
+        else:
+            raise ValueError("JPEG XL box limit exceeded.")
+    check_source(source, identity)
+    return result
+
+
+def recompress_jxl(source, identity, output, settings, timeout):
+    """Re-encode a qualified still and verify the metadata outside its codestream."""
+    from kim_process import check_source
+
+    header = qualify_jxl_recompression(source, identity, timeout)
+    profile = inspect_protected_icc(source, identity, timeout=timeout) if header.has_icc else b""
+    stamp, dimensions, verified = encode_reference_jxl(
+        source, identity, output, source_profile=profile, timeout=timeout,
+        jxl_settings=settings, portable_boxes=header.has_metadata_boxes)
+    check_source(output, stamp)
+    if dimensions != (header.width, header.height) or verified != profile:
+        raise ValueError("JPEG XL geometry or profile changed.")
+    final = _inspect_protected_jxl_header(output, stamp, timeout)
+    if (header.depth, header.channels, header.orientation, header.has_icc) != (
+            final.depth, final.channels, final.orientation, final.has_icc):
+        raise ValueError("JPEG XL samples or orientation changed.")
+    if header.has_metadata_boxes or final.has_metadata_boxes:
+        if jxl_metadata_digests(source, identity) != jxl_metadata_digests(output, stamp):
+            raise ValueError("JPEG XL embedded EXIF or XMP changed.")
+    check_source(source, identity)
+
+
+def qualify_jxl_recompression(source, identity, timeout=60):
+    """Admit only normalized still rasters without unpreservable container data."""
+    info = _inspect_protected_jxl_header(source, identity, timeout)
+    if info.has_jbrd or info.orientation != 1:
+        raise ValueError("JPEG XL recompression cannot preserve reconstruction data "
+                         "or non-normal orientation.")
+    if info.has_metadata_boxes and not jxl_metadata_digests(source, identity):
+        raise ValueError("Cannot qualify JPEG XL metadata.")
+    if info.depth not in (8, 16):
+        raise ValueError("JPEG XL recompression requires 8-bit or 16-bit samples.")
+    inspect_conversion_channel_properties(
+        source, identity, timeout=timeout, require_srgb=True,
+        profile_model=info.icc_colorspace.encode("ascii") if info.has_icc else None)
+    return info
+
+
 def _inspect_protected_jxl_header(source, expected_identity, timeout):
     """Inspect a protected JXL file's header with bounded identity-keyed caching.
 
@@ -1789,7 +1894,7 @@ def decode_reference_jxl(
 def encode_reference_jxl(
     source, expected_identity, destination,
     *, background_flags=(), timeout=180,
-    source_profile=b"", direct_jpeg_observation=None,
+    source_profile=b"", direct_jpeg_observation=None, prepared_png=False, portable_boxes=False,
     jxl_settings=("auto", "", ""),
 ):
     import tempfile
@@ -1800,6 +1905,9 @@ def encode_reference_jxl(
 
     require_reference_jxl()
     options = jxl_options(jxl_settings)
+    if prepared_png:
+        # Recipe metadata writes need a container even for a bare RGB raster.
+        options.append("--container=1")
     mode = jxl_settings[0]
     lossy = mode == "lossy"
     profile_model = _validate_icc_profile_header(source_profile) if source_profile else None
@@ -1991,7 +2099,13 @@ def encode_reference_jxl(
                 source, expected_identity, timeout=timeout, require_srgb=True,
                 profile_model=profile_model,
             )
-        if protected_jxl_signature(source, expected_identity):
+        if prepared_png:
+            # Only an invocation-private, already processed raster may use this path.
+            check_source(source, expected_identity)
+            raster = Path(source)
+        elif protected_jxl_signature(source, expected_identity):
+            if portable_boxes:
+                options.append("--compress_boxes=0")
             decode_reference_jxl(
                 source, expected_identity, raster, timeout
             )
@@ -3559,6 +3673,25 @@ def inspect_protected_icc(
 
     return result.stdout
 
+
+
+def webp_payload_mode(mode, quality):
+    """Resolve the historical quality-driven policy for output inspection only."""
+    if mode == "auto":
+        return "lossless" if int(quality) == 100 else "lossy"
+    return mode
+
+
+def verify_webp_samples(source, identity, output, mode, quality, *, timeout=180):
+    """Verify the reviewed WebP bitstream and exact promised samples."""
+    from kim_process import source_token
+    output = Path(output)
+    stamp = source_token(output.lstat())
+    verify_still_container(output, stamp, "WEBP", webp_mode=webp_payload_mode(mode, quality))
+    rgba = mode == "lossless"
+    if _sample_digest(source, identity, timeout, rgba=rgba) != _sample_digest(
+            output, stamp, timeout, rgba=rgba):
+        raise ValueError("WebP changed lossless samples or transparency.")
 
 
 def verify_still_container(path, identity, coder, *, webp_mode="auto"):

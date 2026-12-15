@@ -13,6 +13,8 @@ import shutil
 import subprocess
 import string
 import tempfile
+import kim_image_encoding as encoding
+from kim_process import source_token, ProcessError
 from kim_image_ops import CROP_DEFAULTS, OVERLAY_DEFAULTS
 from kim_psd_source import prepared, prepared_read, PSDError, WARNING as PSD_WARNING, protected_header as psd_header
 from kim_image_encoding import FormatRegistry, canonical_file_type, encoder_definition, find_srgb_profile, jpeg_options, tiff_options, png_depth_options, verify_png_depth
@@ -65,6 +67,22 @@ CODERS.update(jpeg='JPEG', heif='HEIC')
 PIXEL_EXPORTS = {'bmp', 'gif', 'pdf'}
 # ExifTool can write EXIF/XMP here, but not legacy IPTC-IIM.
 NO_LEGACY_IPTC = {'webp', 'heic', 'heif', 'avif', 'jxl'}
+ENCODER_OPTIONS = {'webp_mode': 'auto', 'jxl_mode': 'auto',
+                   'jxl_effort': encoding.JXL_DEFAULT_EFFORT}
+
+
+def recipe_jxl_settings(step, quality):
+    # Old Convert steps supplied an ImageMagick quality without a mode.
+    options = step
+    if step.get('op') == 'image.convert' and 'jxl_mode' not in step:
+        options = dict(step, jxl_mode='lossless' if quality == 100 else 'lossy')
+    try:
+        return encoding.still_encoder_settings('jxl', options, quality)
+    except ValueError as exc:
+        raise RecipeError(str(exc)) from exc
+
+
+
 CONVERT_OPTIONS = {'jp2_mode': 'lossless', 'tiff_compression': 'zip',
                    'depth': 'preserve', 'jpeg_progressive': False, 'jpeg_optimize': False}
 CATEGORIES = ('Geometry & Orientation', 'Format & Color', 'Metadata & Copyright', 'Filenames & Dates')
@@ -1429,7 +1447,23 @@ def inspect_open_path(path, fd, output=False, pdf_scale=1):
             raise RecipeError(str(exc)) from exc
     stage('Inspecting image dimensions')
     # Reject multiple frames/pages before any image execution.
-    if output and info.get('FileType') == 'PDF':
+    if info.get('FileType') == 'JXL':
+        try:
+            stamp = source_token(os.fstat(fd))
+            header = encoding._inspect_protected_jxl_header(Path(path), stamp, 60)
+            if header.orientation != 1 or header.depth not in (8, 16):
+                raise RecipeError('JPEG XL Recipes require normalized 8-bit or 16-bit still images.')
+            info['_magick_depth'] = header.depth
+            info['_magick_colorspace'] = 'srgb' if header.channels.startswith('RGB') else 'gray'
+            info['_jbrd'] = header.has_jbrd
+            if not output:
+                encoding.inspect_conversion_channel_properties(
+                    Path(path), stamp, require_srgb=True,
+                    profile_model=header.icc_colorspace.encode('ascii') if header.has_icc else None)
+            frames = [f'JXL {header.width} {header.height}']
+        except ValueError as exc:
+            raise RecipeError(str(exc)) from exc
+    elif output and info.get('FileType') == 'PDF':
         # identify ignores PDF density on some IM builds; the normal reader
         # honors it and supplies a complete decode for verification as well.
         frames = run(['magick','-density',str(72*pdf_scale),'-','-format','%m %w %h\n','info:'], source=path, fd=fd).splitlines()
@@ -1524,7 +1558,7 @@ def _format_input_filters(registry):
         ('Portable Pixmap Images',('PPM',),('ppm','pnm')),
     ]
     enabled = [(label,' '.join('*.'+ext for ext in extensions))
-               for label,coders,extensions in groups if all(registry.supports(coder, "read") for coder in coders)]
+               for label,coders,extensions in groups if all(encoding.conversion_coder_supported(registry, coder, "read") for coder in coders)]
     return ['All Supported Images ('+' '.join(patterns for _,patterns in enabled)+')'] + [
         label+' ('+patterns+')' for label,patterns in enabled] + ['All Files (*)']
 
@@ -2032,11 +2066,13 @@ def execute_recipe_lossless(source, output, steps, approved):
 class ImageHandler:
     def operation_definitions(self):
         """Small UI contract owned by the media handler, including shared file steps."""
-        choices = {'axis': ('horizontal', 'vertical'), 'preset': ('recommended', 'maximum', 'custom'),
+        choices = {'jxl_mode': tuple(value for _, value in encoding.JXL_MODE_CHOICES),
+                   'webp_mode': tuple(value for _, value in encoding.WEBP_MODE_CHOICES),
+                   'axis': ('horizontal', 'vertical'), 'preset': ('recommended', 'maximum', 'custom'),
                    'format': tuple(FORMATS), 'mode': ('preserve', 'srgb'), 'jp2_mode': ('lossless', 'lossy'),
                    'tiff_compression': ('zip', 'lzw', 'none'), 'depth': ('preserve', '8', '16'),
                    'grid': ('100', '1000', '5000', '10000')}
-        limits = {'max_width': (1, 100000), 'max_height': (1, 100000),
+        limits = {'jxl_effort': (1, 9), 'max_width': (1, 100000), 'max_height': (1, 100000),
                   'width': (1, 100000), 'height': (1, 100000), 'percent': (1, 1000), 'quality': (1, 100),
                   'seconds': (-315576000, 315576000), 'degrees': (-360, 360), 'png_level': (0, 9),
                   'start': (0, 1000000000), 'padding': (1, 18)}
@@ -2044,9 +2080,13 @@ class ImageHandler:
         for op, original_defaults in DEFAULTS.items():
             defaults = dict(original_defaults)
             if op == 'image.convert': defaults.update(CONVERT_OPTIONS)
+            if op in ('image.convert', 'image.compress'):
+                defaults.update(ENCODER_OPTIONS)
             parameters = {}
             for key, default in defaults.items():
                 spec = {'default': default, 'type': 'text', 'label': {
+                    'jxl_mode': 'JPEG XL encoding mode', 'jxl_effort': 'JPEG XL encoder effort',
+                    'webp_mode': 'WebP encoding mode',
                     'jp2_mode':'JPEG 2000 mode', 'tiff_compression':'TIFF compression', 'depth':'Output bit depth', 'jpeg_progressive':'Progressive JPEG',
                     'max_width': 'Maximum width', 'max_height': 'Maximum height',
                     'pattern':'Output filename pattern', 'upscale': 'Allow upscaling', 'creator': 'Creator / Artist',
@@ -2189,7 +2229,11 @@ class ImageHandler:
                       step.get('tiff_compression','zip').upper() if fmt == 'tiff' else
                       'single page, 8-bit' if fmt == 'pdf' else '8-bit' if fmt == 'bmp' else
                       'single frame, palette' if fmt == 'gif' else 'lossless' if fmt == 'png' else
+                      'lossless' if fmt == 'webp' and step.get('webp_mode') == 'lossless' else
                       'quality ' + quality_label)
+            if fmt == 'jxl':
+                mode = self.parameter_value(step, 'jxl_mode')
+                detail = 'lossy quality ' + quality_label if mode == 'lossy' else 'lossless'
             return label + ': ' + fmt.upper() + ', ' + detail
         if op == 'image.compress': return label + ': ' + step['preset'].capitalize()
         if op == 'metadata.set_capture': return label + ': ' + {'specific':step.get('datetime') or 'choose date and time', 'embedded':'embedded date', 'file_mtime':'source file modification time'}.get(step['mode'],'choose source')
@@ -2218,6 +2262,8 @@ class ImageHandler:
 
     def parameter_value(self, step, key, settings=None):
         spec = self.operation_definitions()[step['op']]['parameters'][key]
+        if key == 'jxl_mode' and step.get('format') == 'jxl' and key not in step:
+            return recipe_jxl_settings(step, step.get('quality'))[0]
         if step['op'] == 'image.convert' and key == 'quality' and step.get(key) is None:
             return inherited_quality(step['format'])
         if spec.get('settings_key') and step.get(key) is None:
@@ -2356,6 +2402,15 @@ class ImageHandler:
         if op in SETTING_FIELDS:
             optional += ('value',)
         if op == 'image.convert': optional += tuple(CONVERT_OPTIONS)
+        if op in ('image.convert', 'image.compress'):
+            optional += tuple(ENCODER_OPTIONS)
+            integer(step.get('jxl_effort', encoding.JXL_DEFAULT_EFFORT), 1, 9)
+            if 'jxl_mode' in step:
+                recipe_jxl_settings(step, step.get('quality') if step.get('format', 'jxl') == 'jxl' else 90)
+            try:
+                encoding.still_encoder_settings('webp', step, step.get('quality') or 85)
+            except ValueError as exc:
+                raise RecipeError(str(exc)) from exc
         if op == 'image.rotate': optional += ('condition',)
         if op == 'metadata.shift_capture': optional += ('fields',)
         if op == 'metadata.strip_all':
@@ -2601,8 +2656,8 @@ class ImageHandler:
         conversion = next((s for s in steps if s['op'] == 'image.convert'), None)
         compression = next((s for s in steps if s['op'] == 'image.compress'), None)
         if conversion: fmt = conversion['format']
-        if compression and fmt not in ('jpeg','png','webp','avif'):
-            raise RecipeError('Compress Image supports JPEG, PNG, WebP and AVIF. Choose one of these in Convert Format or disable Compress Image.')
+        if compression and fmt not in ('jpeg','png','webp','avif','jxl'):
+            raise RecipeError('Compress Image supports JPEG, PNG, WebP, AVIF and JPEG XL. Choose one of these in Convert Format or disable Compress Image.')
         copyright_values, gps_present, ai_values, source_profile = planning_metadata(source, psd=info.get('FileType') == 'PSD')
         gps_state = 'present (recognized fields)' if gps_present else 'absent (recognized fields)'
         ai_present = {tag: value for tag, value in ai_values.items() if value is not None}
@@ -2980,10 +3035,17 @@ class ImageHandler:
         if fmt in PIXEL_EXPORTS and orientation != 1:
             raise RecipeError('Add Auto-Orient before Convert Format for ' + fmt.upper() + ' output')
         if fmt in PIXEL_EXPORTS: orientation_tag = None
-        if conversion and not compression: quality = self.parameter_value(conversion,'quality')
+        encoder = compression or conversion or {}
+        if compression and compression['preset'] != 'custom':
+            encoder = {}
+        webp_mode = encoder.get('webp_mode', 'auto') if fmt == 'webp' else 'auto'
+        if conversion and not compression and webp_mode != 'lossless':
+            quality = self.parameter_value(conversion, 'quality')
         if compression:
             quality = compression['quality'] if compression['preset'] == 'custom' else 70 if compression['preset'] == 'maximum' else 85
-        encode = bool(pixel_args or overlays or quality is not None)
+        if webp_mode == 'lossless':
+            quality = None
+        encode = bool(pixel_args or overlays or quality is not None or webp_mode != 'auto')
 
         # Re-encoded pixels already include any container transforms
         # applied by the decoder. Do not restore stale EXIF orientation.
@@ -3000,12 +3062,26 @@ class ImageHandler:
             raise RecipeError('Add Convert Format and choose a supported output format for this image.')
         if fmt not in FORMATS:
             raise RecipeError('Choose an available output format in Convert Format')
+        jxl_settings = None
+        if fmt == 'jxl' and encode:
+            if orientation != 1:
+                raise RecipeError('Add Auto-Orient before JPEG XL encoding.')
+            if (conversion or {}).get('depth', 'preserve') != 'preserve':
+                raise RecipeError('JPEG XL requires preserved input depth.')
+            if source_depth not in (1, 2, 4, 8, 16) or colorspace not in ('srgb', 'gray'):
+                raise RecipeError('JPEG XL requires supported RGB or grayscale samples.')
+            if info.get('_jbrd'):
+                raise RecipeError('Re-encoding would discard JPEG reconstruction data.')
+            jxl_settings = recipe_jxl_settings(encoder, quality)
+            if jxl_settings[0] != 'lossy':
+                quality = None
         if overlays and 'cmyk' in colorspace and not source_profile:
             raise RecipeError('Unprofiled CMYK has unknown source colors; supply a valid source ICC profile before overlaying')
         if encode:
             registry = encoder_capabilities()
-            if not registry.supports(CODERS[fmt], "write"):
-                raise RecipeError('ImageMagick ' + CODERS[fmt] + ' writer unavailable')
+            if not encoding.conversion_coder_supported(registry, CODERS[fmt], "write"):
+                raise RecipeError('JPEG XL reference tools unavailable' if fmt == 'jxl' else
+                                  'ImageMagick ' + CODERS[fmt] + ' writer unavailable')
         stage('Checking metadata')
         pixel_export = fmt in PIXEL_EXPORTS
         strip_requested = (
@@ -3109,7 +3185,10 @@ class ImageHandler:
                 with open(srgb_profile(), 'rb') as stream:
                     retained_icc = stream.read()
             else:
-                retained_icc = embedded_icc_bytes(source)
+                if info['FileType'] == 'JXL':
+                    retained_icc = encoding.inspect_protected_icc(source, source_token(source.stat()))
+                else:
+                    retained_icc = embedded_icc_bytes(source)
 
             retained_icc_sha256 = icc_digest(retained_icc)
 
@@ -3124,6 +3203,24 @@ class ImageHandler:
             else:
                 color_state = 'No embedded source ICC profile'
 
+        encoder_icc = None
+        if encode and fmt in ('webp', 'jxl') and (not strip_all or retain_icc):
+            if retain_icc:
+                encoder_icc = retained_icc_sha256
+            elif srgb_pixels:
+                encoder_icc = icc_digest(Path(srgb_profile()).read_bytes())
+            elif info['FileType'] == 'JXL':
+                try:
+                    encoder_icc = icc_digest(encoding.inspect_protected_icc(source, source_token(source.stat())))
+                except ValueError as exc:
+                    raise RecipeError(str(exc)) from exc
+                if encoder_icc:
+                    color_state = 'Embedded JPEG XL ICC profile retained'
+            elif source_profile:
+                encoder_icc = icc_digest(embedded_icc_bytes(source))
+                if not encoder_icc:
+                    raise RecipeError('Cannot establish exact source ICC profile.')
+
         compression_label = None
         if compression:
             level = compression['png_level'] if compression['preset'] == 'custom' else 9 if compression['preset'] == 'maximum' else 6
@@ -3133,6 +3230,17 @@ class ImageHandler:
                 compression_label = f"PNG lossless level {level}; encodes the selected {conversion['depth']}-bit samples"
             if fmt == 'jpeg': compression_label += '; ' + ('progressive' if compression['jpeg_progressive'] else 'baseline') + ('; optimized Huffman coding' if compression['jpeg_optimize'] else '')
             compression_label += '; one final encode; smaller size is not guaranteed'
+        if jxl_settings:
+            mode, q, effort = jxl_settings
+            label = f'lossy quality {q}' if q else 'lossless'
+            compression_label = f'JPEG XL {label}, effort {effort or encoding.JXL_DEFAULT_EFFORT}'
+            if info['FileType'] == 'JPEG' and not (pixel_args or overlays or lossless_plan or edits or q):
+                compression_label += ', attempt verified JPEG reconstruction with lossless raster fallback'
+            if pixel_args or overlays or lossless_plan:
+                compression_label += ', transformed raster'
+        if fmt == 'webp' and encode:
+            compression_label = ('WebP lossless' if webp_mode == 'lossless' else
+                                 f'WebP {webp_mode}, quality {quality}') + ', 8-bit output'
         final_metadata = ['Image capture time: ' + (display(capture,fraction) if capture else 'absent'),
                           'Image capture date: ' + (
                               capture.strftime('%Y-%m-%d')
@@ -3145,7 +3253,7 @@ class ImageHandler:
             final_metadata.append('Caption / Description: ' + desc_state)
         if kw_state is not None:
             final_metadata.append('Keywords: ' + kw_state)
-        if conversion and conversion['quality'] is None and quality_setting(fmt) and not compression:
+        if conversion and conversion['quality'] is None and quality_setting(fmt) and not compression and quality is not None:
             final_metadata.append('Quality source: KIMng Settings - ' + quality_setting(fmt))
         if capture and capture.tzinfo is None and any(s['op'] in ('metadata.set_capture','metadata.shift_capture') for s in steps):
             final_metadata.append('Image capture timezone: Unknown; EXIF/XMP have no offset. IPTC time is omitted to avoid an invented timezone.')
@@ -3306,6 +3414,8 @@ else [])
 ,
                 'retain_icc': retain_icc,
                 'retained_icc_sha256': retained_icc_sha256,
+                'jxl_settings': jxl_settings, 'sample_depth': max(8, source_depth),
+                'webp_mode': webp_mode, 'encoder_icc': encoder_icc,
                 'compression': compression, 'compression_label': compression_label,
                 'conversion': conversion, 'pixel_export': pixel_export, 'force_srgb': force_srgb, 'profile_srgb': srgb_pixels,
                 'encode': encode, 'quality': quality, 'timestamp': timestamp, 'timestamp_ns': timestamp_ns, 'auto_oriented': auto_oriented,
@@ -3365,6 +3475,33 @@ else [])
             return
         self._execute_image(source, output, steps, state)
 
+    @staticmethod
+    def _encode_jxl(raster, output, operations, args, state, workspace):
+        settings = tuple(state['jxl_settings'])
+        facts = state['properties']
+        size = (facts['width'], facts['height'])
+        if (facts['source_format'] == 'jpeg' and not operations and not args
+                and not state['edits'] and not state['lossless_plan'] and settings[0] != 'lossy'):
+            encoding.encode_verified_conversion(
+                raster, output, coder='JXL', expected_identity=source_token(raster.lstat()),
+                expected_dimensions=size, jxl_settings=settings)
+            return encoding._inspect_protected_jxl_header(
+                output, source_token(output.stat()), TOOL_TIMEOUT).has_jbrd
+
+        # Pass the one prepared private raster directly to the reference encoder.
+        if operations or args or facts['source_format'] != 'jxl':
+            prepared_png = Path(workspace) / 'processed.png'
+            run(['magick', str(raster), *operations, *args, '-define', 'png:compression-level=0',
+                 '-define', 'png:bit-depth=' + str(state['sample_depth']), 'PNG:' + str(prepared_png)])
+            raster = prepared_png
+        identity = source_token(raster.stat())
+        profile = encoding.inspect_protected_icc(raster, identity)
+        _, actual, _ = encoding.encode_reference_jxl(
+            raster, identity, output, prepared_png=True, source_profile=profile, jxl_settings=settings)
+        if actual != size:
+            raise RecipeError('JPEG XL raster dimensions changed.')
+        return False
+
     def _execute_image(
         self, source, output, steps, state, *,
         pixel_source=None, lossless_output=False,
@@ -3376,18 +3513,10 @@ else [])
         )
         if state['encode']:
             args = []  # Final encoder options; shared overlays precede these.
-            if state['quality'] is not None:
-                if state['format'] == 'webp':
-                    from kim_image_encoding import webp_options
-
-                    quality = int(state['quality'])
-
-                    # Preserve the established automatic WebP policy,
-                    # including ImageMagick's quality-100 behavior.
-                    args += webp_options('auto', '')
-                    args += ['-quality', str(quality)]
-                else:
-                    args += ['-quality', str(state['quality'])]
+            if state['format'] == 'webp':
+                args += encoding.webp_quality_options(state['webp_mode'], state['quality'])
+            elif state['format'] != 'jxl' and state['quality'] is not None:
+                args += ['-quality', str(state['quality'])]
             # JPEG cannot represent transparency: flatten explicitly onto white.
             if state['format'] in ('jpeg','bmp','pdf','heic','heif'):
                 args += ['-background', 'white', '-alpha', 'remove', '-alpha', 'off']
@@ -3423,7 +3552,10 @@ else [])
                         with open(srgb_profile(), 'rb') as stream:
                             payload = stream.read()
                     else:
-                        payload = embedded_icc_bytes(source)
+                        if state['properties']['source_format'] == 'jxl':
+                            payload = encoding.inspect_protected_icc(source, source_token(source.stat()))
+                        else:
+                            payload = embedded_icc_bytes(source)
 
                     if (
                         icc_digest(payload)
@@ -3443,11 +3575,39 @@ else [])
 
                         args += ['-profile', profile_file]
 
-                run([
-                    'magick', str(pixel_source or source)
-                ] + state['pixel_args'] + composites + args + [
-                    CODERS[fmt] + ':' + str(output)
-                ])
+                raster = pixel_source or source
+                operations = state['pixel_args'] + composites
+                direct = False
+                if state['properties']['source_format'] == 'jxl':
+                    decoded = Path(workspace) / 'decoded.png'
+                    try:
+                        encoding.decode_reference_jxl(raster, source_token(raster.lstat()), decoded, TOOL_TIMEOUT)
+                    except ValueError as exc:
+                        raise RecipeError(str(exc)) from exc
+                    raster = decoded
+                if fmt == 'jxl':
+                    try:
+                        direct = self._encode_jxl(raster, output, operations, args, state, workspace)
+                    except ProcessError:
+                        raise
+                    except ValueError as exc:
+                        raise RecipeError(str(exc)) from exc
+                elif fmt == 'webp':
+                    try:
+                        if operations:
+                            prepared_raster = Path(workspace) / 'processed.png'
+                            run(['magick', str(raster), *operations, '-depth', '8',
+                                 '-define', 'png:compression-level=0', 'PNG:' + str(prepared_raster)])
+                            raster = prepared_raster
+                        run(['magick', str(raster), *args, 'WEBP:' + str(output)])
+                        encoding.verify_webp_samples(raster, source_token(raster.lstat()),
+                                                     output, state['webp_mode'], state['quality'])
+                    except ProcessError:
+                        raise
+                    except ValueError as exc:
+                        raise RecipeError(str(exc)) from exc
+                else:
+                    run(['magick', str(raster), *operations, *args, CODERS[fmt] + ':' + str(output)])
 
                 # PNG writers can represent sRGB through native
                 # color chunks without retaining the ICC payload.
@@ -3485,7 +3645,7 @@ else [])
                 finally: profile_file.unlink(missing_ok=True)
             try:
                 if (
-                    not state['pixel_export']
+                    not direct and not state['pixel_export']
                     and not state['omit_source_metadata']
                     and not state.get('retain_icc')
                 ):
@@ -3764,12 +3924,38 @@ else [])
         if CODERS.get(fmt, fmt.upper()) != CODERS[state['format']] or (width, height) != (state['properties']['width'], state['properties']['height']):
             raise RecipeError('Output format or dimensions failed verification')
         # Decode the result, rather than trusting headers alone.
-        if fmt != 'pdf': run(['magick',str(output),'null:'])
+        if fmt == 'jxl':
+            if state['encode'] and info['_magick_depth'] != state['sample_depth']:
+                raise RecipeError('JPEG XL precision changed after encoding.')
+            try:
+                with tempfile.TemporaryDirectory(dir=output.parent) as workspace:
+                    icc_path = Path(workspace) / 'verified.icc'
+                    _, _, header = encoding._decode_reference_jxl_to_pam(
+                        output, source_token(output.stat()), Path(workspace) / 'final.pam',
+                        TOOL_TIMEOUT, private_staged=True,
+                        icc_destination=icc_path if state['encoder_icc'] else None)
+                    if state['encode'] and (header.has_icc != bool(state['encoder_icc']) or
+                            (header.has_icc and icc_digest(icc_path.read_bytes()) != state['encoder_icc'])):
+                        raise RecipeError('Decoded JPEG XL ICC profile differs from review.')
+            except ValueError as exc:
+                raise RecipeError(str(exc)) from exc
+        elif fmt != 'pdf':
+            run(['magick',str(output),'null:'])
+        if fmt == 'webp' and state['encode']:
+            try:
+                mode = encoding.webp_payload_mode(state['webp_mode'], state['quality'])
+                encoding.verify_still_container(output, source_token(output.lstat()), 'WEBP',
+                                                webp_mode=mode)
+            except ValueError as exc:
+                raise RecipeError(str(exc)) from exc
         if fmt == 'png':
             depth = (state.get('conversion') or {}).get('depth', 'preserve')
             if depth != 'preserve':
                 verify_png_depth(output, depth)
-        if state['profile']:
+        if fmt == 'webp' and state['encode']:
+            if icc_digest(embedded_icc_bytes(output)) != state['encoder_icc']:
+                raise RecipeError('WebP ICC profile differs from review.')
+        if state['profile'] and fmt != 'jxl':
             actual_profile = json.loads(run(['exiftool', '-json', '-ICC_Profile:all', str(output)]))[0]
             actual_profile.pop('SourceFile', None)
             if actual_profile != state['profile']:

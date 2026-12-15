@@ -29,14 +29,34 @@ class CompressionOptions:
     png_level: int
     jpeg_scan: str
     jpeg_optimize: bool
+    webp_mode: str = 'auto'
+    jxl_mode: str = 'auto'
+    jxl_quality: int = 90
+    jxl_effort: int = 3
+
+    def __post_init__(self):
+        self.settings('WEBP')
+        self.settings('JXL')
+
+    def settings(self, coder):
+        from kim_image_encoding import still_encoder_settings
+        return still_encoder_settings(coder, vars(self),
+                                      self.webp_quality if coder == 'WEBP' else self.jxl_quality)
+
+    def encoder_args(self):
+        if self.webp_mode == self.jxl_mode == 'auto':
+            return []
+        return [self.webp_mode, self.jxl_mode, str(self.jxl_quality), str(self.jxl_effort)]
+
 
     @classmethod
-    def from_args(cls, jpeg, webp, avif, png, scan, optimize):
+    def from_args(cls, jpeg, webp, avif, png, scan, optimize,
+                  webp_mode='auto', jxl_mode='auto', jxl_quality='90', jxl_effort='3'):
         values = tuple(int(value) for value in (jpeg, webp, avif, png))
         if (not all(1 <= value <= 100 for value in values[:3]) or not 0 <= values[3] <= 9
                 or scan not in ('', 'Plane', 'None') or optimize not in ('true', 'false')):
             raise ValueError('Invalid compression preview settings')
-        return cls(*values, scan, optimize == 'true')
+        return cls(*values, scan, optimize == 'true', webp_mode, jxl_mode, int(jxl_quality), int(jxl_effort))
 
     def encoding_key(self, coder):
         """Return only settings affecting this format's output."""
@@ -54,7 +74,9 @@ class CompressionOptions:
             return (coder, self.png_level)
 
         if coder == 'WEBP':
-            return (coder, self.webp_quality)
+            return (coder, self.webp_quality) if self.webp_mode == 'auto' else (coder, *self.settings(coder))
+        if coder == 'JXL':
+            return (coder, *self.settings(coder))
 
         if coder == 'AVIF':
             return (coder, self.avif_quality)
@@ -63,13 +85,32 @@ class CompressionOptions:
             f'Unsupported compression format: {coder}'
         )
 
+    def description(self, coder):
+        if coder == 'WEBP':
+            if self.webp_mode == 'lossless':
+                return 'WebP lossless'
+            if self.webp_mode == 'auto' and self.webp_quality == 100:
+                return 'WebP automatic, quality 100'
+            return f'WebP lossy quality: {self.webp_quality}'
+        if coder == 'JXL':
+            from kim_image_encoding import JXL_DEFAULT_EFFORT
+            mode, quality, effort = self.settings(coder)
+            label = 'lossy quality ' + quality if quality else 'lossless'
+            return f'JPEG XL {label}, effort {effort or JXL_DEFAULT_EFFORT}'
+        return ''
+
     def flags(self, coder):
         if coder == 'JPEG':
             return jpeg_options(self.jpeg_scan, optimize=self.jpeg_optimize,
                                 quality=self.jpeg_quality)
         if coder == 'PNG':
             return encoder_definition('png-compression', self.png_level)
-        return ['-quality', str(self.webp_quality if coder == 'WEBP' else self.avif_quality)]
+        if coder == 'WEBP':
+            from kim_image_encoding import webp_quality_options
+            return webp_quality_options(self.webp_mode, self.webp_quality)
+        if coder == 'AVIF':
+            return ['-quality', str(self.avif_quality)]
+        raise ValueError('This format requires a dedicated encoder')
 
 
 

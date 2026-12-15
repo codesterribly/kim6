@@ -5837,7 +5837,7 @@ def build_compression_plan(
     if policy != 'create':
         raise ValueError('Invalid compression policy.')
 
-    CompressionOptions.from_args(*settings)
+    options = CompressionOptions.from_args(*settings)
 
     expected = {}
     if expected_identities:
@@ -5871,7 +5871,7 @@ def build_compression_plan(
 
     for coder, width, height in inspected.values():
         if (
-            coder not in ('JPEG', 'PNG', 'WEBP', 'AVIF')
+            coder not in ('JPEG', 'PNG', 'WEBP', 'AVIF', 'JXL')
             or not isinstance(width, int)
             or not isinstance(height, int)
             or width <= 0
@@ -5964,6 +5964,8 @@ def build_compression_plan(
                         auxiliary = bool(observed_aux[-1])
 
                 entry['format'] = coder
+                if coder in ('WEBP', 'JXL'):
+                    entry['encoding_key'] = list(options.encoding_key(coder))
                 entry['dimensions'] = [width, height]
                 entry['preview_source'] = {
                     'format': coder,
@@ -5988,6 +5990,9 @@ def build_compression_plan(
             )
 
             note = 'Will create a compressed copy.'
+            description = options.description(entry.get('format'))
+            if description:
+                note += ' ' + description + '.'
 
             entry.update(
                 target=target,

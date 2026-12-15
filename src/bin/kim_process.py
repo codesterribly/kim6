@@ -256,6 +256,8 @@ def encoder_process_arguments(args, env=None):
         env["MAGICK_THREAD_LIMIT"] = str(threads)
         env["OMP_NUM_THREADS"] = str(threads)
 
+    elif executable == "cjxl" and not any(str(arg).startswith("--num_threads") for arg in args):
+        args = [*args, f"--num_threads={threads}"]
     elif executable == "djxl":
         # Capability probes themselves must not receive
         # the optional argument they are testing.

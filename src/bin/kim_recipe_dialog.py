@@ -2928,6 +2928,8 @@ class RecipeWidget(QWidget):
                               'file_mtime':'Use source file modification time', 'unknown':'Unknown camera timezone (no offset)',
                               '':'Choose timezone…','UTC':'UTC (+00:00)','custom':'Enter ±HH:MM offset',
                               'capture':'Image capture date only','all':'Image capture, creation and modification dates'} if step['op'] == 'metadata.set_capture' or key == 'fields' else {}
+                    if key in ('webp_mode', 'jxl_mode'):
+                        labels = {'auto': 'Automatic'}
                     widget.addItem(labels.get(choice,str(choice).replace('_',' ').capitalize()), choice)
                 if key == 'timezone':
                     widget.setEditable(True)
@@ -3205,6 +3207,25 @@ class RecipeWidget(QWidget):
             embedded = self.capture_options.zone.findData('embedded')
             self.capture_options.zone.model().item(embedded).setEnabled(step['mode'] == 'embedded')
             if step['mode'] == 'file_mtime': self.capture_options.toggle.setChecked(True)
+        if step['op'] in ('image.compress', 'image.convert'):
+            custom = step.get('preset') == 'custom'
+            def show_encoder_field(key, visible):
+                if key in self.parameter_widgets:
+                    self.form.setRowVisible(self.field_row_widgets.get(key, self.parameter_widgets[key]), visible)
+            fmt = step.get('format')
+            mode = self.parameter_widgets['jxl_mode'].currentData()
+            jxl = custom or fmt == 'jxl'
+            show_encoder_field('webp_mode', custom or fmt == 'webp')
+            show_encoder_field('jxl_mode', jxl)
+            show_encoder_field('jxl_effort', jxl and (mode != 'auto' or 'jxl_mode' in bound_fields))
+            quality_visible = not (
+                (fmt == 'webp' and step.get('webp_mode') == 'lossless' and 'webp_mode' not in bound_fields)
+                or (fmt == 'jxl' and mode != 'lossy' and 'jxl_mode' not in bound_fields)
+            )
+            show_encoder_field('quality', quality_visible)
+            if fmt == 'jxl' and mode == 'lossy' and step.get('quality') == 100:
+                self.status.setText('Choose JPEG XL lossy quality from 1 to 99.')
+
         if step['op'] == 'image.compress':
             for key in ('quality','png_level'):
                 self.parameter_widgets[key].setEnabled(step['preset'] == 'custom')
@@ -3216,7 +3237,7 @@ class RecipeWidget(QWidget):
                 self.form.setRowVisible(row_widget, fmt in formats)
         self.parameter_widgets['quality'].setEnabled(fmt in ('jpeg','webp','avif','heic','heif','jxl') or (fmt=='jp2' and step.get('jp2_mode','lossless')=='lossy'))
         self.parameter_resets['quality'].setVisible(
-            fmt in ('jpeg','webp','avif') and 'quality' not in bound_fields
+            quality_visible and fmt in ('jpeg','webp','avif') and 'quality' not in bound_fields
         )
 
     def update_parameter_modes(self, row):

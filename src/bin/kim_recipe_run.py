@@ -2371,6 +2371,9 @@ class RunRecipeDialog(QDialog):
                         'jpeg_progressive': ('jpeg',),
                         'jpeg_optimize': ('jpeg',),
                         'jp2_mode': ('jp2',),
+                        'webp_mode': ('webp',),
+                        'jxl_mode': ('jxl',),
+                        'jxl_effort': ('jxl',),
                         'tiff_compression': ('tiff',),
                         'depth': ('png', 'jp2', 'tiff'),
                         'quality': (
@@ -2392,9 +2395,22 @@ class RunRecipeDialog(QDialog):
                     ):
                         continue
 
+                    if fmt == 'jxl':
+                        mode = media.parameter_value(effective, 'jxl_mode')
+                        if key == 'quality' and mode != 'lossy':
+                            continue
+                        if key == 'jxl_effort' and mode == 'auto':
+                            continue
+                    if key == 'quality' and fmt == 'webp' and effective.get('webp_mode') == 'lossless':
+                        continue
                     if key == 'format':
                         value = format_display.get(str(value).casefold(), str(value).upper())
 
+                elif original['op'] == 'image.compress':
+                    if effective['preset'] != 'custom' and key in ('webp_mode', 'jxl_mode', 'jxl_effort'):
+                        continue
+                    if key == 'jxl_effort' and effective.get('jxl_mode', 'auto') == 'auto':
+                        continue
                 elif original['op'] == 'image.color' and key == 'mode':
                     name = 'Color profile'
                     value = {'srgb': 'sRGB', 'preserve': 'Preserve'}.get(

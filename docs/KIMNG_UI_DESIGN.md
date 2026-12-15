@@ -1003,6 +1003,18 @@ architectural consolidation.
 
 ### Compression reference workflow
 
+Custom compression offers Automatic, Lossless and Lossy for WebP and
+JPEG XL. WebP keeps quality for Automatic and Lossy (1–100). JPEG XL
+shows effort (1–9, default 3) for explicit modes and quality (1–99)
+for Lossy. Both presets keep JPEG XL lossless at effort 3. Review
+discloses the selected encoding for each qualified format.
+
+The Recipe editor and parameter dialogs use the same mode terminology.
+Custom compression can share quality across formats. A transformed
+JPEG XL output is described as a raster. Only eligible direct JPEG
+inputs offer a reconstruction attempt. Unsupported combinations must
+be resolved before applying the reviewed operations.
+
 Compression is the first complete Python-first
 vertical migration.
 
