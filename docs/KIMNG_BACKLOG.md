@@ -1196,6 +1196,228 @@ behavior without claiming unsupported multi-file atomicity.
 
 Do not rebuild association detection.
 
+### F06: Image Integrity and Format Validation
+
+Combine content-based format identification, image integrity
+inspection and reviewed correction of incorrect extensions.
+
+Initial scope is read-only analysis of selected images and
+explicitly selected directory contents.
+
+Report:
+
+- Actual image format and filename extension discrepancies.
+- Empty, truncated, malformed and incompletely decodable files.
+- Image dimensions, frame structure and relevant container validity.
+- Malformed metadata, ICC profiles and auxiliary structures where
+  existing qualified validators establish their validity.
+- Unsupported representations separately from confirmed damage.
+- Inspection limitations and actionable failure reasons.
+
+Distinguish inexpensive structural inspection from complete
+decode verification. Reuse existing protected inspection,
+format identification, container validation and decode services.
+
+Expose incremental results through compatible existing inventory,
+filtering, progress and reporting components.
+
+Add reviewed extension correction only after read-only
+inspection is qualified. Reuse existing Rename planning,
+collision handling and source identity verification.
+
+An incorrect extension must not itself establish that an
+image is corrupt. Do not rewrite image content to correct
+its filename.
+
+Automatic image repair, deletion and original-content
+replacement are outside initial scope.
+
+Qualify representative valid, malformed, truncated, incorrectly
+named, unsupported and auxiliary-bearing images. Preserve source
+bytes and filesystem attributes throughout inspection.
+
+### F07: Photography and Trip Statistics
+
+Provide read-only statistical analysis of selected photographs
+and explicitly selected directory contents.
+
+Initial equipment and photographic statistics:
+
+- Camera manufacturers and models.
+- Lens identification and equipment combinations.
+- Focal length and qualified 35mm-equivalent focal length.
+- Aperture, shutter speed, ISO and exposure compensation.
+- Capture dates, shooting intervals and session distributions.
+- Image formats, dimensions, sample depths and storage usage.
+
+Geographic and trip statistics:
+
+- Geographic coverage and recorded locations.
+- Available altitude observations and elevation ranges.
+- Shooting sessions grouped by time and location.
+- Distance, duration and elevation statistics from qualified GPX
+  tracks where supplied.
+
+Distinguish recorded tracks from estimates derived from sparse
+photograph locations. Do not manufacture missing capture times,
+equipment details or geographic observations.
+
+Reuse Metadata Browser inspection, representation resolution,
+protected observations, GPS services and compatible inventory
+filtering.
+
+Provide interactive statistical views linked to the relevant
+image subsets, with portable report export.
+
+Use incremental aggregation and bounded background inspection.
+Do not retain full decoded images merely to calculate statistics.
+
+Coordinate geographic analysis with F08. Do not establish
+separate photographic statistics engines in different dialogs.
+
+### F08: Photo Journey Map
+
+Extend existing Location and GPS map infrastructure to visualize
+the geographic and chronological relationships between selected
+photographs.
+
+Initial functionality:
+
+- Multiple image locations and geographic clustering.
+- Chronological location navigation.
+- Linked map, image inventory, thumbnails and capture timeline.
+- Filtering by date, camera and geographic area.
+- Clear handling of missing or conflicting geographic metadata.
+- Optional chronological connections between image locations.
+
+Subsequent functionality:
+
+- GPX track overlays and synchronized track navigation.
+- Elevation profiles.
+- Recorded camera direction indicators.
+- Qualified KML, KMZ, GPX waypoint and GeoJSON exports.
+- Portable HTML photographic journey reports.
+- Shared trip statistics with F07.
+
+Reuse the existing map engine, GPS observations, GPX parser,
+map cache, thumbnail workers and compatible HTML Gallery
+preparation and publication services.
+
+Do not create a separate map application backend, independent
+tile cache or duplicate geographic inspection pipeline.
+
+Distinguish actual tracks from inferred connections between
+photographs. Do not infer camera direction from travel direction.
+
+Preserve geographic privacy, existing map preferences, units
+and provider restrictions. Geographic exports must explicitly
+identify included location information and image resources.
+
+Initial visualization is read-only. Export operations require
+qualified destination allocation, review and publication.
+
+### F09: Metadata Profiles, Audit and Delivery Compliance
+
+Integrate reusable metadata and technical compliance profiles
+with Metadata Browser and Metadata Editor.
+
+Initial implementation is read-only auditing of selected
+images and explicitly selected directory contents.
+
+Support qualified rule types:
+
+- Required and forbidden metadata fields.
+- Exact values and permitted value sets.
+- Text and filename patterns.
+- Numeric ranges and technical image requirements.
+- Explicit metadata representation and language requirements.
+- Consistency between selected metadata representations.
+- Dimensions, format, file size and ICC requirements.
+- Geographic privacy and delivery restrictions.
+
+Report per-image and per-rule compliance, including missing,
+conflicting, unsupported and uninspectable representations.
+
+Integrate compliance status, filtering and details into
+existing Metadata Browser inventory and presentation.
+Allow reusable profiles to be saved, imported and exported
+through compatible existing configuration services.
+
+After read-only auditing is qualified, extend profiles with
+optional metadata template assignments.
+
+Reuse existing Editor semantics for Leave unchanged, Fill empty,
+Replace and Clear. Preserve explicit representation and language
+targets, alternate values, sidecar policy and pending drafts.
+
+Transfer proposed corrections into existing Metadata Editor
+planning. Require combined Review Changes and the qualified
+metadata execution contract before writing.
+
+Do not silently repair images during an audit or interpret a
+failed compliance rule as authorization to change metadata.
+
+Delivery compliance combines qualified metadata rules with
+technical image requirements and exportable reports.
+
+Do not create a second metadata editor, writer, inspection
+engine or independent metadata precedence policy.
+
+### F06-F09: Shared infrastructure and code-growth constraints
+
+Infrastructure reuse and minimal net production code growth
+are explicit acceptance requirements for these programs.
+
+Before implementation:
+
+- Inventory exact compatible functions, classes, modules,
+  validators, workers, caches, models and dialogs.
+- Identify existing consumers and independently demonstrated
+  duplication.
+- Prefer extension and consolidation of established components
+  over parallel implementations.
+- Reuse authoritative identity-bound observations across
+  inspection, analysis, presentation and compatible review.
+- Exhaust existing dependencies before proposing additions.
+- Define the genuinely new functionality and justify each
+  substantial new module or service.
+
+Do not introduce competing inspection, decoding, metadata,
+map, cache, worker, configuration, review or publication
+frameworks.
+
+Use compatible native Qt infrastructure and existing
+KIMng presentation conventions. Keep operation-specific
+rules separate where their contracts differ.
+
+Consolidate compatible classification, filtering, aggregation
+and reporting only when concrete shared behavior is established.
+Do not create speculative generic frameworks in anticipation
+of future features.
+
+Measure added and removed production lines, net growth,
+new modules, functions, classes and dependencies. Report
+test growth separately.
+
+Prefer changes that also eliminate existing redundant
+processing or ownership. Do not sacrifice correctness,
+maintainability or meaningful test coverage to reduce
+line counts.
+
+Support selections of 10,000 or more images where operation
+constraints permit. Require bounded memory, incremental
+updates, responsive cancellation and protected source access.
+
+Coordinate with PY-OBS-01, PY-WORKER-01, PY-CACHE-01,
+ARCH-05A, ARCH-05B, ARCH-07, ARCH-08, ARCH-09 and CREATE-05.
+
+Do not make completion of unrelated architectural cleanup
+a prerequisite for useful incremental implementation.
+
+Qualify each read-only feature before enabling corrections,
+metadata writing or derivative publication. Subsequent
+implementation assignments require explicit scope approval.
+
 ## 8. CLI and developer tooling
 
 Status: Approved future development; proposed interfaces
@@ -1756,6 +1978,20 @@ representative native acceptance over repetitive manual tests.
 
 14. F05:
     Qualified Apple Live Photo paired-resource processing.
+
+15. F06:
+    Image integrity inspection, followed by qualified extension
+    correction using existing Rename infrastructure.
+
+16. F09:
+    Metadata Profiles and read-only compliance auditing.
+    Integrate template assignments and reviewed correction
+    after audit qualification.
+
+17. F07 and F08:
+    Shared photographic statistics and geographic analysis.
+    Establish equipment and trip statistics, then multi-image
+    journey visualization and qualified geographic exports.
 
 ### Independent qualification and maintenance
 
