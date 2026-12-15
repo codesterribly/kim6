@@ -1804,6 +1804,15 @@ independent of reported decoded frame counts.
 Specialized HEIC, JPEG, HDR, animation, SVG and multipage
 representations retain their distinct processing contracts.
 
+Explicit lossless TIFF recompression admits qualified single-page and
+multipage TIFF derivatives through shared document execution. Reuse
+the protected TIFF directory parser to qualify native page layouts;
+verify the reviewed compression, exact decoded page signatures, page
+order, native sample precision, orientation and per-page ICC before
+publication. Reject subordinate images, ambiguous alpha and unqualified
+sample representations. Automatic same-format conversion stays a no-op;
+originals remain untouched. Other TIFF metadata is not guaranteed.
+
 ### Stored geometry and displayed orientation
 
 Image geometry observations must distinguish:

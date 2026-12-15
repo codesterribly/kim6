@@ -534,6 +534,134 @@ def verify(before, after, format_name):
         )
 
 
+def qualified_avif_alpha(inventory):
+    """Recognize the qualified 8-bit AVIF alpha representation."""
+    images = {
+        item.item_id: item for item in inventory.items
+        if item.kind in IMAGE_ITEM_TYPES
+    }
+
+    primary = inventory.primary
+
+    if set(images) == {primary}:
+        return None
+
+    if inventory.brands[0] != b"avif" or len(images) != 2 or primary not in images:
+        raise UnsafeBMFF("Unqualified auxiliary image layout")
+
+    auxiliary = next(i for i in images if i != primary)
+    references = [r for r in inventory.references if r[0] != b"cdsc"]
+
+    if references != [(b"auxl", auxiliary, (primary,))]:
+        raise UnsafeBMFF("Unqualified AVIF alpha relationship")
+
+    def properties(item):
+        result = {}
+        for index, essential in item.properties:
+            kind, value = inventory.properties[index - 1]
+            if kind in result:
+                raise UnsafeBMFF("Duplicate AVIF image property")
+            result[kind] = value
+
+        if item.kind != b"av01" or item.protection:
+            raise UnsafeBMFF("Unqualified AVIF image item")
+
+        return result
+
+    color = properties(images[primary])
+    alpha = properties(images[auxiliary])
+
+    alpha_type = (
+        bytes(4)
+        + b"urn:mpeg:mpegB:cicp:systems:auxiliary:alpha"
+        + bytes(1)
+    )
+
+    if (
+        alpha.get(b"auxC") != alpha_type
+        or b"auxC" in color
+        or alpha.get(b"pixi") != bytes(4) + bytes([1, 8])
+        or color.get(b"pixi") != bytes(4) + bytes([3, 8, 8, 8])
+        or alpha.get(b"ispe") != color.get(b"ispe")
+        or len(alpha.get(b"ispe", b"")) != 12
+        or any(alpha.get(k) != color.get(k) for k in (b"irot", b"imir"))
+        or any(k not in (b"av1C", b"ispe", b"pixi", b"auxC", b"irot", b"imir")
+               for k in alpha)
+    ):
+        raise UnsafeBMFF("Unqualified AVIF alpha representation")
+
+    for props in (color, alpha):
+        codec = props.get(b"av1C", b"")
+        if len(codec) < 4 or codec[0] != 129 or codec[2] & 96:
+            raise UnsafeBMFF("Unqualified AVIF alpha codec depth")
+
+    return auxiliary
+
+
+def verify_descriptive_attachment(before, after, format_name):
+    """Permit only Exif/XMP attachment to the same qualified primary image.
+
+    Ordinary metadata-edit verification stays strict: only a freshly
+    encoded derivative may add these descriptive item relationships.
+    """
+    from kim_heic_native import Container
+
+    original = inspect(before, format_name)
+    candidate = inspect(after, format_name)
+    if len(original) != 4 or len(candidate) != 4 or original[:3] != candidate[:3]:
+        raise UnsafeBMFF("Metadata attachment changed encoded image data or properties")
+
+    def graph(data):
+        container = Container(data)
+        inventory = container.inventory
+        primary = inventory.primary
+        items = {item.item_id: item for item in inventory.items}
+        images = {i for i, item in items.items() if item.kind in IMAGE_ITEM_TYPES}
+        auxiliary = None
+        if images != {primary}:
+            if format_name != "avif":
+                raise UnsafeBMFF("Metadata attachment requires one encoded primary image")
+            auxiliary = qualified_avif_alpha(inventory)
+            if auxiliary is None:
+                raise UnsafeBMFF("Unqualified auxiliary image")
+        metadata = set(items) - images
+        types = set()
+        for i in metadata:
+            item = items[i]
+            fields = item.name_and_fields.split(b"\x00")
+            valid = item.kind == b"Exif" or (
+                item.kind == b"mime" and len(fields) >= 3
+                and fields[1] == b"application/rdf+xml"
+                and not any(fields[2:])
+            )
+            if (not valid or item.kind in types or item.protection or item.properties):
+                raise UnsafeBMFF("Unqualified descriptive metadata item")
+            types.add(item.kind)
+        expected = {(b"cdsc", i, (primary,)) for i in metadata}
+        if auxiliary is not None:
+            expected.add((b"auxl", auxiliary, (primary,)))
+        if (len(inventory.references) != len(expected)
+                or set(inventory.references) != expected):
+            raise UnsafeBMFF("Unqualified descriptive metadata relationship")
+        # Preserve all non-metadata container structure, not only image bytes.
+        top = {k: v for k, v in container.top.items() if k not in (b"meta", b"mdat")}
+        meta = {k: v for k, v in container.meta.items()
+                if k not in (b"iloc", b"iinf", b"iref", b"idat")}
+        image_graph = tuple(
+            (i, items[i].kind, items[i].name_and_fields,
+             items[i].protection, items[i].properties)
+            for i in sorted(images)
+        )
+
+        if any(items[i].protection for i in images):
+            raise UnsafeBMFF("Protected image is not qualified")
+
+        return (inventory.brands, primary, auxiliary, image_graph, top, meta)
+
+    if graph(before) != graph(after):
+        raise UnsafeBMFF("Metadata attachment changed primary image structure")
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument(

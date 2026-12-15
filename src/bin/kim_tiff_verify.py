@@ -16,17 +16,50 @@ def encoded_payloads(path):
     and their directory hierarchy must remain identical.
     """
     data = Path(path).read_bytes()
-    if len(data) < 8 or data[:2] not in (b"II", b"MM"):
+    return _inspect_directories(lambda pos, length: data[pos:pos + length], len(data))
+
+
+def recompression_pages(path, expected_identity):
+    """Inspect qualified raster-page representations through protected reads."""
+    import os
+    from kim_process import check_source, checkpoint, open_inspection_fd, source_token
+
+    path = Path(path)
+    check_source(path, expected_identity)
+    fd = open_inspection_fd(path)
+    try:
+        before = os.fstat(fd)
+        if source_token(before) != expected_identity:
+            raise UnsupportedTIFF("TIFF source changed before directory inspection")
+        result = _inspect_directories(
+            lambda pos, length: os.pread(fd, length, pos), before.st_size,
+            recompression=True, checkpoint=checkpoint,
+        )
+        if source_token(os.fstat(fd)) != expected_identity:
+            raise UnsupportedTIFF("TIFF source changed during directory inspection")
+    finally:
+        os.close(fd)
+    check_source(path, expected_identity)
+    return result
+
+
+def _inspect_directories(reader, file_size, *, recompression=False, checkpoint=lambda: None):
+    def read(pos, length):
+        if pos < 0 or length < 0 or pos + length > file_size:
+            raise UnsupportedTIFF("out-of-bounds TIFF field")
+        result = reader(pos, length)
+        if len(result) != length:
+            raise UnsupportedTIFF("truncated TIFF field")
+        return result
+
+    if file_size < 8 or read(0, 2) not in (b"II", b"MM"):
         raise UnsupportedTIFF("invalid TIFF byte order or header")
 
-    endian = "<" if data[:2] == b"II" else ">"
+    endian = "<" if read(0, 2) == b"II" else ">"
 
     def number(pos, width):
-        if pos < 0 or pos + width > len(data):
-            raise UnsupportedTIFF("out-of-bounds TIFF field")
-        return struct.unpack_from(
-            endian + {2: "H", 4: "I", 8: "Q"}[width],
-            data, pos
+        return struct.unpack(
+            endian + {2: "H", 4: "I", 8: "Q"}[width], read(pos, width)
         )[0]
 
     magic = number(2, 2)
@@ -38,7 +71,7 @@ def encoded_payloads(path):
         first_offset_pos = 4
     elif magic == 43:
         if (
-            len(data) < 16
+            file_size < 16
             or number(4, 2) != 8
             or number(6, 2) != 0
         ):
@@ -53,6 +86,7 @@ def encoded_payloads(path):
         raise UnsupportedTIFF("unsupported TIFF magic")
 
     visited = set()
+    profile_bytes = 0
     MAX_DIRECTORIES = 1024
     MAX_DEPTH = 16
     MAX_ENTRIES = 100000
@@ -66,6 +100,7 @@ def encoded_payloads(path):
         results = []
 
         while offset:
+            checkpoint()
             if offset in visited:
                 raise UnsupportedTIFF(
                     "circular or shared TIFF IFD reference"
@@ -88,7 +123,7 @@ def encoded_payloads(path):
             entries = offset + count_width
             next_pos = entries + count * entry_width
 
-            if next_pos + offset_width > len(data):
+            if next_pos + offset_width > file_size:
                 raise UnsupportedTIFF(
                     "truncated TIFF directory"
                 )
@@ -157,7 +192,7 @@ def encoded_payloads(path):
 
                 if (
                     position < 0
-                    or position + size > len(data)
+                    or position + size > file_size
                 ):
                     raise UnsupportedTIFF(
                         "TIFF value outside file"
@@ -165,9 +200,58 @@ def encoded_payloads(path):
 
                 return struct.unpack_from(
                     endian + str(elements) + fmt,
-                    data,
-                    position,
+                    read(position, size),
+                    0,
                 )
+
+            if recompression:
+                nonlocal profile_bytes
+
+                def scalar(tag, default=None):
+                    if tag not in tags and default is not None:
+                        return default
+                    result = values(tag)
+                    if len(result) != 1:
+                        raise UnsupportedTIFF("Invalid TIFF raster page field")
+                    return result[0]
+
+                width, height = scalar(256), scalar(257)
+                samples = scalar(277, 1)
+                photometric = scalar(262)
+                orientation = scalar(274, 1)
+                bits = values(258)
+                extra = values(338) if 338 in tags else ()
+                sample_format = values(339) if 339 in tags else (1,)
+                color_samples = {1: 1, 2: 3}.get(photometric, 0)
+
+                if (
+                    not width or not height or not color_samples
+                    or samples not in (color_samples, color_samples + 1)
+                    or len(bits) != samples or len(set(bits)) != 1
+                    or bits[0] not in (8, 16)
+                    or extra != (() if samples == color_samples else (2,))
+                    or len(sample_format) not in (1, samples)
+                    or set(sample_format) != {1}
+                    or orientation not in range(1, 9)
+                    or scalar(284, 1) != 1
+                    or scalar(254, 0) not in (0, 2)
+                    or scalar(255, 1) not in (1, 3)
+                    or 330 in tags
+                ):
+                    raise UnsupportedTIFF(
+                        "TIFF recompression requires ordinary unsigned 8/16-bit RGB or grayscale pages "
+                        "with optional unassociated alpha and no subordinate images."
+                    )
+
+                profile = b""
+                if 34675 in tags:
+                    typ, length, address, inline = tags[34675]
+                    profile_bytes += length
+                    if typ != 7 or not 128 <= length <= 16 * 1024 * 1024 or profile_bytes > 64 * 1024 * 1024:
+                        raise UnsupportedTIFF("Unqualified TIFF page ICC profile storage")
+                    profile = read(inline if length <= offset_width else address, length)
+
+                page = (width, height, bits[0], photometric, samples, orientation, profile)
 
             tiled = 324 in tags or 325 in tags
             stripped = 273 in tags or 279 in tags
@@ -199,17 +283,18 @@ def encoded_payloads(path):
                 if (
                     not begin
                     or not length
-                    or begin + length > len(data)
+                    or begin + length > file_size
                 ):
                     raise UnsupportedTIFF(
                         "invalid compressed image extent"
                     )
 
-                blocks.append(
-                    data[begin:begin + length]
-                )
+                if not recompression:
+                    blocks.append(read(begin, length))
 
-            if 330 in tags:
+            if recompression:
+                results.append(page)
+            elif 330 in tags:
                 if tags[330][0] not in (4, 13, 16, 18):
                     raise UnsupportedTIFF(
                         "invalid SubIFD pointer type"

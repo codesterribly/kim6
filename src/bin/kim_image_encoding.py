@@ -250,6 +250,533 @@ def jpeg_options(scan="", *, optimize=False, quality=None, depth=None):
     return args
 
 
+TIFF_COMPRESSION_CHOICES = (
+    ("Automatic", "auto"), ("Uncompressed", "none"),
+    ("LZW", "lzw"), ("ZIP", "zip"),
+)
+_TIFF_COMPRESSION = {"none": "None", "lzw": "LZW", "zip": "Zip"}
+
+
+def tiff_options(mode="auto"):
+    """Build lossless TIFF compression flags shared by Convert and Recipes."""
+    if mode == "auto":
+        return []
+    if not isinstance(mode, str) or mode not in _TIFF_COMPRESSION:
+        raise ValueError("Invalid TIFF compression mode.")
+    return ["-compress", _TIFF_COMPRESSION[mode]]
+
+
+def conversion_tiff_mode(config):
+    mode = config.get("tiff_compression", "auto")
+    tiff_options(mode)
+    if mode != "auto" and config.get("format", "").lower() not in ("tif", "tiff"):
+        raise ValueError("Explicit TIFF compression requires TIFF output.")
+    return mode
+
+
+def tiff_recompression_requested(config, source_format, frames, animated):
+    """Share explicit TIFF admission between review and execution."""
+    if conversion_tiff_mode(config) == "auto":
+        return False
+    tiff_source = format_class(source_format) == "TIFF"
+    if animated or (frames != 1 and not tiff_source):
+        raise ValueError("Explicit TIFF compression requires a still image or qualified TIFF pages.")
+    return tiff_source
+
+
+def qualify_tiff_recompression(source, identity, frames, dimensions):
+    from kim_tiff_verify import recompression_pages
+
+    pages = recompression_pages(source, identity)
+    if len(pages) != frames or pages[0][:2] != tuple(dimensions):
+        raise ValueError("TIFF directory count or geometry differs from inspected source.")
+    for page in pages:
+        profile = page[6]
+        if profile and _validate_icc_profile_header(profile) != (b"RGB " if page[3] == 2 else b"GRAY"):
+            raise ValueError("TIFF page has an invalid or incompatible ICC profile.")
+    return pages
+
+
+def _require_tiff_compression(records, mode, expected_frames):
+    tiff_options(mode)
+    expected = ("TIFF|" + _TIFF_COMPRESSION[mode]).lower()
+    if len(records) != expected_frames or any(record.lower() != expected for record in records):
+        raise ValueError("Encoded TIFF compression differs from reviewed settings.")
+
+
+def tiff_page_signatures(source, identity, pages, *, mode="auto", timeout=180):
+    """Fully decode each page once and bind its signature to native layout."""
+    result = inspect_image_source(
+        source, identity, fields="%m|%C|%w|%h|%z|%#\n",
+        full_decode=True, timeout=timeout,
+    )
+    if result.returncode:
+        raise ValueError(result.stderr.decode(errors="replace").strip() or "TIFF page decode failed.")
+    records = [line.split("|") for line in result.stdout.decode("ascii").splitlines()]
+    if len(records) != len(pages):
+        raise ValueError("Decoded TIFF page count differs from native directories.")
+    signatures = []
+    for record, page in zip(records, pages, strict=True):
+        if (len(record) != 6 or format_class(record[0]) != "TIFF"
+                or tuple(record[2:5]) != tuple(map(str, page[:3]))
+                or not re.fullmatch(r"[0-9a-f]{64}", record[5])):
+            raise ValueError("Decoded TIFF page geometry, precision or signature differs from native layout.")
+        signatures.append(record[5])
+    if mode != "auto":
+        _require_tiff_compression(["|".join(record[:2]) for record in records], mode, len(pages))
+    return tuple(signatures)
+
+
+def verify_tiff_compression(destination, mode, *, timeout=180):
+    """Verify the actual staged TIFF compression before publication."""
+    if mode == "auto":
+        return
+    from kim_process import source_token
+
+    tiff_options(mode)
+    destination = Path(destination)
+    result = inspect_image_source(
+        destination, source_token(destination.lstat()),
+        fields="%m|%C\\n", timeout=timeout,
+    )
+    if result.returncode:
+        raise ValueError("Encoded TIFF compression differs from reviewed settings.")
+    _require_tiff_compression(result.stdout.decode("ascii").splitlines(), mode, 1)
+
+
+PNG_DEPTH_CHOICES = (("Automatic", "auto"), ("8-bit", "8"), ("16-bit", "16"))
+
+
+def png_depth_options(depth="auto"):
+    """Request exact stored PNG sample depth, including low-color images."""
+    if depth == "auto":
+        return []
+    if depth not in ("8", "16"):
+        raise ValueError("Invalid PNG output bit depth.")
+    return ["-depth", depth, "-define", "png:bit-depth=" + depth]
+
+
+def conversion_png_depth(config):
+    depth = config.get("png_depth", "auto")
+    png_depth_options(depth)
+    if depth != "auto" and config.get("format", "").lower() != "png":
+        raise ValueError("Explicit PNG bit depth requires PNG output.")
+    return depth
+
+
+def verify_png_depth(destination, depth):
+    """Check the actual IHDR depth after existing complete decode validation."""
+    if depth == "auto":
+        return
+    import os
+    from kim_process import PNG_SIGNATURE, check_source, open_inspection_fd, source_token
+
+    png_depth_options(depth)
+    destination = Path(destination)
+    expected = source_token(destination.lstat())
+    fd = open_inspection_fd(destination)
+    try:
+        if source_token(os.fstat(fd)) != expected:
+            raise ValueError("PNG changed before bit-depth verification.")
+        header = os.pread(fd, 26, 0)
+        if source_token(os.fstat(fd)) != expected:
+            raise ValueError("PNG changed during bit-depth verification.")
+    finally:
+        os.close(fd)
+    check_source(destination, expected)
+    if (len(header) != 26 or header[:8] != PNG_SIGNATURE
+            or header[8:16] != b"\x00\x00\x00\x0dIHDR"
+            or header[24] != int(depth)):
+        raise ValueError("Encoded PNG bit depth differs from reviewed settings.")
+
+
+WEBP_MODE_CHOICES = (("Automatic", "auto"), ("Lossless", "lossless"), ("Lossy", "lossy"))
+WEBP_DEFAULT_QUALITY = 85
+
+
+def webp_options(mode="auto", quality=""):
+    """Explicit still WebP settings; automatic preserves existing behavior."""
+    if mode not in ("auto", "lossless", "lossy"):
+        raise ValueError("Invalid WebP encoding mode.")
+    if mode != "lossy":
+        if quality != "":
+            raise ValueError("WebP quality requires Lossy mode.")
+        if mode == "auto":
+            return []
+        return ["-quality", "100", "-define", "webp:lossless=true",
+                "-define", "webp:exact=true"]
+    raw = str(quality)
+    if not raw.isascii() or not raw.isdigit() or not 1 <= int(raw) <= 100:
+        raise ValueError("WebP lossy quality must be between 1 and 100.")
+    return ["-quality", str(int(raw)), "-define", "webp:lossless=false"]
+
+
+def conversion_webp_settings(config):
+    mode = config.get("webp_mode", "auto")
+    quality = config.get("webp_quality", "")
+    webp_options(mode, quality)
+    if mode != "auto" and config.get("format", "").lower() != "webp":
+        raise ValueError("Explicit WebP mode requires WebP output.")
+    return mode, str(int(quality)) if mode == "lossy" else ""
+
+
+JXL_MODE_CHOICES = (("Automatic", "auto"), ("Lossless", "lossless"), ("Lossy", "lossy"))
+JXL_DEFAULT_QUALITY = 90
+JXL_DEFAULT_EFFORT = 3
+
+
+HEIF_PRESETS = ("ultrafast", "fast", "medium", "slow", "veryslow")
+HEIF_INPUTS = {"JPEG", "PNG", "TIFF", "WEBP", "HEIC", "AVIF"}
+HEIF_KEYS = ("heif_quality", "heif_speed", "heif_depth")
+
+
+def conversion_heif_settings(config):
+    """Empty fields retain the existing automatic ImageMagick path."""
+    quality, speed, depth = (config.get(k, "") for k in HEIF_KEYS)
+    if (quality, speed, depth) == ("", "", ""):
+        return None
+    coder = format_class(config.get("format") or "")
+    speeds = tuple("0123456789") if coder == "AVIF" else HEIF_PRESETS
+    if coder not in ("AVIF", "HEIC"):
+        raise ValueError("HEIF settings require AVIF or HEIC output.")
+    if not isinstance(quality, str) or not re.fullmatch(r"[1-9][0-9]?|100", quality):
+        raise ValueError("AVIF/HEIC quality must be 1 to 100.")
+    if speed not in speeds or depth not in ("8", "10", "12"):
+        raise ValueError("Invalid encoder speed or sample depth for " + coder)
+    return quality, speed, depth
+
+
+@cache
+def _heif_probes():
+    from kim_process import SingleFlightCapabilityCache
+    return SingleFlightCapabilityCache()
+
+
+def heif_backend(coder):
+    from kim_process import backend_executable_identity, run_process
+    identity = backend_executable_identity("heif-enc")
+    if not identity:
+        raise ValueError("Explicit AVIF/HEIC controls require heif-enc.")
+    avif = coder == "AVIF"
+    command = (identity[0], "-A" if avif else "--hevc", "-e", "aom" if avif else "x265")
+
+    def probe():
+        result = run_process([*command, "-P"], timeout=10)
+        params = (result.stdout + result.stderr).decode(errors="replace")
+        required = ("AOMedia", "speed,", "[0;9]") if avif else ("x265", "preset,", *HEIF_PRESETS)
+        if result.returncode or not all(key in params for key in (*required, "quality,", "[0;100]")):
+            raise ValueError("Missing qualified " + coder + " encoder controls.")
+        return command
+
+    return _heif_probes().get_or_probe((coder, identity), probe,
+        revalidate=lambda: backend_executable_identity("heif-enc") == identity)
+
+
+def qualify_heif_source(source, identity, source_format, coder, profile, depth):
+    heif_backend(coder)
+    if source_format not in HEIF_INPUTS:
+        raise ValueError("Explicit AVIF/HEIC requires a qualified still raster source.")
+
+    # Convert permits a reviewed primary-image derivative with disclosed
+    # auxiliary JPEG losses. Raster transformations retain their stricter
+    # preservation policy. All ordinary Convert qualification, protected
+    # inspection and final output verification still apply.
+    if source_format != "JPEG":
+        verify_raster_transform_input(source, source_format)
+
+    result = inspect_image_source(source, identity, fields="%z|%[channels]|%[colorspace]\n")
+    parts = result.stdout.decode("ascii", errors="replace").strip().split("|")
+    if result.returncode or len(parts) != 3 or not parts[0].isdigit() or not 1 <= int(parts[0]) <= 16:
+        raise ValueError("Cannot establish AVIF/HEIC source precision.")
+    channels = parts[1].partition(" ")[0].lower()
+    alpha = channels in ("srgba", "rgba", "graya")
+    if channels not in ("srgb", "gray", "srgba", "rgba", "graya") or parts[2] not in ("sRGB", "Gray"):
+        raise ValueError("Explicit AVIF/HEIC requires qualified sRGB or grayscale.")
+    if alpha and (coder != "AVIF" or str(depth) != "8" or int(parts[0]) > 8):
+        raise ValueError("Alpha preservation requires an 8-bit source and 8-bit Custom AVIF output.")
+    if profile and (parts[2] != "sRGB" or _validate_icc_profile_header(profile) != b"RGB "):
+        raise ValueError("Explicit AVIF/HEIC requires a matching RGB ICC profile.")
+    return int(parts[0]), alpha
+
+
+def avif_alpha_digest(source, identity, timeout, *, normalize=False):
+    """Hash decoded 8-bit alpha using bounded memory."""
+    import hashlib
+    import tempfile
+    from kim_process import checkpoint
+
+    with tempfile.TemporaryDirectory(prefix=".kimng-avif-alpha.") as private:
+        raw = Path(private) / "alpha.raw"
+        result = run_protected_image_encoder(source, identity, [
+            "magick", "-",
+            *(conversion_geometry_flags("AVIF") if normalize else []),
+            "-alpha", "extract", "-depth", "8", f"gray:{raw}",
+        ], timeout=timeout)
+
+        if result.returncode or not raw.is_file() or not raw.stat().st_size:
+            raise ValueError("Cannot verify AVIF alpha samples.")
+
+        digest = hashlib.sha256()
+        with raw.open("rb") as stream:
+            while chunk := stream.read(1024 * 1024):
+                checkpoint()
+                digest.update(chunk)
+
+        return raw.stat().st_size, digest.digest()
+
+
+def encode_heif(source, identity, destination, coder, settings, timeout, *, alpha=False):
+    import tempfile
+    from kim_process import run_process
+    quality, speed, depth = conversion_heif_settings(
+        dict(zip(HEIF_KEYS, settings, strict=True), format=coder))
+    command = heif_backend(coder)
+    parameter = "speed=" if coder == "AVIF" else "preset="
+    with tempfile.TemporaryDirectory(dir=destination.parent, prefix=".kimng-heif.") as private:
+        raster = Path(private) / "pixels.png"
+        # libheif takes 8-bit samples directly and downsamples 16-bit PNG for 10/12.
+        if alpha and (coder != "AVIF" or depth != "8"):
+            raise ValueError("Unqualified AVIF/HEIC alpha encoding.")
+        png = "PNG32" if alpha else ("PNG24" if depth == "8" else "PNG48")
+        result = run_protected_image_encoder(source, identity, [
+            "magick", "-", *conversion_geometry_flags(coder),
+            "-colorspace", "sRGB", "+profile", "!icc,*", f"{png}:{raster}",
+        ], timeout=timeout)
+        if result.returncode:
+            raise ValueError(result.stderr.decode(errors="replace") or "HEIF preparation failed.")
+        verify_png_depth(raster, "8" if depth == "8" else "16")
+        result = run_process([*command, "-q", quality, "-p", parameter + speed,
+                              *(["-p", "lossless-alpha=true"] if alpha else []),
+                              *([] if depth == "8" else ["-b", depth]),
+                              "-o", str(destination), str(raster)], timeout=timeout)
+        if result.returncode:
+            raise ValueError(result.stderr.decode(errors="replace") or "HEIF encoding failed.")
+
+
+# Portable capture/descriptive fields, not encoded raster layout or
+# opaque camera structures. XMP languages and structured values retain
+# their own namespace and representation; native IPTC-IIM is not mapped.
+_HEIF_IFD0_TAGS = frozenset("""
+    ImageDescription Make Model Software ModifyDate Artist Copyright
+    XPTitle XPComment XPAuthor XPKeywords XPSubject Rating RatingPercent
+    HostComputer
+""".split())
+_HEIF_CAPTURE_TAGS = frozenset("""
+    ExposureTime FNumber ExposureProgram SpectralSensitivity ISO
+    SensitivityType StandardOutputSensitivity RecommendedExposureIndex
+    ISOSpeed ISOSpeedLatitudeyyy ISOSpeedLatitudezzz
+    DateTimeOriginal CreateDate OffsetTime OffsetTimeOriginal OffsetTimeDigitized
+    SubSecTime SubSecTimeOriginal SubSecTimeDigitized
+    ShutterSpeedValue ApertureValue BrightnessValue ExposureCompensation
+    MaxApertureValue SubjectDistance MeteringMode LightSource Flash FocalLength
+    UserComment Temperature Humidity Pressure WaterDepth Acceleration CameraElevationAngle
+    FlashEnergy ExposureIndex SensingMethod FileSource SceneType
+    CustomRendered ExposureMode WhiteBalance DigitalZoomRatio FocalLengthIn35mmFormat
+    SceneCaptureType GainControl Contrast Saturation Sharpness SubjectDistanceRange
+    OwnerName CameraOwnerName SerialNumber BodySerialNumber LensInfo LensMake
+    LensModel LensSerialNumber
+""".split())
+_HEIF_XMP_GROUPS = frozenset((
+    "XMP-dc", "XMP-xmpRights", "XMP-iptcCore", "XMP-iptcExt",
+    "XMP-photoshop", "XMP-xmp", "XMP-exif", "XMP-exifEX",
+    "XMP-tiff", "XMP-aux",
+))
+_HEIF_XMP_EXCLUDED = frozenset((
+    "Format", "Identifier", "ImageWidth", "ImageHeight", "ExifImageWidth",
+    "ExifImageHeight", "PixelXDimension", "PixelYDimension", "Orientation",
+    "BitsPerSample", "Compression", "PhotometricInterpretation", "SamplesPerPixel",
+    "PlanarConfiguration", "YCbCrSubSampling", "YCbCrPositioning", "ColorSpace",
+    "ICCProfile", "ColorMode", "XResolution", "YResolution", "ResolutionUnit",
+    "ComponentsConfiguration", "CompressedBitsPerPixel", "FocalPlaneXResolution",
+    "FocalPlaneYResolution", "FocalPlaneResolutionUnit", "ImageUniqueID",
+    "SubjectArea", "SubjectLocation", "ImageRegion", "ImageRegionName",
+    "RegionInfo", "Thumbnails", "Thumbnail", "DocumentAncestors",
+    "DerivedFrom", "History", "Ingredients", "Manifest", "Pantry",
+    "NativeDigest", "HasExtendedXMP", "XMPToolkit",
+))
+
+
+def heif_portable_metadata(fields):
+    """Keep group-qualified values and every observed language/duplicate."""
+    selected = {}
+    for key, value in fields:
+        group, *_, name = key.split(":") if ":" in key else ("", key)
+        # Family 4 CopyN labels are observation indices, not write targets.
+        qualified = group + ":" + name
+        if group == "GPS":
+            keep = name != "GPSVersionID"
+        elif group == "IFD0":
+            keep = name in _HEIF_IFD0_TAGS
+        elif group == "ExifIFD":
+            keep = name in _HEIF_CAPTURE_TAGS
+        elif group in _HEIF_XMP_GROUPS:
+            # Only selected EXIF/TIFF capture fields and GPS properties belong
+            # to the new raster. Other descriptive namespaces are portable
+            # except geometry, embedded images and document bookkeeping.
+            base = name.split("-", 1)[0]
+            if group in ("XMP-exif", "XMP-exifEX", "XMP-tiff", "XMP-aux"):
+                keep = (base in _HEIF_CAPTURE_TAGS or base in _HEIF_IFD0_TAGS
+                        or base.startswith("GPS"))
+            else:
+                keep = base not in _HEIF_XMP_EXCLUDED
+            keep = keep and base not in _HEIF_XMP_EXCLUDED
+        else:
+            keep = False
+        if keep:
+            # ExifTool selectors are code-owned, exact group:tag names, never
+            # interpreted as arbitrary options or source-supplied expressions.
+            if not re.fullmatch(r"[A-Za-z0-9_-]+:[A-Za-z0-9_-]+", qualified):
+                raise ValueError("Unsupported descriptive metadata selector")
+            selected.setdefault(qualified, []).append(value)
+    return selected
+
+
+_HEIF_METADATA_FIELDS = ("-EXIF:all", "-XMP:all", "-n")
+
+
+def validate_heif_metadata_warnings(warnings, source_format):
+    # ExifTool still reads these PNG chunks. This advisory was already
+    # disclosed by Convert review; do not suppress it or use -m on writes.
+    for warning in warnings:
+        if source_format == "PNG" and re.fullmatch(
+            r"\[minor\] Text/EXIF chunk\(s\) found after PNG IDAT \(may be ignored by some readers\)(?: \[x[0-9]+\])?",
+            warning,
+        ):
+            continue
+        raise ValueError("Cannot establish portable AVIF/HEIC metadata: " + warning)
+
+
+def restore_heif_metadata(source, identity, destination, coder, dimensions, timeout, *, source_format):
+    """Copy portable embedded metadata, verify it and attach to a private stage."""
+    import os
+    import tempfile
+    from kim_heic_native import _read
+    from kim_isobmff_verify import verify_descriptive_attachment
+    from kim_metadata_reader import embedded_fields
+    from kim_process import check_source, metadata_diagnostics, checkpoint, source_token
+
+    check_source(source, identity)
+    warnings = []
+    fields = embedded_fields(source, _HEIF_METADATA_FIELDS, warnings=warnings)
+    validate_heif_metadata_warnings(warnings, source_format)
+    check_source(source, identity)
+    expected = heif_portable_metadata(fields)
+    if not expected:
+        return
+    if any(len(values) != 1 for values in expected.values()):
+        raise ValueError("Duplicate portable metadata requires additional AVIF/HEIC qualification.")
+    destination = Path(destination)
+    staged_identity = source_token(destination.lstat())
+    # -o preserves the pristine native stage until metadata, its item graph,
+    # and the unchanged encoded primary image have all been verified.
+    with tempfile.TemporaryDirectory(prefix=".kimng-heif-metadata.", dir=destination.parent) as private:
+        updated = Path(private) / destination.name
+        exif = any(not key.startswith("XMP-") for key in expected)
+        geometry = {}
+        if exif:
+            geometry = {"IFD0:Orientation": 1,
+                        "ExifIFD:ExifImageWidth": dimensions[0],
+                        "ExifIFD:ExifImageHeight": dimensions[1]}
+        if any(key.startswith("XMP-") for key in expected):
+            source_keys = {key.split(":")[0] + ":" + key.split(":")[-1] for key, _ in fields}
+            for key, value in (("XMP-tiff:Orientation", 1),
+                               ("XMP-tiff:ImageWidth", dimensions[0]),
+                               ("XMP-tiff:ImageHeight", dimensions[1]),
+                               ("XMP-exif:ExifImageWidth", dimensions[0]),
+                               ("XMP-exif:ExifImageHeight", dimensions[1])):
+                if key in source_keys:
+                    geometry[key] = value
+        args = ["exiftool", "-struct", "-n", "-TagsFromFile", "-",
+                *["-" + key for key in expected],
+                *["-" + key + "#=" + str(value) for key, value in geometry.items()],
+                "-o", str(updated), "--", str(destination)]
+        result = run_protected_image_encoder(source, identity, args, timeout=timeout)
+        diagnostics = metadata_diagnostics(args, result.returncode, result.stderr.decode(errors="replace"))
+        if result.returncode or diagnostics.strip() or not updated.is_file():
+            raise ValueError("Cannot retain AVIF/HEIC metadata: " + (diagnostics.strip() or "metadata transfer failed"))
+        check_source(destination, staged_identity)
+        updated_identity = source_token(updated.lstat())
+        observed_fields = embedded_fields(updated, _HEIF_METADATA_FIELDS)
+        observed = heif_portable_metadata(observed_fields)
+        if expected != observed:
+            differing = sorted(key for key in expected.keys() | observed.keys()
+                               if expected.get(key) != observed.get(key))
+            raise ValueError("AVIF/HEIC metadata retention differs: " + ", ".join(differing))
+        facts = {}
+        for key, value in observed_fields:
+            qualified = key.split(":")[0] + ":" + key.split(":")[-1]
+            if qualified in geometry:
+                facts.setdefault(qualified, []).append(value)
+        if facts != {key: [value] for key, value in geometry.items()}:
+            raise ValueError("AVIF/HEIC metadata geometry was not normalized.")
+        original, _ = _read(destination)
+        candidate, _ = _read(updated)
+        verify_descriptive_attachment(original, candidate, "avif" if coder == "AVIF" else "heif")
+        check_source(source, identity)
+        check_source(destination, staged_identity)
+        check_source(updated, updated_identity)
+        checkpoint()
+        os.replace(updated, destination)
+
+
+def verify_heif_depth(destination, coder, depth):
+    """Cross-check primary codec configuration and associated pixel information."""
+    from kim_heic_native import inspect
+    inventory = inspect(Path(destination))
+    avif = coder == "AVIF"
+    brands = (b"avif",) if avif else (b"heic", b"heix")
+    item = next(i for i in inventory.items if i.item_id == inventory.primary)
+    if inventory.brands[0] not in brands or item.kind != (b"av01" if avif else b"hvc1"):
+        raise ValueError("Encoded HEIF format differs from review.")
+    properties = [inventory.properties[n - 1] for n, _ in item.properties]
+    pixi = [v for k, v in properties if k == b"pixi"]
+    codec = [v for k, v in properties if k == (b"av1C" if avif else b"hvcC")]
+    bits = int(depth)
+    if len(codec) != 1 or pixi != [bytes([0, 0, 0, 0, 3, bits, bits, bits])]:
+        raise ValueError("Encoded HEIF sample depth differs from review.")
+    data = codec[0]
+    if avif:
+        valid = len(data) >= 4 and data[0] == 129 and data[2] & 96 == {8: 0, 10: 64, 12: 96}[bits]
+    else:
+        valid = len(data) >= 23 and data[0] == 1 and all(8 + (v & 7) == bits for v in data[17:19])
+    if not valid:
+        raise ValueError("Encoded HEIF codec depth differs from review.")
+
+
+def conversion_jxl_settings(config):
+    """Canonical reviewed reference-encoder settings; preserve automatic defaults."""
+    mode = config.get("jxl_mode", "auto")
+    quality = config.get("jxl_quality", "")
+    effort = config.get("jxl_effort", "")
+    if mode not in ("auto", "lossless", "lossy"):
+        raise ValueError("Invalid JPEG XL encoding mode.")
+    if mode == "auto":
+        if quality != "" or effort != "":
+            raise ValueError("JPEG XL quality and effort require an explicit mode.")
+        return mode, "", ""
+    if config.get("format", "").lower() != "jxl":
+        raise ValueError("Explicit JPEG XL mode requires JPEG XL output.")
+    if str(effort) not in tuple(str(n) for n in range(1, 10)):
+        raise ValueError("JPEG XL encoder effort must be between 1 and 9.")
+    if mode == "lossless":
+        if quality != "":
+            raise ValueError("JPEG XL quality requires Lossy mode.")
+        return mode, "", str(effort)
+    raw = str(quality)
+    if not raw.isascii() or not raw.isdigit() or not 1 <= int(raw) <= 99:
+        raise ValueError("JPEG XL lossy quality must be between 1 and 99.")
+    return mode, str(int(raw)), str(effort)
+
+
+def jxl_options(settings=("auto", "", "")):
+    mode, quality, effort = conversion_jxl_settings(dict(zip(
+        ("format", "jxl_mode", "jxl_quality", "jxl_effort"), ("jxl", *settings), strict=True,
+    )))
+    if mode == "lossy":
+        return ["-q", quality, "-e", effort, "-a", "0", "--resampling=1", "--ec_resampling=1", "--keep_invisible=1"]
+    return ["-d", "0", "-e", effort or str(JXL_DEFAULT_EFFORT)]
+
+
 def find_srgb_profile():
     """Return the first regular profile file in the shared Python search order."""
     return next((name for name in _encoding_data()["profile"].values() if Path(name).is_file()), None)
@@ -566,6 +1093,8 @@ class _JxlInfo(_NamedTuple):
     icc_colorspace: str
     has_jbrd: bool
     has_metadata_boxes: bool
+    coding_mode: str = ""
+    color_description: str = ""
 
 
 _JXL_NON_METADATA_BOXES = frozenset({
@@ -716,7 +1245,8 @@ def _parse_jxlinfo_output(output):
         ):
             continue
 
-        records.append((width, height, depth, channels))
+        coding_mode = fields[2].strip() if len(fields) == 4 else ""
+        records.append((width, height, depth, channels, coding_mode))
 
     if len(records) != 1:
         raise ValueError(
@@ -725,7 +1255,7 @@ def _parse_jxlinfo_output(output):
             + output.strip()[:1000]
         )
 
-    width, height, depth, channels = records[0]
+    width, height, depth, channels, coding_mode = records[0]
 
     if (
         width <= 0
@@ -812,6 +1342,8 @@ def _parse_jxlinfo_output(output):
         icc_colorspace=icc_colorspace,
         has_jbrd=has_jbrd,
         has_metadata_boxes=has_metadata_boxes,
+        coding_mode=coding_mode,
+        color_description=color_line,
     )
 
 
@@ -1227,6 +1759,7 @@ def encode_reference_jxl(
     source, expected_identity, destination,
     *, background_flags=(), timeout=180,
     source_profile=b"", direct_jpeg_observation=None,
+    jxl_settings=("auto", "", ""),
 ):
     import tempfile
     from kim_process import (
@@ -1235,6 +1768,16 @@ def encode_reference_jxl(
     )
 
     require_reference_jxl()
+    options = jxl_options(jxl_settings)
+    mode = jxl_settings[0]
+    lossy = mode == "lossy"
+    profile_model = _validate_icc_profile_header(source_profile) if source_profile else None
+    if lossy and source_profile:
+        if profile_model not in (b"RGB ", b"GRAY"):
+            raise ValueError("Lossy JPEG XL requires a qualified RGB or grayscale ICC profile.")
+        # Keep samples in the source ICC color space instead of using XYB.
+        # The existing decoded-display ICC comparison remains mandatory.
+        options.append("--disable_perceptual_optimizations")
 
     destination = Path(destination)
 
@@ -1250,7 +1793,7 @@ def encode_reference_jxl(
         decoded_pam = workspace / "verified.pam"
         verified_icc_path = workspace / "verified.icc"
 
-        if direct_jpeg_observation is not None and not background_flags:
+        if direct_jpeg_observation is not None and not background_flags and not lossy:
             obs_tuple = tuple(direct_jpeg_observation)
             if len(obs_tuple) == 4:
                 obs_width, obs_height, obs_orientation, expected_channels = obs_tuple
@@ -1296,7 +1839,7 @@ def encode_reference_jxl(
                     reference_jxl_run(
                         [
                             "cjxl", str(staged_jpeg), str(candidate),
-                            "-d", "0", "-e", "3",
+                            *options,
                             "--lossless_jpeg=1",
                         ],
                         timeout,
@@ -1411,6 +1954,12 @@ def encode_reference_jxl(
                 stage("Preparing primary-image raster fallback")
 
         stage("Preparing intermediate image")
+        source_depth = source_alpha = None
+        if lossy:
+            source_depth, source_alpha = inspect_conversion_channel_properties(
+                source, expected_identity, timeout=timeout, require_srgb=True,
+                profile_model=profile_model,
+            )
         if protected_jxl_signature(source, expected_identity):
             decode_reference_jxl(
                 source, expected_identity, raster, timeout
@@ -1481,12 +2030,26 @@ def encode_reference_jxl(
                 )
 
             raster = expanded
+            header = expanded_header
 
-        stage("Encoding lossless JPEG XL")
+        if lossy:
+            raster_identity = source_token(raster.lstat())
+            raster_depth, raster_alpha = inspect_conversion_channel_properties(
+                raster, raster_identity, timeout=timeout, require_srgb=True,
+                profile_model=profile_model,
+            )
+            if (raster_depth not in (8, 16) or raster_alpha is None or
+                    (source_depth is not None and raster_depth < source_depth) or
+                    (source_alpha is True and not raster_alpha)):
+                raise ValueError("JPEG XL intermediate changed sample depth or transparency.")
+            if inspect_protected_icc(raster, raster_identity, timeout=timeout) != source_profile:
+                raise ValueError("JPEG XL intermediate changed the source ICC profile.")
+
+        stage("Encoding lossy JPEG XL" if lossy else "Encoding lossless JPEG XL")
         reference_jxl_run(
             [
                 "cjxl", str(raster), str(destination),
-                "-d", "0", "-e", "3",
+                *options,
             ],
             timeout,
         )
@@ -1526,7 +2089,29 @@ def encode_reference_jxl(
         )
         dimensions = (disp_width, disp_height)
 
-        stage("Verifying lossless pixel equivalence")
+        if lossy:
+            color = verified_info.color_description
+            if source_profile:
+                # jxlinfo reports non-XYB codestreams as "(possibly) lossless"
+                # even when cjxl encoded with an explicit lossy distance.
+                expected_model = "RGB " if verified_info.channels.startswith("RGB") else "GRAY"
+                color_ok = (verified_info.coding_mode in ("lossy", "(possibly) lossless")
+                            and verified_info.has_icc
+                            and verified_info.icc_colorspace == expected_model
+                            and profile_model == expected_model.encode("ascii"))
+            else:
+                color_ok = (verified_info.coding_mode == "lossy"
+                            and not verified_info.has_icc and "D65," in color
+                            and (not verified_info.channels.startswith("RGB") or "sRGB primaries," in color))
+            if not color_ok or verified_info.has_jbrd:
+                raise ValueError("Encoded JPEG XL mode or color encoding differs from reviewed settings.")
+            if (verified_info.depth != header[24] or
+                    verified_info.channels.endswith("+Alpha") != raster_alpha):
+                raise ValueError("Encoded JPEG XL changed sample depth or transparency.")
+        elif mode == "lossless" and verified_info.coding_mode == "lossy":
+            raise ValueError("Encoded JPEG XL mode differs from reviewed settings.")
+
+        stage("Verifying transparency" if lossy else "Verifying lossless pixel equivalence")
 
         comparison_raster = raster
 
@@ -1559,23 +2144,17 @@ def encode_reference_jxl(
                 "JPEG XL changed displayed image geometry"
             )
 
-        result = reference_jxl_run(
-            [
-                "magick", "compare",
-                "-metric", "AE",
-                str(comparison_raster), str(decoded_pam), "null:",
-            ],
-            timeout,
-        )
-
-        metric = result.stderr.decode(
-            "ascii", errors="replace"
-        ).strip()
-
-        if "".join(metric.split()) not in ("0", "0(0)"):
-            raise ValueError(
-                "Lossless JPEG XL pixel equivalence was not established"
+        if not lossy or raster_alpha:
+            compare_flags = ["-channel", "A"] if lossy else []
+            result = reference_jxl_run(
+                ["magick", "compare", *compare_flags, "-metric", "AE",
+                 str(comparison_raster), str(decoded_pam), "null:"],
+                timeout,
             )
+            metric = result.stderr.decode("ascii", errors="replace").strip()
+            if "".join(metric.split()) not in ("0", "0(0)"):
+                raise ValueError("JPEG XL transparency equivalence was not established" if lossy else
+                                 "Lossless JPEG XL pixel equivalence was not established")
 
         verified_profile = b""
         if source_profile:
@@ -1616,6 +2195,7 @@ def encode_staged_conversion(
     env=None,
     source_profile=b"",
     direct_jpeg_observation=None,
+    jxl_settings=("auto", "", ""),
     input_profile_path=None,
 ):
     """Encode an ordinary conversion to caller-owned staging.
@@ -1643,6 +2223,7 @@ def encode_staged_conversion(
             timeout=timeout,
             source_profile=source_profile,
             direct_jpeg_observation=direct_jpeg_observation,
+            jxl_settings=jxl_settings,
         )
 
     if (
@@ -1763,6 +2344,7 @@ def verify_encoded_still_image(
     expected_height,
     *,
     allow_format_aliases=False,
+    expected_depth=None,
     timeout=60,
 ):
     """Fully decode a staged still image and verify its output."""
@@ -1804,7 +2386,7 @@ def verify_encoded_still_image(
     with os.fdopen(open_inspection_fd(stage_path), "rb") as stream:
         completed = inspect_image_descriptor(
             stream.fileno(),
-            fields='%m %w %h %n\\n',
+            fields='%m %w %h %n %z\n' if expected_depth else '%m %w %h %n\\n',
             full_decode=True,
             timeout=timeout,
         )
@@ -1828,6 +2410,8 @@ def verify_encoded_still_image(
         )
 
     fields = records[0].split()
+    if expected_depth and (len(fields) != 5 or fields.pop() != str(expected_depth)):
+        raise ValueError("Decoded HEIF sample depth differs from review.")
 
     if len(fields) != 4:
         raise ValueError(
@@ -2560,7 +3144,7 @@ def inspect_protected_image(
 
 
 def inspect_conversion_channel_properties(
-    source, expected_identity, *, timeout=60,
+    source, expected_identity, *, timeout=60, require_srgb=False, profile_model=None,
 ):
     """Read optional depth and alpha facts for Convert disclosures.
 
@@ -2571,16 +3155,32 @@ def inspect_conversion_channel_properties(
         info = _inspect_protected_jxl_header(
             source, expected_identity, timeout
         )
+        if require_srgb:
+            if info.has_icc:
+                expected_model = "RGB " if info.channels.startswith("RGB") else "GRAY"
+                if (info.icc_colorspace != expected_model
+                        or profile_model != expected_model.encode("ascii")):
+                    raise ValueError("Lossy JPEG XL requires a qualified RGB or grayscale ICC profile matching the source channels.")
+            else:
+                color = info.color_description
+                if ("D65," not in color or
+                        (info.channels.startswith("RGB") and "sRGB primaries," not in color)):
+                    raise ValueError("Lossy JPEG XL requires qualified sRGB or grayscale color encoding.")
         return info.depth, info.channels.endswith("+Alpha")
 
+    fields = "%z|%[channels]"
+    if require_srgb:
+        fields += "|%[colorspace]"
     result = inspect_image_source(
         source,
         expected_identity,
-        fields="%z|%[channels]\\n",
+        fields=fields + "\\n",
         timeout=timeout,
     )
 
     if result.returncode:
+        if require_srgb:
+            raise ValueError("Cannot establish lossy JPEG XL source color encoding.")
         return None, None
 
     records = result.stdout.decode(
@@ -2588,10 +3188,20 @@ def inspect_conversion_channel_properties(
     ).splitlines()
 
     if len(records) != 1:
+        if require_srgb:
+            raise ValueError("Cannot establish lossy JPEG XL source color encoding.")
         return None, None
 
     parts = records[0].split("|")
 
+    if require_srgb:
+        color = parts[2].strip() if len(parts) == 3 else ""
+        expected_model = {"sRGB": b"RGB ", "Gray": b"GRAY"}.get(color)
+        if expected_model is None:
+            raise ValueError("Lossy JPEG XL requires qualified sRGB or grayscale color encoding.")
+        if profile_model is not None and profile_model != expected_model:
+            raise ValueError("Lossy JPEG XL ICC profile does not match the source channels.")
+        parts = parts[:2]
     if len(parts) != 2:
         return None, None
 
@@ -2920,7 +3530,7 @@ def inspect_protected_icc(
 
 
 
-def verify_still_container(path, identity, coder):
+def verify_still_container(path, identity, coder, *, webp_mode="auto"):
     """Reject animated PNG and WebP at execution time."""
     import os
 
@@ -2948,7 +3558,8 @@ def verify_still_container(path, identity, coder):
         if coder == "PNG":
             animated, _ = png_review_features(fd)
         else:
-            status, _ = webp_animation_signature(fd)
+            payload = {"auto": None, "lossless": b"VP8L", "lossy": b"VP8 "}[webp_mode]
+            status, _ = webp_animation_signature(fd, expected_still_payload=payload)
 
             if status not in (0, 1):
                 raise ValueError(
@@ -2979,6 +3590,12 @@ def encode_verified_conversion(
     jpeg_optimize=False,
     jp2_mode="",
     jp2_quality=75,
+    tiff_compression="auto",
+    png_depth="auto",
+    webp_mode="auto",
+    webp_quality="",
+    jxl_settings=("auto", "", ""),
+    heif_settings=None,
     background_flags=(),
     bmp5=False,
     timeout=180,
@@ -3059,6 +3676,7 @@ def encode_verified_conversion(
 
     if (
         format_class(input_format) not in ORDINARY_CONVERSION_CODERS
+        and not (heif_settings and format_class(input_format) == "HEIC")
         and not (
             coder == "JXL"
             and format_class(input_format) in _JXL_ADDITIONAL_INPUT_CODERS
@@ -3128,6 +3746,20 @@ def encode_verified_conversion(
             "-define", "bmp:format=bmp5",
         ))
 
+    if webp_mode != "auto" and coder != "WEBP":
+        raise ValueError("Explicit WebP mode requires WebP output.")
+    flags.extend(webp_options(webp_mode, webp_quality))
+
+    if png_depth != "auto":
+        if coder != "PNG":
+            raise ValueError("Explicit PNG bit depth requires PNG output.")
+        flags.extend(png_depth_options(png_depth))
+
+    if tiff_compression != "auto":
+        if coder != "TIFF":
+            raise ValueError("Explicit TIFF compression requires TIFF output.")
+        flags.extend(tiff_options(tiff_compression))
+
     if coder == "JP2":
         if jp2_mode not in ("", "lossless", "lossy"):
             raise ValueError(
@@ -3152,6 +3784,7 @@ def encode_verified_conversion(
 
     if (
         coder == "JXL"
+        and jxl_settings[0] != "lossy"
         and format_class(input_format) == "JPEG"
         and not background_flags
     ):
@@ -3193,7 +3826,16 @@ def encode_verified_conversion(
 
     stage("Encoding output image")
 
-    if coder == "JXL":
+    if heif_settings:
+        _, heif_alpha = qualify_heif_source(
+            source, expected_identity, format_class(input_format), coder,
+            source_profile, heif_settings[2])
+        encode_heif(source, expected_identity, destination, coder,
+                    heif_settings, timeout, alpha=heif_alpha)
+        stage("Retaining supported EXIF and XMP metadata")
+        restore_heif_metadata(source, expected_identity, destination, coder, output_dimensions, timeout,
+                              source_format=format_class(input_format))
+    elif coder == "JXL":
         verification = encode_staged_conversion(
             source,
             destination,
@@ -3204,6 +3846,7 @@ def encode_verified_conversion(
             timeout=timeout,
             source_profile=source_profile,
             direct_jpeg_observation=direct_jpeg_observation,
+            jxl_settings=jxl_settings,
         )
     elif source_is_jxl:
         import tempfile
@@ -3340,14 +3983,40 @@ def encode_verified_conversion(
             output_dimensions[0],
             output_dimensions[1],
             allow_format_aliases=True,
+            **({"expected_depth": heif_settings[2]} if heif_settings else {}),
             timeout=timeout,
         )
+
+    if heif_settings:
+        verify_heif_depth(destination, coder, heif_settings[2])
+        if heif_alpha:
+            from kim_heic_native import inspect
+            from kim_isobmff_verify import qualified_avif_alpha
+
+            stage("Verifying exact AVIF transparency")
+
+            if qualified_avif_alpha(inspect(destination)) is None:
+                raise ValueError("Encoded AVIF alpha item is missing.")
+
+            expected_alpha = avif_alpha_digest(
+                source, expected_identity, timeout, normalize=True)
+
+            actual_alpha = avif_alpha_digest(
+                destination, source_token(destination.lstat()), timeout)
+
+            if expected_alpha != actual_alpha:
+                raise ValueError("Encoded AVIF failed exact alpha preservation.")
+    if coder == "PNG":
+        verify_png_depth(destination, png_depth)
+    if coder == "TIFF":
+        verify_tiff_compression(destination, tiff_compression, timeout=timeout)
 
     if coder in ("PNG", "WEBP"):
         verify_still_container(
             destination,
             source_token(Path(destination).lstat()),
             coder,
+            webp_mode=webp_mode,
         )
 
     if bmp5:
@@ -3480,6 +4149,7 @@ def encode_reviewed_still_entry(entry, destination, config):
 
     checkpoint()
 
+    webp_mode, webp_quality = conversion_webp_settings(config)
     encode_verified_conversion(
         pixels,
         destination,
@@ -3493,6 +4163,12 @@ def encode_reviewed_still_entry(entry, destination, config):
         jpeg_optimize=config.get("jpeg_optimize") in ("true", True),
         jp2_mode=config.get("jp2_mode", ""),
         jp2_quality=config.get("jp2_quality", 75),
+        tiff_compression=conversion_tiff_mode(config),
+        png_depth=conversion_png_depth(config),
+        webp_mode=webp_mode,
+        webp_quality=webp_quality,
+        heif_settings=conversion_heif_settings(config),
+        jxl_settings=conversion_jxl_settings(config),
         background_flags=background,
         bmp5=config.get("bmp5") in ("true", True),
         reviewed_output_dimensions=entry.get("output_dimensions"),
@@ -3604,6 +4280,11 @@ def _validate_conversion_config(config):
             "Metadata stripping is available only for PSD to PDF conversion."
         )
 
+    conversion_tiff_mode(config)
+    conversion_png_depth(config)
+    conversion_webp_settings(config)
+    conversion_heif_settings(config)
+    conversion_jxl_settings(config)
     return fmt, bmp5, strip_metadata
 
 
@@ -3697,6 +4378,17 @@ def classify_conversion_entry(entry, config):
             "Metadata stripping is available only for PSD to PDF conversion."
         )
 
+    tiff_recompression = tiff_recompression_requested(config, source_format, frames, animated)
+
+    if conversion_png_depth(config) != "auto" and (frames != 1 or animated):
+        raise ValueError("Explicit PNG bit depth requires one still image.")
+
+    if conversion_webp_settings(config)[0] != "auto" and (frames != 1 or animated):
+        raise ValueError("Explicit WebP mode requires one still image.")
+
+    if conversion_jxl_settings(config)[0] != "auto" and (frames != 1 or animated):
+        raise ValueError("Explicit JPEG XL mode requires one still image.")
+
     # JPEG XL is strictly isolated to qualified still-image execution.
     if output_class == "JXL" or source_format == "JXL":
         if (
@@ -3728,6 +4420,12 @@ def classify_conversion_entry(entry, config):
     )
     if rule_state != "change":
         raise ValueError("Conversion entry is not eligible for execution.")
+
+    if tiff_recompression:
+        return "tiff_recompression"
+
+    if conversion_heif_settings(config):
+        return "ordinary_still"
 
     # 1. Qualified ordinary still-image conversion.
     if (
@@ -4130,6 +4828,10 @@ def _encode_specialized_still(entry, destination, config, *, timeout=180):
     jpeg_scan = str(config.get("jpeg_scan", ""))
     jpeg_optimize = config.get("jpeg_optimize") in ("true", True)
     flags = jpeg_options(jpeg_scan, optimize=jpeg_optimize)
+    flags.extend(tiff_options(conversion_tiff_mode(config)))
+    flags.extend(png_depth_options(conversion_png_depth(config)))
+    webp_mode, webp_quality = conversion_webp_settings(config)
+    flags.extend(webp_options(webp_mode, webp_quality))
 
     if bmp5:
         flags.extend(("-define", "bmp:format=bmp5"))
@@ -4176,11 +4878,17 @@ def _encode_specialized_still(entry, destination, config, *, timeout=180):
         destination, fmt, [output_dimensions], timeout=timeout
     )
 
+    if output_class == "PNG":
+        verify_png_depth(destination, conversion_png_depth(config))
+    if output_class == "TIFF":
+        verify_tiff_compression(destination, conversion_tiff_mode(config), timeout=timeout)
+
     if output_class in ("PNG", "WEBP"):
         verify_still_container(
             destination,
             source_token(destination.lstat()),
             output_class,
+            webp_mode=webp_mode,
         )
 
     if bmp5:
@@ -4601,8 +5309,8 @@ def _encode_animated_apng(entry, destination, config, *, timeout=180):
 
 
 def _encode_multiframe_document(entry, destination, config, *, timeout=180):
-    """Encode and validate a non-animated multi-frame image conversion."""
-    from kim_process import check_source, checkpoint
+    """Encode non-animated documents or qualified explicit TIFF recompression."""
+    from kim_process import check_source, checkpoint, source_token
 
     source = Path(entry["source"])
     destination = Path(destination)
@@ -4612,14 +5320,23 @@ def _encode_multiframe_document(entry, destination, config, *, timeout=180):
     check_source(source, expected)
     checkpoint()
 
-    source_records = inspect_protected_image(source, expected, timeout=timeout)
-    if len(source_records) <= 1:
-        raise ValueError("Multi-frame document conversion requires multiple frames.")
-    expected_dims = [(w, h) for _, w, h in source_records]
-
+    facts = entry["preview_source"]
+    tiff_mode = conversion_tiff_mode(config)
+    recompress = tiff_recompression_requested(
+        config, facts["format"], facts["frames"], facts["animated"])
     source_profile = b""
-    if fmt in _CONVERT_ICC_BEARING_FORMATS:
-        source_profile = inspect_protected_icc(source, expected, timeout=timeout)
+    if recompress:
+        pages = qualify_tiff_recompression(source, expected, facts["frames"],
+                                           (facts["width"], facts["height"]))
+        signatures = tiff_page_signatures(source, expected, pages, timeout=timeout)
+        expected_dims = [page[:2] for page in pages]
+    else:
+        source_records = inspect_protected_image(source, expected, timeout=timeout)
+        if len(source_records) <= 1:
+            raise ValueError("Multi-frame document conversion requires multiple frames.")
+        expected_dims = [(w, h) for _, w, h in source_records]
+        if fmt in _CONVERT_ICC_BEARING_FORMATS:
+            source_profile = inspect_protected_icc(source, expected, timeout=timeout)
 
     coder = _explicit_convert_coder(fmt)
 
@@ -4639,6 +5356,7 @@ def _encode_multiframe_document(entry, destination, config, *, timeout=180):
         [
             "magick", "-",
             *background_flags,
+            *tiff_options(tiff_mode),
             f"{coder}:{destination}",
         ],
         timeout=timeout,
@@ -4653,7 +5371,16 @@ def _encode_multiframe_document(entry, destination, config, *, timeout=180):
             destination, source_profile, allow_restore=False, timeout=timeout
         )
 
-    _verify_encoded_frames(destination, fmt, expected_dims, timeout=timeout)
+    if recompress:
+        output_identity = source_token(destination.lstat())
+        observed = qualify_tiff_recompression(destination, output_identity, len(pages), pages[0][:2])
+        if observed != pages:
+            raise ValueError("Encoded TIFF page layout, orientation, precision or ICC profile changed.")
+        if tiff_page_signatures(destination, output_identity, observed, mode=tiff_mode,
+                                timeout=timeout) != signatures:
+            raise ValueError("Encoded TIFF page samples changed during lossless recompression.")
+    else:
+        _verify_encoded_frames(destination, fmt, expected_dims, timeout=timeout)
     check_source(source, expected)
     checkpoint()
 
@@ -4673,7 +5400,7 @@ def encode_reviewed_conversion_entry(entry, destination, config, *, category=Non
         _encode_animated_webp(entry, destination, config)
     elif resolved == "animated_apng":
         _encode_animated_apng(entry, destination, config)
-    elif resolved == "multiframe_document":
+    elif resolved in ("multiframe_document", "tiff_recompression"):
         _encode_multiframe_document(entry, destination, config)
     else:
         raise ValueError(f"Unsupported conversion execution category: {resolved!r}")
@@ -6189,6 +6916,16 @@ def verify_image_approval_against_request(plan, expected_request):
                 raise ValueError(
                     f"Approved Convert setting '{key}' differs from request."
                 )
+        if conversion_tiff_mode(plan_config) != conversion_tiff_mode(expected_config):
+            raise ValueError("Approved TIFF compression differs from request.")
+        if conversion_png_depth(plan_config) != conversion_png_depth(expected_config):
+            raise ValueError("Approved PNG bit depth differs from request.")
+        if conversion_webp_settings(plan_config) != conversion_webp_settings(expected_config):
+            raise ValueError("Approved WebP settings differ from request.")
+        if conversion_heif_settings(plan_config) != conversion_heif_settings(expected_config):
+            raise ValueError("Approved AVIF/HEIC settings differ from request.")
+        if conversion_jxl_settings(plan_config) != conversion_jxl_settings(expected_config):
+            raise ValueError("Approved JPEG XL settings differ from request.")
         categories = admit_conversion_plan(plan)
         verify_plan(plan)
         return _make_validated_approval(

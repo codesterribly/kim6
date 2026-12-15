@@ -422,9 +422,27 @@ def conversion_rules(input_format,frames,apng,webp_animation,config,extension):
     Header inspection supplies facts; pixel decoding and output verification
     remain in the established encoder after confirmation.
     """
-    from kim_image_encoding import format_class
+    from kim_image_encoding import conversion_png_depth, conversion_tiff_mode, conversion_webp_settings, conversion_jxl_settings, format_class
 
     fmt=config['format'].lower(); source=format_class(input_format)
+    from kim_image_encoding import conversion_heif_settings, HEIF_INPUTS
+    heif = conversion_heif_settings(config)
+    if heif and (frames != 1 or apng or webp_animation or source not in HEIF_INPUTS):
+        raise InapplicableConversion('Explicit AVIF/HEIC requires one still image in a qualified raster format.')
+    jxl_mode, _, _ = conversion_jxl_settings(config)
+    if jxl_mode != 'auto' and (frames != 1 or apng or webp_animation):
+        raise InapplicableConversion('Explicit JPEG XL mode requires one still image.')
+    webp_mode, _ = conversion_webp_settings(config)
+    if webp_mode != 'auto' and (frames != 1 or apng or webp_animation):
+        raise InapplicableConversion('Explicit WebP mode requires one still image.')
+    png_depth = conversion_png_depth(config)
+    if png_depth != 'auto' and (frames != 1 or apng or webp_animation):
+        raise InapplicableConversion('Explicit PNG bit depth requires one still image.')
+    from kim_image_encoding import tiff_recompression_requested
+    try:
+        tiff_recompression = tiff_recompression_requested(config, source, frames, apng or webp_animation)
+    except ValueError as exc:
+        raise InapplicableConversion(str(exc)) from exc
     if source == 'SVG' and fmt not in (
         'jpeg', 'jpg', 'jpe', 'jfif', 'bmp', 'bmp2', 'bmp3',
         'dib', 'pdf', 'ppm', 'pgm', 'pbm', 'pnm',
@@ -441,6 +459,7 @@ def conversion_rules(input_format,frames,apng,webp_animation,config,extension):
     # Same-format conversion without explicit processing is unnecessary.
     # Keep processing if the extension does not describe the actual format.
     if (source==format_class(fmt) and format_class(extension)==source and
+        not heif and not tiff_recompression and png_depth == 'auto' and webp_mode == 'auto' and jxl_mode == 'auto' and
         not config.get('jpeg_scan') and
         config.get('jpeg_optimize')!='true' and
         config.get('bmp5')!='true' and
@@ -493,6 +512,7 @@ def conversion_impact_warnings(
     if (
         source_depth is not None
         and source_depth > 8
+        and not config.get('heif_depth')
         and output in (
             'JPEG', 'GIF', 'BMP', 'WEBP',
             'AVIF', 'HEIC', 'ICO', 'CUR',
@@ -501,6 +521,20 @@ def conversion_impact_warnings(
         warnings.append(
             f'Color precision: decoded source has {source_depth} '
             'bits per channel. Output may have lower precision.'
+        )
+
+    from kim_image_encoding import conversion_png_depth
+
+    png_depth = conversion_png_depth(config)
+    if png_depth == '8' and (source_depth is None or source_depth > 8):
+        warnings.append(
+            'Color precision: 8-bit PNG output may reduce source color '
+            'and transparency precision. The original is preserved.'
+        )
+    elif png_depth == '16':
+        warnings.append(
+            'Color precision: 16-bit PNG output does not restore detail '
+            'or precision absent from the source.'
         )
 
     groups = {
@@ -550,11 +584,16 @@ def conversion_impact_warnings(
         )
 
     if output == 'JXL':
-        warnings.append(
-            'JPEG XL: the primary image is encoded losslessly. '
-            'Native IPTC, proprietary camera fields and auxiliary '
-            'representations are not guaranteed to survive conversion.'
-        )
+        from kim_image_encoding import conversion_jxl_settings
+        mode, quality, effort = conversion_jxl_settings(config)
+        if mode == 'lossy':
+            warnings.append(f'JPEG XL: lossy quality {quality}, effort {effort}; color detail may be lost. '
+                            'Transparency and sample depth must pass verification.')
+        else:
+            warnings.append('JPEG XL: the primary image is encoded losslessly.' +
+                            (f' Encoder effort: {effort}.' if effort else ''))
+        warnings.append('Native IPTC, proprietary camera fields and auxiliary representations '
+                        'are not guaranteed to survive conversion.')
 
     if (
         output in ('JPEG', 'AVIF', 'HEIC')
@@ -568,10 +607,23 @@ def conversion_impact_warnings(
             'Actual output size is known only after encoding.'
         )
     elif output == 'WEBP':
-        warnings.append(
-            'Image quality: WebP may use lossy encoding under '
-            'the current encoder settings.'
-        )
+        from kim_image_encoding import conversion_webp_settings
+        mode, quality = conversion_webp_settings(config)
+        if mode == 'lossless':
+            warnings.append(
+                'Image quality: lossless WebP encodes the supported 8-bit RGB/alpha '
+                'representation without lossy compression. It cannot restore lost detail '
+                'or preserve higher source precision.'
+            )
+        elif mode == 'lossy':
+            warnings.append(
+                f'Image quality: lossy WebP quality {quality} may discard image detail.'
+            )
+        else:
+            warnings.append(
+                'Image quality: WebP may use lossy encoding under '
+                'the current encoder settings.'
+            )
 
     if output == 'GIF':
         warnings.append(
@@ -716,12 +768,69 @@ def conversion_plan(entry,config,registry):
         entry['skip_reason']='Already '+format_class(input_format)+'; no conversion required.'
         return
 
+    from kim_image_encoding import qualify_tiff_recompression, tiff_recompression_requested
+    if tiff_recompression_requested(config, input_format, frames, animated):
+        facts = entry['preview_source']
+        try:
+            qualify_tiff_recompression(Path(entry['source']), tuple(entry['identity'][:5]),
+                                       frames, (facts['width'], facts['height']))
+        except ValueError as exc:
+            from kim_process import ProcessError
+            if isinstance(exc, ProcessError):
+                raise
+            raise InapplicableConversion(str(exc)) from exc
+        entry['warnings'].append(
+            f'TIFF recompression: {frames} page' + ('s' if frames != 1 else '') +
+            '; decoded samples, page order, precision, orientation and embedded ICC profiles '
+            'must be preserved. Some other TIFF metadata may not be retained.'
+        )
+
+    from kim_image_encoding import conversion_jxl_settings
+    from kim_image_encoding import conversion_heif_settings
+    heif = conversion_heif_settings(config)
+    if heif:
+        from kim_image_encoding import inspect_protected_icc, qualify_heif_source
+        source = Path(entry['source'])
+        identity = tuple(entry['identity'][:5])
+        profile = inspect_protected_icc(source, identity)
+        try:
+            source_depth, heif_alpha = qualify_heif_source(
+                source, identity, format_class(input_format),
+                output, profile, heif[2])
+        except ValueError as exc:
+            from kim_process import ProcessError
+            if isinstance(exc, ProcessError):
+                raise
+            raise InapplicableConversion(str(exc)) from exc
+        entry['warnings'].append(
+            f'Color precision: {source_depth}-bit input to {heif[2]}-bit output. '
+            + ('Precision will be reduced. ' if source_depth > int(heif[2]) else '')
+            + 'Supported RGB profiles and portable EXIF, GPS and XMP metadata will be retained and verified. '
+            'Native IPTC-IIM, proprietary camera and unqualified metadata may be omitted; '
+            'image geometry metadata is normalized.'
+        )
+        if heif_alpha:
+            entry['warnings'].append(
+                'Transparency: exact 8-bit alpha preservation; color encoding remains lossy.'
+            )
+    lossy_jxl = conversion_jxl_settings(config)[0] == 'lossy'
+    lossy_profile = b''
+    profile_model = None
+    if lossy_jxl and not (psd or svg):
+        from kim_image_encoding import inspect_protected_icc, _validate_icc_profile_header
+        lossy_profile = inspect_protected_icc(Path(entry['source']), tuple(entry['identity'][:5]))
+        if lossy_profile:
+            profile_model = _validate_icc_profile_header(lossy_profile)
+            if profile_model not in (b'RGB ', b'GRAY'):
+                raise InapplicableConversion('Lossy JPEG XL requires a qualified RGB or grayscale ICC profile.')
     if (
         frames == 1
         and not animated
-        and format_class(input_format) in (
+        and not (psd or svg)
+        and not heif
+        and (lossy_jxl or format_class(input_format) in (
             'AVIF', 'HEIC', 'WEBP', 'JXL', 'TIFF', 'JP2',
-        )
+        ))
     ):
         from kim_image_encoding import (
             inspect_conversion_channel_properties,
@@ -733,6 +842,7 @@ def conversion_plan(entry,config,registry):
         depth, alpha = inspect_conversion_channel_properties(
             source,
             source_token(source.lstat()),
+            **({'require_srgb': True, 'profile_model': profile_model} if lossy_jxl else {}),
         )
 
         if depth is not None:
@@ -849,6 +959,26 @@ def conversion_plan(entry,config,registry):
         and bool(value)
         for key, value in data.items()
     )
+    if heif:
+        from kim_image_encoding import heif_portable_metadata, validate_heif_metadata_warnings
+        try:
+            validate_heif_metadata_warnings(metadata_warnings, format_class(input_format))
+        except ValueError as exc:
+            raise InapplicableConversion(str(exc)) from exc
+        portable = heif_portable_metadata(fields)
+        if any(len(values) != 1 for values in portable.values()):
+            raise InapplicableConversion('Duplicate portable metadata requires additional AVIF/HEIC qualification.')
+    if heif and has_icc and not profile:
+        raise InapplicableConversion('Cannot safely establish the source ICC profile.')
+    if lossy_jxl:
+        if has_icc and not lossy_profile:
+            raise InapplicableConversion('Cannot safely establish the source ICC profile.')
+        if lossy_profile:
+            has_icc = True
+            entry['warnings'].append(
+                'JPEG XL: profile-preserving lossy encoding requires exact decoded ICC retention. '
+                'Compression efficiency may be lower than for unprofiled images.'
+            )
     if psd and mode==4 and not has_icc:
         raise ValueError('Unprofiled CMYK PSD has unknown source colors; assign a valid ICC profile before exporting.')
     if psd and fmt=='pdf':
@@ -1521,6 +1651,7 @@ def build_plan(operation,policy,files,config=None,seeds=None,progress=lambda *_:
                                 conversion_action_text(
                                     entry['input_format'],
                                     config['format'],
+                                    config if not skipped else None,
                                 ),
                                 'Skipped' if skipped else ('Replace file' if entry['publication']=='overwrite' else 'Create file')
                             ]]
@@ -2439,13 +2570,49 @@ def conversion_display_format(value):
     }.get(name, name)
 
 
-def conversion_action_text(input_format, output_format):
+def conversion_encoder_suffix(config):
+    from kim_image_encoding import (
+        TIFF_COMPRESSION_CHOICES, conversion_png_depth, conversion_tiff_mode,
+        conversion_webp_settings, conversion_jxl_settings,
+    )
+
+    from kim_image_encoding import conversion_heif_settings
+    heif = conversion_heif_settings(config)
+    if heif:
+        quality, speed, depth = heif
+        label = 'speed' if config['format'].lower() == 'avif' else 'preset'
+        return f' (Lossy, quality {quality}, {label} {speed}, {depth}-bit)'
+    jxl_mode, quality, effort = conversion_jxl_settings(config)
+    if jxl_mode == 'lossless':
+        return f' (Lossless, effort {effort})'
+    if jxl_mode == 'lossy':
+        return f' (Lossy, quality {quality}, effort {effort})'
+    webp_mode, quality = conversion_webp_settings(config)
+    if webp_mode == 'lossless':
+        return ' (Lossless)'
+    if webp_mode == 'lossy':
+        return ' (Lossy, quality ' + quality + ')'
+
+    depth = conversion_png_depth(config)
+    if depth != 'auto':
+        return ' (' + depth + '-bit)'
+
+    mode = conversion_tiff_mode(config)
+    if mode == 'auto':
+        return ''
+    label = next(label for label, value in TIFF_COMPRESSION_CHOICES if value == mode)
+    return ' (' + label + ')'
+
+
+def conversion_action_text(input_format, output_format, config=None):
     original = conversion_display_format(input_format)
     planned = conversion_display_format(output_format)
 
-    if original == planned:
+    suffix = conversion_encoder_suffix(config) if config is not None else ''
+    if original == planned and not suffix:
         return 'Already ' + planned
 
+    planned += suffix
     return original + ' → ' + planned
 
 
@@ -2883,6 +3050,8 @@ def qt_classes():
             status = entry['status']
 
             notes = list(entry.get('warnings', []))
+            if operation == 'convert' and status in ('skip', 'error'):
+                notes = []
 
             batch_notes = []
 
@@ -2892,6 +3061,7 @@ def qt_classes():
                 warning_counts = Counter(
                     warning
                     for image_entry in self.plan['entries']
+                    if image_entry.get('status') == 'change'
                     for warning in set(
                         image_entry.get('warnings', [])
                     )
@@ -2974,7 +3144,9 @@ def qt_classes():
 
                     target = entry.get('target')
 
-                    if target:
+                    if status in ('skip', 'error'):
+                        detail_lines.append('Planned output: No output')
+                    elif target and status == 'change':
                         detail_lines.append(
                             'Planned output: ' + str(target)
                         )
@@ -3375,6 +3547,7 @@ def qt_classes():
                     action = conversion_action_text(
                         entry.get('input_format'),
                         config['format'],
+                        config if status == 'change' else None,
                     )
                 elif operation == 'webexport':
                     action = entry.get('action_text', '')
@@ -3910,6 +4083,8 @@ def qt_classes():
                     action_text = (
                         f'{input_format} - {output_format}'
                     )
+                    if status == 'change':
+                        action_text += conversion_encoder_suffix(plan['config'])
                     rows = [
                         [
                             values[0],

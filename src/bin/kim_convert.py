@@ -21,6 +21,12 @@ from kim_selection import filter_image_selection
 from kim_destination import initial_derivative_destination
 from kim_image_encoding import (
     admit_conversion_plan,
+    conversion_tiff_mode,
+    conversion_png_depth,
+    conversion_webp_settings,
+    WEBP_DEFAULT_QUALITY,
+    conversion_heif_settings, HEIF_KEYS,
+    conversion_jxl_settings, JXL_DEFAULT_QUALITY, JXL_DEFAULT_EFFORT,
     run_reviewed_image_batch,
     verify_image_approval_against_request,
 )
@@ -42,6 +48,13 @@ def parse_convert_args(argv: list[str]) -> dict:
     preview = True
     jp2_mode = ""
     jp2_quality = "75"
+    tiff_compression = "auto"
+    png_depth = "auto"
+    webp_mode = "auto"
+    webp_quality = ""
+    jxl_mode = "auto"
+    heif = {}
+    jxl_quality = jxl_effort = ""
     jpeg_scan = ""
     jpeg_optimize = False
     explicit_jp2_mode = False
@@ -79,6 +92,39 @@ def parse_convert_args(argv: list[str]) -> dict:
                     raise ValueError("convert: --jp2-quality needs a value")
                 jp2_quality = args[i + 1].strip()
                 explicit_jp2_quality = True
+                i += 2
+            elif tok in ("--heif-quality", "--heif-speed", "--heif-depth"):
+                if i + 1 >= len(args) or not args[i + 1].strip():
+                    raise ValueError(f"convert: {tok} needs a value")
+                heif[tok[2:].replace("-", "_")] = args[i + 1].strip()
+                i += 2
+            elif tok in ("--jxl-mode", "--jxl-quality", "--jxl-effort"):
+                if i + 1 >= len(args):
+                    raise ValueError(f"convert: {tok} needs a value")
+                if tok == "--jxl-mode":
+                    jxl_mode = args[i + 1].strip().lower()
+                elif tok == "--jxl-quality":
+                    jxl_quality = args[i + 1].strip()
+                else:
+                    jxl_effort = args[i + 1].strip()
+                i += 2
+            elif tok in ("--webp-mode", "--webp-quality"):
+                if i + 1 >= len(args):
+                    raise ValueError(f"convert: {tok} needs a value")
+                if tok == "--webp-mode":
+                    webp_mode = args[i + 1].strip().lower()
+                else:
+                    webp_quality = args[i + 1].strip()
+                i += 2
+            elif tok == "--png-depth":
+                if i + 1 >= len(args):
+                    raise ValueError("convert: --png-depth needs a value")
+                png_depth = args[i + 1].strip().lower()
+                i += 2
+            elif tok == "--tiff-compression":
+                if i + 1 >= len(args):
+                    raise ValueError("convert: --tiff-compression needs a value")
+                tiff_compression = args[i + 1].strip().lower()
                 i += 2
             elif tok == "--jpeg-progressive":
                 if jpeg_scan:
@@ -154,8 +200,36 @@ def parse_convert_args(argv: list[str]) -> dict:
     if not jp2_quality.isdigit() or not 1 <= int(jp2_quality) <= 100:
         raise ValueError("JPEG 2000 lossy quality must be between 1 and 100.")
 
+    if heif:
+        heif.setdefault("heif_quality", "85")
+        heif.setdefault("heif_speed", "6" if fmt == "avif" else "medium")
+        heif.setdefault("heif_depth", "10")
+        conversion_heif_settings({"format": fmt, **heif})
+    conversion_tiff_mode({"format": fmt, "tiff_compression": tiff_compression})
+    conversion_png_depth({"format": fmt, "png_depth": png_depth})
+
+    if webp_mode == "lossy" and not webp_quality:
+        webp_quality = str(WEBP_DEFAULT_QUALITY)
+    webp_mode, webp_quality = conversion_webp_settings({
+        "format": fmt, "webp_mode": webp_mode, "webp_quality": webp_quality,
+    })
+
+    if jxl_mode != "auto" and not jxl_effort:
+        jxl_effort = str(JXL_DEFAULT_EFFORT)
+    if jxl_mode == "lossy" and not jxl_quality:
+        jxl_quality = str(JXL_DEFAULT_QUALITY)
+    jxl_mode, jxl_quality, jxl_effort = conversion_jxl_settings({
+        "format": fmt, "jxl_mode": jxl_mode, "jxl_quality": jxl_quality, "jxl_effort": jxl_effort,
+    })
+
     return {
         "format": fmt,
+        **heif,
+        "jxl_mode": jxl_mode, "jxl_quality": jxl_quality, "jxl_effort": jxl_effort,
+        "webp_mode": webp_mode,
+        "webp_quality": webp_quality,
+        "tiff_compression": tiff_compression,
+        "png_depth": png_depth,
         "custom": custom,
         "preview": preview,
         "jp2_mode": jp2_mode,
@@ -218,6 +292,14 @@ def _build_convert_config(fmt: str, req: dict, *, return_to_settings: bool = Fal
 
     return {
         "format": fmt,
+        **{key: req[key] for key in HEIF_KEYS if key in req},
+        "tiff_compression": req.get("tiff_compression", "auto"),
+        "png_depth": req.get("png_depth", "auto"),
+        "webp_mode": req.get("webp_mode", "auto"),
+        "webp_quality": req.get("webp_quality", ""),
+        "jxl_mode": req.get("jxl_mode", "auto"),
+        "jxl_quality": req.get("jxl_quality", ""),
+        "jxl_effort": req.get("jxl_effort", ""),
         "jp2_mode": eff_jp2_mode if fmt in ("jp2", "j2k", "jpc") else "",
         "jp2_quality": eff_jp2_quality if fmt in ("jp2", "j2k", "jpc") else "75",
         "jpeg_scan": eff_scan if fmt in ("jpeg", "jpg", "jpe", "jfif") else "",

@@ -15,7 +15,7 @@ import string
 import tempfile
 from kim_image_ops import CROP_DEFAULTS, OVERLAY_DEFAULTS
 from kim_psd_source import prepared, prepared_read, PSDError, WARNING as PSD_WARNING, protected_header as psd_header
-from kim_image_encoding import FormatRegistry, canonical_file_type, encoder_definition, find_srgb_profile, jpeg_options
+from kim_image_encoding import FormatRegistry, canonical_file_type, encoder_definition, find_srgb_profile, jpeg_options, tiff_options, png_depth_options, verify_png_depth
 from kim_process import has_psd_signature, open_inspection_fd, run_process, metadata_diagnostics, session_warnings, stage
 from kim_recipe_core import RecipeError, OutputFormatRequired, keys, text, enabled_steps, config_path, format_output_pattern, display_output_pattern
 
@@ -3129,6 +3129,8 @@ class ImageHandler:
             level = compression['png_level'] if compression['preset'] == 'custom' else 9 if compression['preset'] == 'maximum' else 6
             compression_label = (f'PNG lossless level {level}; pixels and bit depth preserved' if fmt == 'png' else
                                  f'{fmt.upper()} lossy quality {quality}')
+            if fmt == 'png' and (conversion or {}).get('depth', 'preserve') != 'preserve':
+                compression_label = f"PNG lossless level {level}; encodes the selected {conversion['depth']}-bit samples"
             if fmt == 'jpeg': compression_label += '; ' + ('progressive' if compression['jpeg_progressive'] else 'baseline') + ('; optimized Huffman coding' if compression['jpeg_optimize'] else '')
             compression_label += '; one final encode; smaller size is not guaranteed'
         final_metadata = ['Image capture time: ' + (display(capture,fraction) if capture else 'absent'),
@@ -3393,8 +3395,9 @@ else [])
             if fmt == 'gif': args += ['-depth','8']
             if fmt == 'jp2':
                 args += encoder_definition('jp2-lossless') if options.get('jp2_mode','lossless') == 'lossless' else ['-quality',str(state['quality'] or 90)]
-            if fmt == 'tiff': args += ['-compress', {'zip':'Zip','lzw':'LZW','none':'None'}[options.get('tiff_compression','zip')]]
-            if options.get('depth','preserve') != 'preserve': args += ['-depth',options['depth']]
+            if fmt == 'tiff': args += tiff_options(options.get('tiff_compression','zip'))
+            if options.get('depth','preserve') != 'preserve':
+                args += png_depth_options(options['depth']) if fmt == 'png' else ['-depth', options['depth']]
             if fmt == 'pdf': args += ['-depth','8','-compress','Zip','-units','PixelsPerInch','-density','72']
             if fmt in ('heic','heif'): args += ['-depth','8']
             # Strip before encoding too: otherwise IM can carry a legacy IPTC
@@ -3752,6 +3755,10 @@ else [])
             raise RecipeError('Output format or dimensions failed verification')
         # Decode the result, rather than trusting headers alone.
         if fmt != 'pdf': run(['magick',str(output),'null:'])
+        if fmt == 'png':
+            depth = (state.get('conversion') or {}).get('depth', 'preserve')
+            if depth != 'preserve':
+                verify_png_depth(output, depth)
         if state['profile']:
             actual_profile = json.loads(run(['exiftool', '-json', '-ICC_Profile:all', str(output)]))[0]
             actual_profile.pop('SourceFile', None)

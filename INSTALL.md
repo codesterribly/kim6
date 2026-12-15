@@ -491,6 +491,27 @@ progress indicators.
 Presentation options do not change installation destinations, dependency
 requirements, ownership checks, overwrite protections or removal behavior.
 
+### Optional AVIF and HEIC controls
+
+Automatic Convert encoding uses the existing ImageMagick delegates.
+Custom lossy encoding also requires libheif’s `heif-enc` with the
+AOM encoder for AVIF or x265 for HEIC. Inspect availability with
+`heif-enc --list-encoders`. The custom path accepts opaque still
+images with supported RGB profiles or unprofiled grayscale.
+Custom AVIF also supports qualified 8-bit transparent sources with
+8-bit output and exact decoded alpha preservation. Custom HEIC
+transparency and higher-depth AVIF transparency remain unqualified.
+Portable embedded EXIF capture, GPS and XMP descriptive metadata
+are retained and verified, with normalized image geometry. Native
+IPTC-IIM, proprietary camera fields and unqualified metadata may be
+omitted. Linked images and HDR require separate qualification.
+
+Use `--heif-quality` (1 to 100), `--heif-depth` (8, 10 or 12) and
+`--heif-speed` (AVIF 0 to 9, HEIC ultrafast, fast, medium, slow or
+veryslow) with Convert. Higher AV1 speed values encode faster.
+Specifying any option selects custom mode. Defaults are quality 85,
+10-bit samples and speed 6 for AVIF or medium for HEIC.
+
 ### Optional JPEG XL tools
 
 KIMng supports JPEG XL through its reference codec integration.

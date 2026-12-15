@@ -198,13 +198,7 @@ Remaining investigation:
 Do not reopen accepted representation preservation without
 new evidence.
 
-### VIDEO-UI-02: Remaining native acceptance and preview qualification
-
-Shared inventory adoption, individual frame selection,
-batch timestamp overrides and composed contact sheet
-preview reuse have passed automated qualification.
-
-Native KDE acceptance has been completed.
+### VIDEO-UI-02: Remaining preview reuse and real-media qualification
 
 Synthetic inventory construction and filtering have been
 qualified through 10,000 records. Representative preview
@@ -232,6 +226,16 @@ metadata execution contract.
 
 Preserve cancellation, progress, exclusions, error notes,
 timing diagnostics, exact outputs and independent failures.
+
+Preserve the accepted batch-scoped read-only ExifTool
+verification lifecycle and execution-owned private-stage
+authorization. Reuse these services without introducing
+another persistent process owner.
+
+Retain independent pre-staging and final publication
+verification. Do not reopen accepted ICC observation
+consolidation or redundant contract-check removal without
+new evidence.
 
 ### GUI02: Recipe Runner incremental classification counts
 
@@ -1058,19 +1062,21 @@ separate compatibility assignments.
 
 ### CONVERT-ENCODERS: Qualified encoder controls and output capabilities
 
-Priority: After conversion stabilization and checkpoint acceptance.
+Remaining scope:
 
-Extend the existing Convert configuration and review
-architecture with format-appropriate encoder controls.
-
-Approved scope:
-
-- JPEG XL lossless and lossy modes, quality and encoder effort.
-- TIFF compression options, including uncompressed, LZW,
-  ZIP and JPEG where compatible with the selected image.
-- WebP lossless and lossy modes and quality.
-- AVIF and HEIC quality, speed and supported sample depths.
-- PNG 8-bit and 16-bit output controls.
+- Custom AVIF and HEIC quality, AV1 speed, HEVC preset and
+  8/10/12-bit opaque output accepted. Portable metadata retention
+  accepted. Native qualification established exact 8-bit AVIF
+  alpha encoding and shared integration accepted through native Dolphin testing.
+- Deferred: higher-depth AVIF transparency, independent HEIC
+  alpha preservation, profiled grayscale and additional source layouts.
+- Explicit lossless same-format and multipage TIFF recompression:
+  qualified unsigned 8/16-bit RGB and grayscale pages; per-page
+  decoded samples, precision, orientation and ICC verified.
+  Native Dolphin acceptance completed. Remaining: TIFF JPEG
+  compression and additional raster representations.
+- Compatible Compress and Recipes integration for remaining
+  encoder options, including WebP and JPEG XL.
 - Qualified animation interoperability.
 - First-class OpenEXR output.
 - Radiance HDR output only with qualified HDR and
@@ -1103,6 +1109,11 @@ implement another encoder interface.
 Priority: Approved future functionality.
 
 Qualify GIMP XCF as a first-class layered-document input.
+
+Integrate the existing protected GIMP 3 composite preparation
+for version 11 nonlinear 8-bit RGB into Convert first. Verify
+flattening disclosures, color profiles and representative layers
+before extending admission to other workflows.
 
 Inventory existing decoder capabilities, supported XCF
 versions, compression methods, document properties and
@@ -1487,6 +1498,19 @@ Outstanding candidates:
 - Obsolete Bash-oriented test fixtures.
 - Creation selection-count assertion.
 - Remaining stale IPTC digest policy, if reproducible.
+- Metadata batch safety dispatcher timeouts in
+  test_metadata_batch_safety.py.
+- GPS format eligibility and configuration-directory
+  expectations in test_metadata_gps_formats.py.
+- DJI blocked-plan execution expectations in
+  test_camera_jpeg_preservation.py.
+- Compression and Convert cancellation boundary
+  failures in test_cancellation.py.
+
+These metadata-related historical failures were reproduced
+before the accepted performance changes. Establish whether
+each failure reflects an obsolete test harness, changed
+qualified behavior or an independent production defect.
 
 Reproduce against current source before treating any
 historical failure as outstanding.
@@ -1666,43 +1690,92 @@ obsolete implementations.
 Consolidation should reduce duplicated responsibility or
 processing, not merely redistribute source lines.
 
-### Immediate correctness and infrastructure
+### Grouped development programs
 
-1. Integrate remaining independently verified QA01 corrections.
-2. Correct ARCH-04 / GUI01 and GUI02.
-3. Implement ME06: shared Metadata Editor batch lifecycle.
-4. Execute PRES01, PRES02 and PRES03 in bounded operation groups.
-5. Resolve remaining correctness and native acceptance obligations.
-6. Reconcile remaining measured performance assignments, including
-   CLI tracing, observation reuse, worker consolidation,
-   destination allocation and specialized concurrency.
+Group related assignments where they share actual execution
+boundaries, reusable infrastructure or qualification fixtures.
 
-### Subsequent shared infrastructure
+Each program remains subject to explicit scope approval.
+Inspect concurrent development before implementation.
+Prefer consolidated automated qualification and minimal
+representative native acceptance over repetitive manual tests.
 
-9. PY-CAP-01 and PY-CAP-02: Shared backend capabilities.
-10. ARCH-07 and ARCH-05D: Foundational planning boundaries.
-11. ARCH-11: Verified obsolete implementation removal.
-12. CREATE-06 and Resize inventory performance qualification.
-13. ARCH-08 and UI-CONSISTENCY: Shared review lifecycle.
-14. ARCH-10 and PY-VIDEO-01: Remaining startup consolidation.
-15. ARCH-13: Logical directory alias consistency.
-16. ARCH-05A/B/C, ARCH-09 and ARCH-12: Dependency ownership.
-17. CREATE-05: Shared composition preparation and previews.
-18. Remaining protected inspection and sorting investigations.
+1. GUI02 and ARCH-04 / GUI01:
+   Recipe Runner and transformation inventory scalability.
+   Correct independently demonstrated asynchronous defects
+   and quadratic processing.
 
-### Compatibility and future development
+2. PY-OBS-01 and PY-CACHE-01:
+   Cross-stage source observation and geometry reuse.
+   Eliminate demonstrated redundant inspection and decoding.
 
-- Resolve demonstrated camera preservation defects.
-- Qualify additional camera representations independently.
-- Develop remaining CLI capabilities through shared services.
-- Address practical PDF reliability after higher-priority
-  ordinary image workflows.
-- Implement CONVERT-ENCODERS after conversion stabilization.
-- Coordinate remaining JPEG XL optimization with qualified
-  encoder controls and preservation behavior.
-- Qualify CONVERT-XCF as first-class layered-document input.
-- Extend Apple Live Photo processing when approved.
-- Complete release qualification and documentation.
+3. PY-WORKER-01 and PY-BATCH-01:
+   Shared worker lifecycle, resource admission and remaining
+   specialized concurrency.
+
+4. ME06:
+   Consolidate the remaining Metadata Editor batch lifecycle.
+   Preserve accepted metadata verification and publication.
+
+5. I03 and ARCH-13:
+   Destination allocation scaling, collision protection and
+   logical directory alias consistency.
+
+6. ARCH-07, ARCH-05D and ARCH-11:
+   Foundational planning boundaries and verified obsolete
+   implementation removal.
+
+7. PY-CAP-01, PY-CAP-02, ARCH-10 and PY-VIDEO-01:
+   Remaining backend capability and startup consolidation.
+
+8. ARCH-08, UI-CONSISTENCY and CREATE-05:
+   Shared review lifecycle, preview and composition preparation.
+
+9. ARCH-05A, ARCH-05B, ARCH-05C, ARCH-09 and ARCH-12:
+   Remaining configuration, presentation and foundational
+   dependency ownership.
+
+10. PRES01, PRES02, PRES03, CROP-HEIC and CROP-CAMERA:
+    Bounded preservation policy migration and confirmed
+    camera-related correctness defects.
+
+11. CONVERT-ENCODERS and PY-JXL-02:
+    Qualified encoder controls, additional output capabilities
+    and remaining JPEG XL optimization.
+
+12. CLI-01 through CLI-10:
+    Shared reporting, tracing, inspection, capabilities,
+    planning and developer tooling. Pull forward tracing
+    independently when needed for measured performance work.
+
+13. CONVERT-XCF:
+    Qualified GIMP layered-document input support.
+
+14. F05:
+    Qualified Apple Live Photo paired-resource processing.
+
+### Independent qualification and maintenance
+
+Complete remaining native acceptance obligations when their
+associated workflows are under active development.
+
+Rebenchmark CREATE-06, Resize inventory responsiveness and
+KDE-001 against the current integrated implementation.
+
+Investigate remaining camera compatibility, video preservation,
+composed-preview thumbnail reuse, protected inspection and
+sorting candidates independently. Do not reopen accepted
+implementations without concrete evidence.
+
+Integrate focused QA01 corrections where needed to establish
+meaningful qualification. Keep production defects separate
+from obsolete test maintenance.
+
+Resolve practical PDF reliability after higher-priority
+ordinary image workflows.
+
+Complete documentation reconciliation, public installation
+qualification and release preparation after stabilization.
 
 Deferred RAW Creation, gallery downloads, advanced metadata
 writing and other deferred features remain outside this sequence.

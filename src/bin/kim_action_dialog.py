@@ -805,6 +805,25 @@ class ActionDialog(QDialog):
                     'jp2_quality': 95,
                     'background': '#FFFFFF',
                 }
+            from kim_image_encoding import (
+                PNG_DEPTH_CHOICES, TIFF_COMPRESSION_CHOICES,
+                WEBP_MODE_CHOICES, WEBP_DEFAULT_QUALITY,
+                JXL_MODE_CHOICES, JXL_DEFAULT_QUALITY, JXL_DEFAULT_EFFORT,
+            )
+            from kim_image_encoding import HEIF_PRESETS
+            self.choice('heif_mode', 'Encoding', [('Automatic', 'auto'), ('Custom lossy', 'custom')])
+            self.spin('heif_quality', 'Quality', 1, 100, 85)
+            self.spin('av1_speed', 'AV1 speed (higher is faster)', 0, 9, 6)
+            self.choice('hevc_preset', 'HEVC speed preset', [(v, v) for v in HEIF_PRESETS]).setCurrentIndex(2)
+            self.choice('heif_depth', 'Output bit depth', [(v + '-bit', v) for v in ('8', '10', '12')]).setCurrentIndex(1)
+            self.choice('jxl_mode', 'JPEG XL encoding mode', JXL_MODE_CHOICES)
+            self.spin('jxl_quality', 'JPEG XL lossy quality', 1, 99, JXL_DEFAULT_QUALITY)
+            self.spin('jxl_effort', 'JPEG XL encoder effort', 1, 9, JXL_DEFAULT_EFFORT)
+            self.fields['jxl_effort'].setToolTip('Higher effort may improve compression but takes longer.')
+            self.choice('webp_mode', 'WebP encoding mode', WEBP_MODE_CHOICES)
+            self.spin('webp_quality', 'WebP lossy quality', 1, 100, WEBP_DEFAULT_QUALITY)
+            self.choice('png_depth', 'PNG output bit depth', PNG_DEPTH_CHOICES)
+            self.choice('tiff_compression', 'TIFF compression', TIFF_COMPRESSION_CHOICES)
             self.choice('jp2_mode','JPEG 2000',[('Lossless','lossless'),('Lossy','lossy')])
             jp2_idx = self.fields['jp2_mode'].findData(proc_defaults['jp2_mode'])
             if jp2_idx >= 0:
@@ -2530,6 +2549,40 @@ class ActionDialog(QDialog):
 
 
     def refresh(self):
+        if self.kind == 'convert':
+            target = self.fields['format'].currentData()
+            heif = target in ('avif', 'heic')
+            custom = heif and self.fields['heif_mode'].currentData() == 'custom'
+            self.form.setRowVisible(self.fields['heif_mode'], heif)
+            for name in ('heif_quality', 'heif_depth'):
+                self.form.setRowVisible(self.fields[name], custom)
+            self.form.setRowVisible(self.fields['av1_speed'], custom and target == 'avif')
+            self.form.setRowVisible(self.fields['hevc_preset'], custom and target == 'heic')
+            self.heif_options = {
+                'heif_quality': str(self.fields['heif_quality'].value()),
+                'heif_depth': self.fields['heif_depth'].currentData(),
+                'heif_speed': (str(self.fields['av1_speed'].value()) if target == 'avif'
+                               else self.fields['hevc_preset'].currentData()),
+            } if custom else {}
+            jxl = self.fields['format'].currentData() == 'jxl'
+            jxl_mode = self.fields['jxl_mode'].currentData()
+            self.form.setRowVisible(self.fields['jxl_mode'], jxl)
+            self.form.setRowVisible(self.fields['jxl_quality'], jxl and jxl_mode == 'lossy')
+            self.form.setRowVisible(self.fields['jxl_effort'], jxl and jxl_mode != 'auto')
+            webp = self.fields['format'].currentData() == 'webp'
+            self.form.setRowVisible(self.fields['webp_mode'], webp)
+            self.form.setRowVisible(
+                self.fields['webp_quality'],
+                webp and self.fields['webp_mode'].currentData() == 'lossy',
+            )
+            self.form.setRowVisible(
+                self.fields['png_depth'],
+                self.fields['format'].currentData() == 'png',
+            )
+            self.form.setRowVisible(
+                self.fields['tiff_compression'],
+                self.fields['format'].currentData() == 'tiff',
+            )
         if self.kind == 'resize':
             self.resize_rows = []
         if self.kind=='rename':
@@ -2648,7 +2701,7 @@ class ActionDialog(QDialog):
 
                 self.message.setText('')
 
-                self.values=[fmt,self.fields['jp2_mode'].currentData(),str(self.fields['jp2_quality'].value()),self.fields['progressive'].currentData(),'true' if self.fields['optimize'].isChecked() else 'false','true' if self.fields['strip'].isChecked() else 'false']
+                self.values=[fmt,self.fields['jp2_mode'].currentData(),str(self.fields['jp2_quality'].value()),self.fields['progressive'].currentData(),'true' if self.fields['optimize'].isChecked() else 'false','true' if self.fields['strip'].isChecked() else 'false', self.fields['tiff_compression'].currentData(), self.fields['png_depth'].currentData(), self.fields['jxl_mode'].currentData(), str(self.fields['jxl_quality'].value()), str(self.fields['jxl_effort'].value()), self.fields['webp_mode'].currentData(), str(self.fields['webp_quality'].value())]
                 lines = []
             elif self.kind=='compress':
                 if not self.files:
@@ -6365,7 +6418,7 @@ def run_convert_workflow(destination, files, *, preset_request=None):
         preset_format = (
             'jpeg'
             if requested in ('jpg', 'jpeg', 'jpe', 'jfif')
-            else requested
+            else 'heic' if requested == 'heif' else requested
         )
 
         combo = settings.fields['format']
@@ -6386,6 +6439,38 @@ def run_convert_workflow(destination, files, *, preset_request=None):
             )
 
         combo.setCurrentIndex(index)
+
+        if preset_format in ('avif', 'heic') and preset_request.get('heif_depth'):
+            settings.fields['heif_mode'].setCurrentIndex(1)
+            settings.fields['heif_quality'].setValue(int(preset_request['heif_quality']))
+            depth = settings.fields['heif_depth']
+            depth.setCurrentIndex(depth.findData(preset_request['heif_depth']))
+            if preset_format == 'avif':
+                settings.fields['av1_speed'].setValue(int(preset_request['heif_speed']))
+            else:
+                speed = settings.fields['hevc_preset']
+                speed.setCurrentIndex(speed.findData(preset_request['heif_speed']))
+
+        if preset_format == 'jxl':
+            combo = settings.fields['jxl_mode']
+            combo.setCurrentIndex(combo.findData(preset_request.get('jxl_mode', 'auto')))
+            for field in ('jxl_quality', 'jxl_effort'):
+                if preset_request.get(field):
+                    settings.fields[field].setValue(int(preset_request[field]))
+
+        if preset_format == 'webp':
+            combo = settings.fields['webp_mode']
+            combo.setCurrentIndex(combo.findData(preset_request.get('webp_mode', 'auto')))
+            if preset_request.get('webp_quality'):
+                settings.fields['webp_quality'].setValue(int(preset_request['webp_quality']))
+
+        if preset_format == 'png':
+            combo = settings.fields['png_depth']
+            combo.setCurrentIndex(combo.findData(preset_request.get('png_depth', 'auto')))
+
+        if preset_format == 'tiff':
+            combo = settings.fields['tiff_compression']
+            combo.setCurrentIndex(combo.findData(preset_request.get('tiff_compression', 'auto')))
 
         if preset_format == 'jp2':
             if preset_request.get('explicit_jp2_mode'):
@@ -6435,7 +6520,7 @@ def run_convert_workflow(destination, files, *, preset_request=None):
 
         settings._compression_thumbnail_scheduler.pause()
 
-        if len(settings.values) != 6:
+        if len(settings.values) != 13:
             raise ValueError(
                 'Incomplete Convert settings.'
             )
@@ -6444,7 +6529,9 @@ def run_convert_workflow(destination, files, *, preset_request=None):
 
         (
             fmt, jp2_mode, jp2_quality,
-            scan, optimize, strip,
+            scan, optimize, strip, tiff_compression, png_depth,
+            jxl_mode, jxl_quality, jxl_effort,
+            webp_mode, webp_quality,
         ) = values
 
 
@@ -6452,6 +6539,14 @@ def run_convert_workflow(destination, files, *, preset_request=None):
         # the existing production conversion executor.
         config = {
             'format': fmt,
+            **settings.heif_options,
+            'tiff_compression': tiff_compression if fmt == 'tiff' else 'auto',
+            'png_depth': png_depth if fmt == 'png' else 'auto',
+            'jxl_mode': jxl_mode if fmt == 'jxl' else 'auto',
+            'jxl_quality': jxl_quality if fmt == 'jxl' and jxl_mode == 'lossy' else '',
+            'jxl_effort': jxl_effort if fmt == 'jxl' and jxl_mode != 'auto' else '',
+            'webp_mode': webp_mode if fmt == 'webp' else 'auto',
+            'webp_quality': webp_quality if fmt == 'webp' and webp_mode == 'lossy' else '',
             'jp2_mode': (
                 jp2_mode if fmt == 'jp2' else ''
             ),

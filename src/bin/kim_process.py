@@ -1079,7 +1079,7 @@ def webp_review_features(fd):
     return animated, transparent
 
 
-def webp_animation_signature(fd):
+def webp_animation_signature(fd, *, expected_still_payload=None):
     """0 animated, 1 still, 3 other container. Malformed input raises."""
     header = os.pread(fd, 12, 0)
     if header[:4] != b'RIFF':
@@ -1105,6 +1105,8 @@ def webp_animation_signature(fd):
                 raise ValueError('Invalid WebP animation frame')
             frames.append(_webp_read(fd, offset, 16).hex())
         elif tag in (b'VP8 ', b'VP8L'):
+            if expected_still_payload is not None and tag != expected_still_payload:
+                raise ValueError('Encoded WebP mode differs from reviewed settings.')
             if still_payload or (extended and extended[0] & 2):
                 raise ValueError('Unexpected top-level WebP image payload')
             prefix_size = 10 if tag == b'VP8 ' else 5
