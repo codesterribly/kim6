@@ -1978,9 +1978,37 @@ class MetadataBrowser(QMainWindow, OverviewPresentation, ListThumbnails):
         self.compared_paths = None
         self.pending_comparison_paths = None
 
+        central = QWidget(self)
+        central_layout = QVBoxLayout(central)
+        central_layout.setContentsMargins(0, 0, 0, 0)
+        central_layout.setSpacing(0)
+
         self.splitter = QSplitter(Qt.Horizontal)
         self.splitter.setChildrenCollapsible(False)
-        self.setCentralWidget(self.splitter)
+        central_layout.addWidget(self.splitter, 1)
+
+        footer = QWidget(central)
+        footer_layout = QHBoxLayout(footer)
+        footer_layout.setContentsMargins(10, 6, 10, 8)
+
+        self.close_buttons = QDialogButtonBox(
+            QDialogButtonBox.Close
+        )
+
+        style_button_box(self.close_buttons)
+
+        self.close_button = self.close_buttons.button(
+            QDialogButtonBox.Close
+        )
+
+        self.close_buttons.rejected.connect(self.close)
+
+        footer_layout.addStretch(1)
+        footer_layout.addWidget(self.close_buttons)
+
+        central_layout.addWidget(footer)
+        self.setCentralWidget(central)
+
         self._build_left()
         self._build_right()
         self.splitter.addWidget(self.left_panel)
@@ -2112,6 +2140,22 @@ class MetadataBrowser(QMainWindow, OverviewPresentation, ListThumbnails):
         self.edit_metadata_button.setEnabled(False)
         self.edit_metadata_button.clicked.connect(self.open_in_editor)
         sidebar_actions.addWidget(self.edit_metadata_button)
+
+        self.image_health_button = QPushButton(
+            "Check image health…"
+        )
+        self.image_health_button.setIcon(
+            QIcon.fromTheme("document-properties")
+        )
+        self.image_health_button.setToolTip(
+            "Select images to check their health"
+        )
+        self.image_health_button.setEnabled(False)
+        self.image_health_button.clicked.connect(
+            self.open_image_health
+        )
+        sidebar_actions.addWidget(self.image_health_button)
+
         self.add_button = QPushButton("Add images…")
         self.add_button.clicked.connect(self.choose_files)
         sidebar_actions.addWidget(self.add_button)
@@ -2132,21 +2176,40 @@ class MetadataBrowser(QMainWindow, OverviewPresentation, ListThumbnails):
 
         layout.addWidget(self.image_list, 2)
 
+        self.metadata_diagnostics = ()
+
+        self.metadata_diagnostics_button = QPushButton(
+            "Technical details…"
+        )
+
+        self.metadata_diagnostics_button.setIcon(
+            QIcon.fromTheme("dialog-information")
+        )
+
+        self.metadata_diagnostics_button.setToolTip(
+            "View metadata reader warnings and errors "
+            "for the current image"
+        )
+
+        self.metadata_diagnostics_button.setEnabled(False)
+
+        self.metadata_diagnostics_button.clicked.connect(
+            self.show_metadata_diagnostics
+        )
+
+        layout.addWidget(
+            self.metadata_diagnostics_button, 0, Qt.AlignLeft
+        )
+
     def _build_right(self):
         self.right_panel = QWidget()
         layout = QVBoxLayout(self.right_panel)
         layout.setContentsMargins(10, 10, 10, 10)
-        self.notice = QLabel("")
-        self.notice.setTextFormat(Qt.PlainText)
-        self.notice.setWordWrap(True)
-        self.notice.setTextInteractionFlags(Qt.TextSelectableByMouse)
-        self.notice.setStyleSheet("QLabel { color: palette(text); background: palette(alternate-base); padding: 6px; }")
-        self.notice.hide()
-        layout.addWidget(self.notice)
         self.status_summary = QLabel("Select images to inspect metadata")
         self.status_summary.setTextFormat(Qt.PlainText)
         self.status_summary.setStyleSheet("color: palette(placeholder-text)")
         self.status_summary.setWordWrap(True)
+
         layout.addWidget(self.status_summary)
         self.tabs = QTabWidget()
         from kim_metadata_gps_actions import metadata_sources_button
@@ -2602,6 +2665,7 @@ class MetadataBrowser(QMainWindow, OverviewPresentation, ListThumbnails):
         return [path for path in self.paths if Path(path).suffix.lower() != ".pdf"]
 
     def _update_compare_button(self):
+        self._update_health_button()
         selected = self._selected_image_paths()
         enabled = len(selected) == 2
         self.compare_images_button.setEnabled(enabled)
@@ -3343,6 +3407,75 @@ class MetadataBrowser(QMainWindow, OverviewPresentation, ListThumbnails):
             'No metadata representations found.'
         )
 
+    def open_image_health(self):
+        """Inspect the selected images using the existing inspector."""
+        from PySide6.QtCore import QProcess
+
+        if self._closing:
+            return
+
+        paths = self._health_selection_paths()
+
+        if not paths:
+            return
+
+        launcher = Path(__file__).with_name(
+            "kim_extensions_dialog.py"
+        )
+
+        started, _ = QProcess.startDetached(
+            sys.executable,
+            [
+                "-B", str(launcher),
+                "--integrity", "--", *paths,
+            ],
+        )
+
+        if not started:
+            QMessageBox.warning(
+                self,
+                "Check image health",
+                "Could not start the Image Health inspector.",
+            )
+
+    def _health_selection_paths(self):
+        return tuple(
+            dict.fromkeys(
+                str(path)
+                for path in self._selected_image_paths()
+                if Path(path).suffix.casefold()
+                    not in (".pdf", ".xmp")
+            )
+        )
+
+    def _update_health_button(self):
+        if not hasattr(self, "image_health_button"):
+            return
+
+        paths = self._health_selection_paths()
+        count = len(paths)
+
+        self.image_health_button.setEnabled(
+            bool(count) and not self._closing
+        )
+
+        if count == 1:
+            self.image_health_button.setToolTip(
+                "Check the selected image for integrity "
+                "and metadata problems"
+            )
+
+        elif count > 1:
+            self.image_health_button.setToolTip(
+                f"Check {count:,} selected images for "
+                "integrity and metadata problems"
+            )
+
+        else:
+            self.image_health_button.setToolTip(
+                "Select images to check their health"
+            )
+
     def _current_path(self):
         row = self.image_list.currentRow() if hasattr(self, 'image_list') else -1
         return self.paths[row] if 0 <= row < len(self.paths) else None
@@ -3877,7 +4010,12 @@ class MetadataBrowser(QMainWindow, OverviewPresentation, ListThumbnails):
 
     def update_current(self):
         path = self._current_path()
+
+        self._update_health_button()
+
         if path is None or self._closing:
+            self.metadata_diagnostics_button.setEnabled(False)
+            self.metadata_diagnostics = ()
             return
         row = self.image_list.currentRow()
         stamp = _file_stamp(path)
@@ -3955,9 +4093,7 @@ class MetadataBrowser(QMainWindow, OverviewPresentation, ListThumbnails):
                 if extension else 'Reading format…'
             )
         self.format_label.setText(str(fmt))
-        messages = ([record.error] if record and record.error else []) + (record.warnings if record else [])
-        self.notice.setText('\n'.join(messages))
-        self.notice.setVisible(bool(messages))
+        self.update_metadata_diagnostics(record)
         if record is not None:
             self._update_status_summary(record)
         else:
@@ -4152,6 +4288,110 @@ class MetadataBrowser(QMainWindow, OverviewPresentation, ListThumbnails):
             count += int(any(len(values) > 1 for values in by_language.values()))
         return count
 
+    def update_metadata_diagnostics(self, record):
+        diagnostics = []
+
+        if record is not None:
+            if record.error:
+                diagnostics.append(
+                    ("Error", str(record.error))
+                )
+
+            diagnostics.extend(
+                ("Warning", str(message))
+                for message in record.warnings
+            )
+
+        self.metadata_diagnostics = tuple(diagnostics)
+
+        button = self.metadata_diagnostics_button
+
+        button.setEnabled(bool(diagnostics))
+
+        button.setToolTip(
+            f"View {len(diagnostics):,} metadata diagnostics "
+            "for the current image"
+            if diagnostics else
+            "No metadata diagnostics for the current image"
+        )
+
+    def show_metadata_diagnostics(self):
+        """Present original diagnostics without obscuring the Browser."""
+        if not self.metadata_diagnostics:
+            return
+
+        dialog = QDialog(self)
+        dialog.setWindowTitle(
+            "KIMng - Technical details"
+        )
+
+        layout = QVBoxLayout(dialog)
+
+        path = self._current_path()
+
+        heading = QLabel(
+            Path(path).name if path else "Metadata diagnostics"
+        )
+
+        heading.setTextFormat(Qt.PlainText)
+        heading.setWordWrap(True)
+        heading.setStyleSheet("font-weight: 600")
+
+        if path:
+            heading.setToolTip(str(path))
+
+        layout.addWidget(heading)
+
+        explanation = QLabel(
+            "Metadata reader diagnostics do not necessarily "
+            "indicate damaged image data. Use Check image health "
+            "for a broader inspection."
+        )
+        explanation.setWordWrap(True)
+
+        layout.addWidget(explanation)
+
+        details = QPlainTextEdit()
+        details.setReadOnly(True)
+        details.setPlainText(
+            (chr(10) * 2).join(
+                severity + ": " + message
+                for severity, message
+                in self.metadata_diagnostics
+            )
+        )
+
+        layout.addWidget(details, 1)
+
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.Close
+        )
+
+        copy = buttons.addButton(
+            "Copy diagnostics",
+            QDialogButtonBox.ActionRole,
+        )
+        copy.setIcon(
+            QIcon.fromTheme("edit-copy")
+        )
+        copy.clicked.connect(
+            lambda: QApplication.clipboard().setText(
+                details.toPlainText()
+            )
+        )
+
+        buttons.rejected.connect(dialog.reject)
+
+        layout.addWidget(buttons)
+
+        from kim_review_ui import remember_dialog_size
+
+        remember_dialog_size(
+            dialog, "MetadataDiagnostics", QSize(720, 420)
+        )
+
+        dialog.exec()
+
     def _update_status_summary(self, record):
         if not record:
             self.status_summary.setText("Metadata is not available")
@@ -4164,8 +4404,6 @@ class MetadataBrowser(QMainWindow, OverviewPresentation, ListThumbnails):
             parts.append("XMP sidecar present")
         if record.error:
             parts.append("Metadata read error")
-        if record.warnings:
-            parts.append(f"{len(record.warnings)} warnings")
         self.status_summary.setText(" · ".join(parts))
 
     def _populate_tags(self, record):

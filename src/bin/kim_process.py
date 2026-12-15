@@ -1004,13 +1004,105 @@ def _apng_result(fd, mode):
     return '\n'.join(records) if mode == 'apng-signature' else plays
 
 
-def png_review_features(fd):
-    """Borrow fd for the conversion planner's animation and transparency warnings."""
+def png_review_features(fd, *, timing=None):
+    """Inspect animation and transparency; optionally collect APNG timing."""
     animated = transparent = False
-    for tag, _, _ in _png_chunks(fd):
+    declared_frames = None
+    plays = None
+    delays = []
+    issues = set()
+    sequence = 0
+
+    for tag, length, header_offset in _png_chunks(fd):
         checkpoint()
+
+        # PNG iteration returns the chunk header offset.
+        # Skip the four-byte length and four-byte type.
+        offset = header_offset + 8
+
         animated |= tag == b'acTL'
         transparent |= tag == b'tRNS'
+
+        if timing is None:
+            continue
+
+        if tag == b'acTL':
+            if length != 8 or declared_frames is not None:
+                issues.add("Invalid or repeated APNG animation control")
+                continue
+
+            data = os.pread(fd, 8, offset)
+
+            if len(data) != 8:
+                issues.add("Incomplete APNG animation control")
+                continue
+
+            declared_frames = int.from_bytes(data[:4], "big")
+            plays = int.from_bytes(data[4:8], "big")
+
+            if declared_frames == 0:
+                issues.add("APNG declares zero animation frames")
+
+        elif tag == b'fcTL':
+            if length != 26:
+                issues.add("Invalid APNG frame control length")
+                continue
+
+            data = os.pread(fd, 26, offset)
+
+            if len(data) != 26:
+                issues.add("Incomplete APNG frame control")
+                continue
+
+            observed_sequence = int.from_bytes(data[:4], "big")
+
+            if observed_sequence != sequence:
+                issues.add("APNG frame sequence is inconsistent")
+
+            sequence = observed_sequence + 1
+
+            numerator = int.from_bytes(data[20:22], "big")
+            denominator = int.from_bytes(data[22:24], "big") or 100
+
+            if len(delays) < 10000:
+                delays.append(numerator / denominator)
+            elif len(delays) == 10000:
+                issues.add("APNG timing inventory exceeds inspection limit")
+                delays.append(None)
+
+        elif tag == b'fdAT':
+            if length < 4:
+                issues.add("Invalid APNG frame data length")
+                continue
+
+            data = os.pread(fd, 4, offset)
+
+            if len(data) != 4:
+                issues.add("Incomplete APNG frame sequence")
+                continue
+
+            observed_sequence = int.from_bytes(data, "big")
+
+            if observed_sequence != sequence:
+                issues.add("APNG frame sequence is inconsistent")
+
+            sequence = observed_sequence + 1
+
+    if timing is not None and animated:
+        if (
+            None not in delays
+            and declared_frames != len(delays)
+        ):
+            issues.add("APNG declared and observed frame counts differ")
+
+        timing.update(
+            frames=len(delays),
+            declared_frames=declared_frames,
+            delays=delays,
+            plays=plays,
+            issues=sorted(issues),
+        )
+
     return animated, transparent
 
 
@@ -1065,8 +1157,13 @@ def webp_extended_flags(fd, offset, length):
     return _webp_read(fd, offset, 1)[0]
 
 
-def webp_review_features(fd):
+def webp_review_features(fd, *, timing=None):
+    """Inspect WebP features and optionally collect animation timing."""
     animated = transparent = False
+    delays = []
+    issues = set()
+    loops = None
+    animation_control_seen = False
     for tag, offset, length in webp_chunks(fd):
         animated |= tag in (b'acTL', b'ANIM', b'ANMF')
         if tag == b'ALPH':
@@ -1078,6 +1175,51 @@ def webp_review_features(fd):
         elif tag == b'VP8L' and length >= 5:
             prefix = _webp_read(fd, offset, 5)
             transparent |= prefix[0] == 0x2f and bool(prefix[4] & 0x10)
+
+        if timing is None:
+            continue
+
+        if tag == b'ANIM':
+            if length != 6 or animation_control_seen:
+                issues.add("Invalid or repeated WebP animation control")
+                continue
+
+            data = _webp_read(fd, offset, 6)
+
+            loops = int.from_bytes(data[4:6], "little")
+            animation_control_seen = True
+
+        elif tag == b'ANMF':
+            if length < 16:
+                issues.add("Incomplete WebP animation frame header")
+                continue
+
+            data = _webp_read(fd, offset, 16)
+
+            duration = int.from_bytes(
+                data[12:15], "little"
+            )
+
+            if len(delays) < 10000:
+                delays.append(duration / 1000)
+            elif len(delays) == 10000:
+                issues.add("WebP timing inventory exceeds inspection limit")
+                delays.append(None)
+
+    if timing is not None and animated:
+        if not animation_control_seen:
+            issues.add("WebP animation control is missing")
+
+        if not delays:
+            issues.add("No WebP animation frames observed")
+
+        timing.update(
+            frames=len(delays),
+            delays=delays,
+            plays=loops,
+            issues=sorted(issues),
+        )
+
     return animated, transparent
 
 

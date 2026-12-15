@@ -7007,7 +7007,8 @@ def runtime_diagnostics(configuration, cache_root):
 
     lines.extend((
         "",
-        "Image and processing caches are invocation-owned.",
+        "Image preview and processing caches are invocation-owned. "
+        "Image Health supports optional persistent inspection results.",
         "Active processing workspaces are not inspected or cleared.",
         "Memory used by other KIMng processes is not included.",
         "",
@@ -7245,6 +7246,221 @@ class SystemInformationTab(QWidget):
         layout.addLayout(row)
 
         return group
+
+    def create_health_cache_group(self):
+        group = QGroupBox("Image Health cache")
+        group.setMaximumWidth(680)
+
+        layout = QVBoxLayout(group)
+        layout.setSpacing(8)
+
+        self.health_cache_preferences = QSettings(
+            "KIMng", "ImageHealthInspectorV3"
+        )
+
+        self.health_cache_enabled = QCheckBox(
+            "Reuse saved inspection results"
+        )
+
+        self.health_cache_enabled.setChecked(
+            self.health_cache_preferences.value(
+                "persistentHealthCache", False, type=bool
+            )
+        )
+
+        self.health_cache_enabled.toggled.connect(
+            self.set_health_cache_enabled
+        )
+
+        layout.addWidget(self.health_cache_enabled)
+
+        explanation = QLabel(
+            "Reuse qualified format, structure and decoding "
+            "observations between inspections. Metadata and "
+            "sidecars are still checked separately. Explicit "
+            "Recheck always performs a fresh inspection."
+        )
+        explanation.setWordWrap(True)
+        layout.addWidget(explanation)
+
+        self.health_cache_status = QLabel(
+            "Image Health cache usage has not been checked."
+        )
+        self.health_cache_status.setWordWrap(True)
+        self.health_cache_status.setTextInteractionFlags(
+            Qt.TextSelectableByMouse
+        )
+        layout.addWidget(self.health_cache_status)
+
+        row = QHBoxLayout()
+
+        self.health_cache_refresh = QPushButton(
+            QIcon.fromTheme("view-refresh"), "Refresh"
+        )
+
+        self.health_cache_clear = QPushButton(
+            QIcon.fromTheme("edit-delete"),
+            "Clear Image Health cache…",
+        )
+        self.health_cache_clear.setEnabled(False)
+
+        self.health_cache_refresh.clicked.connect(
+            self.refresh_health_cache
+        )
+
+        self.health_cache_clear.clicked.connect(
+            self.clear_health_cache
+        )
+
+        row.addWidget(self.health_cache_refresh)
+        row.addWidget(self.health_cache_clear)
+        row.addStretch()
+
+        layout.addLayout(row)
+
+        self.health_cache_results = queue.Queue()
+        self.health_cache_busy = False
+
+        self.health_cache_timer = QTimer(self)
+        self.health_cache_timer.setInterval(100)
+        self.health_cache_timer.timeout.connect(
+            self.receive_health_cache_result
+        )
+
+        return group
+
+    def set_health_cache_enabled(self, enabled):
+        self.health_cache_preferences.setValue(
+            "persistentHealthCache", bool(enabled)
+        )
+        self.health_cache_preferences.sync()
+
+        if (
+            self.health_cache_preferences.status()
+            != QSettings.NoError
+        ):
+            QMessageBox.warning(
+                self,
+                "Image Health cache",
+                "The cache preference could not be saved.",
+            )
+
+    def refresh_health_cache(self):
+        self.health_cache_preferences.sync()
+
+        self.health_cache_enabled.blockSignals(True)
+        try:
+            self.health_cache_enabled.setChecked(
+                self.health_cache_preferences.value(
+                    "persistentHealthCache", False, type=bool
+                )
+            )
+        finally:
+            self.health_cache_enabled.blockSignals(False)
+
+        self.run_health_cache_maintenance(clear=False)
+
+    def clear_health_cache(self):
+        answer = QMessageBox.question(
+            self,
+            "Clear Image Health cache",
+            "Remove saved Image Health inspection results?\n\n"
+            "Source images, metadata, reports and preferences "
+            "will not be removed. Subsequent inspections may "
+            "take longer.",
+            QMessageBox.Yes | QMessageBox.No,
+            QMessageBox.No,
+        )
+
+        if answer == QMessageBox.Yes:
+            self.run_health_cache_maintenance(clear=True)
+
+    def run_health_cache_maintenance(self, *, clear):
+        if self.health_cache_busy:
+            return
+
+        self.health_cache_busy = True
+
+        self.health_cache_refresh.setEnabled(False)
+        self.health_cache_clear.setEnabled(False)
+
+        self.health_cache_status.setText(
+            "Clearing saved inspection results…"
+            if clear else "Checking cache usage…"
+        )
+
+        results = self.health_cache_results
+
+        def collect():
+            from kim_health_cache import inspect_cache_storage
+            import sqlite3
+
+            try:
+                result = inspect_cache_storage(clear=clear)
+
+            except BlockingIOError:
+                result = {
+                    "state": "busy",
+                }
+
+            except (OSError, ValueError, sqlite3.Error) as exc:
+                result = {
+                    "state": "failure",
+                    "reason": str(exc),
+                }
+
+            results.put(result)
+
+        threading.Thread(
+            target=collect,
+            daemon=True,
+            name="kimng-health-cache-maintenance",
+        ).start()
+
+        self.health_cache_timer.start()
+
+    def receive_health_cache_result(self):
+        try:
+            result = self.health_cache_results.get_nowait()
+        except queue.Empty:
+            return
+
+        self.health_cache_timer.stop()
+        self.health_cache_busy = False
+
+        state = result["state"]
+
+        if state == "busy":
+            text = (
+                "Image Health cache is in use. "
+                "Close active inspections and refresh."
+            )
+
+        elif state == "failure":
+            text = (
+                "Image Health cache could not be safely "
+                "inspected or cleared. "
+                + result.get("reason", "")
+            )
+
+        elif state == "cleared":
+            text = "Saved inspection results cleared."
+
+        elif state == "absent":
+            text = "No saved inspection results."
+
+        else:
+            text = (
+                f'{result["entries"]:,} saved observations · '
+                f'{result["bytes"] / 1048576:.2f} MiB'
+            )
+
+        self.health_cache_status.setText(text)
+
+        self.health_cache_refresh.setEnabled(True)
+        self.health_cache_clear.setEnabled(
+            state == "available"
+        )
 
     def refresh_map_cache(self):
         if self.cache_status is None:
@@ -8564,7 +8780,17 @@ def create_dialog(about_path, path=None, metadata_preferences=None):
     )
 
     system_tab = SystemInformationTab(path)
+
+    health_cache_group = system_tab.create_health_cache_group()
+    system_tab.layout().addWidget(health_cache_group)
+
     tabs.addTab(system_tab, "System information")
+
+    def refresh_health_cache_page(index):
+        if tabs.widget(index) is system_tab:
+            system_tab.refresh_health_cache()
+
+    tabs.currentChanged.connect(refresh_health_cache_page)
 
     map_cache_group = system_tab.create_map_cache_group()
 
@@ -8958,6 +9184,8 @@ def create_dialog(about_path, path=None, metadata_preferences=None):
         (register_setting, (system_tab, system_tab.copy_button, 'Copy to Clipboard', 'plaintext text copy clipboard system diagnostics hdr gain map motion photo jpeg xl heic specialized capabilities preservation gif apng svg pdf')),
         (register_setting, (system_tab, system_tab.report_button, 'Support report', 'diagnostics copy save export report troubleshooting privacy')),
         (register_setting, (location_tab, system_tab.clear_button, 'Clear map cache', 'storage cache cleanup openstreetmap tiles disk')),
+        (register_setting, (system_tab, system_tab.health_cache_enabled, 'Reuse saved inspection results', 'image health integrity validation persistent cache performance')),
+        (register_setting, (system_tab, system_tab.health_cache_clear, 'Clear Image Health cache', 'storage cache cleanup inspection results')),
     ):
         register(*args)
 

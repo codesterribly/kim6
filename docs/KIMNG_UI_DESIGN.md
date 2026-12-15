@@ -2073,3 +2073,88 @@ Sampling changes request new frames.
 
 All specialized workflows retain mandatory Review Changes,
 exact approved outputs and protected create-only publication.
+
+
+## Image Health presentation
+
+The Image Health inspector provides automatic complete inspection,
+individual inspection modes and custom check combinations.
+
+The progress bar is visible during inspection and hidden when the
+worker finishes. Completed inspection retains elapsed time, throughput
+and summary counters.
+
+Problems and warnings exclude unsupported and incompletely inspected
+representations. Not fully checked remains a separate filter.
+
+Multiple rows may be selected for rechecking. Eligible extension
+corrections can be individually included or excluded through the
+result context menu. Review Changes remains mandatory.
+
+Report exports use the kimng-imagehealth filename stem, with CSV,
+JSON and HTML extensions. Existing reports are preserved and filename
+collisions receive an alternative filename suggestion.
+
+## Image Health
+
+Image Health extends the former filename-extension inspection
+workflow into a unified image integrity and diagnostic workflow.
+
+### Inventory and findings
+
+- Preserve incremental results and responsive cancellation.
+- Keep damaged, unsupported, incomplete and uninspected
+  representations distinguishable.
+- An incorrect filename extension does not establish corruption.
+- Use "No problems detected" for the clean status.
+- Present inspection limitations separately from the primary
+  status label.
+- Keep detailed evidence available without overwhelming the
+  primary image inventory.
+- Retain severity distinctions between failures, warnings,
+  advisories and incomplete coverage.
+- Group equivalent findings without merging unrelated evidence.
+
+### Selection and integration
+
+Metadata Browser supports launching Image Health for eligible
+selected images through "Check image health...".
+
+Image Health provides access to technical details and compatible
+Metadata Browser workflows.
+
+Preview presentation uses the shared image canvas and thumbnail
+infrastructure, with bounded preview generation.
+
+### Collection and reporting
+
+Collection summaries support grouping by directory, format,
+camera make and camera model.
+
+Display readable storage sizes while retaining numeric sorting.
+Distinguish unavailable observations from actual zero values.
+
+Exported reports retain the applicable diagnostic evidence.
+Collection summaries avoid unnecessary export-only formatting.
+
+### Cache controls
+
+Persistent Image Health caching is disabled by default and
+controlled through the existing Settings infrastructure.
+
+Distinguish disabled caching from an enabled cache with zero
+hits. Cache maintenance must not interfere with active
+inspection.
+
+Fresh inspection must remain available.
+
+### Corrections
+
+Filename-extension corrections remain subject to qualification
+and review. They change the filename, not image content.
+
+Inspection, warnings and unsupported representations do not
+authorize automatic repair, deletion or replacement.
+
+User-visible fingerprinting and archive verification are
+outside the implemented F06 scope.

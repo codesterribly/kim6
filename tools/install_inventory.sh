@@ -49,6 +49,12 @@ src/bin/kim_image_ops_dialog.py|bin/kim_image_ops_dialog.py|0644
 src/bin/kim_crop_standalone.py|bin/kim_crop_standalone.py|0644
 src/bin/kim_annotations.py|bin/kim_annotations.py|0644
 src/bin/kim_extensions_dialog.py|bin/kim_extensions_dialog.py|0644
+src/bin/kim_health_properties.py|bin/kim_health_properties.py|0644
+src/bin/kim_health_cache.py|bin/kim_health_cache.py|0644
+src/bin/kim_health_findings.py|bin/kim_health_findings.py|0644
+src/bin/kim_health_inspection.py|bin/kim_health_inspection.py|0644
+src/bin/kim_health_formats.py|bin/kim_health_formats.py|0644
+src/bin/kim_health_sidecars.py|bin/kim_health_sidecars.py|0644
 src/bin/kim_file_copy.py|bin/kim_file_copy.py|0644
 src/bin/kim_filename_execution.py|bin/kim_filename_execution.py|0644
 src/bin/kim_rename.py|bin/kim_rename.py|0644

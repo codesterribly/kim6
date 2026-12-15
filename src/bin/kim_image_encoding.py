@@ -3385,6 +3385,7 @@ _PNG_ICC_SAFE_CHUNKS = frozenset({
     b"tRNS", b"cHRM", b"gAMA", b"sBIT", b"sRGB",
     b"bKGD", b"hIST", b"pHYs", b"sPLT", b"tIME",
     b"acTL", b"fcTL", b"fdAT", b"iCCP", b"eXIf",
+    b"tEXt", b"zTXt", b"iTXt",
 })
 
 _WEBP_KNOWN_CHUNKS = frozenset({

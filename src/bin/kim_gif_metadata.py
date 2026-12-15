@@ -23,7 +23,7 @@ def subblocks(data, pos):
             return pos
 
 
-def reconstruct(data):
+def reconstruct(data, *, observations=None):
     if len(data) < 14 or data[:6] not in (b"GIF87a", b"GIF89a"):
         raise UnsafeGIF("invalid GIF header")
 
@@ -38,6 +38,9 @@ def reconstruct(data):
     frames = 0
     removed = 0
     ended = False
+    pending_delay = None
+    frame_delays = []
+    repeats = None
 
     while pos < len(data):
         start = pos
@@ -65,6 +68,11 @@ def reconstruct(data):
             pos = subblocks(data, pos + 1)
             out.extend(data[start:pos])
             frames += 1
+
+            if observations is not None:
+                frame_delays.append(pending_delay)
+                pending_delay = None
+
             continue
 
         if kind != 0x21 or pos >= len(data):
@@ -80,6 +88,15 @@ def reconstruct(data):
                 or data[pos + 5] != 0
             ):
                 raise UnsafeGIF("invalid graphics control extension")
+
+            if observations is not None:
+                if pending_delay is not None:
+                    raise UnsafeGIF("multiple pending graphics controls")
+
+                pending_delay = int.from_bytes(
+                    data[pos + 2:pos + 4], "little"
+                )
+
             pos += 6
             out.extend(data[start:pos])
             continue
@@ -93,6 +110,12 @@ def reconstruct(data):
             if pos + 13 > len(data) or data[pos] != 12:
                 raise UnsafeGIF("invalid plain text extension")
             pos = subblocks(data, pos + 13)
+
+            if observations is not None:
+                raise UnsafeGIF(
+                    "GIF plain-text timing is not qualified"
+                )
+
             out.extend(data[start:pos])
             continue
 
@@ -101,9 +124,27 @@ def reconstruct(data):
                 raise UnsafeGIF("invalid application extension")
 
             identifier = data[pos + 1:pos + 12]
-            pos = subblocks(data, pos + 12)
+            payload_start = pos + 12
+            pos = subblocks(data, payload_start)
 
             if identifier in (b"NETSCAPE2.0", b"ANIMEXTS1.0"):
+                if observations is not None:
+                    payload = data[payload_start:pos]
+
+                    if (
+                        len(payload) != 5
+                        or payload[:2] != bytes((3, 1))
+                        or payload[-1] != 0
+                    ):
+                        raise UnsafeGIF("unsupported GIF loop extension")
+
+                    if repeats is not None:
+                        raise UnsafeGIF("multiple GIF loop declarations")
+
+                    repeats = int.from_bytes(
+                        payload[2:4], "little"
+                    )
+
                 out.extend(data[start:pos])
             elif identifier == b"XMP DataXMP":
                 removed += 1
@@ -115,6 +156,13 @@ def reconstruct(data):
 
     if not ended or not frames:
         raise UnsafeGIF("GIF trailer or frames missing")
+
+    if observations is not None:
+        observations.update({
+            "frames": frames,
+            "delays": tuple(frame_delays),
+            "repeats": repeats,
+        })
 
     return bytes(out), removed
 

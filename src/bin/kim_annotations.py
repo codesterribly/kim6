@@ -62,26 +62,63 @@ def identity(info):
     return (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns, info.st_nlink)
 
 
-def read_tags(path, tags, numeric=False):
-    """Read the opened regular file, then verify both the descriptor and name."""
+def read_tag_response(
+    path, tags, numeric=False, *,
+    groups="-G1", timeout=150, expected=None,
+):
+    """Read selected tags through protected stdin and verify source identity.
+
+    Preserve duplicate-tag provenance and the complete process result.
+    The expected identity, when provided, must match before ExifTool runs.
+    """
     path = os.path.abspath(path)
     fd = open_inspection_fd(path)
+
     try:
-        info = os.fstat(fd)
-        if not stat.S_ISREG(info.st_mode): raise ValueError('Source is not a regular file')
-        before = identity(info)
-        result = run_process(['exiftool', '-json', '-G1', '-a'] +
-                             (['-n'] if numeric else []) + ['-' + tag for tag in tags] + ['-'], stdin=fd)
-        # A recognized FileType is useful even when ExifTool flags incomplete
-        # metadata. Callers decide whether an Error prevents their operation.
+        before = identity(os.fstat(fd))
+
+        if expected is not None and before != tuple(expected):
+            raise ValueError("Source changed since inspection")
+
+        result = run_process(
+            ["exiftool", "-json", groups, "-a"]
+            + (["-n"] if numeric else [])
+            + ["-" + tag for tag in tags]
+            + ["-"],
+            stdin=fd,
+            timeout=timeout,
+        )
+
         rows = json.loads(result.stdout)
-        if len(rows) != 1 or not isinstance(rows[0], dict): raise ValueError('Invalid metadata response')
-        if before != identity(os.fstat(fd)) or before != identity(os.lstat(path)):
-            raise ValueError('Source changed during inspection')
-        rows[0]['SourceFile'] = path
-        return rows[0], before, result.returncode
+
+        if (
+            not isinstance(rows, list)
+            or len(rows) != 1
+            or not isinstance(rows[0], dict)
+        ):
+            raise ValueError("Invalid metadata response")
+
+        if (
+            before != identity(os.fstat(fd))
+            or before != identity(os.lstat(path))
+        ):
+            raise ValueError("Source changed during inspection")
+
+        rows[0]["SourceFile"] = path
+
+        return rows[0], before, result
+
     finally:
         os.close(fd)
+
+
+def read_tags(path, tags, numeric=False):
+    """Read annotation tags using the shared protected reader."""
+    record, before, result = read_tag_response(
+        path, tags, numeric=numeric
+    )
+
+    return record, before, result.returncode
 
 
 def clean_text(value, limit=16384):

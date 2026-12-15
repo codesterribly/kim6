@@ -336,7 +336,8 @@ main() {
     album|animate|contactsheet|gallery|collage|print|slideshow|tiffjoin)
       python3 "$DISPATCHER_DIR/kim_composition.py" "$cmd" "$@"
       ;;
-    checkextensions) python3 "$DISPATCHER_DIR/kim_extensions_dialog.py" "$@" ;;
+    checkextensions) python3 "$DISPATCHER_DIR/kim_extensions_dialog.py" --extensions "$@" ;;
+    inspectintegrity) python3 "$DISPATCHER_DIR/kim_extensions_dialog.py" --integrity "$@" ;;
     location-gpx|location-copy|location-apply|location-report|location-reduce)
       python3 "$DISPATCHER_DIR/kim_location_dialog.py" "${cmd#location-}" "$@"
       ;;

@@ -7,7 +7,7 @@ X-KDE-Protocol=file
 _X-KDE-Submenu=KIMng - Metadata/Organize
 X-KIMng-Managed=true
 MimeType=image/*;application/x-photoshop;application/pdf;
-Actions=010ViewMetadata;020EditMetadata;030CompareMetadata;040StripMetadata;050SetCopyright;_SEPARATOR_;060Rename;070SetDates;080CheckExtensions;090Overlay;
+Actions=010ViewMetadata;020EditMetadata;030CompareMetadata;040StripMetadata;050SetCopyright;_SEPARATOR_;055CheckExtensions;060Rename;070SetDates;090Overlay;
 
 [Desktop Action 010ViewMetadata]
 _Name=View metadata
@@ -34,6 +34,14 @@ _Name=Set creator/copyright/usage…
 Icon=document-edit
 Exec=python3 kim_metadata_workflow.py copyright --interactive -- %F
 
+[Desktop Action _SEPARATOR_]
+Name=Separator
+
+[Desktop Action 055CheckExtensions]
+_Name=Check image health…
+Icon=document-preview
+Exec=kim_all inspectintegrity -- %F
+
 [Desktop Action 060Rename]
 _Name=Rename images…
 Icon=edit-rename
@@ -44,15 +52,7 @@ _Name=Set dates…
 Icon=view-calendar-day
 Exec=python3 kim_date_dialog.py capturedate --mode unified --interactive -- %F
 
-[Desktop Action 080CheckExtensions]
-_Name=Check extensions…
-Icon=document-preview
-Exec=python3 kim_extensions_dialog.py -- %F
-
 [Desktop Action 090Overlay]
 _Name=Add watermark…
 Icon=insert-image
 Exec=python3 kim_image_ops_dialog.py overlay -- %F
-
-[Desktop Action _SEPARATOR_]
-Name=Separator

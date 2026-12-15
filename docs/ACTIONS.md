@@ -410,3 +410,66 @@ labels and dispatcher commands.
 | `100WebExportAVIF2048` | AVIF · Large (2048 px) | `python3 kim_recipe_core.py --web-export avif --web-size 2048 -- %F` |
 | `110WebExportAVIF1200` | AVIF · Medium (1200 px) | `python3 kim_recipe_core.py --web-export avif --web-size 1200 -- %F` |
 | `120WebExportAVIF640` | AVIF · Small (640 px) | `python3 kim_recipe_core.py --web-export avif --web-size 640 -- %F` |
+
+
+### Check image health
+
+Inspect selected images or a selected directory in Dolphin.
+Choose Check everything, an individual inspection, or Custom checks.
+
+Available diagnostics include filename extensions, supported container
+structures, raster decoding, ICC profiles, embedded metadata, image
+properties, JPEG previews, JPEG HDR and Motion Photos, animation,
+and adjacent XMP sidecars.
+
+Limited checks mean the available tools cannot establish a complete
+result. They do not imply that the image is damaged.
+
+Use the summary counters or result filters to inspect problems,
+warnings and incomplete coverage. Select multiple rows and use
+the context menu to recheck those images.
+
+Eligible incorrect filename extensions can be corrected by creating
+byte-identical copies through Review Changes. Original files are kept.
+Individual corrections may be excluded before review.
+
+Export inspection results as CSV, JSON or HTML using the
+kimng-imagehealth filename stem. Existing reports are not overwritten.
+
+## Image Health inspection and coverage
+
+Image Health inspects selected images for filename-extension
+discrepancies, structural damage and other technical problems.
+
+Depending on the selected inspection options and supported
+image formats, it can also examine decoding, metadata,
+color profiles, animation, embedded previews, auxiliary image
+representations and associated sidecars.
+
+A warning is not necessarily evidence of a damaged image.
+An incomplete inspection means that some checks could not
+establish a result. A successful structural inspection is
+not equivalent to a complete pixel decode.
+
+Use the available filters and technical details to investigate
+individual findings. Collection summaries provide an overview
+by directory, format, camera manufacturer or camera model.
+Exported reports retain diagnostic evidence for later review.
+
+Eligible images selected in Metadata Browser can be opened
+in Image Health using "Check image health...".
+
+Persistent inspection caching is optional and disabled by
+default. It can be enabled through Settings. Fresh inspection
+remains available when previous observations should not be
+reused.
+
+Inspection does not modify image content or metadata.
+
+Incorrect filename extensions may be corrected through the
+reviewed extension-correction workflow. This does not convert
+the image or rewrite its contents.
+
+Automatic image repair, fingerprint manifests and archive
+verification are not provided by the current Image Health
+implementation.

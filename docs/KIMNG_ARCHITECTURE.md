@@ -3121,3 +3121,169 @@ operation requires separate authorization.
 
 Destination identity, exact filenames and atomic no-replace
 publication remain independently enforced.
+
+
+## Image Health inspection
+
+Image Health uses protected, identity-bound source inspection and
+the shared ordered inspection scheduler. Complete inspection uses
+the existing resource-policy worker limit, capped at six workers.
+
+Independent diagnostic results distinguish successful checks,
+absent representations, non-applicable checks, limited coverage,
+warnings, validator failures and established damage.
+
+Raster decoding does not establish complete proprietary-container
+integrity. RAW inspection uses existing decoder capabilities and
+does not introduce proprietary RAW parsers. Still-image JPEG XL
+conversion restrictions remain intact for animated and HDR/PQ inputs.
+
+GIF timing observations reuse the existing block parser and protected
+container data. Zero-delay frames receive a playback-compatibility
+warning. Unsupported timing representations remain limited.
+
+Selective rechecking invalidates observations for selected sources.
+Other observations may be reused only while source identities match.
+External sidecars are inspected independently.
+
+Extension correction uses mandatory reviewed derivative publication.
+Only qualified target suffixes are eligible. Original source content
+is preserved. Reports use exclusive creation and never replace
+existing files.
+
+## Image Health inspection and shared infrastructure
+
+Image Health implements F06 through the existing Dolphin
+selection and dispatch infrastructure. The former extension
+inspection workflow is incorporated into Image Health rather
+than maintained as a competing application.
+
+### Inspection boundaries
+
+- Format recognition, extension suitability, decoder eligibility
+  and derivative encoding capability are distinct contracts.
+- Structural validity does not establish complete pixel decoding.
+- Unsupported and partially inspected representations are
+  distinguished from demonstrated image damage.
+- Metadata, color profiles, embedded previews, animation structure,
+  sidecars and auxiliary representations are inspected using
+  qualified validators appropriate to their formats.
+- Diagnostic interpretation preserves observed evidence and
+  severity. Manufacturer identity alone must not suppress warnings.
+- Inspection does not authorize automatic repair or content changes.
+
+### Protected source access
+
+Source admission and subsequent inspection use the existing
+protected-read and source-identity contracts in `kim_process`
+and `kim_annotations`.
+
+Read-only inspection preserves source bytes, size, access time,
+modification time and change time. Unsafe or changed sources
+must not be treated as successfully qualified.
+
+`kim_annotations.read_tag_response()` provides the shared
+protected ExifTool response contract, including duplicate tag
+groups, process diagnostics, expected source identity and
+post-read verification.
+
+When structural identification and metadata validation are both
+requested, Image Health combines compatible requests into one
+ExifTool invocation. Numeric format evidence is requested without
+globally changing metadata-validation interpretation.
+
+Ambiguous or unsuccessful combined responses retain the
+independent inspection fallback. Cancellation is propagated
+rather than converted into a successful observation.
+
+The combined response is temporary inspection state, not
+persistent cache content or retained table evidence.
+
+### Ownership
+
+- `kim_extensions_dialog.py`: Image Health orchestration,
+  inventory presentation, selection, review and reporting.
+- `kim_health_inspection.py`: protected inspection and
+  operation-specific qualification.
+- `kim_health_formats.py`: format recognition and
+  compatible extension and structural contracts.
+- `kim_health_findings.py`: diagnostic classification,
+  grouping, interpretation and collection aggregation.
+- `kim_health_properties.py`: technical and metadata
+  property interpretation.
+- `kim_health_sidecars.py`: sidecar inspection and findings.
+- `kim_health_cache.py`: optional persistent qualified
+  structural and decoding observations.
+
+These modules are not independent inspection frameworks.
+Compatible services remain owned by their existing shared
+implementations.
+
+### Observation reuse and scalability
+
+Inspection uses bounded background work and incremental
+result admission. Diagnostic inventories and classifications
+are reused rather than reconstructed for every presentation
+consumer.
+
+Collection aggregation consumes existing diagnostic counts
+and avoids export-only diagnostic message construction.
+Report generation retains the full qualified evidence.
+
+Preview rendering uses the existing shared image canvas and
+thumbnail infrastructure. Inspection does not retain complete
+decoded image collections for presentation.
+
+Persistent Image Health caching is optional and disabled by
+default. Reuse requires matching source identity, validator
+identity and inspection selection.
+
+Persistent observations exclude descriptive metadata and raw
+ExifTool responses. Failed or unqualified observations are not
+published as successful reusable inspection results.
+
+Privately deserialized persistent observations may be reused
+directly. Shared in-memory observations retain copy isolation.
+
+Cache maintenance uses coordinated inspection and maintenance
+locks. Active inspection prevents incompatible cleanup.
+Maintenance is restricted to recognized cache-owned files.
+
+Fresh inspection bypasses observation lookup while retaining
+source qualification and eligible cache publication.
+
+### Qualification and consolidation evidence
+
+The December 2026 F06 consolidation established:
+
+- 109 representative files with equivalent structural and
+  metadata inspection results in the single-pass qualification.
+- ExifTool invocations reduced from 218 to 115.
+- Serial qualification time reduced from 36.488 to 21.112
+  seconds. These are inspection harness measurements, not
+  end-to-end GUI performance claims.
+- Protected source hashes and filesystem attributes preserved
+  throughout the representative qualification.
+- A 10,000-item synthetic bounded scheduling qualification.
+- 256 real PNG structural and decoding observations qualified,
+  including persistent observation equivalence.
+- Equivalent collection aggregation across four grouping
+  modes using 10,000 synthetic records.
+- 288 equivalent cache qualification combinations.
+- 83 passing focused Image Health and cache regression tests.
+
+The Q03F3 through Q03N consolidation batches reduced net
+physical production source size by 11 lines, including
+13 lines of whitespace cleanup.
+
+This accounting applies to the specified consolidation
+batches, not the entire F06 implementation.
+
+Repeated JPEG marker parsing was measured separately.
+Its absolute cost did not justify expanding the shared
+auxiliary-container parser interfaces during F06.
+
+Shared implementation reuse must continue to be justified by
+compatible semantics. Do not merge format recognition,
+decoder eligibility and extension-correction inventories
+merely because their entries overlap.

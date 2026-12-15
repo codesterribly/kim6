@@ -1236,6 +1236,105 @@ Qualify representative valid, malformed, truncated, incorrectly
 named, unsupported and auxiliary-bearing images. Preserve source
 bytes and filesystem attributes throughout inspection.
 
+#### F06 implementation checkpoint
+
+Status: accepted on December 15, 2026.
+Implemented within the approved scope, focused automated
+qualification passed, installed and live-tested in Dolphin
+on natacha.
+
+Implemented:
+
+- Content-based image format and extension qualification.
+- Structural inspection and qualified pixel decoding.
+- Technical, metadata, ICC, animation, embedded preview,
+  auxiliary-container and sidecar diagnostics where supported.
+- Diagnostic severity, evidence, coverage and finding grouping.
+- Collection summaries and portable reports.
+- Metadata Browser integration.
+- Reviewed filename-extension correction.
+- Optional persistent qualified inspection observations.
+- Shared protected inspection, metadata reading, preview
+  rendering, scheduling and compatible existing validators.
+
+The approved F06 implementation includes the applicable
+A26-A34, A36 and A38-A41 work.
+
+Excluded from this implementation:
+
+- A35: User-visible fingerprinting and fingerprint manifests.
+- A37: Archive verification.
+- Automatic image-content repair, deletion and replacement.
+
+The excluded features remain deferred and require separate
+authorization. Do not treat the completion of F06's approved
+scope as implementation of these features.
+
+Qualification:
+
+- 83 focused regression tests passed.
+- Representative 109-file structural and metadata equivalence.
+- Protected source bytes and filesystem attributes preserved.
+- 10,000-item synthetic scheduler and collection aggregation
+  qualification.
+- 256 real PNG structural and decoding observations qualified.
+- 288 cache qualification combinations equivalent.
+- Single-pass ExifTool invocation count reduced by 47.2%.
+- Serial inspection qualification time reduced by 42.1%.
+
+The timing improvement applies to the measured inspection
+harness rather than overall GUI latency.
+
+Final acceptance and regression qualification:
+
+- Live Dolphin acceptance completed on December 15, 2026.
+- Mixed-format collection: 100 images inspected in 18.1 seconds.
+- Results: 67 clean, 15 advisories, 16 warnings, two incomplete,
+  zero damaged or empty images and zero failed checks.
+- All 83 focused Image Health and cache tests passed.
+- Python syntax validation passed for 114 files.
+- Bash syntax and installation verification passed.
+- Broader shared infrastructure qualification ran 101 tests
+  and reported five failures and 14 errors, including
+  subtest failure records.
+- Isolated comparison against baseline commit
+  `a1b4cfc0c64426274d4bef4bd7cda661948e99ac`
+  reproduced all 19 failure records with identical signatures.
+- No new, changed or unclassified failure signatures were found
+  in the affected baseline comparison.
+- Translation regeneration is deferred until the end of the
+  wider feature development program.
+
+The accepted F06 scope is complete. The deferred fingerprinting
+and archive-verification features remain outside that scope.
+
+#### Pre-existing regression and performance debt
+
+The F06 baseline comparison identified the following existing
+issues for separately authorized investigation:
+
+- Modernize obsolete GPS and metadata-removal test interfaces.
+  Preserve source identity, destination validation, collision,
+  cancellation and publication safety assertions.
+- Investigate the two GIF metadata-removal dispatcher timeouts.
+  Determine whether the cause is the test harness or production
+  dispatch behavior before changing either.
+- Requalify recipe and logo subprocess accounting against the
+  current shared execution paths.
+- Investigate quadratic metadata presentation inventory
+  traversal. The controlled test recorded 55, 5,050 and 125,250
+  visits for inventories of 10, 100 and 500 rows respectively.
+  Establish the actual live execution boundary and consolidate
+  compatible incremental presentation infrastructure.
+
+These failures were reproduced before and after F06.
+Baseline equivalence does not establish that the underlying
+functionality is correct.
+
+Do not weaken assertions or remove meaningful safety tests
+merely to restore a passing test suite. Keep this work separate
+from the accepted F06 implementation.
+
 ### F07: Photography and Trip Statistics
 
 Provide read-only statistical analysis of selected photographs
@@ -1363,7 +1462,52 @@ technical image requirements and exportable reports.
 Do not create a second metadata editor, writer, inspection
 engine or independent metadata precedence policy.
 
-### F06-F09: Shared infrastructure and code-growth constraints
+### F14: Image Privacy and Redaction
+
+Provide selection-oriented photographic privacy inspection
+and reviewed image redaction.
+
+Initial privacy inspection:
+
+- Report embedded GPS and location descriptions.
+- Identify camera and lens serial numbers.
+- Identify potentially sensitive descriptive metadata.
+- Identify embedded thumbnails and auxiliary representations
+  that may retain sensitive information.
+- Report unsupported or uninspectable representations.
+
+Qualified privacy corrections:
+
+- Selective removal of sensitive metadata using existing
+  metadata assignment and removal infrastructure.
+- Manual rectangular and freeform redaction regions.
+- Opaque masking, pixelation and blur.
+- Optional application of consistent regions across
+  compatible selected images.
+- Original and planned image previews.
+- Verification of redacted derivatives and relevant
+  embedded representations.
+
+Reuse Metadata Browser, Metadata Editor, metadata removal,
+GPS services, Crop selection controls, shared image
+transformations, Review Changes and protected publication.
+
+Distinguish visual concealment from irreversible redaction.
+Do not claim that blur or pixelation guarantees anonymity.
+
+Prevent embedded thumbnails, previews or auxiliary images
+from retaining unredacted content in qualified outputs.
+
+Initial implementation: read-only privacy inspection,
+followed by qualified manual opaque masking.
+
+Automatic face detection and recognition are outside
+initial scope. Do not introduce AI dependencies.
+
+Preserve originals and require explicit review of every
+derivative operation.
+
+### F06-F09 and F14: Shared infrastructure and code-growth constraints
 
 Infrastructure reuse and minimal net production code growth
 are explicit acceptance requirements for these programs.
@@ -1992,6 +2136,11 @@ representative native acceptance over repetitive manual tests.
     Shared photographic statistics and geographic analysis.
     Establish equipment and trip statistics, then multi-image
     journey visualization and qualified geographic exports.
+
+18. F14:
+    Image privacy inspection and reviewed manual redaction.
+    Reuse metadata inspection, selection controls,
+    transformation and publication infrastructure.
 
 ### Independent qualification and maintenance
 
