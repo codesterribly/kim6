@@ -1287,7 +1287,8 @@ class ActionDialog(QDialog):
             self.layout.insertWidget(self.layout.indexOf(self.buttons), controls)
             self.rename_destination = DestinationReviewLifecycle(
                 controls, self, invalidate=self.invalidate_rename,
-                replan=lambda _: self.refresh(), unchanged=self.refresh,
+                replan=lambda _: self.timer.start(),
+                unchanged=lambda: self.timer.start(),
             )
             self.message.clear()
             self.message.hide()

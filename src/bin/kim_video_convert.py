@@ -1156,8 +1156,6 @@ def conversion_operation_fields(form, state):
 def cli(arguments=None):
     import argparse
 
-    import shutil
-
     from kim_video_workflow_ui import run_video_settings_review
     from kim_destination import preferred_destination_from_settings
 
@@ -1182,12 +1180,6 @@ def cli(arguments=None):
     args, graphical, app = parse_video_launcher_arguments(
         parser, arguments,
     )
-
-    for dependency in ("ffmpeg", "ffprobe"):
-        if not shutil.which(dependency):
-            raise ValueError(
-                f"Required dependency missing: {dependency}"
-            )
 
     config = {
         key: getattr(args, key)
@@ -1233,9 +1225,6 @@ def cli(arguments=None):
 
 
 def main():
-    import os
-    os.environ.pop("KIM_PSD_CACHE", None)
-
     from kim_video_workflow import video_main
 
     return video_main(cli, 'KIMng - Convert Video')

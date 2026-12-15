@@ -97,6 +97,88 @@ class StartupDiagnosticsTests(unittest.TestCase):
             for helper in ("_has_display", "_show_error", "_require_tools"):
                 self.assertFalse(hasattr(mod, helper), f"{mod.__name__}.{helper}")
 
+    def test_video_main_cancellation_psd_cache_and_shared_error_routing(self):
+        from kim_process import ProcessCancelled
+        import kim_video_workflow
+
+        with patch.dict(os.environ, {"KIM_PSD_CACHE": "1"}, clear=True):
+            code = kim_video_workflow.video_main(
+                lambda: (_ for _ in ()).throw(ProcessCancelled()),
+                "KIMng - Video Test",
+            )
+            self.assertEqual(code, 130)
+            self.assertNotIn("KIM_PSD_CACHE", os.environ)
+
+        buf = io.StringIO()
+        with (
+            patch.dict(os.environ, {}, clear=True),
+            patch("sys.stderr", buf),
+        ):
+            code = kim_video_workflow.video_main(
+                lambda: (_ for _ in ()).throw(RuntimeError("Headless fail")),
+                "KIMng - Video Test",
+            )
+        self.assertEqual(code, 1)
+        self.assertEqual(buf.getvalue(), "Headless fail\n")
+
+        with (
+            patch.dict(os.environ, {"DISPLAY": ":0"}, clear=True),
+            patch("kim_diagnostics.show_action_error") as show_err,
+        ):
+            code = kim_video_workflow.video_main(
+                lambda: (_ for _ in ()).throw(RuntimeError("Graphical fail")),
+                "KIMng - Video Test",
+            )
+        self.assertEqual(code, 1)
+        show_err.assert_called_once_with("KIMng - Video Test", "Graphical fail")
+
+    def test_video_launchers_fail_missing_ffmpeg_before_qt_app_init(self):
+        cases = (
+            ("kim_video_audio", ["--mode", "mute", "/nonexistent.mp4"]),
+            ("kim_video_frames", ["--mode", "single", "/nonexistent.mp4"]),
+            ("kim_video_gif", ["/nonexistent.mp4"]),
+            (
+                "kim_video_convert",
+                [
+                    "--codec", "libx264",
+                    "--size", "hd1080",
+                    "--container", "mp4",
+                    "/nonexistent.mp4",
+                ],
+            ),
+        )
+        script = (
+            "import os, sys, unittest.mock as mock\n"
+            "sys.path.insert(0, sys.argv[1])\n"
+            "mod = __import__(sys.argv[2])\n"
+            "sys.argv = [sys.argv[2], *sys.argv[3:]]\n"
+            "os.environ.pop('DISPLAY', None)\n"
+            "os.environ.pop('WAYLAND_DISPLAY', None)\n"
+            "with mock.patch('kim_diagnostics.shutil.which', return_value=None):\n"
+            "    code = mod.main()\n"
+            "assert code == 1, f'unexpected exit {code}'\n"
+            "from PySide6.QtWidgets import QApplication\n"
+            "assert QApplication.instance() is None, "
+            "'QApplication initialized before dependency qualification'\n"
+        )
+        for module_name, argv in cases:
+            with self.subTest(launcher=module_name):
+                result = subprocess.run(
+                    [
+                        sys.executable,
+                        "-B",
+                        "-c",
+                        script,
+                        str(ROOT / "src" / "bin"),
+                        module_name,
+                        *argv,
+                    ],
+                    capture_output=True,
+                    text=True,
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn("Required dependency is unavailable", result.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

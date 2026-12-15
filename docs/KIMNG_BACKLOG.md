@@ -463,16 +463,14 @@ Do not introduce a second registry or repeat accepted consolidation.
 
 ### PY-SORT-01: Natural filename sorting
 
-Priority: Normal.
+Status: Investigated and rejected. Retain the established external
+GNU version-sort invocation in kim_composition.
 
-Evaluate replacing the external GNU version-sort invocation
-in kim_composition with compatible existing Python sorting.
-
-Preserve exact ordering, numeric runs, punctuation,
-Unicode behavior, duplicate keys and composition order.
-
-Do not replace established semantics with approximate
-numeric sorting merely to eliminate one subprocess.
+Replacing one `sort -z -t '\t' -k1,1V -k2,2V` subprocess with an
+exact Python reimplementation required disproportionate code
+complexity (+232 lines) and regressed large duplicate-basename
+sorting performance (10,000 items). Existing approximate natural
+sorting in kim_create_dialog is not semantically equivalent.
 
 ### PY-WORKER-01: Remaining inspection and worker consolidation
 

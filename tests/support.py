@@ -333,21 +333,19 @@ class Workspace:
         self.env["MAGICK_TEMPORARY_PATH"] = str(self.control / "tmp")
         self.env["MAGICK_THREAD_LIMIT"] = "1"
 
-    def dialog_result(self, values, helper='kim_action_dialog.py'):
-        """Replace parameter collection only; production planning/apply remain real.
+    def dialog_result(self, values, helper='kim_date_dialog.py'):
+        """Replace CLI date-dialog parameter collection; planning/apply remain real.
 
         Actual Qt control behavior is covered by test_unified_ui and
         test_unified_dates_jobs. This keeps dispatcher policy tests headless.
         """
+        if helper != 'kim_date_dialog.py':
+            raise ValueError(f'Unsupported CLI dialog helper: {helper}')
         self.subprocess_timeout=40  # Real monitored metadata tools, not GUI delay.
         python=self.bin/'python3'
         if not python.exists(): python.symlink_to(sys.executable)
-        if helper=='kim_date_dialog.py':
-            payload=json.dumps(values)
-            code="import sys\nfrom pathlib import Path\nPath(sys.argv[2]).write_text("+repr(payload)+")\n"
-        else:
-            payload=b''.join(str(value).encode()+b'\0' for value in values)
-            code="import sys\nfrom pathlib import Path\nPath(sys.argv[2]).write_bytes("+repr(payload)+")\n"
+        payload=json.dumps(values)
+        code="import sys\nfrom pathlib import Path\nPath(sys.argv[2]).write_text("+repr(payload)+")\n"
         (self.control/helper).write_text(code)
 
     def shared_progress(self, body, *args):

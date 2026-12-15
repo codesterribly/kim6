@@ -24,12 +24,18 @@ from kim_process import (
 )
 
 
-def parse_video_launcher_arguments(parser, arguments):
-    """Parse common sources before initializing the video Qt application."""
+def parse_video_launcher_arguments(
+    parser, arguments, *, dependencies=("ffmpeg", "ffprobe")
+):
+    """Parse common sources, qualify dependencies and initialize video Qt app."""
     parser.add_argument("sources", nargs="+")
     args = parser.parse_args(arguments)
 
-    from kim_diagnostics import has_display
+    from kim_diagnostics import has_display, require_action_dependencies
+
+    if dependencies:
+        require_action_dependencies(dependencies)
+
     graphical = has_display()
     if not graphical:
         os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -520,28 +526,24 @@ def run_batch(
 
 def video_main(invoke, title, *, always_stderr=False):
     """Report invocation failures consistently without masking cancellation."""
-    import os
-    import sys
+    os.environ.pop("KIM_PSD_CACHE", None)
 
     try:
         return invoke()
     except ProcessCancelled:
         return 130
     except Exception as exc:
-        graphical = bool(
-            os.environ.get("DISPLAY")
-            or os.environ.get("WAYLAND_DISPLAY")
-        )
+        from kim_diagnostics import has_display, show_action_error
+
+        graphical = has_display()
 
         if always_stderr:
             print("KIMng:", exc, file=sys.stderr)
-        elif not graphical:
+            if graphical:
+                show_action_error(title, str(exc))
+        elif graphical:
+            show_action_error(title, str(exc))
+        else:
             print(str(exc), file=sys.stderr)
-
-        if graphical:
-            from PySide6.QtWidgets import QApplication, QMessageBox
-
-            app = QApplication.instance() or QApplication([])
-            QMessageBox.critical(None, title, str(exc))
 
         return 1

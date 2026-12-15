@@ -416,9 +416,6 @@ def review_records(entries):
 
 
 def cli(arguments):
-    from PySide6.QtWidgets import QDialog
-    from kim_video_dialog import frame_options, frame_review
-
     parser = argparse.ArgumentParser(
         description="Extract images from videos."
     )
@@ -437,9 +434,8 @@ def cli(arguments):
         parser, arguments,
     )
 
-    from kim_diagnostics import require_action_dependencies
-
-    require_action_dependencies(("ffmpeg", "ffprobe"))
+    from PySide6.QtWidgets import QDialog
+    from kim_video_dialog import frame_options, frame_review
 
     sources = selected_sources(args.sources)
     paths = [entry["source"] for entry in sources]
@@ -599,8 +595,6 @@ def cli(arguments):
 
 
 def main():
-    os.environ.pop("KIM_PSD_CACHE", None)
-
     from kim_video_workflow import video_main
 
     return video_main(

@@ -692,10 +692,6 @@ def cli(arguments=None):
         parser, arguments,
     )
 
-    from kim_diagnostics import require_action_dependencies
-
-    require_action_dependencies(("ffmpeg", "ffprobe"))
-
     config = {
         key: getattr(args, key)
         for key in GIF_DEFAULTS
@@ -733,9 +729,6 @@ def cli(arguments=None):
 
 
 def main():
-    import os
-    os.environ.pop("KIM_PSD_CACHE", None)
-
     from kim_video_workflow import video_main
 
     return video_main(cli, 'KIMng - Animated GIF')

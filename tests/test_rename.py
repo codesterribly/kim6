@@ -287,10 +287,83 @@ class RenameTests(unittest.TestCase):
         self.clean()
 
     def test_interactive_numbering_and_directory_chooser(self):
-        self.w.path('out').mkdir()
-        self.w.dialog_result(['sequential','--parameters','wallpaper_','','1','3','--output-dir',str(self.w.path('out'))])
+        out_dir = self.w.path('out')
+        out_dir.mkdir()
+        before = self.w.observe(self.source)
+        self.w.use_headless_image_reviews()
+        (self.w.control / 'kim_preview.py').write_text(
+            "from PySide6.QtCore import QTimer\n"
+            "from PySide6.QtWidgets import QDialog, QPushButton\n"
+            "from kim_preview_real import *\n"
+            "import kim_preview_real as _real\n"
+            "_orig_confirm = _real.confirm_frozen_review\n"
+            "def confirm_frozen_review(parent, plan, action, revalidate):\n"
+            "    orig_exec = QDialog.exec\n"
+            "    def _exec(dlg):\n"
+            "        def _step():\n"
+            "            for btn in dlg.findChildren(QPushButton):\n"
+            "                label = btn.text().replace('&', '').casefold().rstrip('….')\n"
+            "                if label in ('apply changes', 'apply') and btn.isEnabled():\n"
+            "                    btn.click()\n"
+            "                    break\n"
+            "            if dlg.isVisible():\n"
+            "                dlg.reject()\n"
+            "        QTimer.singleShot(15, _step)\n"
+            "        QTimer.singleShot(15000, dlg.reject)\n"
+            "        return orig_exec(dlg)\n"
+            "    QDialog.exec = _exec\n"
+            "    try:\n"
+            "        return _orig_confirm(parent, plan, action, revalidate)\n"
+            "    finally:\n"
+            "        QDialog.exec = orig_exec\n"
+            "_real.confirm_frozen_review = confirm_frozen_review\n",
+            encoding='utf-8',
+        )
+        (self.w.control / 'kim_action_dialog.py').write_text(
+            "from PySide6.QtCore import QTimer\n"
+            "from kim_action_dialog_real import *\n"
+            "import kim_action_dialog_real as _ui\n"
+            "_orig_exec = _ui.ActionDialog.exec\n"
+            "def _exec(self):\n"
+            "    if self.kind == 'rename':\n"
+            "        self.rename_create.setChecked(True)\n"
+            "        idx = self.fields['method'].findData('sequential')\n"
+            "        self.fields['method'].setCurrentIndex(idx)\n"
+            "        self.fields['value'].setText('wallpaper_')\n"
+            "        self.fields['start'].setValue(1)\n"
+            "        self.fields['padding'].setValue(3)\n"
+            f"        self.fields['directory'].setText({str(out_dir)!r})\n"
+            "        self.rename_destination.submit()\n"
+            "    destination_checked = False\n"
+            "    def _step():\n"
+            "        nonlocal destination_checked\n"
+            "        if getattr(self, 'rename_pending', False) or self.timer.isActive():\n"
+            "            QTimer.singleShot(15, _step)\n"
+            "            return\n"
+            "        if self.rename_approved is not None and self.apply.isEnabled():\n"
+            "            if not destination_checked:\n"
+    f"                assert self.rename_destination.directory == {str(out_dir)!r}\n"
+            "                destination_checked = True\n"
+            "                self.rename_destination.controls.beside.click()\n"
+            "                QTimer.singleShot(15, _step)\n"
+            "                return\n"
+            "            assert self.rename_destination.directory == ''\n"
+            "            assert not self.rename_destination.dirty\n"
+            "            assert self.fields['directory'].text() == ''\n"
+            "            self.apply.click()\n"
+            "            return\n"
+            "        QTimer.singleShot(15, _step)\n"
+            "    QTimer.singleShot(15, _step)\n"
+            "    QTimer.singleShot(15000, self.reject)\n"
+            "    return _orig_exec(self)\n"
+            "_ui.ActionDialog.exec = _exec\n",
+            encoding='utf-8',
+        )
         result = self.w.dispatch('rename', 'interactive', self.source)
-        self.assertTrue(self.w.path('out/wallpaper_001.JPG').is_file(), result.stderr)
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertTrue(self.source.with_name('wallpaper_001.JPG').is_file(), result.stderr)
+        self.assertFalse(self.w.path('out/wallpaper_001.JPG').exists())
+        self.assertEqual(before, self.w.observe(self.source))
         self.clean()
 
     def test_literal_replacement_keeps_pattern_characters_and_ampersands_literal(self):

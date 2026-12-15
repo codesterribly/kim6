@@ -108,12 +108,39 @@ class MetadataActionTests(unittest.TestCase):
         self.assertEqual('Environment Creator', self.tag('-Artist'))
 
     def test_interactive_copyright_prompts_three_independent_fields(self):
-        self.w.dialog_result(['Interactive creator','Interactive notice',''])
+        before = self.w.observe(self.source)
+        self.w.use_headless_image_reviews()
+        (self.w.control / 'kim_action_dialog.py').write_text(
+            "from PySide6.QtCore import QTimer\n"
+            "from kim_action_dialog_real import *\n"
+            "import kim_action_dialog_real as _ui\n"
+            "_orig_exec = _ui.ActionDialog.exec\n"
+            "def _exec(self):\n"
+            "    if self.kind == 'copyright':\n"
+            "        self.fields['creator'].setText('Interactive creator')\n"
+            "        self.fields['notice'].setText('Interactive notice')\n"
+            "        self.fields['rights'].setText('')\n"
+            "        self.refresh()\n"
+            "    def _step():\n"
+            "        if self.apply.isEnabled():\n"
+            "            self.apply.click()\n"
+            "        if self.isVisible():\n"
+            "            self.reject()\n"
+            "    QTimer.singleShot(15, _step)\n"
+            "    QTimer.singleShot(15000, self.reject)\n"
+            "    return _orig_exec(self)\n"
+            "_ui.ActionDialog.exec = _exec\n",
+            encoding='utf-8',
+        )
         result = self.w.dispatch('copyright', '--interactive', '--', str(self.source))
         self.assertEqual(0, result.returncode, result.stderr)
-        self.assertEqual('Interactive creator', self.tag('-Artist'))
-        self.assertEqual('Interactive notice', self.tag('-Copyright'))
-        self.assertEqual('', self.tag('-XMP-xmpRights:UsageTerms'))
+        self.assertEqual(before, self.w.observe(self.source))
+        outputs = [p for p in self.source.parent.iterdir() if p != self.source]
+        self.assertEqual(1, len(outputs), outputs)
+        output = outputs[0]
+        self.assertEqual('Interactive creator', self.tag_at(output, '-Artist'))
+        self.assertEqual('Interactive notice', self.tag_at(output, '-Copyright'))
+        self.assertEqual('', self.tag_at(output, '-XMP-xmpRights:UsageTerms'))
         self.assertFalse(any(c['tool']=='kdialog' and '--inputbox' in c['argv'] for c in result.calls))
 
     def test_missing_exiftool_fails_closed(self):
