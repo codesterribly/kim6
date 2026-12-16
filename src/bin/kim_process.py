@@ -19,6 +19,60 @@ import threading
 import time
 
 
+from kim_settings_file import execution_tracing_enabled
+
+_TRACE_ENABLED = execution_tracing_enabled()
+
+if _TRACE_ENABLED:
+    from kim_trace import (
+        begin_process as _trace_begin,
+        end_process as _trace_end,
+        set_stage as _trace_stage,
+    )
+
+
+if _TRACE_ENABLED:
+    from kim_trace import (
+        timed_span as trace_span,
+        count_event as trace_count,
+    )
+else:
+    def trace_span(name):
+        return lambda function: function
+
+    def trace_count(name, amount=1):
+        pass
+
+
+def _trace_owned_process(function):
+    if not _TRACE_ENABLED:
+        return function
+
+    from functools import wraps
+
+    @wraps(function)
+    def traced(args, *positional, **keywords):
+        token = _trace_begin(args)
+        outcome = "failed"
+
+        try:
+            result = function(args, *positional, **keywords)
+            outcome = (
+                "completed" if result.returncode == 0 else "failed"
+            )
+            return result
+        except ProcessCancelled:
+            outcome = "cancelled"
+            raise
+        except subprocess.TimeoutExpired:
+            outcome = "timeout"
+            raise
+        finally:
+            _trace_end(token, outcome)
+
+    return traced
+
+
 class ProcessError(ValueError):
     pass
 
@@ -126,12 +180,14 @@ class SingleFlightCapabilityCache:
             with self._lock:
                 if key in self._values:
                     self._hits += 1
+                    trace_count("cache.capability.hit", 1)
                     self._values.move_to_end(key)
                     return self._values[key]
 
                 slot = self._inflight.get(key)
                 if slot is None:
                     self._misses += 1
+                    trace_count("cache.capability.miss", 1)
                     slot = _InFlightCapability()
                     self._inflight[key] = slot
                     leader = True
@@ -145,6 +201,7 @@ class SingleFlightCapabilityCache:
                 if slot.has_value:
                     with self._lock:
                         self._hits += 1
+                        trace_count("cache.capability.hit", 1)
                     return slot.value
                 # Leader failed or was cancelled; loop to re-check or elect new leader.
                 continue
@@ -325,6 +382,8 @@ def checkpoint():
 
 
 def stage(message):
+    if _TRACE_ENABLED:
+        _trace_stage(message)
     checkpoint()
     callback = _PROGRESS.get()
     if callback: callback(message)
@@ -541,6 +600,7 @@ def ordered_inspections(
             parent_cancelled and parent_cancelled()
         )
 
+    @trace_span("inspection.worker")
     def task(item):
         token = _CANCELLED.set(is_cancelled)
         try:
@@ -701,6 +761,7 @@ def abort_process(process, own_group, reap):
         reap()
 
 
+@_trace_owned_process
 def run_process(args, timeout=150, *, on_poll=None,
                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, **kwargs):
     """Own delegates too; cancellation reaps the group before workspace cleanup."""
@@ -733,6 +794,7 @@ def run_process(args, timeout=150, *, on_poll=None,
         raise
 
 
+@_trace_owned_process
 def run_bounded_process(args, *, stdin=None, limit, timeout=120,
                         own_group=None, on_poll=None):
     """Capture bounded binary output with cancellation and owned cleanup."""

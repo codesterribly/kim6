@@ -26,7 +26,7 @@ from kim_image_encoding import FormatRegistry, canonical_file_type
 import kim_icon_formats as formats
 import kim_svg as svg
 import kim_recipe_image as image
-from kim_process import checkpoint, run_process, stage
+from kim_process import checkpoint, identity, run_process, stage
 from kim_psd_source import LIMITS, source_session
 from kim_recipe_core import component, directory_binding, directory_identity
 from kim_process import _open_directory_chain, rename_no_replace
@@ -402,8 +402,6 @@ def _vector_source(path, stamp, fd):
 
 def svg_thumbnail(path, size):
     """Protected, cancellable thumbnail for the shared image picker."""
-    from kim_preview import identity
-
     path = Path(path)
     before = identity(path)
     with svg._source_fd(path) as (fd, stamp):

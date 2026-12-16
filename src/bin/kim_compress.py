@@ -8,6 +8,10 @@ execution, and completion reporting under one QApplication.
 
 from __future__ import annotations
 
+from kim_settings_file import execution_trace_origin
+_kimng_gui_trace_started = execution_trace_origin()
+
+
 
 
 
@@ -76,6 +80,9 @@ def _show_error(title: str, message: str) -> None:
     from PySide6.QtWidgets import QApplication, QMessageBox
 
     _app = QApplication.instance() or QApplication(sys.argv[:1])
+    if _kimng_gui_trace_started is not None:
+        from kim_trace_qt import install_gui_trace
+        install_gui_trace(_app, _kimng_gui_trace_started)
     box = QMessageBox()
     box.setWindowTitle(title)
     box.setIcon(QMessageBox.Critical)
@@ -108,6 +115,9 @@ def run_compression_settings(
 
 
     _app = QApplication.instance() or QApplication(sys.argv[:1])
+    if _kimng_gui_trace_started is not None:
+        from kim_trace_qt import install_gui_trace
+        install_gui_trace(_app, _kimng_gui_trace_started)
 
 
 
@@ -258,6 +268,9 @@ def _run_with_progress(
 
     tr = _translator()
     _app = QApplication.instance() or QApplication(sys.argv[:1])
+    if _kimng_gui_trace_started is not None:
+        from kim_trace_qt import install_gui_trace
+        install_gui_trace(_app, _kimng_gui_trace_started)
     total = len(approved_plan["entries"])
 
 

@@ -1,0 +1,119 @@
+"""Opt-in GUI lifecycle measurements without private widget contents."""
+
+import time
+
+from PySide6.QtCore import QObject, QEvent, QTimer
+
+from kim_trace import record_interval
+from PySide6.QtWidgets import QWidget
+
+
+class GuiTraceObserver(QObject):
+
+    def __init__(self, application, entry_started):
+        super().__init__(application)
+
+        self.entry_started = entry_started
+        self.first_show = False
+        self.first_paint = False
+
+        self.pending = {}
+        self.observed = set()
+
+        self.last_tick = time.perf_counter_ns()
+        self.timer = QTimer(self)
+        self.timer.setInterval(100)
+        self.timer.timeout.connect(self.check_event_loop)
+
+        record_interval(
+            "gui.application_ready", entry_started
+        )
+
+        application.installEventFilter(self)
+        self.timer.start()
+
+    def check_event_loop(self):
+        now = time.perf_counter_ns()
+        elapsed = now - self.last_tick
+
+        # Record delays of at least 250 ms beyond the
+        # normal 100 ms sampling interval.
+        if elapsed >= 350_000_000:
+            record_interval(
+                "gui.event_loop_stall",
+                self.last_tick + 100_000_000,
+            )
+
+        self.last_tick = now
+
+    def eventFilter(self, watched, event):
+        kind = event.type()
+
+        if kind not in (
+            QEvent.Type.Show,
+            QEvent.Type.Paint,
+            QEvent.Type.Destroy,
+        ):
+            return False
+
+        if not isinstance(watched, QWidget):
+            return False
+
+        if not watched.isWindow():
+            return False
+
+        key = id(watched)
+
+        if kind == QEvent.Type.Destroy:
+            self.pending.pop(key, None)
+            self.observed.discard(key)
+            return False
+
+        if kind == QEvent.Type.Show:
+            if not self.first_show:
+                self.first_show = True
+
+                record_interval(
+                    "gui.first_window_shown",
+                    self.entry_started,
+                )
+
+            if (
+                key not in self.pending
+                and key not in self.observed
+                and len(self.pending) + len(self.observed) < 1024
+            ):
+                self.pending[key] = time.perf_counter_ns()
+
+        elif kind == QEvent.Type.Paint:
+            started = self.pending.pop(key, None)
+
+            if started is not None:
+                self.observed.add(key)
+
+                record_interval(
+                    "gui.window_first_paint", started
+                )
+
+            if not self.first_paint:
+                self.first_paint = True
+
+                record_interval(
+                    "gui.first_window_paint",
+                    self.entry_started,
+                )
+
+        return False
+
+
+def install_gui_trace(application, entry_started):
+    """Attach exactly one observer to the application's lifetime."""
+
+    if getattr(application, "_kimng_trace_observer", None):
+        return
+
+    observer = GuiTraceObserver(
+        application, entry_started
+    )
+
+    application._kimng_trace_observer = observer

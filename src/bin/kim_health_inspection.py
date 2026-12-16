@@ -13,7 +13,7 @@ import stat
 from kim_annotations import identity, read_tags
 
 
-from kim_ui import tr
+from kim_translation import tr
 
 
 from kim_health_properties import inspect_properties

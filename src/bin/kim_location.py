@@ -24,10 +24,8 @@ import time
 import xml.etree.ElementTree as ET
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from kim_destination import DestinationReservations
-from kim_preview import (absolute, identity, inspection_path, base_entry, allocate,
-                         finish_entry, verify_entry)
-from kim_process import (checkpoint, inspection_context,
+from kim_destination import DestinationReservations, absolute, allocate, verify_entry
+from kim_process import (checkpoint, identity, inspection_context, inspection_path,
                          run_bounded_process, descriptor_identity)
 
 TITLES = {'gpx': 'GPX Geotagging', 'copy': 'Copy GPS from Image…',
@@ -1033,6 +1031,8 @@ def build_manual_proposal(path, config, *, cancelled=lambda: False, snapshot=Non
 
 
 def build_plan(kind, policy, files, config, seeds=None, progress=lambda *_: None, cancelled=lambda: False, cache=None, track_cache=None):
+    from kim_preview import base_entry, finish_entry
+
     if kind not in TITLES or policy not in ('create', 'overwrite'): raise ValueError('Invalid location operation or output policy')
     if not files or len(files) > MAX_FILES: raise ValueError('Select between 1 and 1000 images')
     cache = cache if cache is not None else {}; files = [absolute(p) for p in files]

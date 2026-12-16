@@ -3506,3 +3506,85 @@ Successful directory outputs resolve to the published directory;
 archive and other file outputs resolve to their containing directory.
 After Report, notification, sound and output-opening preferences
 remain owned by the existing completion infrastructure.
+
+
+## Execution performance diagnostics
+
+- Runtime performance diagnostics MUST use the shared
+  `kim_trace` recorder. Do not introduce competing
+  operation-specific profiling frameworks.
+- Tracing MUST be disabled by default. The saved
+  `KIM_EXECUTION_TRACE` preference is overridden by
+  `KIMNG_TRACE=0` or `KIMNG_TRACE=1`. Activation is fixed
+  for each Python process.
+- The existing Settings reader MUST provide activation
+  without importing Qt. Disabled tracing MUST avoid
+  importing the recorder or installing Qt event observers.
+- Shared subprocess ownership, persistent metadata requests,
+  inspection tasks and qualified cache counters SHOULD
+  contribute measurements through existing boundaries.
+- Detailed timeline events MUST remain bounded independently
+  of aggregate counts. Reports MUST NOT contain source paths,
+  filenames, private metadata, command arguments or widget text.
+- Distinguish inclusive operation durations, subprocess
+  cumulative time and elapsed wall-clock time. Concurrent
+  durations MUST NOT be presented as exclusive elapsed time.
+- Stage notification intervals MAY include idle time and
+  MUST be identified as observations rather than exact
+  exclusive processing durations.
+- GUI measurements begin at the shared Python activation
+  boundary. Qt show and paint events measure application
+  lifecycle delivery, not compositor presentation or
+  complete Dolphin dispatch latency.
+- Report generation MUST preserve processing and publication
+  safety. Reports are private, local and generated on normal
+  exit. Interrupted reports are not treated as completed.
+- Report retention MUST operate only on recognized completed
+  reports and verified file ownership and types. Incomplete
+  and unrecognized content MUST remain untouched.
+
+## Concurrent Recipe execution
+
+- Independent qualified still-image Recipes SHOULD reuse
+  the shared derivative resource admission, encoder thread
+  context and bounded execution scheduler.
+- Preserve the ordered operations within each individual
+  reviewed Recipe. Concurrency applies between independent
+  images, never between dependent steps of an image.
+- Specialized or unqualified preservation paths, destination
+  creation and stop-on-error workflows remain sequential
+  until independently qualified.
+- Shared destination descriptor ownership and publication
+  MUST be synchronized. Existing identity, destination and
+  collision checks remain mandatory.
+- Cancellation MUST settle started execution outcomes and
+  preserve accurate reporting of already published outputs.
+- Selection indices identify reviewed images. Completion
+  counts drive overall progress. Final results retain
+  reviewed selection order, while completion notifications
+  MAY arrive in completion order.
+- Resource admission is conservative estimation, not an
+  enforced codec memory ceiling.
+
+## Recipe raster and encoder reuse
+
+- Recipe execution SHOULD eliminate redundant intermediate
+  raster files when equivalent encoder output has been
+  independently qualified.
+- The qualified direct JPEG-to-WebP pathway is restricted
+  to opaque 8-bit sRGB JPEG inputs, automatic orientation,
+  lossy WebP encoding and explicit metadata removal.
+- Other raster transformations and unqualified source
+  representations retain their existing preparation paths.
+- Preserve reviewed geometry, encoding settings, ICC
+  retention, metadata operations and publication safeguards.
+- Opaque sample verification MAY derive the expected alpha
+  plane from qualified source characteristics and reviewed
+  geometry. Actual encoded output remains independently
+  decoded and verified.
+- Parallel execution MUST reuse shared resource admission
+  and bounded scheduling. Do not introduce another
+  Recipe-specific execution pool.
+- Encoder configuration changes require independently
+  qualified output equivalence and meaningful measured
+  performance improvement.

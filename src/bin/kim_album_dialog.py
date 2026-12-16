@@ -14,7 +14,7 @@ from PySide6.QtWidgets import (
     QTableWidgetItem, QPlainTextEdit, QHeaderView, QGroupBox,
 )
 
-from kim_ui import tr
+from kim_translation import tr
 from kim_annotations import clean_text
 from kim_create_dialog import (
     CreationImages, OrderedImageDialog,

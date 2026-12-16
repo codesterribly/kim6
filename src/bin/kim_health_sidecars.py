@@ -8,7 +8,7 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 from threading import Lock
 
-from kim_ui import tr
+from kim_translation import tr
 from kim_process import (
     ProcessCancelled,
     checkpoint,

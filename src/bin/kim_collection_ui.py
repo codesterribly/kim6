@@ -13,7 +13,7 @@ from PySide6.QtWidgets import (
     QTableView, QHeaderView, QAbstractItemView,
 )
 
-from kim_extensions_dialog import selected_sources
+from kim_selection import selected_sources
 from kim_process import ProcessCancelled, inspection_context
 from kim_statistics import (
     inspect_images,

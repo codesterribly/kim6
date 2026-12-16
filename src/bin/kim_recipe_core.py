@@ -1,4 +1,8 @@
 """Declarative recipes, storage, planning and create-only batch publication."""
+
+from kim_settings_file import execution_trace_origin
+_kimng_gui_trace_started = execution_trace_origin()
+
 from kim_psd_source import source_session, parse_header as psd_header, PSDError
 from kim_process import source_token
 import argparse
@@ -1882,6 +1886,97 @@ def open_approved_directory(item, cache, stack):
     return fd, binding
 
 
+
+def _recipe_execution_budget(recipe, approved_plan, stop_on_error):
+    """Admit only qualified independent still-image derivatives."""
+    from kim_process import derivative_worker_budget
+
+    try:
+        requested = int(os.environ.get("KIMNG_BATCH_WORKERS", "4"))
+    except ValueError:
+        requested = 1
+
+    requested = max(1, min(4, requested))
+
+    sequential = {
+        "requested_workers": requested,
+        "workers": 1,
+        "reason": "Recipe execution path remains sequential",
+        "entries": len(approved_plan),
+    }
+
+    if (
+        requested <= 1
+        or stop_on_error
+        or recipe["media"] != "image"
+        or len(approved_plan) <= 1
+    ):
+        return sequential
+
+    from kim_image_encoding import webp_payload_mode
+
+    entries = []
+
+    try:
+        for item in approved_plan:
+            state = json.loads(item.state_json)
+            facts = state["properties"]
+
+            # Restrict initial concurrency to the previously
+            # qualified opaque JPEG-to-WebP Recipe pathway.
+            if (
+                not state.get("encode")
+                or state.get("format") != "webp"
+                or not state.get("strip_all")
+                or state.get("lossless_plan")
+                or state.get("overlays")
+                or state.get("gps_reduce_args")
+                or state.get("descriptive_sef_sha256")
+                or state.get("sample_depth") != 8
+                or facts.get("source_format") != "jpeg"
+                or state.get("pixel_args") != [
+                    "-auto-orient", "+repage"
+                ]
+                or webp_payload_mode(
+                    state["webp_mode"], state["quality"]
+                ) != "lossy"
+                or any(
+                    identity is None
+                    for identity in item.destination
+                )
+            ):
+                return sequential
+
+            width = facts["width"]
+            height = facts["height"]
+
+            if (
+                type(width) is not int
+                or type(height) is not int
+                or width <= 0
+                or height <= 0
+            ):
+                return sequential
+
+            entries.append({
+                "identity": item.identity,
+                "target": item.output,
+                "preview_source": {
+                    "width": width,
+                    "height": height,
+                    "output_width": width,
+                    "output_height": height,
+                    "frames": 1,
+                    "animated": False,
+                },
+            })
+
+    except (ValueError, KeyError, TypeError):
+        return sequential
+
+    return derivative_worker_budget(entries, requested)
+
+
 @recipe_inspections()
 def execute(recipe, sources, chosen=None, progress=None, start_index=1,
             approved_plan=None, started=None, stop_on_error=False):
@@ -1919,12 +2014,46 @@ def execute(recipe, sources, chosen=None, progress=None, start_index=1,
             for index, result in enumerate(results, start_index):
                 progress(result, index, len(sources))
         return results
+    from threading import Lock
+    from kim_process import (
+        encoder_thread_context,
+        ordered_inspections,
+    )
+
+    budget = _recipe_execution_budget(
+        recipe, approved_plan, stop_on_error
+    )
+
+    workers = budget["workers"]
+
+    try:
+        encoder_threads = int(os.environ.get(
+            "KIMNG_ENCODER_THREADS",
+            "2" if workers > 1 else "0",
+        ))
+    except ValueError:
+        encoder_threads = 0
+
+    encoder_threads = (
+        max(1, min(32, encoder_threads))
+        if encoder_threads > 0 and workers > 1
+        else None
+    )
+
     results = []
     directories = {}
+    directory_lock = Lock()
+    publication_lock = Lock()
+    callback_lock = Lock()
+
     with contextlib.ExitStack() as stack:
-        for index, (source, item) in enumerate(zip(sources, approved_plan), start_index):
-            if cancelled(): break
-            if started: started(str(source), index)
+        def execute_one(task):
+            index, (source, item) = task
+
+            if started and not cancelled():
+                with callback_lock:
+                    started(str(source), index)
+
             result = None
             try:
                 with source_session():
@@ -1935,7 +2064,11 @@ def execute(recipe, sources, chosen=None, progress=None, start_index=1,
                     if not stat.S_ISREG(before_path.st_mode) or source_token(before_path) != item.identity:
                         raise RecipeError('Source changed since review; review again')
                     directory = Path(item.output).parent
-                    fd, binding = open_approved_directory(item, directories, stack)
+                    with directory_lock:
+                        checkpoint()
+                        fd, binding = open_approved_directory(
+                            item, directories, stack
+                        )
                     pinned = Path(f'/proc/{os.getpid()}/fd/{fd}')
                     from kim_process import private_stage_workspace
 
@@ -1976,28 +2109,64 @@ def execute(recipe, sources, chosen=None, progress=None, start_index=1,
                                 'Approved destination changed during execution; review again'
                             )
 
-                        verify_directory_binding(directory, binding)
-                        current = os.stat(source_path, follow_symlinks=False)
-                        if not stat.S_ISREG(current.st_mode) or source_token(current) != item.identity:
-                            raise RecipeError('Source changed during execution; review again')
-                        job_stage('Writing / publishing output')
-                        checkpoint()
-                        publish(output, fd, Path(item.output).name)
-                        # Publication has succeeded. A later durability or cleanup
-                        # failure is an advisory, never a false unpublished result.
-                        result = {'source': str(source), 'output': item.output, 'ok': True,
-                                  'warning': state.get('optional_metadata_warning', '')}
-                        try: os.fsync(fd)
-                        except OSError as exc:
-                            result['warning'] = (result['warning'] + '\nOutput published; directory durability sync failed: ' + str(exc)).strip()
+                        with publication_lock:
+                            verify_directory_binding(directory, binding)
+                            current = os.stat(source_path, follow_symlinks=False)
+                            if not stat.S_ISREG(current.st_mode) or source_token(current) != item.identity:
+                                raise RecipeError('Source changed during execution; review again')
+                            job_stage('Writing / publishing output')
+                            checkpoint()
+                            publish(output, fd, Path(item.output).name)
+                            # Publication has succeeded. A later durability or cleanup
+                            # failure is an advisory, never a false unpublished result.
+                            result = {'source': str(source), 'output': item.output, 'ok': True,
+                                      'warning': state.get('optional_metadata_warning', '')}
+                            try: os.fsync(fd)
+                            except OSError as exc:
+                                result['warning'] = (result['warning'] + '\nOutput published; directory durability sync failed: ' + str(exc)).strip()
             except (OSError, RecipeError, PSDError, ProcessError) as exc:
                 if result is not None and result.get('ok'):
                     result['warning'] = (result.get('warning', '') + '\nOutput published; stage cleanup failed: ' + str(exc)).strip()
                 else:
                     result = {'source': str(source), 'error': str(exc), 'ok': False, 'cancelled': cancelled()}
-            results.append(result)
-            if progress: progress(result, index, len(sources))
-            if cancelled() or (stop_on_error and not result['ok']): break
+            return index, result
+
+        def task(item):
+            with encoder_thread_context(encoder_threads):
+                return execute_one(item)
+
+        indexed_results = []
+
+        with ordered_inspections(
+            task,
+            enumerate(
+                zip(sources, approved_plan),
+                start_index,
+            ),
+            workers=workers,
+            settle_started=True,
+            completion_order=workers > 1,
+        ) as outcomes:
+            for index, result in outcomes:
+                indexed_results.append((index, result))
+
+                if progress:
+                    progress(result, index, len(sources))
+
+                # Concurrent admission is disabled for
+                # stop-on-error Recipes. Cancellation must
+                # still settle all already-started outcomes.
+                if stop_on_error and not result["ok"]:
+                    break
+
+        results = [
+            result
+            for _, result in sorted(
+                indexed_results,
+                key=lambda outcome: outcome[0],
+            )
+        ]
+
     return results
 
 
@@ -2018,6 +2187,9 @@ def launch_web_export(recipe, files):
     )
 
     app = QApplication.instance() or QApplication(sys.argv[:1])
+    if _kimng_gui_trace_started is not None:
+        from kim_trace_qt import install_gui_trace
+        install_gui_trace(app, _kimng_gui_trace_started)
 
     files = [os.path.abspath(path) for path in files]
 

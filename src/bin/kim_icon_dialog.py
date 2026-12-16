@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
 """Standalone, reviewed KDE workflow for creating an icon set."""
+
+from kim_settings_file import execution_trace_origin
+_kimng_gui_trace_started = execution_trace_origin()
+
 import argparse
 from dataclasses import dataclass, field as data_field, replace
 import os
@@ -1601,9 +1605,15 @@ def main(argv=None):
             print(f'{TITLE}: {details or message}', file=sys.stderr)
             if os.environ.get('WAYLAND_DISPLAY') or os.environ.get('DISPLAY'):
                 app = QApplication.instance() or QApplication([])
+                if _kimng_gui_trace_started is not None:
+                    from kim_trace_qt import install_gui_trace
+                    install_gui_trace(app, _kimng_gui_trace_started)
                 QMessageBox.critical(None, TITLE, message)
             return 1
     app = QApplication.instance() or QApplication([])
+    if _kimng_gui_trace_started is not None:
+        from kim_trace_qt import install_gui_trace
+        install_gui_trace(app, _kimng_gui_trace_started)
     dialog = IconDialog(source, inspected=inspected, sources=options.sources)
     dialog.show()
     return app.exec()

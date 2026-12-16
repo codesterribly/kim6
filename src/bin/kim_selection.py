@@ -1,5 +1,6 @@
 """Protected, order-preserving selection inspection for image-only actions."""
 import os
+from pathlib import Path
 import shutil
 import subprocess
 import sys
@@ -142,3 +143,37 @@ def qualify_arguments(command, arguments):
         )
 
     raise ValueError('Invalid image selection.')
+
+
+def selected_sources(inputs):
+    """Resolve only the selection supplied by Dolphin.
+
+    Explicitly selected directories may be inspected nonrecursively.
+    No internal source selection or directory navigation is provided.
+    """
+    seen = set()
+
+    for raw in inputs:
+        path = Path(os.path.abspath(raw))
+
+        if path.is_symlink():
+            continue
+
+        if path.is_dir():
+            with os.scandir(path) as entries:
+                for entry in entries:
+                    if entry.is_symlink():
+                        continue
+
+                    if not entry.is_file(follow_symlinks=False):
+                        continue
+
+                    candidate = entry.path
+
+                    if candidate not in seen:
+                        seen.add(candidate)
+                        yield candidate, True
+
+        elif str(path) not in seen:
+            seen.add(str(path))
+            yield str(path), False

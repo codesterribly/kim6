@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
 """Single-window Qt 6 configuration for KIMng's existing collage renderer."""
+
+from kim_settings_file import execution_trace_origin
+_kimng_gui_trace_started = execution_trace_origin()
+
 from kim_dialog_buttons import style_button_box, configure_review_button
 
 import os
@@ -40,6 +44,9 @@ def collect_collage_plan(pictures, initial=None):
     pictures = pictures[:COLLAGE_MAX_IMAGES]
 
     app = QApplication.instance() or QApplication(sys.argv)
+    if _kimng_gui_trace_started is not None:
+        from kim_trace_qt import install_gui_trace
+        install_gui_trace(app, _kimng_gui_trace_started)
     # KIMNG_COLLAGE_ORDERED_SELECTION_V1
     dialog = OrderedImageDialog()
     dialog.setWindowTitle("KIMng - Create collage")
@@ -752,6 +759,9 @@ def review_legacy_collage_plan(pictures, target, args):
         )
 
     app = QApplication.instance() or QApplication(sys.argv)
+    if _kimng_gui_trace_started is not None:
+        from kim_trace_qt import install_gui_trace
+        install_gui_trace(app, _kimng_gui_trace_started)
 
     dialog = OrderedImageDialog()
     dialog.ordered = CreationImages(dialog, "Collage")

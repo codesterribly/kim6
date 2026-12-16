@@ -5,6 +5,10 @@ Descriptive edits use mandatory combined review and protected,
 create-only publication. Inspection and drafting remain read-only.
 """
 from __future__ import annotations
+
+from kim_settings_file import execution_trace_origin
+_kimng_gui_trace_started = execution_trace_origin()
+
 from kim_dialog_buttons import style_button, style_button_box
 
 from dataclasses import dataclass
@@ -4418,6 +4422,9 @@ def main(argv=None):
 
     signal.signal(signal.SIGINT, request_shutdown)
     app = QApplication(sys.argv[:1])
+    if _kimng_gui_trace_started is not None:
+        from kim_trace_qt import install_gui_trace
+        install_gui_trace(app, _kimng_gui_trace_started)
     app.setApplicationName("KIMng Metadata Editor")
     app.setOrganizationName("KIMng")
     window = MetadataEditor(argv)

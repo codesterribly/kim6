@@ -488,6 +488,13 @@ def conversion_rules(input_format,frames,apng,webp_animation,config,extension):
     return 'change'
 
 
+def metadata_inspection_warnings(diagnostics):
+    return [
+        'Metadata inspection: ' + warning + '. Some metadata may not be retained.'
+        for warning in dict.fromkeys(diagnostics)
+    ]
+
+
 def conversion_impact_warnings(
     output, config, metadata, source_alpha, source_depth
 ):
@@ -1004,11 +1011,7 @@ def conversion_plan(entry,config,registry):
             warnings=metadata_warnings,
         )
 
-        for warning in dict.fromkeys(metadata_warnings):
-            entry['warnings'].append(
-                'Metadata inspection: ' + warning
-                + '. Some metadata may not be retained.'
-            )
+        entry['warnings'].extend(metadata_inspection_warnings(metadata_warnings))
 
         # Category detection does not require rejecting
         # repeated group-qualified metadata fields.

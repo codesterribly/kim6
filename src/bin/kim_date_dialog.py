@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
 """Own the review and execution of standalone date workflows."""
+
+from kim_settings_file import execution_trace_origin
+_kimng_gui_trace_started = execution_trace_origin()
+
 import argparse
 import re
 import shutil
@@ -468,6 +472,9 @@ def main(argv=None):
     from kim_recipe_image import literal_settings
 
     app = QApplication(sys.argv[:1])
+    if _kimng_gui_trace_started is not None:
+        from kim_trace_qt import install_gui_trace
+        install_gui_trace(app, _kimng_gui_trace_started)
     dialog = None
     try:
         from kim_selection import selected_images

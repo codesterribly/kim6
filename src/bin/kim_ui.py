@@ -1,21 +1,13 @@
 """Small shared Qt controls. Importing this module never starts an application."""
 from kim_dialog_buttons import style_button_box
+from kim_translation import N_, tr
 from PySide6.QtCore import QDate, QLocale, QTime, Qt, Signal, QEvent
 from PySide6.QtWidgets import (QWidget, QDialog, QVBoxLayout, QHBoxLayout, QLineEdit,
     QPushButton, QToolButton, QCalendarWidget, QTimeEdit, QComboBox,
     QSpinBox, QDoubleSpinBox, QButtonGroup, QLabel, QDialogButtonBox, QFormLayout)
 
-def tr(text):
-    import gettext
-    import os
-    from pathlib import Path
-    return gettext.translation('kimng',localedir=os.environ.get('TEXTDOMAINDIR') or
-        Path(__file__).resolve().parent.parent/'locale',fallback=True).gettext(text)
 
 
-def N_(text):
-    """Mark deferred help messages for gettext extraction."""
-    return text
 
 
 HELP = {

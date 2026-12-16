@@ -36,6 +36,8 @@ class RecipeWorker(QThread):
         self.cancelled = False
 
     def run(self):
+        indexed_results = {}
+
         try:
             from kim_process import inspection_context
 
@@ -45,6 +47,7 @@ class RecipeWorker(QThread):
                 )
 
             def completed(result, index, total):
+                indexed_results[index] = result
                 self.results.append(result)
                 self.item_finished.emit(result, index)
 
@@ -110,3 +113,12 @@ class RecipeWorker(QThread):
             self.cancelled = self.isInterruptionRequested()
             if not self.cancelled:
                 self.error = str(exc)
+
+        finally:
+            # Completion signals retain their reviewed selection
+            # index. Final reports retain reviewed selection order,
+            # including partial results after cancellation or error.
+            self.results = [
+                result
+                for _, result in sorted(indexed_results.items())
+            ]

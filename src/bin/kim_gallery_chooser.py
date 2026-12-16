@@ -5,6 +5,10 @@ Uses the existing protected image-thumbnail reader. The chooser itself
 does not modify images, save story data, or publish output.
 """
 
+from kim_settings_file import execution_trace_origin
+_kimng_gui_trace_started = execution_trace_origin()
+
+
 import sys
 
 from PySide6.QtCore import Qt, QRectF, Signal, QSize, QTimer
@@ -519,6 +523,9 @@ def main(argv=None):
         arguments = arguments[1:]
 
     app = QApplication.instance() or QApplication(sys.argv[:1])
+    if _kimng_gui_trace_started is not None:
+        from kim_trace_qt import install_gui_trace
+        install_gui_trace(app, _kimng_gui_trace_started)
 
     previous_policy = app.quitOnLastWindowClosed()
     app.setQuitOnLastWindowClosed(False)

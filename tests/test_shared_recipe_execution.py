@@ -337,5 +337,36 @@ class SharedRecipeExecutionTests(unittest.TestCase):
                 )
 
 
+    def test_out_of_order_completion_retains_review_order(self):
+        worker = self.worker()
+        first = {
+            "source": self.files[0],
+            "ok": False,
+            "cancelled": True,
+        }
+        second = {
+            "source": self.files[1],
+            "ok": True,
+            "output": "/tmp/fixture-b.webp",
+        }
+
+        def run(*args, **kwargs):
+            progress = kwargs["progress"]
+            progress(second, 2, 2)
+            progress(first, 1, 2)
+            return [first, second]
+
+        with self.policies(), patch.object(
+            execution, "execute", side_effect=run
+        ):
+            worker.run()
+
+        self.assertEqual(
+            worker.results, [first, second]
+        )
+        self.assertTrue(worker.cancelled)
+        self.assertFalse(worker.error)
+
+
 if __name__ == "__main__":
     unittest.main()

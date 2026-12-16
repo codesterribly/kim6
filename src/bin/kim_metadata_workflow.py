@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
 """Own existing Strip Metadata and creator/copyright/usage review and execution."""
+
+from kim_settings_file import execution_trace_origin
+_kimng_gui_trace_started = execution_trace_origin()
+
 import argparse
 import os
 from pathlib import Path
@@ -610,6 +614,9 @@ def main(argv=None):
 
     args = parse_arguments(list(sys.argv[1:] if argv is None else argv))
     app = QApplication.instance() or QApplication(sys.argv[:1])
+    if _kimng_gui_trace_started is not None:
+        from kim_trace_qt import install_gui_trace
+        install_gui_trace(app, _kimng_gui_trace_started)
     try:
         return run(args)
     except (OSError, ValueError) as exc:

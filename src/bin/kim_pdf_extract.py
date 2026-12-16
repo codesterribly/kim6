@@ -1,6 +1,10 @@
 #!/usr/bin/env python3
 """KIMng PDF embedded-image extraction, reviewed and create-only."""
 
+from kim_settings_file import execution_trace_origin
+_kimng_gui_trace_started = execution_trace_origin()
+
+
 import os
 import re
 import shutil
@@ -859,6 +863,9 @@ def main():
     os.environ.pop("KIM_PSD_CACHE", None)
 
     app = QApplication(sys.argv)
+    if _kimng_gui_trace_started is not None:
+        from kim_trace_qt import install_gui_trace
+        install_gui_trace(app, _kimng_gui_trace_started)
 
     missing = [
         command for command in (

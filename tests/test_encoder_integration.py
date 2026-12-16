@@ -327,3 +327,102 @@ class Integration(unittest.TestCase):
             self.assertEqual(batch.failed, 1)
             self.assertIn('mode differs', batch.results[0].error)
             self.assertFalse(Path(plan['entries'][0]['target']).exists())
+
+    def opaque_jpeg(self, orientation=1):
+        import struct
+        source = self.root / 'camera.jpg'
+        magick('-size', '53x37', 'gradient:red-blue', '-profile', enc.find_srgb_profile(), source)
+        notes = b'UnknownMaker\0' + bytes(range(64))
+        exif = (b'Exif\0\0II*\0' + struct.pack('<IH', 8, 2)
+                + struct.pack('<HHII', 0x112, 3, 1, orientation)
+                + struct.pack('<HHII', 0x8769, 4, 1, 38)
+                + struct.pack('<IH', 0, 1)
+                + struct.pack('<HHII', 0x927c, 7, len(notes), 56)
+                + struct.pack('<I', 0) + notes)
+        data = source.read_bytes()
+        source.write_bytes(data[:2] + b'\xff\xe1' + struct.pack('>H', len(exif) + 2) + exif + data[2:])
+        return source
+
+    def test_reviewed_webp_preserves_opaque_exif(self):
+        from kim_metadata_reader import embedded_fields
+        from kim_review_classification import classify_row
+        source = self.opaque_jpeg()
+        before = snapshot(source)
+        for orient in (False, True):
+            steps = [dict(op='image.auto_orient', enabled=orient),
+                     dict(op='image.convert', format='webp', quality=95, webp_mode='auto'),
+                     dict(op='metadata.strip_all', enabled=False),
+                     dict(op='file.rename_output', pattern='{stem}_' + str(orient))]
+            definition = recipe(steps)
+            row, _ = recipes.inspect_review_source(definition, source)
+            self.assertFalse(row.problems, row.problems)
+            self.assertEqual(classify_row(row), 'Partial')
+            self.assertIn('Unrecognized MakerNotes', ' '.join(row.warnings))
+            approved = recipes.approve_rows(definition, [source], [row])
+            result = recipes.execute(definition, [source], approved_plan=approved)[0]
+            self.assertTrue(result['ok'], result)
+            target = Path(row.output)
+            enc.verify_still_container(target, source_token(target.stat()), 'WEBP', webp_mode='lossy')
+            def metadata(path):
+                return embedded_fields(path, ['-EXIF', '-ICC_Profile', '-b'], warnings=[])
+            self.assertTrue(metadata(source))
+            self.assertEqual(metadata(target), metadata(source))
+            self.assertEqual(snapshot(source), before)
+
+    def test_opaque_exif_never_bypasses_orientation_or_metadata_edits(self):
+        convert = dict(op='image.convert', format='webp', quality=95, webp_mode='auto')
+        source = self.opaque_jpeg(6)
+        before = snapshot(source)
+        # Convert alone retains orientation 6. Auto-orient requires a real edit.
+        preserved = self.run_recipe(source, [convert], 'retained')
+        from kim_recipe_image import inspect
+        self.assertEqual(inspect(preserved, output=True)[0]['Orientation'], 6)
+        row = recipes.preview(recipe([dict(op='image.auto_orient'), convert]), [source])[0]
+        self.assertIn('orientation', ' '.join(row.problems))
+        self.assertIsNone(row.approved)
+        self.assertEqual(snapshot(source), before)
+        source = self.opaque_jpeg()
+        row = recipes.preview(recipe([convert, dict(op='metadata.strip_all')]), [source])[0]
+        import json
+        self.assertFalse(row.problems)
+        state = json.loads(row.approved.state_json)
+        self.assertTrue(state['strip_all'])
+        self.assertFalse(state.get('direct_webp'))
+
+    def test_opaque_exif_webp_publication_guards(self):
+        from unittest.mock import patch
+        from kim_process import inspection_context
+        source = self.opaque_jpeg()
+        before = snapshot(source)
+        convert = dict(op='image.convert', format='webp', quality=95, webp_mode='auto')
+        definition = recipe([convert])
+        rows = recipes.preview(definition, [source])
+        approved = recipes.approve_rows(definition, [source], rows)
+        target = Path(rows[0].output)
+
+        def execute():
+            return recipes.execute(definition, [source], approved_plan=approved)[0]
+
+        convert['quality'] = 85
+        self.assertFalse(execute()['ok'])
+        convert['quality'] = 95
+        stages = []
+        with inspection_context(progress=stages.append,
+                                cancelled=lambda: 'Verifying output' in stages):
+            self.assertTrue(execute()['cancelled'])
+        self.assertFalse(target.exists())
+        encode = enc.encode_verified_conversion
+
+        def damaged(original, output, **kwargs):
+            encode(original, output, **kwargs)
+            data = output.read_bytes()
+            self.assertIn(b'UnknownMaker', data)
+            output.write_bytes(data.replace(b'UnknownMaker', b'ChangedMaker'))
+
+        with patch.object(enc, 'encode_verified_conversion', damaged):
+            self.assertIn('metadata differs', execute()['error'])
+        self.assertFalse(target.exists())
+        target.write_bytes(b'occupied')
+        self.assertFalse(execute()['ok'])
+        self.assertEqual(target.read_bytes(), b'occupied')
+        self.assertEqual(snapshot(source), before)

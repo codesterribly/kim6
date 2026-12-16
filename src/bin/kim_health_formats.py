@@ -7,7 +7,7 @@ import subprocess
 
 from pathlib import Path
 
-from kim_ui import tr
+from kim_translation import tr
 from kim_process import (
     ProcessCancelled,
     check_source,

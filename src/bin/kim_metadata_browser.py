@@ -1,6 +1,10 @@
 #!/usr/bin/env python3
 """Standalone, read-only KIMng Metadata Browser."""
 from __future__ import annotations
+
+from kim_settings_file import execution_trace_origin
+_kimng_gui_trace_started = execution_trace_origin()
+
 from kim_dialog_buttons import style_button, style_button_box
 
 import json
@@ -38,8 +42,7 @@ from kim_metadata_sources import (MetadataSourcePreferences, preferred_entry, so
     OverviewPreferences, OverviewField, OVERVIEW_DEFAULTS, PINNED_DEFAULTS, OVERVIEW_CATALOG)
 from kim_metadata_compare import compare_records, compare_overview_records, _entry_display, is_difference
 from kim_photo_selection import read_thumbnail
-from kim_preview import identity
-from kim_process import inspection_context
+from kim_process import identity, inspection_context
 from kim_metadata_gps_actions import (gps_field, is_gps_entry, entry_key, action_owner,
     add_field_controls, GPSActionDelegate, GPSField)
 
@@ -4801,6 +4804,9 @@ def main(argv=None):
     # thread and allows the worker's normal cancellation path to finish.
     signal.signal(signal.SIGINT, request_shutdown)
     app = QApplication(sys.argv[:1])
+    if _kimng_gui_trace_started is not None:
+        from kim_trace_qt import install_gui_trace
+        install_gui_trace(app, _kimng_gui_trace_started)
     app.setApplicationName("KIMng Metadata Browser")
     app.setOrganizationName("KIMng")
     window = MetadataBrowser(paths, start_compare=start_compare)

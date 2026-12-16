@@ -1,4 +1,8 @@
 """Shared job state and source-based diagnostic grouping, independent of Qt."""
+
+from kim_settings_file import execution_trace_origin
+_kimng_gui_trace_started = execution_trace_origin()
+
 from dataclasses import dataclass, field
 import os
 from pathlib import Path
@@ -17,7 +21,36 @@ class JobStatus:
     def start(self, source, index):
         self.source, self.index = str(source), index
 
+    def start_independent(self, source, index):
+        self.start(source, index)
+        self._active_sources[str(source)] = index
+
+        if len(self._active_sources) > 1:
+            self._concurrent = True
+
+    def finish_independent(self, result):
+        self.finish(result)
+        self._active_sources.pop(
+            str(result.get("source", "")), None
+        )
+
+        if self._active_sources:
+            self.source = next(iter(self._active_sources))
+            self.index = self._active_sources[self.source]
+        else:
+            self.source = ""
+
+    @property
+    def concurrent(self):
+        return self._concurrent
+
+    @property
+    def active_count(self):
+        return len(self._active_sources)
+
     def __post_init__(self):
+        self._active_sources = {}
+        self._concurrent = False
         self._succeeded = sum(r.get('ok', False) for r in self.results)
         self._cancelled = sum(r.get('cancelled', False) for r in self.results)
         self._skipped = sum(r.get('skipped', False) for r in self.results)
@@ -563,6 +596,9 @@ def publication_result(directory, action, outputs, status, graphical=None):
     ):
         from PySide6.QtWidgets import QApplication
         app = QApplication.instance() or QApplication([])
+        if _kimng_gui_trace_started is not None:
+            from kim_trace_qt import install_gui_trace
+            install_gui_trace(app, _kimng_gui_trace_started)
 
         count = len(outputs)
         noun = 'output' if count == 1 else 'outputs'
@@ -858,7 +894,27 @@ def create_job_progress_dialog(
             self.bar.setMaximum(max(1, job.total))
             self.bar.setValue(len(job.results))
 
-            if job.source:
+            if job.concurrent:
+                active = job.active_count
+
+                if active:
+                    noun = "image" if active == 1 else "images"
+                    self.setLabelText(
+                        f"Processing {active:,} {noun}"
+                        + (" concurrently" if active > 1 else "")
+                    )
+                else:
+                    self.setLabelText(
+                        f"{len(job.results):,} of "
+                        f"{job.total:,} images completed"
+                    )
+
+                self.label.setToolTip("")
+                self.source_directory.clear()
+                self.source_directory.setToolTip("")
+                self.source_directory.hide()
+
+            elif job.source:
                 source = Path(job.source)
 
                 self.setLabelText(
@@ -887,7 +943,12 @@ def create_job_progress_dialog(
             self.setStatusText(
                 'Cancelling current operation…'
                 if job.cancelling
-                else job.stage
+                else (
+                    f"{len(job.results):,} of "
+                    f"{job.total:,} images completed"
+                    if job.concurrent
+                    else job.stage
+                )
             )
 
             for key, value in (

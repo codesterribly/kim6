@@ -1,5 +1,9 @@
 """Native progress controller for reviewed filename operations."""
 
+from kim_settings_file import execution_trace_origin
+_kimng_gui_trace_started = execution_trace_origin()
+
+
 from kim_file_copy import execute_reviewed_copies
 
 def run_interactive_copies(
@@ -26,6 +30,9 @@ def run_interactive_copies(
 
     if app is None:
         app = QApplication([])
+        if _kimng_gui_trace_started is not None:
+            from kim_trace_qt import install_gui_trace
+            install_gui_trace(app, _kimng_gui_trace_started)
 
     action = (
         "Rename original images"

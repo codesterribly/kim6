@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
 """Reusable recipe manager/builder widget and independent Dolphin launcher."""
+
+from kim_settings_file import execution_trace_origin
+_kimng_gui_trace_started = execution_trace_origin()
+
 from kim_dialog_buttons import style_button, style_button_box
 import copy
 import os
@@ -5174,6 +5178,9 @@ def make_editor_dialog(parent=None, from_run=False, files=(), recipe=None, repai
 
 def launch(files=()):
     app = QApplication.instance() or QApplication(sys.argv[:1])
+    if _kimng_gui_trace_started is not None:
+        from kim_trace_qt import install_gui_trace
+        install_gui_trace(app, _kimng_gui_trace_started)
     try:
         dialog = make_editor_dialog(files=files)
     except (OSError, RecipeError) as exc:

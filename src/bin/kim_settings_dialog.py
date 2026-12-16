@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
 """KIMng persistent settings and About dialog."""
+
+from kim_settings_file import execution_trace_origin
+_kimng_gui_trace_started = execution_trace_origin()
+
 from kim_dialog_buttons import style_button_box
 from kim_settings_reporting import (
     diagnostic_sections, format_support_report, render_system_information,
@@ -823,6 +827,7 @@ DEFAULTS = {
     **WORKFLOW_PLANNING_DEFAULTS,
     **PROCESSING_DEFAULTS,
     "KIM_CHECKPOINT_RETENTION": "20",
+    "KIM_EXECUTION_TRACE": "no",
     "KIM_POLICY": "prompt",
     DESTINATION_MODE_KEY: "source",
     DESTINATION_FOLDER_KEY: "",
@@ -974,6 +979,7 @@ def validated_setting(key, value):
         "KIM_COMPLETION_NOTIFY": {"always", "inactive", "never"},
         "KIM_COMPLETION_OPEN_OUTPUT": {"yes", "no"},
         "KIM_COMPLETION_SOUND": {"yes", "no"},
+        "KIM_EXECUTION_TRACE": {"yes", "no"},
         "KIM_AFTER_REPORT_MODE": {"always", "issues", "never"},
         "KIM_AFTER_REPORT_DESTINATIONS": {"yes", "no"},
         "KIM_AFTER_REPORT_DETAILS": {"yes", "no"},
@@ -1701,6 +1707,7 @@ class ConfigurationCheckpoints:
             DESTINATION_FOLDER_KEY,
             COPYRIGHT_PROFILE_KEY,
             "KIM_CHECKPOINT_RETENTION",
+            "KIM_EXECUTION_TRACE",
             "KIM_AFTER_REPORT_MODE",
             "KIM_AFTER_REPORT_DESTINATIONS",
             "KIM_AFTER_REPORT_DETAILS",
@@ -8781,6 +8788,146 @@ def create_dialog(about_path, path=None, metadata_preferences=None):
 
     system_tab = SystemInformationTab(path)
 
+    trace_group = QGroupBox("Performance diagnostics")
+    trace_layout = QVBoxLayout(trace_group)
+
+    trace_enabled = QCheckBox("Enable execution tracing")
+    trace_enabled.setChecked(
+        values["KIM_EXECUTION_TRACE"] == "yes"
+    )
+    trace_enabled.setAccessibleName(
+        "Enable execution tracing"
+    )
+
+    trace_description = QLabel(
+        "Collect subprocess timings, execution stages, worker activity, "
+        "cache statistics and resource usage. Reports exclude image "
+        "filenames, command arguments and private metadata. "
+        "Changes apply to newly opened KIMng operations."
+    )
+    trace_description.setWordWrap(True)
+
+    trace_layout.addWidget(trace_enabled)
+    trace_layout.addWidget(trace_description)
+
+    trace_override = os.environ.get("KIMNG_TRACE")
+
+    if trace_override is not None:
+        override_label = QLabel(
+            "Environment override: tracing "
+            + ("enabled" if trace_override == "1" else "disabled")
+            + " for this process."
+        )
+        override_label.setWordWrap(True)
+        trace_layout.addWidget(override_label)
+
+    trace_buttons = QHBoxLayout()
+
+    trace_open = QPushButton("Open trace directory")
+    trace_open.setIcon(
+        QIcon.fromTheme("folder-open")
+    )
+
+    def open_trace_directory():
+        try:
+            from kim_trace import report_directory
+
+            directory = report_directory()
+
+            if not QDesktopServices.openUrl(
+                QUrl.fromLocalFile(str(directory))
+            ):
+                raise OSError("Cannot open trace directory")
+
+        except (OSError, ValueError):
+            QMessageBox.warning(
+                dialog,
+                "Performance diagnostics",
+                "The private trace directory could not be opened.",
+            )
+
+    trace_open.clicked.connect(open_trace_directory)
+
+    trace_latest = QPushButton("Open latest report")
+    trace_latest.setIcon(
+        QIcon.fromTheme("document-open")
+    )
+
+    def open_latest_trace():
+        try:
+            from kim_trace import latest_report
+
+            report = latest_report()
+
+            if report is None:
+                QMessageBox.information(
+                    dialog,
+                    "Performance diagnostics",
+                    "No completed performance reports are available.",
+                )
+                return
+
+            if not QDesktopServices.openUrl(
+                QUrl.fromLocalFile(str(report))
+            ):
+                raise OSError("Cannot open performance report")
+
+        except (OSError, ValueError):
+            QMessageBox.warning(
+                dialog,
+                "Performance diagnostics",
+                "The performance report could not be opened.",
+            )
+
+    trace_latest.clicked.connect(open_latest_trace)
+
+    trace_clear = QPushButton("Clear completed reports")
+    trace_clear.setIcon(
+        QIcon.fromTheme("edit-delete")
+    )
+
+    def clear_completed_traces():
+        answer = QMessageBox.question(
+            dialog,
+            "Clear performance reports",
+            "Delete all completed KIMng performance reports? "
+            "Incomplete reports and unrelated files will remain untouched.",
+            QMessageBox.StandardButton.Yes
+            | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+
+        try:
+            from kim_trace import prune_reports
+
+            removed = prune_reports(keep=0)
+
+            QMessageBox.information(
+                dialog,
+                "Performance diagnostics",
+                f"Removed {removed} completed performance reports.",
+            )
+
+        except (OSError, ValueError):
+            QMessageBox.warning(
+                dialog,
+                "Performance diagnostics",
+                "Performance reports could not be safely cleared.",
+            )
+
+    trace_clear.clicked.connect(clear_completed_traces)
+
+    trace_buttons.addWidget(trace_latest)
+    trace_buttons.addWidget(trace_open)
+    trace_buttons.addWidget(trace_clear)
+    trace_buttons.addStretch(1)
+    trace_layout.addLayout(trace_buttons)
+
+    system_tab.layout().addWidget(trace_group)
+
     health_cache_group = system_tab.create_health_cache_group()
     system_tab.layout().addWidget(health_cache_group)
 
@@ -9180,6 +9327,10 @@ def create_dialog(about_path, path=None, metadata_preferences=None):
     for register, args in (
         (register_form_setting, (location_tab, location_form, location_units, 'Image location units', 'gps coordinates geographic metric imperial distance')),
         (register_setting, (location_tab, online_maps, online_maps.text(), 'gps maps online offline openstreetmap privacy tiles')),
+        (register_setting, (system_tab, trace_enabled, 'Enable execution tracing', 'performance profiling diagnostics timing subprocess worker cache bottleneck')),
+        (register_setting, (system_tab, trace_open, 'Open trace directory', 'performance report JSON timeline diagnostics')),
+        (register_setting, (system_tab, trace_latest, 'Open latest report', 'performance profiling diagnostics timings')),
+        (register_setting, (system_tab, trace_clear, 'Clear completed reports', 'performance diagnostics cleanup retention')),
         (register_setting, (system_tab, system_tab.information, 'System information', 'installation dependency version codec format capability python qt pyside imagemagick exiftool ffmpeg jpeg xl dolphin registration diagnostics disk space')),
         (register_setting, (system_tab, system_tab.copy_button, 'Copy to Clipboard', 'plaintext text copy clipboard system diagnostics hdr gain map motion photo jpeg xl heic specialized capabilities preservation gif apng svg pdf')),
         (register_setting, (system_tab, system_tab.report_button, 'Support report', 'diagnostics copy save export report troubleshooting privacy')),
@@ -9797,6 +9948,7 @@ def create_dialog(about_path, path=None, metadata_preferences=None):
     outer.addLayout(footer)
 
     preference_controls = {
+        "KIM_EXECUTION_TRACE": trace_enabled,
         "KIM_CHECKPOINT_RETENTION": restoration_tab.retention,
         "KIM_POLICY": policy,
         DESTINATION_MODE_KEY: destination_mode,
@@ -9859,6 +10011,8 @@ def create_dialog(about_path, path=None, metadata_preferences=None):
                 "KIM_NAME_AFFIX_POSITION",
                 *affix_widgets,
             )
+        elif page is system_tab:
+            keys = ("KIM_EXECUTION_TRACE",)
         elif page is completion_tab:
             keys = (
                 "KIM_AFTER_REPORT_MODE",
@@ -10266,6 +10420,7 @@ def create_dialog(about_path, path=None, metadata_preferences=None):
         COPYRIGHT_PROFILE_KEY: "Copyright profiles",
         PRIVACY_PROFILE_KEY: "Metadata privacy profiles",
         "KIM_CHECKPOINT_RETENTION": "Automatic checkpoint retention",
+        "KIM_EXECUTION_TRACE": "Enable execution tracing",
         "KIM_POLICY": "Output policy",
         "KIM_NAME_AFFIX_POSITION": "Filename label position",
         "KIM_LOCATION_UNITS": "Location units",
@@ -10513,6 +10668,10 @@ def create_dialog(about_path, path=None, metadata_preferences=None):
         proposed.setdefault(
             "KIM_CHECKPOINT_RETENTION",
             current["KIM_CHECKPOINT_RETENTION"],
+        )
+        proposed.setdefault(
+            "KIM_EXECUTION_TRACE",
+            current["KIM_EXECUTION_TRACE"],
         )
 
         # Historical checkpoints may lack After Report
@@ -11516,6 +11675,9 @@ def main():
         return 2
 
     app = QApplication(sys.argv)
+    if _kimng_gui_trace_started is not None:
+        from kim_trace_qt import install_gui_trace
+        install_gui_trace(app, _kimng_gui_trace_started)
     try:
         dialog = create_dialog(sys.argv[1])
     except (OSError, ValueError, RuntimeError) as error:

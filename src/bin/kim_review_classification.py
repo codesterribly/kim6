@@ -4,13 +4,9 @@ Presentation classification only. Does not authorize publication,
 change approval plans, or suppress validation failures.
 """
 
-from collections import Counter
-
 FULL = "Ready"
 PARTIAL = "Partial"
 BLOCKED = "Blocked"
-
-PRESERVATION_CLASSES = (FULL, PARTIAL, BLOCKED)
 
 
 def classify_row(row):
@@ -30,15 +26,3 @@ def classify_row(row):
         return PARTIAL
 
     return FULL
-
-
-def classification_counts(rows):
-    counts = Counter({name: 0 for name in PRESERVATION_CLASSES})
-
-    for row in rows:
-        classification = classify_row(row)
-
-        if classification is not None:
-            counts[classification] += 1
-
-    return counts

@@ -13,7 +13,7 @@ from PySide6.QtWidgets import (
     QLineEdit, QPushButton,
 )
 
-from kim_ui import tr
+from kim_translation import tr
 from kim_create_dialog import (
     CreationImages,
     OrderedImageDialog,

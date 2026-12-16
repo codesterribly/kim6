@@ -61,6 +61,7 @@ src/bin/kim_rename.py|bin/kim_rename.py|0644
 src/bin/kim_preview.py|bin/kim_preview.py|0644
 src/bin/kim_filename.py|bin/kim_filename.py|0644
 src/bin/kim_ui.py|bin/kim_ui.py|0644
+src/bin/kim_translation.py|bin/kim_translation.py|0644
 src/bin/kim_date_tools.py|bin/kim_date_tools.py|0644
 src/bin/kim_date_dialog.py|bin/kim_date_dialog.py|0644
 src/bin/kim_date_execution.py|bin/kim_date_execution.py|0644
@@ -184,6 +185,8 @@ docs/reference/LICENSE.html|docs/reference/LICENSE.html|0644
 docs/reference/README.html|docs/reference/README.html|0644
 docs/reference/RECIPES.html|docs/reference/RECIPES.html|0644
 src/bin/kim_process.py|bin/kim_process.py|0644
+src/bin/kim_trace.py|bin/kim_trace.py|0644
+src/bin/kim_trace_qt.py|bin/kim_trace_qt.py|0644
 src/bin/kim_settings_file.py|bin/kim_settings_file.py|0644
 docs/images/screenshots/01-main-menu.png|docs/images/screenshots/01-main-menu.png|0644
 docs/images/screenshots/02-convert-compress.png|docs/images/screenshots/02-convert-compress.png|0644

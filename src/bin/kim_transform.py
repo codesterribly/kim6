@@ -7,6 +7,10 @@ create-only reviewed execution via kim_image_encoding.execute_reviewed_image_bat
 """
 from __future__ import annotations
 
+from kim_settings_file import execution_trace_origin
+_kimng_gui_trace_started = execution_trace_origin()
+
+
 import os
 from pathlib import Path
 import sys
@@ -177,6 +181,9 @@ def run_transform_controller(argv: list[str]) -> int:
     from kim_action_dialog import flip_output_review, run_rotate_batch_workflow
 
     _app = QApplication.instance() or QApplication(sys.argv[:1])
+    if _kimng_gui_trace_started is not None:
+        from kim_trace_qt import install_gui_trace
+        install_gui_trace(_app, _kimng_gui_trace_started)
 
     if req["mode"] == "rotate":
         try:

@@ -1,4 +1,8 @@
 """Local image selection and bounded, orientation-aware read-only previews."""
+
+from kim_settings_file import execution_trace_origin
+_kimng_gui_trace_started = execution_trace_origin()
+
 from kim_dialog_buttons import style_button_box
 from collections import Counter, OrderedDict
 import os
@@ -1367,6 +1371,9 @@ def main():
     parser.add_argument('--directory', default='')
     args = parser.parse_args()
     app = QApplication(sys.argv[:1])
+    if _kimng_gui_trace_started is not None:
+        from kim_trace_qt import install_gui_trace
+        install_gui_trace(app, _kimng_gui_trace_started)
     paths = choose_images(directory=args.directory, title=args.title,
                           extensions=CREATE_IMAGE_EXTENSIONS)
     if not paths:

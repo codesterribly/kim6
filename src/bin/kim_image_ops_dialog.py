@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
 """Shared visual controls for standalone and Recipe crop / visible overlays."""
+
+from kim_settings_file import execution_trace_origin
+_kimng_gui_trace_started = execution_trace_origin()
+
 from kim_dialog_buttons import (
     configure_review_button,
     style_button,
@@ -1513,6 +1517,9 @@ def main():
     parser.add_argument('operation', choices=('crop', 'overlay')); parser.add_argument('files', nargs='+')
     args = parser.parse_args()
     app = QApplication.instance() or QApplication(sys.argv[:1])
+    if _kimng_gui_trace_started is not None:
+        from kim_trace_qt import install_gui_trace
+        install_gui_trace(app, _kimng_gui_trace_started)
     defaults = CROP_DEFAULTS if args.operation == 'crop' else OVERLAY_DEFAULTS
     try:
         from kim_diagnostics import require_action_dependencies

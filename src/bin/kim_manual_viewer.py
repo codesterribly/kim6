@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
 """Display the installed KIMng HTML User Guide in a standalone Qt window."""
+
+from kim_settings_file import execution_trace_origin
+_kimng_gui_trace_started = execution_trace_origin()
+
 from kim_dialog_buttons import style_button, style_button_box
 
 import sys
@@ -96,6 +100,9 @@ def main():
         return 1
 
     app = QApplication(sys.argv)
+    if _kimng_gui_trace_started is not None:
+        from kim_trace_qt import install_gui_trace
+        install_gui_trace(app, _kimng_gui_trace_started)
     url = QUrl.fromLocalFile(str(manual))
 
     try:

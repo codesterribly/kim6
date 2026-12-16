@@ -66,7 +66,7 @@ print(json.dumps([doc]))
         preferences = patch('kim_metadata_browser.QSettings', return_value=settings)
         preferences.start()
         self.addCleanup(preferences.stop)
-        shared_preferences = patch('kim_metadata_sources.QSettings', return_value=settings)
+        shared_preferences = patch('kim_metadata_sources._metadata_settings', return_value=settings)
         shared_preferences.start()
         self.addCleanup(shared_preferences.stop)
         self.windows = []

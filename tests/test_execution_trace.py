@@ -1,0 +1,429 @@
+"""Shared trace coverage and privacy regression tests."""
+
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+
+
+class ExecutionTraceTests(unittest.TestCase):
+
+    def run_python(self, code, directory, enabled=True):
+        env = dict(
+            os.environ,
+            XDG_STATE_HOME=str(directory),
+            KIMNG_TRACE="1" if enabled else "0",
+        )
+
+        return subprocess.run(
+            [sys.executable, "-c", code],
+            env=env,
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+
+    def test_disabled_tracing_preserves_original_functions(self):
+        with tempfile.TemporaryDirectory() as directory:
+            self.run_python("""
+import kim_process
+import sys
+
+assert "kim_trace" not in sys.modules
+assert not hasattr(kim_process.run_process, "__wrapped__")
+assert not hasattr(
+    kim_process.run_bounded_process, "__wrapped__"
+)
+""", directory, enabled=False)
+
+            self.assertFalse(list(Path(directory).rglob("*")))
+
+    def test_counts_and_privacy(self):
+        with tempfile.TemporaryDirectory() as directory:
+            self.run_python("""
+import sys
+from kim_process import (
+    run_process, run_bounded_process, stage,
+)
+
+stage("Encoding /private/secret-image.jpg")
+
+assert run_process(
+    [sys.executable, "-c", "print('private-token')"]
+).returncode == 0
+
+stage("Verifying output")
+
+assert run_bounded_process(
+    [sys.executable, "-c", "print('verified')"],
+    limit=4096,
+).returncode == 0
+""", directory)
+
+            reports = list(Path(directory).rglob("report.json"))
+
+            self.assertEqual(len(reports), 1)
+
+            report = reports[0]
+            content = report.read_text()
+            data = json.loads(content)
+
+            self.assertEqual(data["subprocess_count"], 2)
+            self.assertEqual(len(data["traceEvents"]), 2)
+            self.assertNotIn("private-token", content)
+            self.assertNotIn("secret-image.jpg", content)
+            self.assertNotIn("print(", content)
+
+            self.assertEqual(
+                report.stat().st_mode & 0o777, 0o600
+            )
+            self.assertEqual(
+                report.parent.stat().st_mode & 0o777, 0o700
+            )
+
+            self.assertTrue(
+                (report.parent / "timeline.json").is_file()
+            )
+
+    def test_bounded_events_keep_complete_aggregates(self):
+        with tempfile.TemporaryDirectory() as directory:
+            self.run_python("""
+import kim_trace as trace
+
+trace.MAX_EVENTS = 3
+
+for _ in range(100):
+    trace.end_process(trace.begin_process(["magick"]))
+
+data = trace.snapshot()
+
+assert data["subprocess_count"] == 100
+assert len(data["traceEvents"]) == 3
+assert data["dropped_detail_events"] == 97
+""", directory)
+
+    def test_failed_and_timed_out_subprocesses(self):
+        with tempfile.TemporaryDirectory() as directory:
+            self.run_python("""
+import subprocess
+import sys
+from kim_process import run_process
+import kim_trace
+
+result = run_process(
+    [sys.executable, "-c", "raise SystemExit(7)"]
+)
+
+assert result.returncode == 7
+
+try:
+    run_process(
+        [sys.executable, "-c", "import time; time.sleep(5)"],
+        timeout=0.1,
+    )
+except subprocess.TimeoutExpired:
+    pass
+else:
+    raise AssertionError("Timeout did not propagate")
+
+data = kim_trace.snapshot()
+
+assert data["subprocess_count"] == 2
+assert {
+    row["outcome"] for row in data["aggregates"]
+} == {"failed", "timeout"}
+""", directory)
+
+
+    def test_internal_spans_counters_and_resources(self):
+        with tempfile.TemporaryDirectory() as directory:
+            self.run_python("""
+import concurrent.futures
+import time
+import kim_trace as trace
+
+@trace.timed_span("inspection.worker")
+def inspect_fixture():
+    trace.count_event("cache.original.hit")
+    time.sleep(0.001)
+
+with concurrent.futures.ThreadPoolExecutor(
+    max_workers=4
+) as executor:
+    list(executor.map(
+        lambda _: inspect_fixture(),
+        range(100),
+    ))
+
+trace.count_event("private/unapproved/filename")
+trace.set_stage("Encoding /private/fixture.jpg")
+trace.set_stage("Verifying /private/fixture.jpg")
+
+data = trace.snapshot()
+
+assert data["counters"] == {"cache.original.hit": 100}
+assert data["internal_spans"][0]["count"] == 100
+assert data["internal_spans"][0]["name"] == "inspection.worker"
+assert data["subprocess_count"] == 0
+assert data["stage_intervals"][0]["stage"] == "Encoding"
+assert data["resources"]["process_peak_rss_kib"] > 0
+""", directory)
+
+            report = next(Path(directory).rglob("report.json"))
+            data = json.loads(report.read_text())
+
+            self.assertEqual(
+                data["counters"]["cache.original.hit"], 100
+            )
+            self.assertNotIn("fixture.jpg", report.read_text())
+            self.assertNotIn("/private/", report.read_text())
+
+    def test_disabled_spans_preserve_original_callable(self):
+        with tempfile.TemporaryDirectory() as directory:
+            self.run_python("""
+import sys
+from kim_process import trace_span, trace_count
+
+def fixture():
+    return 42
+
+assert trace_span("inspection.worker")(fixture) is fixture
+assert "kim_trace" not in sys.modules
+
+trace_count("cache.original.hit")
+assert fixture() == 42
+""", directory, enabled=False)
+
+            self.assertFalse(list(Path(directory).rglob("*")))
+
+
+    def test_persistent_activation_and_environment_precedence(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            config = root / "config" / "kimng"
+            config.mkdir(parents=True)
+
+            settings = config / "settings.conf"
+
+            env = dict(
+                os.environ,
+                XDG_CONFIG_HOME=str(root / "config"),
+                XDG_STATE_HOME=str(root / "state"),
+            )
+
+            env.pop("KIMNG_TRACE", None)
+            env.pop("KIM_EXECUTION_TRACE", None)
+
+            cases = (
+                ("no", None, False),
+                ("yes", None, True),
+                ("yes", "0", False),
+                ("no", "1", True),
+                ("invalid", None, False),
+            )
+
+            for saved, override, expected in cases:
+                with self.subTest(saved=saved, override=override):
+                    settings.write_text(
+                        f"KIM_EXECUTION_TRACE={saved}\n"
+                    )
+
+                    current = dict(env)
+
+                    if override is not None:
+                        current["KIMNG_TRACE"] = override
+
+                    subprocess.run(
+                        [
+                            sys.executable,
+                            "-c",
+                            "import kim_process, sys; "
+                            f"assert kim_process._TRACE_ENABLED is {expected!r}; "
+                            f"assert ('kim_trace' in sys.modules) is {expected!r}",
+                        ],
+                        env=current,
+                        check=True,
+                        capture_output=True,
+                    )
+
+    def test_persistent_activation_generates_report(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            config = root / "config" / "kimng"
+            config.mkdir(parents=True)
+
+            (config / "settings.conf").write_text(
+                "KIM_EXECUTION_TRACE=yes\n"
+            )
+
+            env = dict(
+                os.environ,
+                XDG_CONFIG_HOME=str(root / "config"),
+                XDG_STATE_HOME=str(root / "state"),
+            )
+
+            env.pop("KIMNG_TRACE", None)
+            env.pop("KIM_EXECUTION_TRACE", None)
+
+            subprocess.run(
+                [
+                    sys.executable,
+                    "-c",
+                    "from kim_process import run_process; "
+                    "import sys; "
+                    "assert run_process([sys.executable, '-c', "
+                    "'pass']).returncode == 0",
+                ],
+                env=env,
+                check=True,
+                capture_output=True,
+            )
+
+            reports = list(
+                (root / "state").rglob("report.json")
+            )
+
+            self.assertEqual(len(reports), 1)
+
+            self.assertEqual(
+                json.loads(
+                    reports[0].read_text()
+                )["subprocess_count"],
+                1,
+            )
+
+
+    def test_report_retention_and_safe_cleanup(self):
+        with tempfile.TemporaryDirectory() as directory:
+            self.run_python("""
+import os
+from pathlib import Path
+import kim_trace as trace
+
+root = trace.report_directory()
+
+def fixture(name, completed=True):
+    path = root / name
+    path.mkdir(mode=0o700)
+
+    names = {
+        "report.txt", "report.json", "timeline.json"
+    }
+
+    if completed:
+        names.add("complete")
+
+    for name in names:
+        fd = os.open(
+            path / name,
+            os.O_WRONLY | os.O_CREAT | os.O_EXCL,
+            0o600,
+        )
+        os.close(fd)
+
+    return path
+
+old = fixture("trace-old")
+new = fixture("trace-new")
+incomplete = fixture("trace-incomplete", False)
+unexpected = fixture("trace-unexpected")
+
+(unexpected / "unrelated.txt").write_text("preserve")
+
+external = root / "unrelated"
+external.mkdir()
+
+linked = root / "trace-symlink"
+linked.symlink_to(external, target_is_directory=True)
+
+os.utime(old / "complete", ns=(1, 1))
+os.utime(new / "complete", ns=(2, 2))
+
+assert trace.latest_report() == new / "report.txt"
+assert trace.prune_reports(keep=1) == 1
+assert not old.exists()
+assert new.exists()
+
+assert trace.prune_reports(keep=0) == 1
+assert not new.exists()
+
+assert incomplete.exists()
+assert unexpected.exists()
+assert external.exists()
+assert linked.is_symlink()
+assert (unexpected / "unrelated.txt").read_text() == "preserve"
+""", directory)
+
+    def test_report_application_privacy(self):
+        with tempfile.TemporaryDirectory() as directory:
+            self.run_python("""
+import sys
+import kim_trace as trace
+
+sys.argv[0] = "/private/location/kim_recipe_run.py"
+assert trace.application_name() == "kim_recipe_run"
+
+sys.argv[0] = "/private/location/private_filename.py"
+assert trace.application_name() == "unknown"
+
+trace.end_process(trace.begin_process(["magick"]))
+""", directory)
+
+            report = next(
+                Path(directory).rglob("report.json")
+            )
+
+            content = report.read_text()
+
+            self.assertNotIn("private_filename", content)
+            self.assertNotIn("/private/location", content)
+
+            self.assertEqual(
+                json.loads(content)["application"],
+                "unknown",
+            )
+
+            self.assertTrue(
+                (report.parent / "complete").is_file()
+            )
+
+
+    def test_activation_snapshot_is_shared(self):
+        with tempfile.TemporaryDirectory() as directory:
+            self.run_python("""
+import os
+import kim_settings_file as settings
+
+assert settings.execution_tracing_enabled()
+
+origin = settings.execution_trace_origin()
+assert origin is not None
+
+os.environ["KIMNG_TRACE"] = "0"
+
+assert settings.execution_tracing_enabled()
+assert settings.execution_trace_origin() == origin
+
+import kim_process
+import kim_trace
+
+assert kim_process._TRACE_ENABLED
+assert kim_trace.ENABLED
+
+kim_trace.record_interval(
+    "gui.application_ready",
+    origin,
+)
+
+assert all(
+    event["ts"] >= 0
+    for event in kim_trace.snapshot()["traceEvents"]
+)
+""", directory)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,4 +1,8 @@
 """Dolphin-selected extension inspection and reviewed copy planning."""
+
+from kim_settings_file import execution_trace_origin
+_kimng_gui_trace_started = execution_trace_origin()
+
 from kim_dialog_buttons import style_button, style_button_box
 import os
 from pathlib import Path
@@ -7,7 +11,7 @@ import sys
 
 from kim_annotations import identity
 from kim_process import inspection_context
-from kim_ui import tr
+from kim_translation import tr
 from kim_health_formats import inspect_extended_structure
 from kim_health_sidecars import SidecarInventory, inspect_sidecars
 
@@ -448,6 +452,7 @@ def available_report_path(directory, suffix=".csv"):
 
 
 from kim_health_findings import group_health_findings, summarize_health_checks
+from kim_selection import selected_sources
 
 
 CORRECTABLE_SUFFIXES = frozenset({
@@ -632,38 +637,6 @@ def build_extension_plan(rows, directory=""):
     return plan
 
 
-def selected_sources(inputs):
-    """Resolve only the selection supplied by Dolphin.
-
-    Explicitly selected directories may be inspected nonrecursively.
-    No internal source selection or directory navigation is provided.
-    """
-    seen = set()
-
-    for raw in inputs:
-        path = Path(os.path.abspath(raw))
-
-        if path.is_symlink():
-            continue
-
-        if path.is_dir():
-            with os.scandir(path) as entries:
-                for entry in entries:
-                    if entry.is_symlink():
-                        continue
-
-                    if not entry.is_file(follow_symlinks=False):
-                        continue
-
-                    candidate = entry.path
-
-                    if candidate not in seen:
-                        seen.add(candidate)
-                        yield candidate, True
-
-        elif str(path) not in seen:
-            seen.add(str(path))
-            yield str(path), False
 
 
 def review_extensions(parent, rows, directory=""):
@@ -5319,6 +5292,9 @@ def run_selection(inputs, *, integrity=True):
                 event.accept()
 
     app = QApplication.instance() or QApplication(sys.argv[:1])
+    if _kimng_gui_trace_started is not None:
+        from kim_trace_qt import install_gui_trace
+        install_gui_trace(app, _kimng_gui_trace_started)
 
     import shiboken6
 

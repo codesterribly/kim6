@@ -8,6 +8,10 @@ shared kim_image_encoding.execute_reviewed_image_batch engine.
 """
 from __future__ import annotations
 
+from kim_settings_file import execution_trace_origin
+_kimng_gui_trace_started = execution_trace_origin()
+
+
 import os
 from pathlib import Path
 import re
@@ -264,6 +268,9 @@ def run_resize_controller(argv: list[str]) -> int:
     from kim_action_dialog import resize_output_review
 
     _app = QApplication.instance() or QApplication(sys.argv[:1])
+    if _kimng_gui_trace_started is not None:
+        from kim_trace_qt import install_gui_trace
+        install_gui_trace(_app, _kimng_gui_trace_started)
 
     from kim_settings_file import read_processing_preferences
 

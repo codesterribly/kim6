@@ -8,6 +8,10 @@ still conversions and qualified specialized conversions.
 """
 from __future__ import annotations
 
+from kim_settings_file import execution_trace_origin
+_kimng_gui_trace_started = execution_trace_origin()
+
+
 import os
 from pathlib import Path
 import re
@@ -384,6 +388,9 @@ def run_convert_controller(argv: list[str]) -> int:
     from kim_action_dialog import run_convert_workflow
 
     _app = QApplication.instance() or QApplication(sys.argv[:1])
+    if _kimng_gui_trace_started is not None:
+        from kim_trace_qt import install_gui_trace
+        install_gui_trace(_app, _kimng_gui_trace_started)
     _, _, PreviewDialog = qt_classes()
 
     approved_plan: dict | None = None

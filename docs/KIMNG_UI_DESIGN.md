@@ -2318,3 +2318,38 @@ disclosure of private coordinates, filenames, dates or GPX tracks.
 Successful website publication follows the shared After Report and
 completion preferences. Opening a published directory uses the
 existing file-manager behavior.
+
+
+## Performance diagnostics
+
+- Performance diagnostics belong under System information
+  in Settings.
+- Execution tracing is opt-in. Explain that saved changes
+  apply to newly opened KIMng operations.
+- Provide direct access to the latest completed report and
+  its containing directory.
+- Explicit confirmation is required before clearing
+  completed reports. Do not remove unrelated files or
+  incomplete reports.
+- Diagnostic reports MUST distinguish observed intervals,
+  cumulative operation time and elapsed time. Do not imply
+  that concurrent operations execute sequentially.
+- Report contents MUST exclude private image and widget data.
+  Diagnostics MUST NOT require changes to processing settings,
+  source images, reviewed plans or publication destinations.
+
+## Concurrent execution progress
+
+- Concurrent derivative execution MUST distinguish active
+  images from completed images.
+- Display the number of actively processing images rather
+  than presenting the most recently admitted image as the
+  sole current operation.
+- Overall progress MUST advance from terminal result counts,
+  not reviewed selection indices or worker admission order.
+- Sequential execution retains individual image and source
+  directory presentation.
+- Concurrent completion order MUST NOT change the association
+  between an image and its final status.
+- Cancellation MUST preserve accurate accounting of published,
+  cancelled, failed and unscheduled images.

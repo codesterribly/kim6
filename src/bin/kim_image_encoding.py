@@ -1,5 +1,9 @@
 """ImageMagick format and encoding contracts, with no process or UI policy."""
 
+from kim_settings_file import execution_trace_origin
+_kimng_gui_trace_started = execution_trace_origin()
+
+
 from fnmatch import fnmatchcase
 from functools import cache
 from pathlib import Path
@@ -3683,6 +3687,137 @@ def webp_payload_mode(mode, quality):
     return mode
 
 
+
+def _opaque_png_sample_digest(source, identity):
+    """Derive exact alpha samples for a qualified opaque still PNG.
+
+    Unknown formats, alpha-bearing PNGs and transparency chunks
+    retain the ordinary decoded-sample verification path.
+    """
+    import hashlib
+    import os
+
+    from kim_process import (
+        check_source,
+        checkpoint,
+        open_inspection_fd,
+        png_review_features,
+        source_token,
+    )
+
+    check_source(source, identity)
+    fd = open_inspection_fd(source)
+
+    try:
+        if source_token(os.fstat(fd)) != tuple(identity):
+            raise ValueError("Image changed before alpha verification.")
+
+        header = os.pread(fd, 33, 0)
+
+        if (
+            len(header) != 33
+            or header[:8] != b"\x89PNG\r\n\x1a\n"
+            or header[8:12] != b"\x00\x00\x00\x0d"
+            or header[12:16] != b"IHDR"
+        ):
+            return None
+
+        width = int.from_bytes(header[16:20], "big")
+        height = int.from_bytes(header[20:24], "big")
+        depth = header[24]
+        color_type = header[25]
+
+        # Only ordinary grayscale, RGB or indexed PNGs can
+        # establish opacity without decoding an alpha plane.
+        if (
+            width <= 0
+            or height <= 0
+            or width * height > 250_000_000
+            or color_type not in (0, 2, 3)
+            or depth not in {
+                0: (1, 2, 4, 8, 16),
+                2: (8, 16),
+                3: (1, 2, 4, 8),
+            }[color_type]
+            or header[26:28] != b"\x00\x00"
+            or header[28] not in (0, 1)
+        ):
+            return None
+
+        animated, transparent = png_review_features(fd)
+
+        if animated or transparent:
+            return None
+
+        if source_token(os.fstat(fd)) != tuple(identity):
+            raise ValueError("PNG changed during alpha verification.")
+
+    finally:
+        os.close(fd)
+
+    check_source(source, identity)
+
+    expected = _opaque_alpha_digest(width, height)
+    check_source(source, identity)
+
+    return expected
+
+
+def _opaque_alpha_digest(width, height):
+    """Exact 8-bit opaque alpha samples for qualified geometry."""
+    import hashlib
+    from kim_process import checkpoint
+
+    if (
+        type(width) is not int
+        or type(height) is not int
+        or width <= 0
+        or height <= 0
+        or width * height > 250_000_000
+    ):
+        raise ValueError("Unqualified opaque image dimensions.")
+
+    count = width * height
+    remaining = count
+
+    block = bytes([255]) * min(count, 1024 * 1024)
+    digest = hashlib.sha256()
+
+    while remaining:
+        checkpoint()
+        size = min(remaining, len(block))
+        digest.update(block[:size])
+        remaining -= size
+
+    return count, digest.digest()
+
+
+def verify_opaque_webp_output(
+    output, dimensions, mode, quality, *, timeout=180,
+):
+    """Validate lossy WebP produced from a qualified opaque raster.
+
+    The caller must establish source opacity and exact transformed
+    dimensions. This function still decodes the encoded alpha plane.
+    """
+    from kim_process import source_token
+
+    if webp_payload_mode(mode, quality) != "lossy":
+        raise ValueError("Opaque verification requires lossy WebP.")
+
+    output = Path(output)
+    stamp = source_token(output.lstat())
+
+    verify_still_container(
+        output, stamp, "WEBP", webp_mode="lossy"
+    )
+
+    expected = _opaque_alpha_digest(*dimensions)
+
+    if expected != _sample_digest(output, stamp, timeout):
+        raise ValueError("WebP changed expected opaque samples.")
+
+
 def verify_webp_samples(source, identity, output, mode, quality, *, timeout=180):
     """Verify the reviewed WebP bitstream and exact promised samples."""
     from kim_process import source_token
@@ -3690,8 +3825,21 @@ def verify_webp_samples(source, identity, output, mode, quality, *, timeout=180)
     stamp = source_token(output.lstat())
     verify_still_container(output, stamp, "WEBP", webp_mode=webp_payload_mode(mode, quality))
     rgba = mode == "lossless"
-    if _sample_digest(source, identity, timeout, rgba=rgba) != _sample_digest(
-            output, stamp, timeout, rgba=rgba):
+    expected_samples = None
+
+    if webp_payload_mode(mode, quality) == "lossy":
+        expected_samples = _opaque_png_sample_digest(
+            source, identity
+        )
+
+    if expected_samples is None:
+        expected_samples = _sample_digest(
+            source, identity, timeout, rgba=rgba
+        )
+
+    if expected_samples != _sample_digest(
+        output, stamp, timeout, rgba=rgba
+    ):
         raise ValueError("WebP changed lossless samples or transparency.")
 
 
@@ -8079,6 +8227,9 @@ def run_reviewed_image_batch(
             from PySide6.QtWidgets import QApplication
 
             app = QApplication.instance() or QApplication([])
+            if _kimng_gui_trace_started is not None:
+                from kim_trace_qt import install_gui_trace
+                install_gui_trace(app, _kimng_gui_trace_started)
 
         results = _invoke()
 
@@ -8091,6 +8242,9 @@ def run_reviewed_image_batch(
         )
 
         app = QApplication.instance() or QApplication(sys.argv[:1])
+        if _kimng_gui_trace_started is not None:
+            from kim_trace_qt import install_gui_trace
+            install_gui_trace(app, _kimng_gui_trace_started)
         total = len(validated.plan["entries"])
 
         class Worker(QThread):

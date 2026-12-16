@@ -4,6 +4,10 @@ The installer imports this module from its trusted checkout.
 Settings uses the installed copy for local diagnostic reporting.
 """
 
+from kim_settings_file import execution_trace_origin
+_kimng_gui_trace_started = execution_trace_origin()
+
+
 import hashlib
 import json
 import os
@@ -262,4 +266,7 @@ def show_action_error(title, message, *, parent=None):
         return
 
     _app = QApplication.instance() or QApplication(sys.argv[:1])
+    if _kimng_gui_trace_started is not None:
+        from kim_trace_qt import install_gui_trace
+        install_gui_trace(_app, _kimng_gui_trace_started)
     QMessageBox.critical(parent, title, message)

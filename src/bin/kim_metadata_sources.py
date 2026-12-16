@@ -7,13 +7,18 @@ import os
 from pathlib import Path
 from typing import Any
 
-try:
-    from PySide6.QtCore import QSettings
-except ModuleNotFoundError as exc:
-    if exc.name and exc.name.startswith("PySide6"):
-        QSettings = None
-    else:
+def _metadata_settings():
+    """Open the existing settings store only when requested."""
+    try:
+        from PySide6.QtCore import QSettings
+    except ModuleNotFoundError as exc:
+        if exc.name and exc.name.startswith("PySide6"):
+            raise RuntimeError(
+                "PySide6 QSettings is required for metadata preferences"
+            ) from exc
         raise
+
+    return QSettings("KIMng", "MetadataTools")
 
 
 SOURCE_PRIORITY_DEFAULT = (
@@ -92,7 +97,7 @@ class OverviewPreferences:
     KEY = 'metadata/overviewFieldsV1'
 
     def __init__(self, settings=None):
-        self.settings = settings if settings is not None else QSettings('KIMng', 'MetadataTools')
+        self.settings = settings if settings is not None else _metadata_settings()
         self.reload()
 
     def reload(self):
@@ -183,9 +188,7 @@ class MetadataSourcePreferences:
 
     def __init__(self, settings=None):
         if settings is None:
-            if QSettings is None:
-                raise RuntimeError("PySide6 QSettings is required for metadata preferences")
-            settings = QSettings("KIMng", "MetadataTools")
+            settings = _metadata_settings()
         self.settings = settings
         self.reload()
 

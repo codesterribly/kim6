@@ -1,3 +1,7 @@
+
+from kim_settings_file import execution_trace_origin
+_kimng_gui_trace_started = execution_trace_origin()
+
 from PySide6.QtCore import Signal
 """Shared action settings and review dialogs."""
 from kim_dialog_buttons import style_button, style_button_box
@@ -5125,6 +5129,9 @@ def resize_output_review(
 
     existing_app = QApplication.instance()
     app = existing_app or QApplication(sys.argv)
+    if _kimng_gui_trace_started is not None:
+        from kim_trace_qt import install_gui_trace
+        install_gui_trace(app, _kimng_gui_trace_started)
     owned_app = existing_app is None
     approved_plan = None
     from PySide6.QtWidgets import (

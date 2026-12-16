@@ -548,7 +548,17 @@ def render_tiff(inputs, output):
 
 def composition_application():
     from PySide6.QtWidgets import QApplication
-    return QApplication.instance() or QApplication(sys.argv)
+    from kim_settings_file import execution_trace_origin
+
+    started = execution_trace_origin()
+    app = QApplication.instance() or QApplication(sys.argv)
+
+    if started is not None:
+        from kim_trace_qt import install_gui_trace
+
+        install_gui_trace(app, started)
+
+    return app
 
 
 def composition_error(message, title, exc, *, graphical):

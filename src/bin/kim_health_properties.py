@@ -2,7 +2,7 @@
 
 import re
 
-from kim_ui import tr
+from kim_translation import tr
 
 
 def inspect_properties(row, metadata):

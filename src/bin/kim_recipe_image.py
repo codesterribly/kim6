@@ -686,6 +686,32 @@ _JPEG_AUXILIARY_XMP_GROUPS = (
 )
 
 
+def _webp_metadata(path):
+    """Bind opaque EXIF and the XMP packet without interpreting MakerNote offsets."""
+    from kim_metadata_reader import embedded_fields
+
+    diagnostics = []
+    try:
+        fields = embedded_fields(path, ['-b', '-n', '-EXIF', '-XMP', '-IPTC:all', '-Orientation'],
+                                 warnings=diagnostics)
+    except ValueError as exc:
+        raise RecipeError(str(exc)) from exc
+    if not diagnostics:
+        return fields, diagnostics, None
+    # Only successful structured reads of the two qualified advisories may
+    # select block retention. Never suppress a write diagnostic.
+    import re
+    for message in diagnostics:
+        if message != '[minor] Unrecognized MakerNotes' and not re.fullmatch(
+                r'\[minor\] Possibly incorrect maker notes offsets \(fix by [+-]?\d+\?\)', message):
+            raise RecipeError('Metadata inspection: ' + message)
+
+    # WebP can discard trailing packet whitespace outside the XMP document.
+    blocks = sorted((key, value.rstrip() if key == 'XMP:XMP' and isinstance(value, str) else value)
+                    for key, value in fields)
+    return fields, diagnostics, hashlib.sha256(json.dumps(blocks).encode()).hexdigest()
+
+
 def _recipe_auxiliary_warnings(source, info, encode, fmt, lossless_plan):
     if not encode or (lossless_plan and (lossless_plan.get('remove_auxiliary') or lossless_plan.get('hdr'))):
         return []
@@ -843,31 +869,16 @@ def run(args, allow_icc_removal=False, allow_png_iptc=False, *, source=None, fd=
 
 
 def embedded_icc_bytes(path):
-    """Read actual ICC bytes through the existing protected source adapter."""
-    args = ['exiftool', '-b', '-ICC_Profile', '-']
-
+    """Use the shared protected ICC inspection contract."""
     try:
-        with prepared_read(args, path) as (resolved, stdin):
-            result = run_process(
-                resolved,
-                timeout=TOOL_TIMEOUT,
-                stdin=stdin,
-            )
-    except (OSError, subprocess.TimeoutExpired, PSDError) as exc:
+        return encoding.inspect_protected_icc(
+            path, source_token(Path(path).lstat()),
+            timeout=TOOL_TIMEOUT,
+        )
+    except (OSError, ValueError) as exc:
         raise RecipeError(
             'Cannot inspect embedded ICC profile: ' + str(exc)
         ) from exc
-
-    diagnostic = result.stderr.decode(
-        errors='replace'
-    ).strip()
-
-    if result.returncode or diagnostic:
-        raise RecipeError(
-            'Cannot inspect embedded ICC profile: ' + diagnostic
-        )
-
-    return result.stdout
 
 
 def remaining_stripped_metadata(output, state):
@@ -2063,6 +2074,81 @@ def execute_recipe_lossless(source, output, steps, approved):
     checkpoint()
 
 
+
+def _direct_opaque_webp_eligible(raster, operations, state):
+    """Qualify the measured JPEG auto-orientation fast path."""
+    if (
+        state["format"] != "webp"
+        or not state["strip_all"]
+        or state.get("lossless_plan")
+        or state["properties"].get("source_format") != "jpeg"
+        or state["sample_depth"] != 8
+        or operations != ["-auto-orient", "+repage"]
+        or state.get("overlays")
+        or encoding.webp_payload_mode(
+            state["webp_mode"], state["quality"]
+        ) != "lossy"
+    ):
+        return False
+
+    width = state["properties"]["width"]
+    height = state["properties"]["height"]
+
+    if (
+        type(width) is not int
+        or type(height) is not int
+        or width <= 0
+        or height <= 0
+        or width * height > 250_000_000
+    ):
+        return False
+
+    result = run_process([
+        "magick", "identify", "-ping",
+        "-format",
+        "%m|%w|%h|%z|%[colorspace]|%[channels]|%[orientation]",
+        str(raster),
+    ], timeout=TOOL_TIMEOUT)
+
+    if result.returncode:
+        return False
+
+    fields = result.stdout.decode(
+        errors="replace"
+    ).strip().split("|")
+
+    if len(fields) != 7:
+        return False
+
+    fmt, raw_width, raw_height, depth, space, channels, orientation = fields
+
+    if (
+        fmt != "JPEG"
+        or depth != "8"
+        or space.lower() != "srgb"
+        or channels.split()[0:1] != ["srgb"]
+        or not raw_width.isdecimal()
+        or not raw_height.isdecimal()
+    ):
+        return False
+
+    observed = (int(raw_width), int(raw_height))
+
+    if orientation in {
+        "LeftTop", "RightTop",
+        "RightBottom", "LeftBottom",
+    }:
+        observed = observed[::-1]
+
+    elif orientation not in {
+        "Undefined", "TopLeft", "TopRight",
+        "BottomRight", "BottomLeft",
+    }:
+        return False
+
+    return observed == (width, height)
+
+
 class ImageHandler:
     def operation_definitions(self):
         """Small UI contract owned by the media handler, including shared file steps."""
@@ -2562,22 +2648,31 @@ class ImageHandler:
         retain_icc = bool(retaining_steps)
 
         if retain_icc:
-            metadata_steps = [
-                index for index, step in enumerate(steps)
+            if sum(
+                step['op'] == 'metadata.strip_all'
+                for step in steps
+            ) != 1:
+                raise RecipeError(
+                    'Use only one Remove All Metadata step '
+                    'when retaining the ICC profile.'
+                )
+
+            subsequent_metadata = [
+                step['op']
+                for step in steps[retaining_steps[0] + 1:]
                 if step['op'].startswith('metadata.')
             ]
 
-            if (
-                len(retaining_steps) != 1
-                or retaining_steps[0] != metadata_steps[-1]
-                or sum(
-                    step['op'] == 'metadata.strip_all'
-                    for step in steps
-                ) != 1
+            if any(
+                op != 'metadata.copyright'
+                and op not in SETTING_FIELDS
+                for op in subsequent_metadata
             ):
                 raise RecipeError(
-                    'ICC-retaining metadata removal must be '
-                    'the final metadata operation.'
+                    'Metadata removal with ICC retention supports '
+                    'subsequent creator, copyright and usage-rights '
+                    'assignments. Other subsequent metadata operations '
+                    'are not yet qualified.'
                 )
 
         omit_source_metadata = (
@@ -3092,10 +3187,32 @@ class ImageHandler:
             )
         )
         descriptive_removed = any(s['op'] == 'metadata.strip_descriptive' for s in steps)
+        direct_webp = None
+        conversion_warnings = []
+        legacy_iptc = None
+        if (fmt == 'webp' and conversion and info['FileType'] == 'JPEG'
+                and all(s['op'] in ('image.auto_orient', 'image.convert', 'file.rename_output')
+                        for s in steps)):
+            fields, diagnostics, direct_webp = _webp_metadata(source)
+            legacy_iptc = any(key.startswith('IPTC:') for key, _ in fields)
+            if direct_webp:
+                from kim_preview import conversion_impact_warnings, metadata_inspection_warnings
+
+                if (not any(key == 'EXIF:EXIF' and value for key, value in fields)
+                        or any(value != (orientation_tag or 1) for key, value in fields
+                               if key.endswith(':Orientation'))
+                        or (auto_oriented and info.get('Orientation') != 1)):
+                    raise RecipeError('Cannot safely rewrite camera metadata for this orientation.')
+                conversion_warnings = metadata_inspection_warnings(diagnostics)
+                mode = encoding.webp_payload_mode(webp_mode, quality)
+                config = dict(format='webp', webp_mode=mode,
+                              webp_quality=quality if mode == 'lossy' else '')
+                conversion_warnings.extend(conversion_impact_warnings(
+                    'WEBP', config, dict(fields), False, source_depth))
         # Photoshop's nonstandard Manifest list can be retained as a raw XMP
         # packet. Editing that packet would make ExifTool repair unrelated
         # provenance. Require explicit removal instead of hiding that warning.
-        if not (strip_requested or descriptive_removed) and (auto_oriented or any(any(a.startswith('-XMP') for a in edit) for edit in edits)):
+        if not (direct_webp or strip_requested or descriptive_removed) and (auto_oriented or any(any(a.startswith('-XMP') for a in edit) for edit in edits)):
             import xml.etree.ElementTree as ET
             packet = run(['exiftool','-b','-XMP','-'], source=source)
             if packet:
@@ -3112,7 +3229,9 @@ class ImageHandler:
             descriptive = json.loads(run(['exiftool','-json','-EXIF:all','-XMP:all','-IPTC:all','-'], source=source))[0]
             if len(descriptive) > 1:
                 raise RecipeError(fmt.upper() + ' cannot guarantee descriptive metadata preservation; add Remove All Metadata after Convert Format')
-        if fmt in NO_LEGACY_IPTC and not (strip_requested or descriptive_removed) and run(['exiftool','-s3','-IPTC:all','-'], source=source).strip():
+        if legacy_iptc is None and fmt in NO_LEGACY_IPTC and not (strip_requested or descriptive_removed):
+            legacy_iptc = run(['exiftool','-s3','-IPTC:all','-'], source=source).strip()
+        if legacy_iptc:
             raise RecipeError(fmt.upper() + ' cannot retain legacy IPTC; add Remove Descriptive Metadata / Remove All Metadata or choose TIFF/PNG/JPEG')
         # Opaque / non-profile containers require sRGB pixels before metadata
         # removal. Never assign an RGB profile to unknown CMYK samples.
@@ -3209,12 +3328,12 @@ class ImageHandler:
                 encoder_icc = retained_icc_sha256
             elif srgb_pixels:
                 encoder_icc = icc_digest(Path(srgb_profile()).read_bytes())
-            elif info['FileType'] == 'JXL':
+            elif direct_webp or info['FileType'] == 'JXL':
                 try:
                     encoder_icc = icc_digest(encoding.inspect_protected_icc(source, source_token(source.stat())))
                 except ValueError as exc:
                     raise RecipeError(str(exc)) from exc
-                if encoder_icc:
+                if encoder_icc and not direct_webp:
                     color_state = 'Embedded JPEG XL ICC profile retained'
             elif source_profile:
                 encoder_icc = icc_digest(embedded_icc_bytes(source))
@@ -3363,7 +3482,8 @@ class ImageHandler:
                 'metadata': final_metadata, 'pixel_args': pixel_args, 'edits': edits, 'overlays': overlays,
                 'gps_reduce_args': gps_reduce_args, 'approved_gps_reduction': approved_gps_reduction,
                 'expected_description': expected_description, 'expected_keywords': expected_keywords,
-                'warnings': ((([PSD_WARNING] if info.get('FileType') == 'PSD' else []) + session_warnings() + date_warnings + gps_reduce_warnings + [w for r in overlays for w in r['warnings']] + (
+                **({'direct_webp': direct_webp} if direct_webp else {}),
+                'warnings': ((([PSD_WARNING] if info.get('FileType') == 'PSD' else []) + conversion_warnings + session_warnings() + date_warnings + gps_reduce_warnings + [w for r in overlays for w in r['warnings']] + (
                     [LOSSLESS_AUXILIARY_WARNING]
                     if lossless_plan and lossless_plan.get('remove_auxiliary')
                     else []
@@ -3427,6 +3547,21 @@ else [])
                 '_source_stem': stem}
 
     def execute(self, source, output, steps, state):
+        if state.get('direct_webp'):
+            # Any enabled Auto-orient is a no-op. Keep the opaque blocks intact using
+            # Convert's ordinary encoder instead of editing them with ExifTool.
+            mode = encoding.webp_payload_mode(state['webp_mode'], state['quality'])
+            stamp = source_token(source.lstat())
+            facts = state['properties']
+            try:
+                encoding.encode_verified_conversion(
+                    source, output, coder='WEBP', expected_identity=stamp,
+                    expected_dimensions=(facts['width'], facts['height']),
+                    webp_mode=mode, webp_quality=state['quality'] if mode == 'lossy' else '')
+                encoding.verify_webp_samples(source, stamp, output, mode, state['quality'])
+            except ValueError as exc:
+                raise RecipeError(str(exc)) from exc
+            return
         if (state.get('lossless_plan') or {}).get('hdr'):
             if (
                 state['encode'] or state['edits']
@@ -3594,14 +3729,36 @@ else [])
                         raise RecipeError(str(exc)) from exc
                 elif fmt == 'webp':
                     try:
-                        if operations:
-                            prepared_raster = Path(workspace) / 'processed.png'
-                            run(['magick', str(raster), *operations, '-depth', '8',
-                                 '-define', 'png:compression-level=0', 'PNG:' + str(prepared_raster)])
-                            raster = prepared_raster
-                        run(['magick', str(raster), *args, 'WEBP:' + str(output)])
-                        encoding.verify_webp_samples(raster, source_token(raster.lstat()),
-                                                     output, state['webp_mode'], state['quality'])
+                        if _direct_opaque_webp_eligible(
+                            raster, operations, state
+                        ):
+                            run([
+                                'magick', str(raster),
+                                *operations, '-depth', '8',
+                                *args, 'WEBP:' + str(output),
+                            ])
+
+                            encoding.verify_opaque_webp_output(
+                                output,
+                                (
+                                    state['properties']['width'],
+                                    state['properties']['height'],
+                                ),
+                                state['webp_mode'],
+                                state['quality'],
+                            )
+                        else:
+                            if operations:
+                                prepared_raster = Path(workspace) / 'processed.png'
+                                run(['magick', str(raster), *operations, '-depth', '8',
+                                     '-define', 'png:compression-level=0', 'PNG:' + str(prepared_raster)])
+                                raster = prepared_raster
+
+                            run(['magick', str(raster), *args, 'WEBP:' + str(output)])
+                            encoding.verify_webp_samples(
+                                raster, source_token(raster.lstat()),
+                                output, state['webp_mode'], state['quality']
+                            )
                     except ProcessError:
                         raise
                     except ValueError as exc:
@@ -3796,10 +3953,32 @@ else [])
         elif not lossless_output:
             shutil.copyfile(source, output)
         if state['edits'] or state.get('gps_reduce_args'): stage('Updating metadata')
-        for args in state['edits']:
-            if args == ['-all='] and (
-                state['pixel_export'] or state.get('retain_icc')
+        metadata_edits = state['edits']
+
+        if state.get('retain_icc'):
+            removal_index = metadata_edits.index(['-all='])
+
+            remaining = remaining_stripped_metadata(output, state)
+
+            if remaining:
+                raise RecipeError(
+                    'Metadata stripping verification failed before '
+                    'new assignments: ' + ', '.join(remaining)
+                )
+
+            if (
+                icc_digest(embedded_icc_bytes(output))
+                != state['retained_icc_sha256']
             ):
+                raise RecipeError(
+                    'Retained ICC profile failed verification '
+                    'before new metadata assignments'
+                )
+
+            metadata_edits = metadata_edits[removal_index + 1:]
+
+        for args in metadata_edits:
+            if args == ['-all='] and state['pixel_export']:
                 continue
 
             run(['exiftool', '-overwrite_original'] + args + [str(output)],
@@ -3953,7 +4132,19 @@ else [])
             if depth != 'preserve':
                 verify_png_depth(output, depth)
         if fmt == 'webp' and state['encode']:
-            if icc_digest(embedded_icc_bytes(output)) != state['encoder_icc']:
+            if state.get('direct_webp'):
+                from kim_preview import metadata_inspection_warnings
+                _, diagnostics, digest = _webp_metadata(output)
+                if (digest != state['direct_webp']
+                        or not set(metadata_inspection_warnings(diagnostics)).issubset(state['warnings'])):
+                    raise RecipeError('WebP camera metadata differs from review.')
+                try:
+                    profile = encoding.inspect_protected_icc(output, source_token(output.stat()))
+                except ValueError as exc:
+                    raise RecipeError(str(exc)) from exc
+            else:
+                profile = embedded_icc_bytes(output)
+            if icc_digest(profile) != state['encoder_icc']:
                 raise RecipeError('WebP ICC profile differs from review.')
         if state['profile'] and fmt != 'jxl':
             actual_profile = json.loads(run(['exiftool', '-json', '-ICC_Profile:all', str(output)]))[0]

@@ -391,6 +391,9 @@ _PERSISTENT_TAGS = (
 )
 
 
+from kim_process import trace_span as _trace_span, trace_count as _trace_count
+
+
 class _StagedMetadataReader:
     """Sequential, bounded ExifTool transport owned by one execution batch."""
 
@@ -400,6 +403,7 @@ class _StagedMetadataReader:
         self.starts = 0
         self.requests = 0
 
+    @_trace_span("metadata.persistent.start")
     def _start(self):
         from kim_process import checkpoint
 
@@ -440,6 +444,7 @@ class _StagedMetadataReader:
                 process.stdout.close()
                 process.stderr.close()
 
+    @_trace_span("metadata.persistent.read")
     def read(self, path, tags, *, timeout=150):
         from kim_process import checkpoint
 

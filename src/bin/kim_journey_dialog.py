@@ -1,5 +1,9 @@
 """Native read-only Image Journey Map application."""
 
+from kim_settings_file import execution_trace_origin
+_kimng_gui_trace_started = execution_trace_origin()
+
+
 from pathlib import Path
 from collections import OrderedDict
 import sys
@@ -2192,6 +2196,9 @@ def main(argv=None):
 
     if owns_app:
         app = QApplication(sys.argv[:1])
+        if _kimng_gui_trace_started is not None:
+            from kim_trace_qt import install_gui_trace
+            install_gui_trace(app, _kimng_gui_trace_started)
 
     app.setApplicationName("KIMng Image Journey Map")
     app.setOrganizationName("KIMng")

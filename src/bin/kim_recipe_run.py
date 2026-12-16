@@ -1,4 +1,8 @@
 """Read-only confirmation, responsive batch inspection, and shared recipe property view."""
+
+from kim_settings_file import execution_trace_origin
+_kimng_gui_trace_started = execution_trace_origin()
+
 import copy
 import os
 import re
@@ -13,7 +17,7 @@ from PySide6.QtWidgets import (QApplication, QDialog, QDialogButtonBox, QWidget,
     QLabel, QPushButton, QLineEdit, QComboBox, QTreeWidget, QTreeWidgetItem, QSplitter, QGroupBox, QTableWidget,
     QTableWidgetItem, QHeaderView, QPlainTextEdit, QFileDialog, QMessageBox, QProgressBar, QScrollArea, QSizePolicy)
 from kim_dialog_buttons import style_button
-from kim_review_classification import classify_row, classification_counts
+from kim_review_classification import BLOCKED, PARTIAL, classify_row
 from kim_job import JobStatus, WarningGroups
 from kim_recipe_execution import RecipeWorker
 from kim_recipe_core import (RECIPE_SCHEMA, RecipeError, PreviewRow, load_library, lookup_recipe,
@@ -924,7 +928,7 @@ class RunRecipeDialog(QDialog):
             )
 
         self.preflight_worker = None; self.worker = None
-        self.ready_count = self.problem_count = self.repair_count = 0
+        self.ready_count = self.partial_count = self.problem_count = self.repair_count = 0
         self.problem_messages = {}; self._last_problem_index = -1; self._selected_presentation = None
         self.rows = {}; self._restart = False; self._closing = False
         self._scroll_review_to_top = self.runner_phase == 'review'
@@ -2934,7 +2938,7 @@ class RunRecipeDialog(QDialog):
         self.approved_indices = ()
         self.status_filter.setCurrentIndex(0)
         self.preflight_active=None; self.preflight_clock.stop(); self.preflight_busy.hide(); self.cancel_button.setText('Cancel')
-        self.ready_count = self.problem_count = self.repair_count = 0
+        self.ready_count = self.partial_count = self.problem_count = self.repair_count = 0
         self.problem_messages.clear(); self._last_problem_index = -1; self._selected_presentation = None
         self.rows.clear(); self.properties.set_fields([]); self.diagnostics.clear(); self.warning_view.set_rows([])
         self.blocking_summary.clear(); self.blocking_summary.hide()
@@ -3097,6 +3101,12 @@ class RunRecipeDialog(QDialog):
         item.setToolTip(1, message)
         self.refresh_preflight_status()
 
+    def classification_summary(self):
+        return (
+            f'{self.ready_count - self.partial_count} Full; '
+            f'{self.partial_count} Partial; {self.problem_count} Blocked.'
+        )
+
     def refresh_preflight_status(self):
         if not self.preflight_active:
             return
@@ -3118,13 +3128,7 @@ class RunRecipeDialog(QDialog):
                 f'{filename} | {elapsed} s elapsed'
             )
         else:
-            classes = classification_counts(self.rows.values())
-            self.summary.setText(
-                f'{classes["Ready"]} Full; '
-                f'{classes["Partial"]} Partial; '
-                f'{classes["Blocked"]} Blocked. '
-                f'| {elapsed} s elapsed'
-            )
+            self.summary.setText(f'{self.classification_summary()} | {elapsed} s elapsed')
 
         self.summary.setToolTip(
             chr(10).join((str(source), stage))
@@ -3146,10 +3150,15 @@ class RunRecipeDialog(QDialog):
         if previous is not None and previous == row:
             return
 
-        for item, change in ((previous, -1), (row, 1)):
+        status = classify_row(row)
+        for item, classification, change in (
+            (previous, classify_row(previous) if previous is not None else None, -1),
+            (row, status, 1),
+        ):
             if item is None: continue
-            self.ready_count += change * (not item.problems and not item.properties.get('_cancelled'))
-            self.problem_count += change * bool(item.problems)
+            self.ready_count += change * (classification not in (None, BLOCKED))
+            self.partial_count += change * (classification == PARTIAL)
+            self.problem_count += change * (classification == BLOCKED)
             self.repair_count += change * (item.properties.get('_repair') == 'add_convert_format')
         self.rows[index] = row
 
@@ -3161,8 +3170,6 @@ class RunRecipeDialog(QDialog):
             status = 'Cancelled'
         elif self.operation_title:
             status = 'Blocked' if row.problems else 'Ready'
-        else:
-            status = classify_row(row) or 'Cancelled'
         self.inputs.source_item(index).setText(1, status)
         self.filter_source_item(index)
         previous_problems = (
@@ -3330,12 +3337,7 @@ class RunRecipeDialog(QDialog):
                 + (f'; {pending} pending' if pending else '')
             )
         else:
-            classes = classification_counts(self.rows.values())
-            self.summary.setText(
-                f'{classes["Ready"]} Full; '
-                f'{classes["Partial"]} Partial; '
-                f'{classes["Blocked"]} Blocked.'
-            )
+            self.summary.setText(self.classification_summary())
         self.fix_recipe_button.setVisible(not self.operation_title and self.repair_count > 0 and self.editor_dialog is None and not self._pending_picker)
         if not self.operation_title:
             count = len(self.approved_indices)
@@ -3641,13 +3643,13 @@ class RunRecipeDialog(QDialog):
 
     @Slot(str, int)
     def execution_started(self, source, index):
-        self.job_status.start(source,index)
-        self._update_progress_dialog(); self.progress.setValue(index - 1)
+        self.job_status.start_independent(source, index)
+        self._update_progress_dialog()
 
     @Slot(dict, int)
     def execution_item(self, result, index):
-        self.job_status.finish(result)
-        self._update_progress_dialog(); self.progress.setValue(index)
+        self.job_status.finish_independent(result)
+        self._update_progress_dialog()
 
     def execution_stage(self, message):
         if self.worker is not None and self.sender() == self.worker:
@@ -3703,7 +3705,15 @@ class RunRecipeDialog(QDialog):
 
         self.progress.complete(); self.progress.deleteLater()
         skipped=[]
-        for offset, result in enumerate(worker.results):
+        execution_offsets = {
+            str(source): offset
+            for offset, source in enumerate(worker.files)
+        }
+        completed_offsets = set()
+
+        for result in worker.results:
+            offset = execution_offsets[str(result['source'])]
+            completed_offsets.add(offset)
             index = self.execution_indices[offset]
             self.inputs.source_item(index).setText(
                 1, 'Succeeded' if result['ok']
@@ -3713,7 +3723,9 @@ class RunRecipeDialog(QDialog):
             )
             self.filter_source_item(index)
         if worker.cancelled or worker.error:
-            for offset in range(len(worker.results), len(worker.files)):
+            for offset in range(len(worker.files)):
+                if offset in completed_offsets:
+                    continue
                 index = self.execution_indices[offset]
                 result = {
                     'source': str(worker.files[offset]),
@@ -4042,6 +4054,9 @@ class RunRecipeDialog(QDialog):
 
 def launch_run(recipe_id, files):
     app = QApplication.instance() or QApplication(sys.argv[:1])
+    if _kimng_gui_trace_started is not None:
+        from kim_trace_qt import install_gui_trace
+        install_gui_trace(app, _kimng_gui_trace_started)
     try:
         recipe = lookup_recipe(recipe_id) if recipe_id else None
         dialog = RunRecipeDialog(

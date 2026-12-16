@@ -1,6 +1,6 @@
 """Shared Image Health diagnostic interpretation."""
 
-from kim_ui import tr
+from kim_translation import tr
 
 
 def health_finding_category(check, message):

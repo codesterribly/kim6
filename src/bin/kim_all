@@ -305,6 +305,10 @@ Commands:
   about | license | manual
       Show About information or open the installed License and User Guide.
 
+  trace ACTION [arguments...]
+      Enable private execution diagnostics for a dispatcher action.
+      Reports are saved under the KIMng state directory on normal exit.
+
   help
       Display this command reference.
 
@@ -322,6 +326,12 @@ main() {
   unset KIM_PSD_CACHE
 
   case "$cmd" in
+    trace)
+      [[ $# -ge 1 ]] || die "Usage: kim_all trace ACTION [arguments...]"
+      [[ "$1" != trace ]] || die "Nested trace invocation is unsupported."
+      export KIMNG_TRACE=1
+      main "$@"
+      ;;
     crop|overlay)    python3 "$DISPATCHER_DIR/kim_image_ops_dialog.py" "$cmd" "$@" ;;
     pdf-pages)       python3 "$DISPATCHER_DIR/kim_pdf_pages.py" "$@" ;;
     pdf-extract)     python3 "$DISPATCHER_DIR/kim_pdf_extract.py" "$@" ;;

@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
 """KIMng compression review with private preview encoding."""
+
+from kim_settings_file import execution_trace_origin
+_kimng_gui_trace_started = execution_trace_origin()
+
 from dataclasses import dataclass
 import sys
 from pathlib import Path
@@ -276,6 +280,9 @@ def run_compression_review(
     if original_cache is None:
         original_cache = OriginalImageCache()
     _app = QApplication.instance() or QApplication(sys.argv[:1])
+    if _kimng_gui_trace_started is not None:
+        from kim_trace_qt import install_gui_trace
+        install_gui_trace(_app, _kimng_gui_trace_started)
 
     dialog = CompressionReview()
     dialog.setWindowTitle(review_title("Compress"))

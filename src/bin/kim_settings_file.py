@@ -248,3 +248,53 @@ def read_active_privacy_profile(*, env=None):
         "fields": tuple(fields),
         "additional_fields": additional,
     }
+
+
+def _read_execution_tracing_enabled(*, env=None):
+    """Explicit environment override, then saved opt-in preference."""
+    environment = os.environ if env is None else env
+
+    override = environment.get("KIMNG_TRACE")
+
+    if override is not None:
+        return override == "1"
+
+    try:
+        values = read_setting_values(
+            {"KIM_EXECUTION_TRACE": "no"},
+            env=environment,
+        )
+    except (OSError, ValueError):
+        # Diagnostic configuration must not prevent image operations.
+        return False
+
+    return values["KIM_EXECUTION_TRACE"] == "yes"
+
+
+_TRACE_ACTIVATION = None
+_TRACE_ORIGIN_NS = None
+
+
+def execution_tracing_enabled(*, env=None):
+    """Keep one activation decision for the process lifetime."""
+    global _TRACE_ACTIVATION, _TRACE_ORIGIN_NS
+
+    if env is not None:
+        return _read_execution_tracing_enabled(env=env)
+
+    if _TRACE_ACTIVATION is None:
+        from time import perf_counter_ns
+
+        started = perf_counter_ns()
+        enabled = _read_execution_tracing_enabled()
+
+        _TRACE_ORIGIN_NS = started if enabled else None
+        _TRACE_ACTIVATION = enabled
+
+    return _TRACE_ACTIVATION
+
+
+def execution_trace_origin():
+    """Earliest shared tracing activation boundary in this process."""
+    execution_tracing_enabled()
+    return _TRACE_ORIGIN_NS

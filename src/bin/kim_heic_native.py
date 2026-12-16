@@ -16,8 +16,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from kim_isobmff_verify import UnsafeBMFF, read_box_header
-from kim_preview import identity, inspection_path
-from kim_process import run_process
+from kim_process import identity, inspection_path, run_process
 
 LIMIT = 32 * 1024 * 1024
 PIXELS = 8 * 1024 * 1024

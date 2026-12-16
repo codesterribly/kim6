@@ -42,6 +42,9 @@ def remember_bounded(
     return used, evicted
 
 
+from kim_process import trace_span as _trace_span, trace_count as _trace_count
+
+
 class OriginalImageCache:
     """Reuse protected source decodes across native image workflows.
 
@@ -99,6 +102,7 @@ class OriginalImageCache:
 
             self._entries.move_to_end(key)
             self.hits += 1
+            _trace_count("cache.original.hit", 1)
 
             result = QImage(image)
 
@@ -128,6 +132,7 @@ class OriginalImageCache:
                     if image is not None:
                         self._entries.move_to_end(key)
                         self.hits += 1
+                        _trace_count("cache.original.hit", 1)
                         result = QImage(image)
                         event = None
                         owner = False
@@ -162,6 +167,7 @@ class OriginalImageCache:
         with self._lock:
             return key in self._inflight
 
+    @_trace_span("cache.original.decode")
     def _decode(self, source, expected, generation):
         """Return a cached original or perform one protected decode."""
         source = Path(source)
@@ -206,6 +212,7 @@ class OriginalImageCache:
                 return image
 
             self.misses += 1
+            _trace_count("cache.original.miss", 1)
 
             existing = self._entries.get(key)
 
@@ -222,6 +229,7 @@ class OriginalImageCache:
                     maximum_bytes=self.maximum_bytes,
                 )
                 self.evictions += evicted
+                _trace_count("cache.original.eviction", evicted)
 
         return image
 

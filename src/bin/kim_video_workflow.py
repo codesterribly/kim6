@@ -5,6 +5,10 @@ This module owns the common admission, scheduling, reviewed
 publication and batch completion lifecycle.
 """
 
+from kim_settings_file import execution_trace_origin
+_kimng_gui_trace_started = execution_trace_origin()
+
+
 import os
 from pathlib import Path
 import sys
@@ -42,6 +46,9 @@ def parse_video_launcher_arguments(
 
     from PySide6.QtWidgets import QApplication
     app = QApplication.instance() or QApplication([])
+    if _kimng_gui_trace_started is not None:
+        from kim_trace_qt import install_gui_trace
+        install_gui_trace(app, _kimng_gui_trace_started)
     return args, graphical, app
 
 
