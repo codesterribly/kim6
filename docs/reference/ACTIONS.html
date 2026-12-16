@@ -1092,6 +1092,24 @@
 <p>Inspection does not modify image content or metadata.</p>
 <p>Incorrect filename extensions may be corrected through the reviewed extension-correction workflow. This does not convert the image or rewrite its contents.</p>
 <p>Automatic image repair, fingerprint manifests and archive verification are not provided by the current Image Health implementation.</p>
+<h2 id="image-statistics">Image statistics</h2>
+<p><strong>Image statistics…</strong> is available under KIMng - Metadata/Organize and from Metadata Browser.</p>
+<p>Image Statistics provides read-only collection analysis:</p>
+<ul>
+<li>Camera manufacturers, models, lenses and equipment combinations.</li>
+<li>Focal lengths, apertures, shutter speeds, ISO and exposure compensation.</li>
+<li>Detected formats, dimensions, qualified sample depths and storage.</li>
+<li>Capture dates grouped by year, month or day.</li>
+<li>Shooting sessions, GPS availability and geographic coverage.</li>
+<li>Recorded city, state or region and country information.</li>
+<li>Qualified GPX track statistics.</li>
+<li>Inspection warnings, failures and excluded files.</li>
+</ul>
+<p>Select a statistical value to display the corresponding images. Search and sort the linked image inventory, select an image to preview it, or open selected images in Metadata Browser or GPS Browser.</p>
+<p>Relevant specialized actions open existing KIMng workflows, including Set dates, Edit GPS metadata, conversion, resize, compression and Image Health. Image Statistics does not itself modify source images.</p>
+<p>Refresh statistics reinspects the original selection after external changes. Portable HTML and JSON reports never overwrite existing files.</p>
+<p>The native launcher accepts explicitly selected image files and nonrecursive directory contents:</p>
+<pre><code>python3 kim_metadata_launch.py statistics -- &lt;images-or-directories&gt;</code></pre>
 
       </article>
     </main>

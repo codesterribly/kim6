@@ -46,6 +46,7 @@ class MetadataRecord:
     sidecars: list[str] = field(default_factory=list)
     error: str | None = None
     warnings: list[str] = field(default_factory=list)
+    identities: dict[str, tuple[int, ...]] = field(default_factory=dict)
 
     def values_for(self, *names: str) -> list[MetadataEntry]:
         wanted = {name.casefold() for name in names}
@@ -788,19 +789,40 @@ def _readable(value: Any) -> str:
     return str(value)
 
 
-def associated_xmp_sidecars(filename: str | Path) -> list[Path]:
+def _xmp_sidecar_index(directory: Path) -> dict[str, list[Path]]:
+    """Index adjacent XMP candidates once per directory."""
+    result: dict[str, list[Path]] = {}
+    try:
+        for candidate in directory.iterdir():
+            if candidate.suffix.casefold() == ".xmp" and candidate.is_file():
+                result.setdefault(candidate.stem.casefold(), []).append(candidate)
+    except OSError:
+        return {}
+    for candidates in result.values():
+        candidates.sort(key=lambda candidate: candidate.name.casefold())
+    return result
+
+
+def associated_xmp_sidecars(
+    filename: str | Path, *, _directory_index=None,
+) -> list[Path]:
     """Return adjacent same-stem XMP sidecars without following directories."""
     image = Path(filename)
-    if not image.parent.is_dir():
+    index = (
+        _xmp_sidecar_index(image.parent)
+        if _directory_index is None else _directory_index
+    )
+    candidates = index.get(image.stem.casefold(), ())
+    if not candidates:
         return []
     try:
-        candidates = [p for p in image.parent.iterdir()
-                      if p.resolve(strict=False) != image.resolve(strict=False)
-                      and p.is_file() and p.stem.casefold() == image.stem.casefold()
-                      and p.suffix.casefold() == ".xmp"]
+        resolved = image.resolve(strict=False)
+        return [
+            candidate for candidate in candidates
+            if candidate.resolve(strict=False) != resolved
+        ]
     except OSError:
         return []
-    return sorted(candidates, key=lambda p: p.name.casefold())
 
 
 def _source_path(path: str | Path) -> str:
@@ -817,7 +839,9 @@ def _source_identity(info: os.stat_result) -> tuple[int, ...]:
 
 def read_metadata(paths: Iterable[str | Path], *, executable: str = "exiftool",
                   timeout: float = 120.0,
-                  fields: Iterable[str] | None = None) -> dict[str, MetadataRecord]:
+                  fields: Iterable[str] | None = None,
+                  numeric: bool = False,
+                  progress=None) -> dict[str, MetadataRecord]:
     """Read images and adjacent XMP sidecars through inherited no-atime stdin.
 
     No binary extraction option is used. ExifTool therefore reports binary
@@ -847,8 +871,17 @@ def read_metadata(paths: Iterable[str | Path], *, executable: str = "exiftool",
     sidecars_by_image: dict[str, list[str]] = {}
     inputs: list[str] = []
     seen: set[str] = set()
+    directory_indexes = {}
     for image in images:
-        sidecars = [_source_path(path) for path in associated_xmp_sidecars(image)]
+        directory = Path(image).parent
+        if directory not in directory_indexes:
+            directory_indexes[directory] = _xmp_sidecar_index(directory)
+        sidecars = [
+            _source_path(path)
+            for path in associated_xmp_sidecars(
+                image, _directory_index=directory_indexes[directory]
+            )
+        ]
         sidecars_by_image[image] = sidecars
         for candidate in (image, *sidecars):
             if candidate not in seen:
@@ -864,7 +897,8 @@ def read_metadata(paths: Iterable[str | Path], *, executable: str = "exiftool",
     # instead. Each input needs its own invocation; share the timeout budget.
     tags = ("-all:all", "-XMP:*") if selection is None else (*selection.arguments, "-Error", "-Warning")
     command = [tool, "-j", "-a", "-u", "-G0:1:2:4", "-D", "-struct",
-               "-charset", "filename=UTF8", *tags, "--", "-"]
+               "-charset", "filename=UTF8",
+               *(("-n",) if numeric else ()), *tags, "--", "-"]
     deadline = time.monotonic() + timeout
     records: dict[str, MetadataRecord] = {}
     input_errors: dict[str, str] = {}
@@ -941,6 +975,7 @@ def read_metadata(paths: Iterable[str | Path], *, executable: str = "exiftool",
                 record.error = detail or f"ExifTool reported an inspection error (exit {completed.returncode})."
             elif detail and detail not in record.warnings:
                 record.warnings.append(f"ExifTool batch warning: {detail}")
+        record.identities[filename] = expected
         return record, None
 
     with ordered_inspections(
@@ -948,8 +983,13 @@ def read_metadata(paths: Iterable[str | Path], *, executable: str = "exiftool",
         inputs,
         workers=inspection_worker_count(len(inputs)),
     ) as inspected:
-        for filename, (record, error) in zip(inputs, inspected):
+        for completed_count, (filename, (record, error)) in enumerate(
+            zip(inputs, inspected), 1
+        ):
             checkpoint()
+
+            if progress is not None:
+                progress(completed_count, len(inputs), filename)
 
             if error is not None:
                 input_errors[filename] = error
@@ -969,6 +1009,7 @@ def read_metadata(paths: Iterable[str | Path], *, executable: str = "exiftool",
             sidecar_record = records.get(sidecar)
             if sidecar_record:
                 record.entries.extend(sidecar_record.entries)
+                record.identities.update(sidecar_record.identities)
                 record.warnings.extend(sidecar_record.warnings)
                 if sidecar_record.error:
                     record.warnings.append(f"{Path(sidecar).name}: {sidecar_record.error}")

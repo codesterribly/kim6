@@ -7,7 +7,7 @@ X-KDE-Protocol=file
 _X-KDE-Submenu=KIMng - Metadata/Organize
 X-KIMng-Managed=true
 MimeType=image/*;application/x-photoshop;application/pdf;
-Actions=010ViewMetadata;020EditMetadata;030CompareMetadata;040StripMetadata;050SetCopyright;_SEPARATOR_;055CheckExtensions;060Rename;070SetDates;090Overlay;
+Actions=010ViewMetadata;020EditMetadata;030CompareMetadata;040StripMetadata;050SetCopyright;_SEPARATOR_;055CheckExtensions;056Statistics;060Rename;070SetDates;090Overlay;
 
 [Desktop Action 010ViewMetadata]
 _Name=View metadata
@@ -41,6 +41,11 @@ Name=Separator
 _Name=Check image health…
 Icon=document-preview
 Exec=kim_all inspectintegrity -- %F
+
+[Desktop Action 056Statistics]
+_Name=Image statistics…
+Icon=view-statistics
+Exec=python3 kim_metadata_launch.py statistics -- %F
 
 [Desktop Action 060Rename]
 _Name=Rename images…

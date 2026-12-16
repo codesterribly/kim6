@@ -13,6 +13,11 @@ from kim_diagnostics import (
 
 
 APPLICATIONS = {
+    "statistics": (
+        "Image statistics",
+        "kim_statistics_dialog",
+        ("--",),
+    ),
     "browser": (
         "View metadata",
         "kim_metadata_browser",
@@ -41,7 +46,7 @@ def main(argv=None):
     if not arguments or arguments[0] not in APPLICATIONS:
         report_startup_failure(
             "KIMng",
-            "Specify browser, compare or editor.",
+            "Specify browser, compare, editor or statistics.",
         )
         return 1
 

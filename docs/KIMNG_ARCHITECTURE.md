@@ -3287,3 +3287,65 @@ Shared implementation reuse must continue to be justified by
 compatible semantics. Do not merge format recognition,
 decoder eligibility and extension-correction inventories
 merely because their entries overlap.
+
+## Image Statistics
+
+Image Statistics implements F07 through the existing metadata launcher.
+
+`kim_statistics.py` owns protected statistical observations,
+collection aggregation, geographic analysis, shooting sessions,
+GPX statistics, storage accounting and portable reports.
+
+`kim_statistics_dialog.py` owns native presentation, background
+analysis orchestration, linked image selection and contextual
+workflow navigation.
+
+The implementation reuses:
+
+- Selective protected metadata extraction in `kim_metadata_reader.py`.
+- Metadata source preference resolution in `kim_metadata_sources.py`.
+- Image Health format recognition and protected signature qualification.
+- GPS validation, capture timestamp qualification and GPX parsing in
+  `kim_location.py`.
+- Shared asynchronous selected-image preview infrastructure.
+- Shared KDE button styling and validated geometry restoration.
+- Destination-local staging and atomic no-replace publication.
+- Existing Metadata Browser, GPS Browser, date, conversion, resize,
+  compression, GPS editing and Image Health launch contracts.
+
+Directory-scoped sidecar indexing avoids repeated directory traversal
+during collection inspection. Numeric extraction and completed-input
+progress callbacks are optional shared reader capabilities.
+
+Statistical observations retain source and sidecar identities.
+Missing, ambiguous or unsupported values are not manufactured.
+Component sample depth, palette resolution and total pixel depth
+remain distinct. Protected DDS signature recognition does not imply
+successful metadata extraction, structural validation or decoding.
+
+Storage aggregation distinguishes image counts from successfully
+measured file sizes. Numerical storage sorting uses underlying
+measurements, not formatted display strings.
+
+Date grouping supports year, month and day. Exposure distributions
+support exact observations and defined numerical ranges. Grouping
+never changes stored image metadata.
+
+Offsetless camera timestamps are not represented as UTC. Sessions
+based on recorded clocks are estimates and may combine different
+physical cameras of the same make and model.
+
+GPX statistics sum distances between qualified recorded fixes without
+bridging segment boundaries or invalid points.
+
+Qt proxy sorting and filtering retain authoritative source identities.
+Statistical group membership stays associated with its displayed row
+when storage statistics are sorted.
+
+Image Statistics is read-only. Contextual actions enter existing
+operation-specific admission, configuration, review and execution
+workflows. Metadata editing is reached through Metadata Browser.
+Refresh explicitly reinspects the original selection.
+
+F08 must reuse compatible observations and geographic analysis.
+No independent mapping or statistical inspection pipeline is required.

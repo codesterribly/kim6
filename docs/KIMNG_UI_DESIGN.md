@@ -2158,3 +2158,55 @@ authorize automatic repair, deletion or replacement.
 
 User-visible fingerprinting and archive verification are
 outside the implemented F06 scope.
+
+## Image Statistics
+
+The Image Statistics application provides read-only collection analysis
+from Dolphin and Metadata Browser.
+
+Initial inspection displays a dedicated progress page with the current
+stage, completed-input accounting and elapsed time. The analytical
+workspace becomes visible when results are available.
+
+The application uses native Qt widgets, categorized navigation,
+aligned collection metrics, grouped overview summaries and interactive
+statistical distributions. Overview values link to their image subsets.
+
+Equipment, exposure, technical properties, capture dates, shooting
+sessions, geographic coverage, GPX tracks and inspection diagnostics
+have dedicated views. Standalone shooting intervals are not presented.
+
+Capture dates support year, month and day grouping. Exposure values
+support exact-value and range distributions. Storage by format supports
+numerically correct sorting of all columns.
+
+The selected statistical group identifies its image subset. The linked
+inventory supports filename, camera, date and directory searching,
+sortable columns, visible counts and explicit image selection.
+
+Shared asynchronous previews display the selected image, concise
+technical information and collapsible inspection diagnostics.
+Short distributions release unnecessary space to the inventory
+and preview. Single-directory selections omit the redundant directory
+column while retaining accessible full paths.
+
+Metadata Browser and GPS Browser actions appear beneath the inventory
+and in its context menu. Specialized actions appear only where
+relevant, using direct native buttons rather than single-item menus.
+Metadata editing remains accessible through Metadata Browser.
+
+HTML and JSON report export requires an explicit destination and
+confirmation that image paths and location metadata will be included.
+Existing files must never be overwritten.
+
+Inspection, session recalculation, GPX processing and report publication
+run outside the GUI thread. Closing the application cancels outstanding
+analysis and preview work before native thread destruction.
+
+Refresh statistics explicitly reinspects the original selection.
+Window dimensions are validated against available screen geometry.
+Applicable splitter proportions are retained. Close and Cancel use
+the established red X presentation with native semantic button roles.
+
+The final F07 interface was accepted in native Dolphin on natacha
+on December 15, 2026.

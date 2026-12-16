@@ -2156,6 +2156,12 @@ class MetadataBrowser(QMainWindow, OverviewPresentation, ListThumbnails):
         )
         sidebar_actions.addWidget(self.image_health_button)
 
+        self.statistics_button = QPushButton("Image statistics…")
+        self.statistics_button.setIcon(QIcon.fromTheme("view-statistics"))
+        self.statistics_button.setEnabled(False)
+        self.statistics_button.clicked.connect(self.open_statistics)
+        sidebar_actions.addWidget(self.statistics_button)
+
         self.add_button = QPushButton("Add images…")
         self.add_button.clicked.connect(self.choose_files)
         sidebar_actions.addWidget(self.add_button)
@@ -3438,6 +3444,29 @@ class MetadataBrowser(QMainWindow, OverviewPresentation, ListThumbnails):
                 "Could not start the Image Health inspector.",
             )
 
+    def open_statistics(self):
+        from PySide6.QtCore import QProcess
+
+        if self._closing:
+            return
+
+        paths = self._health_selection_paths()
+        if not paths:
+            return
+
+        launcher = Path(__file__).with_name("kim_metadata_launch.py")
+        started, _ = QProcess.startDetached(
+            sys.executable,
+            ["-B", str(launcher), "statistics", "--", *paths],
+        )
+
+        if not started:
+            QMessageBox.warning(
+                self,
+                "Image statistics",
+                "Could not open Image Statistics.",
+            )
+
     def _health_selection_paths(self):
         return tuple(
             dict.fromkeys(
@@ -3458,6 +3487,10 @@ class MetadataBrowser(QMainWindow, OverviewPresentation, ListThumbnails):
         self.image_health_button.setEnabled(
             bool(count) and not self._closing
         )
+        if hasattr(self, "statistics_button"):
+            self.statistics_button.setEnabled(
+                bool(count) and not self._closing
+            )
 
         if count == 1:
             self.image_health_button.setToolTip(

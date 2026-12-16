@@ -1335,7 +1335,7 @@ Do not weaken assertions or remove meaningful safety tests
 merely to restore a passing test suite. Keep this work separate
 from the accepted F06 implementation.
 
-### F07: Photography and Trip Statistics
+### F07: Image Statistics
 
 Provide read-only statistical analysis of selected photographs
 and explicitly selected directory contents.
@@ -1373,6 +1373,32 @@ Do not retain full decoded images merely to calculate statistics.
 
 Coordinate geographic analysis with F08. Do not establish
 separate photographic statistics engines in different dialogs.
+
+Implementation and acceptance checkpoint, December 15, 2026:
+
+**Status: Implemented, automated-qualified and native Dolphin accepted.**
+
+- Protected image and sidecar observations with source preferences,
+  identity retention and directory-scoped sidecar indexing.
+- Equipment, exposure, technical, storage, geographic, capture-date,
+  shooting-session and qualified GPX statistics.
+- Exact and grouped exposure distributions, year/month/day date grouping,
+  and numerically sortable storage distributions.
+- Native categorized application with grouped overview, aligned metrics,
+  dedicated inspection progress, linked searchable and sortable inventory,
+  shared asynchronous previews and explicit diagnostic presentation.
+- Contextual integration with existing Metadata Browser, GPS Browser,
+  date, GPS editing, conversion, resize, compression and Image Health
+  workflows.
+- Explicit collection refresh and portable HTML/JSON reports with
+  create-only publication.
+- Automated 10,000-image aggregation, presentation, search and reporting
+  qualification.
+- Source identity preservation and cooperative cancellation qualified.
+- Standalone shooting intervals removed during live acceptance.
+- F08 must reuse the existing observations, geographic qualification
+  and applicable collection analysis rather than introducing an
+  independent inspection or statistics engine.
 
 ### F08: Photo Journey Map
 
