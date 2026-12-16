@@ -739,8 +739,28 @@ class LocationMap(QWidget):
         self.store = self.canvas.store
         self.online.setVisible(not self.store.enabled); self.online.clicked.connect(lambda: self.store.set_enabled(True))
         self.store.preference_changed.connect(self.sync_preference); self.store.changed.connect(self.update_status)
-        credit = QLabel('© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>')
+        from PySide6.QtGui import QPalette
+
+        credit = QLabel()
+
+        def update_attribution():
+            color = credit.palette().color(
+                QPalette.WindowText
+            ).name()
+
+            credit.setText(
+                f'© <a style="text-decoration: none; color: {color};" '
+                'href="https://www.openstreetmap.org/copyright">'
+                'OpenStreetMap contributors</a>'
+            )
+
+        update_attribution()
+        # The active application palette supplies the
+        # attribution foreground when the map is constructed.
         credit.setOpenExternalLinks(True)
+        credit.setToolTip(
+            'OpenStreetMap map data attribution and copyright'
+        )
         row = QHBoxLayout()
         row.setSpacing(4)
         self.zoom_buttons = []
@@ -825,7 +845,7 @@ class LocationMap(QWidget):
                 'Drag or click to position the crosshair. '
                 'Double-click to zoom. Set GPS point or press Space to assign.'
             )
-        else: text = 'Drag or use arrow keys to pan.'
+        else: text = ''
         for button in self.zoom_buttons:
             button.setEnabled(has_position)
 

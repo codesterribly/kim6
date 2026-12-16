@@ -435,18 +435,27 @@ def prepare_collection_inspection(window):
     window.preview.set_path("")
 
 
-def start_collection_worker(window, function):
-    """Start the existing owned and cancellable analysis worker."""
+def start_collection_worker(
+    window, function, *,
+    ready=None,
+    report_progress=True,
+):
+    """Start an owned, cancellable collection analysis worker."""
     worker = AnalysisWorker(None, window)
 
-    worker.function = lambda: function(
-        worker.progress.emit
-    )
+    if report_progress:
+        worker.function = lambda: function(
+            worker.progress.emit
+        )
+        worker.progress.connect(window.inspection_progress)
+    else:
+        worker.function = function
 
     window.worker = worker
 
-    worker.progress.connect(window.inspection_progress)
-    worker.ready.connect(window.inspected)
+    worker.ready.connect(
+        window.inspected if ready is None else ready
+    )
     worker.failed.connect(window.failed)
     worker.finished.connect(window.worker_finished)
 
@@ -464,6 +473,19 @@ def release_collection_worker(window):
         worker.deleteLater()
 
     window.elapsed_timer.stop()
+
+
+def finish_collection_worker(window):
+    """Release completed work and handle deferred window closing."""
+    from PySide6.QtCore import QTimer
+
+    release_collection_worker(window)
+
+    if window.closing:
+        QTimer.singleShot(0, window.close)
+        return False
+
+    return True
 
 
 def preview_idle(self):

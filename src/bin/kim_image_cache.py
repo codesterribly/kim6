@@ -16,16 +16,23 @@ def remember_bounded(
     entries, key, value, *,
     measure, maximum_bytes,
     maximum_entries=None,
+    used_bytes=None,
 ):
     """Insert a recent value and evict oldest entries to meet both budgets.
 
     The caller owns synchronization and value qualification.
     Existing insertion order defines the eviction order.
     """
-    entries.pop(key, None)
-    entries[key] = value
+    if used_bytes is None:
+        used = sum(measure(item) for item in entries.values())
+    else:
+        used = used_bytes
 
-    used = sum(measure(item) for item in entries.values())
+    if key in entries:
+        used -= measure(entries.pop(key))
+
+    entries[key] = value
+    used += measure(value)
     evicted = 0
 
     while entries and (
@@ -227,6 +234,7 @@ class OriginalImageCache:
                     QImage(image),
                     measure=lambda value: value.sizeInBytes(),
                     maximum_bytes=self.maximum_bytes,
+                    used_bytes=self._used_bytes,
                 )
                 self.evictions += evicted
                 _trace_count("cache.original.eviction", evicted)

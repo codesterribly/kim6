@@ -44,7 +44,7 @@ from kim_collection_ui import (
     launch_collection_application,
     prepare_collection_inspection,
     start_collection_worker,
-    release_collection_worker,
+    finish_collection_worker,
     preview_idle,
     build_inspection_page,
     update_elapsed,
@@ -53,7 +53,6 @@ from kim_collection_ui import (
     storage_text,
     qualify_sources,
     inspect_collection,
-    AnalysisWorker,
     TableModel,
     InventoryProxy,
     make_table,
@@ -754,6 +753,7 @@ class StatisticsWindow(QMainWindow):
         self.image_splitter.addWidget(inventory_panel)
 
         preview_panel = QWidget()
+        preview_panel.setMinimumWidth(max(280, 30 * em))
         preview_layout = QVBoxLayout(preview_panel)
         preview_layout.setContentsMargins(0, 0, 0, 0)
         preview_layout.setSpacing(6)
@@ -798,8 +798,8 @@ class StatisticsWindow(QMainWindow):
 
         self.image_splitter.addWidget(preview_panel)
 
-        self.image_splitter.setStretchFactor(0, 3)
-        self.image_splitter.setStretchFactor(1, 2)
+        self.image_splitter.setStretchFactor(0, 1)
+        self.image_splitter.setStretchFactor(1, 1)
         self.image_splitter.setChildrenCollapsible(False)
 
         image_layout.addWidget(self.image_splitter, 1)
@@ -916,8 +916,8 @@ class StatisticsWindow(QMainWindow):
 
         for widget, key, defaults in (
             (self.workspace, "workspaceV4", [280, 1050]),
-            (self.splitter, "analysisV4", [290, 530]),
-            (self.image_splitter, "imagesV4", [650, 390]),
+            (self.splitter, "analysisV5", [380, 440]),
+            (self.image_splitter, "imagesV5", [650, 450]),
         ):
             restore_splitter(
                 widget, self.settings, key, defaults
@@ -1025,10 +1025,7 @@ class StatisticsWindow(QMainWindow):
             QMessageBox.warning(self, "Image statistics", message)
 
     def worker_finished(self):
-        release_collection_worker(self)
-
-        if self.closing:
-            QTimer.singleShot(0, self.close)
+        if not finish_collection_worker(self):
             return
 
         self.statusBar().clearMessage()
@@ -1038,13 +1035,12 @@ class StatisticsWindow(QMainWindow):
         if self.worker is not None:
             return
 
-        self.set_busy(True)
         self.statusBar().showMessage("Working…")
-        self.worker = AnalysisWorker(function, self)
-        self.worker.ready.connect(ready)
-        self.worker.failed.connect(self.failed)
-        self.worker.finished.connect(self.worker_finished)
-        self.worker.start()
+        start_collection_worker(
+            self, function,
+            ready=ready,
+            report_progress=False,
+        )
 
     def choose_gpx(self):
         if self.statistics is None:
@@ -1712,6 +1708,33 @@ class StatisticsWindow(QMainWindow):
             else:
                 self.analysis_stack.setMaximumHeight(16777215)
 
+        if field in ("overview", "gpx"):
+            sizes = self.splitter.sizes()
+            available = sum(sizes)
+
+            if available > 0:
+                if field == "overview":
+                    desired = min(
+                        self.overview_body.sizeHint().height() + 16,
+                        int(available * 0.50),
+                    )
+                elif self.gpx is not None:
+                    desired = min(
+                        self.distribution.horizontalHeader().height()
+                        + len(rows)
+                        * self.distribution.verticalHeader().defaultSectionSize()
+                        + 16,
+                        int(available * 0.65),
+                    )
+                else:
+                    desired = 0
+
+                if sizes[0] < desired:
+                    self.splitter.setSizes([
+                        desired,
+                        available - desired,
+                    ])
+
         self.current_paths = ()
         self.current_group_label = ""
         self.preview.set_path("")
@@ -2189,8 +2212,8 @@ class StatisticsWindow(QMainWindow):
             self.settings.setValue("windowV3/geometry", size)
 
         self.settings.setValue("workspaceV4", self.workspace.sizes())
-        self.settings.setValue("analysisV4", self.splitter.sizes())
-        self.settings.setValue("imagesV4", self.image_splitter.sizes())
+        self.settings.setValue("analysisV5", self.splitter.sizes())
+        self.settings.setValue("imagesV5", self.image_splitter.sizes())
         super().closeEvent(event)
 
 

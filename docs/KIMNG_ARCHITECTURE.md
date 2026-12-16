@@ -3588,3 +3588,23 @@ remain owned by the existing completion infrastructure.
 - Encoder configuration changes require independently
   qualified output equivalence and meaningful measured
   performance improvement.
+
+## Shared observation and collection infrastructure
+
+- Conversion inspection SHOULD reuse the shared bounded
+  inspection scheduler. Destination allocation and approval
+  remain separate from source observations.
+- Resource admission MAY use independently qualified
+  operation-specific CPU allowances and worker ceilings.
+  Existing memory and scratch-space safeguards remain mandatory.
+- Ordinary JPEG-to-WebP conversion supports up to eight
+  workers, subject to resource admission. Other workflows
+  retain their established concurrency limits.
+- Collection applications SHOULD reuse the shared analysis
+  worker startup, completion and cancellation lifecycle.
+- Image caches that already maintain authoritative byte
+  accounting SHOULD update that accounting incrementally
+  instead of repeatedly measuring the entire cache.
+- Recipe planning MAY reuse exact embedded ICC observations
+  through its existing bounded, identity-validated observation
+  scope. Staged and final output verification remain independent.

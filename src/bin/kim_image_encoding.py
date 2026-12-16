@@ -7809,14 +7809,38 @@ def _execute_validated_image_batch(
     results = []
     publication_lock = Lock()
 
+    # JPEG-to-WebP is independently qualified for a
+    # larger worker allowance. Other workflows retain the
+    # established conservative resource policy.
+    expanded_webp = (
+        operation == "convert"
+        and format_class(config["format"]) == "WEBP"
+        and len(conversion_categories or ()) == len(entries)
+        and all(
+            category == "ordinary_still"
+            and format_class(
+                entry["preview_source"]["format"]
+            ) == "JPEG"
+            for entry, category in zip(
+                entries, conversion_categories or ()
+            )
+        )
+    )
+
+    worker_ceiling = 8 if expanded_webp else 4
+    cpus_per_worker = 2 if expanded_webp else 4
+
     try:
         requested = int(
-            os.environ.get("KIMNG_BATCH_WORKERS", "4")
+            os.environ.get(
+                "KIMNG_BATCH_WORKERS",
+                str(worker_ceiling),
+            )
         )
     except ValueError:
         requested = 1
 
-    requested = max(1, min(4, requested))
+    requested = max(1, min(worker_ceiling, requested))
 
     # Concurrent qualification covers ordinary still raster
     # conversion and Resize. Specialized preservation paths
@@ -7882,6 +7906,8 @@ def _execute_validated_image_batch(
     budget = derivative_worker_budget(
         entries,
         requested if eligible else 1,
+        worker_ceiling=worker_ceiling,
+        cpus_per_worker=cpus_per_worker,
     )
 
     if not eligible and requested > 1:

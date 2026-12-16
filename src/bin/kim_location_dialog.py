@@ -11,13 +11,13 @@ import json
 import os
 
 from PySide6.QtCore import QThread, Signal, QTimer, Qt, QSize, QUrl
-from PySide6.QtGui import QDesktopServices, QIcon, QPixmap
+from PySide6.QtGui import QAction, QDesktopServices, QIcon, QPixmap
 from PySide6.QtWidgets import (QApplication, QDialog, QVBoxLayout, QHBoxLayout,
     QFormLayout, QGridLayout, QLabel, QLineEdit, QPushButton, QCheckBox, QComboBox,
     QDialogButtonBox, QStyle, QFileDialog, QWidget, QScrollArea,
     QButtonGroup, QRadioButton,
     QSplitter,
-    QStackedWidget, QGroupBox, QMessageBox, QSizePolicy, QToolButton, QTabWidget)
+    QStackedWidget, QGroupBox, QMessageBox, QSizePolicy, QToolButton, QTabWidget, QMenu)
 
 from kim_location import (build_manual_proposal, proposal_problem, inspect_editor_gps, editor_gps_description,
     TITLES, build_plan, coordinate, number, source_info, summarize, optional_gps, MAX_FILES)
@@ -109,7 +109,12 @@ class LocationDialog(QDialog):
         top = QHBoxLayout()
         title = QLabel(('Edit GPS location' if initial else 'Add GPS location') if self.proposal_only else 'View GPS metadata' if kind == 'report' else TITLES[kind].rstrip('…'))
         self.title_label = title
-        font = title.font(); font.setBold(True); title.setFont(font); top.addWidget(title, 1)
+        font = title.font()
+        font.setBold(True)
+        if kind == 'report' and font.pointSizeF() > 0:
+            font.setPointSizeF(font.pointSizeF() * 1.35)
+        title.setFont(font)
+        top.addWidget(title, 1)
         measurement_label = QLabel('&Units:'); top.addWidget(measurement_label)
         self.unit_choice = QComboBox()
         for text, value in location_unit_choices(): self.unit_choice.addItem(text, value)
@@ -153,7 +158,12 @@ class LocationDialog(QDialog):
         self.image_list = ImageList(
             self, multiple=kind == 'report'
         )
-        self.inspector = LocationInspector('Location Information' if kind == 'report' else 'Selected destination', self)
+        self.inspector = LocationInspector(
+            'Location information' if kind == 'report'
+            else 'Selected destination',
+            self,
+            visual_metrics=kind == 'report',
+        )
         if kind == 'report':
             side_layout.addWidget(self.image_list, 1)
         else:
@@ -178,6 +188,7 @@ class LocationDialog(QDialog):
         self.photo_stack.addWidget(photo_content); photo_container.addWidget(self.photo_stack, 1)
         self.visual_role = self.label('GPS source image' if self.uses_reference() else 'Selected image')
         self.visual_role.setFont(heading_font); photo_layout.addWidget(self.visual_role)
+        self.visual_role.setVisible(kind != 'report')
         self.photo_preview = PhotoPreview(self); photo_layout.addWidget(self.photo_preview, 1)
         self.selected_image = self.label('Select an image'); self.selected_image.setFont(heading_font); photo_layout.addWidget(self.selected_image)
         self.selected_location = self.label(''); photo_layout.addWidget(self.selected_location)
@@ -193,6 +204,7 @@ class LocationDialog(QDialog):
         self.report_edit = None
         self.report_reduce = None
         self.report_remove_gps = None
+        self.report_privacy = None
 
         if kind == 'report':
             from kim_metadata_gps_actions import configure_gps_location_button
@@ -201,54 +213,103 @@ class LocationDialog(QDialog):
             configure_gps_location_button(self.report_edit, False)
             self.report_edit.setEnabled(False)
             self.report_edit.clicked.connect(self.edit_report_location)
-            self.report_reduce = QPushButton(
+            self.report_reduce = QAction(
                 QIcon.fromTheme('mark-location'),
                 'Reduce GPS accuracy…',
+                self,
             )
             self.report_reduce.setObjectName(
                 'reportReduceGpsAccuracy'
             )
             self.report_reduce.setEnabled(False)
-            self.report_reduce.clicked.connect(
+            self.report_reduce.triggered.connect(
                 self.reduce_report_location
             )
 
-            self.report_remove_gps = QPushButton(
+            self.report_remove_gps = QAction(
                 QIcon.fromTheme('edit-clear'),
                 'Remove GPS metadata…',
+                self,
             )
             self.report_remove_gps.setObjectName(
                 'reportRemoveGpsMetadata'
             )
             self.report_remove_gps.setEnabled(False)
-            self.report_remove_gps.clicked.connect(
+            self.report_remove_gps.triggered.connect(
                 self.remove_report_gps
             )
 
-            # Compact inspection utilities, separate from editing actions.
+            # Compact two-row GPS action layout.
             action_row.removeWidget(self.report_copy)
             action_row.removeWidget(self.report_map)
 
-            utilities = QHBoxLayout()
+            self.report_privacy = QPushButton(
+                QIcon.fromTheme('security-high'),
+                'GPS privacy',
+            )
+            self.report_privacy.setObjectName(
+                'reportGpsPrivacy'
+            )
 
-            for button in (self.report_map, self.report_copy):
-                button.setSizePolicy(
-                    QSizePolicy.Fixed, QSizePolicy.Fixed
-                )
-                utilities.addWidget(button)
+            privacy_menu = QMenu(self.report_privacy)
+            privacy_menu.setToolTipsVisible(True)
+            privacy_menu.addAction(self.report_reduce)
+            privacy_menu.addAction(self.report_remove_gps)
 
-            utilities.addStretch(1)
-            photo_layout.addLayout(utilities)
+            self.report_privacy.setMenu(privacy_menu)
+            self.report_privacy.setEnabled(False)
 
-            actions = QHBoxLayout()
-            actions.addWidget(self.report_edit)
-            actions.addWidget(self.report_reduce)
-            photo_layout.addLayout(actions)
+            action_group = QWidget()
+            actions = QGridLayout(action_group)
+            actions.setContentsMargins(8, 6, 8, 6)
+            actions.setHorizontalSpacing(12)
+            actions.setVerticalSpacing(6)
 
-            removal_actions = QHBoxLayout()
-            removal_actions.addWidget(self.report_remove_gps)
-            removal_actions.addStretch(1)
-            photo_layout.addLayout(removal_actions)
+            columns = (
+                (self.report_map, self.report_copy),
+                (self.report_edit, self.report_privacy),
+            )
+
+            buttons = tuple(
+                button
+                for column in columns
+                for button in column
+            )
+
+            for button in buttons:
+                button.setIconSize(QSize(18, 18))
+                button.ensurePolished()
+
+            width = max(
+                max(
+                    button.sizeHint().width()
+                    for button in buttons
+                ),
+                self.report_edit.fontMetrics().horizontalAdvance(
+                    'Add/Edit GPS locations…'
+                ) + 48,
+            )
+
+            height = max(
+                max(
+                    button.sizeHint().height()
+                    for button in buttons
+                ),
+                self.report_edit.fontMetrics().height() + 12,
+            )
+
+            for column, column_buttons in enumerate(columns):
+                for row, button in enumerate(column_buttons):
+                    button.setFixedSize(width, height)
+                    actions.addWidget(button, row, column)
+
+            action_group.setSizePolicy(
+                QSizePolicy.Fixed, QSizePolicy.Fixed
+            )
+
+            photo_layout.addWidget(
+                action_group, 0, Qt.AlignHCenter
+            )
         else:
             for button in (self.report_copy, self.report_map):
                 button.setSizePolicy(
@@ -271,6 +332,7 @@ class LocationDialog(QDialog):
         map_layout = QVBoxLayout(map_panel); map_layout.setContentsMargins(0, 0, 0, 0)
         self.map_heading = QLabel('GPS source location' if self.uses_reference() else 'GPS Location')
         self.map_heading.setFont(heading_font); map_layout.addWidget(self.map_heading)
+        self.map_heading.setVisible(kind != 'report')
         self.map_subject = QComboBox(); self.map_subject.addItem('Original GPS location', 'existing'); self.map_subject.addItem('New GPS location', 'proposed')
         self.map_subject.setCurrentIndex(1 if kind == 'reduce' else 0)
         self.map_subject.currentIndexChanged.connect(self.update_visual); map_layout.addWidget(self.map_subject); self.map_subject.hide()
@@ -405,14 +467,11 @@ class LocationDialog(QDialog):
             self.image_list.table, self.report_map
         )
         if self.report_edit is not None:
-            self.setTabOrder(self.report_map, self.report_edit)
-            self.setTabOrder(self.report_edit, self.report_copy)
-            self.setTabOrder(self.report_copy, self.report_reduce)
+            self.setTabOrder(self.report_map, self.report_copy)
+            self.setTabOrder(self.report_copy, self.report_edit)
+            self.setTabOrder(self.report_edit, self.report_privacy)
             self.setTabOrder(
-                self.report_reduce, self.report_remove_gps
-            )
-            self.setTabOrder(
-                self.report_remove_gps, self.location_map.online
+                self.report_privacy, self.location_map.online
             )
         else:
             self.setTabOrder(self.report_map, self.report_copy)
@@ -1274,11 +1333,18 @@ class LocationDialog(QDialog):
                 self.report_state(entry) for entry in entries
             )
 
-            parts = [
-                f'{len(entries):,} images',
-                f"{counts['GPS data exists']:,} with GPS",
-                f"{counts['No GPS data']:,} without GPS",
-            ]
+            total = len(entries)
+            noun = 'image' if total == 1 else 'images'
+            parts = [f'{total:,} {noun}']
+
+            for state, label in (
+                ('GPS data exists', 'with GPS'),
+                ('No GPS data', 'without GPS'),
+            ):
+                if counts[state]:
+                    parts.append(
+                        f'{counts[state]:,} {label}'
+                    )
 
             for state in ('Needs review', 'Unreadable'):
                 if counts[state]:
@@ -1666,6 +1732,12 @@ class LocationDialog(QDialog):
                 reason or
                 'Remove GPS metadata using Review Changes. '
                 'Originals remain untouched.'
+            )
+
+        if self.report_privacy is not None:
+            self.report_privacy.setEnabled(
+                self.report_reduce.isEnabled()
+                or self.report_remove_gps.isEnabled()
             )
 
     def edit_report_location(self):

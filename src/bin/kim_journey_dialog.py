@@ -50,7 +50,7 @@ from kim_collection_ui import (
     launch_collection_application,
     prepare_collection_inspection,
     start_collection_worker,
-    release_collection_worker,
+    finish_collection_worker,
     preview_idle,
     AnalysisWorker,
     TableModel,
@@ -1455,10 +1455,7 @@ class JourneyWindow(QMainWindow):
         self.progress.hide()
 
     def worker_finished(self):
-        release_collection_worker(self)
-
-        if self.closing:
-            QTimer.singleShot(0, self.close)
+        if not finish_collection_worker(self):
             return
 
         self.set_busy(False)

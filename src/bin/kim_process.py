@@ -401,7 +401,11 @@ def inspection_worker_count(count):
 
 
 
-def derivative_worker_budget(entries, requested):
+def derivative_worker_budget(
+    entries, requested, *,
+    worker_ceiling=4,
+    cpus_per_worker=4,
+):
     """Estimate conservative concurrency for qualified still images.
 
     Admission estimates are not enforced codec memory ceilings.
@@ -414,6 +418,8 @@ def derivative_worker_budget(entries, requested):
         "requested_workers": requested,
         "workers": 1,
         "entries": len(entries),
+        "worker_ceiling": worker_ceiling,
+        "cpus_per_worker": cpus_per_worker,
         "reason": "Sequential execution",
     }
 
@@ -531,8 +537,8 @@ def derivative_worker_budget(entries, requested):
             min(
                 requested,
                 len(entries),
-                4,
-                max(1, cpus // 4),
+                max(1, worker_ceiling),
+                max(1, cpus // max(1, cpus_per_worker)),
                 memory_budget // largest_memory,
                 scratch_budget // largest_scratch,
             ),

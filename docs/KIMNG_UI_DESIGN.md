@@ -2353,3 +2353,36 @@ existing file-manager behavior.
   between an image and its final status.
 - Cancellation MUST preserve accurate accounting of published,
   cancelled, failed and unscheduled images.
+
+## Collection analysis layout
+
+- Image Statistics MUST provide a useful minimum preview
+  width while retaining adjustable horizontal splitters.
+- Switching from compact statistics to longer analysis
+  content SHOULD restore sufficient analysis-panel space.
+- Loaded GPX statistics MUST be readily visible without
+  requiring manual splitter adjustment on first display.
+- Persist subsequent user-adjusted splitter geometry.
+
+## Shared visual components and GPS Browser
+
+- Prefer a deliberate visual hierarchy over undifferentiated
+  forms and administrative tables.
+- Reuse the shared MetricTile component for prominent
+  photographic and geographic values where appropriate.
+- Metric tiles MUST honor the active Qt palette and fonts.
+  Align values with their headings and associated icons.
+- Group related controls together with consistent dimensions
+  and spacing. Avoid stretching unrelated actions across
+  the entire available panel.
+- GPS Browser inspection utilities occupy the left column;
+  location editing and privacy commands occupy the right.
+- GPS privacy uses a native command menu with independently
+  enabled Reduce GPS accuracy and Remove GPS metadata actions.
+- Preserve contextual Add/Edit GPS location behavior and
+  mandatory Review Changes.
+- Omit redundant panel headings, zero-count categories and
+  unnecessary navigation instructions.
+- Keep complete recorded metadata accessible through Details.
+- Map attribution MUST remain visible, readable and linked
+  to the applicable copyright information.

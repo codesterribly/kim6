@@ -698,17 +698,65 @@ class TechnicalMetadataDialog(QDialog):
 
 class LocationInspector(QWidget):
     """Small shared presentation surface; callers supply workflow-specific rows."""
-    def __init__(self, title, parent=None):
+    def __init__(self, title, parent=None, *, visual_metrics=False):
         super().__init__(parent)
+        self.visual_metrics = visual_metrics
         self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Ignored)
         self.setMinimumSize(0, 0)
         layout = QVBoxLayout(self); layout.setContentsMargins(0, 0, 0, 0)
         heading = QLabel(title); font = heading.font(); font.setBold(True); heading.setFont(font)
+        if visual_metrics:
+            font = heading.font()
+            if font.pointSizeF() > 0:
+                font.setPointSizeF(font.pointSizeF() * 1.15)
+            heading.setFont(font)
+
         layout.addWidget(heading)
+
+        if visual_metrics:
+            layout.setSpacing(8)
+
         self.summary = QScrollArea(); self.summary.setWidgetResizable(True); self.summary.setFrameShape(QScrollArea.NoFrame)
         self.summary.setMinimumSize(0, 0); self.summary.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.summary_content = QWidget()
-        self.form = QFormLayout(self.summary_content); self.form.setContentsMargins(0, 0, 0, 0)
+
+        if visual_metrics:
+            from PySide6.QtWidgets import QHBoxLayout
+            from kim_ui import MetricTile
+
+            content = QVBoxLayout(self.summary_content)
+            content.setContentsMargins(4, 4, 4, 4)
+            content.setSpacing(10)
+
+            self.location_state = QLabel("Select an image")
+            self.location_state.setTextFormat(Qt.PlainText)
+            self.location_state.setWordWrap(True)
+            state_font = self.location_state.font()
+            state_font.setBold(True)
+            self.location_state.setFont(state_font)
+            content.addWidget(self.location_state)
+
+            metrics = QHBoxLayout()
+            metrics.setSpacing(8)
+
+            self.coordinate_tile = MetricTile(
+                "Coordinates", "mark-location"
+            )
+            self.altitude_tile = MetricTile(
+                "Elevation", "go-up"
+            )
+
+            metrics.addWidget(self.coordinate_tile, 3)
+            metrics.addWidget(self.altitude_tile, 2)
+            content.addLayout(metrics)
+
+            form_content = QWidget()
+            content.addWidget(form_content)
+            content.addStretch(1)
+        else:
+            form_content = self.summary_content
+
+        self.form = QFormLayout(form_content); self.form.setContentsMargins(0, 0, 0, 0)
         self.form.setRowWrapPolicy(QFormLayout.DontWrapRows)
         self.form.setFormAlignment(Qt.AlignLeft | Qt.AlignTop)
         self.form.setLabelAlignment(Qt.AlignLeft | Qt.AlignTop)
@@ -719,7 +767,20 @@ class LocationInspector(QWidget):
         self.metadata_controls = self.metadata_dialog.controls
         self.metadata_button = QPushButton('Technical metadata…')
         self.metadata_button.setAutoDefault(False); self.metadata_button.setEnabled(False)
-        layout.addWidget(self.metadata_button)
+        if visual_metrics:
+            self.metadata_button.setText('Details…')
+            self.metadata_button.setToolTip(
+                'View complete recorded location metadata'
+            )
+            content.insertWidget(
+                content.count() - 1,
+                self.metadata_button,
+                0,
+                Qt.AlignLeft,
+            )
+        else:
+            layout.addWidget(self.metadata_button)
+
         self.sections = None
 
     def sizeHint(self):
@@ -732,6 +793,50 @@ class LocationInspector(QWidget):
         if getattr(self, 'summary_rows', None) == (rows, entry.get('source') if entry else None, entry.get('target') if entry else None): return
         self.summary_rows = (rows, entry.get('source') if entry else None, entry.get('target') if entry else None)
         while self.form.rowCount(): self.form.removeRow(0)
+
+        if self.visual_metrics:
+            values = dict(rows)
+            info = entry.get("location_before") if entry else None
+            position = info.get("position") if info else None
+            issues = (
+                info.get("categories", {})
+                .get("camera", {}).get("issues")
+                if info else None
+            )
+
+            if entry is None:
+                state = "Select an image"
+            elif entry.get("error") or info is None:
+                state = "Location inspection unavailable"
+            elif issues:
+                state = "GPS metadata needs review"
+            elif position is None:
+                state = "No camera coordinates recorded"
+            else:
+                state = "GPS location available"
+
+            self.location_state.setText(state)
+
+            coordinates = values.get("GPS location", "")
+            if position is not None:
+                coordinates = coordinates.replace(", ", chr(10), 1)
+
+            self.coordinate_tile.set_value(
+                coordinates or "Unavailable"
+            )
+            self.altitude_tile.set_value(
+                values.get("Altitude", "Not recorded")
+            )
+
+            rows = [
+                (title, text) for title, text in rows
+                if title not in (
+                    "GPS location",
+                    "Altitude",
+                    "Place names in file",
+                )
+            ]
+
         for title, text in rows:
             if title in ('Selected image', 'Output'):
                 value = ElidedImageLabel()

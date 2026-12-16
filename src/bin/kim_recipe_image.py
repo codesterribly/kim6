@@ -881,6 +881,17 @@ def embedded_icc_bytes(path):
         ) from exc
 
 
+def planned_source_icc(path):
+    """Reuse exact source ICC bytes within the existing planning scope.
+
+    Staged and final output validation must continue to use
+    independent protected inspection.
+    """
+    return _planning_observation(
+        Path(path), 'embedded-icc-bytes', embedded_icc_bytes
+    )
+
+
 def remaining_stripped_metadata(output, state):
     """Identify metadata prohibited by the removal policy."""
     tags = ['-EXIF:all', '-XMP:all', '-IPTC:all']
@@ -3304,10 +3315,7 @@ class ImageHandler:
                 with open(srgb_profile(), 'rb') as stream:
                     retained_icc = stream.read()
             else:
-                if info['FileType'] == 'JXL':
-                    retained_icc = encoding.inspect_protected_icc(source, source_token(source.stat()))
-                else:
-                    retained_icc = embedded_icc_bytes(source)
+                retained_icc = planned_source_icc(source)
 
             retained_icc_sha256 = icc_digest(retained_icc)
 
@@ -3330,13 +3338,13 @@ class ImageHandler:
                 encoder_icc = icc_digest(Path(srgb_profile()).read_bytes())
             elif direct_webp or info['FileType'] == 'JXL':
                 try:
-                    encoder_icc = icc_digest(encoding.inspect_protected_icc(source, source_token(source.stat())))
+                    encoder_icc = icc_digest(planned_source_icc(source))
                 except ValueError as exc:
                     raise RecipeError(str(exc)) from exc
                 if encoder_icc and not direct_webp:
                     color_state = 'Embedded JPEG XL ICC profile retained'
             elif source_profile:
-                encoder_icc = icc_digest(embedded_icc_bytes(source))
+                encoder_icc = icc_digest(planned_source_icc(source))
                 if not encoder_icc:
                     raise RecipeError('Cannot establish exact source ICC profile.')
 

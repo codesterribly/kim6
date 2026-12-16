@@ -1329,25 +1329,24 @@ def approve_recipe_review(plan):
 
 
 class ConversionInspectionPool:
-    """Bounded lookahead for independent conversion inspections.
+    """Adapt ordered shared inspections to conversion review lookahead.
 
-    Target allocation and approval remain in build_plan.
+    Source observations remain independent of destination allocation.
+    The shared scheduler owns workers, cancellation and cleanup.
     """
 
     def __init__(
         self, files, config, registry, conversion_context,
         cache, cancelled,
     ):
-        from concurrent.futures import ThreadPoolExecutor
+        from contextlib import ExitStack
+        from kim_process import ordered_inspections
 
-        self.config = config
-        self.registry = registry
-        self.context = conversion_context
         self.cache = cache
         self.cancelled = cancelled
-        self.pending = {}
-        self.jobs = iter(())
-        self.executor = None
+        self.stack = ExitStack()
+        self.observations = iter(())
+        self.keys = set()
 
         try:
             requested = int(
@@ -1356,11 +1355,11 @@ class ConversionInspectionPool:
         except ValueError:
             requested = 3
 
-        self.workers = max(
+        workers = max(
             1, min(requested, 4, os.cpu_count() or 1)
         )
 
-        if self.workers == 1 or len(files) < 4:
+        if workers == 1 or len(files) < 4:
             return
 
         jobs = []
@@ -1388,11 +1387,12 @@ class ConversionInspectionPool:
                 key = (
                     entry["source"],
                     tuple(entry["identity"]),
-                    self.context,
+                    conversion_context,
                 )
 
                 if key not in cache:
                     jobs.append((key, entry))
+                    self.keys.add(key)
 
             except Exception:
                 # The serial planner handles invalid sources.
@@ -1401,25 +1401,11 @@ class ConversionInspectionPool:
         if not jobs:
             return
 
-        self.jobs = iter(jobs)
-
-        self.executor = ThreadPoolExecutor(
-            max_workers=self.workers,
-            thread_name_prefix="kimng-convert-inspect",
-        )
-
-        self.fill()
-
-    def inspect(self, entry):
-        with inspection_context(
-            cancelled=self.cancelled
-        ):
-            checkpoint()
+        def inspect(job):
+            key, entry = job
 
             try:
-                conversion_plan(
-                    entry, self.config, self.registry
-                )
+                conversion_plan(entry, config, registry)
 
             except InapplicableConversion as exc:
                 entry["status"] = "skip"
@@ -1428,66 +1414,69 @@ class ConversionInspectionPool:
                     "input_format", "Image"
                 )
 
-            checkpoint()
-
-            if identity(entry["source"]) != entry["identity"]:
-                raise ValueError(
-                    "Source changed during inspection; "
-                    "review a fresh plan."
-                )
-
-            return entry
-
-    def fill(self):
-        if self.executor is None:
-            return
-
-        while len(self.pending) < self.workers * 2:
-            if self.cancelled():
-                return
+            except Exception as exc:
+                return key, None, exc
 
             try:
-                key, entry = next(self.jobs)
-            except StopIteration:
-                return
+                checkpoint()
 
-            self.pending[key] = self.executor.submit(
-                self.inspect, entry
+                if identity(entry["source"]) != entry["identity"]:
+                    raise ValueError(
+                        "Source changed during inspection; "
+                        "review a fresh plan."
+                    )
+
+            except Exception as exc:
+                return key, None, exc
+
+            return key, entry, None
+
+        try:
+            self.stack.enter_context(
+                inspection_context(cancelled=cancelled)
             )
+
+            self.observations = self.stack.enter_context(
+                ordered_inspections(
+                    inspect, jobs, workers=workers
+                )
+            )
+
+        except BaseException:
+            self.stack.close()
+            raise
 
     def observation(self, key):
         if key in self.cache:
             return copy.deepcopy(self.cache[key])
 
-        future = self.pending.pop(key, None)
-
-        if future is None:
+        if key not in self.keys:
             return None
 
-        try:
-            entry = future.result()
+        for observed_key, entry, error in self.observations:
+            self.keys.discard(observed_key)
 
             if self.cancelled():
                 raise ValueError("Planning cancelled")
 
-            self.cache[key] = copy.deepcopy(entry)
+            if observed_key == key:
+                if error is not None:
+                    raise error
 
-            return entry
+                self.cache[key] = copy.deepcopy(entry)
+                return entry
 
-        finally:
-            self.fill()
+            # An earlier source may have changed identity
+            # before the serial planner reached its row.
+            # Never substitute its obsolete observation.
+            if error is None:
+                self.cache[observed_key] = copy.deepcopy(entry)
+
+        return None
 
     def close(self):
-        if self.executor is not None:
-            for future in self.pending.values():
-                future.cancel()
-
-            self.executor.shutdown(
-                wait=True, cancel_futures=True
-            )
-
-            self.executor = None
-            self.pending.clear()
+        self.stack.close()
+        self.keys.clear()
 
 
 def build_plan(operation,policy,files,config=None,seeds=None,progress=lambda *_:None,cancelled=lambda:False,conversion_cache=None,entry_ready=None):

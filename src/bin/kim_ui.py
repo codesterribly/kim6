@@ -37,6 +37,75 @@ HELP = {
 }
 
 
+class MetricTile(QWidget):
+    """Compact theme-aware presentation of a primary value."""
+
+    def __init__(self, title, icon_name, parent=None):
+        super().__init__(parent)
+
+        from PySide6.QtGui import QIcon
+        from PySide6.QtWidgets import QSizePolicy
+
+        self.setObjectName("kimngMetricTile")
+        self.setAttribute(Qt.WA_StyledBackground, True)
+        self.setSizePolicy(
+            QSizePolicy.Expanding, QSizePolicy.Preferred
+        )
+
+        self.setStyleSheet(
+            "QWidget#kimngMetricTile {"
+            " background: palette(base);"
+            " border: 1px solid palette(mid);"
+            " border-radius: 6px;"
+            "}"
+        )
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(12, 10, 12, 10)
+        layout.setSpacing(5)
+
+        heading = QHBoxLayout()
+        heading.setSpacing(6)
+
+        icon = QLabel()
+        icon.setPixmap(
+            QIcon.fromTheme(icon_name).pixmap(20, 20)
+        )
+        caption = QLabel(title)
+        caption.setTextFormat(Qt.PlainText)
+        heading.addWidget(icon)
+        heading.addWidget(caption, 1)
+        layout.addLayout(heading)
+
+        self.value = QLabel()
+        self.value.setTextFormat(Qt.PlainText)
+        self.value.setWordWrap(True)
+        self.value.setTextInteractionFlags(
+            Qt.TextSelectableByMouse
+            | Qt.TextSelectableByKeyboard
+        )
+
+        font = self.value.font()
+        font.setBold(True)
+        if font.pointSizeF() > 0:
+            font.setPointSizeF(font.pointSizeF() * 1.4)
+        elif font.pixelSize() > 0:
+            font.setPixelSize(round(font.pixelSize() * 1.4))
+
+        self.value.setFont(font)
+        self.value.setAccessibleName(title)
+        self.value.setSizePolicy(
+            QSizePolicy.Ignored, QSizePolicy.Preferred
+        )
+        self.value.setAlignment(Qt.AlignLeft | Qt.AlignTop)
+        self.value.setContentsMargins(26, 0, 0, 0)
+        layout.addWidget(self.value, 1)
+
+    def set_value(self, value):
+        self.value.setText(str(value))
+        self.value.setToolTip(str(value))
+
+
 class HelpButton(QToolButton):
     """Click-only help: no tooltip, hover event, or auto-open behavior."""
     def __init__(self, topic, parent=None, context=None):
