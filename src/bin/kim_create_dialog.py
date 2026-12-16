@@ -4506,6 +4506,9 @@ class GalleryDialog(OrderedImageDialog):
         super().__init__()
         # KIMNG_GALLERY_CAPTIONS_PREVIEW_V1
         self.captions_by_path = {}
+        self.journey_privacy = None
+        self.journey_options = {}
+        self.journey_observations = {}
         self.setWindowTitle('KIMng - Create an image gallery')
         from PySide6.QtWidgets import QSizePolicy
         self.setMinimumWidth(800)
@@ -4540,6 +4543,17 @@ class GalleryDialog(OrderedImageDialog):
                                 ('Columns:', self.columns), ('Appearance:', self.theme),
                                 ('Image resolution:', self.resolution)):
             form.addRow(caption, widget)
+
+        self.geographic_content_button = QPushButton(
+            "Geographic content…"
+        )
+
+        self.geographic_content_button.clicked.connect(
+            self.configure_geographic_content
+        )
+
+        form.addRow("", self.geographic_content_button)
+
         self.parent_directory = QLineEdit(starting_dir)
         self.parent_directory.setCursorPosition(0)
         browse = QPushButton('Browse…')
@@ -5055,6 +5069,62 @@ class GalleryDialog(OrderedImageDialog):
             directory_target=self.gallery_target,
         )
 
+    def configure_geographic_content(self):
+        from kim_journey_export_dialog import GeographicExportDialog
+
+        dialog = GeographicExportDialog(
+            (), (), parent=self,
+            website=True,
+            configuration_only=True,
+        )
+
+        dialog.restore_geographic_configuration(
+            self.journey_privacy,
+            self.journey_options,
+        )
+
+        try:
+            if dialog.exec() != QDialog.Accepted:
+                return
+
+            (
+                self.journey_privacy,
+                self.journey_options,
+            ) = dialog.geographic_configuration()
+
+            self.geographic_content_button.setText(
+                "Geographic content: configured…"
+                if self.journey_privacy is not None
+                else "Geographic content…"
+            )
+
+        finally:
+            dialog.deleteLater()
+
+    def prepare_gallery_geography(self, paths):
+        if self.journey_privacy is None:
+            return None
+
+        from kim_collection_ui import run_collection_preparation
+        from kim_journey_html import prepare_geographic_presentation
+
+        paths = tuple(paths)
+
+        presentation, current = run_collection_preparation(
+            self,
+            len(paths),
+            lambda progress: prepare_geographic_presentation(
+                paths,
+                self.journey_privacy,
+                self.journey_options,
+                known=self.journey_observations,
+                progress=progress,
+            ),
+        )
+
+        self.journey_observations = current
+        return presentation
+
     def accept(self):
         if self.finish_result is not None:
             return
@@ -5084,6 +5154,34 @@ class GalleryDialog(OrderedImageDialog):
             self.status.setText(str(exc))
             return
 
+        try:
+            presentation = self.prepare_gallery_geography(paths)
+        except (ValueError, OSError, InterruptedError) as exc:
+            self.status.setText(str(exc))
+            return
+
+        geographic_review = ()
+
+        if presentation is not None:
+            from kim_journey_html import journey_disclosure_summary
+
+            geographic_review = (
+                (
+                    "Geographic content:",
+                    journey_disclosure_summary(presentation),
+                ),
+            )
+
+            # An explicit privacy setting suppresses automatic
+            # source-filename captions. User-authored text is retained.
+            if not presentation.dataset.privacy.filenames:
+                settings["captions"] = tuple(
+                    self.captions_by_path.get(path, "")
+                    for path in paths
+                )
+
+            settings["journey_presentation"] = presentation
+
         plan = self.review_creation_file(
             'Image Gallery',
             target,
@@ -5096,7 +5194,7 @@ class GalleryDialog(OrderedImageDialog):
                 ('Resolution:', self.resolution.currentText()),
                 ('Images:', len(paths)),
                 ('Output:', 'Offline HTML gallery'),
-            ),
+            ) + geographic_review,
             directory_output=True,
         )
 

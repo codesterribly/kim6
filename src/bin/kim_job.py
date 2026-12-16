@@ -207,7 +207,7 @@ def load_completion_preferences(*, env=None):
 
 
 def successful_output_directories(outputs):
-    """Return distinct existing directories of published result files.
+    """Return distinct existing directories of published results.
 
     Callers must supply only successfully published output paths.
     Planned paths and failed results do not belong in this collection.
@@ -221,10 +221,12 @@ def successful_output_directories(outputs):
             continue
 
         try:
-            if not path.is_file():
+            if path.is_dir():
+                parent = path.resolve(strict=True)
+            elif path.is_file():
+                parent = path.parent.resolve(strict=True)
+            else:
                 continue
-
-            parent = path.parent.resolve(strict=True)
 
             if not parent.is_dir():
                 continue

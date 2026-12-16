@@ -943,8 +943,12 @@ def gpx_statistics(path):
     Never bridge segment boundaries or invalid fixes. Distances are
     sums of great-circle estimates between recorded track points.
     """
-    track = parse_gpx(path)
+    return summarize_gpx(parse_gpx(path))
 
+
+def summarize_gpx(track):
+    """Summarize an already qualified GPX inspection."""
+    path = track["path"]
     distance = 0.0
     duration = Decimal(0)
     ascent = 0.0

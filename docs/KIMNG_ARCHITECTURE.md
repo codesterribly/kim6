@@ -3349,3 +3349,160 @@ Refresh explicitly reinspects the original selection.
 
 F08 must reuse compatible observations and geographic analysis.
 No independent mapping or statistical inspection pipeline is required.
+
+
+## Image Journey Map
+
+F08 extends the shared protected collection inspection infrastructure
+introduced by Image Statistics.
+
+### Ownership and reuse
+
+- `kim_collection_ui.py` owns shared collection qualification,
+  inspection workers, inspection progress, model-backed inventories
+  and cancellable preparation.
+- `kim_statistics.py` owns qualified observations, metadata source
+  precedence, chronological analysis, geographic qualification and
+  distance calculations.
+- `kim_journey.py` owns geographic collection indexing, filtering,
+  chronological connections, viewport clustering, GPX preparation,
+  capture matching and bounded elevation aggregation.
+- `kim_journey_map.py` extends the existing GPS map canvas and tile
+  infrastructure rather than maintaining a separate map provider,
+  network client or tile cache.
+- `kim_journey_widgets.py` owns the capture timeline and elevation
+  presentation widgets.
+- `kim_journey_dialog.py` coordinates the collection workspace and
+  transfers existing observations to compatible applications.
+- `kim_journey_publication.py` owns explicit geographic disclosure
+  policies, qualified public datasets and create-only geographic
+  export plans.
+- `kim_journey_html.py` owns shared geographic HTML presentation,
+  image links, publication adapters and geographic source validation.
+- `kim_journey_export_dialog.py` provides shared geographic
+  configuration and geographic export review.
+
+### Publication boundaries
+
+Geographic export supports KML, KMZ, GPX and GeoJSON using existing
+private staging and atomic no-replace publication primitives.
+
+Journey reports and Photo Story reuse the existing StoryDocument,
+protected derivative preparation, StoryReviewDialog and verified
+website publication pipeline.
+
+Image Gallery retains its existing composition engine, animation
+preservation, browser-compatible derivative selection and directory
+publication. Its geographic content uses the same public dataset
+and HTML presentation as Photo Story.
+
+Public geographic values are separated from private source and
+sidecar identities. Existing publication validators reject stale
+geographic observations. Geographic publication is explicitly
+configured, with no implicit authorization from prior inspection.
+
+Reduced coordinate precision suppresses altitude disclosure and
+does not permit an exact recorded GPX track to defeat the reduction
+policy. Coordinate rounding is not an anonymity guarantee.
+
+Recorded GPX segments remain separate. Image-location connections
+are not represented as recorded travel tracks.
+
+Offline published maps use version-pinned Natural Earth 5.1.2
+public-domain 1:110m country geometry. The managed resource is
+shared by all geographic website renderers. No third-party map
+tiles or external JavaScript libraries are required.
+The basemap provides country-level context, not street-level detail.
+
+### Scaling and verification
+
+Collection inspection does not decode every image. Existing
+observations are reusable when their identities remain current.
+
+Native map rendering uses indexed point admission, viewport
+clustering, cached route projection and bounded elevation geometry.
+Geographic image captions use indexed lookup instead of repeated
+collection scans. Review uses a model-backed inventory.
+
+Qualification includes 10,000 geographic caption lookups, a
+10,000-record geographic review inventory, large recorded tracks,
+protected source identities, create-only publication, cross-page
+navigation and Gallery GIF frame preservation.
+
+Automated qualification does not substitute for native KDE and
+Dolphin acceptance.
+
+
+### Geographic thumbnail presentation
+
+The native Journey Map extends InventoryThumbnailScheduler with a
+bounded non-table candidate provider. Its table and map markers
+share one protected thumbnail reader, worker lifecycle and
+256-entry thumbnail cache.
+
+Map preview preparation initially admits up to 24 visible clusters
+and three representative images per cluster. Other visible groups
+retain compact markers. Collection refresh invalidates the cache;
+marker selection and inventory filtering retain decoded thumbnails.
+
+Published maps reuse existing prepared Story and Gallery thumbnail
+assets. No additional image encoding or duplicate thumbnail files
+are required.
+
+The shared offline map renderer provides SVG geography, progressive
+screen-space clustering, zoom, pan, keyboard navigation and
+expandable location galleries. A sorted geographic index constrains
+viewport admission. At most 72 thumbnail instances are admitted to
+active map markers. Static location galleries remain available
+without JavaScript.
+
+Real Chrome qualification with 10,000 geographic records produced
+42 desktop clusters, four mobile clusters and exact image counts.
+The measured initial browser rendering was 2.079 seconds, with a
+34 ms median for 20 pan updates including DevTools overhead.
+No external network requests or JavaScript exceptions were observed.
+
+The generated geographic HTML occupied 6,805,031 bytes in this
+10,000-location synthetic fixture. Active marker geometry is bounded;
+the complete static location inventory is still retained.
+
+## F08 geographic presentation and completion checkpoint
+
+Image Journey Map shares the protected collection inspection,
+metadata interpretation, thumbnail scheduling, map cache, GPX
+processing and geographic publication infrastructure.
+
+Native inventory thumbnails and map preview markers share a bounded
+256-entry cache and one InventoryThumbnailScheduler lifecycle.
+Map preview admission is limited to 24 visible clusters and three
+representative thumbnails per cluster.
+
+Published Journey reports, Photo Story and Image Gallery reuse
+existing prepared thumbnail derivatives. Geographic presentation
+supports preview stacks, numbered locations, simple markers,
+expandable location galleries, progressive clustering, zoom,
+panning and keyboard navigation.
+
+Offline basemaps use bundled Natural Earth 5.1.2 public-domain
+1:110m country geometry. No external map requests, redistributed
+map tiles or external JavaScript libraries are required.
+
+Real Chrome qualification with 10,000 geographic records measured:
+
+- HTML preparation: 0.282 seconds.
+- Initial browser rendering: 2.079 seconds.
+- Median pan update including DevTools overhead: 34 milliseconds.
+- Desktop: 42 clusters and 72 active thumbnail instances.
+- Mobile: four clusters and 12 active thumbnail instances.
+- Complete geographic membership retained.
+- No external network requests or JavaScript exceptions observed.
+
+The synthetic geographic HTML occupied 6,805,031 bytes. Active
+map rendering is bounded, but the static location inventory
+remains proportional to collection size.
+
+Website publication now uses the shared batch completion handler.
+Successful directory outputs resolve to the published directory;
+archive and other file outputs resolve to their containing directory.
+After Report, notification, sound and output-opening preferences
+remain owned by the existing completion infrastructure.

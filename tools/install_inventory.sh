@@ -89,6 +89,14 @@ src/bin/kim_metadata_compare.py|bin/kim_metadata_compare.py|0644
 src/bin/kim_metadata_editor.py|bin/kim_metadata_editor.py|0644
 src/bin/kim_metadata_execution_plan.py|bin/kim_metadata_execution_plan.py|0644
 src/bin/kim_metadata_reader.py|bin/kim_metadata_reader.py|0644
+src/bin/kim_collection_ui.py|bin/kim_collection_ui.py|0644
+src/bin/kim_journey.py|bin/kim_journey.py|0644
+src/bin/kim_journey_publication.py|bin/kim_journey_publication.py|0644
+src/bin/kim_journey_html.py|bin/kim_journey_html.py|0644
+src/bin/kim_journey_export_dialog.py|bin/kim_journey_export_dialog.py|0644
+src/bin/kim_journey_map.py|bin/kim_journey_map.py|0644
+src/bin/kim_journey_dialog.py|bin/kim_journey_dialog.py|0644
+src/bin/kim_journey_widgets.py|bin/kim_journey_widgets.py|0644
 src/bin/kim_statistics.py|bin/kim_statistics.py|0644
 src/bin/kim_statistics_dialog.py|bin/kim_statistics_dialog.py|0644
 src/bin/kim_metadata_launch.py|bin/kim_metadata_launch.py|0644
@@ -128,6 +136,7 @@ src/bin/kim_isobmff_verify.py|bin/kim_isobmff_verify.py|0644
 src/bin/kim_heic_native.py|bin/kim_heic_native.py|0644
 src/gallery/index.part1|gallery/index.part1|0644
 src/gallery/index.part2|gallery/index.part2|0644
+src/gallery/natural-earth-110m.json|gallery/natural-earth-110m.json|0644
 ABOUT|ABOUT|0644
 CHANGELOG.md|CHANGELOG.md|0644
 docs/images/kimng-icon.svg|docs/images/kimng-icon.svg|0644

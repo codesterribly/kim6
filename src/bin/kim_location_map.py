@@ -99,6 +99,59 @@ def geographic_point(point, zoom):
     return [lat, lon]
 
 
+def map_scale(latitude, zoom, units, maximum_pixels=110):
+    """Return a conventional rounded distance and its actual pixel width.
+
+    The scale describes ground distance at the map's center latitude.
+    Measurement units follow the existing location preference.
+    """
+    metres_per_pixel = (
+        math.cos(math.radians(latitude))
+        * 2 * math.pi * 6378137
+        / (256 * 2 ** zoom)
+    )
+
+    if metres_per_pixel <= 0 or maximum_pixels <= 0:
+        return "", 0.0
+
+    available = metres_per_pixel * maximum_pixels
+
+    if units == "imperial":
+        if available >= 1609.344:
+            divisor = 1609.344
+            suffix = "mi"
+        else:
+            divisor = .3048
+            suffix = "ft"
+    else:
+        if available >= 1000:
+            divisor = 1000
+            suffix = "km"
+        else:
+            divisor = 1
+            suffix = "m"
+
+    limit = available / divisor
+
+    exponent = math.floor(math.log10(limit))
+    magnitude = 10 ** exponent
+
+    rounded = max(
+        multiplier * magnitude
+        for multiplier in (1, 2, 5)
+        if multiplier * magnitude <= limit
+    )
+
+    pixels = rounded * divisor / metres_per_pixel
+
+    if rounded >= 1:
+        label = f"{rounded:,.0f}"
+    else:
+        label = f"{rounded:.6f}".rstrip("0").rstrip(".")
+
+    return f"{label} {suffix}", pixels
+
+
 class TileStore(QObject):
     """One network manager/cache per process, shared by display and picker."""
     changed = Signal()
@@ -405,8 +458,11 @@ class TileMap(QWidget):
     def covered(self):
         return self.selected is None or abs(self.selected[0]) <= MAX_LATITUDE
 
+    def has_map_content(self):
+        return self.interactive or self.selected is not None
+
     def publish_view(self):
-        active = self.isVisible() and self.covered() and (self.interactive or self.selected is not None)
+        active = self.isVisible() and self.covered() and self.has_map_content()
         self.store.update_view(self, {key for key, _ in self.tile_rectangles()} if active else set())
 
     def map_changed(self):
@@ -415,7 +471,7 @@ class TileMap(QWidget):
     def paintEvent(self, event):
         painter = QPainter(self); palette = self.palette()
         painter.fillRect(self.rect(), palette.brush(QPalette.Base))
-        if self.selected is None and not self.interactive:
+        if not self.has_map_content():
             painter.setPen(palette.color(QPalette.Text)); painter.drawText(self.rect().adjusted(16, 16, -16, -16), Qt.AlignCenter | Qt.TextWordWrap, self.empty_text); return
         if not self.covered():
             painter.setPen(palette.color(QPalette.Text)); painter.drawText(self.rect().adjusted(16, 16, -16, -16), Qt.AlignCenter | Qt.TextWordWrap,
@@ -473,12 +529,72 @@ class TileMap(QWidget):
             )
             painter.drawEllipse(center, 5, 5)
 
-        lat = geographic_point(self.centre, self.zoom)[0]
-        metres = 90 * math.cos(math.radians(lat)) * 2 * math.pi * 6378137 / (256 * 2 ** self.zoom)
-        box = QRectF(6, self.height() - 36, min(self.width() - 12, 180), 30)
-        painter.fillRect(box, palette.brush(QPalette.Base)); painter.setPen(palette.color(QPalette.Text))
-        painter.drawText(box.adjusted(8, 0, -4, -7), Qt.AlignLeft | Qt.AlignVCenter, distance(metres, self.units))
-        painter.drawLine(QPointF(14, self.height() - 12), QPointF(104, self.height() - 12))
+        self.paint_overlay(painter)
+
+        self.paint_scale(painter)
+
+    def paint_scale(self, painter):
+        latitude = geographic_point(
+            self.centre, self.zoom
+        )[0]
+
+        maximum = min(
+            110, max(1, self.width() - 36)
+        )
+
+        label, pixels = map_scale(
+            latitude, self.zoom, self.units, maximum
+        )
+
+        if not label:
+            return
+
+        palette = self.palette()
+        metrics = self.fontMetrics()
+
+        box = QRectF(
+            6,
+            self.height() - 36,
+            min(
+                self.width() - 12,
+                max(
+                    pixels + 16,
+                    metrics.horizontalAdvance(label) + 16,
+                ),
+            ),
+            30,
+        )
+
+        painter.save()
+
+        painter.fillRect(
+            box, palette.brush(QPalette.Base)
+        )
+        painter.setPen(palette.color(QPalette.Text))
+
+        painter.drawText(
+            box.adjusted(8, 0, -4, -7),
+            Qt.AlignLeft | Qt.AlignVCenter,
+            label,
+        )
+
+        y = self.height() - 12
+
+        painter.drawLine(
+            QPointF(14, y),
+            QPointF(14 + pixels, y),
+        )
+
+        for x in (14, 14 + pixels):
+            painter.drawLine(
+                QPointF(x, y - 3),
+                QPointF(x, y + 2),
+            )
+
+        painter.restore()
+
+    def paint_overlay(self, painter):
+        """Specialized read-only overlays may extend the shared canvas."""
 
     def resizeEvent(self, event):
         if hasattr(self, 'fetch_timer'): self.fetch_timer.start()
@@ -499,8 +615,24 @@ class TileMap(QWidget):
 
     def reposition(self):
         scale = 256 * 2 ** self.zoom
-        self.centre.setX(self.centre.x() % scale); self.centre.setY(max(0, min(scale, self.centre.y())))
-        self.update(); self.fetch_timer.start()
+
+        self.centre.setX(self.centre.x() % scale)
+
+        if self.interactive:
+            # Preserve unrestricted GPS assignment navigation.
+            minimum, maximum = 0, scale
+        elif self.height() >= scale:
+            minimum = maximum = scale / 2
+        else:
+            minimum = self.height() / 2
+            maximum = scale - minimum
+
+        self.centre.setY(
+            max(minimum, min(maximum, self.centre.y()))
+        )
+
+        self.update()
+        self.fetch_timer.start()
 
     def wheelEvent(self, event):
         if event.angleDelta().y(): self.zoom_by(1 if event.angleDelta().y() > 0 else -1, event.position())
@@ -569,6 +701,7 @@ class TileMap(QWidget):
 
 class LocationMap(QWidget):
     position_changed = Signal(object)
+    canvas_type = TileMap
 
     def __init__(self, parent=None, interactive=False, units='metric', persistent=True, compact=False):
         super().__init__(parent)
@@ -580,9 +713,10 @@ class LocationMap(QWidget):
         if not persistent:
             self.online.setText('Enable Maps for this session')
             self.online.setToolTip('Request visible OpenStreetMap areas for this dialog only. No map preference or disk cache is saved; image names stay local.')
-        outer_layout.addWidget(self.online)
         map_area = QWidget(); layout = QVBoxLayout(map_area); layout.setContentsMargins(0, 0, 0, 0)
-        self.canvas = TileMap(self, interactive, units, persistent=persistent)
+        self.canvas = self.canvas_type(
+            self, interactive, units, persistent=persistent
+        )
         self.canvas_minimum = self.canvas.minimumHeight()
         self.content_splitter = QSplitter(Qt.Vertical); self.content_splitter.setChildrenCollapsible(False)
         self.content_splitter.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Ignored)
@@ -606,8 +740,9 @@ class LocationMap(QWidget):
         self.online.setVisible(not self.store.enabled); self.online.clicked.connect(lambda: self.store.set_enabled(True))
         self.store.preference_changed.connect(self.sync_preference); self.store.changed.connect(self.update_status)
         credit = QLabel('© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>')
-        credit.setOpenExternalLinks(True); layout.addWidget(credit)
+        credit.setOpenExternalLinks(True)
         row = QHBoxLayout()
+        row.setSpacing(4)
         self.zoom_buttons = []
 
         for label, delta, accessible in (('+', 1, 'Zoom In'), ('−', -1, 'Zoom Out')):
@@ -639,7 +774,10 @@ class LocationMap(QWidget):
         if self.compact:
             centre.hide()
             retry.hide()
-        row.addStretch(); layout.addLayout(row)
+        row.addWidget(self.online)
+        row.addStretch()
+        row.addWidget(credit)
+        layout.addLayout(row)
         self.status = QLabel(); self.status.setWordWrap(True); self.status.setTextFormat(Qt.PlainText)
         self.status.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred); layout.addWidget(self.status)
         self.technical_toggle = QToolButton(); self.technical_toggle.setText('Technical details')
@@ -661,6 +799,9 @@ class LocationMap(QWidget):
         self.online.setVisible(not enabled)
         self.canvas.publish_view(); self.update_status()
 
+    def can_recenter(self):
+        return self.canvas.selected is not None
+
     def recenter(self):
         if self.canvas.selected is not None:
             self.canvas.centre = world_point(self.canvas.selected, self.canvas.zoom); self.canvas.reposition()
@@ -670,10 +811,10 @@ class LocationMap(QWidget):
         failures = [record for key, record in self.store.failed.items() if key in visible]
         if self.store.problem and not failures and self.store.failed:
             failures = [next(reversed(self.store.failed.values()))]
-        has_position = self.canvas.selected is not None or self.canvas.interactive
+        has_position = self.canvas.has_map_content()
         has_failure = bool(has_position and self.store.enabled and
                            (self.store.initialization_problem or self.store.problem or failures))
-        if self.canvas.selected is None and not self.canvas.interactive: text = self.canvas.empty_text
+        if not has_position: text = self.canvas.empty_text
         elif not self.store.enabled:
             text = ('Online maps are off in KIMng Settings. The coordinate marker remains available.' if self.store.persistent else
                     'Set GPS point assigns the center coordinates. Enable maps for geographic imagery in this session; no settings or disk cache are saved.')
@@ -689,7 +830,7 @@ class LocationMap(QWidget):
             button.setEnabled(has_position)
 
         self.center_button.setEnabled(
-            self.canvas.selected is not None
+            self.can_recenter()
         )
 
         self.set_gps_point.setVisible(
@@ -718,6 +859,10 @@ class LocationMap(QWidget):
 
             lines = 3
             height = self.status.fontMetrics().lineSpacing() * lines
+            self.status.setMinimumHeight(height)
+            self.status.setMaximumHeight(height)
+        elif has_position and not self.compact:
+            height = self.status.fontMetrics().lineSpacing() * 2
             self.status.setMinimumHeight(height)
             self.status.setMaximumHeight(height)
         else:

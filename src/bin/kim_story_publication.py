@@ -116,6 +116,7 @@ class StoryDocument:
     show_photo_metadata: bool = False
     allow_downloads: bool = False
     allow_theme_toggle: bool = False
+    journey_presentation: object | None = None
 
 
 @dataclass(frozen=True)
@@ -594,11 +595,25 @@ def _image_story(element: StoryElement, document: StoryDocument, *, variant: str
         f'--image-ratio: {element.image_width / element.image_height:.8f};"'
         if element.image_width > 0 and element.image_height > 0 else ""
     )
+    anchor = (
+        f' id="{_escape(element.id)}"'
+        if document.journey_presentation is not None
+        else ""
+    )
+    geography = ""
+
+    if document.journey_presentation is not None:
+        from kim_journey_html import presentation_image_details
+
+        geography = presentation_image_details(
+            document.journey_presentation, element.id
+        )
+
     return (
         f'<article class="image-story-item {variant} type-image-{document.publication_type}" '
-        f'data-element-id="{_escape(element.id)}"{image_style}>'
+        f'data-element-id="{_escape(element.id)}"{anchor}{image_style}>'
         f'{_image_figure(element, variant="story-photograph", document=document, eager=eager)}'
-        f'{description}</article>'
+        f'{description}{geography}</article>'
     )
 
 
@@ -654,6 +669,66 @@ def _portfolio_cover_markup(element: StoryElement) -> str:
 
 
 def render_website(document: StoryDocument, *, hero: bool = True) -> RenderedWebsite:
+    """Render the existing website plus optional qualified journey content."""
+    rendered = _render_website_base(document, hero=hero)
+
+    presentation = document.journey_presentation
+
+    if presentation is None:
+        return rendered
+
+    presentation = replace(
+        presentation,
+        thumbnail_assets=tuple(
+            (element.id, element.thumb_image)
+            for element in document.elements
+            if (
+                element.kind == "image"
+                and element.thumb_image
+                and not element.blocked_reason
+            )
+        ),
+    )
+
+    from kim_journey_html import (
+        JOURNEY_CSS,
+        render_journey_sections,
+    )
+
+    if document.website_structure == "multiple-pages":
+        pages = tuple(
+            (element_id, collection_page_name(collection))
+            for collection in publication_collections(document)
+            for element_id in collection.element_ids
+        )
+
+        presentation = replace(
+            presentation, image_pages=pages
+        )
+
+    content = render_journey_sections(presentation)
+
+    marker = '<main id="story" class="story-flow">'
+
+    if marker not in rendered.html:
+        raise ValueError(
+            "Website lacks its geographic presentation insertion point"
+        )
+
+    # Existing image layout, navigation, local assets and
+    # prepared-publication verification remain authoritative.
+    html = rendered.html.replace(
+        marker, marker + content, 1
+    )
+
+    return replace(
+        rendered,
+        html=html,
+        css=rendered.css + JOURNEY_CSS,
+    )
+
+
+def _render_website_base(document: StoryDocument, *, hero: bool = True) -> RenderedWebsite:
     """Render an offline, semantic website using only local assets."""
     validate_document(document)
     if document.collections or document.website_structure == "multiple-pages":
@@ -860,9 +935,26 @@ def _render_collections(document: StoryDocument) -> RenderedWebsite:
     cards = []
     for collection in sections:
         members = tuple(by_id[element_id] for element_id in collection.element_ids)
+        presentation = document.journey_presentation
+
+        if presentation is not None:
+            from kim_journey_html import subset_presentation
+
+            presentation = subset_presentation(
+                presentation,
+                (item.id for item in members if item.kind == "image"),
+            )
+
+            if document.website_structure == "single-page":
+                presentation = replace(
+                    presentation,
+                    anchor_prefix=f"collection-{collection.id}-",
+                )
+
         child = replace(document, title=collection.title, introduction=collection.description,
                         elements=members, collections=(), website_structure="single-page",
-                        portfolio_cover_image_id="")
+                        portfolio_cover_image_id="",
+                        journey_presentation=presentation)
         rendered = render_website(child, hero=False)
         children.append(rendered)
         image_count = sum(1 for item in members if item.kind == "image")
@@ -883,7 +975,8 @@ def _render_collections(document: StoryDocument) -> RenderedWebsite:
                      f'{description}</span></a>')
     landing = render_website(replace(document, elements=(), collections=(),
                                      website_structure="single-page",
-                                     portfolio_cover_image_id=""))
+                                     portfolio_cover_image_id="",
+                                     journey_presentation=None))
     portfolio_cover_html = ""
     if document.portfolio_cover_image_id:
         cover_el = by_id.get(document.portfolio_cover_image_id)
@@ -2018,6 +2111,13 @@ def _verify_private_jpeg(path: Path) -> None:
 
 
 def validate_prepared(prepared: PreparedPublication, *, cancelled=lambda: False) -> None:
+    if prepared.document.journey_presentation is not None:
+        from kim_journey_html import validate_journey_sources
+
+        validate_journey_sources(
+            prepared.document.journey_presentation
+        )
+
     validate_document(prepared.document)
     if tuple(name for name, _ in prepared.pages) != output_pages(prepared.document)[1:]:
         raise ValueError("Prepared pages do not match the reviewed website structure")

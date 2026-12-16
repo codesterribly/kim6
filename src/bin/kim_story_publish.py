@@ -227,6 +227,23 @@ class StoryReviewDialog(QDialog):
         summary_grid.setColumnStretch(3, 1)
         layout.addWidget(summary)
 
+
+        if document.journey_presentation is not None:
+            from kim_journey_html import journey_disclosure_summary
+
+            geography = QLabel(
+                "Geographic information included in this website:\n"
+                + journey_disclosure_summary(
+                    document.journey_presentation
+                )
+            )
+            geography.setTextFormat(Qt.PlainText)
+            geography.setWordWrap(True)
+            geography.setTextInteractionFlags(
+                Qt.TextSelectableByMouse
+            )
+            layout.addWidget(geography)
+
         heading_row = QHBoxLayout()
         content_title = QLabel("Planned gallery content")
         content_title.setStyleSheet("font-weight: 700;")
@@ -935,9 +952,54 @@ class StoryReviewDialog(QDialog):
             progress.setLabelText(f"Preparing {name}")
 
     def _publication_completed(self, output):
+        from kim_job import (
+            build_batch_result,
+            present_batch_completion,
+        )
+
         self.publication_path = output
+
+        active = (
+            self.isActiveWindow()
+            or (
+                self.publication_progress is not None
+                and self.publication_progress.isActiveWindow()
+            )
+        )
+
         if self.publication_progress is not None:
             self.publication_progress.close()
+
+        document = self.prepared.document
+
+        action = (
+            "Image journey"
+            if document.journey_presentation is not None
+            and document.publication_type == "travelogue"
+            else "Photo Story"
+        )
+
+        report = build_batch_result(
+            action,
+            [],
+            [output],
+            [{
+                "source": output,
+                "output": output,
+                "ok": True,
+            }],
+            statistics=(
+                ("Images", len(self.prepared.images)),
+            ),
+        )
+
+        present_batch_completion(
+            report,
+            outputs=(output,),
+            graphical=True,
+            active=active,
+        )
+
         QDialog.accept(self)
 
     def _publication_failed(self, error):

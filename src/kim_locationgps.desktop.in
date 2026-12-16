@@ -7,12 +7,17 @@ X-KDE-Protocol=file
 _X-KDE-Submenu=KIMng - Location/GPS
 X-KIMng-Managed=true
 MimeType=image/*;application/x-photoshop;application/pdf;
-Actions=010ViewGPS;020EditGPS;030RemoveGPS;040ReduceGPS;
+Actions=010ViewGPS;015Journey;020EditGPS;030RemoveGPS;040ReduceGPS;
 
 [Desktop Action 010ViewGPS]
 _Name=View GPS metadata
 Icon=document-properties
 Exec=python3 kim_location_dialog.py report -- %F
+
+[Desktop Action 015Journey]
+_Name=Image journey map…
+Icon=globe
+Exec=python3 kim_metadata_launch.py journey -- %F
 
 [Desktop Action 020EditGPS]
 _Name=Edit GPS metadata…

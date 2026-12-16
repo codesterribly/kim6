@@ -2147,6 +2147,9 @@ class InventoryThumbnailScheduler:
         fallback_rows=6,
         interval_ms=20,
         busy_interval_ms=100,
+        extra_keys_fn=None,
+        extra_apply_fn=None,
+        table_enabled_fn=None,
     ):
         from PySide6.QtCore import Qt, QTimer
 
@@ -2162,6 +2165,10 @@ class InventoryThumbnailScheduler:
         self.fallback_rows = fallback_rows
         self.interval_ms = interval_ms
         self.busy_interval_ms = busy_interval_ms
+        self.extra_keys_fn = extra_keys_fn
+        self.extra_apply_fn = extra_apply_fn
+        self.table_enabled_fn = table_enabled_fn
+        self._extra_keys = set()
 
         self._generation = 0
         self._loaded = set()
@@ -2249,6 +2256,7 @@ class InventoryThumbnailScheduler:
         self._generation += 1
         self._timer.stop()
         self._loaded.clear()
+        self._extra_keys.clear()
         self._pending.clear()
         self._items_by_key.clear()
         self._retire_active()
@@ -2350,15 +2358,49 @@ class InventoryThumbnailScheduler:
             self._items_by_key[key] = item
             candidates.append(key)
 
-        # Always prioritize the currently selected row first.
-        _consider_row(table.currentIndex().row())
-
-        for row in visible_inventory_rows(
-            table,
-            buffer=self.buffer,
-            fallback_rows=self.fallback_rows,
+        # Existing consumers retain their original table behavior.
+        if (
+            self.table_enabled_fn is None
+            or self.table_enabled_fn()
         ):
-            _consider_row(row)
+            _consider_row(table.currentIndex().row())
+
+            for row in visible_inventory_rows(
+                table,
+                buffer=self.buffer,
+                fallback_rows=self.fallback_rows,
+            ):
+                _consider_row(row)
+
+        # Non-table consumers supply stable source identities.
+        # The same bounded worker processes both candidate types.
+        extra = (
+            tuple(dict.fromkeys(self.extra_keys_fn()))
+            if self.extra_keys_fn is not None else ()
+        )
+
+        self._extra_keys = set(extra)
+
+        for key in extra:
+            if (
+                key is None
+                or key in seen
+                or key in self._loaded
+                or key == self._active_key
+            ):
+                continue
+
+            seen.add(key)
+            candidates.append(key)
+
+        if self.extra_keys_fn is not None:
+            # Avoid retaining references to every table row that
+            # has ever been encountered.
+            self._items_by_key = {
+                key: item
+                for key, item in self._items_by_key.items()
+                if key in seen or key == self._active_key
+            }
 
         self._pending = candidates
         if self._pending and self._active_task is None and not self._retiring_tasks:
@@ -2378,10 +2420,15 @@ class InventoryThumbnailScheduler:
             if key in self._loaded:
                 continue
             item = self._resolve_item(key)
-            if item is None:
+
+            if item is None and key not in self._extra_keys:
                 continue
 
-            if self.is_busy_fn is not None and self.is_busy_fn(key, item):
+            if (
+                item is not None
+                and self.is_busy_fn is not None
+                and self.is_busy_fn(key, item)
+            ):
                 self._pending.append(key)
                 self._timer.start(self.busy_interval_ms)
                 return
@@ -2411,8 +2458,23 @@ class InventoryThumbnailScheduler:
 
                 if not cancelled:
                     target_item = self._resolve_item(key)
-                    if target_item is not None:
+                    if (
+                        self.extra_apply_fn is not None
+                        and (
+                            target_item is not None
+                            or key in self._extra_keys
+                        )
+                    ):
+                        settled = self.extra_apply_fn(
+                            key, target_item, value, error
+                        )
+
+                        if settled is not False:
+                            self._loaded.add(key)
+
+                    elif target_item is not None:
                         settled = self.apply_fn(key, target_item, value, error)
+
                         if settled is not False:
                             self._loaded.add(key)
                     else:

@@ -13,6 +13,11 @@ from kim_diagnostics import (
 
 
 APPLICATIONS = {
+    "journey": (
+        "Image journey map",
+        "kim_journey_dialog",
+        ("--",),
+    ),
     "statistics": (
         "Image statistics",
         "kim_statistics_dialog",
@@ -46,7 +51,7 @@ def main(argv=None):
     if not arguments or arguments[0] not in APPLICATIONS:
         report_startup_failure(
             "KIMng",
-            "Specify browser, compare, editor or statistics.",
+            "Specify browser, compare, editor, statistics or journey.",
         )
         return 1
 

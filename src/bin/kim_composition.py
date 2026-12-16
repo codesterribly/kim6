@@ -93,6 +93,15 @@ def freeze_composition(paths, target, *, observations=None):
 
 def verify_composition(plan):
     """Verify all sources and the exact create-only destination."""
+    presentation = plan.get("settings", {}).get(
+        "journey_presentation"
+    )
+
+    if presentation is not None:
+        from kim_journey_html import validate_journey_sources
+
+        validate_journey_sources(presentation)
+
     checkpoint()
 
     if not plan["sources"]:
@@ -2509,6 +2518,39 @@ def render_gallery(inputs, output, plan):
     maximum = settings["resolution"]
     escape = html.escape
 
+    presentation = settings.get("journey_presentation")
+
+    if presentation is not None:
+        from dataclasses import replace
+
+        presentation = replace(
+            presentation,
+            thumbnail_assets=tuple(
+                (
+                    f"gallery-image-{index}",
+                    f"thumbs/image_{index}.png",
+                )
+                for index in range(1, len(inputs) + 1)
+            ),
+        )
+
+        from kim_journey_html import (
+            JOURNEY_CSS,
+            render_journey_sections,
+            presentation_image_details,
+        )
+
+        if "</head>" not in first:
+            raise ValueError(
+                "Gallery template lacks its geographic stylesheet boundary."
+            )
+
+        first = first.replace(
+            "</head>",
+            "<style>" + JOURNEY_CSS + "</style></head>",
+            1,
+        )
+
     sections = [first]
 
     if settings["theme"] == "light":
@@ -2528,6 +2570,14 @@ def render_gallery(inputs, output, plan):
         f'<main class="gallery" style="--columns: {settings["columns"]}" '
         'aria-label="Images">\n',
     ])
+
+    if presentation is not None:
+        grid_start = sections.pop()
+
+        sections.extend([
+            render_journey_sections(presentation),
+            grid_start,
+        ])
 
     expected = {"index.html"}
 
@@ -2706,15 +2756,30 @@ def render_gallery(inputs, output, plan):
 
         caption = settings["captions"][index - 1]
 
+        geographic_details = ""
+        anchor = ""
+        accessible_name = original.name
+
+        if presentation is not None:
+            element_id = f"gallery-image-{index}"
+            anchor = f' id="{element_id}"'
+
+            geographic_details = presentation_image_details(
+                presentation, element_id
+            )
+
+            if not presentation.dataset.privacy.filenames:
+                accessible_name = f"Image {index}"
+
         sections.append(
-            f'<figure class="gallery-item">'
+            f'<figure class="gallery-item"{anchor}>'
             f'<a href="{escape(image_url)}">'
             f'<img src="{escape(thumb_url)}" '
             f'width="{width}" height="{height}" '
-            f'alt="{escape(original.name)}" '
+            f'alt="{escape(accessible_name)}" '
             f'loading="lazy" decoding="async"></a>'
             f'<figcaption>{escape(caption)}</figcaption>'
-            f'</figure>\n'
+            f'{geographic_details}</figure>\n'
         )
 
     composition_stage(

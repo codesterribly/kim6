@@ -2210,3 +2210,111 @@ the established red X presentation with native semantic button roles.
 
 The final F07 interface was accepted in native Dolphin on natacha
 on December 15, 2026.
+
+
+## Image Journey Map
+
+The Image Journey Map follows the established GPS Browser workspace:
+image inventory on the left, selected image and information in the
+middle, and geographic map on the right.
+
+The collection overview reports mapped images, missing or unavailable
+coordinates, locations outside map coverage, inspection failures and
+excluded inputs. Unqualified positions are not plotted as valid
+locations.
+
+Camera, date, geographic area and location-state filters constrain
+the collection. Marker selection links the map to the inventory.
+Image selection, capture timeline and map highlighting retain exact
+image membership.
+
+Clicking a mapped image centers and zooms the map. Selecting an
+unmapped image does not assign a position or move the map to an
+invented location. Show all locations restores the collection
+overview.
+
+Chronological connections, recorded GPX tracks and camera direction
+indicators are distinct presentation options. Capture matching uses
+qualified UTC timestamps and the existing GPX interpolation rules.
+Elevation presentation preserves recorded segment boundaries and
+missing elevation values.
+
+The geographic publication actions are:
+
+- Export geographic data…
+- Create journey report…
+- Create Photo Story…
+
+Geographic exports require explicit disclosure settings, an exact
+destination and Review Changes before Apply. The complete reviewed
+geographic inventory remains inspectable through a model-backed
+table.
+
+Journey reports reuse the existing gallery publication review.
+Photo Story and Image Gallery expose Geographic content… controls
+without automatically disclosing previously inspected metadata.
+
+Published geographic content can include location plots, capture
+timelines, daily itineraries, location captions, recorded track
+statistics and elevation profiles. Multi-page publications link
+geographic entries to their corresponding image pages.
+
+Published maps operate offline using Natural Earth country geometry.
+They provide geographic context rather than detailed street maps. Source filenames and
+other sensitive metadata are controlled separately from image
+derivative preparation.
+
+
+### Geographic map presentation refinements
+
+Native and published maps offer Image previews, Numbered locations
+and Simple markers. Image previews use representative thumbnail
+stacks with counts indicating group membership.
+
+Native marker selection narrows the image inventory. Double-clicking
+a marker zooms toward its location. Show all locations restores the
+collection extent.
+
+Published markers open location galleries or grouped location
+inventories. Zooming changes geographic grouping and marker
+membership. The map provides zoom controls, keyboard navigation,
+panning and Show all locations.
+
+Publication configuration groups report details, map and
+presentation, privacy and information, and destination. Website
+folders use Output directory; archives and geographic export files
+use Output file.
+
+The primary review action is Review Changes…. User-facing geographic
+terminology favors direct labels such as Place names, Elevation,
+GPX track and All displayed images.
+
+## F08 geographic presentation checkpoint
+
+Image Journey Map provides three map marker styles: Image previews,
+Numbered locations and Simple markers. The native marker preference
+is persistent. Preview stacks represent image groups without
+replacing exact membership.
+
+The native map supports linked inventory selection, image previews,
+capture navigation and double-click zoom. Show all locations restores
+the geographic extent.
+
+Published geographic maps provide offline country-level context,
+interactive navigation and expandable location galleries.
+They reuse published thumbnails and retain accessible image links.
+
+Publication configuration separates report details, map and
+presentation, privacy and information, and destination.
+Website folders use Output directory; archives and geographic
+export files use Output file.
+
+Use direct terminology such as Place names, Elevation, GPX track,
+Approximate locations and Review Changes.
+
+Geographic presentation preferences never independently authorize
+disclosure of private coordinates, filenames, dates or GPX tracks.
+
+Successful website publication follows the shared After Report and
+completion preferences. Opening a published directory uses the
+existing file-manager behavior.

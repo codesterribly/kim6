@@ -1,0 +1,2206 @@
+"""Native read-only Image Journey Map application."""
+
+from pathlib import Path
+from collections import OrderedDict
+import sys
+from time import monotonic
+
+from PySide6.QtCore import (
+    Qt,
+    QTimer,
+    QSettings,
+    QSize,
+    QModelIndex,
+    QItemSelectionModel,
+    QDate,
+)
+from PySide6.QtGui import (
+    QIcon,
+    QPixmap,
+)
+from PySide6.QtWidgets import (
+    QApplication,
+    QMainWindow,
+    QWidget,
+    QVBoxLayout,
+    QHBoxLayout,
+    QLabel,
+    QPushButton,
+    QComboBox,
+    QCheckBox,
+    QLineEdit,
+    QSlider,
+    QSplitter,
+    QHeaderView,
+    QAbstractItemView,
+    QDialogButtonBox,
+    QMenu,
+    QFrame,
+    QToolButton,
+    QPlainTextEdit,
+    QDateEdit,
+    QFileDialog,
+)
+
+from kim_collection_ui import (
+    launch_collection_application,
+    prepare_collection_inspection,
+    start_collection_worker,
+    release_collection_worker,
+    preview_idle,
+    AnalysisWorker,
+    TableModel,
+    InventoryProxy,
+    make_table,
+    camera_text,
+    inspect_collection_observations,
+    build_inspection_page,
+    update_elapsed,
+    inspection_progress,
+)
+from kim_dialog_buttons import style_button
+from kim_review_ui import restore_review_geometry, restore_splitter
+from kim_metadata_sources import MetadataSourcePreferences
+from kim_photo_selection import PhotoPreview, read_thumbnail
+from kim_review_ui import InventoryThumbnailScheduler
+from kim_process import identity
+from kim_statistics import chronological_statistics
+from kim_location_ui import (
+    preferred_units, position_text, height, distance,
+)
+from kim_journey import (
+    JourneyCollection,
+    timeline_coordinates,
+    inspect_journey_track,
+    qualified_camera_direction,
+    elevation_display_bins,
+)
+from kim_journey_map import JourneyMap, ProjectedRoute
+from kim_journey_widgets import ElevationProfile, CaptureTimeline
+
+
+def inspect_journey(inputs, priority, progress=None):
+    observations, excluded = inspect_collection_observations(
+        inputs, priority, progress
+    )
+
+    if progress:
+        progress(0, 0, "Preparing image journey")
+
+    return JourneyCollection(observations, excluded)
+
+
+
+def prepare_journey_track(path):
+    """Prepare GPX inspection and display geometry in one worker."""
+    result = inspect_journey_track(path)
+
+    result["projected"] = ProjectedRoute.from_segments(
+        result["segments"]
+    )
+
+    result["elevation_display"] = elevation_display_bins(
+        result["elevation"], 1024
+    )
+
+    return result
+
+
+
+
+
+
+
+
+from PySide6.QtWidgets import QSpinBox
+from kim_journey import match_capture_to_track
+
+
+class JourneyInventoryModel(TableModel):
+
+    def __init__(self, headers, parent=None):
+        super().__init__(headers, parent)
+
+        self.thumbnails = OrderedDict()
+        self.thumbnail_mode = False
+        self.thumbnail_limit = 256
+
+    def data(self, index, role=Qt.DisplayRole):
+        if (
+            role == Qt.DecorationRole
+            and index.isValid()
+            and index.column() == 0
+            and self.thumbnail_mode
+        ):
+            path = self.rows[index.row()][-1]
+            pixmap = self.thumbnails.get(path)
+
+            if pixmap is not None:
+                self.thumbnails.move_to_end(path)
+                return QIcon(pixmap)
+
+            return QIcon.fromTheme("image-x-generic")
+
+        return super().data(index, role)
+
+
+class JourneyWindow(QMainWindow):
+    update_elapsed = update_elapsed
+    inspection_progress = inspection_progress
+
+    def __init__(self, inputs, *, observations=None):
+        super().__init__()
+
+        self.inputs = tuple(inputs)
+        self.journey = None
+        self.worker = None
+        self.closing = False
+        self.updating = False
+        self.filtered = ()
+        self.marker_paths = None
+        self.timeline_paths = ()
+        self.timeline_indexes = {}
+        self.source_rows = {}
+        self.camera_keys = [None]
+        self.area_filter = None
+        self.gpx_data = None
+        self.gpx_worker = None
+        self.track_match_cache = {}
+
+        self.settings = QSettings("KIMng", "ImageJourneyMap")
+        self.setWindowTitle("KIMng - Image journey map")
+
+        central = QWidget(self)
+        self.setCentralWidget(central)
+        layout = QVBoxLayout(central)
+        layout.setSpacing(8)
+
+        self.summary = QLabel("Preparing image inspection…")
+        self.summary.setWordWrap(True)
+        self.summary.setTextFormat(Qt.PlainText)
+
+        build_inspection_page(
+            self, layout,
+            icon_name="globe",
+            description=(
+                "Reading capture dates and image locations.\n"
+                "Original images will not be modified."
+            ),
+        )
+
+        self.workspace = QWidget()
+        workspace_layout = QVBoxLayout(self.workspace)
+        workspace_layout.setContentsMargins(0, 0, 0, 0)
+        layout.addWidget(self.workspace, 1)
+        self.workspace.hide()
+
+        self.metrics = {}
+        self.metric_panels = []
+
+        metric_layout = QHBoxLayout()
+        metric_layout.setSpacing(8)
+
+        for key, label in (
+            ("images", "Images"),
+            ("mapped", "Mapped"),
+            ("unmapped", "Without coordinates"),
+            ("outside", "Outside map coverage"),
+            ("failed", "Inspection failures"),
+            ("excluded", "Excluded"),
+        ):
+            panel = QFrame()
+            panel.setFrameShape(QFrame.StyledPanel)
+
+            box = QVBoxLayout(panel)
+            box.setContentsMargins(8, 5, 8, 5)
+            box.setSpacing(2)
+
+            value = QLabel("0")
+            font = value.font()
+            font.setBold(True)
+            font.setPointSizeF(font.pointSizeF() * 1.35)
+            value.setFont(font)
+            value.setAlignment(Qt.AlignCenter)
+
+            caption = QLabel(label)
+            caption.setAlignment(Qt.AlignCenter)
+
+            box.addWidget(value)
+            box.addWidget(caption)
+
+            self.metrics[key] = value
+            self.metric_panels.append(panel)
+            metric_layout.addWidget(panel, 1)
+
+        workspace_layout.addLayout(metric_layout)
+
+        self.build_filters(workspace_layout)
+
+        self.splitter = QSplitter(Qt.Horizontal)
+        self.splitter.setChildrenCollapsible(False)
+        workspace_layout.addWidget(self.splitter, 1)
+
+        map_panel = QWidget()
+        map_panel.setMinimumWidth(0)
+
+        map_layout = QVBoxLayout(map_panel)
+        map_layout.setContentsMargins(0, 0, 0, 0)
+
+        map_heading = QLabel("Journey map")
+        heading_font = map_heading.font()
+        heading_font.setBold(True)
+        map_heading.setFont(heading_font)
+        map_layout.addWidget(map_heading)
+
+        self.map = JourneyMap(
+            map_panel,
+            units=preferred_units(),
+        )
+
+        self.map.images_selected.connect(self.marker_selected)
+        marker_row = QHBoxLayout()
+        marker_row.addWidget(QLabel("Map markers:"))
+
+        self.marker_style = QComboBox()
+
+        for label, value in (
+            ("Image previews", "previews"),
+            ("Numbered locations", "numbered"),
+            ("Simple markers", "simple"),
+        ):
+            self.marker_style.addItem(label, value)
+
+        style = self.settings.value(
+            "markerStyle", "previews", type=str
+        )
+
+        index = self.marker_style.findData(style)
+
+        self.marker_style.setCurrentIndex(
+            index if index >= 0 else 0
+        )
+
+        self.map.canvas.set_marker_style(
+            self.marker_style.currentData()
+        )
+
+        marker_row.addWidget(self.marker_style, 1)
+        map_layout.addLayout(marker_row)
+
+        self.marker_style.currentIndexChanged.connect(
+            self.change_marker_style
+        )
+
+        map_layout.addWidget(self.map, 1)
+
+        self.build_timeline(map_layout)
+        self.build_track_panel(map_layout)
+
+        self.inventory_panel = self.build_inventory()
+        self.inventory_panel.setMinimumWidth(0)
+
+        self.preview_panel = QWidget()
+        self.preview_panel.setMinimumWidth(0)
+
+        preview_layout = QVBoxLayout(self.preview_panel)
+        preview_layout.setContentsMargins(0, 0, 0, 0)
+
+        preview_heading = QLabel("Selected image")
+        preview_heading.setFont(heading_font)
+        preview_layout.addWidget(preview_heading)
+
+        preview_layout.addWidget(self.build_preview(), 1)
+
+        self.map_panel = map_panel
+
+        self.splitter.addWidget(self.inventory_panel)
+        self.splitter.addWidget(self.preview_panel)
+        self.splitter.addWidget(self.map_panel)
+
+        for index in range(3):
+            self.splitter.setStretchFactor(index, 1)
+
+        self.splitter.setHandleWidth(7)
+
+        footer = QHBoxLayout()
+
+        self.refresh_button = QPushButton(
+            QIcon.fromTheme("view-refresh"),
+            "Refresh journey",
+        )
+
+        self.refresh_button.clicked.connect(self.begin_inspection)
+        footer.addWidget(self.refresh_button)
+
+        self.export_geography_button = QPushButton(
+            QIcon.fromTheme("document-export"),
+            "Export geographic data…",
+        )
+
+        self.export_geography_button.clicked.connect(
+            self.export_geographic_data
+        )
+
+        footer.addWidget(self.export_geography_button)
+
+        self.journey_report_button = QPushButton(
+            QIcon.fromTheme("document-export"),
+            "Create journey report…",
+        )
+
+        self.journey_report_button.clicked.connect(
+            lambda: self.export_geographic_data(website=True)
+        )
+
+        footer.addWidget(self.journey_report_button)
+
+        self.photo_story_button = QPushButton(
+            QIcon.fromTheme("document-new"),
+            "Create Photo Story…",
+        )
+
+        self.photo_story_button.clicked.connect(
+            self.create_photo_story
+        )
+
+        footer.addWidget(self.photo_story_button)
+
+
+
+
+        footer.addStretch()
+
+        self.buttons = QDialogButtonBox(QDialogButtonBox.Cancel)
+        self.buttons.rejected.connect(self.close)
+        footer.addWidget(self.buttons)
+        layout.addLayout(footer)
+
+        available = self.screen().availableGeometry()
+
+        self.setMinimumSize(
+            min(1100, available.width() - 32),
+            min(720, available.height() - 64),
+        )
+
+        restore_review_geometry(
+            self,
+            self.settings,
+            (
+                min(1700, round(available.width() * .88)),
+                min(1100, round(available.height() * .88)),
+            ),
+        )
+
+        restore_splitter(
+            self.splitter, self.settings,
+            "workspaceV3", [230, 370, 400],
+        )
+
+        if observations is None:
+            self.begin_inspection()
+        else:
+            snapshot = tuple(observations)
+
+            def reuse_observations():
+                current = all(
+                    observation.is_current()
+                    for observation in snapshot
+                )
+
+                if not current:
+                    self.begin_inspection()
+                    return
+
+                self.inspected(
+                    JourneyCollection(snapshot)
+                )
+
+            QTimer.singleShot(0, reuse_observations)
+
+    def build_filters(self, layout):
+        row = QHBoxLayout()
+
+        row.addWidget(QLabel("Camera:"))
+        self.camera_filter = QComboBox()
+        self.camera_filter.setSizeAdjustPolicy(
+            QComboBox.AdjustToMinimumContentsLengthWithIcon
+        )
+        self.camera_filter.setMinimumContentsLength(18)
+        self.camera_filter.setMaximumWidth(360)
+        row.addWidget(self.camera_filter)
+
+        row.addWidget(QLabel("Capture date:"))
+        self.date_filter = QComboBox()
+        self.date_filter.setMinimumContentsLength(12)
+        self.date_filter.setMaximumWidth(190)
+        row.addWidget(self.date_filter)
+
+        self.location_filter = QComboBox()
+
+        for label, key in (
+            ("All images", "all"),
+            ("Mapped images", "mapped"),
+            ("Without GPS coordinates", "unmapped"),
+            ("Outside map coverage", "outside"),
+        ):
+            self.location_filter.addItem(label, key)
+
+        row.addWidget(self.location_filter)
+
+        row.addStretch()
+
+        self.connections = QCheckBox("Show capture connections")
+        self.connections.setToolTip(
+            "Show inferred straight-line connections between "
+            "UTC-qualified captures, not recorded travel routes."
+        )
+
+        self.connections.toggled.connect(
+            lambda enabled: self.map.set_connections(enabled)
+        )
+
+        row.addWidget(self.connections)
+
+        for control in (
+            self.camera_filter,
+            self.date_filter,
+            self.location_filter,
+        ):
+            control.currentIndexChanged.connect(self.apply_filters)
+
+        layout.addLayout(row)
+
+        dates = QHBoxLayout()
+
+        self.limit_dates = QCheckBox("Date range")
+        dates.addWidget(self.limit_dates)
+
+        self.first_date = QDateEdit()
+        self.last_date = QDateEdit()
+
+        for control in (self.first_date, self.last_date):
+            control.setCalendarPopup(True)
+            control.setDisplayFormat("yyyy-MM-dd")
+            control.setEnabled(False)
+
+        self.first_date.setAccessibleName("First capture date")
+        self.last_date.setAccessibleName("Last capture date")
+
+        dates.addWidget(self.first_date)
+        dates.addWidget(QLabel("to"))
+        dates.addWidget(self.last_date)
+
+        self.limit_dates.toggled.connect(self.date_range_changed)
+        self.first_date.dateChanged.connect(self.date_range_changed)
+        self.last_date.dateChanged.connect(self.date_range_changed)
+
+        dates.addSpacing(12)
+
+        self.filter_area = QPushButton(
+            QIcon.fromTheme("globe"),
+            "Filter to visible map area",
+        )
+        self.filter_area.setToolTip(
+            "Filter to the current geographic extent. "
+            "Panning the map will not change this filter."
+        )
+        self.filter_area.clicked.connect(self.filter_visible_area)
+        dates.addWidget(self.filter_area)
+
+        self.clear_area = QPushButton("Clear area filter")
+        self.clear_area.clicked.connect(self.clear_area_filter)
+        self.clear_area.hide()
+        dates.addWidget(self.clear_area)
+
+        dates.addStretch()
+        layout.addLayout(dates)
+
+    def date_range_changed(self, *_):
+        enabled = self.limit_dates.isChecked()
+
+        self.first_date.setEnabled(enabled)
+        self.last_date.setEnabled(enabled)
+        self.date_filter.setEnabled(not enabled)
+
+        if self.first_date.date() > self.last_date.date():
+            self.first_date.blockSignals(True)
+            self.first_date.setDate(self.last_date.date())
+            self.first_date.blockSignals(False)
+
+        self.apply_filters()
+
+    def filter_visible_area(self):
+        if self.journey is None:
+            return
+
+        if not self.map.canvas.has_map_content():
+            return
+
+        self.area_filter = self.map.canvas.geographic_viewport()
+        self.clear_area.show()
+        self.apply_filters(fit=False)
+
+    def clear_area_filter(self):
+        self.area_filter = None
+        self.clear_area.hide()
+        self.apply_filters()
+
+    def build_timeline(self, layout):
+        title = QLabel("Capture timeline")
+        font = title.font()
+        font.setBold(True)
+        title.setFont(font)
+        layout.addWidget(title)
+
+        self.activity = CaptureTimeline(self)
+        self.activity.capture_selected.connect(
+            self.choose_timeline_capture
+        )
+        layout.addWidget(self.activity)
+
+        row = QHBoxLayout()
+
+        self.first_button = QPushButton(
+            QIcon.fromTheme("go-first"), ""
+        )
+        self.first_button.setToolTip("First capture")
+        self.first_button.clicked.connect(
+            lambda: self.choose_timeline_capture(0)
+        )
+        row.addWidget(self.first_button)
+
+        self.previous_button = QPushButton(
+            QIcon.fromTheme("go-previous"), ""
+        )
+        self.previous_button.setToolTip("Previous capture")
+        self.previous_button.clicked.connect(
+            lambda: self.choose_timeline_capture(max(0, self.timeline.value() - 1))
+        )
+        row.addWidget(self.previous_button)
+
+        self.timeline = QSlider(Qt.Horizontal)
+        self.timeline.setAccessibleName("Capture timeline")
+        self.timeline.setRange(0, 0)
+        self.timeline.valueChanged.connect(self.timeline_changed)
+        self.timeline.hide()
+        row.addStretch(1)
+
+        self.next_button = QPushButton(
+            QIcon.fromTheme("go-next"), ""
+        )
+        self.next_button.setToolTip("Next capture")
+        self.next_button.clicked.connect(
+            lambda: self.choose_timeline_capture(min(self.timeline.maximum(), self.timeline.value() + 1))
+        )
+        row.addWidget(self.next_button)
+
+        self.last_button = QPushButton(
+            QIcon.fromTheme("go-last"), ""
+        )
+        self.last_button.setToolTip("Last capture")
+        self.last_button.clicked.connect(
+            lambda: self.choose_timeline_capture(
+                self.timeline.maximum()
+            )
+        )
+        row.addWidget(self.last_button)
+
+        self.clock_filter = QComboBox()
+        self.clock_filter.addItem("UTC timeline", True)
+        self.clock_filter.addItem("Camera timeline", False)
+        self.clock_filter.currentIndexChanged.connect(
+            self.rebuild_timeline
+        )
+        row.addWidget(self.clock_filter)
+
+        layout.addLayout(row)
+
+        self.timeline_label = QLabel("No qualified capture dates")
+        self.timeline_label.setWordWrap(True)
+        self.timeline_label.setTextFormat(Qt.PlainText)
+        layout.addWidget(self.timeline_label)
+
+    def build_track_panel(self, layout):
+        row = QHBoxLayout()
+
+        self.load_track_button = QPushButton(
+            QIcon.fromTheme("document-open"),
+            "Open GPX track…",
+        )
+        self.load_track_button.clicked.connect(
+            self.choose_gpx_track
+        )
+        row.addWidget(self.load_track_button)
+
+        self.remove_track_button = QPushButton("Remove track")
+        self.remove_track_button.clicked.connect(
+            self.remove_gpx_track
+        )
+        self.remove_track_button.setEnabled(False)
+        row.addWidget(self.remove_track_button)
+
+        self.track_visible = QCheckBox("Show GPX track")
+        self.track_visible.setChecked(True)
+        self.track_visible.setEnabled(False)
+        self.track_visible.toggled.connect(
+            self.map.canvas.set_track_visible
+        )
+        row.addWidget(self.track_visible)
+
+        self.direction_visible = QCheckBox("Camera direction")
+        self.direction_visible.setToolTip(
+            "Show recorded true-north camera bearings on individual "
+            "markers. Magnetic bearings appear in image details only."
+        )
+        self.direction_visible.toggled.connect(
+            self.map.canvas.set_directions_visible
+        )
+        row.addWidget(self.direction_visible)
+
+        row.addStretch()
+        layout.addLayout(row)
+
+        self.track_summary = QLabel()
+        self.track_summary.setWordWrap(True)
+        self.track_summary.setTextFormat(Qt.PlainText)
+        self.track_summary.hide()
+        layout.addWidget(self.track_summary)
+
+        self.elevation_toggle = QToolButton()
+        self.elevation_toggle.setText("Elevation profile")
+        self.elevation_toggle.setCheckable(True)
+        self.elevation_toggle.setArrowType(Qt.RightArrow)
+        self.elevation_toggle.setToolButtonStyle(
+            Qt.ToolButtonTextBesideIcon
+        )
+        self.elevation_toggle.hide()
+        layout.addWidget(self.elevation_toggle)
+
+        self.elevation = ElevationProfile(self)
+        self.elevation.hide()
+        layout.addWidget(self.elevation)
+
+        self.elevation_toggle.toggled.connect(
+            self.toggle_elevation
+        )
+
+        sync_row = QHBoxLayout()
+
+        self.track_sync = QCheckBox("Match capture to track")
+        self.track_sync.setEnabled(False)
+        self.track_sync.setToolTip(
+            "Compare qualified capture time with the GPX track. "
+            "This does not assign or modify GPS metadata."
+        )
+        self.track_sync.toggled.connect(
+            self.update_track_match
+        )
+        sync_row.addWidget(self.track_sync)
+
+        self.track_gap = QSpinBox()
+        self.track_gap.setRange(0, 86400)
+        self.track_gap.setValue(300)
+        self.track_gap.setSuffix(" s")
+        self.track_gap.setAccessibleName(
+            "Maximum GPX interpolation gap"
+        )
+        self.track_gap.setToolTip(
+            "Maximum permitted interval between recorded fixes. "
+            "Zero permits exact timestamps only."
+        )
+        self.track_gap.valueChanged.connect(
+            self.update_track_match
+        )
+
+        sync_row.addWidget(QLabel("Maximum gap:"))
+        sync_row.addWidget(self.track_gap)
+
+        self.center_track_match = QPushButton(
+            QIcon.fromTheme("mark-location"),
+            "Center on track match",
+        )
+        self.center_track_match.setEnabled(False)
+        self.center_track_match.clicked.connect(
+            self.map.canvas.focus_track_match
+        )
+
+        sync_row.addWidget(self.center_track_match)
+        sync_row.addStretch()
+
+        layout.addLayout(sync_row)
+
+        self.track_match_label = QLabel()
+        self.track_match_label.setWordWrap(True)
+        self.track_match_label.setTextFormat(Qt.PlainText)
+        self.track_match_label.setTextInteractionFlags(
+            Qt.TextSelectableByMouse
+        )
+        self.track_match_label.hide()
+
+        layout.addWidget(self.track_match_label)
+
+    def update_track_match(self, *_):
+        if not hasattr(self, "track_sync"):
+            return
+
+        self.map.canvas.set_track_match(None)
+        self.center_track_match.setEnabled(False)
+        self.track_match_label.clear()
+
+        if (
+            self.gpx_data is None
+            or not self.track_sync.isChecked()
+            or self.journey is None
+            or self.closing
+        ):
+            self.track_match_label.hide()
+            return
+
+        path = self.path_at(
+            self.images.currentIndex()
+        )
+
+        if not path:
+            self.track_match_label.hide()
+            return
+
+        observation = self.journey.observations.get(path)
+        gap = self.track_gap.value()
+
+        key = (path, gap)
+
+        if key not in self.track_match_cache:
+            if len(self.track_match_cache) >= 512:
+                self.track_match_cache.clear()
+
+            self.track_match_cache[key] = match_capture_to_track(
+                observation,
+                self.gpx_data["track"],
+                gap,
+            )
+
+        match, problem = self.track_match_cache[key]
+
+        self.track_match_label.show()
+
+        if match is None:
+            self.track_match_label.setText(
+                "Track match unavailable: " + problem
+            )
+            return
+
+        self.map.canvas.set_track_match(
+            match["position"]
+        )
+
+        self.center_track_match.setEnabled(True)
+
+        text = (
+            "Matched track position: "
+            + position_text(match["position"])
+            + "  |  "
+            + match["gap"]
+        )
+
+        self.track_match_label.setText(text)
+
+        self.track_match_label.setToolTip(
+            text
+            + "\nTrack segment: "
+            + match["segment"]
+            + "\nRecorded fixes: "
+            + match["fixes"]
+            + "\nStored image coordinates remain unchanged."
+        )
+
+    def toggle_elevation(self, expanded):
+        self.elevation_toggle.setArrowType(
+            Qt.DownArrow if expanded else Qt.RightArrow
+        )
+        self.elevation.setVisible(
+            expanded and self.gpx_data is not None
+        )
+
+    def choose_gpx_track(self):
+        if self.gpx_worker is not None or self.closing:
+            return
+
+        path, _ = QFileDialog.getOpenFileName(
+            self,
+            "Open GPX track",
+            "",
+            "GPX tracks (*.gpx);;All files (*)",
+        )
+
+        if path:
+            self.load_gpx_track(path)
+
+    def load_gpx_track(self, path):
+        if self.gpx_worker is not None or self.closing:
+            return
+
+        self.load_track_button.setEnabled(False)
+        self.remove_track_button.setEnabled(False)
+        self.track_summary.setText("Reading GPX track…")
+        self.track_summary.show()
+
+        worker = AnalysisWorker(
+            lambda: prepare_journey_track(path),
+            self,
+        )
+
+        self.gpx_worker = worker
+        worker.ready.connect(self.gpx_track_ready)
+        worker.failed.connect(self.gpx_track_failed)
+        worker.finished.connect(self.gpx_track_finished)
+        worker.start()
+
+    def gpx_track_ready(self, result):
+        if self.closing:
+            return
+
+        self.gpx_data = result
+        self.track_match_cache.clear()
+        self.track_sync.setEnabled(True)
+        statistics = result["statistics"]
+
+        self.map.canvas.set_track(
+            result["segments"],
+            projected=result["projected"],
+        )
+
+        self.track_visible.setEnabled(True)
+        self.track_visible.setChecked(True)
+        self.map.canvas.set_track_visible(True)
+
+        self.track_summary.setText(
+            f"{Path(statistics['path']).name}  |  "
+            f"{statistics['points']:,} points  |  "
+            f"{statistics['segments']:,} segments  |  "
+            + distance(
+                statistics["distance_metres"],
+                self.map.canvas.units,
+            )
+            + (
+                f"  |  {statistics['invalid_points']:,} invalid fixes excluded"
+                if statistics["invalid_points"] else ""
+            )
+        )
+
+        self.track_summary.setToolTip(
+            str(statistics["path"])
+        )
+
+        self.elevation.set_track(
+            result["elevation"],
+            self.map.canvas.units,
+            prepared=result["elevation_display"],
+        )
+
+        self.elevation_toggle.setVisible(
+            bool(statistics["altitude_count"])
+        )
+
+        self.toggle_elevation(
+            self.elevation_toggle.isChecked()
+            and bool(statistics["altitude_count"])
+        )
+        self.map.update_status()
+        self.update_track_match()
+
+    def gpx_track_failed(self, message):
+        if not self.closing:
+            self.track_summary.setText(
+                "Could not read GPX track: " + message
+            )
+
+    def gpx_track_finished(self):
+        worker = self.gpx_worker
+        self.gpx_worker = None
+
+        if worker is not None:
+            worker.wait()
+            worker.deleteLater()
+
+        if self.closing:
+            QTimer.singleShot(0, self.close)
+            return
+
+        self.load_track_button.setEnabled(True)
+        self.remove_track_button.setEnabled(
+            self.gpx_data is not None
+        )
+
+    def remove_gpx_track(self):
+        if self.gpx_worker is not None:
+            return
+
+        self.gpx_data = None
+        self.track_match_cache.clear()
+        self.track_sync.setChecked(False)
+        self.track_sync.setEnabled(False)
+        self.map.canvas.set_track(())
+        self.update_track_match()
+        self.map.update_status()
+        self.track_visible.setEnabled(False)
+        self.remove_track_button.setEnabled(False)
+        self.track_summary.hide()
+        self.elevation_toggle.hide()
+        self.elevation_toggle.setChecked(False)
+        self.elevation.set_track(
+            (), self.map.canvas.units
+        )
+        self.elevation.hide()
+
+    def build_inventory(self):
+        panel = QWidget()
+        layout = QVBoxLayout(panel)
+        layout.setContentsMargins(0, 0, 0, 0)
+
+        heading = QHBoxLayout()
+
+        self.inventory_heading = QLabel("Images")
+        heading.addWidget(self.inventory_heading, 1)
+
+        self.clear_marker = QPushButton("Show all images")
+        self.clear_marker.setToolTip(
+            "Clear marker selection while retaining active filters"
+        )
+        self.clear_marker.clicked.connect(self.clear_marker_selection)
+        self.clear_marker.hide()
+        heading.addWidget(self.clear_marker)
+
+        layout.addLayout(heading)
+
+        self.search = QLineEdit()
+        self.search.setPlaceholderText("Search images…")
+        self.search.setClearButtonEnabled(True)
+        self.search.setAccessibleName("Search image inventory")
+        layout.addWidget(self.search)
+
+        self.thumbnail_toggle = QCheckBox("Show thumbnails")
+        self.thumbnail_toggle.setToolTip(
+            "Show image thumbnails beside filenames"
+        )
+        layout.addWidget(self.thumbnail_toggle)
+
+        self.search_timer = QTimer(self)
+        self.search_timer.setSingleShot(True)
+        self.search_timer.setInterval(120)
+        self.search_timer.timeout.connect(self.apply_search)
+
+        self.search.textChanged.connect(
+            lambda _: self.search_timer.start()
+        )
+
+        self.model = JourneyInventoryModel((
+            "Image", "Camera", "Capture date", "Location",
+        ), self)
+
+        self.proxy = InventoryProxy(self)
+        self.proxy.setSourceModel(self.model)
+
+        self.images = make_table(self.model, self)
+        self.images.setModel(self.proxy)
+
+        self.images.setSelectionMode(
+            QAbstractItemView.ExtendedSelection
+        )
+        self.images.setSortingEnabled(True)
+        self.images.sortByColumn(2, Qt.AscendingOrder)
+
+        header = self.images.horizontalHeader()
+        header.setSectionResizeMode(0, QHeaderView.Stretch)
+
+        em = self.images.fontMetrics().horizontalAdvance("M")
+
+        self.images.setColumnWidth(1, 12 * em)
+        self.images.setColumnWidth(2, 15 * em)
+        self.images.setColumnWidth(3, 14 * em)
+
+        self.images.selectionModel().currentChanged.connect(
+            self.image_selected
+        )
+
+        self.images.selectionModel().selectionChanged.connect(
+            self.selection_changed
+        )
+
+        self.images.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.images.customContextMenuRequested.connect(
+            self.image_context_menu
+        )
+
+        layout.addWidget(self.images, 1)
+
+        self.compact_row_height = (
+            self.images.verticalHeader().defaultSectionSize()
+        )
+
+        self.map_thumbnail_timer = QTimer(self)
+        self.map_thumbnail_timer.setSingleShot(True)
+        self.map_thumbnail_timer.setInterval(100)
+
+        self.thumbnail_scheduler = InventoryThumbnailScheduler(
+            self.images,
+            self,
+            key_fn=self.thumbnail_key,
+            render_fn=self.render_thumbnail,
+            apply_fn=self.apply_thumbnail,
+            extra_apply_fn=self.apply_thumbnail,
+            extra_keys_fn=self.map_thumbnail_candidates,
+            table_enabled_fn=lambda: (
+                self.thumbnail_toggle.isChecked()
+                and self.images.isVisible()
+            ),
+            is_eligible_fn=lambda: (
+                not self.closing
+                and self.worker is None
+                and (
+                    self.thumbnail_toggle.isChecked()
+                    or (
+                        self.map.canvas.marker_style == "previews"
+                        and self.map.isVisible()
+                    )
+                )
+            ),
+        )
+
+        self.map_thumbnail_timer.timeout.connect(
+            self.thumbnail_scheduler.resume
+        )
+
+        self.map.canvas.thumbnail_schedule = (
+            self.map_thumbnail_timer.start
+        )
+
+        self.map.canvas.thumbnail_lookup = (
+            self.model.thumbnails.get
+        )
+
+        self.thumbnail_toggle.toggled.connect(
+            self.set_thumbnail_mode
+        )
+
+        self.proxy.layoutChanged.connect(
+            self.thumbnail_scheduler.schedule
+        )
+        self.proxy.rowsInserted.connect(
+            self.thumbnail_scheduler.schedule
+        )
+        self.proxy.rowsRemoved.connect(
+            self.thumbnail_scheduler.schedule
+        )
+
+        self.inventory_count = QLabel()
+        layout.addWidget(self.inventory_count)
+
+        self.directory_label = QLabel()
+        self.directory_label.setTextFormat(Qt.PlainText)
+        self.directory_label.setWordWrap(True)
+        self.directory_label.setTextInteractionFlags(
+            Qt.TextSelectableByMouse
+        )
+        layout.addWidget(self.directory_label)
+
+        actions = QHBoxLayout()
+
+        self.browser_actions = []
+
+        for label, icon, script, mode in (
+            (
+                "Metadata Browser…", "document-preview",
+                "kim_metadata_launch.py", "browser",
+            ),
+            (
+                "GPS Browser…", "globe",
+                "kim_location_dialog.py", "report",
+            ),
+            (
+                "Image statistics…", "view-statistics",
+                "kim_metadata_launch.py", "statistics",
+            ),
+        ):
+            button = QPushButton(QIcon.fromTheme(icon), label)
+
+            button.clicked.connect(
+                lambda checked=False, s=script, m=mode, t=label:
+                    self.launch_browser(s, m, t)
+            )
+
+            button.setEnabled(False)
+            self.browser_actions.append((button, script, mode, label))
+            actions.addWidget(button)
+
+        actions.addStretch()
+        layout.addLayout(actions)
+
+        self.center_image = QPushButton(
+            QIcon.fromTheme("mark-location"),
+            "Center on selected image",
+        )
+        self.center_image.hide()
+        self.center_image.setEnabled(False)
+        self.center_image.clicked.connect(
+            lambda: self.map.focus_image(
+                self.path_at(self.images.currentIndex())
+            )
+        )
+        layout.addWidget(self.center_image)
+
+        self.images.clicked.connect(self.focus_inventory_image)
+        return panel
+
+    def change_marker_style(self, *_):
+        style = self.marker_style.currentData()
+        self.settings.setValue("markerStyle", style)
+        self.map.canvas.set_marker_style(style)
+
+        if hasattr(self, "thumbnail_scheduler"):
+            self.thumbnail_scheduler.resume()
+
+    def map_thumbnail_candidates(self):
+        if (
+            self.closing
+            or self.worker is not None
+            or not self.map.isVisible()
+            or self.map.canvas.marker_style != "previews"
+        ):
+            return ()
+
+        return self.map.canvas.thumbnail_paths
+
+    def thumbnail_key(self, index):
+        if not index.isValid():
+            return None
+
+        return self.path_at(
+            self.proxy.index(index.row(), 0)
+        )
+
+    @staticmethod
+    def render_thumbnail(path, _payload):
+        return read_thumbnail(
+            path, QSize(128, 96), allow_upscale=False
+        )
+
+    def apply_thumbnail(self, path, index, result, error):
+        if error or not result:
+            return True
+
+        if self.closing or self.worker is not None:
+            return False
+
+        image, stamp = result
+
+        try:
+            valid = stamp is not None and identity(path) == stamp
+        except (OSError, ValueError):
+            valid = False
+
+        if not valid or image.isNull():
+            return True
+
+        if (
+            self.journey is None
+            or path not in self.journey.observations
+        ):
+            return False
+
+        cache = self.model.thumbnails
+        cache[path] = QPixmap.fromImage(image)
+        cache.move_to_end(path)
+
+        evicted = []
+
+        while len(cache) > self.model.thumbnail_limit:
+            old, _ = cache.popitem(last=False)
+            evicted.append(old)
+
+        if evicted:
+            self.thumbnail_scheduler.invalidate(evicted)
+
+        row = self.source_rows.get(path)
+
+        if row is not None:
+            source = self.model.index(row, 0)
+
+            if source.isValid():
+                self.model.dataChanged.emit(
+                    source, source, [Qt.DecorationRole]
+                )
+
+        if path in self.map.canvas.thumbnail_path_set:
+            self.map.canvas.update()
+
+        return True
+
+    def set_thumbnail_mode(self, enabled):
+        self.model.thumbnail_mode = enabled
+
+        self.images.setIconSize(
+            QSize(128, 96) if enabled else QSize(16, 16)
+        )
+
+        self.images.verticalHeader().setDefaultSectionSize(
+            104 if enabled else self.compact_row_height
+        )
+
+        if enabled:
+            self.thumbnail_scheduler.resume()
+        else:
+            self.thumbnail_scheduler.suspend()
+
+        self.images.viewport().update()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+
+        if hasattr(self, "thumbnail_scheduler"):
+            self.thumbnail_scheduler.schedule()
+
+    def build_preview(self):
+        panel = QWidget()
+        layout = QVBoxLayout(panel)
+        layout.setContentsMargins(0, 0, 0, 0)
+
+        self.preview = PhotoPreview(self)
+        self.preview.idle.connect(self.preview_idle)
+        layout.addWidget(self.preview, 1)
+
+        self.preview_info = QLabel()
+        self.preview_info.setWordWrap(True)
+        self.preview_info.setContentsMargins(6, 6, 6, 4)
+        self.preview_info.setTextFormat(Qt.PlainText)
+        self.preview_info.setTextInteractionFlags(
+            Qt.TextSelectableByMouse
+        )
+        layout.addWidget(self.preview_info)
+
+        self.diagnostics_toggle = QToolButton()
+        self.diagnostics_toggle.setCheckable(True)
+        self.diagnostics_toggle.setArrowType(Qt.RightArrow)
+        self.diagnostics_toggle.setToolButtonStyle(
+            Qt.ToolButtonTextBesideIcon
+        )
+        self.diagnostics_toggle.hide()
+
+        self.diagnostics = QPlainTextEdit()
+        self.diagnostics.setReadOnly(True)
+        self.diagnostics.setMaximumHeight(
+            self.fontMetrics().lineSpacing() * 6 + 16
+        )
+        self.diagnostics.hide()
+
+        self.diagnostics_toggle.toggled.connect(
+            self.toggle_diagnostics
+        )
+
+        layout.addWidget(self.diagnostics_toggle)
+        layout.addWidget(self.diagnostics)
+
+        self.selected_path = QLabel()
+        self.selected_path.setContentsMargins(6, 0, 6, 4)
+        self.selected_path.setWordWrap(True)
+        self.selected_path.setTextFormat(Qt.PlainText)
+        self.selected_path.setTextInteractionFlags(
+            Qt.TextSelectableByMouse
+        )
+        layout.addWidget(self.selected_path)
+
+        return panel
+
+    def set_busy(self, busy):
+        self.refresh_button.setEnabled(not busy)
+
+        standard = (
+            QDialogButtonBox.Cancel
+            if busy else QDialogButtonBox.Close
+        )
+
+        self.buttons.setStandardButtons(standard)
+        self.close_button = self.buttons.button(standard)
+
+        style_button(
+            self.close_button,
+            "cancel",
+            workflow_colors=True,
+        )
+
+        self.selection_changed()
+
+    def begin_inspection(self):
+        if self.worker is not None or self.closing:
+            return
+
+        self.map_thumbnail_timer.stop()
+        self.thumbnail_scheduler.suspend()
+        self.thumbnail_scheduler.reset_inventory()
+        self.model.thumbnails.clear()
+
+        prepare_collection_inspection(self)
+
+        priority = MetadataSourcePreferences().priority
+
+        start_collection_worker(
+            self,
+            lambda progress: inspect_journey(
+                self.inputs, priority, progress
+            ),
+        )
+
+    def inspected(self, journey):
+        if self.closing:
+            return
+
+        self.journey = journey
+        self.track_match_cache.clear()
+
+        self.updating = True
+
+        try:
+            self.camera_filter.clear()
+            self.camera_keys = [None]
+            self.camera_filter.addItem("All cameras", 0)
+
+            for camera, count in sorted(
+                journey.cameras.items(),
+                key=lambda item: str(item[0]).casefold(),
+            ):
+                name = camera_text({
+                    "make": camera[0],
+                    "model": camera[1],
+                }) or "Unknown camera"
+
+                camera_id = len(self.camera_keys)
+                self.camera_keys.append(camera)
+
+                self.camera_filter.addItem(
+                    f"{name} ({count:,})", camera_id
+                )
+
+            self.date_filter.clear()
+            self.date_filter.addItem("All dates", None)
+
+            for day in sorted(
+                day for day in journey.capture_days
+                if day is not None
+            ):
+                self.date_filter.addItem(day, day)
+
+            self.location_filter.setCurrentIndex(
+                self.location_filter.findData(
+                    "mapped" if journey.points else "all"
+                )
+            )
+
+            self.limit_dates.setChecked(False)
+            self.area_filter = None
+            self.clear_area.hide()
+
+            days = sorted(
+                day for day in journey.capture_days
+                if day is not None
+            )
+
+            if days:
+                first = QDate.fromString(days[0], "yyyy-MM-dd")
+                last = QDate.fromString(days[-1], "yyyy-MM-dd")
+
+                for control in (self.first_date, self.last_date):
+                    control.blockSignals(True)
+                    control.setDateRange(first, last)
+
+                self.first_date.setDate(first)
+                self.last_date.setDate(last)
+
+                for control in (self.first_date, self.last_date):
+                    control.blockSignals(False)
+
+            self.limit_dates.setEnabled(bool(days))
+            self.first_date.setEnabled(False)
+            self.last_date.setEnabled(False)
+            self.date_filter.setEnabled(True)
+
+        finally:
+            self.updating = False
+
+        for key, value in (
+            ("images", journey.total),
+            ("mapped", len(journey.points)),
+            ("unmapped", len(journey.unmapped)),
+            ("outside", len(journey.outside_coverage)),
+            ("failed", sum(
+                bool(observation.error)
+                for observation in journey.observations.values()
+            )),
+            ("excluded", len(journey.excluded)),
+        ):
+            self.metrics[key].setText(f"{value:,}")
+
+        self.startup_page.hide()
+        self.workspace.show()
+        self.apply_filters()
+
+    def failed(self, message):
+        if self.closing:
+            return
+
+        self.startup_title.setText("Inspection could not be completed")
+        self.summary.setText(message)
+        self.progress.hide()
+
+    def worker_finished(self):
+        release_collection_worker(self)
+
+        if self.closing:
+            QTimer.singleShot(0, self.close)
+            return
+
+        self.set_busy(False)
+
+        if (
+            self.thumbnail_toggle.isChecked()
+            or self.map.canvas.marker_style == "previews"
+        ):
+            self.thumbnail_scheduler.resume()
+
+    def apply_filters(self, *_, fit=True):
+        if self.journey is None or self.updating or self.closing:
+            return
+
+        day = self.date_filter.currentData()
+        camera_id = self.camera_filter.currentData()
+
+        if type(camera_id) is not int:
+            return
+
+        if not 0 <= camera_id < len(self.camera_keys):
+            return
+
+        if self.limit_dates.isChecked():
+            first_day = self.first_date.date().toString(
+                "yyyy-MM-dd"
+            )
+            last_day = self.last_date.date().toString(
+                "yyyy-MM-dd"
+            )
+        else:
+            first_day = last_day = day
+
+        paths = self.journey.filtered_paths(
+            camera=self.camera_keys[camera_id],
+            first_day=first_day,
+            last_day=last_day,
+            location=self.area_filter,
+        )
+
+        mode = self.location_filter.currentData()
+
+        locations = {
+            "mapped": self.journey.points,
+            "unmapped": self.journey.unmapped,
+            "outside": self.journey.outside_coverage,
+        }
+
+        if mode in locations:
+            paths = tuple(
+                path for path in paths
+                if path in locations[mode]
+            )
+
+        self.filtered = paths
+        self.marker_paths = None
+
+        self.map.set_collection(self.journey, paths, fit=fit)
+        self.rebuild_inventory()
+        self.rebuild_timeline()
+
+    def marker_selected(self, paths):
+        if self.updating or self.closing:
+            return
+
+        self.marker_paths = tuple(paths)
+        self.rebuild_inventory()
+        self.rebuild_timeline()
+
+    def clear_marker_selection(self):
+        self.marker_paths = None
+        self.map.set_highlighted(())
+        self.rebuild_inventory()
+        self.rebuild_timeline()
+
+    def inventory_paths(self):
+        return (
+            self.filtered
+            if self.marker_paths is None
+            else self.marker_paths
+        )
+
+    def rebuild_inventory(self):
+        paths = self.inventory_paths()
+        rows = []
+
+        self.updating = True
+
+        try:
+            for path in paths:
+                observation = self.journey.observations[path]
+                values = observation.values
+
+                if path in self.journey.points:
+                    place = ", ".join(
+                        str(value)
+                        for value in (
+                            values.get("city"),
+                            values.get("country_name")
+                            or values.get("country"),
+                        )
+                        if value
+                    )
+
+                    if values.get("gps_state") == "generalized":
+                        location = (
+                            f"{place} (reduced precision)"
+                            if place else "Reduced GPS precision"
+                        )
+                    else:
+                        location = place or "Mapped"
+                elif path in self.journey.outside_coverage:
+                    location = "Outside coverage"
+                elif observation.error:
+                    location = "Inspection failed"
+                else:
+                    location = {
+                        "missing": "No GPS coordinates",
+                        "conflict": "Conflicting coordinates",
+                        "place-only": "Place information only",
+                        "unavailable": "Inspection unavailable",
+                    }.get(
+                        values.get("gps_state"),
+                        "No qualified GPS coordinates",
+                    )
+
+                rows.append((
+                    Path(path).name,
+                    camera_text(values),
+                    values.get("capture_date", ""),
+                    location,
+                    path,
+                ))
+
+            self.source_rows = {
+                row[-1]: index
+                for index, row in enumerate(rows)
+            }
+
+            self.thumbnail_scheduler.reset_inventory()
+
+            for path in self.model.thumbnails:
+                self.thumbnail_scheduler.mark_loaded(path)
+
+            self.model.replace(rows)
+
+            directories = {
+                str(Path(path).parent) for path in paths
+            }
+
+            self.directory_label.setText(
+                "Source: " + next(iter(directories))
+                if len(directories) == 1
+                else (
+                    f"{len(directories):,} source directories"
+                    if directories else ""
+                )
+            )
+
+            self.directory_label.setVisible(bool(directories))
+
+            self.clear_marker.setVisible(
+                self.marker_paths is not None
+            )
+
+            self.inventory_heading.setText(
+                "Images at selected marker"
+                if self.marker_paths is not None
+                else "Images"
+            )
+
+            self.select_first_visible()
+
+        finally:
+            self.updating = False
+
+        self.image_selected(self.images.currentIndex())
+        self.selection_changed()
+        self.thumbnail_scheduler.schedule()
+
+    def select_first_visible(self):
+        self.images.clearSelection()
+
+        if self.proxy.rowCount():
+            index = self.proxy.index(0, 0)
+            self.images.setCurrentIndex(index)
+            self.images.selectRow(0)
+        else:
+            self.images.setCurrentIndex(QModelIndex())
+
+    def apply_search(self):
+        self.updating = True
+
+        try:
+            self.proxy.set_query(self.search.text())
+
+            current = self.images.currentIndex()
+            selection = self.images.selectionModel()
+
+            if not current.isValid():
+                self.select_first_visible()
+
+            elif not selection.selectedRows():
+                selection.setCurrentIndex(
+                    current,
+                    QItemSelectionModel.ClearAndSelect
+                    | QItemSelectionModel.Rows,
+                )
+
+        finally:
+            self.updating = False
+
+        self.image_selected(self.images.currentIndex())
+        self.selection_changed()
+        self.rebuild_timeline()
+        self.thumbnail_scheduler.schedule()
+
+    def path_at(self, index):
+        if not index.isValid():
+            return ""
+
+        source = self.proxy.mapToSource(index)
+
+        if not source.isValid():
+            return ""
+
+        return self.model.rows[source.row()][-1]
+
+    def selected_paths(self):
+        return tuple(
+            path
+            for index in self.images.selectionModel().selectedRows()
+            if (path := self.path_at(index))
+        )
+
+    def selection_changed(self, *_):
+        if (
+            not hasattr(self, "browser_actions")
+            or not hasattr(self, "center_image")
+        ):
+            return
+
+        selected = self.selected_paths()
+
+        self.inventory_count.setText(
+            f"{self.proxy.rowCount():,} of "
+            f"{len(self.inventory_paths()):,} shown  |  "
+            f"{len(selected):,} selected"
+        )
+
+        enabled = (
+            bool(selected)
+            and self.worker is None
+            and not self.closing
+        )
+
+        for button, _, _, _ in self.browser_actions:
+            button.setEnabled(enabled)
+
+        self.center_image.setEnabled(
+            enabled and len(selected) == 1
+            and self.journey is not None
+            and selected[0] in self.journey.points
+        )
+
+        if not self.updating:
+            self.map.set_highlighted(selected)
+
+    def focus_inventory_image(self, index):
+        if (
+            self.journey is None
+            or self.closing
+            or self.updating
+        ):
+            return
+
+        path = self.path_at(index)
+
+        if path in self.journey.points:
+            self.map.canvas.focus_image(path, zoom=13)
+
+    def image_selected(self, index, *_):
+        if self.updating or self.journey is None:
+            return
+
+        path = self.path_at(index)
+
+        self.preview.set_path(path)
+        self.selected_path.setText(path)
+        self.selected_path.setToolTip(path)
+        self.preview_info.clear()
+        self.diagnostics.clear()
+        self.diagnostics_toggle.hide()
+        self.diagnostics.hide()
+
+        if not path:
+            self.update_timeline_label()
+            self.update_track_match()
+            return
+
+        observation = self.journey.observations[path]
+        values = observation.values
+
+        lines = [
+            camera_text(values),
+            values.get("capture_date", ""),
+            position_text(values.get("position")),
+        ]
+
+        place = ", ".join(
+            str(value)
+            for value in (
+                values.get("city"),
+                values.get("state"),
+                values.get("country_name")
+                or values.get("country"),
+            )
+            if value
+        )
+
+        if place:
+            lines.append(place)
+
+        if "altitude" in values:
+            lines.append(
+                "Altitude: " + height(
+                    values["altitude"], self.map.canvas.units
+                )
+            )
+
+        bearing = qualified_camera_direction(observation)
+
+        if bearing is not None:
+            angle, reference = bearing
+            lines.append(
+                f"Camera direction: {angle:.1f}° {reference} north"
+            )
+
+        if values.get("gps_state") == "generalized":
+            lines.append("Reduced GPS precision")
+
+        messages = list(observation.warnings)
+
+        if observation.error:
+            messages.insert(0, observation.error)
+
+        if messages:
+            self.diagnostics.setPlainText("\n".join(messages))
+            self.diagnostics_toggle.setText(
+                f"Inspection details ({len(messages)})"
+            )
+            self.diagnostics_toggle.show()
+            self.toggle_diagnostics(
+                self.diagnostics_toggle.isChecked()
+            )
+
+        self.preview_info.setText(
+            "\n".join(line for line in lines if line)
+        )
+
+        self.preview_info.setToolTip(
+            "\n".join(observation.warnings)
+        )
+
+        if path in self.timeline_indexes:
+            self.timeline.blockSignals(True)
+            self.timeline.setValue(self.timeline_indexes[path])
+            self.timeline.blockSignals(False)
+
+        self.update_timeline_label()
+
+        # Highlight without unexpectedly changing zoom or viewport.
+        self.map.set_highlighted(self.selected_paths())
+        self.update_track_match()
+
+    def toggle_diagnostics(self, expanded):
+        self.diagnostics_toggle.setArrowType(
+            Qt.DownArrow if expanded else Qt.RightArrow
+        )
+        self.diagnostics.setVisible(
+            expanded and bool(self.diagnostics.toPlainText())
+        )
+
+    def rebuild_timeline(self, *_):
+        if self.journey is None:
+            return
+
+        visible_paths = tuple(
+            self.path_at(self.proxy.index(row, 0))
+            for row in range(self.proxy.rowCount())
+        )
+
+        paths = self.journey.chronological_paths(
+            visible_paths,
+            utc=bool(self.clock_filter.currentData()),
+        )
+
+        coordinates = timeline_coordinates(
+            self.journey, paths,
+            utc=bool(self.clock_filter.currentData()),
+        )
+
+        ordered = sorted(
+            zip(coordinates, paths),
+            key=lambda item: (item[0], item[1]),
+        )
+
+        paths = tuple(path for _, path in ordered)
+
+        session_starts = ()
+
+        if self.clock_filter.currentData() and ordered:
+            chronology = chronological_statistics(
+                [
+                    self.journey.observations[path]
+                    for path in paths
+                ]
+            )
+
+            starts = []
+
+            for session in chronology["sessions"]:
+                members = session["paths"]
+
+                if members:
+                    values = self.journey.observations[
+                        members[0]
+                    ].values
+
+                    if "capture_utc" in values:
+                        starts.append(float(values["capture_utc"]))
+
+            session_starts = tuple(starts)
+
+        self.activity.set_captures(
+            tuple(seconds for seconds, _ in ordered),
+            session_starts,
+        )
+
+        self.timeline_paths = paths
+        self.timeline_indexes = {
+            path: index for index, path in enumerate(paths)
+        }
+
+        self.timeline.blockSignals(True)
+        self.timeline.setRange(0, max(0, len(paths) - 1))
+
+        current = self.path_at(self.images.currentIndex())
+
+        self.timeline.setValue(
+            self.timeline_indexes.get(current, 0)
+        )
+
+        self.timeline.setEnabled(bool(paths))
+        self.previous_button.setEnabled(len(paths) > 1)
+        self.next_button.setEnabled(len(paths) > 1)
+        self.first_button.setEnabled(len(paths) > 1)
+        self.last_button.setEnabled(len(paths) > 1)
+        self.timeline.blockSignals(False)
+
+        self.update_timeline_label()
+
+    def update_timeline_label(self):
+        if not self.timeline_paths:
+            self.activity.set_selected(None)
+            self.timeline_label.setText("No qualified capture dates")
+            return
+
+        current = self.path_at(self.images.currentIndex())
+
+        if current not in self.timeline_indexes:
+            self.activity.set_selected(None)
+            self.first_button.setEnabled(True)
+            self.last_button.setEnabled(True)
+            self.timeline_label.setText(
+                f"{len(self.timeline_paths):,} captures available. "
+                "Selected image is not in this timeline."
+            )
+            return
+
+        index = self.timeline_indexes[current]
+        self.activity.set_selected(index)
+        path = self.timeline_paths[index]
+        values = self.journey.observations[path].values
+
+        qualification = (
+            "UTC-qualified ordering"
+            if self.clock_filter.currentData()
+            else "Camera dates, not a verified global chronology"
+        )
+
+        self.previous_button.setEnabled(index > 0)
+        self.first_button.setEnabled(index > 0)
+        self.next_button.setEnabled(
+            index < len(self.timeline_paths) - 1
+        )
+        self.last_button.setEnabled(
+            index < len(self.timeline_paths) - 1
+        )
+
+        self.timeline_label.setText(
+            f"{index + 1:,} of {len(self.timeline_paths):,}  |  "
+            f"{values.get('capture_date', Path(path).name)}  |  "
+            f"{qualification}"
+        )
+
+    def choose_timeline_capture(self, index):
+        if self.timeline.value() == index:
+            self.timeline_changed(index)
+        else:
+            self.timeline.setValue(index)
+
+    def timeline_changed(self, index):
+        if not 0 <= index < len(self.timeline_paths):
+            return
+
+        path = self.timeline_paths[index]
+        source_row = self.source_rows.get(path)
+
+        if source_row is None:
+            return
+
+        proxy_index = self.proxy.mapFromSource(
+            self.model.index(source_row, 0)
+        )
+
+        if proxy_index.isValid():
+            self.images.setCurrentIndex(proxy_index)
+            self.images.selectRow(proxy_index.row())
+            self.images.scrollTo(proxy_index)
+
+        if proxy_index.isValid():
+            self.map.focus_image(path)
+
+        self.update_timeline_label()
+
+    def create_photo_story(self):
+        if (
+            self.journey is None
+            or self.worker is not None
+            or self.closing
+        ):
+            return
+
+        from kim_photo_story_dialog import PhotoStoryDialog
+
+        paths = self.selected_paths()
+
+        if not paths:
+            paths = self.filtered
+
+        if not paths:
+            return
+
+        dialog = PhotoStoryDialog(paths)
+
+        dialog.journey_observations = {
+            path: self.journey.observations[path]
+            for path in paths
+            if path in self.journey.observations
+        }
+
+        dialog.journey_options = {
+            "show_map": True,
+            "show_timeline": True,
+            "show_itinerary": True,
+            "show_location_captions": True,
+        }
+
+        # Reuse inspected observations without implicitly
+        # authorizing geographic disclosure.
+        dialog.geographic_content_button.setToolTip(
+            "Journey observations are already available. "
+            "Choose which geographic information to publish."
+        )
+
+        dialog.exec()
+        dialog.deleteLater()
+
+    def export_geographic_data(self, *, website=False):
+        if (
+            self.journey is None
+            or self.worker is not None
+            or self.gpx_worker is not None
+            or self.closing
+        ):
+            return
+
+        from PySide6.QtWidgets import QDialog
+        from kim_journey_export_dialog import GeographicExportDialog
+
+        observations = tuple(
+            self.journey.observations[path]
+            for path in self.filtered
+        )
+
+        track = (
+            self.gpx_data["track"]
+            if self.gpx_data is not None else None
+        )
+
+        dialog = GeographicExportDialog(
+            observations,
+            self.selected_paths(),
+            track,
+            self,
+            website=website,
+        )
+
+        if dialog.exec() == QDialog.DialogCode.Accepted:
+            target = dialog.published_path
+
+            if target:
+                self.statusBar().showMessage(
+                    "Geographic data exported: " + target,
+                    12000,
+                )
+
+        dialog.deleteLater()
+
+    def launch_browser(self, script, mode, title):
+        paths = self.selected_paths()
+
+        if not paths or self.closing or self.worker is not None:
+            return
+
+        launch_collection_application(
+            self, script, mode, paths, title
+        )
+
+    def image_context_menu(self, point):
+        index = self.images.indexAt(point)
+
+        if not index.isValid():
+            return
+
+        if not self.images.selectionModel().isSelected(index):
+            self.images.setCurrentIndex(index)
+            self.images.selectRow(index.row())
+
+        menu = QMenu(self)
+
+        focus = menu.addAction("Center map on image")
+
+        path = self.path_at(index)
+
+        focus.setEnabled(
+            self.journey is not None
+            and path in self.journey.points
+        )
+
+        focus.triggered.connect(
+            lambda: self.map.focus_image(path)
+        )
+
+        menu.addSeparator()
+
+        for button, script, mode, label in self.browser_actions:
+            action = menu.addAction(button.icon(), label)
+            action.setEnabled(button.isEnabled())
+
+            action.triggered.connect(
+                lambda checked=False, s=script, m=mode, t=label:
+                    self.launch_browser(s, m, t)
+            )
+
+        menu.exec(
+            self.images.viewport().mapToGlobal(point)
+        )
+
+    preview_idle = preview_idle
+
+    def closeEvent(self, event):
+        self.closing = True
+        self.map.stop_requests()
+        self.search_timer.stop()
+        self.elapsed_timer.stop()
+        if self.gpx_worker is not None:
+            self.gpx_worker.cancelled.set()
+
+        self.map_thumbnail_timer.stop()
+        self.thumbnail_scheduler.stop()
+        self.preview.stop()
+
+        if self.worker is not None:
+            self.worker.cancelled.set()
+
+        if (
+            self.worker is not None
+            or self.gpx_worker is not None
+            or self.preview.worker is not None
+            or not self.thumbnail_scheduler.is_idle()
+        ):
+            QTimer.singleShot(50, self.close)
+            self.summary.setText("Cancelling background work…")
+            self.close_button.setEnabled(False)
+            event.ignore()
+            return
+
+        size = (
+            self.normalGeometry().size()
+            if self.isMaximized()
+            else self.size()
+        )
+
+        if size.isValid():
+            self.settings.setValue("geometry", size)
+
+        self.settings.setValue(
+            "workspaceV3", self.splitter.sizes()
+        )
+
+        super().closeEvent(event)
+
+
+def main(argv=None):
+    from kim_selection import qualify_arguments
+
+    args = list(
+        sys.argv[1:] if argv is None else argv
+    )
+
+    if args[:1] == ["--"]:
+        args = args[1:]
+
+    qualified = qualify_arguments(
+        "checkextensions", ["--", *args]
+    )
+
+    if qualified is None:
+        return 0
+
+    app = QApplication.instance()
+    owns_app = app is None
+
+    if owns_app:
+        app = QApplication(sys.argv[:1])
+
+    app.setApplicationName("KIMng Image Journey Map")
+    app.setOrganizationName("KIMng")
+
+    window = JourneyWindow(qualified[1:])
+    window.show()
+
+    return app.exec() if owns_app else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

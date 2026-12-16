@@ -1667,6 +1667,22 @@ class PhotoStoryDialog(QDialog):
             "Include allowlisted camera, lens, focal length, aperture, shutter speed, and ISO "
             "values on gallery pages. GPS and private tags are never included.")
         visibility_group.addWidget(self.show_photo_metadata)
+
+        self.journey_privacy = None
+        self.journey_options = {}
+        self.journey_observations = {}
+
+        self.geographic_content_button = QPushButton(
+            "Geographic content…"
+        )
+
+        self.geographic_content_button.clicked.connect(
+            self.configure_geographic_content
+        )
+
+        visibility_group.addWidget(
+            self.geographic_content_button
+        )
         self.allow_downloads = QCheckBox("Show visitor download controls")
         self.allow_downloads.setObjectName("allowDownloadsCheck")
         self.allow_downloads.setChecked(False)
@@ -2387,9 +2403,84 @@ class PhotoStoryDialog(QDialog):
             self.branding_dialog = None
             dialog.deleteLater()
 
+    def configure_geographic_content(self):
+        from kim_journey_export_dialog import GeographicExportDialog
+
+        dialog = GeographicExportDialog(
+            (), (), parent=self,
+            website=True,
+            configuration_only=True,
+        )
+
+        dialog.restore_geographic_configuration(
+            self.journey_privacy,
+            self.journey_options,
+        )
+
+        try:
+            if dialog.exec() != QDialog.Accepted:
+                return
+
+            (
+                self.journey_privacy,
+                self.journey_options,
+            ) = dialog.geographic_configuration()
+
+            self.geographic_content_button.setText(
+                "Geographic content: configured…"
+                if self.journey_privacy is not None
+                else "Geographic content…"
+            )
+
+            if self.journey_privacy is not None:
+                self.show_filenames.setChecked(
+                    self.journey_privacy.filenames
+                )
+
+        finally:
+            dialog.deleteLater()
+
+    def _geographic_document(self, document):
+        if self.journey_privacy is None:
+            return document
+
+        from dataclasses import replace
+        from kim_collection_ui import run_collection_preparation
+        from kim_journey_html import prepare_geographic_presentation
+
+        identifiers = {
+            item.source: item.id
+            for item in document.elements
+            if item.kind == "image"
+        }
+
+        if not identifiers:
+            return document
+
+        presentation, current = run_collection_preparation(
+            self,
+            len(identifiers),
+            lambda progress: prepare_geographic_presentation(
+                tuple(identifiers),
+                self.journey_privacy,
+                self.journey_options,
+                known=self.journey_observations,
+                identifiers=identifiers,
+                progress=progress,
+            ),
+        )
+
+        self.journey_observations = current
+
+        return replace(
+            document,
+            journey_presentation=presentation,
+            hide_filenames=not self.journey_privacy.filenames,
+        )
+
     def _publication_document(self):
         from kim_story_publication import make_document
-        return make_document(
+        document = make_document(
             self.story_title.text(), self.introduction.toPlainText(),
             self.sequence.elements,
             style=self.visual_style_selector.currentData(),
@@ -2414,6 +2505,7 @@ class PhotoStoryDialog(QDialog):
             allow_downloads=self.allow_downloads.isChecked(),
             allow_theme_toggle=self.allow_theme_toggle.isChecked(),
         )
+        return self._geographic_document(document)
 
     def preview_in_browser(self):
         from kim_story_publish import prepare_for_browser

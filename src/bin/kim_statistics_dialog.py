@@ -4,13 +4,11 @@ import os
 import html
 from pathlib import Path
 import sys
-import threading
 from time import monotonic
 
 from PySide6.QtCore import (
-    Qt, QThread, Signal, QTimer, QSettings,
-    QModelIndex, QAbstractTableModel, QSize,
-    QSortFilterProxyModel,
+    Qt, QTimer, QSettings,
+    QModelIndex, QSize,
 )
 from PySide6.QtGui import QIcon, QPainter, QPalette, QFont
 from PySide6.QtWidgets import (
@@ -30,16 +28,32 @@ from PySide6.QtWidgets import (
 from kim_dialog_buttons import style_button_box, style_button
 from kim_review_ui import restore_review_geometry, restore_splitter
 
-from kim_extensions_dialog import selected_sources
 from kim_metadata_sources import MetadataSourcePreferences
-from kim_process import ProcessCancelled, inspection_context
 from kim_statistics import (
-    inspect_images, summarize, GROUP_FIELDS,
-    geographic_statistics, chronological_statistics,
+    GROUP_FIELDS,
+    chronological_statistics,
     gpx_statistics, report_document, write_statistics_report,
     EXPOSURE_RANGES, grouped_distribution, storage_distribution,
 )
 from kim_photo_selection import PhotoPreview
+from kim_collection_ui import (
+    launch_collection_application,
+    prepare_collection_inspection,
+    start_collection_worker,
+    release_collection_worker,
+    preview_idle,
+    build_inspection_page,
+    update_elapsed,
+    inspection_progress,
+    camera_text,
+    storage_text,
+    qualify_sources,
+    inspect_collection,
+    AnalysisWorker,
+    TableModel,
+    InventoryProxy,
+    make_table,
+)
 
 
 FIELDS = {
@@ -63,17 +77,6 @@ FIELDS = {
     "country": "Country code",
     "country_name": "Country",
 }
-
-IMAGE_SUFFIXES = frozenset((
-    ".jpg", ".jpeg", ".jpe", ".jfif", ".jps",
-    ".png", ".apng", ".webp", ".avif",
-    ".heic", ".heif", ".gif", ".tif", ".tiff",
-    ".bmp", ".dib", ".psd", ".jp2", ".jpc",
-    ".j2c", ".j2k", ".jxl", ".ico", ".cur",
-    ".dds", ".exr", ".hdr", ".xcf", ".dng",
-    ".cr2", ".cr3", ".nef", ".nrw", ".arw",
-    ".raf", ".rw2", ".orf", ".pef", ".srw",
-))
 
 
 CONTEXT_ACTIONS = {
@@ -183,201 +186,6 @@ def format_value(field, value):
         return f"{value:g}"
 
     return str(value)
-
-
-def camera_text(values):
-    make = str(values.get("make") or "").strip()
-    model = str(values.get("model") or "").strip()
-
-    if (
-        make and model
-        and (
-            model.casefold() == make.casefold()
-            or model.casefold().startswith(make.casefold() + " ")
-        )
-    ):
-        return model
-
-    return " ".join(part for part in (make, model) if part)
-
-
-def storage_text(size):
-    value = float(size)
-    for unit in ("B", "KiB", "MiB", "GiB", "TiB"):
-        if value < 1024 or unit == "TiB":
-            return f"{value:,.1f} {unit}"
-        value /= 1024
-
-
-def qualify_sources(inputs):
-    paths = []
-    for path, directory_member in selected_sources(inputs):
-        if directory_member and Path(path).suffix.casefold() not in IMAGE_SUFFIXES:
-            continue
-        if Path(path).suffix.casefold() in (".pdf", ".xmp"):
-            continue
-        paths.append(path)
-    return paths
-
-
-def inspect_collection(inputs, priority, progress=None):
-    paths = qualify_sources(inputs)
-
-    if progress:
-        progress(0, len(paths), "Inspecting image metadata")
-
-    observations = inspect_images(
-        paths,
-        priority=priority,
-        progress=progress,
-    )
-
-    if progress:
-        progress(0, 0, "Calculating collection statistics")
-
-    excluded = [
-        observation
-        for observation in observations
-        if not observation.error
-        and not observation.values.get("recognized_image_format")
-    ]
-    excluded_paths = {observation.path for observation in excluded}
-
-    statistics = summarize(
-        observation
-        for observation in observations
-        if observation.path not in excluded_paths
-    )
-
-    return (
-        statistics,
-        geographic_statistics(statistics.observations.values()),
-        chronological_statistics(statistics.observations.values()),
-        excluded,
-    )
-
-
-class AnalysisWorker(QThread):
-    ready = Signal(object)
-    failed = Signal(str)
-    progress = Signal(int, int, str)
-
-    def __init__(self, function, parent=None):
-        super().__init__(parent)
-        self.function = function
-        self.cancelled = threading.Event()
-
-    def run(self):
-        try:
-            with inspection_context(cancelled=self.cancelled.is_set):
-                result = self.function()
-            self.ready.emit(result)
-        except ProcessCancelled:
-            pass
-        except Exception as exc:
-            self.failed.emit(str(exc))
-
-
-class TableModel(QAbstractTableModel):
-    def __init__(self, headers, parent=None):
-        super().__init__(parent)
-        self.headers = tuple(headers)
-        self.rows = []
-
-    def replace(self, rows):
-        self.beginResetModel()
-        self.rows = list(rows)
-        self.endResetModel()
-
-    def rowCount(self, parent=QModelIndex()):
-        return 0 if parent.isValid() else len(self.rows)
-
-    def columnCount(self, parent=QModelIndex()):
-        return 0 if parent.isValid() else len(self.headers)
-
-    def headerData(self, section, orientation, role):
-        if role == Qt.DisplayRole and orientation == Qt.Horizontal:
-            return self.headers[section]
-        return None
-
-    def data(self, index, role=Qt.DisplayRole):
-        if not index.isValid():
-            return None
-
-        row = self.rows[index.row()]
-        value = row[index.column()]
-
-        if role == Qt.DisplayRole:
-            return str(value)
-
-        if role == Qt.UserRole:
-            return value
-
-        if role == Qt.ToolTipRole:
-            if (
-                len(row) > len(self.headers)
-                and index.column() in (0, 3)
-            ):
-                return str(row[-1])
-            return str(value)
-
-        if role == Qt.TextAlignmentRole:
-            if self.headers[index.column()] in (
-                "Images", "Count", "Share (%)",
-            ):
-                return Qt.AlignRight | Qt.AlignVCenter
-
-        return None
-
-
-class InventoryProxy(QSortFilterProxyModel):
-    """Search and sort source rows without changing image identities."""
-
-    def __init__(self, parent=None):
-        super().__init__(parent)
-
-        self.terms = ()
-        self.setDynamicSortFilter(True)
-        self.setSortCaseSensitivity(Qt.CaseInsensitive)
-
-    def set_query(self, text):
-        terms = tuple(text.casefold().split())
-
-        if terms == self.terms:
-            return
-
-        self.terms = terms
-        self.invalidateFilter()
-
-    def filterAcceptsRow(self, source_row, source_parent):
-        if not self.terms:
-            return True
-
-        row = self.sourceModel().rows[source_row]
-
-        searchable = " ".join(
-            str(value) for value in row
-        ).casefold()
-
-        return all(term in searchable for term in self.terms)
-
-    def lessThan(self, left, right):
-        model = self.sourceModel()
-
-        left_row = model.rows[left.row()]
-        right_row = model.rows[right.row()]
-        column = left.column()
-
-        def key(row):
-            value = row[column]
-
-            return (
-                not bool(value),
-                str(value).casefold(),
-                str(row[-1]).casefold(),
-            )
-
-        return key(left_row) < key(right_row)
 
 
 def range_text(field, value):
@@ -497,27 +305,6 @@ class ShareDelegate(QStyledItemDelegate):
         painter.restore()
 
 
-
-
-def make_table(model, parent):
-    view = QTableView(parent)
-    view.setModel(model)
-    view.setAlternatingRowColors(True)
-    view.setSelectionBehavior(QAbstractItemView.SelectRows)
-    view.setSelectionMode(QAbstractItemView.SingleSelection)
-    view.setEditTriggers(QAbstractItemView.NoEditTriggers)
-    view.verticalHeader().hide()
-    header = view.horizontalHeader()
-    header.setStretchLastSection(False)
-    header.setMinimumSectionSize(
-        view.fontMetrics().horizontalAdvance("000000") + 20
-    )
-    header.setSectionResizeMode(QHeaderView.Interactive)
-    view.setWordWrap(False)
-    view.setTextElideMode(Qt.ElideMiddle)
-    return view
-
-
 class StatisticsWindow(QMainWindow):
     def __init__(self, inputs):
         super().__init__()
@@ -599,76 +386,7 @@ class StatisticsWindow(QMainWindow):
         layout.addLayout(self.metrics_layout)
         self.reflow_metrics()
 
-        self.progress = QProgressBar()
-        self.progress.setRange(0, 0)
-
-        self.startup_page = QWidget()
-        startup_layout = QVBoxLayout(self.startup_page)
-        startup_layout.addStretch(1)
-
-        startup_icon = QLabel()
-        startup_icon.setAlignment(Qt.AlignCenter)
-
-        icon = QIcon.fromTheme("view-statistics")
-        if not icon.isNull():
-            startup_icon.setPixmap(icon.pixmap(64, 64))
-
-        startup_layout.addWidget(startup_icon)
-
-        self.startup_title = QLabel("Analyzing image collection")
-        self.startup_title.setAlignment(Qt.AlignCenter)
-
-        font = self.startup_title.font()
-        font.setBold(True)
-        font.setPointSizeF(font.pointSizeF() * 1.5)
-        self.startup_title.setFont(font)
-
-        startup_layout.addWidget(self.startup_title)
-
-        self.startup_description = QLabel(
-            "Reading image properties, camera settings, "
-            "capture dates and location metadata.\\n"
-            "Original images will not be modified."
-        )
-        self.startup_description.setWordWrap(True)
-        self.startup_description.setAlignment(Qt.AlignCenter)
-        startup_layout.addWidget(self.startup_description)
-
-        progress_panel = QWidget()
-        progress_layout = QVBoxLayout(progress_panel)
-        progress_layout.setContentsMargins(12, 12, 12, 12)
-        progress_layout.setSpacing(8)
-
-        self.startup_count = QLabel(
-            f"{len(self.inputs):,} selected sources"
-        )
-        self.startup_count.setAlignment(Qt.AlignCenter)
-        progress_layout.addWidget(self.startup_count)
-
-        progress_layout.addWidget(self.progress)
-
-        self.summary.setAlignment(Qt.AlignCenter)
-        progress_layout.addWidget(self.summary)
-
-        self.startup_elapsed = QLabel("Elapsed: 0 s")
-        self.startup_elapsed.setAlignment(Qt.AlignCenter)
-        progress_layout.addWidget(self.startup_elapsed)
-
-        progress_panel.setMaximumWidth(720)
-
-        startup_layout.addWidget(
-            progress_panel, 0, Qt.AlignHCenter
-        )
-
-        startup_layout.addStretch(2)
-
-        layout.addWidget(self.startup_page, 1)
-
-        self.started_at = monotonic()
-        self.elapsed_timer = QTimer(self)
-        self.elapsed_timer.setInterval(1000)
-        self.elapsed_timer.timeout.connect(self.update_elapsed)
-        self.elapsed_timer.start()
+        build_inspection_page(self, layout)
 
         self.workspace = QSplitter(Qt.Horizontal)
         layout.addWidget(self.workspace, 1)
@@ -1203,72 +921,27 @@ class StatisticsWindow(QMainWindow):
 
         self.begin_inspection()
 
-    def update_elapsed(self):
-        seconds = int(monotonic() - self.started_at)
-        minutes, seconds = divmod(seconds, 60)
-
-        elapsed = (
-            f"{minutes} min {seconds} s"
-            if minutes else f"{seconds} s"
-        )
-
-        self.startup_elapsed.setText("Elapsed: " + elapsed)
+    update_elapsed = update_elapsed
 
     def begin_inspection(self):
         if self.worker is not None:
             return
 
-        self.started_at = monotonic()
-        self.elapsed_timer.start()
-        self.startup_title.setText("Analyzing image collection")
-        self.summary.setText("Preparing image inspection…")
-        self.summary.show()
-        self.startup_count.setText(
-            f"{len(self.inputs):,} selected sources"
-        )
-
-        self.progress.setRange(0, 0)
-        self.startup_page.show()
-        self.workspace.hide()
+        prepare_collection_inspection(self)
 
         for panel in self.metric_panels:
             panel.hide()
 
-        self.preview.set_path("")
-        self.set_busy(True)
-
         priority = MetadataSourcePreferences().priority
 
-        worker = AnalysisWorker(None, self)
-        worker.function = lambda: inspect_collection(
-            self.inputs,
-            priority,
-            worker.progress.emit,
+        start_collection_worker(
+            self,
+            lambda progress: inspect_collection(
+                self.inputs, priority, progress
+            ),
         )
 
-        self.worker = worker
-
-        worker.progress.connect(self.inspection_progress)
-        worker.ready.connect(self.inspected)
-        worker.failed.connect(self.failed)
-        worker.finished.connect(self.worker_finished)
-        worker.start()
-
-    def inspection_progress(self, completed, total, detail):
-        if self.closing:
-            return
-
-        if total:
-            self.progress.setRange(0, total)
-            self.progress.setValue(completed)
-            self.startup_count.setText(
-                f"{completed:,} of {total:,} inspection inputs"
-            )
-        else:
-            self.progress.setRange(0, 0)
-
-        message = Path(detail).name if completed else detail
-        self.summary.setText(message)
+    inspection_progress = inspection_progress
 
     def refresh_collection(self):
         self.begin_inspection()
@@ -1348,18 +1021,12 @@ class StatisticsWindow(QMainWindow):
             QMessageBox.warning(self, "Image statistics", message)
 
     def worker_finished(self):
-        worker = self.worker
-        self.worker = None
-
-        if worker is not None:
-            worker.wait()
-            worker.deleteLater()
+        release_collection_worker(self)
 
         if self.closing:
             QTimer.singleShot(0, self.close)
             return
 
-        self.elapsed_timer.stop()
         self.statusBar().clearMessage()
         self.set_busy(False)
 
@@ -2397,6 +2064,16 @@ class StatisticsWindow(QMainWindow):
         metadata.triggered.connect(self.open_metadata)
         gps.triggered.connect(self.open_gps)
 
+        journey = menu.addAction(
+            QIcon.fromTheme("globe"),
+            "Image journey map…",
+        )
+
+        journey.triggered.connect(
+            self.open_journey_map
+        )
+
+
         related = FIELD_ACTIONS.get(
             self.field.currentData(), ()
         )
@@ -2424,28 +2101,14 @@ class StatisticsWindow(QMainWindow):
         menu.exec(self.images.viewport().mapToGlobal(point))
 
     def launch_image_browser(self, script, mode, title):
-        from PySide6.QtCore import QProcess
-
         paths = self.selected_image_paths()
 
         if not paths or self.worker is not None or self.closing:
             return
 
-        launcher = Path(__file__).with_name(script)
-
-        arguments = (mode,) if isinstance(mode, str) else mode
-
-        started, _ = QProcess.startDetached(
-            sys.executable,
-            ["-B", str(launcher), *arguments, "--", *paths],
+        launch_collection_application(
+            self, script, mode, paths, title
         )
-
-        if not started:
-            QMessageBox.warning(
-                self,
-                title,
-                "Could not open " + title + ".",
-            )
 
     def open_metadata(self):
         self.launch_image_browser(
@@ -2454,6 +2117,42 @@ class StatisticsWindow(QMainWindow):
             "Metadata Browser",
         )
 
+    def open_journey_map(self):
+        if (
+            self.statistics is None
+            or self.worker is not None
+            or self.closing
+        ):
+            return
+
+        from kim_journey_dialog import JourneyWindow
+
+        paths = self.selected_image_paths()
+
+        if not paths:
+            return
+
+        observations = tuple(
+            self.statistics.observations[path]
+            for path in paths
+            if path in self.statistics.observations
+        )
+
+        window = JourneyWindow(
+            paths,
+            observations=observations,
+        )
+
+        self.journey_windows = [
+            item
+            for item in getattr(self, "journey_windows", ())
+            if item.isVisible()
+        ]
+
+        self.journey_windows.append(window)
+
+        window.show()
+
     def open_gps(self):
         self.launch_image_browser(
             "kim_location_dialog.py",
@@ -2461,9 +2160,7 @@ class StatisticsWindow(QMainWindow):
             "GPS Browser",
         )
 
-    def preview_idle(self):
-        if self.closing and self.worker is None:
-            QTimer.singleShot(0, self.close)
+    preview_idle = preview_idle
 
     def closeEvent(self, event):
         self.closing = True

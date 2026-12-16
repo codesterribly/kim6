@@ -1400,7 +1400,7 @@ Implementation and acceptance checkpoint, December 15, 2026:
   and applicable collection analysis rather than introducing an
   independent inspection or statistics engine.
 
-### F08: Photo Journey Map
+### F08: Image Journey Map
 
 Extend existing Location and GPS map infrastructure to visualize
 the geographic and chronological relationships between selected
@@ -1440,6 +1440,92 @@ identify included location information and image resources.
 
 Initial visualization is read-only. Export operations require
 qualified destination allocation, review and publication.
+
+#### F08 qualification checkpoint
+
+Implementation and focused automated qualification completed.
+
+- Native Journey Map collection, filters, timeline and GPX workflow.
+- Geographic exports and mandatory review.
+- Offline journey reports through the existing Story publisher.
+- Geographic content in Photo Story and Image Gallery.
+- Direct observation reuse from Image Statistics and Journey Map.
+- Cross-page geographic navigation and elevation presentation.
+- Shared publication safety gates and privacy policies.
+
+Native KDE acceptance remains pending. Detailed offline cartographic
+basemaps remain an outstanding presentation enhancement.
+
+#### F08 geographic presentation refinement
+
+**December 15, 2026 checkpoint:** Implemented, automated-qualified
+and reviewed successfully in native use by the maintainer.
+
+The presentation expansion includes native thumbnail markers,
+shared thumbnail scheduling, published thumbnail maps, expandable
+location galleries, offline Natural Earth geography and interactive
+browser navigation. The 10,000-location Chrome qualification passed.
+
+The shared website publication workflow now honors the existing
+After Report and completion settings. Folder and archive destination
+resolution passed targeted qualification.
+
+Remaining follow-up work, separate from this checkpoint:
+
+- Apply system-preferred measurement units consistently to published
+  geographic statistics.
+- Review large static HTML inventories and publication size.
+- Retain country-level offline basemap limitations explicitly.
+- Preserve Recipe diagnostic failures for separate investigation;
+  do not change Recipe behavior as part of F08.
+- Complete any remaining cross-publication visual acceptance.
+
+
+
+Presentation refinement implementation is complete. Native thumbnail
+markers and published thumbnail maps passed focused qualification.
+The interactive offline map passed real Chrome qualification at
+10,000 locations.
+
+Final combined native visual acceptance remains pending.
+
+
+Approved December 15, 2026, following native testing.
+
+- Grouped publication configuration and consistent terminology.
+- Appropriate output directory and output file controls.
+- Shared numbered, image-preview and simple location marker styles.
+- Native map thumbnail clusters using existing protected thumbnail
+  infrastructure and bounded visible-region preparation.
+- Small representative image groups with exact cluster membership.
+- Published thumbnail clusters and expandable location galleries.
+- Reuse existing published thumbnail assets.
+- Interactive geographic zoom and pan in offline publications.
+- A suitably licensed offline geographic basemap with attribution.
+- Combined native, browser, privacy and scalability qualification.
+
+F08 remains open pending implementation and acceptance of these
+presentation improvements.
+
+#### F08 geographic publishing integration
+
+Approved December 15, 2026.
+
+Share qualified geographic and chronological observations across
+Image Journey Map, Image Statistics, Photo Story and HTML Gallery.
+
+- Portable HTML journey reports with geographic maps, image links,
+  capture timelines, dates, locations and optional recorded tracks.
+- Photo Story overall and chapter geographic presentation.
+- Optional Gallery geographic browsing and location captions.
+- Direct transfer of current observation snapshots between applications.
+- Explicit disclosure of coordinate precision, dates, places, filenames,
+  altitude, image resources and recorded tracks.
+- Reuse existing image preparation, destination allocation,
+  Review Changes and atomic create-only website publication.
+- Offline operation without unauthorized tile redistribution.
+- Distinguish recorded GPX tracks from image-location connections.
+- Shared indexed rendering and bounded collection processing.
 
 ### F09: Metadata Profiles, Audit and Delivery Compliance
 
