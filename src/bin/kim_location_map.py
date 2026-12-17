@@ -895,32 +895,20 @@ class LocationMap(QWidget):
         if not has_position:
             text = ''
 
-        if self.canvas.interactive:
-            # Loading and ready messages must occupy the same space.
-            # Otherwise the map canvas changes height during tile updates.
-            if not has_failure:
-                text = (
-                    'Drag to pan. Double-click to zoom. '
-                    'Set GPS point or press Space to assign.'
-                )
+        if self.canvas.interactive and not has_failure:
+            text = (
+                'Drag to pan. Double-click to zoom. '
+                'Set GPS point or press Space to assign.'
+            )
+        elif self.store.enabled and not has_failure:
+            text = ''
 
-            lines = 3
-            height = self.status.fontMetrics().lineSpacing() * lines
-            self.status.setMinimumHeight(height)
-            self.status.setMaximumHeight(height)
-        elif has_position and not self.compact:
-            height = self.status.fontMetrics().lineSpacing() * 2
-            self.status.setMinimumHeight(height)
-            self.status.setMaximumHeight(height)
-        else:
-            self.status.setMinimumHeight(0)
-            self.status.setMaximumHeight(16777215)
-
-        self.status.setText(text); self.status.setToolTip(text)
-        self.status.setVisible(bool(text))
-
+        self.status.setMinimumHeight(0)
+        self.status.setMaximumHeight(16777215)
+        self.status.setText(text)
+        self.status.setToolTip(text)
+        self.status.setVisible(bool(text) and (not self.compact or has_failure))
         if self.compact:
-            self.status.setVisible(has_failure)
             self.retry_button.setVisible(has_failure)
         self.technical_toggle.setVisible(has_failure)
         if has_failure:

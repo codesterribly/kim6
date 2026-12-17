@@ -2817,7 +2817,7 @@ class MetadataProfilesTab(QWidget):
             item.setToolTip(0, field["selector"])
             self.profile_fields.addTopLevelItem(item)
 
-    def new_profile(self):
+    def new_profile(self, copy_from=None):
         editor = QDialog(self)
         editor.setWindowTitle("KIMng - New metadata profile")
         editor.setMinimumWidth(440)
@@ -2911,6 +2911,9 @@ class MetadataProfilesTab(QWidget):
             status.setVisible(bool(error))
             create_button.setEnabled(valid)
 
+        if isinstance(copy_from, str):
+            source_profile.setCurrentIndex(max(0, source_profile.findData(copy_from)))
+            mode.setCurrentIndex(mode.findData("copy"))
         mode.currentIndexChanged.connect(update)
         name.textChanged.connect(update)
 
@@ -4457,8 +4460,8 @@ class ConfigurationRestorationTab(QWidget):
 class SettingsDialog(QDialog):
     """Route Escape, Cancel and window close through one policy."""
 
-    def __init__(self):
-        super().__init__()
+    def __init__(self, parent=None):
+        super().__init__(parent)
         self.request_close = None
 
     def reject(self):
@@ -6239,7 +6242,7 @@ def set_preference_value(key, widget, value):
         raise ValueError(f"Unsupported preference control: {key}")
 
 
-def create_dialog(about_path, path=None, metadata_preferences=None):
+def create_dialog(about_path, path=None, metadata_preferences=None, *, metadata_profile=None, parent=None):
     path = config_path() if path is None else path
     original_file = settings_snapshot(path)
     values = settings_from_entries(original_file[1])
@@ -6255,7 +6258,7 @@ def create_dialog(about_path, path=None, metadata_preferences=None):
     pending_overview = baseline_overview
     general_defaults_requested = False
 
-    dialog = SettingsDialog()
+    dialog = SettingsDialog(parent)
     dialog.setWindowTitle("KIMng - Settings")
     dialog.setMinimumWidth(680)
     dialog.resize(880, 640)
@@ -10032,6 +10035,13 @@ def create_dialog(about_path, path=None, metadata_preferences=None):
     # Keep the Python wrapper alive for the dialog lifetime.
     dialog.preference_wheel_filter = wheel_filter
 
+    dialog.metadata_profiles_tab = profiles_tab
+    if metadata_profile is not None:
+        tabs.setCurrentWidget(metadata_page)
+        metadata_sections.setCurrentWidget(profiles_tab)
+        profiles_tab.selector.setCurrentIndex(
+            max(0, profiles_tab.selector.findData(metadata_profile))
+        )
     return dialog
 
 

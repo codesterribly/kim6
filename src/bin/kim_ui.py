@@ -615,3 +615,62 @@ class RotationInput(QWidget):
         self.buttons[label].setChecked(True)
 
     def value_changed(self,value): self.sync(value); self.changed.emit(value)
+
+
+
+def edit_metadata_profile(combo, parent=None):
+    """Edit the selected saved profile and refresh this selector."""
+    from PySide6.QtCore import QTimer
+    from PySide6.QtWidgets import QMessageBox
+    from kim_settings_dialog import create_dialog, runtime_root, development_root
+    from kim_settings_file import read_metadata_profile_document
+    from kim_metadata_profiles import available_metadata_profiles, builtin_metadata_profiles
+
+    profile = combo.currentData()
+    if profile is None:
+        return
+    name = profile["name"]
+    placeholder = combo.itemText(0) if combo.count() and combo.itemData(0) is None else None
+
+    try:
+        about = (development_root() or runtime_root()) / "ABOUT"
+        dialog = create_dialog(
+            str(about), metadata_profile=name, parent=parent
+        )
+    except (OSError, ValueError, RuntimeError) as exc:
+        QMessageBox.warning(parent, "Unable to edit metadata profile", str(exc))
+        return
+
+    if any(item["name"] == name for item in builtin_metadata_profiles()):
+        QTimer.singleShot(
+            0, lambda: dialog.metadata_profiles_tab.new_profile(copy_from=name)
+        )
+
+    dialog.exec()
+    selected = dialog.metadata_profiles_tab.selector.currentData()
+    dialog.deleteLater()
+
+    try:
+        profiles = available_metadata_profiles(read_metadata_profile_document())
+    except (OSError, ValueError) as exc:
+        combo.setEnabled(False)
+        QMessageBox.warning(parent, "Unable to reload metadata profiles", str(exc))
+        return
+
+    names = {item["name"] for item in profiles}
+    selected = selected if selected in names else name if name in names else None
+    previous = combo.blockSignals(True)
+    try:
+        combo.clear()
+        if placeholder is not None:
+            combo.addItem(placeholder, None)
+        index = 0
+        for item in profiles:
+            combo.addItem(item["name"], item)
+            if item["name"] == selected:
+                index = combo.count() - 1
+        combo.setCurrentIndex(index if combo.count() else -1)
+    finally:
+        combo.blockSignals(previous)
+
+    combo.currentIndexChanged.emit(combo.currentIndex())

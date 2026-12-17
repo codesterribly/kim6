@@ -2307,8 +2307,8 @@ class MetadataBrowser(QMainWindow, OverviewPresentation, ListThumbnails):
         profile_row.addWidget(self.display_profile, 1)
 
         self.display_profile_details = QPushButton(
-            QIcon.fromTheme("dialog-information"),
-            "Profile details…",
+            QIcon.fromTheme("document-edit"),
+            "Edit profile…",
         )
 
         self.display_profile_details.clicked.connect(
@@ -2978,14 +2978,8 @@ class MetadataBrowser(QMainWindow, OverviewPresentation, ListThumbnails):
         self._apply_display_profile(error)
 
     def show_display_profile_details(self):
-        profile = self.display_profile.currentData()
-
-        if profile is None:
-            return
-
-        from kim_metadata_audit import show_metadata_profile_details
-
-        show_metadata_profile_details(profile, self)
+        from kim_ui import edit_metadata_profile
+        edit_metadata_profile(self.display_profile, self)
 
     def _apply_display_profile(self, error=""):
         profile = self.display_profile.currentData()

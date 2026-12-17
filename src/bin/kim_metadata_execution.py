@@ -1525,9 +1525,17 @@ def write_exiftool(snapshot, output, assignments, *, auxiliary=None, removal=Fal
         output.write_bytes(relocate_mpf(jpeg_preservation_data(output), auxiliary))
 
 
-def verify_preservation(snapshot, output, pixels, profiles, *, encoded_format=None):
+def verify_preservation(
+    snapshot, output, pixels, profiles, *,
+    encoded_format=None, opaque_gopro=False,
+):
     stage("Verifying image and color preservation")
-    if image_fingerprint(output) != pixels or color_profiles(output) != profiles:
+    if opaque_gopro:
+        if (qualify_gopro_source(snapshot) is None
+                or qualify_gopro_source(output) is None):
+            raise ValueError("GoPro structure could not be verified.")
+    if (image_fingerprint(output) != pixels
+            or color_profiles(output, opaque_gopro=opaque_gopro) != profiles):
         raise ValueError("The metadata edit changed decoded pixels or color information.")
     if encoded_format:
         verify_encoded_data(snapshot, output, encoded_format)

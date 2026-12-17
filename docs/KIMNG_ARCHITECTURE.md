@@ -3738,3 +3738,26 @@ of the platform's presentation layer.
 
 New UI helpers require demonstrated reuse. Extend the existing
 owner and remove superseded implementations when consolidating.
+
+## GPS reduction and profile editing checkpoint
+
+Create-only GPS reduction retains the complete reviewed inventory while
+excluding blocked images from execution. The original inventory digest is
+validated before deriving the executable subset. Output aliases, source
+identity, destination collisions and publication verification remain enforced.
+Excluded images are reported separately from execution failures.
+
+Reduction settings lead to the existing Current/Proposed GPS review.
+GoPro color inspection reuses qualified opaque-MakerNotes handling, with
+structural, pixel and color preservation checks retained.
+
+Profile editing opens the central Settings dialog at Metadata / Profiles.
+The separate read-only profile viewer has been removed. Consumers refresh
+saved profile definitions on return without replacing pending image drafts.
+Resource lookup reuses the existing development and runtime roots.
+
+Batch profile values reuse existing Editor drafts, target permissions,
+review and publication. Current assignment support covers the six existing
+descriptive fields through unqualified selectors. Explicitly qualified
+selectors, including IFD0:Artist, remain unsupported by this loader.
+Fields without values do not authorize assignments or clearing.

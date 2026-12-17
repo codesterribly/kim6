@@ -126,7 +126,8 @@ def location_result_message(plan, ok, failed, cancelled, skipped, stopped, uncha
                           all(e['source'] != config['reference'] for e in plan['entries']))
     references = skipped_references + bool(external_reference)
     unchanged = len(unchanged_paths) - skipped_references
-    unprocessed = max(0, skipped - len(unchanged_paths))
+    excluded = len(plan.get('excluded_entries', []))
+    unprocessed = max(0, skipped - len(unchanged_paths) - excluded)
     incomplete = bool(failed or cancelled or stopped or unprocessed)
     action = 'GPS precision reduction' if config['kind'] == 'reduce' else 'GPS coordinate changes'
     heading = action + (' stopped before completion.' if incomplete else ' completed successfully.' if ok else ': no changes needed.')
@@ -139,6 +140,8 @@ def location_result_message(plan, ok, failed, cancelled, skipped, stopped, uncha
         else:
             lines.append(f'Updated GPS {"precision" if config["kind"] == "reduce" else "coordinates"} in {ok} original {images(ok)}.')
     else: lines.append('No images were saved.')
+    if excluded:
+        lines.append(f'{excluded} blocked {images(excluded)} excluded; no output created.')
     if references: lines.append(f'{references} GPS source {images(references)} remained unchanged.')
     if unchanged: lines.append(f'{unchanged} destination {images(unchanged)} already matched; no output created.')
     if failed: lines.append(f'{failed} {images(failed)} could not be saved. See Details for the affected image and cause.')

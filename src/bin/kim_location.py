@@ -1624,7 +1624,12 @@ def execute_location(
         def prepare(snapshot, output):
             stage('Inspecting original image and color')
             pixels = image_fingerprint(snapshot)
-            profiles = color_profiles(snapshot)
+            from kim_metadata_execution import qualify_gopro_source
+            opaque_gopro = (
+                pixels.startswith(b"JPEG ")
+                and qualify_gopro_source(snapshot) is not None
+            )
+            profiles = color_profiles(snapshot, opaque_gopro=opaque_gopro)
             coder = pixels.split(None, 1)[0].decode('ascii')
 
             if coder not in formats:
@@ -1733,6 +1738,7 @@ def execute_location(
             verify_preservation(
                 snapshot, output, pixels, profiles,
                 encoded_format=None if jpeg_verification else coder,
+                opaque_gopro=opaque_gopro,
             )
 
             if jpeg_verification:
@@ -1753,3 +1759,43 @@ def execute_location(
         finished=finished,
         stop_on_failure=True,
     )
+
+
+
+def location_execution_plan(plan):
+    """Select eligible GPS copies from the complete reviewed inventory."""
+    from kim_destination import physical_target_key
+    from kim_preview import verify_plan
+
+    verify_dependencies(plan)
+    entries = plan["entries"]
+    if any(e.get("status") not in ("change", "skip", "error") for e in entries):
+        raise ValueError("Unexpected GPS review status.")
+    blocked = [e for e in entries if e["status"] == "error"]
+    if not blocked:
+        verify_plan(plan)
+        return plan
+    if plan["policy"] != "create" or plan["config"].get("kind") != "reduce":
+        raise ValueError("This GPS operation contains blocking errors.")
+
+    selected = {physical_target_key(e["source"]) for e in entries}
+    targets = set()
+    for entry in entries:
+        if entry["status"] != "change":
+            continue
+        target = physical_target_key(entry["target"])
+        if (entry.get("publication") != "create"
+                or entry["destination"]["entry"] is not None
+                or target in selected or target in targets):
+            raise ValueError("GPS output conflicts with the reviewed inventory.")
+        targets.add(target)
+    if not targets:
+        raise ValueError("No eligible GPS copies to create.")
+    approved = dict(
+        plan,
+        entries=[e for e in entries if e["status"] != "error"],
+        excluded_entries=blocked,
+    )
+    approved["approval_digest"] = approval_digest(approved)
+    verify_plan(approved)
+    return approved

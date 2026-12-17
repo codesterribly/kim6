@@ -2484,3 +2484,19 @@ source qualification and publication safeguards during UI changes.
 Test native dialogs at ordinary and enlarged desktop font sizes.
 Verify keyboard navigation, light and dark palettes, narrow
 windows and restored splitter positions.
+
+## GPS precision controls and profile editing checkpoint
+
+- Group GPS precision controls directly above the map using native Qt
+  layouts. Explain approximate grid-cell width and retain “across” in the
+  selected measurement system.
+- Routine geographic loading messages must not resize the map viewport.
+  Retain actionable failures, Retry and disabled-map guidance.
+- GPS review initially selects a ready image when available. Blocked images
+  show no output and unchanged locations rather than implying GPS removal.
+  Back returns to settings without publishing.
+- Place Edit selected images beneath the Editor image selection. Keep the
+  action visible and disable it when the selection is insufficient.
+- Edit profile opens the selected collection in central Settings. Built-in
+  collections use the existing copy-profile flow. Do not add a competing
+  profile editor or read-only viewer.

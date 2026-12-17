@@ -2631,7 +2631,6 @@ def run_selection(inputs, *, integrity=True):
                 available_metadata_profiles,
                 read_metadata_profile_document,
                 metadata_profile_audit,
-                show_metadata_profile_details,
             )
 
             profile_group = QGroupBox(
@@ -2680,15 +2679,14 @@ def run_selection(inputs, *, integrity=True):
             ):
                 profile_group.setChecked(True)
 
+            from kim_ui import edit_metadata_profile
             profile_details = QPushButton(
-                QIcon.fromTheme("dialog-information"),
-                tr("Profile details…"),
+                QIcon.fromTheme("document-edit"),
+                tr("Edit profile…"),
             )
 
             profile_details.clicked.connect(
-                lambda: show_metadata_profile_details(
-                    metadata_box.currentData(), chooser
-                )
+                lambda: edit_metadata_profile(metadata_box, chooser)
             )
 
             metadata_label = QLabel(tr("Profile:"))

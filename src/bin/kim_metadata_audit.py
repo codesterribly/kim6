@@ -30,83 +30,10 @@ from kim_metadata_profiles import (
 )
 from kim_settings_file import read_metadata_profile_document
 from kim_process import inspection_context, ProcessCancelled
-from kim_ui import MetricTile
+from kim_ui import MetricTile, edit_metadata_profile
 
 
-def show_metadata_profile_details(profile, parent=None):
-    """Describe the saved field collection independently of image contents."""
-    from PySide6.QtWidgets import QTreeWidget, QTreeWidgetItem
-    from kim_metadata_profiles import (
-        profile_field_label, validate_metadata_profile,
-    )
 
-    profile = validate_metadata_profile(profile)
-
-    dialog = QDialog(parent)
-    dialog.setWindowTitle("KIMng - Metadata profile details")
-    dialog.resize(760, 520)
-    dialog.setMinimumSize(520, 340)
-
-    layout = QVBoxLayout(dialog)
-
-    heading = QLabel(profile["name"])
-    heading.setTextFormat(Qt.PlainText)
-    font = heading.font()
-    font.setBold(True)
-    if font.pointSizeF() > 0:
-        font.setPointSizeF(font.pointSizeF() * 1.25)
-    heading.setFont(font)
-    layout.addWidget(heading)
-
-    fields = profile["fields"]
-    count = sum(field["value"] is not None for field in fields)
-
-    description = QLabel(
-        "\n".join(filter(None, (
-            profile["description"],
-            f"{len(fields)} fields · {count} specified values",
-        )))
-    )
-
-    description.setTextFormat(Qt.PlainText)
-    description.setWordWrap(True)
-    from kim_ui import information_summary
-    information_summary(description, increase=0)
-    layout.addWidget(description)
-
-    table = QTreeWidget()
-    table.setRootIsDecorated(False)
-    table.setAlternatingRowColors(True)
-    table.setHeaderLabels([
-        "Metadata field", "Selector", "Profile value",
-    ])
-
-    table.header().setSectionResizeMode(0, QHeaderView.Stretch)
-    table.header().setSectionResizeMode(1, QHeaderView.ResizeToContents)
-    table.header().setSectionResizeMode(2, QHeaderView.Stretch)
-
-    for field in fields:
-        value = field["value"]
-
-        if isinstance(value, list):
-            value = "\n".join(value)
-
-        item = QTreeWidgetItem([
-            profile_field_label(field["selector"]),
-            field["selector"],
-            "Not specified" if value is None else value,
-        ])
-
-        table.addTopLevelItem(item)
-
-    layout.addWidget(table, 1)
-
-    buttons = QDialogButtonBox(QDialogButtonBox.Close)
-    style_button_box(buttons)
-    buttons.rejected.connect(dialog.reject)
-    layout.addWidget(buttons)
-
-    dialog.exec()
 
 
 def evaluate_profile_batch(paths, compiled):
@@ -279,13 +206,11 @@ class MetadataAuditDialog(QDialog):
         controls.addWidget(self.profile, 1)
 
         self.profile_details_button = QPushButton(
-            QIcon.fromTheme("dialog-information"),
-            "Profile details…",
+            QIcon.fromTheme("document-edit"),
+            "Edit profile…",
         )
         self.profile_details_button.clicked.connect(
-            lambda: show_metadata_profile_details(
-                self.profile.currentData(), self
-            )
+            lambda: edit_metadata_profile(self.profile, self)
         )
 
         controls.addWidget(self.profile_details_button)

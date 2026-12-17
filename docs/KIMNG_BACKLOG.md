@@ -2283,3 +2283,24 @@ writing and other deferred features remain outside this sequence.
 Remove each assignment when its remaining obligations
 are complete. Do not append completion reports, previous
 roadmaps or historical acceptance inventories.
+
+### Metadata profile and GPS checkpoint follow-up
+
+Accepted native work includes mixed create-only GPS reduction review,
+Back navigation, map layout stabilization, contextual batch-action
+placement and direct profile editing through central Settings.
+
+Remaining profile work:
+- Qualify explicitly source-targeted assignments, including IFD0:Artist,
+  through existing metadata planning and execution contracts.
+- Extend beyond the current six descriptive batch fields only where
+  writing, representation and value semantics are qualified.
+- Complete the remaining approved profile operations and import/export.
+
+Known test debt:
+- Six Metadata Settings suite failures reproduce in the committed baseline.
+- The full Metadata Editor suite remains unresolved. Its first source-label
+  failure was baseline-confirmed; an older modal callback assumes the
+  pre-publication-preparation review flow.
+- Do not weaken storage, source, language or publication checks to make
+  these tests pass.

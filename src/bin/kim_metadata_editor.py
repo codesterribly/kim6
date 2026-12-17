@@ -1474,6 +1474,48 @@ def _batch_value_summary(paths, records, spec, priority=SOURCE_PRIORITY_DEFAULT)
     return (signatures[0][1] if signatures else "No images selected"), labels
 
 
+def profile_batch_values(profile):
+    """Translate supported, unqualified profile values to existing controls."""
+    from kim_metadata_profiles import validate_metadata_profile
+    profile = validate_metadata_profile(profile)
+    aliases = {}
+    for spec in FIELD_SPECS:
+        for name in (*spec.aliases, spec.key, spec.label):
+            aliases[name.casefold()] = spec
+    aliases["copyright"] = next(s for s in FIELD_SPECS if s.key == "copyright")
+    aliases["usageterms"] = next(s for s in FIELD_SPECS if s.key == "usage")
+    values, problems = {}, []
+    unspecified = 0
+    for field in profile["fields"]:
+        selector, value = field["selector"], field["value"]
+        if value is None:
+            unspecified += 1
+            continue
+        spec = aliases.get(selector.casefold()) if ":" not in selector else None
+        if spec is None:
+            problems.append(
+                selector + (
+                    ": this exact source field is not yet writable through profile loading."
+                    if ":" in selector else
+                    ": this field is not yet supported by the batch editor."
+                )
+            )
+            continue
+        if spec.key in values:
+            problems.append(selector + ": another profile field targets " + spec.label)
+            continue
+        items = value if isinstance(value, list) else [value]
+        if (not spec.multiple and len(items) != 1) or (
+            spec.multiple and any("\n" in v or "\r" in v for v in items)
+        ):
+            problems.append(selector + ": value shape does not match " + spec.label)
+            continue
+        values[spec.key] = "\n".join(items) if spec.multiple else items[0]
+    if problems:
+        raise ValueError("Cannot load this profile:\n" + "\n".join(problems))
+    return values, unspecified
+
+
 class BatchEditDialog(QDialog):
     """Separate batch drafting action. It never writes files."""
     def __init__(self, paths, records, existing=None, parent=None, priority=SOURCE_PRIORITY_DEFAULT,
@@ -1518,6 +1560,7 @@ class BatchEditDialog(QDialog):
             self.target_policy.setChecked(any(draft.batch_preferred_source
                                               for draft in self.existing.values()))
         layout.addWidget(self.target_policy)
+        self._build_profile_controls(layout)
 
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
@@ -1664,6 +1707,104 @@ class BatchEditDialog(QDialog):
         return result
 
 
+    def _build_profile_controls(self, layout):
+        from kim_metadata_profiles import available_metadata_profiles
+        from kim_settings_file import read_metadata_profile_document
+
+        group = QGroupBox("Metadata profile")
+        box = QVBoxLayout(group)
+        row = QHBoxLayout()
+        label = QLabel("&Profile:")
+        row.addWidget(label)
+        self.profile_choice = QComboBox()
+        label.setBuddy(self.profile_choice)
+        self.profile_choice.addItem("Choose a profile…", None)
+        try:
+            profiles = available_metadata_profiles(read_metadata_profile_document())
+            problem = ""
+        except (OSError, ValueError) as exc:
+            profiles, problem = [], str(exc)
+        for profile in profiles:
+            self.profile_choice.addItem(profile["name"], profile)
+        row.addWidget(self.profile_choice, 1)
+
+        self.profile_details = QPushButton("Edit profile…")
+        self.profile_details.clicked.connect(self._show_batch_profile_details)
+        row.addWidget(self.profile_details)
+        box.addLayout(row)
+
+        row = QHBoxLayout()
+        label = QLabel("&Operation:")
+        row.addWidget(label)
+        self.profile_operation = QComboBox()
+        self.profile_operation.addItem("Add missing", "Fill empty")
+        self.profile_operation.addItem("Add or replace", "Replace")
+        label.setBuddy(self.profile_operation)
+        row.addWidget(self.profile_operation)
+        self.profile_load = QPushButton("Load values")
+        self.profile_load.clicked.connect(self._load_profile_values)
+        row.addWidget(self.profile_load)
+        row.addStretch(1)
+        box.addLayout(row)
+
+        self.profile_notice = QLabel(problem)
+        self.profile_notice.setTextFormat(Qt.PlainText)
+        self.profile_notice.setWordWrap(True)
+        box.addWidget(self.profile_notice)
+        layout.addWidget(group)
+        self.profile_choice.currentIndexChanged.connect(self._refresh_profile_preview)
+        self._refresh_profile_preview()
+        if problem:
+            self.profile_notice.setText(problem)
+
+    def _refresh_profile_preview(self, *_):
+        profile = self.profile_choice.currentData()
+        self.profile_details.setEnabled(profile is not None)
+        self.profile_load.setEnabled(False)
+        if profile is None:
+            self.profile_notice.setText(
+                "Load profile values into the fields below, then review the proposed changes."
+            )
+            return
+        try:
+            values, unspecified = profile_batch_values(profile)
+        except ValueError as exc:
+            self.profile_notice.setText(str(exc))
+            return
+        self.profile_notice.setText(
+            f"{len(values)} fields with values; {unspecified} fields without values "
+            "will be left unchanged. Destination permissions remain explicit."
+        )
+        self.profile_load.setEnabled(bool(values))
+
+    def _show_batch_profile_details(self):
+        from kim_ui import edit_metadata_profile
+        edit_metadata_profile(self.profile_choice, self)
+
+    def _load_profile_values(self):
+        profile = self.profile_choice.currentData()
+        if profile is None:
+            return
+        try:
+            values, unspecified = profile_batch_values(profile)
+        except ValueError as exc:
+            self.profile_notice.setText(str(exc))
+            return
+        for key, value in values.items():
+            control = self.controls[key]
+            _set_editor_text(control["edit"], value)
+            control["operation"].setCurrentText(self.profile_operation.currentData())
+            update_iptc_byte_status(
+                control["spec"], value, control["byte_status"]
+            )
+        self._update_batch_action()
+        self.profile_notice.setText(
+            f"Loaded {len(values)} fields. Check the values and target permissions "
+            "below before adding batch changes."
+        )
+
+
+
 class EditorImageList(QListWidget):
     """Native selection keeps its focus/anchor, independently of the edited image."""
     editingRowChanged = Signal(int)
@@ -1771,7 +1912,6 @@ class MetadataEditor(QMainWindow, ListThumbnails):
         self.batch_button.setEnabled(False)
         self.batch_button.hide()
         self.batch_button.clicked.connect(self.batch_edit_selected)
-        top.addWidget(self.batch_button)
         layout.addLayout(top)
 
         self.splitter = QSplitter(Qt.Horizontal)
@@ -1802,6 +1942,8 @@ class MetadataEditor(QMainWindow, ListThumbnails):
         image_list_layout.addLayout(selection_actions)
         self.selection_summary = QLabel()
         image_list_layout.addWidget(self.selection_summary)
+        self.batch_button.setIcon(QIcon.fromTheme("document-edit"))
+        image_list_layout.addWidget(self.batch_button)
         self.image_list_panel.setMinimumHeight(120)
 
         from kim_metadata_browser import PreviewLabel
@@ -3293,7 +3435,7 @@ class MetadataEditor(QMainWindow, ListThumbnails):
         self.batch_button.setToolTip(f"Edit {count} selected images" if count >= 2 else
                                      "Select two or more images with Ctrl+click or Shift+click")
         self.batch_button.setEnabled(count >= 2)
-        self.batch_button.setVisible(self.batch_button.isEnabled())
+        self.batch_button.setVisible(True)
 
     def _field_draft(self, path, spec):
         return self.drafts.get(path, {}).get(spec.key)

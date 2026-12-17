@@ -307,6 +307,8 @@ class LocationDialog(QDialog):
         self.photo_panel = photo_panel; self.visual_splitter.addWidget(photo_panel)
         map_panel = QWidget(); map_panel.setMinimumWidth(0)
         map_layout = QVBoxLayout(map_panel); map_layout.setContentsMargins(0, 0, 0, 0)
+        if kind == 'reduce':
+            map_layout.addWidget(self.precision_controls)
         self.map_heading = QLabel('GPS source location' if self.uses_reference() else 'GPS Location')
         self.map_heading.setFont(heading_font); map_layout.addWidget(self.map_heading)
         self.map_heading.setVisible(kind not in ('report', 'reduce'))
@@ -477,8 +479,10 @@ class LocationDialog(QDialog):
             layout_key = 'GPSViewerLayout' if kind == 'report' else 'GPSReductionLayout'
             self.viewer_settings = QSettings('KIMng', layout_key)
             if kind == 'reduce':
-                self.setWindowTitle('KIMng - Reduce GPS accuracy - Review Changes')
+                self.setWindowTitle('KIMng - Reduce GPS accuracy')
                 self.title_label.setText('Reduce GPS accuracy')
+                self.apply_button.setText('Review changes…')
+                style_button(self.apply_button, 'review', workflow_colors=True)
                 restore_splitter(
                     self.photo_stack, self.viewer_settings,
                     'photoSplitter', [420, 230]
@@ -818,34 +822,46 @@ class LocationDialog(QDialog):
         layout.addWidget(matching)
 
     def build_reduction_controls(self, layout):
-        # Give the image list, photo preview and map the available height.
         layout.setSpacing(5)
-
-        row = QHBoxLayout()
-        grid_label = QLabel('&Grid size:')
-        row.addWidget(grid_label)
+        self.precision_controls = QGroupBox("Location precision")
+        self.precision_controls.setSizePolicy(
+            QSizePolicy.Preferred, QSizePolicy.Maximum
+        )
+        settings = QVBoxLayout(self.precision_controls)
+        form = QFormLayout()
+        form.setRowWrapPolicy(QFormLayout.WrapLongRows)
+        form.setFieldGrowthPolicy(QFormLayout.AllNonFixedFieldsGrow)
 
         self.grid = QComboBox()
-
+        self.grid.setAccessibleName("Approximate location area width")
         for value in (100, 1000, 5000, 10000):
-            self.grid.addItem('', value)
-
+            self.grid.addItem("", value)
         self.grid.setCurrentIndex(1)
         self.update_grid_labels()
         self.grid.currentIndexChanged.connect(self.schedule_plan)
 
-        grid_label.setBuddy(self.grid)
-        self.grid.setSizeAdjustPolicy(QComboBox.AdjustToContents)
-        row.addWidget(self.grid)
-        note = self.label(
+        caption = QLabel("Approximate area &width:")
+        caption.setBuddy(self.grid)
+        form.addRow(caption, self.grid)
+        settings.addLayout(form)
+
+        explanation = QLabel(
+            "Coordinates move to the center of a grid cell this wide. "
+            "Choose a larger area to reveal less location detail."
+        )
+        explanation.setTextFormat(Qt.PlainText)
+        explanation.setWordWrap(True)
+        settings.addWidget(explanation)
+
+        notice = QLabel(
             "Structured place names are removed. "
             "Captions may still reveal the location."
         )
-        note.setSizePolicy(
-            QSizePolicy.Expanding, QSizePolicy.Maximum
-        )
-        row.addWidget(note, 1)
-        layout.addLayout(row)
+        notice.setTextFormat(Qt.PlainText)
+        notice.setWordWrap(True)
+        from kim_ui import information_caption
+        information_caption(notice)
+        settings.addWidget(notice)
 
         from kim_ui import MetricTile
         metrics = QHBoxLayout()
@@ -1379,7 +1395,7 @@ class LocationDialog(QDialog):
         if self.engine_kind() == 'gpx' and self.track_cache.get('track'):
             track = self.track_cache['track']; self.track_label.setText(f'{track["count"]:,} track points · UTC {track["start"]} to {track["end"]}')
         if self.apply_button:
-            self.apply_button.setEnabled(self.selection_ready() if self.selection_only and not self.plan.get('pending_input') else not self.selection_only and not self.plan.get('pending_input') and not errors and changes > 0 and self.destination_count() > 0)
+            self.apply_button.setEnabled(self.selection_ready() if self.selection_only and not self.plan.get('pending_input') else not self.selection_only and not self.plan.get('pending_input') and (not errors or (self.kind == 'reduce' and self.policy == 'create')) and changes > 0 and self.destination_count() > 0)
         self.update_visual()
 
         if getattr(self, 'dedicated_review', False):
@@ -1945,7 +1961,31 @@ class LocationDialog(QDialog):
                 return
             self.location_map.stop_requests(); self.photo_preview.stop(); super().accept(); return
         if self.plan['config'] != dict(self.config(), kind=self.engine_kind()): self.schedule_plan(); return
-        try: verify_plan(self.plan)
+        if self.kind == 'reduce':
+            if getattr(self, '_reduction_review_open', False):
+                return
+            digest = self.plan.get('approval_digest')
+            if getattr(self, '_reduction_review_digest', None) != digest:
+                self._reduction_review_open = True
+                review = None
+                try:
+                    review = GPSReviewDialog(self)
+                    result = review.exec()
+                finally:
+                    if review is not None:
+                        review.deleteLater()
+                    self._reduction_review_open = False
+                if result != QDialog.Accepted:
+                    self.accept_after_thumbnails = False
+                    self._reduction_review_digest = None
+                    self.show()
+                    self.raise_()
+                    self.activateWindow()
+                    return
+                self._reduction_review_digest = self.plan.get('approval_digest')
+        try:
+            from kim_location import location_execution_plan
+            location_execution_plan(self.plan)
         except Exception as exc:
             self.summary.setText(str(exc) + '\nRefresh and review a fresh preview.'); self.apply_button.setEnabled(False); return
 
@@ -2111,7 +2151,14 @@ class LocationDialog(QDialog):
                         entry.get('status') == 'error'
                         for entry in self.plan['entries']
                     )
-                    if has_errors:
+                    if has_errors and self.policy == 'create':
+                        self.summary.setText(
+                            f'{ready:,} ready; {blocked_count:,} blocked images will be excluded. '
+                            'Originals remain unchanged.'
+                            if ready else
+                            'No eligible GPS copies. Select a blocked image for details.'
+                        )
+                    elif has_errors:
                         self.summary.setText(
                             'Apply changes is unavailable while this review contains '
                             'errors. Select a blocked image to see the reason.'
@@ -2774,7 +2821,9 @@ class GPSReviewDialog(QDialog):
         self.owner = owner
         self.entries = owner.plan['entries']
         self.setWindowTitle(
-            'KIMng - Edit GPS metadata - Review Changes'
+            'KIMng - Reduce GPS accuracy - Review Changes'
+            if owner.kind == 'reduce'
+            else 'KIMng - Edit GPS metadata - Review Changes'
         )
         available = self.screen().availableGeometry()
         self.resize(
@@ -2785,7 +2834,14 @@ class GPSReviewDialog(QDialog):
 
         layout = QVBoxLayout(self)
 
-        heading = QLabel('Review the planned GPS metadata changes.')
+        ready = sum(e['status'] == 'change' for e in self.entries)
+        blocked = sum(e['status'] == 'error' for e in self.entries)
+        heading = QLabel(
+            f'{ready:,} ready · {blocked:,} blocked · '
+            + ('Create new images. Originals remain unchanged.'
+               if owner.policy == 'create' else 'Replace reviewed original images.')
+        )
+        heading.setWordWrap(True)
         layout.addWidget(heading)
 
         self.table = QTableWidget(len(self.entries), 3)
@@ -2815,10 +2871,10 @@ class GPSReviewDialog(QDialog):
         for row, entry in enumerate(self.entries):
             status = entry['status']
             action = (
-                destination_status(
-                    entry,
-                    entry.get('approved_location', {}).get('position'),
-                )
+                'No output' if status == 'error'
+                else 'No changes' if status == 'skip'
+                else 'Reduce GPS accuracy' if owner.kind == 'reduce'
+                else 'Update GPS location'
             )
             if status == 'skip' and entry.get('skip_reason'):
                 action = 'No changes'
@@ -2902,7 +2958,7 @@ class GPSReviewDialog(QDialog):
 
         layout.addWidget(self.review_splitter, 1)
 
-        changes_heading = QLabel('Additional changes')
+        changes_heading = QLabel('Details')
         font = changes_heading.font()
         font.setBold(True)
         changes_heading.setFont(font)
@@ -2918,7 +2974,7 @@ class GPSReviewDialog(QDialog):
 
         self.filename = QLineEdit()
         self.filename.setReadOnly(True)
-        output.addRow('Filename', self.filename)
+        output.addRow('Output filename', self.filename)
 
         layout.addLayout(output)
 
@@ -2950,10 +3006,9 @@ class GPSReviewDialog(QDialog):
         buttons = QHBoxLayout()
 
         back = QPushButton('Back')
+        self.back_button = back
         style_button(back, 'back')
-        back.clicked.connect(
-            lambda: self.done(self.BACK)
-        )
+        back.clicked.connect(self.go_back)
         buttons.addWidget(back)
         buttons.addStretch()
 
@@ -2961,9 +3016,9 @@ class GPSReviewDialog(QDialog):
         style_button(apply, 'apply', workflow_colors=True)
         apply.setEnabled(
             any(e['status'] == 'change' for e in self.entries)
-            and not any(
-                e['status'] == 'error'
-                for e in self.entries
+            and (
+                (owner.kind == 'reduce' and owner.policy == 'create')
+                or not any(e['status'] == 'error' for e in self.entries)
             )
         )
         apply.clicked.connect(self.accept)
@@ -2983,8 +3038,12 @@ class GPSReviewDialog(QDialog):
             self.show_entry
         )
 
-        self.table.selectRow(0)
-        self.show_entry(0)
+        initial = next(
+            (i for i, entry in enumerate(self.entries)
+             if entry['status'] == 'change'), 0
+        )
+        self.table.selectRow(initial)
+        self.show_entry(initial)
 
     def show_entry(self, row, *_):
         if not 0 <= row < len(self.entries):
@@ -2998,23 +3057,21 @@ class GPSReviewDialog(QDialog):
             info.get('position'),
             (
                 info.get('position')
-                if entry['status'] == 'skip'
+                if entry['status'] in ('skip', 'error')
                 else approved.get('position')
             ),
         )
 
-        for (location_map, label), position in zip(
+        for index, ((location_map, label), position) in enumerate(zip(
             self.map_panels, positions
-        ):
-            location_map.set_position(
-                position,
-                'No GPS data'
-            )
-            label.setText(
-                position_text(position)
-                if position is not None
-                else 'No GPS data'
-            )
+        )):
+            excluded = entry['status'] == 'error' and index == 1
+            empty = 'No change, image excluded' if excluded else 'No GPS coordinates'
+            location_map.set_position(position, empty)
+            text = position_text(position) if position is not None else empty
+            if excluded and position is not None:
+                text += ' · Unchanged, image excluded'
+            label.setText(text)
 
         target = entry.get('target')
 
@@ -3022,6 +3079,17 @@ class GPSReviewDialog(QDialog):
             Path(target).name
             if target and entry['status'] == 'change'
             else ''
+        )
+        self.filename.setPlaceholderText(
+            'No output, image excluded' if entry['status'] == 'error'
+            else 'No output, no changes needed'
+        )
+        self.filename.setToolTip(
+            target if target and entry['status'] == 'change' else entry['source']
+        )
+        self.destination.setPlaceholderText(
+            'Beside each source' if entry['status'] == 'change'
+            else 'No output'
         )
 
         if target:
@@ -3146,7 +3214,8 @@ class GPSReviewDialog(QDialog):
                         row[4] = str(Path(target).parent)
 
             plan['approval_digest'] = approval_digest(plan)
-            verify_plan(plan)
+            from kim_location import location_execution_plan
+            location_execution_plan(plan)
 
         except Exception as exc:
             QMessageBox.warning(
@@ -3168,6 +3237,10 @@ class GPSReviewDialog(QDialog):
         super().done(result)
 
 
+    def go_back(self):
+        self.done(self.BACK)
+
+
 
 def execute_approved_location(plan, policy):
     from kim_metadata_workflow import run_metadata_worker
@@ -3175,7 +3248,8 @@ def execute_approved_location(plan, policy):
 
     if plan['operation'] != 'location' or plan['policy'] != policy:
         raise ValueError('GPS execution differs from the approved review.')
-    verify_plan(plan)
+    from kim_location import location_execution_plan
+    plan = location_execution_plan(plan)
 
     results, error, _active = run_metadata_worker(
         'Image location tools', plan,
@@ -3215,7 +3289,14 @@ def execute_approved_location(plan, policy):
         failed or cancelled or unprocessed or error
     )
 
+    excluded = plan.get('excluded_entries', [])
     details = []
+    if excluded:
+        details.append('Excluded images, no output created:')
+        details.extend(
+            e['source'] + ': ' + e.get('error', 'Blocked')
+            for e in excluded
+        )
 
     for heading, items in (
         ('Images that could not be saved:', failed),
@@ -3240,7 +3321,7 @@ def execute_approved_location(plan, policy):
         str(len(saved)),
         str(len(failed)),
         str(len(cancelled)),
-        str(len(unchanged) + len(unprocessed)),
+        str(len(unchanged) + len(unprocessed) + len(excluded)),
         str(int(stopped)),
         str(len(unchanged)),
         *unchanged, *saved, *details,
