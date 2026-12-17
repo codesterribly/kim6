@@ -30,7 +30,7 @@ from kim_process import (checkpoint, identity, inspection_context, inspection_pa
 
 TITLES = {'gpx': 'GPX Geotagging', 'copy': 'Copy GPS from Image…',
           'apply': 'Edit GPS on images…', 'report': 'View GPS metadata',
-          'reduce': 'Reduce exact GPS location'}
+          'reduce': 'Reduce GPS accuracy'}
 FORMATS = {'JPEG': {'.jpg', '.jpeg'}, 'PNG': {'.png'}, 'WEBP': {'.webp'},
            'TIFF': {'.tif', '.tiff'}, 'HEIC': {'.heic', '.heif', '.hif'},
            'HEIF': {'.heic', '.heif', '.hif'}, 'AVIF': {'.avif'}}
@@ -743,18 +743,24 @@ def meridian(latitude):
                 -35*e2**3/3072*math.sin(6*p))
 
 
-def generalize(position, grid):
+def generalize(position, grid, *, bounds=False):
     if grid not in (100, 1000, 5000, 10000): raise ValueError('Choose a supported location grid size')
     lat, lon = position; pole = meridian(90)
     bands = max(1, round(2*pole/grid)); step = 2*pole/bands
     band = min(bands-1, max(0, int((meridian(lat)+pole)//step)))
     centre = -pole + (band+.5)*step
-    lo, hi = -90.0, 90.0
-    for _ in range(48):
-        mid = (lo+hi)/2
-        if meridian(mid) < centre: lo = mid
-        else: hi = mid
-    newlat = (lo+hi)/2; p = math.radians(newlat)
+    def latitude_at(target):
+        lo, hi = -90.0, 90.0
+        for _ in range(48):
+            mid = (lo+hi)/2
+            if meridian(mid) < target:
+                lo = mid
+            else:
+                hi = mid
+        return (lo+hi)/2
+
+    newlat = latitude_at(centre)
+    p = math.radians(newlat)
     radius = 6378137.0/math.sqrt(1-6.6943799901413165e-3*math.sin(p)**2)
     columns = max(1, round(2*math.pi*radius*max(0, math.cos(p))/grid))
     column = min(columns-1, int(((lon+180)%360)/360*columns))
@@ -762,6 +768,11 @@ def generalize(position, grid):
     a1, a2 = map(math.radians, (lat, newlat)); dlon = math.radians(((newlon-lon+180)%360)-180)
     hav = math.sin((a2-a1)/2)**2+math.cos(a1)*math.cos(a2)*math.sin(dlon/2)**2
     distance = 2*6371008.8*math.asin(math.sqrt(min(1, max(0, hav))))
+    if bounds:
+        return (
+            latitude_at(centre-step/2), newlon-180/columns,
+            latitude_at(centre+step/2), newlon+180/columns,
+        )
     return [newlat, newlon], distance
 
 

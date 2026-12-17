@@ -298,7 +298,11 @@ class GPSProposalTests(unittest.TestCase):
             self.assertEqual('Review changes…', dialog.apply_button.text())
             self.assertTrue(hasattr(dialog, 'output_create'))
             self.assertTrue(dialog.location_map.store.persistent)
-            self.assertFalse(dialog.location_map.canvas.interactive)
+            self.assertTrue(dialog.selection_only)
+            self.assertFalse(dialog.proposal_only)
+            self.assertEqual("map", dialog.method.currentData())
+            self.assertTrue(dialog.individual_map_mode())
+            self.assertTrue(dialog.location_map.canvas.interactive)
             self.assertFalse(dialog.sidebar.isHidden())
         finally:
             dialog.reject()
@@ -432,12 +436,51 @@ class GPSProposalTests(unittest.TestCase):
             dialog.back_button.click()
             return QDialog.Rejected
         with patch.object(ReviewDialog, 'exec', review): editor.review_changes()
-        self.assertTrue(plans[0]); self.assertTrue(all(r.get('gps') for r in plans[0]))
+        # Proposal rows retain their GPS identity.
+        proposal_rows = editor._combined_plan()
+        self.assertTrue(proposal_rows)
+        self.assertTrue(all(r.get("gps") for r in proposal_rows))
+
+        # Publication review must explicitly block unsupported GPS
+        # writing while retaining the complete proposal.
+        self.assertTrue(plans[0])
+        self.assertTrue(any(
+            r["field"] == "GPS location"
+            and r["status"] == "blocked"
+            for r in plans[0]
+        ))
+        self.assertTrue(any(
+            r["field"] == "Publication"
+            and r["status"] == "blocked"
+            and "GPS drafts are retained" in r["warning"]
+            for r in plans[0]
+        ))
+        self.assertTrue(all(
+            r["result"] == "No output planned"
+            for r in plans[0]
+        ))
+        self.assertIs(p, editor.gps_drafts[path])
         editor.field_controls['title']['edit'].setText('Description retained')
         draft = editor.drafts[path]['title']
         with patch.object(ReviewDialog, 'exec', review): editor.review_changes()
-        self.assertTrue(any(r['field'] == 'Title' and r['status'] == 'valid' for r in plans[-1]))
-        self.assertTrue(any(r.get('gps') for r in plans[-1]))
+        proposal_rows = editor._combined_plan()
+        self.assertTrue(any(
+            r["field"] == "Title" and r["status"] == "valid"
+            for r in proposal_rows
+        ))
+        self.assertTrue(any(r.get("gps") for r in proposal_rows))
+
+        self.assertEqual(2, len(plans))
+        for field in ("Title", "GPS location", "Publication"):
+            self.assertTrue(any(
+                r["field"] == field and r["status"] == "blocked"
+                for r in plans[-1]
+            ), (field, plans[-1]))
+
+        self.assertTrue(all(
+            r["result"] == "No output planned"
+            for r in plans[-1]
+        ))
         self.assertIs(p, editor.gps_drafts[path]); self.assertIs(draft, editor.drafts[path]['title'])
 
     def test_explicit_replacement_cancel_and_navigation_retention(self):

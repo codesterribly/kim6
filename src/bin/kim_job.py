@@ -527,6 +527,8 @@ def completion_dialog(action, outputs, groups, *, decision=None):
     # then gives the same compact geometry before and after every expansion.
     layout.setSizeConstraint(QLayout.SetFixedSize)
     dialog.result_label=QLabel(action+' created successfully'); dialog.result_label.setWordWrap(True)
+    from kim_ui import information_summary
+    information_summary(dialog.result_label)
     layout.addWidget(dialog.result_label)
     saved=QLabel('Saved as: '+'\n'.join(outputs)); saved.setTextFormat(Qt.PlainText)
     saved.setWordWrap(True); saved.setMinimumWidth(0)
@@ -1554,13 +1556,32 @@ def batch_result_dialog(result, *, decision=None, outputs=()):
     layout.addWidget(message)
     message.setVisible(bool(explanation))
 
-    counts = QFormLayout()
+    from kim_ui import (
+        information_panel, information_caption, information_value,
+    )
+    from PySide6.QtWidgets import QWidget
+
+    counts_panel = QWidget()
+    information_panel(counts_panel)
+
+    counts = QFormLayout(counts_panel)
+    counts.setContentsMargins(12, 9, 12, 10)
+    counts.setHorizontalSpacing(20)
+    counts.setVerticalSpacing(6)
     counts.setFieldGrowthPolicy(QFormLayout.ExpandingFieldsGrow)
 
     for label, value in batch_result_rows(result):
         number = QLabel(f'{value:,}')
-        number.setTextInteractionFlags(Qt.TextSelectableByMouse)
-        counts.addRow(label + ':', number)
+        number.setTextInteractionFlags(
+            Qt.TextSelectableByMouse | Qt.TextSelectableByKeyboard
+        )
+
+        caption = QLabel(label + ':')
+        caption.setTextFormat(Qt.PlainText)
+        information_caption(caption)
+        information_value(number, increase=1)
+
+        counts.addRow(caption, number)
 
     dialog.statistic_labels = {}
     for label, value in result.get('statistics') or ():
@@ -1572,11 +1593,15 @@ def batch_result_dialog(result, *, decision=None, outputs=()):
             QSizePolicy.Expanding, QSizePolicy.Preferred
         )
         stat_label.setTextInteractionFlags(Qt.TextSelectableByMouse)
-        counts.addRow(label + ':', stat_label)
+        caption = QLabel(label + ':')
+        caption.setTextFormat(Qt.PlainText)
+        information_caption(caption)
+        information_value(stat_label, increase=1)
+        counts.addRow(caption, stat_label)
         dialog.statistic_labels[str(label)] = stat_label
 
     counts.setFormAlignment(Qt.AlignTop | Qt.AlignLeft)
-    layout.addLayout(counts)
+    layout.addWidget(counts_panel)
 
     settings_summary = result.get('settings_summary') or ''
     if settings_summary:

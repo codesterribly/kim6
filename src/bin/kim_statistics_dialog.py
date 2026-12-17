@@ -5,7 +5,6 @@ _kimng_gui_trace_started = execution_trace_origin()
 
 
 import os
-import html
 from pathlib import Path
 import sys
 from time import monotonic
@@ -348,40 +347,31 @@ class StatisticsWindow(QMainWindow):
             ("failed", "Inspection failures"),
             ("excluded", "Excluded"),
         )):
-            panel = QFrame()
-            panel.setFrameShape(QFrame.StyledPanel)
-            panel_layout = QVBoxLayout(panel)
-            panel_layout.setContentsMargins(12, 6, 12, 6)
-            panel_layout.setSpacing(2)
+            from kim_ui import MetricTile
 
-            value = QLabel("…")
-            font = value.font()
-            font.setPointSizeF(font.pointSizeF() * 1.35)
-            font.setBold(True)
-            value.setFont(font)
+            icons = {
+                "images": "view-list-images",
+                "storage": "drive-harddisk",
+                "geotagged": "mark-location",
+                "warnings": "dialog-warning",
+                "failed": "dialog-error",
+                "excluded": "list-remove",
+            }
 
-            description = QPushButton(label)
-            description.setFlat(True)
+            action = (
+                lambda category=key: self.open_diagnostics(category)
+            ) if key in ("warnings", "failed", "excluded") else None
 
-            value.setAlignment(Qt.AlignCenter)
-            value.setMinimumHeight(value.fontMetrics().height() + 4)
+            panel = MetricTile(
+                label, icons[key], action=action
+            )
+            panel.set_value("…")
+            value = panel.value
 
-            if key in ("warnings", "failed", "excluded"):
-                description.setToolTip(
+            if action is not None:
+                panel.caption.setToolTip(
                     "Show the corresponding inspection results"
                 )
-                description.clicked.connect(
-                    lambda checked=False, category=key:
-                        self.open_diagnostics(category)
-                )
-            else:
-                description.setFocusPolicy(Qt.NoFocus)
-                description.setAttribute(
-                    Qt.WA_TransparentForMouseEvents
-                )
-
-            panel_layout.addWidget(value)
-            panel_layout.addWidget(description)
 
             self.metric_panels.append(panel)
             self.metrics[key] = value
@@ -638,7 +628,13 @@ class StatisticsWindow(QMainWindow):
         summary_font = self.image_summary.font()
         summary_font.setBold(True)
         self.image_summary.setFont(summary_font)
-        image_layout.addWidget(self.image_summary)
+        group_bar = QHBoxLayout()
+        group_bar.addWidget(self.image_summary, 1)
+        self.clear_group = QPushButton(QIcon.fromTheme("edit-clear"), "Clear filter")
+        self.clear_group.clicked.connect(lambda: self.distribution.selectRow(0))
+        self.clear_group.hide()
+        group_bar.addWidget(self.clear_group)
+        image_layout.addLayout(group_bar)
 
         self.image_model = TableModel(
             ("Image", "Camera", "Capture date", "Directory"), self
@@ -768,7 +764,8 @@ class StatisticsWindow(QMainWindow):
         self.preview_info.setTextInteractionFlags(
             Qt.TextSelectableByMouse
         )
-        self.preview_info.setContentsMargins(6, 6, 6, 4)
+        from kim_ui import information_summary
+        information_summary(self.preview_info, increase=0)
         preview_layout.addWidget(self.preview_info)
 
         self.diagnostics_toggle = QToolButton()
@@ -1149,6 +1146,7 @@ class StatisticsWindow(QMainWindow):
 
         for index, (title, indices) in enumerate(sections):
             group = QGroupBox(title)
+            group.setAlignment(Qt.AlignLeft)
             form = QFormLayout(group)
             form.setRowWrapPolicy(QFormLayout.WrapLongRows)
             form.setFieldGrowthPolicy(
@@ -1160,37 +1158,45 @@ class StatisticsWindow(QMainWindow):
             for row_index in indices:
                 label, value = rows[row_index][:2]
 
+                from kim_ui import information_caption, information_value
+
                 name = QLabel(str(label))
+                name.setTextFormat(Qt.PlainText)
                 name.setWordWrap(True)
+                information_caption(name)
 
                 entry = QLabel()
                 entry.setWordWrap(True)
+                information_value(entry, increase=1)
+
+                entry.setTextFormat(Qt.PlainText)
+                entry.setText(str(value))
+                entry.setTextInteractionFlags(
+                    Qt.TextSelectableByMouse
+                    | Qt.TextSelectableByKeyboard
+                )
+
+                row = QHBoxLayout()
+                row.setContentsMargins(0, 0, 0, 0)
+                row.setSpacing(4)
+                entry.setMinimumWidth(0)
+                entry.setSizePolicy(
+                    QSizePolicy.Maximum, QSizePolicy.Preferred
+                )
+                row.addWidget(entry)
 
                 if self.group_members[row_index]:
-                    entry.setText(
-                        '<a href="group" style="text-decoration:none">'
-                        + html.escape(str(value))
-                        + '</a>'
-                    )
+                    from kim_ui import group_filter_button
 
-                    entry.setTextInteractionFlags(
-                        Qt.LinksAccessibleByMouse
-                        | Qt.LinksAccessibleByKeyboard
+                    button = group_filter_button(
+                        f"Show images matching {label}: {value}",
+                        lambda index=row_index:
+                            self.distribution.selectRow(index),
                     )
+                    row.addWidget(button)
 
-                    entry.linkActivated.connect(
-                        lambda link, row=row_index:
-                            self.distribution.selectRow(row)
-                    )
-
-                    entry.setToolTip(
-                        "Show images belonging to this group"
-                    )
-                else:
-                    entry.setTextFormat(Qt.PlainText)
-                    entry.setText(str(value))
-
-                form.addRow(name, entry)
+                    row.addStretch(1)
+                    form.addRow(name, row)
 
             self.overview_layout.addWidget(
                 group, index // 2, index % 2
@@ -1199,17 +1205,6 @@ class StatisticsWindow(QMainWindow):
         self.overview_layout.setColumnStretch(0, 1)
         self.overview_layout.setColumnStretch(1, 1)
 
-        show_all = QPushButton("Show all images")
-        show_all.setIcon(QIcon.fromTheme("view-list-details"))
-        show_all.clicked.connect(
-            lambda: self.distribution.selectRow(0)
-        )
-
-        final_row = (len(sections) + 1) // 2
-        self.overview_layout.addWidget(
-            show_all, final_row, 0, 1, 2, Qt.AlignLeft
-        )
-        self.overview_layout.setRowStretch(final_row + 1, 1)
 
     def grouping_changed(self, *_):
         if self.statistics is None:
@@ -1342,7 +1337,7 @@ class StatisticsWindow(QMainWindow):
         if field == "overview":
             headers = ("Collection property", "Value", "")
             self.description.setText(
-                "Select a value to view matching images."
+                "Use the filter buttons to show matching images."
             )
             self.description.show()
 
@@ -1708,7 +1703,7 @@ class StatisticsWindow(QMainWindow):
             else:
                 self.analysis_stack.setMaximumHeight(16777215)
 
-        if field in ("overview", "gpx"):
+        if field in ("overview", "gpx") and not self.settings.contains("analysisV5"):
             sizes = self.splitter.sizes()
             available = sum(sizes)
 
@@ -1754,6 +1749,10 @@ class StatisticsWindow(QMainWindow):
         self.update_browser_button()
 
     def group_changed(self, *_):
+        self.clear_group.setVisible(
+            self.analysis_stack.currentWidget() == self.overview_scroll
+            and self.distribution.currentIndex().row() > 0
+        )
         selected = self.distribution.selectionModel().selectedRows()
 
         if not selected or self.statistics is None:

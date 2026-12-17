@@ -53,6 +53,37 @@ class MetadataRecord:
         return [entry for entry in self.entries if entry.name.casefold() in wanted]
 
 
+def auxiliary_metadata_diagnostic(message):
+    """Identify established auxiliary metadata diagnostics.
+
+    This classifies inspection evidence only. Each consumer
+    retains its own preservation and compliance policy.
+    """
+    message = str(message).strip()
+
+    if message == "[minor] Unrecognized MakerNotes":
+        return "opaque_makernotes"
+
+    if re.fullmatch(
+        r"\[minor\] Possibly incorrect maker notes offsets "
+        r"\(fix by [+-]?\d+\?\)",
+        message,
+    ):
+        return "makernotes_offsets"
+
+    if re.fullmatch(
+        r"(?:\[minor\]\s+)?Unknown APP[0-9]+ segment",
+        message,
+        re.IGNORECASE,
+    ):
+        return "unknown_app_segment"
+
+    if message == "[minor] Unknown APP8 'PADDING' segment":
+        return "app8_padding"
+
+    return None
+
+
 class MetadataReadError(RuntimeError):
     """ExifTool was unavailable or returned an unusable response."""
 
@@ -1019,6 +1050,14 @@ def read_metadata(paths: Iterable[str | Path], *, executable: str = "exiftool",
                 if sidecar_record.error:
                     record.warnings.append(f"{Path(sidecar).name}: {sidecar_record.error}")
     return {image: records[image] for image in images}
+
+
+def spreadsheet_safe(value):
+    """Prevent exported text from becoming a spreadsheet formula."""
+    value = str(value)
+    if value.lstrip().startswith(("=", "+", "-", "@")):
+        return "'" + value
+    return value
 
 
 def value_text(value: Any) -> str:

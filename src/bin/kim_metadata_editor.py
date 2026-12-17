@@ -6,6 +6,7 @@ create-only publication. Inspection and drafting remain read-only.
 """
 from __future__ import annotations
 
+from kim_ui import information_heading, information_warning, information_panel
 from kim_settings_file import execution_trace_origin
 _kimng_gui_trace_started = execution_trace_origin()
 
@@ -955,7 +956,7 @@ class ReviewDialog(QDialog):
                 + f" | {len(partial_images)} Partial"
             )
         self.summary.setWordWrap(True)
-        self.summary.setStyleSheet("padding: 8px; border: 1px solid palette(mid); border-radius: 4px;")
+        information_panel(self.summary, compact=True)
         layout.addWidget(self.summary)
         self.copy_notice = QLabel(
             "Originals untouched. New files only."
@@ -998,12 +999,12 @@ class ReviewDialog(QDialog):
         detail_layout = QVBoxLayout(self.detail)
         detail_layout.setContentsMargins(4, 4, 4, 4)
         self.detail_heading = QLabel("Select an image or field to inspect its plan.")
-        self.detail_heading.setStyleSheet("font-weight: bold; font-size: 14px;")
-        self.detail_heading.setMaximumHeight(30)
+        information_heading(self.detail_heading)
+        self.detail_heading.setWordWrap(True)
         detail_layout.addWidget(self.detail_heading)
         self.warning_label = QLabel()
         self.warning_label.setWordWrap(True)
-        self.warning_label.setStyleSheet("color: palette(link); padding: 3px;")
+        information_warning(self.warning_label)
         detail_layout.addWidget(self.warning_label)
         value_columns = QHBoxLayout()
         self.before_view = self._value_view()
@@ -1490,7 +1491,7 @@ class BatchEditDialog(QDialog):
         layout = QVBoxLayout(self)
 
         heading = QLabel(f"Batch edit {len(self.paths)} images")
-        heading.setStyleSheet("font-weight: bold; font-size: 15px;")
+        information_heading(heading)
         layout.addWidget(heading)
         self.image_list = QListWidget()
         self.image_list.setMaximumHeight(72)
@@ -1532,7 +1533,7 @@ class BatchEditDialog(QDialog):
             box.setContentsMargins(8, 5, 8, 5)
             header = QHBoxLayout()
             label = QLabel(spec.label)
-            label.setStyleSheet("font-weight: bold;")
+            information_heading(label, increase=0)
             header.addWidget(label)
             summary, _values = _batch_value_summary(self.paths, records, spec, self.priority)
             state = QLabel(summary)
@@ -1764,7 +1765,7 @@ class MetadataEditor(QMainWindow, ListThumbnails):
 
         top = QHBoxLayout()
         self.image_heading = QLabel("Loading images…")
-        self.image_heading.setStyleSheet("font-weight: bold; font-size: 15px;")
+        information_heading(self.image_heading)
         top.addWidget(self.image_heading, 1)
         self.batch_button = QPushButton("Edit selected images…")
         self.batch_button.setEnabled(False)
@@ -1858,6 +1859,8 @@ class MetadataEditor(QMainWindow, ListThumbnails):
         self.sources_gps_status = QLabel()
         self.sources_gps_status.setTextFormat(Qt.PlainText)
         self.sources_gps_status.setWordWrap(True)
+        from kim_ui import information_summary
+        information_summary(self.sources_gps_status, increase=0)
         source_gps_layout.addWidget(self.sources_gps_status)
         self.sources_gps_actions = QHBoxLayout()
         source_gps_layout.addLayout(self.sources_gps_actions)
@@ -1883,7 +1886,6 @@ class MetadataEditor(QMainWindow, ListThumbnails):
             "display them in both Browser and Editor."
         )
         pin_help.setTextFormat(Qt.PlainText)
-        pin_help.setWordWrap(True)
         pin_help.setWordWrap(True)
         pin_row.addWidget(pin_help)
         configure = QPushButton("Configure fields…")
@@ -1919,6 +1921,8 @@ class MetadataEditor(QMainWindow, ListThumbnails):
         self.gps_status = QLabel('Checking GPS location…')
         self.gps_status.setTextFormat(Qt.PlainText)
         self.gps_status.setWordWrap(True)
+        from kim_ui import information_summary
+        information_summary(self.gps_status, increase=0)
         self.gps_status.setTextInteractionFlags(Qt.TextSelectableByMouse)
         gps_actions = QHBoxLayout()
         from PySide6.QtGui import (
@@ -1971,7 +1975,6 @@ class MetadataEditor(QMainWindow, ListThumbnails):
         self._readonly_pins = {}
         self._pin_order = []
         self.editable_fields_host = QWidget(self.form_content)
-        self.editable_fields_host.setMaximumWidth(960)
         self.editable_fields_host.setSizePolicy(
             QSizePolicy.Expanding, QSizePolicy.Preferred)
         self.editable_grid = QGridLayout(self.editable_fields_host)
@@ -1989,6 +1992,9 @@ class MetadataEditor(QMainWindow, ListThumbnails):
             "keywords": (3, 0, 1, 2),
         }
         self.fields_layout.addWidget(self.editable_fields_host)
+        from kim_metadata_browser import OverviewSection
+        self.readonly_fields_host = OverviewSection(self.form_content)
+        self.fields_layout.addWidget(self.readonly_fields_host)
         self._build_fields()
         self.advanced_layout.addStretch(1)
         self.fields_layout.addWidget(self.capture_section)
@@ -2872,21 +2878,20 @@ class MetadataEditor(QMainWindow, ListThumbnails):
 
     def _new_readonly_pin(self, field):
         """Compact read-only presentation shared with Browser conventions."""
+        from kim_ui import information_caption, information_value
         card = QFrame()
-        card.setFrameShape(QFrame.StyledPanel)
+        information_panel(card)
         layout = QVBoxLayout(card)
-        layout.setContentsMargins(8, 4, 8, 5)
-        layout.setSpacing(3)
+        layout.setContentsMargins(12, 9, 12, 10)
+        layout.setSpacing(6)
 
         heading = QHBoxLayout()
         heading.setSpacing(12)
 
         title = QLabel(kimng_simple_field_label(field.label))
         title.setTextFormat(Qt.PlainText)
-        title.setWordWrap(False)
-        font = title.font()
-        font.setBold(True)
-        title.setFont(font)
+        title.setWordWrap(True)
+        information_caption(title)
         heading.addWidget(title)
 
         details = QToolButton()
@@ -2905,9 +2910,7 @@ class MetadataEditor(QMainWindow, ListThumbnails):
         heading.addWidget(details)
 
         gps_actions = QHBoxLayout()
-        gps_actions.setSpacing(10)
-        heading.addLayout(gps_actions)
-        heading.addStretch(1)
+        gps_actions.setSpacing(6)
 
         pin = QToolButton()
         pin.setIcon(QIcon.fromTheme(
@@ -2920,6 +2923,8 @@ class MetadataEditor(QMainWindow, ListThumbnails):
             self._unpin_editor_field(selected)
         )
         heading.addWidget(pin)
+        heading.addLayout(gps_actions)
+        heading.addStretch(1)
         layout.addLayout(heading)
 
         value = QLabel("Not present")
@@ -2932,9 +2937,7 @@ class MetadataEditor(QMainWindow, ListThumbnails):
         value.setSizePolicy(
             QSizePolicy.Expanding, QSizePolicy.Preferred
         )
-        value.setMaximumHeight(
-            value.fontMetrics().lineSpacing() * 2 + 8
-        )
+        information_value(value, increase=2)
         layout.addWidget(value)
 
         provenance = QLabel()
@@ -2978,10 +2981,12 @@ class MetadataEditor(QMainWindow, ListThumbnails):
 
             for widgets in self._readonly_pins.values():
                 card = widgets["card"]
-                self.fields_layout.removeWidget(card)
+                self.readonly_fields_host.grid.removeWidget(card)
                 card.hide()
                 card.deleteLater()
 
+            self.readonly_fields_host.fields.clear()
+            self.readonly_fields_host.columns = 0
             self._readonly_pins.clear()
             self._pin_order.clear()
 
@@ -2996,13 +3001,23 @@ class MetadataEditor(QMainWindow, ListThumbnails):
                 if key in self.editable_positions:
                     self.editable_grid.addWidget(
                         card, *self.editable_positions[key])
-                else:
+                elif key:
                     self.fields_layout.insertWidget(
                         self.fields_layout.indexOf(self.capture_section),
                         card)
+                else:
+                    wide = (
+                        len(field.label) > 45
+                        or any(
+                            "gps" in selector.casefold()
+                            for selector in field.selectors
+                        )
+                    )
+                    self.readonly_fields_host.add_field(card, wide)
                 card.show()
                 self._pin_order.append((field, card, key))
 
+            self.readonly_fields_host.setVisible(bool(self._readonly_pins))
             self._pin_signature = fields
 
         path = self._active_path()
@@ -3132,7 +3147,7 @@ class MetadataEditor(QMainWindow, ListThumbnails):
             box.setSpacing(3)
             heading = QHBoxLayout()
             title = QLabel(spec.label)
-            title.setStyleSheet("font-weight: bold;")
+            information_heading(title, increase=0)
             heading.addWidget(title)
             pin = QToolButton()
             pin.setIcon(QIcon.fromTheme(

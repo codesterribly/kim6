@@ -4,12 +4,14 @@ Shared by RunRecipeDialog's contextual Settings page and the forthcoming
 Recipe Editor Preview Settings action. Delegates all parameter validation,
 visibility, default resolution and constraint rules to kim_recipe_params.
 """
+from kim_ui import information_caption
+from kim_ui import information_warning
 import copy
 import math
 from pathlib import Path
 
 from PySide6.QtCore import QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QIcon, QPalette
+from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -192,21 +194,6 @@ def _build_tooltip(authored, param, eff, unit):
             parts.append('Allowed range: ' + hint + '.')
 
     return ' '.join(parts)
-
-
-def _apply_muted_style(label, *, smaller=True):
-    """Style secondary guidance using the active Qt palette (light & dark safe)."""
-    if smaller:
-        font = label.font()
-        if font.pointSize() > 1:
-            font.setPointSize(max(8, font.pointSize() - 1))
-        label.setFont(font)
-    pal = label.palette()
-    color = pal.color(QPalette.Active, QPalette.WindowText)
-    color.setAlphaF(0.72)
-    pal.setColor(QPalette.Active, QPalette.WindowText, color)
-    pal.setColor(QPalette.Inactive, QPalette.WindowText, color)
-    label.setPalette(pal)
 
 
 def _check_single_component_text(value):
@@ -838,12 +825,12 @@ class ParameterFormWidget(QWidget):
         if help_text:
             help_label = _WrappedLabel(help_text, container)
             help_label.setContentsMargins(0, 1, 0, 2)
-            _apply_muted_style(help_label, smaller=True)
+            information_caption(help_label)
             vbox.addWidget(help_label)
             meta['help_label'] = help_label
 
         error_label = _WrappedLabel('', container)
-        error_label.setStyleSheet('color: #b3261e;')
+        information_warning(error_label)
         error_label.hide()
         vbox.addWidget(error_label)
         meta['error_label'] = error_label
@@ -1312,7 +1299,7 @@ class RecipeSettingsPage(QWidget):
         self.example_prompt = QLabel('', self.example_group)
         self.example_prompt.setTextFormat(Qt.PlainText)
         self.example_prompt.setWordWrap(True)
-        _apply_muted_style(self.example_prompt, smaller=False)
+        information_caption(self.example_prompt)
         ex_layout.addWidget(self.example_prompt)
 
         self.example_fields_widget = QWidget(self.example_group)
@@ -1345,7 +1332,7 @@ class RecipeSettingsPage(QWidget):
         )
         self.example_qualification.setTextFormat(Qt.PlainText)
         self.example_qualification.setWordWrap(True)
-        _apply_muted_style(self.example_qualification, smaller=True)
+        information_caption(self.example_qualification)
         ex_layout.addWidget(self.example_qualification)
 
         self.example_group.hide()
@@ -1361,7 +1348,7 @@ class RecipeSettingsPage(QWidget):
         self.diagnostic.setTextInteractionFlags(
             Qt.TextSelectableByMouse | Qt.TextSelectableByKeyboard
         )
-        self.diagnostic.setStyleSheet('color: #b3261e;')
+        information_warning(self.diagnostic)
         self.diagnostic.setSizePolicy(
             QSizePolicy.Preferred, QSizePolicy.Maximum
         )
@@ -1505,7 +1492,7 @@ class PreviewSettingsDialog(QDialog):
         layout.addWidget(self.scroll, 1)
 
         self.status_label = _WrappedLabel('', self)
-        _apply_muted_style(self.status_label, smaller=True)
+        information_caption(self.status_label)
         layout.addWidget(self.status_label)
 
         from kim_dialog_buttons import style_button_box

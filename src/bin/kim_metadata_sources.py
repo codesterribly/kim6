@@ -132,9 +132,65 @@ class OverviewPreferences:
         return selectors
 
     @property
+    def display_fields(self):
+        """Current display selection, independent of saved Overview pins."""
+        selected = getattr(self, "_profile_display_fields", None)
+        return self.fields if selected is None else selected
+
+    @property
+    def displaying_profile(self):
+        return getattr(self, "_profile_display_fields", None) is not None
+
+    def set_display_profile(self, profile):
+        """Project a named metadata collection into the existing Overview."""
+        if profile is None:
+            self._profile_display_fields = None
+            return
+
+        from kim_metadata_profiles import (
+            validate_metadata_profile, profile_field_label,
+        )
+        from kim_metadata_reader import _select_fields
+
+        profile = validate_metadata_profile(profile)
+
+        fields = [
+            OverviewField(
+                field["selector"],
+                profile_field_label(field["selector"]),
+                "Profile fields",
+            )
+            for field in profile["fields"]
+        ]
+
+        try:
+            gps = next(
+                field for field in OVERVIEW_DEFAULTS
+                if field.label == "GPS position"
+            )
+
+            selectors = tuple(dict.fromkeys((
+                *self.validate(fields),
+                *gps.selectors,
+            )))
+
+            _select_fields(selectors)
+
+        except ValueError as exc:
+            raise ValueError(
+                "This profile exceeds the current Overview field limit. "
+                "Choose a smaller collection or use All tags."
+            ) from exc
+
+        self._profile_display_fields = fields
+
+    @property
     def selectors(self):
         gps = next(field for field in OVERVIEW_DEFAULTS if field.label == 'GPS position')
-        return tuple(dict.fromkeys((*self.validate(self.fields), *gps.selectors)))
+        return tuple(dict.fromkeys((
+            *self.validate(self.display_fields),
+            *gps.selectors,
+        )))
 
     def save(self, fields):
         from dataclasses import asdict
@@ -162,7 +218,7 @@ class OverviewPreferences:
     def select_record(self, record):
         from kim_metadata_reader import MetadataRecord, _select_fields
         selection = _select_fields(self.selectors)
-        fields = [(field, _select_fields(field.selectors)) for field in self.fields]
+        fields = [(field, _select_fields(field.selectors)) for field in self.display_fields]
         entries = [entry for entry in record.entries if selection.includes(entry) and (
             entry.name.casefold() == 'filetype' or any(chosen.includes(entry) and
             (not field.source or overview_source(entry, record) == field.source) and

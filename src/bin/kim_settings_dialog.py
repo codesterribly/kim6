@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """KIMng persistent settings and About dialog."""
 
+from kim_ui import information_heading, information_warning
 from kim_settings_file import execution_trace_origin
 _kimng_gui_trace_started = execution_trace_origin()
 
@@ -114,123 +115,32 @@ def location_unit_selection(value):
     return 'system' if value == system_location_units() else value
 
 
-COPYRIGHT_PROFILE_KEY = "KIM_COPYRIGHT_PROFILES"
-
-COPYRIGHT_FIELDS = (
-    "KIM_COPYRIGHT_CREATOR",
-    "KIM_COPYRIGHT_NOTICE",
-    "KIM_COPYRIGHT_USAGE_RIGHTS",
+from kim_metadata_profiles import (
+    METADATA_PROFILE_KEY,
+    RETIRED_METADATA_PROFILE_KEYS,
+    builtin_metadata_profiles,
+    available_metadata_profiles,
+    configured_metadata_profile,
+    default_metadata_profile_document,
+    validate_metadata_profile_document,
+    encode_metadata_profile_document,
+    decode_metadata_profile_document,
+    profile_field_label,
+    PRIVACY_ADDITIONAL_FIELD_LIMIT,
+    valid_privacy_selector,
 )
 
-COPYRIGHT_PROFILE_LIMIT = 32
-COPYRIGHT_PROFILE_BYTES = 32768
 
 
-def default_copyright_profiles():
-    return {
-        "schema": 1,
-        "active": "Default",
-        "profiles": [
-            {
-                "name": "Default",
-                "creator": "",
-                "notice": "",
-                "rights": "",
-            }
-        ],
-    }
 
 
-def encode_copyright_profiles(document):
-    return json.dumps(
-        document,
-        ensure_ascii=False,
-        sort_keys=True,
-        separators=(",", ":"),
-        allow_nan=False,
-    )
 
 
-def decode_copyright_profiles(value):
-    if not isinstance(value, str):
-        raise ValueError("Invalid copyright profile configuration.")
-
-    if len(value.encode("utf-8")) > COPYRIGHT_PROFILE_BYTES:
-        raise ValueError("Copyright profile configuration is too large.")
-
-    document = json.loads(value)
-
-    if (
-        not isinstance(document, dict)
-        or set(document) != {"schema", "active", "profiles"}
-        or type(document["schema"]) is not int
-        or document["schema"] != 1
-        or not isinstance(document["active"], str)
-        or not isinstance(document["profiles"], list)
-        or not 1 <= len(document["profiles"]) <= COPYRIGHT_PROFILE_LIMIT
-    ):
-        raise ValueError("Invalid copyright profile inventory.")
-
-    names = set()
-    exact_names = set()
-
-    for profile in document["profiles"]:
-        if (
-            not isinstance(profile, dict)
-            or set(profile) != {
-                "name", "creator", "notice", "rights"
-            }
-        ):
-            raise ValueError("Invalid copyright profile.")
-
-        for field, text in profile.items():
-            maximum = 80 if field == "name" else 500
-
-            if (
-                not isinstance(text, str)
-                or len(text) > maximum
-                or any(
-                    character in text
-                    for character in ("\r", "\n", "\0")
-                )
-            ):
-                raise ValueError(
-                    "Invalid copyright profile field."
-                )
-
-        name = profile["name"]
-
-        if not name.strip() or name != name.strip():
-            raise ValueError("Invalid copyright profile name.")
-
-        if name.casefold() in names:
-            raise ValueError("Duplicate copyright profile name.")
-
-        names.add(name.casefold())
-        exact_names.add(name)
-
-    if document["active"] not in exact_names:
-        raise ValueError("The active copyright profile is missing.")
-
-    return document
 
 
-def active_copyright_profile(document):
-    return next(
-        profile
-        for profile in document["profiles"]
-        if profile["name"] == document["active"]
-    )
 
 
-def copyright_profile_values(document):
-    profile = active_copyright_profile(document)
 
-    return {
-        "KIM_COPYRIGHT_CREATOR": profile["creator"],
-        "KIM_COPYRIGHT_NOTICE": profile["notice"],
-        "KIM_COPYRIGHT_USAGE_RIGHTS": profile["rights"],
-    }
 
 
 from kim_destination import (
@@ -288,541 +198,41 @@ WORKFLOW_PLANNING_LABELS = {
 }
 
 
-PRIVACY_PROFILE_KEY = "KIM_METADATA_PRIVACY_PROFILES"
 
-PRIVACY_FIELDS = (
-    ("copyright", "Copyright notice"),
-    ("creator", "Creator / artist"),
-    ("licensing", "Usage rights and licensing"),
-    ("credit", "Credit and attribution"),
-    ("title", "Image title"),
-    ("caption", "Caption / description"),
-    ("keywords", "Keywords"),
-    ("dates", "Image capture dates"),
-    ("camera", "Camera and exposure information"),
-    ("gps", "GPS coordinates"),
-    ("equipment", "Camera and lens serial numbers"),
-    ("ai", "Recognized AI-generation metadata"),
-    ("contact", "Creator contact information"),
-)
 
-PRIVACY_PRESERVATION_DEFAULTS = (
-    "copyright",
-    "creator",
-    "licensing",
-    "credit",
-)
 
-PRIVACY_DESCRIPTIVE_DEFAULTS = (
-    *PRIVACY_PRESERVATION_DEFAULTS,
-    "title",
-    "caption",
-    "keywords",
-)
 
 # name, strategy, selected fields
-PRIVACY_BUILTINS = (
-    ("Preserve metadata", "selected", ()),
-    ("Location privacy", "selected", ("gps",)),
-    ("Equipment privacy", "selected", ("equipment",)),
-    (
-        "Public sharing",
-        "selected",
-        ("gps", "equipment"),
-    ),
-    ("AI metadata removal", "selected", ("ai",)),
-    (
-        "Copyright and attribution only",
-        "except",
-        PRIVACY_PRESERVATION_DEFAULTS,
-    ),
-    (
-        "Copyright and descriptive information only",
-        "except",
-        PRIVACY_DESCRIPTIVE_DEFAULTS,
-    ),
-    (
-        "Maximum privacy",
-        "except",
-        (),
-    ),
-)
-
-PRIVACY_PROFILE_LIMIT = 32
-PRIVACY_DOCUMENT_LIMIT = 32768
-PRIVACY_ADDITIONAL_FIELD_LIMIT = 64
-
-PRIVACY_SELECTOR_PATTERN = re.compile(
-    r"(?:EXIF|IFD0|IFD1|ExifIFD|GPS|IPTC|XMP|"
-    r"XMP-[A-Za-z0-9_-]+):"
-    r"[A-Za-z][A-Za-z0-9_-]{0,127}\Z",
-    re.IGNORECASE,
-)
-
-
-def valid_privacy_selector(selector):
-    return (
-        isinstance(selector, str)
-        and len(selector) <= 192
-        and PRIVACY_SELECTOR_PATTERN.fullmatch(
-            selector
-        ) is not None
-    )
-
-
-def normalize_privacy_additional_fields(fields):
-    if (
-        not isinstance(fields, list)
-        or len(fields) > PRIVACY_ADDITIONAL_FIELD_LIMIT
-    ):
-        raise ValueError(
-            "Invalid additional metadata field inventory."
-        )
-
-    result = []
-    seen = set()
-
-    for entry in fields:
-        if (
-            not isinstance(entry, dict)
-            or set(entry) != {
-                "selector", "label", "selected"
-            }
-        ):
-            raise ValueError(
-                "Invalid additional metadata field."
-            )
-
-        selector = entry["selector"]
-        label = entry["label"]
-        selected = entry["selected"]
-
-        if not valid_privacy_selector(selector):
-            raise ValueError(
-                "Invalid qualified metadata selector."
-            )
-
-        if (
-            not isinstance(label, str)
-            or not 1 <= len(label) <= 160
-            or not all(
-                character.isprintable()
-                for character in label
-            )
-        ):
-            raise ValueError(
-                "Invalid metadata field label."
-            )
-
-        if type(selected) is not bool:
-            raise ValueError(
-                "Invalid additional field selection."
-            )
-
-        folded = selector.casefold()
-
-        if folded in seen:
-            raise ValueError(
-                "Duplicate additional metadata selector."
-            )
-
-        seen.add(folded)
-
-        result.append({
-            "selector": selector,
-            "label": label,
-            "selected": selected,
-        })
-
-    return result
-
-PRIVACY_LEGACY_FIELDS = {
-    "gps": ("gps",),
-    "equipment": ("equipment",),
-    "ai": ("ai",),
-    "camera": ("camera",),
-    "dates": ("dates",),
-    "description": ("caption", "keywords"),
-    "rights": ("copyright", "creator", "licensing"),
-}
-
-
-def default_privacy_profiles():
-    return {
-        "schema": 2,
-        "active": "Preserve metadata",
-        "profiles": [],
-    }
-
-
-def privacy_unique_object(pairs):
-    result = {}
-
-    for key, value in pairs:
-        if key in result:
-            raise ValueError(
-                "Duplicate privacy profile document key."
-            )
-
-        result[key] = value
-
-    return result
-
-
-def valid_privacy_profile_name(name):
-    return (
-        isinstance(name, str)
-        and 1 <= len(name) <= 80
-        and name == name.strip()
-        and all(
-            character.isprintable()
-            for character in name
-        )
-    )
-
-
-def migrate_privacy_profiles(document):
-    if (
-        not isinstance(document, dict)
-        or set(document) != {
-            "schema", "active", "profiles"
-        }
-        or type(document["schema"]) is not int
-    ):
-        raise ValueError(
-            "Invalid metadata privacy profile document."
-        )
-
-    if document["schema"] == 2:
-        return document
-
-    if document["schema"] != 1:
-        raise ValueError(
-            "Unsupported privacy profile schema."
-        )
-
-    profiles = document["profiles"]
-
-    if (
-        not isinstance(profiles, list)
-        or len(profiles) > PRIVACY_PROFILE_LIMIT
-    ):
-        raise ValueError(
-            "Invalid legacy privacy profile inventory."
-        )
-
-    migrated = []
-
-    reserved = {
-        name.casefold()
-        for name, strategy, fields in PRIVACY_BUILTINS
-    }
-
-    used = set(reserved)
-
-    active = document["active"]
-
-    if not valid_privacy_profile_name(active):
-        raise ValueError(
-            "Invalid legacy active privacy profile."
-        )
-
-    legacy_seen = set()
-
-    for profile in profiles:
-        if (
-            not isinstance(profile, dict)
-            or set(profile) != {"name", "remove"}
-        ):
-            raise ValueError(
-                "Invalid legacy privacy profile."
-            )
-
-        name = profile["name"]
-        fields = profile["remove"]
-
-        if not valid_privacy_profile_name(name):
-            raise ValueError(
-                "Invalid legacy privacy profile name."
-            )
-
-        if name.casefold() in legacy_seen:
-            raise ValueError(
-                "Duplicate legacy privacy profile name."
-            )
-
-        legacy_seen.add(name.casefold())
-
-        if (
-            not isinstance(fields, list)
-            or len(fields) > len(PRIVACY_LEGACY_FIELDS)
-            or any(
-                not isinstance(field, str)
-                or field not in PRIVACY_LEGACY_FIELDS
-                for field in fields
-            )
-            or len(set(fields)) != len(fields)
-        ):
-            raise ValueError(
-                "Invalid legacy metadata removal policy."
-            )
-
-        # New built-in names may overlap an existing custom
-        # profile. Preserve that profile with a unique name.
-        migrated_name = name
-
-        if migrated_name.casefold() in used:
-            suffix = " (custom)"
-
-            migrated_name = (
-                name[:80 - len(suffix)].rstrip()
-                + suffix
-            )
-
-            index = 2
-
-            while migrated_name.casefold() in used:
-                suffix = f" (custom {index})"
-
-                migrated_name = (
-                    name[:80 - len(suffix)].rstrip()
-                    + suffix
-                )
-
-                index += 1
-
-        used.add(migrated_name.casefold())
-
-        mapped = {
-            new_field
-            for old_field in fields
-            for new_field in PRIVACY_LEGACY_FIELDS[
-                old_field
-            ]
-        }
-
-        migrated.append({
-            "name": migrated_name,
-            "strategy": "selected",
-            "fields": [
-                key for key, label in PRIVACY_FIELDS
-                if key in mapped
-            ],
-        })
-
-        if active == name:
-            active = migrated_name
-
-    return {
-        "schema": 2,
-        "active": active,
-        "profiles": migrated,
-    }
-
-
-def validate_privacy_profiles(document):
-    document = migrate_privacy_profiles(document)
-
-    if (
-        not isinstance(document, dict)
-        or set(document) != {
-            "schema", "active", "profiles"
-        }
-        or type(document["schema"]) is not int
-        or document["schema"] != 2
-    ):
-        raise ValueError(
-            "Unsupported metadata privacy profile document."
-        )
-
-    active = document["active"]
-    profiles = document["profiles"]
-
-    if not valid_privacy_profile_name(active):
-        raise ValueError("Invalid active privacy profile.")
-
-    if (
-        not isinstance(profiles, list)
-        or len(profiles) > PRIVACY_PROFILE_LIMIT
-    ):
-        raise ValueError(
-            "Invalid custom privacy profile inventory."
-        )
-
-    available_names = {
-        name
-        for name, strategy, fields in PRIVACY_BUILTINS
-    }
-
-    seen = {
-        name.casefold()
-        for name in available_names
-    }
-
-    valid_fields = {
-        key for key, label in PRIVACY_FIELDS
-    }
-
-    normalized = []
-
-    for profile in profiles:
-        if (
-            not isinstance(profile, dict)
-            or set(profile) not in (
-                {"name", "strategy", "fields"},
-                {
-                    "name", "strategy", "fields",
-                    "additional_fields",
-                },
-            )
-        ):
-            raise ValueError(
-                "Invalid custom privacy profile."
-            )
-
-        name = profile["name"]
-        strategy = profile["strategy"]
-        fields = profile["fields"]
-
-        if not valid_privacy_profile_name(name):
-            raise ValueError(
-                "Invalid custom privacy profile name."
-            )
-
-        if name.casefold() in seen:
-            raise ValueError(
-                "Privacy profile names must be unique."
-            )
-
-        if (
-            not isinstance(strategy, str)
-            or strategy not in {"selected", "except"}
-        ):
-            raise ValueError(
-                "Invalid metadata removal strategy."
-            )
-
-        if (
-            not isinstance(fields, list)
-            or len(fields) > len(PRIVACY_FIELDS)
-            or any(
-                not isinstance(field, str)
-                or field not in valid_fields
-                for field in fields
-            )
-            or len(set(fields)) != len(fields)
-        ):
-            raise ValueError(
-                "Invalid metadata field selection."
-            )
-
-        seen.add(name.casefold())
-        available_names.add(name)
-
-        normalized_profile = {
-            "name": name,
-            "strategy": strategy,
-            "fields": [
-                key
-                for key, label in PRIVACY_FIELDS
-                if key in fields
-            ],
-        }
-
-        additional = normalize_privacy_additional_fields(
-            profile.get("additional_fields", [])
-        )
-
-        if additional:
-            normalized_profile["additional_fields"] = additional
-
-        normalized.append(normalized_profile)
-
-    if active not in available_names:
-        raise ValueError(
-            "The active privacy profile does not exist."
-        )
-
-    return {
-        "schema": 2,
-        "active": active,
-        "profiles": normalized,
-    }
-
-
-def encode_privacy_profiles(document):
-    normalized = validate_privacy_profiles(document)
-
-    raw = json.dumps(
-        normalized,
-        ensure_ascii=True,
-        separators=(",", ":"),
-        sort_keys=True,
-    )
-
-    if len(raw.encode("utf-8")) > PRIVACY_DOCUMENT_LIMIT:
-        raise ValueError(
-            "Privacy profile document exceeds its size limit."
-        )
-
-    return raw
-
-
-def decode_privacy_profiles(raw):
-    if raw == "":
-        return default_privacy_profiles()
-
-    if (
-        not isinstance(raw, str)
-        or len(raw.encode("utf-8")) > PRIVACY_DOCUMENT_LIMIT
-    ):
-        raise ValueError(
-            "Invalid privacy profile document size."
-        )
-
-    try:
-        return validate_privacy_profiles(
-            json.loads(
-                raw,
-                object_pairs_hook=privacy_unique_object,
-            )
-        )
-
-    except (
-        ValueError,
-        TypeError,
-        RecursionError,
-    ) as error:
-        raise ValueError(
-            "Invalid metadata privacy profile document."
-        ) from error
-
-
-def privacy_profile_policy(document, name):
-    for builtin_name, strategy, fields in PRIVACY_BUILTINS:
-        if name == builtin_name:
-            return strategy, tuple(fields)
-
-    for profile in document["profiles"]:
-        if profile["name"] == name:
-            return (
-                profile["strategy"],
-                tuple(profile["fields"]),
-            )
-
-    raise ValueError("Privacy profile not found.")
-
-
-def privacy_profile_is_builtin(name):
-    return any(
-        name == builtin_name
-        for builtin_name, strategy, fields in PRIVACY_BUILTINS
-    )
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 
 DEFAULTS = {
-    PRIVACY_PROFILE_KEY: encode_privacy_profiles(
-        default_privacy_profiles()
+    METADATA_PROFILE_KEY: encode_metadata_profile_document(
+        default_metadata_profile_document()
     ),
     **WORKFLOW_PLANNING_DEFAULTS,
     **PROCESSING_DEFAULTS,
@@ -844,10 +254,6 @@ DEFAULTS = {
     "KIM_WEB_QUALITY_JPEG": "95",
     "KIM_WEB_QUALITY_WEBP": "95",
     "KIM_WEB_QUALITY_AVIF": "95",
-    "KIM_COPYRIGHT_CREATOR": "",
-    "KIM_COPYRIGHT_NOTICE": "",
-    "KIM_COPYRIGHT_USAGE_RIGHTS": "",
-    COPYRIGHT_PROFILE_KEY: "",
 }
 
 SETTINGS_SCHEMA_KEY = "KIM_SETTINGS_SCHEMA"
@@ -865,11 +271,7 @@ def affix_preference_labels():
     }
 
 
-def copyright_preference_labels(keys):
-    return {
-        key: key.removeprefix("KIM_COPYRIGHT_").replace("_", " ").title()
-        for key in keys
-    }
+
 
 
 def config_path():
@@ -896,28 +298,13 @@ def validated_setting(key, value):
     if any(character in value for character in ("\r", "\n", "\0")):
         return None
 
-    if key == PRIVACY_PROFILE_KEY:
+    if key == METADATA_PROFILE_KEY:
         try:
-            return encode_privacy_profiles(
-                decode_privacy_profiles(value)
+            return encode_metadata_profile_document(
+                decode_metadata_profile_document(value)
             )
-
         except (ValueError, TypeError, RecursionError):
             return None
-
-    if key == COPYRIGHT_PROFILE_KEY:
-        if value == "":
-            return value
-
-        try:
-            document = decode_copyright_profiles(value)
-            return encode_copyright_profiles(document)
-
-        except (ValueError, TypeError, RecursionError):
-            return None
-
-    if key.startswith("KIM_COPYRIGHT_") and key in DEFAULTS:
-        return value if len(value) <= 500 else None
 
     if key == DESTINATION_FOLDER_KEY:
         return value if valid_destination_preference(value) else None
@@ -1029,6 +416,7 @@ def settings_from_entries(entries):
 
     settings = DEFAULTS.copy()
 
+
     for key, value in entries:
         if key not in settings:
             continue
@@ -1122,7 +510,11 @@ def prepare_settings_file(path, settings, entries):
     preserved = []
 
     for key, value in entries:
-        if key in DEFAULTS or key == SETTINGS_SCHEMA_KEY:
+        if (
+            key in DEFAULTS
+            or key == SETTINGS_SCHEMA_KEY
+            or key in RETIRED_METADATA_PROFILE_KEYS
+        ):
             continue
 
         if (
@@ -1419,13 +811,7 @@ def checkpoint_general_categories():
                 "KIM_FILENAME_COLLISION_POLICY",
             )
         ),
-        "Metadata privacy": (
-            PRIVACY_PROFILE_KEY,
-        ),
-        "Copyright and rights": tuple(
-            key for key in DEFAULTS
-            if key.startswith("KIM_COPYRIGHT_")
-        ),
+        "Metadata profiles": (METADATA_PROFILE_KEY,),
         "Location and maps": tuple(
             key for key in DEFAULTS
             if key.startswith("KIM_LOCATION_")
@@ -1700,12 +1086,10 @@ class ConfigurationCheckpoints:
 
         recognized = set(DEFAULTS)
         required = recognized - {
-            PRIVACY_PROFILE_KEY,
             *WORKFLOW_PLANNING_DEFAULTS,
             *PROCESSING_DEFAULTS,
             DESTINATION_MODE_KEY,
             DESTINATION_FOLDER_KEY,
-            COPYRIGHT_PROFILE_KEY,
             "KIM_CHECKPOINT_RETENTION",
             "KIM_EXECUTION_TRACE",
             "KIM_AFTER_REPORT_MODE",
@@ -2181,15 +1565,7 @@ def settings_page_heading(title, description=""):
     layout.setSpacing(5)
 
     heading = QLabel(title)
-    font = heading.font()
-    font.setBold(True)
-
-    if font.pointSizeF() > 0:
-        font.setPointSizeF(font.pointSizeF() + 1)
-    else:
-        font.setPixelSize(max(font.pixelSize(), 12) + 2)
-
-    heading.setFont(font)
+    information_heading(heading)
     layout.addWidget(heading)
 
     if description:
@@ -2200,396 +1576,15 @@ def settings_page_heading(title, description=""):
     return container
 
 
-def profile_names(document, exclude=None, reserved=()):
-    names = {name.casefold() for name in reserved}
-    names.update(
-        profile["name"].casefold()
-        for profile in document["profiles"]
-        if profile["name"] != exclude
-    )
-    return names
 
 
-def append_named_profile(document, profile):
-    document["profiles"].append(profile)
-    document["active"] = profile["name"]
 
 
-def rename_named_profile(document, previous, name):
-    for profile in document["profiles"]:
-        if profile["name"] == previous:
-            profile["name"] = name
-            break
-    document["active"] = name
 
 
-def remove_named_profile(document, name):
-    document["profiles"] = [
-        profile for profile in document["profiles"]
-        if profile["name"] != name
-    ]
 
 
-class CopyrightProfilesTab(QWidget):
-    """Edit pending profiles without modifying saved preferences."""
 
-    def __init__(self, values, parent=None):
-        super().__init__(parent)
-
-        self.loading = False
-
-        raw = values.get(COPYRIGHT_PROFILE_KEY, "")
-
-        if raw:
-            self.document = decode_copyright_profiles(raw)
-        else:
-            self.document = default_copyright_profiles()
-
-            profile = active_copyright_profile(self.document)
-
-            profile.update({
-                "creator": values["KIM_COPYRIGHT_CREATOR"],
-                "notice": values["KIM_COPYRIGHT_NOTICE"],
-                "rights": values["KIM_COPYRIGHT_USAGE_RIGHTS"],
-            })
-
-        layout = QVBoxLayout(self)
-        layout.setSpacing(10)
-
-        layout.addWidget(settings_page_heading(
-            "Copyright and rights",
-            "Manage reusable copyright and creator information.",
-        ))
-
-        group = QGroupBox("Active profile")
-        group_layout = QVBoxLayout(group)
-
-        row = QHBoxLayout()
-
-        self.selector = QComboBox()
-        self.selector.setAccessibleName("Active copyright profile")
-
-        row.addWidget(self.selector, 1)
-
-        actions = (
-            ("list-add", "Create profile", self.create_profile),
-            ("edit-copy", "Duplicate profile", self.duplicate_profile),
-            ("edit-rename", "Rename profile", self.rename_profile),
-            ("edit-delete", "Delete profile", self.delete_profile),
-        )
-
-        for icon_name, label, callback in actions:
-            button = QPushButton(
-                QIcon.fromTheme(icon_name),
-                "",
-            )
-
-            button.setToolTip(label)
-            button.setAccessibleName(label)
-            button.clicked.connect(callback)
-
-            row.addWidget(button)
-
-            if label == "Delete profile":
-                self.delete_button = button
-
-        group_layout.addLayout(row)
-
-        layout.addWidget(group)
-
-        identity = QGroupBox("Copyright information")
-        identity_layout = QVBoxLayout(identity)
-
-        self.form = QFormLayout()
-
-        self.creator = QLineEdit()
-        self.notice = QLineEdit()
-        self.rights = QLineEdit()
-
-        for field in (
-            self.creator,
-            self.notice,
-            self.rights,
-        ):
-            field.setMaxLength(500)
-
-        self.form.addRow("Creator / artist:", self.creator)
-        self.form.addRow("Copyright notice:", self.notice)
-        self.form.addRow("Usage rights:", self.rights)
-
-        identity_layout.addLayout(self.form)
-
-        layout.addWidget(identity)
-
-        note = QLabel(
-            "The active profile supplies defaults for copyright operations."
-        )
-
-        note.setWordWrap(True)
-        layout.addWidget(note)
-
-        layout.addStretch()
-
-        # A private, noninteractive Qt value widget exposes
-        # the serialized profile state to existing dirty
-        # tracking. No additional persistence store is used.
-        self.state = QLineEdit(self)
-        self.state.setMaxLength(COPYRIGHT_PROFILE_BYTES)
-        self.state.hide()
-
-        self.selector.currentIndexChanged.connect(
-            self.select_profile
-        )
-
-        for field in (
-            self.creator,
-            self.notice,
-            self.rights,
-        ):
-            field.textChanged.connect(self.update_profile)
-
-        self.load_document(self.document)
-
-    def serialized(self):
-        return encode_copyright_profiles(self.document)
-
-    def load_document(self, document):
-        # Validate and copy rather than retain a mutable
-        # reference to a checkpoint payload.
-        document = decode_copyright_profiles(
-            encode_copyright_profiles(document)
-        )
-
-        self.loading = True
-
-        try:
-            self.document = document
-
-            self.selector.clear()
-
-            for profile in document["profiles"]:
-                self.selector.addItem(
-                    profile["name"],
-                    profile["name"],
-                )
-
-            self.selector.setCurrentIndex(
-                self.selector.findData(document["active"])
-            )
-
-            self.load_active_fields()
-
-        finally:
-            self.loading = False
-
-        self.publish_state()
-
-    def load_active_fields(self):
-        profile = active_copyright_profile(self.document)
-
-        self.creator.setText(profile["creator"])
-        self.notice.setText(profile["notice"])
-        self.rights.setText(profile["rights"])
-
-        self.delete_button.setEnabled(
-            len(self.document["profiles"]) > 1
-        )
-
-
-    def publish_state(self):
-        self.state.setText(self.serialized())
-
-    def select_profile(self, index):
-        if self.loading or index < 0:
-            return
-
-        name = self.selector.currentData()
-
-        if name == self.document["active"]:
-            return
-
-        self.document["active"] = name
-        self.loading = True
-
-        try:
-            self.load_active_fields()
-
-        finally:
-            self.loading = False
-
-        self.publish_state()
-
-    def update_profile(self, *_unused):
-        if self.loading:
-            return
-
-        profile = active_copyright_profile(self.document)
-
-        profile.update({
-            "creator": self.creator.text(),
-            "notice": self.notice.text(),
-            "rights": self.rights.text(),
-        })
-
-        self.publish_state()
-
-    def request_name(self, title, initial="", exclude=None):
-        name, accepted = QInputDialog.getText(
-            self,
-            title,
-            "Profile name:",
-            text=initial,
-        )
-
-        if not accepted:
-            return None
-
-        name = name.strip()
-
-        if (
-            not name
-            or len(name) > 80
-            or any(c in name for c in ("\r", "\n", "\0"))
-        ):
-            QMessageBox.warning(
-                self,
-                "Invalid profile name",
-                "Enter a name containing between 1 and 80 characters.",
-            )
-            return None
-
-        existing = profile_names(self.document, exclude)
-
-        if name.casefold() in existing:
-            QMessageBox.warning(
-                self,
-                "Duplicate profile name",
-                "A profile with that name already exists.",
-            )
-            return None
-
-        return name
-
-    def room_for_profile(self):
-        if len(self.document["profiles"]) < COPYRIGHT_PROFILE_LIMIT:
-            return True
-
-        QMessageBox.information(
-            self,
-            "Copyright profile limit",
-            f"Up to {COPYRIGHT_PROFILE_LIMIT} profiles are supported.",
-        )
-
-        return False
-
-    def create_profile(self):
-        if not self.room_for_profile():
-            return
-
-        name = self.request_name(
-            "Create copyright profile"
-        )
-
-        if name is None:
-            return
-
-        document = decode_copyright_profiles(
-            self.serialized()
-        )
-
-        append_named_profile(document, {
-            "name": name, "creator": "", "notice": "", "rights": "",
-        })
-
-        self.try_load_document(document)
-
-    def duplicate_profile(self):
-        if not self.room_for_profile():
-            return
-
-        profile = active_copyright_profile(self.document)
-
-        name = self.request_name(
-            "Duplicate copyright profile",
-            profile["name"] + " copy",
-        )
-
-        if name is None:
-            return
-
-        document = decode_copyright_profiles(
-            self.serialized()
-        )
-
-        duplicate = dict(profile)
-        duplicate["name"] = name
-
-        append_named_profile(document, duplicate)
-
-        self.try_load_document(document)
-
-    def rename_profile(self):
-        previous = self.document["active"]
-
-        name = self.request_name(
-            "Rename copyright profile",
-            previous,
-            exclude=previous,
-        )
-
-        if name is None or name == previous:
-            return
-
-        document = decode_copyright_profiles(
-            self.serialized()
-        )
-
-        rename_named_profile(document, previous, name)
-
-        self.try_load_document(document)
-
-    def delete_profile(self):
-        if len(self.document["profiles"]) <= 1:
-            return
-
-        name = self.document["active"]
-
-        result = QMessageBox.question(
-            self,
-            "Delete copyright profile",
-            "Delete the selected profile?\n\n" + name
-            + "\n\nChanges are not saved until Apply or OK.",
-            QMessageBox.Yes | QMessageBox.Cancel,
-            QMessageBox.Cancel,
-        )
-
-        if result != QMessageBox.Yes:
-            return
-
-        document = decode_copyright_profiles(
-            self.serialized()
-        )
-
-        remove_named_profile(document, name)
-        document["active"] = document["profiles"][0]["name"]
-
-        self.try_load_document(document)
-
-    def try_load_document(self, document):
-        try:
-            self.load_document(document)
-
-        except (ValueError, TypeError) as error:
-            QMessageBox.warning(
-                self,
-                "Unable to change copyright profiles",
-                str(error),
-            )
-
-    def restore_defaults(self):
-        self.load_document(
-            default_copyright_profiles()
-        )
 
 
 from PySide6.QtCore import (
@@ -3047,7 +2042,7 @@ class PrivacyFieldPicker(QDialog):
 
         layout.addWidget(settings_page_heading(
             "Add metadata fields",
-            "Choose additional fields for the privacy profile.",
+            "Choose metadata fields to include in the profile.",
         ))
 
         filters = QHBoxLayout()
@@ -3284,6 +2279,7 @@ class PrivacyFieldPicker(QDialog):
             | QDialogButtonBox.Cancel
         )
 
+        style_button_box(self.buttons)
         add_button = self.buttons.button(
             QDialogButtonBox.Ok
         )
@@ -3607,931 +2603,520 @@ class PrivacyFieldPicker(QDialog):
         ]
 
 
-class MetadataPrivacyProfilesTab(QWidget):
-    """Manage pending privacy policies without modifying images."""
+
+
+
+class MetadataProfilesTab(QWidget):
+    """Edit the single pending metadata profile document."""
 
     def __init__(self, values, parent=None):
         super().__init__(parent)
 
-        self.loading = False
-
-        self.document = decode_privacy_profiles(
-            values.get(PRIVACY_PROFILE_KEY, "")
-        )
+        self.state = QLineEdit(self)
+        self.state.hide()
 
         layout = QVBoxLayout(self)
-        layout.setSpacing(10)
 
-        profile_group = QGroupBox("Active profile")
-        profile_layout = QVBoxLayout(profile_group)
+        layout.addWidget(settings_page_heading(
+            "Metadata profiles",
+            "Create reusable collections of metadata fields and values.",
+        ))
 
-        profile_row = QHBoxLayout()
+        row = QHBoxLayout()
+        row.addWidget(QLabel("Profile:"))
 
         self.selector = QComboBox()
+        self.selector.setAccessibleName("Metadata profile")
+        row.addWidget(self.selector, 1)
 
-        self.selector.setAccessibleName(
-            "Active metadata privacy profile"
-        )
-
-        profile_row.addWidget(self.selector, 1)
-
-        actions = (
-            (
-                "list-add",
-                "Create profile",
-                self.create_profile,
-                "create_button",
-            ),
-            (
-                "edit-copy",
-                "Duplicate profile",
-                self.duplicate_profile,
-                "duplicate_button",
-            ),
-            (
-                "edit-rename",
-                "Rename profile",
-                self.rename_profile,
-                "rename_button",
-            ),
-            (
-                "edit-delete",
-                "Delete profile",
-                self.delete_profile,
-                "delete_button",
-            ),
-        )
-
-        for icon_name, label, callback, attribute in actions:
-            button = QPushButton(
-                QIcon.fromTheme(icon_name),
-                "",
-            )
-
-            button.setToolTip(label)
-            button.setAccessibleName(label)
+        for label, icon, callback in (
+            ("New…", "document-new", self.new_profile),
+            ("Rename…", "edit-rename", self.rename_profile),
+            ("Delete", "edit-delete", self.delete_profile),
+        ):
+            button = QPushButton(QIcon.fromTheme(icon), label)
             button.clicked.connect(callback)
+            row.addWidget(button)
 
-            setattr(self, attribute, button)
-            profile_row.addWidget(button)
+        layout.addLayout(row)
 
-        profile_layout.addLayout(profile_row)
-
-        self.profile_status = QLabel()
-        self.profile_status.setWordWrap(True)
-
-        profile_layout.addWidget(self.profile_status)
-
-        strategy_form = QFormLayout()
-
-        self.strategy = QComboBox()
-
-        self.strategy.addItem(
-            "Remove selected metadata",
-            "selected",
-        )
-
-        self.strategy.addItem(
-            "Remove all metadata except selected fields",
-            "except",
-        )
-
-        self.strategy.setAccessibleName(
-            "Metadata removal strategy"
-        )
-
-        self.strategy.setToolTip(
-            "Remove selected metadata preserves unrelated fields. "
-            "Remove all except selected fields specifies an "
-            "explicit preservation policy."
-        )
-
-        strategy_form.addRow(
-            "Removal strategy:",
-            self.strategy,
-        )
-
-        profile_layout.addLayout(strategy_form)
-
-        self.strategy.currentIndexChanged.connect(
-            self.change_strategy
-        )
-
-        layout.addWidget(profile_group)
-
-        self.removal_group = QGroupBox("Remove metadata")
-        removal_layout = QVBoxLayout(self.removal_group)
-
-        self.fields = {}
-
-        fields_container = QWidget(self)
-        fields_container.hide()
-
-        fields_layout = QVBoxLayout(fields_container)
-
-        fields_layout.setContentsMargins(0, 0, 0, 0)
-        fields_layout.setSpacing(3)
-
-        tooltips = {
-            "copyright": "Copyright notice and ownership statements.",
-            "creator": "Creator, photographer or artist names.",
-            "licensing": "Usage terms, licenses and rights URLs.",
-            "credit": "Credit lines and attribution information.",
-            "title": "Embedded image title.",
-            "caption": "Embedded image captions and descriptions.",
-            "keywords": "Embedded keywords and subject tags.",
-            "contact": "Creator email, telephone and postal contact information.",
-            "gps": (
-                "Recognized embedded GPS coordinates. "
-                "Other location clues may remain."
-            ),
-            "equipment": (
-                "Recognized camera, camera body and lens "
-                "serial numbers and equipment identifiers."
-            ),
-            "ai": (
-                "Recognized AI-generation metadata. "
-                "Signed Content Credentials and proprietary "
-                "generator metadata may remain."
-            ),
-            "camera": (
-                "Camera model, lens and exposure information."
-            ),
-            "dates": (
-                "Embedded image capture dates. "
-                "This does not select filesystem timestamp changes."
-            ),
-            "description": (
-                "Embedded captions, descriptions and keywords."
-            ),
-            "rights": (
-                "Embedded copyright, creator and usage rights information."
-            ),
-        }
-
-        for key, label in PRIVACY_FIELDS:
-            control = QCheckBox(label)
-            control.setAccessibleName(label)
-            control.setToolTip(tooltips[key])
-
-            control.toggled.connect(self.update_fields)
-
-            self.fields[key] = control
-            fields_layout.addWidget(control)
+        self.description = QLabel()
+        self.description.setWordWrap(True)
+        layout.addWidget(self.description)
 
         self.profile_fields = QTreeWidget()
-
-        self.profile_fields.setHeaderLabels(
-            ["Metadata field", "Group / tag"]
-        )
-
         self.profile_fields.setRootIsDecorated(False)
         self.profile_fields.setAlternatingRowColors(True)
-
         self.profile_fields.setSelectionMode(
             QAbstractItemView.ExtendedSelection
         )
-
-        self.profile_fields.setUniformRowHeights(True)
-
+        self.profile_fields.setHeaderLabels([
+            "Metadata field", "Value (optional)",
+        ])
         self.profile_fields.header().setSectionResizeMode(
             0, QHeaderView.Stretch
         )
-
         self.profile_fields.header().setSectionResizeMode(
-            1, QHeaderView.Interactive
+            1, QHeaderView.Stretch
         )
+        layout.addWidget(self.profile_fields, 1)
 
-        self.profile_fields.setColumnWidth(1, 220)
-
-        self.profile_fields.setMinimumHeight(200)
-
-        removal_layout.addWidget(
-            self.profile_fields, 1
-        )
-
-        self.profile_fields.itemChanged.connect(
-            self.update_unified_fields
-        )
-
-        field_buttons = QHBoxLayout()
+        actions = QHBoxLayout()
 
         self.add_fields_button = QPushButton(
-            QIcon.fromTheme("list-add"),
-            "Add fields…",
+            QIcon.fromTheme("list-add"), "Add fields…"
+        )
+        self.add_fields_button.clicked.connect(self.add_fields)
+        actions.addWidget(self.add_fields_button)
+
+        categories = QPushButton("Add field collection…")
+        categories.clicked.connect(self.add_collection)
+        actions.addWidget(categories)
+
+        edit = QPushButton(
+            QIcon.fromTheme("document-edit"), "Edit value…"
+        )
+        edit.clicked.connect(self.edit_value)
+        actions.addWidget(edit)
+
+        remove = QPushButton(
+            QIcon.fromTheme("list-remove"), "Remove fields"
+        )
+        remove.clicked.connect(self.remove_fields)
+        actions.addWidget(remove)
+        actions.addStretch()
+
+        layout.addLayout(actions)
+
+        self.selector.currentIndexChanged.connect(self.show_profile)
+        self.profile_fields.itemDoubleClicked.connect(
+            lambda *_: self.edit_value()
         )
 
-        self.remove_fields_button = QPushButton(
-            QIcon.fromTheme("list-remove"),
-            "Remove fields",
+        self.load_document(
+            decode_metadata_profile_document(
+                values[METADATA_PROFILE_KEY]
+            )
         )
-
-        self.add_fields_button.clicked.connect(
-            self.add_additional_fields
-        )
-
-        self.remove_fields_button.clicked.connect(
-            self.remove_additional_fields
-        )
-
-        self.profile_fields.itemSelectionChanged.connect(
-            self.update_additional_buttons
-        )
-
-        field_buttons.addWidget(self.add_fields_button)
-        field_buttons.addWidget(self.remove_fields_button)
-
-        self.select_all_button = QPushButton("Select all")
-        self.clear_all_button = QPushButton("Clear all")
-
-        self.select_all_button.clicked.connect(
-            lambda: self.set_all_fields(True)
-        )
-
-        self.clear_all_button.clicked.connect(
-            lambda: self.set_all_fields(False)
-        )
-
-        field_buttons.addWidget(self.select_all_button)
-        field_buttons.addWidget(self.clear_all_button)
-        field_buttons.addStretch()
-
-        removal_layout.addLayout(field_buttons)
-
-        layout.addWidget(self.removal_group, 1)
-
-        protection_note = QLabel(
-            "Protected: ICC color profiles and image orientation. "
-            "Original images and sidecars remain unchanged."
-        )
-
-        protection_note.setWordWrap(True)
-
-        layout.addWidget(protection_note)
-
-        pending_note = QLabel(
-            "Profiles are not yet applied to operations. "
-            "Field support depends on the image format."
-        )
-
-        pending_note.setWordWrap(True)
-        layout.addWidget(pending_note)
-
-        # Reuse Settings' existing textChanged dirty-state
-        # infrastructure, as the copyright profile editor does.
-        self.state = QLineEdit(self)
-        self.state.setMaxLength(PRIVACY_DOCUMENT_LIMIT)
-        self.state.hide()
-
-        self.selector.currentIndexChanged.connect(
-            self.select_profile
-        )
-
-        self.load_document(self.document)
 
     def serialized(self):
-        return encode_privacy_profiles(self.document)
+        return encode_metadata_profile_document(self.document)
 
-    def publish_state(self):
-        self.state.setText(self.serialized())
+    def current_profile(self):
+        return configured_metadata_profile(
+            self.document, self.selector.currentData()
+        )
 
-    def load_document(self, document):
-        normalized = validate_privacy_profiles(document)
+    def candidate(self):
+        return json.loads(self.serialized())
 
-        # Enforce the serialized size limit before touching
-        # any existing widget state.
-        encode_privacy_profiles(normalized)
+    def editable_profile(self):
+        profile = self.current_profile()
 
-        self.loading = True
+        if profile is None:
+            return None
+
+        if any(
+            item["name"] == profile["name"]
+            for item in builtin_metadata_profiles()
+        ):
+            QMessageBox.information(
+                self, "Built-in metadata profile",
+                "Use New… and Copy another profile to customize this collection."
+            )
+            return None
+
+        return profile
+
+    def load_document(self, document, selected=None):
+        document = validate_metadata_profile_document(document)
+
+        if selected is None:
+            selected = self.selector.currentData()
+
+        self.document = document
 
         previous = self.selector.blockSignals(True)
 
         try:
-            self.document = normalized
             self.selector.clear()
 
-            for name, strategy, fields in PRIVACY_BUILTINS:
-                self.selector.addItem(name, name)
+            builtin_names = {
+                profile["name"] for profile in builtin_metadata_profiles()
+            }
 
-            for profile in self.document["profiles"]:
+            for profile in available_metadata_profiles(document):
                 name = profile["name"]
-                self.selector.addItem(name, name)
-
-            index = self.selector.findData(
-                self.document["active"]
-            )
-
-            if index < 0:
-                raise ValueError(
-                    "Unable to select the active privacy profile."
+                label = (
+                    name + " (built-in)"
+                    if name in builtin_names else name
                 )
+                self.selector.addItem(label, name)
 
-            self.selector.setCurrentIndex(index)
+            metrics = self.selector.fontMetrics()
+            popup_width = max(
+                (
+                    metrics.horizontalAdvance(self.selector.itemText(i))
+                    for i in range(self.selector.count())
+                ),
+                default=200,
+            )
+            self.selector.view().setMinimumWidth(popup_width + 48)
 
-            self.show_profile()
+            self.selector.setCurrentIndex(
+                max(0, self.selector.findData(selected))
+            )
 
         finally:
             self.selector.blockSignals(previous)
-            self.loading = False
-
-        self.publish_state()
-
-    def show_profile(self):
-        name = self.document["active"]
-
-        builtin = privacy_profile_is_builtin(name)
-
-        strategy, selected_fields = privacy_profile_policy(
-            self.document,
-            name,
-        )
-
-        fields = set(selected_fields)
-
-        previous = self.strategy.blockSignals(True)
-
-        try:
-            self.strategy.setCurrentIndex(
-                self.strategy.findData(strategy)
-            )
-
-            self.strategy.setEnabled(not builtin)
-
-        finally:
-            self.strategy.blockSignals(previous)
-
-        self.removal_group.setTitle(
-            "Keep selected metadata"
-            if strategy == "except"
-            else "Remove selected metadata"
-        )
-
-        self.select_all_button.setEnabled(not builtin)
-        self.clear_all_button.setEnabled(not builtin)
-
-        self.add_fields_button.setEnabled(not builtin)
-
-        for key, control in self.fields.items():
-            previous = control.blockSignals(True)
-
-            try:
-                control.setChecked(key in fields)
-                control.setEnabled(not builtin)
-
-            finally:
-                control.blockSignals(previous)
-
-        self.refresh_additional_fields()
-
-        available = (
-            len(self.document["profiles"])
-            < PRIVACY_PROFILE_LIMIT
-        )
-
-        self.create_button.setEnabled(available)
-        self.duplicate_button.setEnabled(available)
-        self.rename_button.setEnabled(not builtin)
-        self.delete_button.setEnabled(not builtin)
-
-        if builtin:
-            text = (
-                "Built-in profile. Duplicate it to customize "
-                "its settings."
-            )
-        else:
-            text = "Custom profile."
-
-        self.profile_status.setText(text)
-
-    def select_profile(self, *_unused):
-        if self.loading:
-            return
-
-        name = self.selector.currentData()
-
-        if not isinstance(name, str):
-            return
-
-        self.document["active"] = name
 
         self.show_profile()
-        self.publish_state()
+        self.state.setText(self.serialized())
 
-    def update_fields(self, *_unused):
-        if self.loading:
-            return
-
-        name = self.document["active"]
-
-        if privacy_profile_is_builtin(name):
-            return
-
-        for profile in self.document["profiles"]:
-            if profile["name"] == name:
-                profile["fields"] = [
-                    key
-                    for key, label in PRIVACY_FIELDS
-                    if self.fields[key].isChecked()
-                ]
-
-                self.publish_state()
-                return
-
-    def active_custom_profile(self):
-        active = self.document["active"]
-
-        return next(
-            (
-                profile
-                for profile in self.document["profiles"]
-                if profile["name"] == active
-            ),
-            None,
-        )
-
-    def refresh_additional_fields(self):
-        profile = self.active_custom_profile()
-
-        builtin = profile is None
-
-        entries = (
-            profile.get("additional_fields", [])
-            if profile is not None
-            else []
-        )
-
-        previous = self.profile_fields.blockSignals(True)
-
+    def apply_candidate(self, document, selected=None):
         try:
-            self.profile_fields.clear()
-
-            for key, label in PRIVACY_FIELDS:
-                item = QTreeWidgetItem([
-                    label,
-                    "Standard category",
-                ])
-
-                item.setData(
-                    0, Qt.UserRole, ("standard", key)
-                )
-
-                item.setFlags(
-                    item.flags() | Qt.ItemIsUserCheckable
-                )
-
-                if builtin:
-                    item.setFlags(
-                        item.flags()
-                        & ~Qt.ItemIsUserCheckable
-                    )
-
-                item.setCheckState(
-                    0,
-                    Qt.Checked
-                    if self.fields[key].isChecked()
-                    else Qt.Unchecked,
-                )
-
-                item.setToolTip(
-                    0,
-                    self.fields[key].toolTip(),
-                )
-
-                self.profile_fields.addTopLevelItem(item)
-
-            for entry in entries:
-                item = QTreeWidgetItem([
-                    entry["label"],
-                    entry["selector"],
-                ])
-
-                item.setData(
-                    0,
-                    Qt.UserRole,
-                    ("additional", entry["selector"]),
-                )
-
-                item.setFlags(
-                    item.flags() | Qt.ItemIsUserCheckable
-                )
-
-                item.setCheckState(
-                    0,
-                    Qt.Checked
-                    if entry["selected"]
-                    else Qt.Unchecked,
-                )
-
-                item.setToolTip(
-                    1, entry["selector"]
-                )
-
-                self.profile_fields.addTopLevelItem(item)
-
-        finally:
-            self.profile_fields.blockSignals(previous)
-
-        self.update_additional_buttons()
-
-    def update_additional_buttons(self):
-        custom = self.active_custom_profile() is not None
-
-        removable = any(
-            item.data(0, Qt.UserRole)[0] == "additional"
-            for item in self.profile_fields.selectedItems()
-        )
-
-        self.remove_fields_button.setEnabled(
-            custom and removable
-        )
-
-    def update_unified_fields(self, item, column):
-        if self.loading or column != 0:
-            return
-
-        profile = self.active_custom_profile()
-
-        if profile is None:
-            return
-
-        kind, key = item.data(
-            0, Qt.UserRole
-        )
-
-        checked = (
-            item.checkState(0) == Qt.Checked
-        )
-
-        if kind == "standard":
-            control = self.fields[key]
-
-            previous = control.blockSignals(True)
-
-            try:
-                control.setChecked(checked)
-
-            finally:
-                control.blockSignals(previous)
-
-            self.update_fields()
-
-        else:
-            for entry in profile.get(
-                "additional_fields", []
-            ):
-                if entry["selector"] == key:
-                    entry["selected"] = checked
-                    break
-
-            self.publish_state()
-
-    def add_additional_fields(self):
-        profile = self.active_custom_profile()
-
-        if profile is None:
-            return
-
-        existing = profile.get(
-            "additional_fields", []
-        )
-
-        if len(existing) >= PRIVACY_ADDITIONAL_FIELD_LIMIT:
-            QMessageBox.information(
-                self,
-                "Additional field limit",
-                f"Each custom profile may contain up to "
-                f"{PRIVACY_ADDITIONAL_FIELD_LIMIT} additional fields.",
+            self.load_document(document, selected)
+        except (ValueError, TypeError) as error:
+            QMessageBox.warning(
+                self, "Unable to change metadata profile", str(error)
             )
+
+    def show_profile(self, *_):
+        self.profile_fields.clear()
+        profile = self.current_profile()
+
+        if profile is None:
+            self.description.setText("Create or restore a profile.")
+            return
+
+        fields = profile["fields"]
+        populated = sum(field["value"] is not None for field in fields)
+
+        summary = (
+            f"{len(fields)} fields · "
+            f"{populated} specified values"
+        )
+
+        self.description.setText(
+            profile["description"] + "\n" + summary
+            if profile["description"] else summary
+        )
+
+        for index, field in enumerate(fields):
+            value = field["value"]
+
+            if isinstance(value, list):
+                value = "; ".join(value)
+
+            item = QTreeWidgetItem([
+                profile_field_label(field["selector"]),
+                value or "",
+            ])
+
+            item.setData(0, Qt.UserRole, index)
+            item.setToolTip(0, field["selector"])
+            self.profile_fields.addTopLevelItem(item)
+
+    def new_profile(self):
+        editor = QDialog(self)
+        editor.setWindowTitle("KIMng - New metadata profile")
+        editor.setMinimumWidth(440)
+
+        layout = QVBoxLayout(editor)
+        form = QFormLayout()
+
+        mode = QComboBox()
+        mode.setObjectName("newProfileMode")
+        mode.addItem("Blank", "blank")
+        mode.addItem("Copy another profile", "copy")
+
+        source_profile = QComboBox()
+        source_profile.setObjectName("newProfileSource")
+
+        for profile in available_metadata_profiles(self.document):
+            source_profile.addItem(
+                profile["name"], profile["name"]
+            )
+
+        source_profile.setCurrentIndex(max(
+            0, source_profile.findData(self.selector.currentData())
+        ))
+
+        name = QLineEdit()
+        name.setObjectName("newProfileName")
+        name.setPlaceholderText("Enter a profile name")
+        name.setClearButtonEnabled(True)
+
+        form.addRow("Start with:", mode)
+        form.addRow("Copy from:", source_profile)
+        form.addRow("New profile name:", name)
+
+        layout.addLayout(form)
+
+        status = QLabel()
+        status.setWordWrap(True)
+        layout.addWidget(status)
+
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.Ok | QDialogButtonBox.Cancel
+        )
+
+        style_button_box(buttons)
+
+        create_button = buttons.button(QDialogButtonBox.Ok)
+        create_button.setText("Create profile")
+
+        buttons.accepted.connect(editor.accept)
+        buttons.rejected.connect(editor.reject)
+        layout.addWidget(buttons)
+
+        existing = {
+            profile["name"].casefold()
+            for profile in available_metadata_profiles(self.document)
+        }
+
+        def update(*_):
+            copying = mode.currentData() == "copy"
+            source_profile.setEnabled(copying)
+
+            proposed = name.text().strip()
+
+            if not proposed:
+                error = ""
+                valid = False
+            elif proposed.casefold() in existing:
+                error = "A profile with this name already exists."
+                valid = False
+            else:
+                try:
+                    validate_metadata_profile_document({
+                        **self.document,
+                        "profiles": [
+                            *self.document["profiles"],
+                            {
+                                "name": proposed,
+                                "description": "",
+                                "fields": [],
+                            },
+                        ],
+                    })
+                except ValueError as exc:
+                    error = str(exc)
+                    valid = False
+                else:
+                    error = ""
+                    valid = True
+
+            status.setText(error)
+            status.setVisible(bool(error))
+            create_button.setEnabled(valid)
+
+        mode.currentIndexChanged.connect(update)
+        name.textChanged.connect(update)
+
+        update()
+        name.setFocus()
+
+        if editor.exec() != QDialog.Accepted:
+            return
+
+        document = self.candidate()
+
+        if mode.currentData() == "copy":
+            original = configured_metadata_profile(
+                document, source_profile.currentData()
+            )
+            profile = json.loads(json.dumps(original))
+        else:
+            profile = {"description": "", "fields": []}
+
+        profile["name"] = name.text().strip()
+
+        document["profiles"].append(profile)
+        self.apply_candidate(document, profile["name"])
+
+
+    def rename_profile(self):
+        profile = self.editable_profile()
+        if profile is None:
+            return
+
+        old = profile["name"]
+
+        name, ok = QInputDialog.getText(
+            self, "Rename metadata profile",
+            "Profile name:", text=old
+        )
+
+        if not ok:
+            return
+
+        name = name.strip()
+        document = self.candidate()
+        configured_metadata_profile(document, old)["name"] = name
+
+        self.apply_candidate(document, name)
+
+    def delete_profile(self):
+        profile = self.editable_profile()
+        if profile is None:
+            return
+
+        name = profile["name"]
+
+        if QMessageBox.question(
+            self, "Delete metadata profile",
+            f'Delete "{name}"?',
+            QMessageBox.Yes | QMessageBox.Cancel,
+            QMessageBox.Cancel,
+        ) != QMessageBox.Yes:
+            return
+
+        document = self.candidate()
+
+        document["profiles"] = [
+            item for item in document["profiles"]
+            if item["name"] != name
+        ]
+
+        self.apply_candidate(document)
+
+    def add_fields(self):
+        profile = self.editable_profile()
+        if profile is None:
             return
 
         picker = PrivacyFieldPicker(
-            [
-                entry["selector"]
-                for entry in existing
-            ],
+            [field["selector"] for field in profile["fields"]],
             self,
         )
 
         if picker.exec() != QDialog.Accepted:
             return
 
-        additions = picker.selected_fields()
+        self.append_fields([
+            {"selector": field["selector"], "value": None}
+            for field in picker.selected_fields()
+        ])
 
-        document = decode_privacy_profiles(
-            self.serialized()
-        )
-
-        active = document["active"]
-
-        target = next(
-            profile for profile in document["profiles"]
-            if profile["name"] == active
-        )
-
-        target.setdefault(
-            "additional_fields", []
-        ).extend(additions)
-
-        # Validate the complete document before modifying
-        # the original pending profile.
-        self.try_load_document(document)
-
-    def remove_additional_fields(self):
-        profile = self.active_custom_profile()
-
+    def append_fields(self, fields):
+        profile = self.editable_profile()
         if profile is None:
             return
 
-        selected = {
-            item.data(0, Qt.UserRole)[1]
-            for item in self.profile_fields.selectedItems()
-            if item.data(0, Qt.UserRole)[0] == "additional"
+        document = self.candidate()
+        target = configured_metadata_profile(document, profile["name"])
+
+        existing = {
+            field["selector"].casefold()
+            for field in target["fields"]
         }
 
-        if not selected:
+        for field in fields:
+            key = field["selector"].casefold()
+            if key not in existing:
+                target["fields"].append(field)
+                existing.add(key)
+
+        self.apply_candidate(document, profile["name"])
+
+    def add_collection(self):
+        collections = builtin_metadata_profiles()
+        name, ok = QInputDialog.getItem(
+            self, "Add metadata field collection",
+            "Field collection:",
+            [profile["name"] for profile in collections],
+            0, False,
+        )
+
+        if ok:
+            profile = next(
+                item for item in collections if item["name"] == name
+            )
+            self.append_fields(profile["fields"])
+
+    def remove_fields(self):
+        profile = self.editable_profile()
+        if profile is None:
             return
 
-        document = decode_privacy_profiles(
-            self.serialized()
-        )
+        indexes = {
+            item.data(0, Qt.UserRole)
+            for item in self.profile_fields.selectedItems()
+        }
 
-        target = next(
-            profile for profile in document["profiles"]
-            if profile["name"] == document["active"]
-        )
-
-        target["additional_fields"] = [
-            entry
-            for entry in target.get(
-                "additional_fields", []
-            )
-            if entry["selector"] not in selected
+        document = self.candidate()
+        target = configured_metadata_profile(document, profile["name"])
+        target["fields"] = [
+            field for index, field in enumerate(target["fields"])
+            if index not in indexes
         ]
+        self.apply_candidate(document, profile["name"])
 
-        self.try_load_document(document)
+    def edit_value(self):
+        profile = self.editable_profile()
+        selected = self.profile_fields.selectedItems()
 
-    def change_strategy(self, *_unused):
-        if self.loading:
+        if profile is None or len(selected) != 1:
             return
 
-        active = self.document["active"]
+        index = selected[0].data(0, Qt.UserRole)
+        document = self.candidate()
+        target = configured_metadata_profile(document, profile["name"])
+        field = target["fields"][index]
 
-        if privacy_profile_is_builtin(active):
-            return
+        editor = QDialog(self)
+        editor.setWindowTitle("KIMng - Edit metadata value")
+        layout = QFormLayout(editor)
 
-        strategy = self.strategy.currentData()
+        label = QLabel(profile_field_label(field["selector"]))
+        label.setWordWrap(True)
+        layout.addRow(label)
 
-        if strategy not in ("selected", "except"):
-            return
-
-        for profile in self.document["profiles"]:
-            if profile["name"] != active:
-                continue
-
-            if strategy == profile["strategy"]:
-                return
-
-            profile["strategy"] = strategy
-
-            # Do not silently reinterpret checked removal
-            # fields as preservation exceptions.
-            profile["fields"] = (
-                list(PRIVACY_PRESERVATION_DEFAULTS)
-                if strategy == "except"
-                else []
-            )
-
-            for entry in profile.get(
-                "additional_fields", []
-            ):
-                entry["selected"] = False
-
-            self.show_profile()
-            self.publish_state()
-            return
-
-    def set_all_fields(self, checked):
-        active = self.document["active"]
-
-        if privacy_profile_is_builtin(active):
-            return
-
-        for profile in self.document["profiles"]:
-            if profile["name"] != active:
-                continue
-
-            profile["fields"] = (
-                [key for key, label in PRIVACY_FIELDS]
-                if checked
-                else []
-            )
-
-            for entry in profile.get(
-                "additional_fields", []
-            ):
-                entry["selected"] = checked
-
-            self.show_profile()
-            self.publish_state()
-            return
-
-    def unique_suggestion(self, base):
-        used = profile_names(
-            self.document,
-            reserved=(entry[0] for entry in PRIVACY_BUILTINS),
+        value = QTextEdit()
+        value.setMaximumHeight(120)
+        value.setPlainText(
+            "\n".join(field["value"])
+            if isinstance(field["value"], list)
+            else field["value"] or ""
         )
 
-        base = base[:80].strip()
+        multiple = QCheckBox("Multiple values, one per line")
+        multiple.setChecked(isinstance(field["value"], list))
 
-        if base.casefold() not in used:
-            return base
+        layout.addRow("Value (optional):", value)
+        layout.addRow(multiple)
 
-        for index in range(2, PRIVACY_PROFILE_LIMIT + 3):
-            suffix = " " + str(index)
-
-            candidate = (
-                base[:80 - len(suffix)].rstrip()
-                + suffix
-            )
-
-            if candidate.casefold() not in used:
-                return candidate
-
-        raise ValueError("Unable to generate a unique profile name.")
-
-    def request_name(self, title, suggestion, exclude=None):
-        used = profile_names(
-            self.document, exclude,
-            reserved=(entry[0] for entry in PRIVACY_BUILTINS),
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.Ok | QDialogButtonBox.Cancel
         )
+        style_button_box(buttons)
+        buttons.accepted.connect(editor.accept)
+        buttons.rejected.connect(editor.reject)
+        layout.addRow(buttons)
 
-        name, accepted = QInputDialog.getText(
-            self,
-            title,
-            "Profile name:",
-            QLineEdit.Normal,
-            suggestion,
-        )
-
-        if not accepted:
-            return None
-
-        name = name.strip()
-
-        if (
-            not valid_privacy_profile_name(name)
-            or name.casefold() in used
-        ):
-            QMessageBox.warning(
-                self,
-                "Invalid profile name",
-                "Use a unique profile name of 1 to 80 characters.",
-            )
-
-            return None
-
-        return name
-
-    def try_load_document(self, document):
-        try:
-            self.load_document(document)
-            return True
-
-        except (ValueError, TypeError) as error:
-            QMessageBox.warning(
-                self,
-                "Unable to change privacy profiles",
-                str(error),
-            )
-
-            return False
-
-    def add_profile(
-        self,
-        name,
-        fields,
-        strategy="selected",
-        additional_fields=(),
-    ):
-        if len(self.document["profiles"]) >= PRIVACY_PROFILE_LIMIT:
+        if editor.exec() != QDialog.Accepted:
             return
 
-        document = decode_privacy_profiles(
-            self.serialized()
+        text = value.toPlainText()
+
+        field["value"] = (
+            None if not text.strip()
+            else text.splitlines() if multiple.isChecked()
+            else text
         )
 
-        append_named_profile(document, {
-            "name": name,
-            "strategy": strategy,
-            "fields": list(fields),
-            "additional_fields": [dict(entry) for entry in additional_fields],
-        })
+        self.apply_candidate(document, profile["name"])
 
-        self.try_load_document(document)
-
-    def create_profile(self):
-        name = self.request_name(
-            "Create privacy profile",
-            self.unique_suggestion("Custom profile"),
-        )
-
-        if name is not None:
-            self.add_profile(name, ())
-
-    def duplicate_profile(self):
-        active = self.document["active"]
-
-        name = self.request_name(
-            "Duplicate privacy profile",
-            self.unique_suggestion(active + " copy"),
-        )
-
-        if name is not None:
-            strategy, fields = privacy_profile_policy(
-                self.document,
-                active,
-            )
-
-            original_profile = self.active_custom_profile()
-
-            self.add_profile(
-                name,
-                fields,
-                strategy,
-                additional_fields=(
-                    original_profile.get(
-                        "additional_fields", []
-                    )
-                    if original_profile is not None
-                    else ()
-                ),
-            )
-
-    def rename_profile(self):
-        active = self.document["active"]
-
-        if privacy_profile_is_builtin(active):
-            return
-
-        name = self.request_name(
-            "Rename privacy profile",
-            active,
-            exclude=active,
-        )
-
-        if name is None or name == active:
-            return
-
-        document = decode_privacy_profiles(
-            self.serialized()
-        )
-
-        rename_named_profile(document, active, name)
-
-        self.try_load_document(document)
-
-    def delete_profile(self):
-        active = self.document["active"]
-
-        if privacy_profile_is_builtin(active):
-            return
-
-        confirmation = QMessageBox.question(
-            self,
-            "Delete privacy profile",
-            "Delete the custom privacy profile?\n\n" + active,
-            QMessageBox.Yes | QMessageBox.Cancel,
-            QMessageBox.Cancel,
-        )
-
-        if confirmation != QMessageBox.Yes:
-            return
-
-        document = decode_privacy_profiles(
-            self.serialized()
-        )
-
-        remove_named_profile(document, active)
-        document["active"] = "Preserve metadata"
-
-        self.try_load_document(document)
 
     def restore_defaults(self):
-        if self.document["profiles"]:
-            confirmation = QMessageBox.question(
-                self,
-                "Restore metadata privacy defaults",
-                "Remove all custom privacy profiles and "
-                "select Preserve metadata?\n\n"
-                "Changes are not saved until you click Apply or OK.",
-                QMessageBox.Yes | QMessageBox.Cancel,
-                QMessageBox.Cancel,
-            )
-
-            if confirmation != QMessageBox.Yes:
-                return
-
-        self.load_document(default_privacy_profiles())
+        if QMessageBox.question(
+            self, "Restore metadata profile defaults",
+            "Replace all metadata profiles with the built-in collections?",
+            QMessageBox.Yes | QMessageBox.Cancel,
+            QMessageBox.Cancel,
+        ) == QMessageBox.Yes:
+            self.load_document(default_metadata_profile_document())
 
 
 class ConfigurationRestorationTab(QWidget):
@@ -5623,15 +4208,8 @@ class ConfigurationRestorationTab(QWidget):
                     ),
                 ),
                 (
-                    "Metadata privacy",
-                    PRIVACY_PROFILE_KEY in general,
-                ),
-                (
-                    "Copyright and rights",
-                    any(
-                        key.startswith("KIM_COPYRIGHT_")
-                        for key in general
-                    ),
+                    "Metadata profiles",
+                    METADATA_PROFILE_KEY in general,
                 ),
                 (
                     "Location and maps",
@@ -7215,6 +5793,8 @@ class SystemInformationTab(QWidget):
         self.cache_status.setTextInteractionFlags(
             Qt.TextSelectableByMouse
         )
+        from kim_ui import information_summary
+        information_summary(self.cache_status, increase=0)
         layout.addWidget(self.cache_status)
 
         explanation = QLabel(
@@ -7297,6 +5877,8 @@ class SystemInformationTab(QWidget):
         self.health_cache_status.setTextInteractionFlags(
             Qt.TextSelectableByMouse
         )
+        from kim_ui import information_summary
+        information_summary(self.health_cache_status, increase=0)
         layout.addWidget(self.health_cache_status)
 
         row = QHBoxLayout()
@@ -7841,9 +6423,7 @@ def create_dialog(about_path, path=None, metadata_preferences=None):
     destination_error.setAccessibleName(
         "Preferred destination folder validation"
     )
-    destination_error.setStyleSheet(
-        "QLabel { color: #da4453; }"
-    )
+    information_warning(destination_error)
     destination_error.hide()
     form.addRow("", destination_error)
 
@@ -8228,7 +6808,11 @@ def create_dialog(about_path, path=None, metadata_preferences=None):
     background_layout.setSpacing(6)
 
     background_swatch = QFrame()
-    background_swatch.setFixedSize(26, 26)
+    swatch_size = max(
+        background_swatch.fontMetrics().height() + 8,
+        background_color.sizeHint().height(),
+    )
+    background_swatch.setFixedSize(swatch_size, swatch_size)
     background_swatch.setFrameShape(QFrame.StyledPanel)
 
     background_choose = QPushButton("Choose color…")
@@ -8369,7 +6953,7 @@ def create_dialog(about_path, path=None, metadata_preferences=None):
         )
 
         for widget in spinboxes:
-            widget.setFixedWidth(quality_width)
+            widget.setMinimumWidth(quality_width)
 
         # The three form-only groups and the two groups
         # containing nested form layouts should have the
@@ -8392,16 +6976,6 @@ def create_dialog(about_path, path=None, metadata_preferences=None):
 
     processing_layout.addStretch()
 
-
-    copyright_tab = CopyrightProfilesTab(values)
-
-    copyright_form = copyright_tab.form
-
-    copyright_widgets = {
-        "KIM_COPYRIGHT_CREATOR": copyright_tab.creator,
-        "KIM_COPYRIGHT_NOTICE": copyright_tab.notice,
-        "KIM_COPYRIGHT_USAGE_RIGHTS": copyright_tab.rights,
-    }
 
     settings_layout.addStretch()
     tabs.addTab(settings_tab, "Settings")
@@ -8733,7 +7307,7 @@ def create_dialog(about_path, path=None, metadata_preferences=None):
 
     metadata_page_layout.addWidget(settings_page_heading(
         "Metadata",
-        "Configure metadata reading, synchronization and privacy.",
+        "Configure metadata reading, synchronization and reusable profiles.",
     ))
 
     metadata_sections = QTabWidget()
@@ -8751,7 +7325,7 @@ def create_dialog(about_path, path=None, metadata_preferences=None):
             heading_widget.hide()
             heading_widget.deleteLater()
 
-    privacy_tab = MetadataPrivacyProfilesTab(values)
+    profiles_tab = MetadataProfilesTab(values)
 
     metadata_sections.addTab(
         metadata_tab,
@@ -8759,14 +7333,13 @@ def create_dialog(about_path, path=None, metadata_preferences=None):
     )
 
     metadata_sections.addTab(
-        privacy_tab,
-        "Privacy profiles",
+        profiles_tab,
+        "Profiles",
     )
 
     metadata_page_layout.addWidget(metadata_sections, 1)
 
     tabs.addTab(metadata_page, "Metadata")
-    tabs.addTab(copyright_tab, "Copyright and rights")
     tabs.addTab(location_tab, "Location and maps")
 
     restoration_tab = ConfigurationRestorationTab(
@@ -9293,36 +7866,14 @@ def create_dialog(about_path, path=None, metadata_preferences=None):
     for register, args in (
         (register_setting, (metadata_page, metadata_tab.sources, 'Metadata reading priority', 'embedded exif xmp iptc iim sidecar order source')),
         (register_setting, (metadata_page, metadata_tab.sync_default, metadata_tab.sync_default.text(), 'metadata synchronization iptc xmp edit planner')),
-        (register_setting, (metadata_page, privacy_tab.selector, 'Active metadata privacy profile', 'privacy removal custom profile public sharing')),
-        (register_setting, (metadata_page, privacy_tab.add_fields_button, 'Add metadata fields', 'privacy additional custom exif iptc xmp tag selector')),
-        (register_setting, (metadata_page, privacy_tab.strategy, 'Metadata removal strategy', 'remove all metadata except keep preserve fields')),
+        (register_setting, (metadata_page, profiles_tab.selector,
+                            "Metadata profiles",
+                            "copyright privacy audit compliance fields")),
+        (register_setting, (metadata_page, profiles_tab.add_fields_button,
+                            "Add metadata fields",
+                            "exif iptc xmp metadata tags")),
     ):
         register(*args)
-
-    for key, label in PRIVACY_FIELDS:
-        register_setting(
-            metadata_page,
-            privacy_tab.profile_fields,
-            label,
-            "metadata privacy remove preserve " + key,
-        )
-
-    register_setting(
-        copyright_tab,
-        copyright_tab.selector,
-        "Active copyright profile",
-        "photographer creator identity rights profile "
-        "copyright personal professional client",
-    )
-
-    for key, widget in copyright_widgets.items():
-        register_form_setting(
-            copyright_tab,
-            copyright_form,
-            widget,
-            key,
-            "copyright rights creator artist author ownership",
-        )
 
     for register, args in (
         (register_form_setting, (location_tab, location_form, location_units, 'Image location units', 'gps coordinates geographic metric imperial distance')),
@@ -9344,7 +7895,6 @@ def create_dialog(about_path, path=None, metadata_preferences=None):
         "KIM_POLICY",
         "KIM_NAME_AFFIX_POSITION",
         *AFFIX_DEFAULTS,
-        *copyright_widgets,
         *quality,
     }
 
@@ -9354,7 +7904,6 @@ def create_dialog(about_path, path=None, metadata_preferences=None):
     }
 
     override_labels.update(affix_preference_labels())
-    override_labels.update(copyright_preference_labels(copyright_widgets))
 
     for key in quality:
         override_labels[key] = (
@@ -9468,11 +8017,6 @@ def create_dialog(about_path, path=None, metadata_preferences=None):
             "exif iptc xmp sidecar reading priority "
             "synchronization browser editor privacy profiles "
             "remove preserve copyright attribution gps equipment",
-        ),
-        "Copyright and rights": (
-            "Copyright and rights",
-            "document-sign",
-            "copyright creator artist author usage rights ownership",
         ),
         "Location and maps": (
             "Location and maps",
@@ -9746,11 +8290,11 @@ def create_dialog(about_path, path=None, metadata_preferences=None):
 
         if page is metadata_page:
             if (
-                control is privacy_tab
-                or privacy_tab.isAncestorOf(control)
+                control is profiles_tab
+                or profiles_tab.isAncestorOf(control)
             ):
                 metadata_sections.setCurrentWidget(
-                    privacy_tab
+                    profiles_tab
                 )
             else:
                 metadata_sections.setCurrentWidget(
@@ -9967,9 +8511,7 @@ def create_dialog(about_path, path=None, metadata_preferences=None):
         **affix_widgets,
         **quality,
         **processing_widgets,
-        **copyright_widgets,
-        COPYRIGHT_PROFILE_KEY: copyright_tab.state,
-        PRIVACY_PROFILE_KEY: privacy_tab.state,
+        METADATA_PROFILE_KEY: profiles_tab.state,
     }
 
 
@@ -9981,14 +8523,10 @@ def create_dialog(about_path, path=None, metadata_preferences=None):
         page = tabs.currentWidget()
 
         if page is metadata_page:
-            if metadata_sections.currentWidget() is privacy_tab:
-                privacy_tab.restore_defaults()
+            if metadata_sections.currentWidget() is profiles_tab:
+                profiles_tab.restore_defaults()
             else:
                 metadata_tab.restore_defaults()
-            return
-
-        if page is copyright_tab:
-            copyright_tab.restore_defaults()
             return
 
         if page is location_tab:
@@ -10032,15 +8570,9 @@ def create_dialog(about_path, path=None, metadata_preferences=None):
     restore.clicked.connect(restore_defaults)
 
     def pending_settings():
-        profile_keys = {
-            *copyright_widgets,
-            COPYRIGHT_PROFILE_KEY,
-            PRIVACY_PROFILE_KEY,
-        }
         updated = {
             key: preference_value(key, widget)
             for key, widget in preference_controls.items()
-            if key not in profile_keys
         }
 
         updated["KIM_LOCATION_UNITS"] = (
@@ -10054,13 +8586,7 @@ def create_dialog(about_path, path=None, metadata_preferences=None):
             values["KIM_COMPLETION_OPEN_OUTPUT"]
         )
 
-        updated.update(
-            copyright_profile_values(
-                copyright_tab.document
-            )
-        )
-        updated[COPYRIGHT_PROFILE_KEY] = copyright_tab.serialized()
-        updated[PRIVACY_PROFILE_KEY] = privacy_tab.serialized()
+        updated[METADATA_PROFILE_KEY] = profiles_tab.serialized()
         return updated
 
     def pending_metadata():
@@ -10127,8 +8653,7 @@ def create_dialog(about_path, path=None, metadata_preferences=None):
         "Image processing": processing_tab,
         "Output filenames": names_tab,
         "Metadata": metadata_page,
-        "Metadata privacy": metadata_page,
-        "Copyright and rights": copyright_tab,
+        "Metadata profiles": metadata_page,
         "Location and maps": location_tab,
         "Configuration Backup/Restore": restoration_tab,
     }
@@ -10149,10 +8674,10 @@ def create_dialog(about_path, path=None, metadata_preferences=None):
             proposed = pending_settings()
         except ValueError as error:
             add(
-                "Copyright and rights",
-                COPYRIGHT_PROFILE_KEY,
+                "Metadata profiles",
+                METADATA_PROFILE_KEY,
                 error,
-                copyright_tab,
+                profiles_tab,
             )
             proposed = None
 
@@ -10172,11 +8697,8 @@ def create_dialog(about_path, path=None, metadata_preferences=None):
                 category = categories.get(key, "General")
                 control = preference_controls.get(key)
 
-                if key == COPYRIGHT_PROFILE_KEY:
-                    control = copyright_tab
-
-                elif key == PRIVACY_PROFILE_KEY:
-                    control = privacy_tab
+                if key == METADATA_PROFILE_KEY:
+                    control = profiles_tab
 
                 if key.startswith("KIM_AFFIX_"):
                     reason = (
@@ -10404,8 +8926,7 @@ def create_dialog(about_path, path=None, metadata_preferences=None):
             "KIM_FILENAME_COLLISION_POLICY",
             *affix_widgets,
         ),
-        "Metadata privacy": checkpoint_categories["Metadata privacy"],
-        "Copyright and rights": (*copyright_widgets, COPYRIGHT_PROFILE_KEY),
+        "Metadata profiles": checkpoint_categories["Metadata profiles"],
         "Location and maps": checkpoint_categories["Location and maps"],
         "Metadata": (),
         "Metadata overview fields": (),
@@ -10417,8 +8938,7 @@ def create_dialog(about_path, path=None, metadata_preferences=None):
         **PROCESSING_LABELS,
         DESTINATION_MODE_KEY: "Default destination",
         DESTINATION_FOLDER_KEY: "Preferred destination folder",
-        COPYRIGHT_PROFILE_KEY: "Copyright profiles",
-        PRIVACY_PROFILE_KEY: "Metadata privacy profiles",
+        METADATA_PROFILE_KEY: "Metadata profiles",
         "KIM_CHECKPOINT_RETENTION": "Automatic checkpoint retention",
         "KIM_EXECUTION_TRACE": "Enable execution tracing",
         "KIM_POLICY": "Output policy",
@@ -10444,90 +8964,13 @@ def create_dialog(about_path, path=None, metadata_preferences=None):
             + " quality"
         )
 
-    preference_names.update(copyright_preference_labels(copyright_widgets))
 
     def restoration_display(key, value):
-        if key == PRIVACY_PROFILE_KEY:
-            document = decode_privacy_profiles(value)
-
-            labels = dict(PRIVACY_FIELDS)
-
-            def describe(name):
-                strategy, fields = privacy_profile_policy(
-                    document,
-                    name,
-                )
-
-                selected = ", ".join(
-                    labels[field]
-                    for field in fields
-                )
-
-                if strategy == "except":
-                    policy = (
-                        "Remove all except: " + selected
-                        if fields else
-                        "Remove all nonessential metadata"
-                    )
-
-                else:
-                    policy = (
-                        "Remove: " + selected
-                        if fields else
-                        "No additional removal"
-                    )
-
-                custom = next(
-                    (
-                        profile
-                        for profile in document["profiles"]
-                        if profile["name"] == name
-                    ),
-                    None,
-                )
-
-                if custom is not None:
-                    additional = custom.get(
-                        "additional_fields", []
-                    )
-
-                    if additional:
-                        policy += "; additional fields: " + ", ".join(
-                            entry["selector"]
-                            + (
-                                " (selected)"
-                                if entry["selected"]
-                                else " (not selected)"
-                            )
-                            for entry in additional
-                        )
-
-                return name + ": " + policy
-
-            descriptions = [
-                "Active: " + describe(document["active"])
-            ]
-
-            descriptions.extend(
-                describe(profile["name"])
+        if key == METADATA_PROFILE_KEY:
+            document = decode_metadata_profile_document(value)
+            return "\n".join(
+                f"{profile['name']}: {len(profile['fields'])} fields"
                 for profile in document["profiles"]
-                if profile["name"] != document["active"]
-            )
-
-            return "\\n".join(descriptions)
-
-        if key == COPYRIGHT_PROFILE_KEY:
-            if not value:
-                return "Default profile"
-
-            document = decode_copyright_profiles(value)
-
-            return (
-                f"Active: {document['active']}; "
-                + ", ".join(
-                    profile["name"]
-                    for profile in document["profiles"]
-                )
             )
 
         control = preference_controls[key]
@@ -10556,20 +8999,10 @@ def create_dialog(about_path, path=None, metadata_preferences=None):
     def set_restoration_control(key, value):
         nonlocal general_defaults_requested
 
-        if key == PRIVACY_PROFILE_KEY:
-            privacy_tab.load_document(
-                decode_privacy_profiles(value)
+        if key == METADATA_PROFILE_KEY:
+            profiles_tab.load_document(
+                decode_metadata_profile_document(value)
             )
-            return
-
-        if key == COPYRIGHT_PROFILE_KEY:
-            if value:
-                copyright_tab.load_document(
-                    decode_copyright_profiles(value)
-                )
-            else:
-                copyright_tab.restore_defaults()
-
             return
 
         if key == "KIM_LOCATION_UNITS":
@@ -10605,63 +9038,6 @@ def create_dialog(about_path, path=None, metadata_preferences=None):
             key: validated_setting(key, value)
             for key, value in payload["general"].items()
         })
-
-        captured_general = payload["general"]
-
-        if COPYRIGHT_PROFILE_KEY in captured_general:
-            raw_profiles = captured_general[COPYRIGHT_PROFILE_KEY]
-
-            if raw_profiles:
-                profiles = decode_copyright_profiles(
-                    raw_profiles
-                )
-            else:
-                profiles = default_copyright_profiles()
-
-                profile = active_copyright_profile(profiles)
-
-                profile.update({
-                    "creator": proposed["KIM_COPYRIGHT_CREATOR"],
-                    "notice": proposed["KIM_COPYRIGHT_NOTICE"],
-                    "rights": proposed["KIM_COPYRIGHT_USAGE_RIGHTS"],
-                })
-
-            proposed[COPYRIGHT_PROFILE_KEY] = (
-                encode_copyright_profiles(profiles)
-            )
-
-            proposed.update(
-                copyright_profile_values(profiles)
-            )
-
-        elif any(
-            key in captured_general
-            for key in COPYRIGHT_FIELDS
-        ):
-            # Older checkpoints contain effective fields only.
-            # Restore those into the current active profile,
-            # preserving every other named profile.
-            profiles = decode_copyright_profiles(
-                current[COPYRIGHT_PROFILE_KEY]
-            )
-
-            profile = active_copyright_profile(profiles)
-
-            for key, field in (
-                ("KIM_COPYRIGHT_CREATOR", "creator"),
-                ("KIM_COPYRIGHT_NOTICE", "notice"),
-                ("KIM_COPYRIGHT_USAGE_RIGHTS", "rights"),
-            ):
-                if key in captured_general:
-                    profile[field] = proposed[key]
-
-            proposed[COPYRIGHT_PROFILE_KEY] = (
-                encode_copyright_profiles(profiles)
-            )
-
-            proposed.update(
-                copyright_profile_values(profiles)
-            )
 
         # Checkpoints created before configurable retention
         # do not alter the current retention preference.
@@ -10980,17 +9356,8 @@ def create_dialog(about_path, path=None, metadata_preferences=None):
 
         # No persistence occurs in this operation.
         for category in selected_categories:
-            if category == "Copyright and rights":
-                set_restoration_control(
-                    COPYRIGHT_PROFILE_KEY,
-                    proposed[COPYRIGHT_PROFILE_KEY],
-                )
-            else:
-                for key in restoration_categories[category]:
-                    set_restoration_control(
-                        key,
-                        proposed[key],
-                    )
+            for key in restoration_categories[category]:
+                set_restoration_control(key, proposed[key])
 
             if category == "Metadata":
                 model = metadata_tab.sources.model()
@@ -11468,8 +9835,7 @@ def create_dialog(about_path, path=None, metadata_preferences=None):
 
     for widget in (
         *affix_widgets.values(),
-        copyright_tab.state,
-        privacy_tab.state,
+        profiles_tab.state,
     ):
         connect_dirty_signal(widget.textChanged)
 
@@ -11497,7 +9863,6 @@ def create_dialog(about_path, path=None, metadata_preferences=None):
         processing_tab,
         names_tab,
         metadata_page,
-        copyright_tab,
         location_tab,
     }
 

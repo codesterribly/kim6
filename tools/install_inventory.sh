@@ -102,6 +102,8 @@ src/bin/kim_statistics.py|bin/kim_statistics.py|0644
 src/bin/kim_statistics_dialog.py|bin/kim_statistics_dialog.py|0644
 src/bin/kim_metadata_launch.py|bin/kim_metadata_launch.py|0644
 src/bin/kim_metadata_sources.py|bin/kim_metadata_sources.py|0644
+src/bin/kim_metadata_profiles.py|bin/kim_metadata_profiles.py|0644
+src/bin/kim_metadata_audit.py|bin/kim_metadata_audit.py|0644
 src/bin/kim_recipe_menu.py|bin/kim_recipe_menu.py|0644
 src/bin/kim_desktop_exec.py|bin/kim_desktop_exec.py|0644
 src/bin/kim_recipe_run.py|bin/kim_recipe_run.py|0644

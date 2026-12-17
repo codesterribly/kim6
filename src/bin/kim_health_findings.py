@@ -376,8 +376,12 @@ def metadata_warning_severity(message):
     """Classify only established metadata conformance advisories."""
     import re
 
+    from kim_metadata_reader import auxiliary_metadata_diagnostic
+
+    if auxiliary_metadata_diagnostic(message) == "unknown_app_segment":
+        return "advisory"
+
     patterns = (
-        r"(?:\[minor\]\s+)?Unknown APP[0-9]+ segment",
         r"ExifIFD tag 0x[0-9a-f]+ .+ requires ExifVersion [0-9]+ or higher",
         r"Non-standard format \(int16u\) for GPS 0x0005 GPSAltitudeRef",
         r"Missing required JPEG ExifIFD tag 0x9101 ComponentsConfiguration",

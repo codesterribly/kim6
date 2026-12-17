@@ -732,10 +732,9 @@ class RecipeReviewSummary(QWidget):
         self.heading.setTextFormat(Qt.PlainText)
         self.heading.setWordWrap(True)
 
-        font = self.heading.font()
-        font.setBold(True)
-        self.heading.setFont(font)
+        from kim_ui import information_summary
 
+        information_summary(self.heading)
         layout.addWidget(self.heading)
 
         self.steps = QLabel()
@@ -1515,7 +1514,11 @@ class ImageReviewComparison(QWidget):
         for name in ('Original', 'Planned'):
             pane = QVBoxLayout()
 
+            from kim_ui import information_summary
+
             label = QLabel(name)
+            label.setTextFormat(Qt.PlainText)
+            information_summary(label)
             pane.addWidget(label)
 
             canvas = ImageCanvas(self)

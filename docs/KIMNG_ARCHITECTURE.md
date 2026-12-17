@@ -3608,3 +3608,133 @@ remain owned by the existing completion infrastructure.
 - Recipe planning MAY reuse exact embedded ICC observations
   through its existing bounded, identity-validated observation
   scope. Staged and final output verification remain independent.
+
+## Metadata compliance profiles
+
+- Compliance auditing MUST remain read-only.
+- Reuse protected MetadataReader observations and preserve
+  qualified metadata representation and language provenance.
+- File-size observations MUST use the reader's complete
+  authoritative source identity.
+- Evaluate explicit rules without merging conflicting values
+  or inventing writable metadata targets.
+- Failed or incomplete inspection MUST NOT establish compliance.
+- Bound raw metadata inspection batches and support cancellation.
+- Distinguish incomplete audits from completed audits.
+- Audit results MUST NOT authorize metadata writing.
+
+### Shared compliance diagnostic recognition
+
+Metadata Reader owns recognition of qualified auxiliary
+metadata diagnostics. Image Health, Recipes and compliance
+audits apply their own operation-specific policies to those
+diagnostics. Recognition MUST NOT automatically suppress
+write errors, authorize metadata loss or prove privacy
+compliance.
+
+Compliance auditing reuses Metadata Compare value
+serialization and existing metadata language normalization.
+CSV reporting shares spreadsheet-safe value formatting.
+Audit report publication remains staged and create-only.
+
+## Unified metadata profiles
+
+A metadata profile describes a named collection of fields
+and optional values. Operations consume profiles independently.
+
+Supported operation contracts include Check, Check absence,
+Add missing, Add or replace, Remove, Keep only, and Wipe
+and replace. Writing operations require independent
+qualification and mandatory Review Changes.
+
+Existing copyright and privacy profiles MUST migrate without
+loss of values, selected fields, additional field inventory
+or existing operation defaults.
+
+Profile selection for inspection MUST NOT silently change
+the default copyright or privacy operation.
+
+Reuse existing metadata field catalogs, source and language
+semantics, Settings persistence, validation, recovery,
+Metadata Reader and Metadata Editor.
+
+A profile field without a specific value MUST NOT implicitly
+authorize clearing or replacing an existing value.
+
+Category-wide inspection MUST establish qualified coverage
+before claiming presence, absence or compliance.
+
+Rendering-critical and structural image data remain protected
+regardless of the selected metadata removal operation.
+
+### Operation-independent metadata profiles
+
+Metadata profiles are named collections of explicitly selected metadata
+fields with optional values. The single `KIM_METADATA_PROFILES` document
+stores custom collections. Built-in collections use the same field model
+and are not duplicated in persistent Settings.
+
+Profiles contain no active-profile preference, operation mode, audit
+requirement, removal strategy, or action-specific default. Consumers
+select a profile and determine how its fields are interpreted. Metadata
+compliance compiles the selected collection into the existing read-only
+audit engine. Metadata writing must use the established qualification,
+review, execution, verification and derivative publication infrastructure.
+
+Built-in collections are explicit starter selections, not guarantees
+of exhaustive privacy or format-specific metadata coverage.
+
+### Shared read-only information presentation
+
+kim_ui owns MetricTile and the shared information_panel,
+information_caption, information_value and information_summary helpers.
+
+Metadata inspection, geographic inspection, statistics, health checks,
+review and completion interfaces reuse these presentation components.
+They receive existing application values and must not initiate metadata
+reads, inspections, processing, publication or additional background work.
+
+Keep domain-specific interpretation, interaction, validation and
+operation authorization in the existing owning modules. Dense tables
+and technical reports retain their established models and renderers.
+Headless consumers import presentation dependencies only when required.
+
+## Shared profile inspection and geographic presentation
+
+Metadata profiles contain field selectors and optional values.
+Consumers determine the operation. Image Health and Metadata
+Compliance share protected, bounded profile evaluation.
+
+Image Health profile checks are explicitly selected. Ordinary
+health scans remain independent of delivery requirements.
+Profile-dependent results must not enter the generic health cache.
+Incomplete coverage remains distinguishable from confirmed failure.
+
+GPS reduction uses the planner's geographic cell calculation for
+both coordinate generalization and map presentation. Rendering
+must not change the approved coordinates, target identities or
+publication plan. Unknown or unsupported location stores remain
+blocking when their safe removal cannot be established.
+
+## Desktop portability boundaries
+
+Shared Qt presentation uses existing PySide6 infrastructure.
+Platform-specific integration belongs at explicit boundaries.
+
+Desktop launchers, service menus, installer integration, protected
+source access and operating-system capabilities require independent
+qualification on each supported platform.
+
+Prefer Qt desktop services, standard paths, settings and native
+dialogs where they satisfy the operation's contract.
+
+Do not substitute ordinary file reads for protected inspection
+when a platform lacks an equivalent source-preservation guarantee.
+Unsupported safety capabilities must remain explicit.
+
+Retain operation-specific publication, identity validation,
+transaction handling and cancellation contracts independently
+of the platform's presentation layer.
+
+New UI helpers require demonstrated reuse. Extend the existing
+owner and remove superseded implementations when consolidating.

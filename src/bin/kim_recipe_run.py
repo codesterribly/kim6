@@ -1,5 +1,6 @@
 """Read-only confirmation, responsive batch inspection, and shared recipe property view."""
 
+from kim_ui import information_heading
 from kim_settings_file import execution_trace_origin
 _kimng_gui_trace_started = execution_trace_origin()
 
@@ -1241,10 +1242,7 @@ class RunRecipeDialog(QDialog):
             welcome_layout.addStretch(1)
 
             welcome_title = QLabel('Choose a Recipe to start')
-            font = welcome_title.font()
-            font.setBold(True)
-            font.setPointSize(font.pointSize() + 3)
-            welcome_title.setFont(font)
+            information_heading(welcome_title, increase=3)
             welcome_title.setAlignment(Qt.AlignCenter)
 
             welcome_description = QLabel(
@@ -1378,10 +1376,7 @@ class RunRecipeDialog(QDialog):
                 self.pick_files
             )
 
-            font = self.empty_add_images_button.font()
-            font.setBold(True)
-            font.setPointSize(font.pointSize() + 2)
-            self.empty_add_images_button.setFont(font)
+            information_heading(self.empty_add_images_button, increase=2)
 
             empty_layout.addWidget(
                 self.empty_add_images_button,
@@ -1541,7 +1536,9 @@ class RunRecipeDialog(QDialog):
             status_row.setContentsMargins(0, 0, 0, 0)
             status_row.setSpacing(10)
 
-            self.preflight_busy.setFixedWidth(220)
+            self.preflight_busy.setMaximumWidth(
+                self.fontMetrics().horizontalAdvance("M" * 22)
+            )
             status_row.addWidget(self.preflight_busy)
             status_row.addWidget(self.summary, 1)
 

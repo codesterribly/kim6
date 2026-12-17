@@ -211,43 +211,29 @@ def read_workflow_planning_preferences(*, env=None):
     }
 
 
-def read_active_privacy_profile(*, env=None):
-    """Resolve built-in and custom profiles through canonical validation."""
-    from kim_settings_dialog import (
-        decode_privacy_profiles,
-        privacy_profile_policy,
+
+
+
+def read_metadata_profile_document(*, env=None):
+    from kim_metadata_profiles import (
+        METADATA_PROFILE_KEY,
+        default_metadata_profile_document,
+        decode_metadata_profile_document,
+        encode_metadata_profile_document,
     )
 
     values = read_setting_values(
-        {"KIM_METADATA_PRIVACY_PROFILES": ""},
+        {
+            METADATA_PROFILE_KEY: encode_metadata_profile_document(
+                default_metadata_profile_document()
+            ),
+        },
         env=env,
     )
 
-    try:
-        document = decode_privacy_profiles(
-            values["KIM_METADATA_PRIVACY_PROFILES"]
-        )
-        active = document["active"]
-        strategy, fields = privacy_profile_policy(
-            document, active
-        )
-        additional = next(
-            (
-                tuple(item.get("additional_fields", ()))
-                for item in document["profiles"]
-                if item["name"] == active
-            ),
-            (),
-        )
-    except (ValueError, TypeError, KeyError, RecursionError):
-        return None
-
-    return {
-        "name": active,
-        "strategy": strategy,
-        "fields": tuple(fields),
-        "additional_fields": additional,
-    }
+    return decode_metadata_profile_document(
+        values[METADATA_PROFILE_KEY]
+    )
 
 
 def _read_execution_tracing_enabled(*, env=None):

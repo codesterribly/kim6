@@ -387,6 +387,8 @@ def tile_store():
 
 
 class TileMap(QWidget):
+    reduction_area = None
+
     position_changed = Signal(object)
 
     def __init__(self, parent=None, interactive=False, units='metric', persistent=True):
@@ -484,6 +486,31 @@ class TileMap(QWidget):
                     self.store.painted.add(key); debug_map('painted', tile=key, width=self.width(), height=self.height(), dpr=self.devicePixelRatioF())
             else:
                 painter.setPen(palette.color(QPalette.Midlight)); painter.drawRect(rect)
+        if self.reduction_area and self.selected is not None:
+            original, (south, west, north, east) = self.reduction_area
+            scale = 256 * 2 ** self.zoom
+            origin = world_point(self.selected, self.zoom)
+            dx = (origin.x() - self.centre.x() + scale/2) % scale - scale/2
+            offset = QPointF(self.width()/2 + dx - origin.x(),
+                             self.height()/2 - self.centre.y())
+            rect = QRectF(world_point((north, west), self.zoom) + offset,
+                          world_point((south, east), self.zoom) + offset)
+            painter.save()
+            accent = palette.color(QPalette.Highlight)
+            painter.setPen(QPen(accent, 2))
+            accent.setAlpha(45)
+            painter.setBrush(accent)
+            painter.drawRect(rect.normalized())
+            painter.setRenderHint(QPainter.Antialiasing)
+            marker = world_point(original, self.zoom) + offset
+            if marker.x() - rect.center().x() > scale/2:
+                marker.setX(marker.x() - scale)
+            elif marker.x() - rect.center().x() < -scale/2:
+                marker.setX(marker.x() + scale)
+            painter.setBrush(palette.brush(QPalette.Base))
+            painter.setPen(QPen(palette.color(QPalette.Text), 2))
+            painter.drawRect(QRectF(marker.x()-5, marker.y()-5, 10, 10))
+            painter.restore()
         if self.selected is not None:
             point = world_point(self.selected, self.zoom); scale = 256 * 2 ** self.zoom
             dx = (point.x() - self.centre.x() + scale / 2) % scale - scale / 2

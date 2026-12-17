@@ -514,7 +514,12 @@ def run_compression_review(
     canvases = []
     for name in ("Original", "Planned"):
         pane = QVBoxLayout()
-        pane.addWidget(QLabel(name))
+        from kim_ui import information_summary
+
+        heading = QLabel(name)
+        information_summary(heading)
+        pane.addWidget(heading)
+
         canvas = ImageCanvas(dialog)
         canvas.setAccessibleName(f"{name} compression preview")
         canvas.setMinimumHeight(145)
@@ -552,6 +557,8 @@ def run_compression_review(
 
     statistics = QLabel("Estimated size change: calculating…")
     statistics.setWordWrap(True)
+    from kim_ui import information_summary
+    information_summary(statistics)
     statistics.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Maximum)
     layout.addWidget(statistics)
 

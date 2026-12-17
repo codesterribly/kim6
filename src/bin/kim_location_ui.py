@@ -67,6 +67,16 @@ def height(value, units):
     return format(converted, '.1f') + (' ft' if units == 'imperial' else ' m')
 
 
+def grid_width_label(metres, units):
+    if units == "imperial" and metres >= 1000:
+        size = f"{metres / 1609.344:.2f} mi"
+    elif units == "metric" and metres >= 1000:
+        size = f"{metres / 1000:g} km"
+    else:
+        size = distance(metres, units)
+    return f"About {size} across"
+
+
 def distance(value, units):
     value = float(value)
     if units == 'imperial':
@@ -438,6 +448,9 @@ def operation_inspector_rows(entry, *, planned, inspecting, refreshing=False):
     info = entry.get('location_before')
     blocked = blocked_destination(entry, inspecting)
     if blocked:
+        if "Samsung:" in blocked and blocked.endswith(":MCCData"):
+            blocked = ("Samsung location data (MCCData) cannot be safely "
+                       "removed. No reduced copy can be created.")
         rows += [('Action', 'Skipped'), ('Reason', blocked), ('Output', 'No output created')]
         warning = inspection_warning(entry)
         if warning: rows.append(('Review', warning))
@@ -731,9 +744,8 @@ class LocationInspector(QWidget):
             self.location_state = QLabel("Select an image")
             self.location_state.setTextFormat(Qt.PlainText)
             self.location_state.setWordWrap(True)
-            state_font = self.location_state.font()
-            state_font.setBold(True)
-            self.location_state.setFont(state_font)
+            from kim_ui import information_value
+            information_value(self.location_state, increase=1)
             content.addWidget(self.location_state)
 
             metrics = QHBoxLayout()
@@ -847,7 +859,15 @@ class LocationInspector(QWidget):
                 value.setTextInteractionFlags(Qt.TextSelectableByMouse | Qt.TextSelectableByKeyboard)
                 value.setFocusPolicy(Qt.ClickFocus); value.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
             value.setAlignment(Qt.AlignLeft | Qt.AlignTop)
-            self.form.addRow(title + ':', value)
+            if self.visual_metrics:
+                from kim_ui import information_caption, information_value
+                caption = QLabel(title)
+                caption.setTextFormat(Qt.PlainText)
+                information_caption(caption)
+                information_value(value, increase=1)
+                self.form.addRow(caption, value)
+            else:
+                self.form.addRow(title + ':', value)
 
     def set_metadata(self, entry, units):
         sections = location_sections(entry, units, True) if entry else []

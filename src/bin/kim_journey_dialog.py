@@ -71,6 +71,7 @@ from kim_process import identity
 from kim_statistics import chronological_statistics
 from kim_location_ui import (
     preferred_units, position_text, height, distance,
+    LocationInspector, ElidedImageLabel, open_camera_map,
 )
 from kim_journey import (
     JourneyCollection,
@@ -212,27 +213,21 @@ class JourneyWindow(QMainWindow):
             ("failed", "Inspection failures"),
             ("excluded", "Excluded"),
         ):
-            panel = QFrame()
-            panel.setFrameShape(QFrame.StyledPanel)
+            from kim_ui import MetricTile
 
-            box = QVBoxLayout(panel)
-            box.setContentsMargins(8, 5, 8, 5)
-            box.setSpacing(2)
+            icons = {
+                "images": "view-list-images",
+                "mapped": "mark-location",
+                "unmapped": "globe",
+                "outside": "map-globe",
+                "failed": "dialog-warning",
+                "excluded": "list-remove",
+            }
 
-            value = QLabel("0")
-            font = value.font()
-            font.setBold(True)
-            font.setPointSizeF(font.pointSizeF() * 1.35)
-            value.setFont(font)
-            value.setAlignment(Qt.AlignCenter)
+            panel = MetricTile(label, icons[key])
+            panel.set_value("0")
 
-            caption = QLabel(label)
-            caption.setAlignment(Qt.AlignCenter)
-
-            box.addWidget(value)
-            box.addWidget(caption)
-
-            self.metrics[key] = value
+            self.metrics[key] = panel.value
             self.metric_panels.append(panel)
             metric_layout.addWidget(panel, 1)
 
@@ -308,10 +303,6 @@ class JourneyWindow(QMainWindow):
 
         preview_layout = QVBoxLayout(self.preview_panel)
         preview_layout.setContentsMargins(0, 0, 0, 0)
-
-        preview_heading = QLabel("Selected image")
-        preview_heading.setFont(heading_font)
-        preview_layout.addWidget(preview_heading)
 
         preview_layout.addWidget(self.build_preview(), 1)
 
@@ -452,18 +443,6 @@ class JourneyWindow(QMainWindow):
         row.addWidget(self.location_filter)
 
         row.addStretch()
-
-        self.connections = QCheckBox("Show capture connections")
-        self.connections.setToolTip(
-            "Show inferred straight-line connections between "
-            "UTC-qualified captures, not recorded travel routes."
-        )
-
-        self.connections.toggled.connect(
-            lambda enabled: self.map.set_connections(enabled)
-        )
-
-        row.addWidget(self.connections)
 
         for control in (
             self.camera_filter,
@@ -1264,22 +1243,111 @@ class JourneyWindow(QMainWindow):
             self.thumbnail_scheduler.schedule()
 
     def build_preview(self):
+        from PySide6.QtGui import QAction
+        from kim_metadata_gps_actions import (
+            configure_gps_location_button,
+            configure_gps_privacy_button,
+            gps_report_action_grid,
+        )
+
         panel = QWidget()
         layout = QVBoxLayout(panel)
         layout.setContentsMargins(0, 0, 0, 0)
 
+        splitter = QSplitter(Qt.Vertical)
+        splitter.setChildrenCollapsible(False)
+
+        photo_panel = QWidget()
+        photo_layout = QVBoxLayout(photo_panel)
+        photo_layout.setContentsMargins(0, 0, 0, 0)
+
         self.preview = PhotoPreview(self)
         self.preview.idle.connect(self.preview_idle)
-        layout.addWidget(self.preview, 1)
+        photo_layout.addWidget(self.preview, 1)
 
-        self.preview_info = QLabel()
-        self.preview_info.setWordWrap(True)
-        self.preview_info.setContentsMargins(6, 6, 6, 4)
-        self.preview_info.setTextFormat(Qt.PlainText)
-        self.preview_info.setTextInteractionFlags(
-            Qt.TextSelectableByMouse
+        self.selected_path = ElidedImageLabel()
+        font = self.selected_path.font()
+        font.setBold(True)
+        self.selected_path.setFont(font)
+        photo_layout.addWidget(self.selected_path)
+
+        self.gps_map_button = QPushButton(
+            QIcon.fromTheme("globe"), "Open in Browser"
         )
-        layout.addWidget(self.preview_info)
+        self.gps_map_button.clicked.connect(self.open_journey_coordinates)
+
+        self.gps_copy_button = QPushButton(
+            QIcon.fromTheme("edit-copy"), "Copy Coordinates"
+        )
+        self.gps_copy_button.clicked.connect(self.copy_journey_coordinates)
+
+        self.gps_edit_button = QPushButton()
+        configure_gps_location_button(self.gps_edit_button, False)
+        self.gps_edit_button.clicked.connect(
+            lambda: self.run_journey_gps("apply")
+        )
+
+        self.gps_reduce_action = QAction(
+            QIcon.fromTheme("mark-location"),
+            "Reduce GPS accuracy…", self,
+        )
+        self.gps_reduce_action.triggered.connect(
+            lambda: self.run_journey_gps("reduce")
+        )
+
+        self.gps_remove_action = QAction(
+            QIcon.fromTheme("edit-clear"),
+            "Remove GPS metadata…", self,
+        )
+        self.gps_remove_action.triggered.connect(
+            lambda: self.run_journey_gps("remove-gps")
+        )
+
+        self.gps_privacy_button = QPushButton()
+
+        configure_gps_privacy_button(
+            self.gps_privacy_button,
+            self.gps_reduce_action,
+            self.gps_remove_action,
+        )
+
+        action_group = gps_report_action_grid(
+            photo_panel,
+            self.gps_map_button,
+            self.gps_copy_button,
+            self.gps_edit_button,
+            self.gps_privacy_button,
+        )
+
+        photo_layout.addWidget(
+            action_group, 0, Qt.AlignHCenter
+        )
+
+        for control in (
+            self.gps_map_button,
+            self.gps_copy_button,
+            self.gps_edit_button,
+            self.gps_privacy_button,
+            self.gps_reduce_action,
+            self.gps_remove_action,
+        ):
+            control.setEnabled(False)
+
+        splitter.addWidget(photo_panel)
+
+        information = QWidget()
+        information_layout = QVBoxLayout(information)
+        information_layout.setContentsMargins(0, 0, 0, 0)
+
+        self.location_inspector = LocationInspector(
+            "Location information", self, visual_metrics=True
+        )
+
+        # Journey retains its existing inspection diagnostics, rather than
+        # introducing another full-metadata inspection.
+        self.location_inspector.metadata_button.hide()
+
+        information_layout.addWidget(self.location_inspector, 1)
 
         self.diagnostics_toggle = QToolButton()
         self.diagnostics_toggle.setCheckable(True)
@@ -1300,17 +1368,15 @@ class JourneyWindow(QMainWindow):
             self.toggle_diagnostics
         )
 
-        layout.addWidget(self.diagnostics_toggle)
-        layout.addWidget(self.diagnostics)
+        information_layout.addWidget(self.diagnostics_toggle)
+        information_layout.addWidget(self.diagnostics)
 
-        self.selected_path = QLabel()
-        self.selected_path.setContentsMargins(6, 0, 6, 4)
-        self.selected_path.setWordWrap(True)
-        self.selected_path.setTextFormat(Qt.PlainText)
-        self.selected_path.setTextInteractionFlags(
-            Qt.TextSelectableByMouse
-        )
-        layout.addWidget(self.selected_path)
+        splitter.addWidget(information)
+        splitter.setSizes([360, 240])
+        splitter.setStretchFactor(0, 1)
+        splitter.setStretchFactor(1, 1)
+
+        layout.addWidget(splitter, 1)
 
         return panel
 
@@ -1721,8 +1787,134 @@ class JourneyWindow(QMainWindow):
             and selected[0] in self.journey.points
         )
 
+        self.update_journey_gps_actions()
+
         if not self.updating:
             self.map.set_highlighted(selected)
+
+    def current_journey_observation(self):
+        if self.journey is None or self.closing:
+            return None
+
+        path = self.path_at(self.images.currentIndex())
+        return self.journey.observations.get(path)
+
+    def update_journey_gps_actions(self):
+        if not hasattr(self, "gps_edit_button"):
+            return
+
+        from kim_metadata_gps_actions import configure_gps_location_button
+
+        available = (
+            self.journey is not None
+            and self.worker is None
+            and not self.closing
+            and not getattr(self, "_gps_action_busy", False)
+        )
+
+        selected = self.selected_paths() if available else []
+
+        observations = [
+            self.journey.observations[path]
+            for path in selected
+            if path in self.journey.observations
+        ]
+
+        current = self.current_journey_observation()
+
+        has_position = bool(
+            available and current and not current.error
+            and current.values.get("position") is not None
+        )
+
+        editable = any(not item.error for item in observations)
+
+        has_selected_position = any(
+            not item.error
+            and item.values.get("position") is not None
+            for item in observations
+        )
+
+        configure_gps_location_button(
+            self.gps_edit_button, has_position
+        )
+
+        if len(selected) > 1:
+            self.gps_edit_button.setText("Add/Edit GPS locations…")
+
+        self.gps_edit_button.setEnabled(editable)
+        self.gps_map_button.setEnabled(has_position)
+        self.gps_copy_button.setEnabled(has_position)
+        self.gps_reduce_action.setEnabled(has_selected_position)
+        self.gps_remove_action.setEnabled(has_selected_position)
+        self.gps_privacy_button.setEnabled(has_selected_position)
+
+    def qualified_journey_position(self):
+        observation = self.current_journey_observation()
+
+        if (
+            observation is None
+            or observation.error
+            or not observation.is_current()
+        ):
+            return None
+
+        return observation.values.get("position")
+
+    def copy_journey_coordinates(self):
+        position = self.qualified_journey_position()
+
+        if position is not None:
+            QApplication.clipboard().setText(
+                ", ".join(repr(value) for value in position)
+            )
+
+    def open_journey_coordinates(self):
+        position = self.qualified_journey_position()
+
+        if position is not None:
+            open_camera_map(self, {
+                "position": position,
+                "categories": {"camera": {"issues": []}},
+            })
+
+    def run_journey_gps(self, operation):
+        from PySide6.QtWidgets import QMessageBox
+        from kim_location_dialog import run_location
+
+        paths = self.selected_paths()
+
+        if (
+            not paths or self.closing or self.worker is not None
+            or getattr(self, "_gps_action_busy", False)
+        ):
+            return
+
+        self._gps_action_busy = True
+        self.update_journey_gps_actions()
+
+        try:
+            if operation == "remove-gps":
+                from kim_metadata_workflow import remove_gps_from_images
+                remove_gps_from_images(paths)
+            else:
+                run_location(operation, ["--", *paths])
+
+        except (OSError, RuntimeError, ValueError) as exc:
+            QMessageBox.warning(self, "GPS location tools", str(exc))
+
+        finally:
+            self._gps_action_busy = False
+
+            if not self.closing:
+                self.update_journey_gps_actions()
+
+                if self.journey is not None and any(
+                    not self.journey.observations[path].is_current()
+                    for path in paths
+                    if path in self.journey.observations
+                ):
+                    self.begin_inspection()
 
     def focus_inventory_image(self, index):
         if (
@@ -1744,9 +1936,10 @@ class JourneyWindow(QMainWindow):
         path = self.path_at(index)
 
         self.preview.set_path(path)
-        self.selected_path.setText(path)
-        self.selected_path.setToolTip(path)
-        self.preview_info.clear()
+        self.selected_path.set_value(
+            Path(path).name if path else "", path
+        )
+        self.location_inspector.set_summary([])
         self.diagnostics.clear()
         self.diagnostics_toggle.hide()
         self.diagnostics.hide()
@@ -1759,43 +1952,67 @@ class JourneyWindow(QMainWindow):
         observation = self.journey.observations[path]
         values = observation.values
 
-        lines = [
-            camera_text(values),
-            values.get("capture_date", ""),
-            position_text(values.get("position")),
+        rows = [
+            ("GPS location", position_text(values.get("position"))),
         ]
 
+        if camera_text(values):
+            rows.append(("Camera", camera_text(values)))
+
+        if values.get("capture_date"):
+            rows.append(("Capture date", values["capture_date"]))
+
         place = ", ".join(
-            str(value)
-            for value in (
-                values.get("city"),
-                values.get("state"),
-                values.get("country_name")
-                or values.get("country"),
-            )
-            if value
+            str(values[key])
+            for key in ("city", "state")
+            if values.get(key)
         )
 
+        country = values.get("country_name") or values.get("country")
+
+        if country:
+            place = ", ".join(filter(None, (place, str(country))))
+
         if place:
-            lines.append(place)
+            rows.append(("Recorded location", place))
 
         if "altitude" in values:
-            lines.append(
-                "Altitude: " + height(
-                    values["altitude"], self.map.canvas.units
-                )
-            )
+            rows.append((
+                "Altitude",
+                height(values["altitude"], self.map.canvas.units),
+            ))
 
         bearing = qualified_camera_direction(observation)
 
         if bearing is not None:
             angle, reference = bearing
-            lines.append(
-                f"Camera direction: {angle:.1f}° {reference} north"
-            )
+            rows.append((
+                "Image direction",
+                f"{angle:.1f}° {reference} north",
+            ))
 
-        if values.get("gps_state") == "generalized":
-            lines.append("Reduced GPS precision")
+        state = values.get("gps_state")
+
+        if state == "generalized":
+            rows.append(("GPS precision", "Reduced"))
+
+        # Use the already-qualified observation, without another image
+        # metadata read or invention of missing location fields.
+        summary = {
+            "source": path,
+            "error": observation.error,
+            "location_before": {
+                "position": values.get("position"),
+                "categories": {
+                    "camera": {
+                        "issues": ["Conflicting coordinates"]
+                            if state == "conflict" else [],
+                    },
+                },
+            } if state != "unavailable" else None,
+        }
+
+        self.location_inspector.set_summary(rows, summary)
 
         messages = list(observation.warnings)
 
@@ -1812,13 +2029,6 @@ class JourneyWindow(QMainWindow):
                 self.diagnostics_toggle.isChecked()
             )
 
-        self.preview_info.setText(
-            "\n".join(line for line in lines if line)
-        )
-
-        self.preview_info.setToolTip(
-            "\n".join(observation.warnings)
-        )
 
         if path in self.timeline_indexes:
             self.timeline.blockSignals(True)

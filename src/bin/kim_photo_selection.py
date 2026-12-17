@@ -942,6 +942,18 @@ class PhotoPreview(QWidget):
 
 
 
+class StatusIconDelegate(QStyledItemDelegate):
+    """Keep status decorations proportional to the active desktop font."""
+
+    def initStyleOption(self, option, index):
+        super().initStyleOption(option, index)
+        size = min(
+            option.fontMetrics.height(),
+            self.parent().style().pixelMetric(QStyle.PM_SmallIconSize),
+        )
+        option.decorationSize = QSize(size, size)
+
+
 class ImageList(QWidget):
     """Shared two-column GPS image inventory, keyed by source path."""
 
@@ -991,6 +1003,9 @@ class ImageList(QWidget):
         )
 
         self.table.setIconSize(QSize(48, 36))
+        self.table.setItemDelegateForColumn(
+            1, StatusIconDelegate(self.table)
+        )
         self.table.setTextElideMode(Qt.ElideMiddle)
         self.table.setWordWrap(False)
         self.table.setShowGrid(False)
@@ -1225,7 +1240,9 @@ class ImageList(QWidget):
                 status = QTableWidgetItem(state)
                 status.setToolTip(tooltip)
 
-                if row.get('blocked'):
+                if row.get('status_icon'):
+                    status.setIcon(QIcon.fromTheme(row['status_icon']))
+                elif row.get('blocked'):
                     status.setBackground(
                         self.palette().brush(
                             QPalette.AlternateBase

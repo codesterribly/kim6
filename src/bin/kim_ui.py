@@ -37,69 +37,152 @@ HELP = {
 }
 
 
-class MetricTile(QWidget):
-    """Compact theme-aware presentation of a primary value."""
+def information_panel(widget, *, compact=False):
+    """Shared palette-aware surface for read-only information."""
+    widget.setAttribute(Qt.WA_StyledBackground, True)
 
-    def __init__(self, title, icon_name, parent=None):
+    if not widget.objectName():
+        widget.setObjectName("kimngInformationPanel")
+
+    padding = "padding: 6px 9px;" if compact else ""
+
+    widget.setStyleSheet(
+        "#" + widget.objectName() + " {"
+        " background-color: palette(alternate-base);"
+        " border: 1px solid palette(midlight);"
+        " border-radius: 6px;"
+        + padding + "}"
+    )
+
+    return widget
+
+
+def information_caption(label):
+    """Use secondary emphasis for field names."""
+    from PySide6.QtGui import QPalette
+
+    font = label.font()
+    font.setBold(False)
+    label.setFont(font)
+    label.setForegroundRole(QPalette.PlaceholderText)
+    return label
+
+
+def information_value(label, *, increase=2):
+    """Emphasize a selectable value while respecting the desktop font."""
+    from PySide6.QtGui import QFont
+
+    font = label.font()
+
+    if font.pointSizeF() > 0:
+        font.setPointSizeF(font.pointSizeF() + increase)
+    elif font.pixelSize() > 0:
+        font.setPixelSize(font.pixelSize() + increase)
+
+    font.setWeight(QFont.Weight.DemiBold)
+    label.setFont(font)
+
+    return label
+
+
+def information_summary(label, *, increase=1):
+    """Compact single-value card for existing read-only labels."""
+    information_panel(label, compact=True)
+    information_value(label, increase=increase)
+    return label
+
+
+def group_filter_button(title, callback, parent=None):
+    """Native keyboard-accessible filter action."""
+    from PySide6.QtGui import QIcon
+    from PySide6.QtWidgets import QToolButton, QStyle
+
+    button = QToolButton(parent)
+    button.setAutoRaise(True)
+    button.setFocusPolicy(Qt.StrongFocus)
+    button.setIcon(QIcon.fromTheme(
+        "view-filter",
+        button.style().standardIcon(QStyle.SP_ArrowRight),
+    ))
+    button.setToolTip(title)
+    button.setAccessibleName(title)
+    button.clicked.connect(lambda checked=False: callback())
+    return button
+
+
+def information_heading(widget, *, increase=1):
+    """Use the desktop font for headings and emphasized controls."""
+    return information_value(widget, increase=increase)
+
+
+def information_warning(label):
+    """Readable validation feedback using the active desktop palette."""
+    from PySide6.QtGui import QPalette
+
+    label.setForegroundRole(QPalette.WindowText)
+    label.setWordWrap(True)
+    information_value(label, increase=0)
+    return label
+
+
+class MetricTile(QWidget):
+    """Compact shared heading, optional icon and selectable value."""
+
+    def __init__(self, title, icon_name="", parent=None, *, action=None):
         super().__init__(parent)
 
         from PySide6.QtGui import QIcon
-        from PySide6.QtWidgets import QSizePolicy
+        from PySide6.QtWidgets import QGridLayout, QSizePolicy, QStyle
 
         self.setObjectName("kimngMetricTile")
-        self.setAttribute(Qt.WA_StyledBackground, True)
-        self.setSizePolicy(
-            QSizePolicy.Expanding, QSizePolicy.Preferred
-        )
+        information_panel(self)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
 
-        self.setStyleSheet(
-            "QWidget#kimngMetricTile {"
-            " background: palette(base);"
-            " border: 1px solid palette(mid);"
-            " border-radius: 6px;"
-            "}"
-        )
+        layout = QGridLayout(self)
+        layout.setContentsMargins(12, 9, 12, 10)
+        layout.setHorizontalSpacing(6)
+        layout.setVerticalSpacing(4)
+        layout.setColumnStretch(1, 1)
 
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(12, 10, 12, 10)
-        layout.setSpacing(5)
+        self.icon = QLabel()
+        self.icon.setVisible(False)
+        layout.addWidget(self.icon, 0, 0, Qt.AlignVCenter)
 
-        heading = QHBoxLayout()
-        heading.setSpacing(6)
+        if icon_name:
+            icon = QIcon.fromTheme(icon_name)
+            if not icon.isNull():
+                size = self.style().pixelMetric(QStyle.PM_SmallIconSize)
+                self.icon.setPixmap(icon.pixmap(size, size))
+                self.icon.setVisible(True)
 
-        icon = QLabel()
-        icon.setPixmap(
-            QIcon.fromTheme(icon_name).pixmap(20, 20)
-        )
-        caption = QLabel(title)
-        caption.setTextFormat(Qt.PlainText)
-        heading.addWidget(icon)
-        heading.addWidget(caption, 1)
-        layout.addLayout(heading)
+        self.caption = QLabel(title)
+        self.caption.setTextFormat(Qt.PlainText)
+        self.caption.setWordWrap(True)
+        self.caption.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
+        information_caption(self.caption)
+        layout.addWidget(self.caption, 0, 1)
+
+        if action is not None:
+            self.filter_button = group_filter_button(
+                "Show matching images: " + title, action, self
+            )
+            layout.addWidget(self.filter_button, 0, 2)
 
         self.value = QLabel()
         self.value.setTextFormat(Qt.PlainText)
         self.value.setWordWrap(True)
         self.value.setTextInteractionFlags(
-            Qt.TextSelectableByMouse
-            | Qt.TextSelectableByKeyboard
+            Qt.TextSelectableByMouse | Qt.TextSelectableByKeyboard
         )
-
-        font = self.value.font()
-        font.setBold(True)
-        if font.pointSizeF() > 0:
-            font.setPointSizeF(font.pointSizeF() * 1.4)
-        elif font.pixelSize() > 0:
-            font.setPixelSize(round(font.pixelSize() * 1.4))
-
-        self.value.setFont(font)
         self.value.setAccessibleName(title)
         self.value.setSizePolicy(
             QSizePolicy.Ignored, QSizePolicy.Preferred
         )
         self.value.setAlignment(Qt.AlignLeft | Qt.AlignTop)
-        self.value.setContentsMargins(26, 0, 0, 0)
-        layout.addWidget(self.value, 1)
+        information_value(self.value)
+
+        layout.addWidget(self.value, 1, 1, 1, 2)
+        layout.setRowStretch(1, 1)
 
     def set_value(self, value):
         self.value.setText(str(value))

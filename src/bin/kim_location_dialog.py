@@ -154,17 +154,29 @@ class LocationDialog(QDialog):
         self.images_heading = QLabel('Images' if kind == 'report' else 'Images to update')
         heading_font = self.images_heading.font(); heading_font.setBold(True); self.images_heading.setFont(heading_font)
         side_layout.addWidget(self.images_heading)
-        if kind != 'report': side_layout.addWidget(self.summary)
+        if kind == 'reduce':
+            self.summary.setSizePolicy(
+                QSizePolicy.Preferred, QSizePolicy.Maximum
+            )
+            control_layout.addWidget(self.summary)
+        elif kind != 'report':
+            side_layout.addWidget(self.summary)
         self.image_list = ImageList(
             self, multiple=kind == 'report'
         )
+        if kind == 'reduce':
+            self.image_list.table.horizontalHeaderItem(1).setText('Status')
+            for label in self.image_list.controls.findChildren(QLabel):
+                if label.buddy() is self.image_list.controls.status:
+                    label.setText('Status:')
+                    break
         self.inspector = LocationInspector(
             'Location information' if kind == 'report'
-            else 'Selected destination',
+            else 'Proposed changes' if kind == 'reduce' else 'Selected destination',
             self,
             visual_metrics=kind == 'report',
         )
-        if kind == 'report':
+        if kind in ('report', 'reduce'):
             side_layout.addWidget(self.image_list, 1)
         else:
             self.destination_splitter = QSplitter(Qt.Vertical); self.destination_splitter.setChildrenCollapsible(False)
@@ -188,7 +200,7 @@ class LocationDialog(QDialog):
         self.photo_stack.addWidget(photo_content); photo_container.addWidget(self.photo_stack, 1)
         self.visual_role = self.label('GPS source image' if self.uses_reference() else 'Selected image')
         self.visual_role.setFont(heading_font); photo_layout.addWidget(self.visual_role)
-        self.visual_role.setVisible(kind != 'report')
+        self.visual_role.setVisible(kind not in ('report', 'reduce'))
         self.photo_preview = PhotoPreview(self); photo_layout.addWidget(self.photo_preview, 1)
         self.selected_image = self.label('Select an image'); self.selected_image.setFont(heading_font); photo_layout.addWidget(self.selected_image)
         self.selected_location = self.label(''); photo_layout.addWidget(self.selected_location)
@@ -200,6 +212,7 @@ class LocationDialog(QDialog):
         self.report_map.setEnabled(False); self.report_map.clicked.connect(self.map_selected_coordinates); action_row.addWidget(self.report_map)
 
         self.report_edit_handler = None
+        self.report_allow_reduction = False
         self.report_edit_busy = False
         self.report_edit = None
         self.report_reduce = None
@@ -251,60 +264,22 @@ class LocationDialog(QDialog):
                 'reportGpsPrivacy'
             )
 
-            privacy_menu = QMenu(self.report_privacy)
-            privacy_menu.setToolTipsVisible(True)
-            privacy_menu.addAction(self.report_reduce)
-            privacy_menu.addAction(self.report_remove_gps)
+            from kim_metadata_gps_actions import (
+                configure_gps_privacy_button,
+                gps_report_action_grid,
+            )
 
-            self.report_privacy.setMenu(privacy_menu)
+            configure_gps_privacy_button(
+                self.report_privacy,
+                self.report_reduce,
+                self.report_remove_gps,
+            )
+
             self.report_privacy.setEnabled(False)
 
-            action_group = QWidget()
-            actions = QGridLayout(action_group)
-            actions.setContentsMargins(8, 6, 8, 6)
-            actions.setHorizontalSpacing(12)
-            actions.setVerticalSpacing(6)
-
-            columns = (
-                (self.report_map, self.report_copy),
-                (self.report_edit, self.report_privacy),
-            )
-
-            buttons = tuple(
-                button
-                for column in columns
-                for button in column
-            )
-
-            for button in buttons:
-                button.setIconSize(QSize(18, 18))
-                button.ensurePolished()
-
-            width = max(
-                max(
-                    button.sizeHint().width()
-                    for button in buttons
-                ),
-                self.report_edit.fontMetrics().horizontalAdvance(
-                    'Add/Edit GPS locations…'
-                ) + 48,
-            )
-
-            height = max(
-                max(
-                    button.sizeHint().height()
-                    for button in buttons
-                ),
-                self.report_edit.fontMetrics().height() + 12,
-            )
-
-            for column, column_buttons in enumerate(columns):
-                for row, button in enumerate(column_buttons):
-                    button.setFixedSize(width, height)
-                    actions.addWidget(button, row, column)
-
-            action_group.setSizePolicy(
-                QSizePolicy.Fixed, QSizePolicy.Fixed
+            action_group = gps_report_action_grid(
+                photo_panel, self.report_map, self.report_copy,
+                self.report_edit, self.report_privacy,
             )
 
             photo_layout.addWidget(
@@ -324,15 +299,17 @@ class LocationDialog(QDialog):
         self.copy_altitude.setToolTip('Unchecked: remove destination altitude. Checked: copy the GPS source altitude with its recorded height reference.')
         self.copy_direction.setToolTip('Unchecked: remove destination direction. Checked: copy the GPS source’s recorded direction and its north reference.')
         photo_layout.addWidget(self.reference_options); self.reference_options.hide()
-        if kind == 'report':
-            self.photo_stack.addWidget(self.inspector); self.photo_stack.setSizes([360, 240])
-            self.photo_stack.setStretchFactor(0, 1); self.photo_stack.setStretchFactor(1, 1)
+        if kind in ('report', 'reduce'):
+            self.photo_stack.addWidget(self.inspector)
+            self.photo_stack.setSizes([360, 240])
+            self.photo_stack.setStretchFactor(0, 3 if kind == 'reduce' else 1)
+            self.photo_stack.setStretchFactor(1, 2 if kind == 'reduce' else 1)
         self.photo_panel = photo_panel; self.visual_splitter.addWidget(photo_panel)
         map_panel = QWidget(); map_panel.setMinimumWidth(0)
         map_layout = QVBoxLayout(map_panel); map_layout.setContentsMargins(0, 0, 0, 0)
         self.map_heading = QLabel('GPS source location' if self.uses_reference() else 'GPS Location')
         self.map_heading.setFont(heading_font); map_layout.addWidget(self.map_heading)
-        self.map_heading.setVisible(kind != 'report')
+        self.map_heading.setVisible(kind not in ('report', 'reduce'))
         self.map_subject = QComboBox(); self.map_subject.addItem('Original GPS location', 'existing'); self.map_subject.addItem('New GPS location', 'proposed')
         self.map_subject.setCurrentIndex(1 if kind == 'reduce' else 0)
         self.map_subject.currentIndexChanged.connect(self.update_visual); map_layout.addWidget(self.map_subject); self.map_subject.hide()
@@ -341,6 +318,16 @@ class LocationDialog(QDialog):
             self.location_map.position_changed.connect(
                 self.select_inline_map_point
             )
+        if kind == 'reduce':
+            self.reduction_legend = self.label(
+                "Square: original location. Crosshair: proposed grid center."
+            )
+            self.reduction_legend.setSizePolicy(
+                QSizePolicy.Preferred, QSizePolicy.Maximum
+            )
+            self.reduction_legend.hide()
+            map_layout.addWidget(self.reduction_legend)
+
         map_layout.addWidget(self.location_map, 1)
         self.map_panel = map_panel; self.visual_splitter.addWidget(map_panel); self.visual_splitter.setSizes([420, 420])
         visual_host = QWidget(); visual_host.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Expanding)
@@ -481,25 +468,34 @@ class LocationDialog(QDialog):
         self.setTabOrder(self.location_map.online, self.location_map.canvas)
         self.unit_choice.currentIndexChanged.connect(self.change_units)
 
-        if kind == 'report':
-            from PySide6.QtCore import QSettings
+        if kind in ('report', 'reduce'):
+            from PySide6.QtCore import QSettings, QSize
             from kim_review_ui import (
                 restore_splitter, remember_dialog_size,
             )
 
-            self.viewer_settings = QSettings(
-                'KIMng', 'GPSViewerLayout'
-            )
+            layout_key = 'GPSViewerLayout' if kind == 'report' else 'GPSReductionLayout'
+            self.viewer_settings = QSettings('KIMng', layout_key)
+            if kind == 'reduce':
+                self.setWindowTitle('KIMng - Reduce GPS accuracy - Review Changes')
+                self.title_label.setText('Reduce GPS accuracy')
+                restore_splitter(
+                    self.photo_stack, self.viewer_settings,
+                    'photoSplitter', [420, 230]
+                )
+                self.finished.connect(lambda *_: self.viewer_settings.setValue(
+                    'photoSplitter', self.photo_stack.sizes()
+                ))
 
             remember_dialog_size(
-                self, 'GPSViewerLayout', self.size()
+                self, layout_key, self.size() if kind == 'report' else QSize(1420, 900)
             )
 
             restore_splitter(
                 self.main_splitter,
                 self.viewer_settings,
                 'mainSplitter',
-                [230, 770],
+                [230, 770] if kind == 'report' else [320, 680],
             )
 
             restore_splitter(
@@ -826,7 +822,8 @@ class LocationDialog(QDialog):
         layout.setSpacing(5)
 
         row = QHBoxLayout()
-        row.addWidget(QLabel('Reduce GPS precision to:'))
+        grid_label = QLabel('&Grid size:')
+        row.addWidget(grid_label)
 
         self.grid = QComboBox()
 
@@ -837,23 +834,40 @@ class LocationDialog(QDialog):
         self.update_grid_labels()
         self.grid.currentIndexChanged.connect(self.schedule_plan)
 
-        row.addWidget(self.grid, 1)
-        layout.addLayout(row)
-
+        grid_label.setBuddy(self.grid)
+        self.grid.setSizeAdjustPolicy(QComboBox.AdjustToContents)
+        row.addWidget(self.grid)
         note = self.label(
-            'Exact coordinates are replaced by the grid center; '
-            'structured place names are removed.'
+            "Structured place names are removed. "
+            "Captions may still reveal the location."
         )
         note.setSizePolicy(
-            QSizePolicy.Preferred,
-            QSizePolicy.Maximum,
+            QSizePolicy.Expanding, QSizePolicy.Maximum
         )
+        row.addWidget(note, 1)
+        layout.addLayout(row)
 
-        layout.addWidget(note)
-
+        from kim_ui import MetricTile
+        metrics = QHBoxLayout()
+        self.reduction_tiles = []
+        for title, icon in (
+            ("Images", "view-list-images"),
+            ("Ready", "dialog-ok"),
+            ("Unchanged", "dialog-information"),
+            ("Blocked", "dialog-warning"),
+        ):
+            tile = MetricTile(title, icon)
+            tile.set_value("…")
+            metrics.addWidget(tile, 1)
+            self.reduction_tiles.append(tile)
+        layout.addLayout(metrics)
 
     def update_grid_labels(self):
-        for index in range(self.grid.count()): self.grid.setItemText(index, 'About ' + distance(self.grid.itemData(index), self.units) + ' across')
+        from kim_location_ui import grid_width_label
+        for index in range(self.grid.count()):
+            self.grid.setItemText(
+                index, grid_width_label(self.grid.itemData(index), self.units)
+            )
 
     def toggle_sync_fields(self, enabled):
         for field in self.sync_fields: field.setEnabled(enabled)
@@ -1216,6 +1230,13 @@ class LocationDialog(QDialog):
         self.schedule_plan()
 
     def schedule_plan(self, *_):
+        if hasattr(self, 'reduction_tiles') and hasattr(self, 'location_map'):
+            self.location_map.canvas.reduction_area = None
+            self.location_map.canvas.update()
+            if hasattr(self, 'reduction_legend'):
+                self.reduction_legend.hide()
+            for tile in self.reduction_tiles:
+                tile.set_value("…")
         if self.proposal_only:
             if self.closing or not hasattr(self, 'timer'): return
             self.proposal = None; self.apply_button.setEnabled(False)
@@ -1447,13 +1468,14 @@ class LocationDialog(QDialog):
         except (ValueError, OSError) as exc:
             QMessageBox.information(self, 'Copy coordinates', str(exc)); return
 
-    def set_report_edit_handler(self, handler):
+    def set_report_edit_handler(self, handler, *, allow_reduction=False):
         """Route report editing through the originating application."""
         if self.kind != 'report':
             raise ValueError('Editing callbacks belong to GPS reports.')
         if not callable(handler):
             raise TypeError('A GPS editing callback is required.')
         self.report_edit_handler = handler
+        self.report_allow_reduction = allow_reduction
         self.refresh_report_edit_action()
 
     def report_edit_target(self):
@@ -1559,9 +1581,12 @@ class LocationDialog(QDialog):
         ):
             return [], 'Wait for GPS inspection.'
 
-        if reduce and self.report_edit_handler is not None:
+        if (
+            reduce and self.report_edit_handler is not None
+            and not self.report_allow_reduction
+        ):
             return [], (
-                'GPS reduction is available in the standalone viewer.'
+                'Open GPS Browser outside the metadata editor to reduce accuracy.'
             )
 
         paths = self.report_selected_targets()
@@ -2034,7 +2059,23 @@ class LocationDialog(QDialog):
                 [caption, camera_status(info), *gps_summary_changes(entry)]
             ))
             if entry.get('error'): details.append(entry['error'])
+            if self.kind == 'reduce':
+                if blocked:
+                    caption = 'Blocked'
+                elif not self.plan or inspecting:
+                    caption = 'Inspecting'
+                else:
+                    caption = {'change': 'Ready', 'skip': 'Unchanged'}.get(
+                        entry.get('status'), 'Blocked'
+                    )
             rows.append(dict(source=entry['source'], caption=caption, details='\n'.join(details), blocked=blocked))
+            if self.kind == 'reduce':
+                rows[-1]['status_icon'] = {
+                    'Ready': 'dialog-ok',
+                    'Blocked': 'dialog-warning',
+                    'Unchanged': 'dialog-information',
+                    'Inspecting': 'view-refresh',
+                }.get(caption, '')
         self.image_list.set_entries(rows)
         for path, icon in self.thumbnail_icons.items(): self.image_list.set_thumbnail(path, icon)
         heading = 'Images' if self.kind == 'report' else 'Select a GPS source image' if self.uses_reference() and not self.reference else 'Images to update'
@@ -2060,7 +2101,33 @@ class LocationDialog(QDialog):
                 lines = ['Ready to update: ' + images(ready), 'No changes needed: ' + images(matching)]
             lines.append('Blocked / unsupported: ' + images(blocked_count))
             if self.uses_reference() and self.reference: lines.append('GPS source unchanged')
-            self.summary.setText('\n'.join(lines))
+            if self.kind == 'reduce':
+                for tile, number in zip(self.reduction_tiles, (
+                    len(rows), ready, matching, blocked_count
+                )):
+                    tile.set_value(f'{number:,}' if self.plan else '…')
+                if self.plan:
+                    has_errors = any(
+                        entry.get('status') == 'error'
+                        for entry in self.plan['entries']
+                    )
+                    if has_errors:
+                        self.summary.setText(
+                            'Apply changes is unavailable while this review contains '
+                            'errors. Select a blocked image to see the reason.'
+                        )
+                    elif blocked_count:
+                        self.summary.setText(
+                            'Select a blocked image to see why it cannot be processed.'
+                        )
+                    elif ready:
+                        self.summary.setText(
+                            f'{ready:,} image{"s" if ready != 1 else ""} ready to update.'
+                        )
+                    else:
+                        self.summary.setText('No GPS changes required.')
+            else:
+                self.summary.setText('\n'.join(lines))
         self.start_thumbnails()
 
     def validate_thumbnail(self, path):
@@ -2593,6 +2660,25 @@ class LocationDialog(QDialog):
         else:
             self.location_map.set_position(position, empty)
 
+        if self.kind == 'reduce':
+            from kim_location import generalize
+            canvas = self.location_map.canvas
+            area = None
+            if (approved and info and info.get('position') is not None
+                    and not entry.get('error') and not self.worker
+                    and not self.timer.isActive()
+                    and self.plan['config'].get('grid') == self.grid.currentData()):
+                original = tuple(info['position'])
+                area = (original, generalize(original, self.grid.currentData(), bounds=True))
+            if area != canvas.reduction_area:
+                canvas.reduction_area = area
+                if area and canvas.selected is not None:
+                    import math
+                    width = (area[1][3] - area[1][1]) / 360
+                    pixels = max(100, min(canvas.width(), canvas.height()) * .65)
+                    zoom = max(1, min(19, int(math.log2(pixels / (256 * width)))))
+                    canvas.zoom_by(zoom - canvas.zoom)
+                canvas.update()
         self.location_map.update_status()
 
         if reference:
@@ -2604,6 +2690,11 @@ class LocationDialog(QDialog):
                         if optional_gps(data['raw'], name, low, high) is None: limitations.append(label + ' is not recorded in the GPS source.')
                     except ValueError as exc: limitations.append(label + ': ' + str(exc))
             self.candidate_help.setText('\n'.join(limitations) if limitations else self.reference_instruction())
+
+        if hasattr(self, 'reduction_legend'):
+            self.reduction_legend.setVisible(
+                self.location_map.canvas.reduction_area is not None
+            )
 
     def visual_idle(self):
         if self.closing: self.finish_close_when_idle()

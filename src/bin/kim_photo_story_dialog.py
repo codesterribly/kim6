@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """In-memory chronological Photo Story editor."""
 
+from kim_review_ui import remember_dialog_size, restore_splitter
+from kim_ui import information_heading, information_caption
 from kim_settings_file import execution_trace_origin
 _kimng_gui_trace_started = execution_trace_origin()
 
@@ -118,6 +120,15 @@ class StorySequence:
 class StoryRowDelegate(QStyledItemDelegate):
     """Paint compact editorial rows without creating one widget per element."""
 
+    def sizeHint(self, option, index):
+        size = super().sizeHint(option, index)
+        size.setHeight(max(
+            option.fontMetrics.lineSpacing() * 3 + 16,
+            option.decorationSize.height() + 16,
+            78,
+        ))
+        return size
+
     def paint(self, painter, option, index):
         styled = QStyleOptionViewItem(option)
         self.initStyleOption(styled, index)
@@ -144,30 +155,35 @@ class StoryRowDelegate(QStyledItemDelegate):
 
         text_left = rect.left() + 52
         tag_font = QFont(option.font)
-        tag_font.setPointSize(max(7, tag_font.pointSize() - 2))
+        if tag_font.pointSizeF() > 0:
+            tag_font.setPointSizeF(max(7, tag_font.pointSizeF() - 1))
         tag_font.setBold(True)
         painter.save()
         painter.setFont(tag_font)
         painter.setPen(secondary)
         kind_label = {"image": "IMAGE", "heading": "HEADING", "text": "TEXT"}.get(kind, "")
-        painter.drawText(text_left, rect.top() + 12, kind_label)
+        line = max(1, rect.height() // 3)
+        tag_rect = QRect(text_left, rect.top(),
+                         max(1, rect.right() - text_left), line)
+        painter.drawText(tag_rect, Qt.AlignLeft | Qt.AlignVCenter, kind_label)
 
         primary_font = QFont(option.font)
         primary_font.setBold(True)
         painter.setFont(primary_font)
         painter.setPen(primary)
         title = index.data(Qt.DisplayRole) or ""
-        primary_rect = rect.adjusted(52, 15, -2, -22)
+        primary_rect = tag_rect.translated(0, line)
         painter.drawText(primary_rect, Qt.AlignLeft | Qt.AlignVCenter,
                          painter.fontMetrics().elidedText(
                              title, Qt.ElideRight, primary_rect.width()))
 
         secondary_font = QFont(option.font)
-        secondary_font.setPointSize(max(8, secondary_font.pointSize() - 1))
+        if secondary_font.pointSizeF() > 0:
+            secondary_font.setPointSizeF(max(8, secondary_font.pointSizeF() - 1))
         painter.setFont(secondary_font)
         painter.setPen(secondary)
         detail = index.data(Qt.UserRole) or ""
-        detail_rect = rect.adjusted(52, 39, -2, -1)
+        detail_rect = tag_rect.translated(0, 2 * line)
         painter.drawText(detail_rect, Qt.AlignLeft | Qt.AlignVCenter,
                          painter.fontMetrics().elidedText(
                              detail, Qt.ElideMiddle if kind == "image" else Qt.ElideRight,
@@ -295,7 +311,6 @@ class StorySequenceView(QWidget):
             item.setData(SOURCE_ROLE, path)
             item.setData(Qt.UserRole, Path(path).name)
             item.setIcon(self._icon("image-x-generic", QStyle.SP_FileIcon))
-            item.setSizeHint(QSize(100, 78))
             self.list.addItem(item)
             added.append(element.id)
         if added:
@@ -320,7 +335,6 @@ class StorySequenceView(QWidget):
         item.setData(KIND_ROLE, "heading")
         item.setData(Qt.UserRole, "Use a short section title")
         item.setIcon(self._icon("format-text-bold", QStyle.SP_FileDialogDetailedView))
-        item.setSizeHint(QSize(100, 78))
         row = self.sequence.index_of(element.id)
         self.list.insertItem(row, item)
         self._refresh_item(element.id)
@@ -337,7 +351,6 @@ class StorySequenceView(QWidget):
         item.setData(KIND_ROLE, "text")
         item.setData(Qt.UserRole, "Add a narrative passage")
         item.setIcon(self._icon("insert-text", QStyle.SP_FileDialogContentsView))
-        item.setSizeHint(QSize(100, 78))
         self.list.insertItem(self.sequence.index_of(element.id), item)
         self._refresh_item(element.id)
         self._select_id(element.id)
@@ -449,7 +462,6 @@ class StorySequenceView(QWidget):
             item.setIcon(self._icon("insert-text", QStyle.SP_FileDialogContentsView))
             item.setToolTip(element.text or "Empty text passage")
         item.setData(KIND_ROLE, element.kind)
-        item.setSizeHint(QSize(100, 78))
 
     def _update_controls(self):
         count = len(self.sequence.elements)
@@ -565,7 +577,7 @@ class StoryTextEdit(QPlainTextEdit):
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         self.setLineWrapMode(QPlainTextEdit.WidgetWidth)
         self.setTabChangesFocus(True)
-        self.setStyleSheet("font-size: 14px; padding: 8px;")
+        self.document().setDocumentMargin(8)
         self.textChanged.connect(self.fit_content)
         self.fit_content()
 
@@ -614,7 +626,7 @@ class StoryCanvasBlock(QFrame):
         layout.setSpacing(10)
         header = QHBoxLayout()
         kind_label = QLabel({"image": "IMAGE", "heading": "SECTION", "text": "PASSAGE"}[element.kind])
-        kind_label.setStyleSheet("font-size: 10px; font-weight: 750; letter-spacing: 1px; color: palette(mid);")
+        information_heading(kind_label, increase=0)
         header.addWidget(kind_label)
         header.addStretch(1)
         self.source_label = None
@@ -622,7 +634,7 @@ class StoryCanvasBlock(QFrame):
             self.source_label = QLabel(Path(element.source).name)
             self.source_label.setToolTip(element.source)
             self.source_label.setTextInteractionFlags(Qt.TextSelectableByMouse)
-            self.source_label.setStyleSheet("font-size: 12px; color: palette(mid);")
+            information_caption(self.source_label)
             header.addWidget(self.source_label)
         layout.addLayout(header)
 
@@ -658,7 +670,7 @@ class StoryCanvasBlock(QFrame):
 
 
             description_label = QLabel("Description")
-            description_label.setStyleSheet("font-weight: 650;")
+            information_heading(description_label, increase=0)
             layout.addWidget(description_label)
             self.description_editor = StoryTextEdit(
                 "Write the story behind this image. Add paragraphs as needed.", minimum=96)
@@ -708,7 +720,7 @@ class StoryCanvasBlock(QFrame):
             self.heading_editor = QLineEdit(element.heading)
             self.heading_editor.setPlaceholderText("Untitled section heading")
             self.heading_editor.setAccessibleName("Section heading")
-            self.heading_editor.setStyleSheet("font-size: 21px; font-weight: 650; padding: 8px;")
+            information_heading(self.heading_editor, increase=3)
             layout.addWidget(self.heading_editor)
             self.heading_editor.textChanged.connect(
                 lambda value: self.content_changed.emit(self.element_id, "heading", value))
@@ -788,8 +800,9 @@ class CollectionManagerDialog(QDialog):
         self.editor = editor
         self.setWindowTitle("KIMng - Manage sections")
         self.setWindowModality(Qt.WindowModal)
-        self.resize(850, 600)
-        self.setMinimumSize(680, 500)
+        remember_dialog_size(
+            self, "StoryCollectionManager", QSize(850, 600)
+        )
 
         outer = QVBoxLayout(self)
         self.sections_explanation = QLabel()
@@ -871,6 +884,7 @@ class CollectionManagerDialog(QDialog):
         body.addLayout(details, 2)
 
         buttons = QDialogButtonBox(QDialogButtonBox.Close)
+        style_button_box(buttons)
         buttons.rejected.connect(self.close)
         outer.addWidget(buttons)
 
@@ -1088,8 +1102,9 @@ class GalleryBrandingDialog(QDialog):
         self.editor = editor
         self.setWindowTitle("KIMng - Gallery branding")
         self.setWindowModality(Qt.WindowModal)
-        self.resize(560, 440)
-        self.setMinimumSize(460, 360)
+        remember_dialog_size(
+            self, "GalleryBranding", QSize(560, 440)
+        )
 
         self._logo_source = editor._logo_source
         self._logo_source_identity = editor._logo_source_identity
@@ -1351,8 +1366,17 @@ class PhotoStoryDialog(QDialog):
     def __init__(self, paths=()):
         super().__init__()
         self.setWindowTitle("KIMng - Create a gallery")
-        self.resize(1460, 900)
-        self.setMinimumSize(980, 620)
+        from PySide6.QtCore import QSettings
+
+        self._story_geometry = QSettings("KIMng", "PhotoStoryEditor")
+        available = self.screen().availableGeometry().size()
+        self.setMinimumSize(
+            min(820, available.width() * 8 // 10),
+            min(520, available.height() * 8 // 10),
+        )
+        remember_dialog_size(
+            self, "PhotoStoryEditor", QSize(1460, 900)
+        )
         self._closing = False
         self._initial_canvas_selection = True
         self._layout_user_override = False
@@ -1380,10 +1404,7 @@ class PhotoStoryDialog(QDialog):
         outer.setContentsMargins(18, 16, 18, 12)
         outer.setSpacing(10)
         heading = QLabel("Create a gallery")
-        title_font = QFont(heading.font())
-        title_font.setPointSize(title_font.pointSize() + 3)
-        title_font.setBold(True)
-        heading.setFont(title_font)
+        information_heading(heading, increase=3)
         outer.addWidget(heading)
 
         self.splitter = QSplitter(Qt.Horizontal)
@@ -1410,7 +1431,7 @@ class PhotoStoryDialog(QDialog):
         dest_top = QHBoxLayout()
         dest_top.setSpacing(8)
         self.destination_label = QLabel("Destination:")
-        self.destination_label.setStyleSheet("font-weight: 650;")
+        information_heading(self.destination_label, increase=0)
         dest_top.addWidget(self.destination_label)
 
         # Permit explicit editing of the complete output path.
@@ -1423,14 +1444,7 @@ class PhotoStoryDialog(QDialog):
         self.destination_edit.textEdited.connect(self._destination_edited)
         self.destination_edit.textChanged.connect(self._validate_editor_destination)
 
-        self.destination_path = QLabel()
-        self.destination_path.hide()
-        self.destination_path.setObjectName("galleryDestinationDisplay")
-        self.destination_path.setWordWrap(True)
-        self.destination_path.setMinimumWidth(0)
-        self.destination_path.setTextInteractionFlags(Qt.TextSelectableByMouse)
-        self.destination_path.setToolTip("Complete planned gallery output path")
-        dest_top.addWidget(self.destination_path, 1)
+        dest_top.addStretch(1)
 
         self.destination_button = QPushButton("Change Destination…")
         self.destination_button.setIcon(QIcon.fromTheme("folder-open"))
@@ -1442,7 +1456,7 @@ class PhotoStoryDialog(QDialog):
         self.destination_feedback = QLabel()
         self.destination_feedback.setObjectName("galleryDestinationFeedback")
         self.destination_feedback.setWordWrap(True)
-        self.destination_feedback.setStyleSheet("font-weight: 600;")
+        information_heading(self.destination_feedback, increase=0)
         self.destination_feedback.hide()
         dest_bar_layout.addWidget(self.destination_feedback)
         outer.addWidget(self.destination_bar)
@@ -1505,10 +1519,18 @@ class PhotoStoryDialog(QDialog):
         self._initial_canvas_selection = False
         self._update_status()
         QTimer.singleShot(0, self._set_initial_splitter_sizes)
+        self.finished.connect(self._save_story_splitter)
 
     def _set_initial_splitter_sizes(self):
-        available = self.splitter.width() - self.splitter.handleWidth() * 2
-        self.splitter.setSizes([round(available * portion) for portion in (0.2, 0.4, 0.4)])
+        restore_splitter(
+            self.splitter, self._story_geometry,
+            "editorSplitter", [260, 520, 520]
+        )
+
+    def _save_story_splitter(self, *_):
+        sizes = self.splitter.sizes()
+        if sizes and all(size > 0 for size in sizes):
+            self._story_geometry.setValue("editorSplitter", sizes)
 
     @property
     def sequence(self):
@@ -1519,7 +1541,7 @@ class PhotoStoryDialog(QDialog):
         layout = QVBoxLayout(panel)
         layout.setContentsMargins(0, 0, 8, 0)
         label = QLabel("Story order")
-        label.setStyleSheet("font-weight: 700; font-size: 15px;")
+        information_heading(label, increase=1)
         layout.addWidget(label)
         self.sequence_view = StorySequenceView(self, paths)
         layout.addWidget(self.sequence_view, 1)
@@ -1549,12 +1571,12 @@ class PhotoStoryDialog(QDialog):
         header_layout.setContentsMargins(18, 16, 18, 18)
         header_layout.setSpacing(9)
         title_label = QLabel("Story title")
-        title_label.setStyleSheet("font-weight: 650;")
+        information_heading(title_label, increase=0)
         self.story_title = QLineEdit()
         self.story_title.setPlaceholderText("Give your story a title")
         self.story_title.setAccessibleName("Story title")
         intro_label = QLabel("Introduction")
-        intro_label.setStyleSheet("font-weight: 650;")
+        information_heading(intro_label, increase=0)
         self.introduction = StoryTextEdit("Set the scene before the first image.", minimum=92)
         self.introduction.setAccessibleName("Story introduction")
         header_layout.addWidget(title_label)
@@ -1584,7 +1606,7 @@ class PhotoStoryDialog(QDialog):
             layout.addLayout(group)
             return group
         heading = QLabel("Gallery settings")
-        heading.setStyleSheet("font-weight: 700; font-size: 15px;")
+        information_heading(heading, increase=1)
         layout.addWidget(heading)
         form = QFormLayout()
         form.setFieldGrowthPolicy(QFormLayout.ExpandingFieldsGrow)
@@ -1630,7 +1652,7 @@ class PhotoStoryDialog(QDialog):
         layout.addLayout(form)
         arrangement_group = setting_group()
         arrangement_label = QLabel("Image arrangement")
-        arrangement_label.setStyleSheet("font-weight: 650;")
+        information_heading(arrangement_label, increase=0)
         arrangement_group.addWidget(arrangement_label)
         arrangement_group.addWidget(self.layout_selector)
         arrangement_group.addWidget(self.layout_reset_button, alignment=Qt.AlignRight)
@@ -1702,7 +1724,7 @@ class PhotoStoryDialog(QDialog):
 
         quality_group = setting_group()
         quality_label = QLabel("Image quality")
-        quality_label.setStyleSheet("font-weight: 650;")
+        information_heading(quality_label, increase=0)
         self.image_quality_selector = QComboBox()
         self.image_quality_selector.setAccessibleName("Image quality")
         self.image_quality_selector.addItem("Compact (1600 px, quality 85)", "compact")
@@ -1742,7 +1764,7 @@ class PhotoStoryDialog(QDialog):
         self.output_format_selector.addItem("Gallery folder (recommended)", "folder")
         self.output_format_selector.addItem("ZIP archive", "zip")
         output_format_label = QLabel("Output format")
-        output_format_label.setStyleSheet("font-weight: 650;")
+        information_heading(output_format_label, increase=0)
         output_group.addWidget(output_format_label)
         output_group.addWidget(self.output_format_selector)
         self.output_format_explanation = QLabel()
@@ -1752,7 +1774,7 @@ class PhotoStoryDialog(QDialog):
 
         website_group = setting_group()
         website_structure_label = QLabel("Website structure")
-        website_structure_label.setStyleSheet("font-weight: 650;")
+        information_heading(website_structure_label, increase=0)
         self.website_structure_selector = QComboBox()
         self.website_structure_selector.setAccessibleName("Website structure")
         self.website_structure_selector.addItem("Single page", "single-page")
@@ -2133,7 +2155,7 @@ class PhotoStoryDialog(QDialog):
 
     def _field_label(self, value):
         label = QLabel(value)
-        label.setStyleSheet("font-weight: 650;")
+        information_heading(label, increase=0)
         return label
 
     def add_heading(self, after_id=None):
@@ -2235,9 +2257,7 @@ class PhotoStoryDialog(QDialog):
         if not hasattr(self, "destination_edit"):
             return
         value = self.destination_edit.text().strip()
-        self.destination_path.setText(
-            value or "Choose a shared destination directory.")
-        self.destination_path.setToolTip(value)
+        self.destination_edit.setToolTip(value)
         problem = ""
         if not value:
             problem = "Choose a shared destination directory."
@@ -2581,6 +2601,9 @@ class PhotoStoryDialog(QDialog):
             event.ignore()
             return
         self.sequence_view.stop()
+        self._save_story_splitter()
+        if not self.isMaximized() and not self.isFullScreen():
+            self._story_geometry.setValue("size", self.size())
         event.accept()
 
     def reject(self):

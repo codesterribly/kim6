@@ -2386,3 +2386,101 @@ existing file-manager behavior.
 - Keep complete recorded metadata accessible through Details.
 - Map attribution MUST remain visible, readable and linked
   to the applicable copyright information.
+
+## Metadata compliance presentation
+
+- Launch compliance auditing from Metadata Browser.
+- Reuse shared metric tiles for concise result accounting.
+- Distinguish passed, failed, missing, conflicting and
+  uninspectable results.
+- Provide per-image findings and explicit result filtering.
+- Export reports with profile identity and audit completeness.
+- Keep correction proposals separate from read-only auditing.
+
+### Metadata profile management
+
+Settings > Metadata > Profiles is the single metadata profile manager.
+The manager exposes a named profile, a metadata field and optional value
+table, and profile and field editing controls. Built-in collections may
+be duplicated for customization.
+
+Operation choices belong in the consuming action dialog. The metadata
+compliance dialog selects a profile independently of the audit operation.
+Settings does not select a globally active profile or configure destructive
+metadata behavior.
+
+### Shared read-only information presentation
+
+Use the Metadata Browser Overview as the visual reference for
+read-only information surfaces.
+
+- Give actual values greater visual emphasis than field names.
+- Use the active Qt palette, alternate-base surfaces, subtle midlight
+  borders, six-pixel corner radii and consistent internal spacing.
+- Use the shared MetricTile for prominent metrics and counts.
+- Preserve selectable text, keyboard navigation and accessible labels.
+- Preserve existing functional status colors and diagnostic links.
+- Use responsive layouts appropriate to the available width.
+- Keep dense tables, technical metadata, long diagnostic reports and
+  editable controls in their established native representations.
+- Avoid repeated headings, nested decorative cards and unnecessary
+  information buttons.
+
+## Native desktop presentation and reusable inspection controls
+
+- Use existing PySide6 widgets, platform styles, palette roles,
+  fonts, native layouts and standard dialog roles.
+- Reuse shared information captions, values, metric tiles and
+  filter controls before introducing another presentation helper.
+- Align metric values with heading text. Icons occupy a separate
+  column and must not displace the value independently.
+- Keep ordinary data selectable. Use explicit native actions for
+  filtering instead of formatting values as hyperlinks.
+- Size controls for their contents. Available window width should
+  benefit inventories, previews, maps and information displays.
+- Use concise status categories. Preserve complete technical
+  reasons in inspectors and diagnostic disclosures.
+- Respect the active measurement preference. Geographic grid
+  choices describe approximate cell width using the word across.
+- Represent geographic reduction with the actual grid cell.
+  Do not imply a guaranteed anonymity radius.
+- Reuse saved geometry and splitter infrastructure. Keep settings
+  independent between workflows with different layouts.
+- Distinguish saved inspection checks from reusable metadata
+  field collections. Profile evaluation requires explicit selection.
+- Keep shared widgets independent of KDE-specific installation
+  paths and window-manager behavior. Provide appropriate Qt
+  fallbacks when desktop theme icons are unavailable.
+
+## Native desktop implementation policy
+
+Use the active desktop's Qt widget rendering, layout metrics,
+palette, fonts, focus indicators and dialog button ordering.
+
+Before adding presentation code, inspect the existing owners:
+
+- kim_ui.py for information presentation, typography, validation
+  and metric tiles.
+- kim_dialog_buttons.py for standard actions and workflow icons.
+- kim_review_ui.py for geometry, splitters, table controls,
+  destinations and review behavior.
+- kim_photo_selection.py for shared image inventories and previews.
+
+Use information_heading for application headings and emphasized
+controls. Use information_caption for secondary guidance.
+Use information_warning for readable inline validation.
+Keep meaningful warning text visible without relying on color.
+
+Avoid fixed text heights, pixel font overrides, manual button
+ordering and duplicated application stylesheets.
+
+Artwork, document previews, geographic overlays and published
+content retain their content-specific presentation. Their
+application controls follow the active desktop.
+
+Preserve explicit workflow signal connections, review gates,
+source qualification and publication safeguards during UI changes.
+
+Test native dialogs at ordinary and enlarged desktop font sizes.
+Verify keyboard navigation, light and dark palettes, narrow
+windows and restored splitter positions.

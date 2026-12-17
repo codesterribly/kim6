@@ -184,146 +184,27 @@ def literal_settings(defaults):
 
 
 
-def profile_copyright_defaults(values):
-    """Load literal defaults from the active copyright profile."""
 
-    import json
 
-    profile_key = 'KIM_COPYRIGHT_PROFILES'
-    raw = values.get(profile_key, '')
-
-    effective = {
-        field: values[key]
-        for field, key in SETTING_KEYS.items()
-    }
-
-    if not raw:
-        return effective
-
-    if len(raw.encode('utf-8')) > 32768:
-        raise RecipeError(
-            'The copyright profile configuration is too large.'
-        )
-
-    def reject_duplicates(pairs):
-        result = {}
-
-        for key, value in pairs:
-            if key in result:
-                raise ValueError(
-                    'Duplicate copyright profile property.'
-                )
-
-            result[key] = value
-
-        return result
-
-    try:
-        document = json.loads(
-            raw,
-            object_pairs_hook=reject_duplicates,
-        )
-
-        if (
-            not isinstance(document, dict)
-            or set(document) != {
-                'schema', 'active', 'profiles'
-            }
-            or type(document['schema']) is not int
-            or document['schema'] != 1
-            or not isinstance(document['active'], str)
-            or not isinstance(document['profiles'], list)
-            or not 1 <= len(document['profiles']) <= 32
-        ):
-            raise ValueError(
-                'Invalid copyright profile inventory.'
-            )
-
-        names = set()
-        active = None
-
-        for profile in document['profiles']:
-            if (
-                not isinstance(profile, dict)
-                or set(profile) != {
-                    'name', 'creator', 'notice', 'rights'
-                }
-            ):
-                raise ValueError(
-                    'Invalid copyright profile.'
-                )
-
-            for key, value in profile.items():
-                maximum = 80 if key == 'name' else 500
-
-                if (
-                    not isinstance(value, str)
-                    or len(value) > maximum
-                    or any(
-                        char in value
-                        for char in ('\r', '\n', '\0')
-                    )
-                ):
-                    raise ValueError(
-                        'Invalid copyright profile field.'
-                    )
-
-            name = profile['name']
-
-            if (
-                not name.strip()
-                or name != name.strip()
-                or name.casefold() in names
-            ):
-                raise ValueError(
-                    'Invalid or duplicate copyright profile name.'
-                )
-
-            names.add(name.casefold())
-
-            if name == document['active']:
-                active = profile
-
-        if active is None:
-            raise ValueError(
-                'The active copyright profile is missing.'
-            )
-
-    except (ValueError, TypeError, RecursionError) as error:
-        raise RecipeError(
-            'Invalid copyright profiles in KIMng Settings: '
-            + str(error)
-        ) from error
-
-    for field, key in SETTING_KEYS.items():
-        # Existing explicit environment overrides remain
-        # authoritative, including explicitly empty values.
-        if key not in os.environ:
-            effective[field] = active[field]
-
-    for field, value in effective.items():
-        if (
-            len(value) > 500
-            or any(
-                char in value
-                for char in ('\r', '\n', '\0')
-            )
-        ):
-            raise RecipeError(
-                'Resolved copyright ' + field
-                + ' exceeds its supported limits.'
-            )
-
-    return effective
 
 
 def copyright_settings():
-    defaults = dict.fromkeys(SETTING_KEYS.values(), '')
-    defaults['KIM_COPYRIGHT_PROFILES'] = ''
+    """Explicit environment overrides for direct copyright actions."""
+    values = {
+        field: os.environ.get(key, "")
+        for field, key in SETTING_KEYS.items()
+    }
 
-    values = literal_settings(defaults)
+    for field, value in values.items():
+        if (
+            len(value) > 500
+            or any(char in value for char in ("\r", "\n", "\0"))
+        ):
+            raise RecipeError(
+                "Invalid copyright value: " + field
+            )
 
-    return profile_copyright_defaults(values)
+    return values
 
 
 def quality_setting(fmt):
@@ -700,10 +581,11 @@ def _webp_metadata(path):
         return fields, diagnostics, None
     # Only successful structured reads of the two qualified advisories may
     # select block retention. Never suppress a write diagnostic.
-    import re
+    from kim_metadata_reader import auxiliary_metadata_diagnostic
     for message in diagnostics:
-        if message != '[minor] Unrecognized MakerNotes' and not re.fullmatch(
-                r'\[minor\] Possibly incorrect maker notes offsets \(fix by [+-]?\d+\?\)', message):
+        if auxiliary_metadata_diagnostic(message) not in (
+            "opaque_makernotes", "makernotes_offsets",
+        ):
             raise RecipeError('Metadata inspection: ' + message)
 
     # WebP can discard trailing packet whitespace outside the XMP document.

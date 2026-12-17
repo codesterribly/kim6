@@ -1,11 +1,14 @@
 """Read-only, full-story Photo Story publication preview."""
 
+from kim_ui import information_heading, information_caption
+from kim_review_ui import remember_dialog_size
+from kim_dialog_buttons import style_button
 from collections import OrderedDict
 from dataclasses import dataclass
 from pathlib import Path
 
 from PySide6.QtCore import QEvent, QPoint, QRectF, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QFont, QIcon, QImage, QPainter, QPen
+from PySide6.QtGui import QColor, QFont, QImage, QPainter, QPen
 from PySide6.QtWidgets import (
     QBoxLayout, QDialog, QFrame, QGridLayout, QHBoxLayout, QLabel,
     QPushButton, QScrollArea, QSizePolicy, QVBoxLayout, QWidget,
@@ -323,8 +326,9 @@ class StoryPreviewWindow(QDialog):
                  source_aspects=None):
         super().__init__(parent, Qt.Window)
         self.setWindowTitle("KIMng - Preview entire story")
-        self.resize(1220, 880)
-        self.setMinimumSize(620, 500)
+        remember_dialog_size(
+            self, "PhotoStoryPreview", QSize(1220, 880)
+        )
         self.setWindowModality(Qt.WindowModal)
         self._closing = False
         self.stopped = False
@@ -375,22 +379,24 @@ class StoryPreviewWindow(QDialog):
             str(element.heading), str(element.caption), str(element.text))
 
     def _build_window(self):
-        self.setStyleSheet(f"QDialog {{ background: {self.presentation['paper']}; }}")
+        # The publication stage owns the selected story background.
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(0)
 
         bar = QFrame()
         bar.setObjectName("storyPreviewToolbar")
-        bar.setFixedHeight(54)
+        bar.setAutoFillBackground(True)
         bar_layout = QHBoxLayout(bar)
-        bar_layout.setContentsMargins(22, 0, 22, 0)
+        bar_layout.setContentsMargins(12, 6, 12, 6)
         brand = QLabel("KIMng  /  PHOTO STORY")
         brand.setObjectName("storyPreviewBrand")
         self.theme_name = QLabel(self.presentation["name"])
         self.theme_name.setObjectName("storyPreviewThemeName")
         self.close_button = QPushButton("Close preview")
-        self.close_button.setIcon(QIcon.fromTheme("window-close"))
+        information_heading(brand, increase=0)
+        information_caption(self.theme_name)
+        style_button(self.close_button, "cancel", workflow_colors=True)
         self.close_button.clicked.connect(self.reject)
         bar_layout.addWidget(brand)
         bar_layout.addSpacing(18)
@@ -645,17 +651,7 @@ class StoryPreviewWindow(QDialog):
 
     def _apply_presentation(self):
         spec = self.presentation
-        self.setStyleSheet(f"QDialog {{ background-color: {spec['paper']}; }}")
-        self.findChild(QFrame, "storyPreviewToolbar").setStyleSheet(
-            f"QFrame#storyPreviewToolbar {{ background: {spec['page']}; border-bottom: 1px solid {spec['outline']}; }}"
-            f"QLabel#storyPreviewBrand {{ color: {spec['ink']}; font-size: 10px; font-weight: 700; letter-spacing: 1px; }}"
-            f"QLabel#storyPreviewThemeName {{ color: {spec['muted']}; font-size: 12px; }}"
-        )
-        self.close_button.setStyleSheet(
-            f"QPushButton {{ color: {spec['ink']}; background: transparent; border: 1px solid {spec['outline']};"
-            " border-radius: 5px; padding: 7px 14px; }"
-            f"QPushButton:hover {{ background: {spec['surface']}; }}"
-        )
+        # Keep application controls on the native desktop palette.
         self.stage.setStyleSheet(f"QWidget#storyPreviewStage {{ background: {spec['paper']}; }}")
         opening_header_background = (
             "qlineargradient(x1: 0, y1: 0, x2: 0, y2: 1, "

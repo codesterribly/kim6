@@ -2,6 +2,7 @@
 """Standalone, read-only KIMng Metadata Browser."""
 from __future__ import annotations
 
+from kim_ui import information_heading, information_caption
 from kim_settings_file import execution_trace_origin
 _kimng_gui_trace_started = execution_trace_origin()
 
@@ -95,8 +96,8 @@ class OverviewSection(QWidget):
         self.fields = []
         self.columns = 0
         self.grid = QGridLayout(self)
-        self.grid.setContentsMargins(0, 4, 0, 8)
-        self.grid.setHorizontalSpacing(18)
+        self.grid.setContentsMargins(0, 6, 0, 8)
+        self.grid.setHorizontalSpacing(10)
         self.grid.setVerticalSpacing(10)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
 
@@ -1233,11 +1234,9 @@ class OverviewPresentation:
         label.setTextFormat(Qt.PlainText)
         label.setWordWrap(True)
         label.setTextInteractionFlags(Qt.TextSelectableByMouse | Qt.TextSelectableByKeyboard)
-        if prominent:
-            font = label.font()
-            font.setPointSize(font.pointSize() + 2)
-            font.setBold(True)
-            label.setFont(font)
+        from kim_ui import information_value
+        information_value(label, increase=3 if prominent else 2)
+        label.setMinimumWidth(0)
         return label
 
 
@@ -1328,6 +1327,11 @@ class OverviewPresentation:
         row = QHBoxLayout()
         row.setSpacing(8)
         value = self._subdued_label("Not present")
+        font = value.font()
+        if font.pointSizeF() > 0:
+            font.setPointSizeF(font.pointSizeF() + 1)
+        font.setItalic(True)
+        value.setFont(font)
         row.addWidget(value)
         row.addStretch(1)
         self.section_layout.addLayout(row)
@@ -1460,10 +1464,11 @@ class OverviewPresentation:
             return
         self.overview_loading.setText('Loading metadata…')
         section = None
-        fields = list(self.overview_preferences.fields)
-        # The camera location stays discoverable even with no pins or values.
+        fields = list(self.overview_preferences.display_fields)
+        profile_view = self.overview_preferences.displaying_profile
+        # Preserve the normal Overview's camera location behavior.
         gps_default = next(field for field in OVERVIEW_DEFAULTS if field.label == 'GPS position')
-        if gps_default not in fields:
+        if not profile_view and gps_default not in fields:
             fields.append(gps_default)
         camera_location_shown = False
         self._location_header = None
@@ -1483,24 +1488,27 @@ class OverviewPresentation:
                 section = field.section
             card = QWidget()
             card.setObjectName('overviewField')
+            from kim_ui import information_panel
+            information_panel(card)
+
             self.section_layout = QVBoxLayout(card)
-            self.section_layout.setContentsMargins(0, 0, 0, 0)
-            self.section_layout.setSpacing(3)
+            self.section_layout.setContentsMargins(12, 9, 12, 10)
+            self.section_layout.setSpacing(6)
             heading = QHBoxLayout()
-            heading.setSpacing(12)
+            heading.setSpacing(6)
             field_heading = QLabel(kimng_simple_field_label(field.label))
             field_heading.setTextFormat(Qt.PlainText)
             field_heading.setWordWrap(True)
-            heading_font = field_heading.font()
-            heading_font.setBold(True)
-            field_heading.setFont(heading_font)
+            from kim_ui import information_caption
+            information_caption(field_heading)
             heading.addWidget(field_heading)
             details = QToolButton()
             details.setIcon(QIcon.fromTheme('dialog-information', self.style().standardIcon(QStyle.SP_MessageBoxInformation)))
             details.setToolTip('View field details')
             details.setAccessibleName(f'View {field.label} details')
             details.setFocusPolicy(Qt.StrongFocus)
-            details.setAutoRaise(False)
+            details.setAutoRaise(True)
+            details.setIconSize(QSize(16, 16))
             details.clicked.connect(lambda _checked=False, values=entries, name=field.label: self.show_metadata_details(values, name))
             heading.addWidget(details)
             gps_entry = preferred
@@ -1614,7 +1622,7 @@ class OverviewPresentation:
                     remove_button,
                 )
 
-        if not camera_location_shown:
+        if not profile_view and not camera_location_shown:
             self._section_heading('Camera GPS location', first=section is None)
             card = QWidget()
             row = QHBoxLayout(card)
@@ -1637,27 +1645,46 @@ class OverviewPresentation:
 
 
 def gps_removal_button(owner, context):
-    """Create a Browser-only reviewed GPS removal control."""
-    handler = getattr(owner, 'remove_gps_from_browser', None)
+    """Create the shared reviewed GPS privacy menu."""
+    from PySide6.QtGui import QAction
+    from kim_metadata_gps_actions import configure_gps_privacy_button
 
-    if not callable(handler) or context.position is None:
+    remove = getattr(owner, "remove_gps_from_browser", None)
+    reduce = getattr(owner, "reduce_gps_from_browser", None)
+
+    if not callable(remove) or context.position is None:
         return None
 
     button = QToolButton()
-    button.setObjectName("removeGpsMetadata")
-    button.setText("Remove GPS metadata…")
-    button.setIcon(QIcon.fromTheme("edit-clear"))
-    button.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+    button.setObjectName("metadataGpsPrivacy")
     button.setAutoRaise(False)
-    button.setToolTip(
-        "Remove GPS metadata using Review Changes. "
-        "Originals remain untouched."
-    )
-    button.clicked.connect(
-        lambda checked=False, target=context.path: handler(target)
+
+    reduce_action = QAction(
+        QIcon.fromTheme("mark-location"),
+        "Reduce GPS accuracy…",
+        button,
     )
 
-    return button
+    reduce_action.setEnabled(callable(reduce))
+
+    if callable(reduce):
+        reduce_action.triggered.connect(
+            lambda checked=False: reduce(context.path)
+        )
+
+    remove_action = QAction(
+        QIcon.fromTheme("edit-clear"),
+        "Remove GPS metadata…",
+        button,
+    )
+
+    remove_action.triggered.connect(
+        lambda checked=False: remove(context.path)
+    )
+
+    return configure_gps_privacy_button(
+        button, reduce_action, remove_action
+    )
 
 
 class MetadataOverview(QWidget, OverviewPresentation):
@@ -2044,6 +2071,29 @@ class MetadataBrowser(QMainWindow, OverviewPresentation, ListThumbnails):
                 self.comparison_empty.show()
                 self.comparison_content.hide()
 
+    def open_metadata_audit(self):
+        from kim_metadata_audit import MetadataAuditDialog
+
+        paths = [
+            item.data(Qt.UserRole)
+            for item in self.image_list.selectedItems()
+        ]
+        paths = [
+            path for path in paths
+            if isinstance(path, str) and path in self.paths
+        ]
+
+        if not paths:
+            QMessageBox.information(
+                self,
+                "Metadata compliance",
+                "Select one or more loaded images to audit.",
+            )
+            return
+
+        dialog = MetadataAuditDialog(paths, self)
+        dialog.exec()
+
     def _build_left(self):
         self.left_panel = QWidget()
         layout = QVBoxLayout(self.left_panel)
@@ -2087,7 +2137,6 @@ class MetadataBrowser(QMainWindow, OverviewPresentation, ListThumbnails):
         self.format_label.setTextFormat(Qt.PlainText)
         self.format_label.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
         self.format_label.setTextInteractionFlags(Qt.TextSelectableByMouse)
-        self.format_label.setFixedHeight(self.format_label.sizeHint().height())
         self.position_label = QLabel("0 of 0")
         self.position_label.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
         self.position_label.setTextInteractionFlags(Qt.TextSelectableByMouse)
@@ -2124,7 +2173,7 @@ class MetadataBrowser(QMainWindow, OverviewPresentation, ListThumbnails):
         selection_heading.setStyleSheet("font-weight: 600")
         selection_row.addWidget(selection_heading)
         self.selection_count = QLabel("0 images")
-        self.selection_count.setStyleSheet("color: palette(placeholder-text)")
+        information_caption(self.selection_count)
         selection_row.addWidget(self.selection_count)
         selection_row.addStretch(1)
         self.compare_images_button = QPushButton("Compare images")
@@ -2165,6 +2214,13 @@ class MetadataBrowser(QMainWindow, OverviewPresentation, ListThumbnails):
         self.statistics_button.clicked.connect(self.open_statistics)
         sidebar_actions.addWidget(self.statistics_button)
 
+        self.audit_button = QPushButton("Metadata compliance…")
+        self.audit_button.setIcon(
+            QIcon.fromTheme("document-properties")
+        )
+        self.audit_button.clicked.connect(self.open_metadata_audit)
+        sidebar_actions.addWidget(self.audit_button)
+
         self.add_button = QPushButton("Add images…")
         self.add_button.clicked.connect(self.choose_files)
         sidebar_actions.addWidget(self.add_button)
@@ -2179,7 +2235,9 @@ class MetadataBrowser(QMainWindow, OverviewPresentation, ListThumbnails):
         self.metadata_progress = QProgressBar()
         self.metadata_progress.setObjectName("metadataProgress")
         self.metadata_progress.setTextVisible(False)
-        self.metadata_progress.setFixedHeight(7)
+        self.metadata_progress.setMinimumHeight(
+            max(6, self.fontMetrics().height() // 2)
+        )
         self.metadata_progress.hide()
         layout.addWidget(self.metadata_progress)
 
@@ -2216,7 +2274,7 @@ class MetadataBrowser(QMainWindow, OverviewPresentation, ListThumbnails):
         layout.setContentsMargins(10, 10, 10, 10)
         self.status_summary = QLabel("Select images to inspect metadata")
         self.status_summary.setTextFormat(Qt.PlainText)
-        self.status_summary.setStyleSheet("color: palette(placeholder-text)")
+        information_caption(self.status_summary)
         self.status_summary.setWordWrap(True)
 
         layout.addWidget(self.status_summary)
@@ -2235,14 +2293,54 @@ class MetadataBrowser(QMainWindow, OverviewPresentation, ListThumbnails):
         overview_layout.setSpacing(8)
         self.show_empty = QCheckBox("Show empty fields")
         self.show_empty.toggled.connect(lambda _checked: self.update_overview())
-        overview_layout.addWidget(self.show_empty)
         self.configure_overview = QPushButton('Configure fields…')
         self.configure_overview.setIcon(QIcon.fromTheme('configure'))
         self.configure_overview.clicked.connect(
             self.configure_overview_fields
         )
-        overview_layout.addWidget(
-            self.configure_overview, 0, Qt.AlignLeft
+        profile_row = QHBoxLayout()
+        profile_row.addWidget(QLabel("Display profile:"))
+
+        self.display_profile = QComboBox()
+        self.display_profile.setAccessibleName("Metadata display profile")
+        self.display_profile.setMaximumWidth(480)
+        profile_row.addWidget(self.display_profile, 1)
+
+        self.display_profile_details = QPushButton(
+            QIcon.fromTheme("dialog-information"),
+            "Profile details…",
+        )
+
+        self.display_profile_details.clicked.connect(
+            self.show_display_profile_details
+        )
+
+        profile_row.addWidget(self.display_profile_details)
+        profile_row.addWidget(self.configure_overview)
+        profile_row.addSpacing(8)
+        profile_row.addWidget(self.show_empty)
+        profile_row.addStretch(1)
+
+        overview_layout.addLayout(profile_row)
+
+        self.display_profile_summary = QLabel()
+        self.display_profile_summary.setTextFormat(Qt.PlainText)
+        self.display_profile_summary.setWordWrap(True)
+        information_caption(self.display_profile_summary)
+        self.display_profile_summary.hide()
+
+        overview_layout.addWidget(self.display_profile_summary)
+
+        self.display_profile_notice = QLabel()
+        self.display_profile_notice.setTextFormat(Qt.PlainText)
+        self.display_profile_notice.setWordWrap(True)
+        self.display_profile_notice.hide()
+        overview_layout.addWidget(self.display_profile_notice)
+
+        self._refresh_display_profiles()
+
+        self.display_profile.currentIndexChanged.connect(
+            self._display_profile_changed
         )
         self.overview_loading = QLabel('Loading metadata…')
         self.overview_loading.setTextFormat(Qt.PlainText)
@@ -2350,7 +2448,7 @@ class MetadataBrowser(QMainWindow, OverviewPresentation, ListThumbnails):
         details_layout.addWidget(self.value_detail, 1)
         self.details_placeholder = QLabel("Select a tag to inspect its details")
         self.details_placeholder.setTextFormat(Qt.PlainText)
-        self.details_placeholder.setStyleSheet("color: palette(placeholder-text)")
+        information_caption(self.details_placeholder)
         self.details_placeholder.setMinimumHeight(22)
         details_layout.addWidget(self.details_placeholder)
         self.entry_identity.hide()
@@ -2370,9 +2468,7 @@ class MetadataBrowser(QMainWindow, OverviewPresentation, ListThumbnails):
         )
         pin_hint.setTextFormat(Qt.RichText)
         pin_hint.setWordWrap(True)
-        pin_hint.setStyleSheet(
-            "color: palette(placeholder-text)"
-        )
+        information_caption(pin_hint)
         tags_layout.addWidget(pin_hint)
 
         tags_layout.addWidget(self.tags_splitter, 1)
@@ -2440,7 +2536,7 @@ class MetadataBrowser(QMainWindow, OverviewPresentation, ListThumbnails):
         self.comparison_empty.setTextFormat(Qt.PlainText)
         self.comparison_empty.setWordWrap(True)
         self.comparison_empty.setAlignment(Qt.AlignCenter)
-        self.comparison_empty.setStyleSheet("color: palette(placeholder-text)")
+        information_caption(self.comparison_empty)
         compare_layout.addWidget(self.comparison_empty, 1)
         self.comparison_content = QWidget()
         content_layout = QVBoxLayout(self.comparison_content)
@@ -2473,9 +2569,12 @@ class MetadataBrowser(QMainWindow, OverviewPresentation, ListThumbnails):
         header.setSectionResizeMode(0, QHeaderView.Interactive)
         header.setSectionResizeMode(1, QHeaderView.Stretch)
         header.setSectionResizeMode(2, QHeaderView.Stretch)
-        self.comparison_tree.setColumnWidth(0, 190)
+        field_width = self.fontMetrics().horizontalAdvance(
+            "Camera manufacturer"
+        ) + 32
+        self.comparison_tree.setColumnWidth(0, field_width)
         self.comparison_field_space = QWidget()
-        self.comparison_field_space.setFixedWidth(190)
+        self.comparison_field_space.setFixedWidth(field_width)
         image_header.insertWidget(0, self.comparison_field_space)
         image_header.setSpacing(0)
         image_header.addStretch(1)
@@ -2826,15 +2925,156 @@ class MetadataBrowser(QMainWindow, OverviewPresentation, ListThumbnails):
         else:
             self.update_current()
 
+    def _refresh_display_profiles(self):
+        """Reload saved collections without altering the current Overview."""
+        from kim_metadata_profiles import available_metadata_profiles
+        from kim_settings_file import read_metadata_profile_document
+
+        selected = self.display_profile.currentData()
+        selected_name = selected["name"] if selected else None
+
+        error = ""
+
+        try:
+            profiles = available_metadata_profiles(
+                read_metadata_profile_document()
+            )
+        except (OSError, ValueError) as exc:
+            profiles = []
+            error = "Unable to load metadata profiles: " + str(exc)
+
+        previous = self.display_profile.blockSignals(True)
+
+        try:
+            self.display_profile.clear()
+            self.display_profile.addItem("Default Overview", None)
+
+            selected_index = 0
+
+            for profile in profiles:
+                self.display_profile.addItem(
+                    profile["name"], profile
+                )
+
+                if profile["name"] == selected_name:
+                    selected_index = self.display_profile.count() - 1
+
+            metrics = self.display_profile.fontMetrics()
+
+            self.display_profile.view().setMinimumWidth(
+                max(
+                    metrics.horizontalAdvance(
+                        self.display_profile.itemText(index)
+                    )
+                    for index in range(self.display_profile.count())
+                ) + 48
+            )
+
+            self.display_profile.setCurrentIndex(selected_index)
+
+        finally:
+            self.display_profile.blockSignals(previous)
+
+        self._apply_display_profile(error)
+
+    def show_display_profile_details(self):
+        profile = self.display_profile.currentData()
+
+        if profile is None:
+            return
+
+        from kim_metadata_audit import show_metadata_profile_details
+
+        show_metadata_profile_details(profile, self)
+
+    def _apply_display_profile(self, error=""):
+        profile = self.display_profile.currentData()
+
+        try:
+            self.overview_preferences.set_display_profile(profile)
+        except ValueError as exc:
+            error = str(exc)
+
+            previous = self.display_profile.blockSignals(True)
+            self.display_profile.setCurrentIndex(0)
+            self.display_profile.blockSignals(previous)
+
+            self.overview_preferences.set_display_profile(None)
+
+        active = self.overview_preferences.displaying_profile
+        was_active = getattr(self, "_was_displaying_profile", False)
+
+        if active != was_active:
+            previous = self.show_empty.blockSignals(True)
+
+            try:
+                if active:
+                    self._default_overview_show_empty = (
+                        self.show_empty.isChecked()
+                    )
+                    self.show_empty.setChecked(True)
+                else:
+                    self.show_empty.setChecked(
+                        getattr(
+                            self, "_default_overview_show_empty", False
+                        )
+                    )
+            finally:
+                self.show_empty.blockSignals(previous)
+
+        self._was_displaying_profile = active
+
+        self.configure_overview.setVisible(not active)
+        self.display_profile_details.setVisible(active)
+
+        profile = self.display_profile.currentData()
+
+        if active and profile:
+            fields = profile["fields"]
+
+            count = sum(
+                field["value"] is not None for field in fields
+            )
+
+            count_text = (
+                f"{count} specified values"
+                if count else "No specified values"
+            )
+
+            self.display_profile_summary.setText(
+                " · ".join(filter(None, (
+                    profile["description"],
+                    f"{len(fields)} fields",
+                    count_text,
+                )))
+            )
+            self.display_profile_summary.show()
+
+        else:
+            self.display_profile_summary.clear()
+            self.display_profile_summary.hide()
+
+        self.display_profile_notice.setText(error)
+        self.display_profile_notice.setVisible(bool(error))
+
+    def _display_profile_changed(self, *_):
+        previous = tuple(self.overview_preferences.display_fields)
+
+        self._apply_display_profile()
+
+        if previous != tuple(self.overview_preferences.display_fields):
+            self.overview_configuration_changed()
+
     def _reload_overview_preferences(self):
         if self._closing:
             return
-        previous = list(self.overview_preferences.fields)
+        previous = list(self.overview_preferences.display_fields)
         priority = self.metadata_preferences.priority
         self.metadata_preferences.settings.sync()
         self.metadata_preferences.reload()
         self.overview_preferences.reload()
-        if previous != self.overview_preferences.fields:
+        self._refresh_display_profiles()
+        if previous != self.overview_preferences.display_fields:
             self.overview_configuration_changed()
         elif priority != self.metadata_preferences.priority:
             self._displayed_overview = None
@@ -2909,7 +3149,7 @@ class MetadataBrowser(QMainWindow, OverviewPresentation, ListThumbnails):
 
     def _comparison_key(self, records):
         return (self.compared_paths, self.compare_scope.currentText(), self.overview_preferences.selectors,
-                tuple(field.key for field in self.overview_preferences.fields),
+                tuple(field.key for field in self.overview_preferences.display_fields),
                 tuple((_record_stamp(record.path, record.sidecars), id(record) if record.error else 0) for record in records),
                 self.metadata_preferences.priority if self.compare_scope.currentText() != 'All fields' else ())
 
@@ -2961,7 +3201,7 @@ class MetadataBrowser(QMainWindow, OverviewPresentation, ListThumbnails):
                 self._comparison_worker.requestInterruption()
             return
         worker = ComparisonWorker(*records, self.compare_scope.currentText() == 'All fields', key, self)
-        worker.overview_fields = tuple(self.overview_preferences.fields)
+        worker.overview_fields = tuple(self.overview_preferences.display_fields)
         worker.priority = self.metadata_preferences.priority
         worker.locale = QLocale().name()
         self._comparison_worker = worker
@@ -3011,7 +3251,7 @@ class MetadataBrowser(QMainWindow, OverviewPresentation, ListThumbnails):
             entries = [row.reference, row.comparison]
             if row.identity.startswith('Overview field '):
                 selector = row.identity.removeprefix('Overview field ')
-                field = next((field for field in self.overview_preferences.fields if field.selector == selector), None)
+                field = next((field for field in self.overview_preferences.display_fields if field.selector == selector), None)
                 if field:
                     for path in self.compared_paths:
                         record = self._comparison_record(path)
@@ -3154,6 +3394,23 @@ class MetadataBrowser(QMainWindow, OverviewPresentation, ListThumbnails):
         if len(actions) > 1:
             dispatch(self, context, actions[1])
 
+    def reduce_gps_from_browser(self, path):
+        """Open the existing reviewed GPS accuracy reduction action."""
+        if getattr(self, "_closing", False):
+            return
+
+        if not path or path != self._current_path():
+            return
+
+        from kim_location_dialog import run_location
+
+        try:
+            run_location("reduce", ["--", *(self._selected_image_paths() or (path,))])
+        except (OSError, RuntimeError, ValueError) as exc:
+            QMessageBox.warning(
+                self, "Reduce GPS accuracy", str(exc)
+            )
+
     def remove_gps_from_browser(self, path):
         """Run reviewed removal for the currently inspected image."""
         if getattr(self, '_closing', False):
@@ -3185,7 +3442,8 @@ class MetadataBrowser(QMainWindow, OverviewPresentation, ListThumbnails):
             from kim_location_dialog import LocationDialog
             dialog = LocationDialog("report", [path], "create", None)
             dialog.set_report_edit_handler(
-                self.edit_gps_from_report
+                self.edit_gps_from_report,
+                allow_reduction=True,
             )
             dialog.exec()
         except (ImportError, OSError, RuntimeError, ValueError) as exc:
@@ -4402,6 +4660,7 @@ class MetadataBrowser(QMainWindow, OverviewPresentation, ListThumbnails):
         buttons = QDialogButtonBox(
             QDialogButtonBox.Close
         )
+        style_button_box(buttons)
 
         copy = buttons.addButton(
             "Copy diagnostics",
@@ -4584,6 +4843,13 @@ class MetadataBrowser(QMainWindow, OverviewPresentation, ListThumbnails):
             return
         try:
             self.overview_preferences.toggle_entry(entry, self._tag_record)
+
+            if self.overview_preferences.displaying_profile:
+                previous = self.display_profile.blockSignals(True)
+                self.display_profile.setCurrentIndex(0)
+                self.display_profile.blockSignals(previous)
+                self._apply_display_profile()
+
             self.overview_configuration_changed()
             self._update_pin_button()
             self.table.viewport().update()

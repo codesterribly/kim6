@@ -1041,6 +1041,10 @@ def run_selection(inputs, *, integrity=True):
         "sidecars": tr("XMP sidecars"),
     }
 
+    profile_key = "metadata_profile"
+    check_titles[profile_key] = tr("Metadata profile")
+    required_checks[profile_key] = {"extensions", profile_key}
+
     custom_checks = set()
     required_checks["custom"] = set()
 
@@ -1142,13 +1146,142 @@ def run_selection(inputs, *, integrity=True):
             )
         )
 
+    def profile_health_rows(rows, compiled, profile_name):
+        from itertools import islice
+        from kim_metadata_audit import evaluate_profile_batch
+        from kim_metadata_profiles import PASS, UNKNOWN
+
+        iterator = iter(rows)
+
+        while True:
+            checkpoint()
+            batch = list(islice(iterator, 16))
+
+            if not batch:
+                return
+
+            paths = [
+                row["path"] for row in batch
+                if row is not None and row.get("stamp")
+            ]
+
+            findings = {}
+
+            if paths:
+                try:
+                    findings = {
+                        result.path: result
+                        for result in evaluate_profile_batch(
+                            paths, compiled
+                        )
+                    }
+                except ProcessCancelled:
+                    raise
+                except (OSError, ValueError, RuntimeError) as error:
+                    failure = str(error)
+                else:
+                    failure = ""
+            else:
+                failure = ""
+
+            for row in batch:
+                checkpoint()
+
+                if row is None:
+                    yield None
+                    continue
+
+                result = findings.get(row["path"])
+                reason = failure
+
+                if result is not None:
+                    try:
+                        stamp = ":".join(map(
+                            str, identity(os.lstat(row["path"]))
+                        ))
+                        if stamp != row.get("stamp"):
+                            reason = tr(
+                                "Source changed during profile inspection."
+                            )
+                            result = None
+                    except OSError as error:
+                        reason = str(error)
+                        result = None
+
+                if result is None:
+                    report = health_result(
+                        "limited",
+                        reason or tr("Profile inspection unavailable."),
+                    )
+                else:
+                    failures = [
+                        finding for finding in result.findings
+                        if finding.status != PASS
+                    ]
+
+                    unknown = [
+                        finding for finding in failures
+                        if finding.status == UNKNOWN
+                    ]
+
+                    status = (
+                        "limited" if unknown else
+                        "warning" if failures else
+                        "passed"
+                    )
+
+                    messages = [
+                        profile_name + " · "
+                        + str(len(result.findings) - len(failures))
+                        + " of " + str(len(result.findings))
+                        + " checks passed"
+                    ]
+
+                    messages.extend(
+                        f"{finding.rule}: {finding.status}"
+                        for finding in failures
+                    )
+
+                    messages.extend(dict.fromkeys(
+                        finding.detail for finding in failures
+                        if finding.detail
+                    ))
+
+                    messages.extend(
+                        warning for warning in result.warnings
+                        if warning and warning not in messages
+                    )
+
+                    report = health_result(
+                        status, chr(10).join(messages)
+                    )
+
+                # Profile results belong only to this inspection.
+                projected = row.copy()
+                checks = dict(row.get("additional_checks", {}))
+                checks[profile_key] = report
+                projected["additional_checks"] = checks
+
+                yield projected
+
     class Scan(QThread):
         discovered = Signal(int)
 
         def __init__(self, parent, mode, observations=None):
             super().__init__(parent)
             self.mode = mode
-            self.required = frozenset(required_checks[mode])
+            required = frozenset(required_checks[mode])
+            self.required = required - {profile_key}
+            self.profile_check = None
+            self.profile_name = ""
+
+            if mode == "custom" and profile_key in required:
+                from kim_metadata_profiles import CompiledProfile
+
+                self.profile_check = CompiledProfile(
+                    parent.health_profile
+                )
+                self.profile_name = parent.health_profile_name
             self.observations = observations or {}
             self.sidecar_inventory = SidecarInventory(
                 IMAGE_SUFFIXES
@@ -1316,6 +1449,7 @@ def run_selection(inputs, *, integrity=True):
                 costs["sidecars"] = monotonic() - started
 
             row.pop("_metadata_response", None)
+            results.pop(profile_key, None)
             row["additional_checks"] = results
 
             row["processing_costs"] = costs
@@ -1379,6 +1513,13 @@ def run_selection(inputs, *, integrity=True):
                         candidates,
                         workers=workers,
                     ) as results:
+                        if self.profile_check is not None:
+                            results = profile_health_rows(
+                                results,
+                                self.profile_check,
+                                self.profile_name,
+                            )
+
                         for row in results:
                             checkpoint()
 
@@ -1711,7 +1852,10 @@ def run_selection(inputs, *, integrity=True):
             )
 
             label.setBuddy(self.mode)
-            controls.addWidget(self.mode, 1)
+            self.mode.setSizeAdjustPolicy(
+                QComboBox.AdjustToContents
+            )
+            controls.addWidget(self.mode)
 
             self.custom_button = QPushButton(
                 tr("Choose checks…")
@@ -1739,6 +1883,7 @@ def run_selection(inputs, *, integrity=True):
                 "Inspect the selected images again using fresh observations."
             ))
             controls.addWidget(self.run_button)
+            controls.addStretch(1)
 
             layout.addLayout(controls)
 
@@ -1777,7 +1922,7 @@ def run_selection(inputs, *, integrity=True):
 
             # Native summary strip with palette-aware theme icons.
             summary_grid = QGridLayout()
-            summary_grid.setHorizontalSpacing(18)
+            summary_grid.setHorizontalSpacing(10)
             summary_grid.setVerticalSpacing(2)
 
             self.summary_values = {}
@@ -1792,32 +1937,14 @@ def run_selection(inputs, *, integrity=True):
             )
 
             for column, (key, title, icon_name) in enumerate(groups):
-                item = QWidget()
-                item_layout = QHBoxLayout(item)
-                item_layout.setContentsMargins(8, 5, 8, 5)
-                item_layout.setSpacing(10)
+                from kim_ui import MetricTile
 
-                icon = QLabel()
-                icon.setPixmap(
-                    QIcon.fromTheme(icon_name).pixmap(24, 24)
-                )
-                item_layout.addWidget(icon, 0, Qt.AlignVCenter)
+                item = MetricTile(title, icon_name)
+                item.set_value("0")
+                number = item.value
+                caption = item.caption
+                icon = item.icon
 
-                values = QVBoxLayout()
-                values.setSpacing(1)
-
-                number = QLabel("0")
-                font = QFont(number.font())
-                font.setPointSize(max(16, font.pointSize() + 6))
-                font.setBold(True)
-                number.setFont(font)
-
-                caption = QLabel(title)
-
-                values.addWidget(number)
-                values.addWidget(caption)
-
-                item_layout.addLayout(values, 1)
                 summary_grid.addWidget(item, 0, column)
                 summary_grid.setColumnStretch(column, 1)
 
@@ -2030,6 +2157,8 @@ def run_selection(inputs, *, integrity=True):
             self.image_summary.setTextInteractionFlags(
                 Qt.TextSelectableByMouse
             )
+            from kim_ui import information_summary
+            information_summary(self.image_summary, increase=0)
             preview_layout.addWidget(self.image_summary)
 
             self.detail_splitter.addWidget(preview_panel)
@@ -2069,9 +2198,8 @@ def run_selection(inputs, *, integrity=True):
             findings_layout.setSpacing(4)
 
             self.findings_title = QLabel(tr("Findings"))
-            title_font = self.findings_title.font()
-            title_font.setBold(True)
-            self.findings_title.setFont(title_font)
+            from kim_ui import information_value
+            information_value(self.findings_title, increase=1)
 
             findings_layout.addWidget(self.findings_title)
 
@@ -2346,7 +2474,7 @@ def run_selection(inputs, *, integrity=True):
             layout.addSpacing(4)
 
             explicit = set(
-                custom_checks or {"extensions", "integrity"}
+                (custom_checks - {profile_key}) or {"extensions", "integrity"}
             )
             saved = self.settings.value("lastCustomChecks", [])
             if isinstance(saved, str):
@@ -2354,7 +2482,7 @@ def run_selection(inputs, *, integrity=True):
             if isinstance(saved, (list, tuple)):
                 restored = {
                     key for key in saved
-                    if isinstance(key, str) and key in check_titles
+                    if isinstance(key, str) and key in check_titles and key != profile_key
                 }
                 if restored:
                     explicit.clear()
@@ -2405,7 +2533,7 @@ def run_selection(inputs, *, integrity=True):
                 ),
                 "complete": (
                     tr("Complete inspection"),
-                    set(check_titles),
+                    set(check_titles) - {profile_key},
                 ),
             }
 
@@ -2430,7 +2558,7 @@ def run_selection(inputs, *, integrity=True):
                         valid = {
                             key for key in keys
                             if isinstance(key, str)
-                            and key in check_titles
+                            and key in check_titles and key != profile_key
                         }
 
                         if valid:
@@ -2438,7 +2566,7 @@ def run_selection(inputs, *, integrity=True):
 
             profile_row = QHBoxLayout()
 
-            profile_label = QLabel(tr("Inspection profile:"))
+            profile_label = QLabel(tr("Saved checks:"))
             profile_row.addWidget(profile_label)
 
             profile_box = QComboBox()
@@ -2456,28 +2584,132 @@ def run_selection(inputs, *, integrity=True):
             checkboxes = {}
             required_labels = {}
 
-            grid = QGridLayout()
-            grid.setHorizontalSpacing(12)
-            grid.setVerticalSpacing(8)
+            from PySide6.QtWidgets import QGroupBox
 
-            for index, (key, title) in enumerate(
-                check_titles.items()
+            categories = (
+                (
+                    tr("File and image"),
+                    ("extensions", "integrity", "decoding",
+                     "properties", "icc"),
+                ),
+                (
+                    tr("Metadata and embedded content"),
+                    ("metadata", "sidecars", "previews",
+                     "hdr", "motion", "animation"),
+                ),
+            )
+
+            columns = QHBoxLayout()
+
+            for heading, keys in categories:
+                group = QGroupBox(heading)
+                group.setAlignment(Qt.AlignLeft)
+                grid = QGridLayout(group)
+
+                for index, key in enumerate(keys):
+                    checkbox = QCheckBox(check_titles[key])
+                    checkbox.setTristate(True)
+
+                    required_label = QLabel(tr("Required"))
+                    required_label.setAccessibleName(
+                        check_titles[key] + " " + tr("Required")
+                    )
+
+                    checkboxes[key] = checkbox
+                    required_labels[key] = required_label
+
+                    grid.addWidget(checkbox, index, 0)
+                    grid.addWidget(required_label, index, 1)
+
+                grid.setColumnStretch(0, 1)
+                grid.setRowStretch(len(keys), 1)
+                columns.addWidget(group, 1)
+
+            layout.addLayout(columns)
+
+            from kim_metadata_audit import (
+                available_metadata_profiles,
+                read_metadata_profile_document,
+                metadata_profile_audit,
+                show_metadata_profile_details,
+            )
+
+            profile_group = QGroupBox(
+                tr("Check against a metadata profile")
+            )
+            profile_group.setCheckable(True)
+            profile_group.setChecked(False)
+            profile_group.setAlignment(Qt.AlignLeft)
+            profile_layout = QGridLayout(profile_group)
+
+            metadata_box = QComboBox()
+            operation_box = QComboBox()
+
+            operation_box.addItems([
+                "Check fields and values",
+                "Check populated",
+                "Check absence",
+            ])
+
+            profile_error = ""
+
+            try:
+                document = read_metadata_profile_document()
+                for profile in available_metadata_profiles(document):
+                    metadata_box.addItem(profile["name"], profile)
+            except (ValueError, OSError) as error:
+                profile_error = str(error)
+
+            previous_profile = getattr(
+                self, "health_profile_name", ""
+            )
+            previous_operation = getattr(
+                self, "health_profile_operation",
+                "Check fields and values",
+            )
+
+            index = metadata_box.findText(previous_profile)
+            if index >= 0:
+                metadata_box.setCurrentIndex(index)
+
+            operation_box.setCurrentText(previous_operation)
+
+            if (
+                profile_key in custom_checks
+                and index >= 0
             ):
-                checkbox = QCheckBox(title)
-                checkbox.setTristate(True)
+                profile_group.setChecked(True)
 
-                required_label = QLabel(tr("Required"))
+            profile_details = QPushButton(
+                QIcon.fromTheme("dialog-information"),
+                tr("Profile details…"),
+            )
 
-                checkboxes[key] = checkbox
-                required_labels[key] = required_label
+            profile_details.clicked.connect(
+                lambda: show_metadata_profile_details(
+                    metadata_box.currentData(), chooser
+                )
+            )
 
-                grid.addWidget(checkbox, index, 0)
-                grid.addWidget(required_label, index, 1)
+            metadata_label = QLabel(tr("Profile:"))
+            metadata_label.setBuddy(metadata_box)
 
-            grid.setColumnStretch(2, 1)
+            operation_label = QLabel(tr("Check:"))
+            operation_label.setBuddy(operation_box)
 
-            layout.addLayout(grid)
-            layout.addSpacing(4)
+            profile_layout.addWidget(metadata_label, 0, 0)
+            profile_layout.addWidget(metadata_box, 0, 1)
+            profile_layout.addWidget(profile_details, 0, 2)
+            profile_layout.addWidget(operation_label, 1, 0)
+            profile_layout.addWidget(operation_box, 1, 1, 1, 2)
+            profile_layout.setColumnStretch(1, 1)
+
+            profile_summary = QLabel()
+            profile_summary.setWordWrap(True)
+            profile_summary.setTextFormat(Qt.PlainText)
+            profile_layout.addWidget(profile_summary, 2, 0, 1, 3)
+
+            layout.addWidget(profile_group)
 
             note = QLabel(tr(
                 "Partially checked items are required preliminary "
@@ -2523,7 +2755,43 @@ def run_selection(inputs, *, integrity=True):
                     finally:
                         checkbox.blockSignals(previous)
 
-                ok.setEnabled(bool(explicit))
+                enabled = profile_group.isChecked()
+                selected_profile = metadata_box.currentData()
+                profile_details.setEnabled(bool(selected_profile))
+
+                valid = True
+                summary = ""
+
+                if selected_profile:
+                    fields = selected_profile["fields"]
+                    values = sum(
+                        field["value"] is not None
+                        for field in fields
+                    )
+
+                    summary = (
+                        f"{len(fields)} fields · "
+                        f"{values} specified values"
+                    )
+
+                    if enabled:
+                        try:
+                            metadata_profile_audit(
+                                selected_profile,
+                                operation_box.currentText(),
+                            )
+                        except ValueError as error:
+                            summary = str(error)
+                            valid = False
+                else:
+                    summary = (
+                        profile_error or
+                        tr("No metadata profiles available.")
+                    )
+                    valid = not enabled
+
+                profile_summary.setText(summary)
+                ok.setEnabled(valid and (bool(explicit) or enabled))
                 save_profile.setEnabled(bool(explicit))
 
             def changed(key):
@@ -2536,6 +2804,8 @@ def run_selection(inputs, *, integrity=True):
 
             def set_all(checked):
                 explicit.clear()
+                if not checked:
+                    profile_group.setChecked(False)
 
                 if checked:
                     explicit.update(checkboxes)
@@ -2614,7 +2884,7 @@ def run_selection(inputs, *, integrity=True):
             def save_current_profile():
                 name, accepted = ProfileInputDialog.getText(
                     chooser,
-                    tr("Save inspection profile"),
+                    tr("Save custom checks"),
                     tr("Profile name:"),
                 )
 
@@ -2634,7 +2904,7 @@ def run_selection(inputs, *, integrity=True):
                 if name in presets:
                     answer = QMessageBox.question(
                         chooser,
-                        tr("Replace inspection profile"),
+                        tr("Replace saved checks"),
                         tr("Replace the saved profile named {name}?").format(
                             name=name
                         ),
@@ -2688,6 +2958,9 @@ def run_selection(inputs, *, integrity=True):
             select_all.clicked.connect(mark_custom_selection)
             select_none.clicked.connect(mark_custom_selection)
 
+            profile_group.toggled.connect(lambda *_: update())
+            metadata_box.currentIndexChanged.connect(lambda *_: update())
+            operation_box.currentIndexChanged.connect(lambda *_: update())
             profile_box.currentIndexChanged.connect(load_profile)
             save_profile.clicked.connect(save_current_profile)
             delete_profile.clicked.connect(remove_profile)
@@ -2703,7 +2976,11 @@ def run_selection(inputs, *, integrity=True):
 
             layout.activate()
             chooser.adjustSize()
-            chooser.setMinimumSize(chooser.sizeHint())
+            available = chooser.screen().availableGeometry()
+            chooser.resize(
+                min(chooser.sizeHint().width(), available.width() * 9 // 10),
+                min(chooser.sizeHint().height(), available.height() * 9 // 10),
+            )
 
             if chooser.exec() != QDialog.Accepted:
                 return None
@@ -2719,7 +2996,20 @@ def run_selection(inputs, *, integrity=True):
             self.settings.setValue(
                 "lastCustomChecks", sorted(explicit)
             )
-            return set(explicit)
+            selected_checks = set(explicit)
+            self.health_profile = None
+
+            if profile_group.isChecked():
+                selected_profile = metadata_box.currentData()
+
+                self.health_profile = metadata_profile_audit(
+                    selected_profile, operation_box.currentText()
+                )
+                self.health_profile_name = selected_profile["name"]
+                self.health_profile_operation = operation_box.currentText()
+                selected_checks.add(profile_key)
+
+            return selected_checks
 
         def edit_custom_checks(self):
             if self.worker is not None:
@@ -2778,6 +3068,13 @@ def run_selection(inputs, *, integrity=True):
                 )
             else:
                 self.description.setText(modes[mode][1])
+
+            if mode == "custom" and profile_key in custom_checks:
+                self.description.setText(
+                    self.description.text()
+                    + " · " + self.health_profile_name
+                    + " · " + self.health_profile_operation
+                )
 
             self.custom_button.setVisible(mode == "custom")
 
@@ -4106,7 +4403,11 @@ def run_selection(inputs, *, integrity=True):
                 "checks": {key: result},
             }], include_coverage=True) if result else []
 
-            if self.technical_findings.isChecked() or not groups:
+            if (
+                key == profile_key
+                or self.technical_findings.isChecked()
+                or not groups
+            ):
                 self.details.setHtml(original_html)
             else:
                 sections = []
@@ -4668,15 +4969,7 @@ def run_selection(inputs, *, integrity=True):
                             "Coverage", "Check", "Result", "Findings",
                         ))
 
-                        def spreadsheet_safe(value):
-                            value = str(value)
-
-                            if value.lstrip().startswith(
-                                ("=", "+", "-", "@")
-                            ):
-                                return "'" + value
-
-                            return value
+                        from kim_metadata_reader import spreadsheet_safe
 
                         for row in rows:
                             for key, result in row["checks"].items():

@@ -176,8 +176,8 @@ def render_system_information(browser, report):
         "margin-top: 18px; margin-bottom: 7px; }",
         f".note {{ color: {muted}; "
         "margin-top: 5px; margin-bottom: 5px; }",
-        f".key {{ color: {foreground}; }}",
-        f".value {{ color: {foreground}; }}",
+        f".key {{ color: {muted}; }}",
+        f".value {{ color: {foreground}; font-weight: 600; }}",
         f"th {{ background-color: {alternate}; "
         "font-weight: 600; }",
         "</style></head><body>",

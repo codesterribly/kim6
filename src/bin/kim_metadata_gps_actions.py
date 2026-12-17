@@ -392,6 +392,69 @@ def configure_gps_location_button(button, editing):
         button.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
 
 
+def configure_gps_privacy_button(button, reduce_action, remove_action):
+    """Use one GPS privacy menu across inspection applications."""
+    menu = QMenu(button)
+    menu.addAction(reduce_action)
+    menu.addAction(remove_action)
+
+    button.setText("GPS privacy")
+    button.setIcon(QIcon.fromTheme("security-high"))
+    button.setMenu(menu)
+
+    if isinstance(button, QToolButton):
+        button.setPopupMode(QToolButton.InstantPopup)
+        button.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+
+    return button
+
+
+def gps_report_action_grid(parent, map_button, copy_button,
+                           edit_button, privacy_button):
+    """Shared GPS Browser action arrangement."""
+    from PySide6.QtCore import QSize
+    from PySide6.QtWidgets import QWidget, QGridLayout, QSizePolicy
+
+    group = QWidget(parent)
+    layout = QGridLayout(group)
+    layout.setContentsMargins(8, 6, 8, 6)
+    layout.setHorizontalSpacing(12)
+    layout.setVerticalSpacing(6)
+
+    columns = (
+        (map_button, copy_button),
+        (edit_button, privacy_button),
+    )
+
+    buttons = tuple(
+        button for column in columns for button in column
+    )
+
+    for button in buttons:
+        button.setIconSize(QSize(18, 18))
+        button.ensurePolished()
+
+    width = max(
+        max(button.sizeHint().width() for button in buttons),
+        edit_button.fontMetrics().horizontalAdvance(
+            "Add/Edit GPS locations…"
+        ) + 48,
+    )
+
+    height = max(
+        max(button.sizeHint().height() for button in buttons),
+        edit_button.fontMetrics().height() + 12,
+    )
+
+    for column, column_buttons in enumerate(columns):
+        for row, button in enumerate(column_buttons):
+            button.setFixedSize(width, height)
+            layout.addWidget(button, row, column)
+
+    group.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
+    return group
+
+
 def metadata_sources_button(parent, callback):
     from PySide6.QtWidgets import QPushButton
     button = QPushButton("Metadata sources…", parent)

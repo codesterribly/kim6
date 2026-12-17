@@ -22,6 +22,28 @@ from kim_photo_story_preview import StoryPreviewWindow, build_composition_plan
 from kim_preview import identity, inspection_path
 
 
+def isolate_qt_settings(test):
+    """Keep window geometry tests independent of saved desktop preferences."""
+    from PySide6.QtCore import QSettings
+
+    directory = tempfile.TemporaryDirectory(prefix="kimng-qt-settings-")
+    test.addCleanup(directory.cleanup)
+
+    for fmt in (QSettings.NativeFormat, QSettings.IniFormat):
+        probe = QSettings(
+            fmt, QSettings.UserScope, "KIMng", "TestPathProbe"
+        )
+        previous = str(Path(probe.fileName()).parent.parent)
+
+        QSettings.setPath(
+            fmt, QSettings.UserScope, directory.name
+        )
+        test.addCleanup(
+            QSettings.setPath,
+            fmt, QSettings.UserScope, previous,
+        )
+
+
 def wait_until(predicate, timeout=5):
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
@@ -91,6 +113,7 @@ class PhotoStoryDialogTests(unittest.TestCase):
         cls.app = QApplication.instance() or QApplication([])
 
     def setUp(self):
+        isolate_qt_settings(self)
         self.temp = tempfile.TemporaryDirectory(prefix='kimng-photo-story-')
         self.root = Path(self.temp.name)
         self.paths = []
@@ -543,7 +566,7 @@ class PhotoStoryDialogTests(unittest.TestCase):
                                     self.dialog.website_structure_selector), 8)
         for name in ("style_preview_note", "output_format_explanation",
                      "website_structure_explanation", "sections_explanation",
-                     "branding_summary", "destination_path", "destination_feedback"):
+                     "branding_summary", "destination_feedback"):
             self.assertTrue(getattr(self.dialog, name).wordWrap())
         self.assertFalse(self.dialog.settings_scroll.horizontalScrollBar().isVisible())
         self.assertFalse(self.dialog.settings_scroll.isAncestorOf(self.dialog.destination_bar))
@@ -551,7 +574,7 @@ class PhotoStoryDialogTests(unittest.TestCase):
         self.assertGreater(self.dialog.destination_button.width(), 100)
         self.assertEqual(self.dialog.website_structure_selector.currentData(), "single-page")
         self.dialog.resize(980, 620)
-        self.dialog.destination_path.setText(
+        self.dialog.destination_edit.setText(
             "/home/coolian/Pictures/Travelogue/ReallyLongDestinationFolderNameThatDoesNotHaveSpaces/"
             "AnotherVeryLongFolderNameForPublishedPhotoStories/index.html")
         self.dialog.destination_feedback.setText(
@@ -560,8 +583,19 @@ class PhotoStoryDialogTests(unittest.TestCase):
             "at the minimum editor width without causing horizontal overflow.")
         self.dialog.destination_feedback.show()
         QApplication.processEvents()
-        for widget in (self.dialog.destination_path, self.dialog.destination_feedback):
-            self.assertGreater(widget.height(), widget.fontMetrics().height())
+        self.assertTrue(self.dialog.destination_edit.isVisible())
+        self.assertFalse(self.dialog.destination_edit.isReadOnly())
+        self.assertGreater(
+            len(self.dialog.destination_edit.text()), 100
+        )
+        self.assertEqual(
+            self.dialog.destination_edit.toolTip(),
+            self.dialog.destination_edit.text(),
+        )
+        self.assertGreater(
+            self.dialog.destination_feedback.height(),
+            self.dialog.destination_feedback.fontMetrics().height(),
+        )
         self.assertFalse(self.dialog.settings_scroll.horizontalScrollBar().isVisible())
 
     def test_manage_sections_assigns_images_without_story_order_preselection(self):
@@ -819,6 +853,23 @@ class FullStoryPreviewTests(unittest.TestCase):
         cls.app = QApplication.instance() or QApplication([])
 
     def setUp(self):
+        # Publication tests must not depend on personal completion
+        # preferences or wait for interactive desktop dialogs.
+        from kim_job import CompletionPreferences
+
+        completion_preferences = patch(
+            "kim_job.completion_preferences_or_default",
+            return_value=CompletionPreferences(
+                report_mode="never",
+                notify="never",
+                open_output=False,
+                sound=False,
+            ),
+        )
+        completion_preferences.start()
+        self.addCleanup(completion_preferences.stop)
+
+        isolate_qt_settings(self)
         self.temp = tempfile.TemporaryDirectory(prefix='kimng-full-story-')
         self.root = Path(self.temp.name)
         self.paths = []
@@ -1440,7 +1491,7 @@ class FullStoryPreviewTests(unittest.TestCase):
             self.editor.destination_edit.text(), str(expected)
         )
         self.assertEqual(
-            self.editor.destination_path.text(), str(expected)
+            self.editor.destination_edit.toolTip(), str(expected)
         )
         self.assertTrue(self.editor.review_button.isEnabled())
         self.assertFalse(expected.exists())
@@ -1531,7 +1582,13 @@ class FullStoryPreviewTests(unittest.TestCase):
         # Destination bar must NOT be inside settings_scroll
         self.assertFalse(self.editor.settings_scroll.isAncestorOf(self.editor.destination_bar))
         self.assertTrue(self.editor.destination_bar.isVisible())
-        self.assertTrue(self.editor.destination_path.isVisible())
+        self.assertTrue(self.editor.destination_edit.isVisible())
+        self.assertFalse(self.editor.destination_edit.isReadOnly())
+        self.assertFalse(
+            self.editor.settings_scroll.isAncestorOf(
+                self.editor.destination_edit
+            )
+        )
         self.assertTrue(self.editor.destination_button.isVisible())
 
         # Create an existing colliding destination folder -> Review Changes disabled + warning visible
