@@ -1189,6 +1189,9 @@ def cli(arguments=None):
         )
     }
 
+    if config["codec"] == "av1" and config["av1_quality"] is None:
+        config["av1_quality"] = "balanced"
+
     config.update(
         mode="convert",
         capabilities=encoder_capabilities(),

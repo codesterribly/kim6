@@ -219,8 +219,8 @@ class MetadataEditorPlannerTests(unittest.TestCase):
         plan = build_plan([source], {item.path: item}, {source: {"caption": draft}}, "Individual")
         row = planned_row(plan, "Description")
         self.assertEqual("valid", row["status"])
-        self.assertEqual("Embedded XMP", row["sources"])
-        self.assertEqual("Embedded XMP: XMP-dc:Description", row["targets"])
+        self.assertEqual("Embedded XMP · x-default", row["sources"])
+        self.assertEqual("Embedded XMP: XMP-dc:Description (x-default)", row["targets"])
         self.assertIn("IPTC-IIM: IPTC:Caption-Abstract", row["untouched"])
 
     def test_sync_missing_counterpart_requires_separate_authorization(self):
@@ -286,7 +286,7 @@ class MetadataEditorPlannerTests(unittest.TestCase):
         selected = {"paths": (source,), "fields": {"caption": draft}}
         row = planned_row(build_plan([source], {item.path: item}, {}, "Combined", [selected]), "Description")
         self.assertEqual("valid", row["status"])
-        self.assertEqual("Embedded XMP", row["sources"])
+        self.assertEqual("Embedded XMP · x-default", row["sources"])
 
     def test_batch_target_snapshot_does_not_follow_later_settings_changes(self):
         source = str(Path("/tmp/batch-snapshot.jpg").resolve())
@@ -301,7 +301,7 @@ class MetadataEditorPlannerTests(unittest.TestCase):
         changed_priority = ("IPTC-IIM", "Embedded XMP", "XMP sidecar", "EXIF")
         row = planned_row(build_plan([source], {item.path: item}, {}, "Combined",
                                      [session], priority=changed_priority), "Description")
-        self.assertEqual("Embedded XMP", row["sources"])
+        self.assertEqual("Embedded XMP · x-default", row["sources"])
 
     def test_sidecar_is_never_a_sync_counterpart_and_language_targets_stay_distinct(self):
         source = str(Path("/tmp/sidecar-source.jpg").resolve())
@@ -468,13 +468,23 @@ class MetadataEditorPlannerTests(unittest.TestCase):
         self.assertEqual("No change required", planned_row(plan, "Title")["operation"])
 
     def test_format_detection_uses_reader_value_not_extension(self):
-        misleading = record("/tmp/looks-like-jpeg.png", file_type="JPEG")
-        self.assertEqual("JPEG", detected_file_type(misleading))
-        plan = build_plan(["/tmp/looks-like-jpeg.png"], {misleading.path: misleading}, {}, "Individual")
+        for source, content_type in (
+            ("/tmp/looks-like-jpeg.png", "JPEG"),
+            ("/tmp/looks-like-png.jpg", "PNG"),
+        ):
+            with self.subTest(source=source):
+                item = record(source, file_type=content_type)
+                self.assertEqual(content_type, detected_file_type(item))
+                plan = build_plan([source], {item.path: item}, {}, "Individual")
+                eligibility = planned_row(plan, "Image eligibility")
+                self.assertEqual("Blocked", eligibility["operation"])
+                self.assertEqual("blocked", eligibility["status"])
+                self.assertFalse(any(row["field"] == "Title" for row in plan))
+
+        source = "/tmp/matching-jpeg.jpg"
+        item = record(source, file_type="JPEG")
+        plan = build_plan([source], {item.path: item}, {}, "Individual")
         self.assertEqual("Leave unchanged", planned_row(plan, "Title")["operation"])
-        unsupported = record("/tmp/image.jpg", file_type="PNG")
-        blocked = build_plan(["/tmp/image.jpg"], {unsupported.path: unsupported}, {}, "Individual")
-        self.assertEqual("Blocked", planned_row(blocked, "Image eligibility")["operation"])
 
     def test_sidecar_filetype_does_not_override_selected_jpeg_content_type(self):
         image = Path("/tmp/sidecar-type.jpg").resolve()
@@ -523,8 +533,22 @@ class MetadataEditorPlannerTests(unittest.TestCase):
         self.assertTrue(all(row["result"] == "No output planned" for row in rows))
 
     def test_copy_name_uses_stable_numeric_collision_suffix(self):
-        with patch("kim_metadata_editor.Path.exists", side_effect=[True, True, False]):
-            self.assertEqual(Path("/tmp/photo-metadata-3.JPG"), proposed_output("/tmp/photo.JPG"))
+        with tempfile.TemporaryDirectory(prefix="kimng-editor-collisions-") as folder:
+            root = Path(folder)
+            source = root / "photo.JPG"
+            source.write_bytes(b"Original source")
+            occupied = root / "photo-metadata.JPG"
+            numbered = root / "photo-metadata_1.JPG"
+            occupied.write_bytes(b"Existing output")
+            numbered.write_bytes(b"Existing numbered output")
+
+            expected = root / "photo-metadata_2.JPG"
+            self.assertEqual(expected, proposed_output(source))
+            self.assertEqual(expected, proposed_output(source))
+            self.assertFalse(expected.exists())
+            self.assertEqual(b"Original source", source.read_bytes())
+            self.assertEqual(b"Existing output", occupied.read_bytes())
+            self.assertEqual(b"Existing numbered output", numbered.read_bytes())
 
     def test_plan_distinguishes_valid_noop_blocked_and_unchanged(self):
         paths = ["/tmp/valid.jpg", "/tmp/noop.jpg", "/tmp/blocked.jpg"]
@@ -636,22 +660,23 @@ class MetadataEditorQtTests(unittest.TestCase):
         self.assertIn('blocked', dialog.summary.text())
         dialog.close()
 
-    def test_review_counts_only_proposal_scope_and_single_selection_cannot_batch(self):
-        from PySide6.QtCore import QTimer
-        editor = self.make_editor(['complete.jpg', 'xmp_only.jpg', 'missing_metadata.jpg'])
+    def test_review_receives_only_proposal_scope_and_single_selection_cannot_batch(self):
+        editor = self.make_editor(["complete.jpg", "xmp_only.jpg", "missing_metadata.jpg"])
         self.addCleanup(self.close_editor, editor)
-        with patch('kim_metadata_editor.BatchEditDialog', side_effect=AssertionError('Single-image batch')):
+        with patch("kim_metadata_editor.BatchEditDialog",
+                   side_effect=AssertionError("Single-image batch")):
             editor.batch_edit_selected()
-        editor.field_controls['title']['edit'].setText('Actual proposal')
-        summaries = []
-        def close_review():
-            dialog = self.app.activeModalWidget()
-            summaries.append(dialog.summary.text())
-            dialog.reject()
-        QTimer.singleShot(0, close_review)
-        editor.review_changes()
-        self.assertIn('1 selected image', summaries[0])
-        self.assertNotIn('3 selected images', summaries[0])
+
+        editor.field_controls["title"]["edit"].setText("Actual proposal")
+        proposed = {
+            row["path"] for row in editor._combined_plan()
+            if row.get("status") in ("valid", "blocked")
+        }
+        self.assertEqual({editor.paths[0]}, proposed)
+
+        with patch.object(editor, "review_and_publish_metadata") as publish:
+            editor.review_changes()
+        publish.assert_called_once_with([editor.paths[0]])
 
     def test_discarding_existing_batch_keeps_individual_proposals(self):
         from PySide6.QtCore import QTimer

@@ -2297,10 +2297,12 @@ Remaining profile work:
   writing, representation and value semantics are qualified.
 - Complete the remaining approved profile operations and import/export.
 
-Known test debt:
-- Six Metadata Settings suite failures reproduce in the committed baseline.
-- The full Metadata Editor suite remains unresolved. Its first source-label
-  failure was baseline-confirmed; an older modal callback assumes the
-  pre-publication-preparation review flow.
-- Do not weaken storage, source, language or publication checks to make
-  these tests pass.
+Regression checkpoint, December 20, 2026:
+- Metadata Settings, Metadata Editor and profile-draft suites pass.
+- Settings fixtures use unified profiles and current navigation.
+- Preflight no-write behavior and late publication failures are covered.
+- Planner tests retain language provenance, reject format/extension
+  mismatches and exercise real shared-allocator collisions.
+- The obsolete modal review callback no longer hangs the Editor suite.
+- Explicit new-target consent passed native acceptance.
+- Exact-source profile assignments, including IFD0:Artist, remain unfinished.

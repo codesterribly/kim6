@@ -3861,22 +3861,6 @@ class MetadataEditor(QMainWindow, ListThumbnails):
         control = self.field_controls[spec.key]
         authorize_new = control["create_target"].isChecked()
 
-        if (
-            operation == "Fill empty"
-            and target is not None
-            and target.is_new
-            and target.source in ("Embedded XMP", "IPTC-IIM")
-            and not self._representations(path, spec)
-        ):
-            authorize_new = True
-
-            self.creation_authorizations.setdefault(
-                path, {}
-            ).setdefault(spec.key, {})[target.key] = True
-
-            blocker = QSignalBlocker(control["create_target"])
-            control["create_target"].setChecked(True)
-            del blocker
 
         self.drafts.setdefault(path, {})[spec.key] = Draft(
             operation, value, target, control["sync"].isChecked(),

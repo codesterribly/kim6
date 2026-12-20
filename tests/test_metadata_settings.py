@@ -30,6 +30,15 @@ class MetadataSettingsTests(unittest.TestCase):
         self.metadata_path = self.root / 'metadata.ini'
         self.preferences = self.read_preferences()
 
+    def profile_setting(self):
+        document = settings.default_metadata_profile_document()
+        document["profiles"].append({
+            "name": "Test rights",
+            "description": "",
+            "fields": [{"selector": "Creator", "value": "Photographer"}],
+        })
+        return settings.encode_metadata_profile_document(document)
+
     def read_preferences(self):
         return MetadataSourcePreferences(QSettings(str(self.metadata_path), QSettings.IniFormat))
 
@@ -98,7 +107,7 @@ class MetadataSettingsTests(unittest.TestCase):
     def test_save_reordered_priority_keeps_general_settings_byte_for_byte(self):
         values = {**settings.DEFAULTS, 'KIM_WEB_QUALITY_JPEG': '83',
                   'KIM_LOCATION_UNITS': settings.system_location_units(),
-                  'KIM_COPYRIGHT_CREATOR': 'Photographer'}
+                  settings.METADATA_PROFILE_KEY: self.profile_setting()}
         settings.save_settings(self.path, values)
         before = self.path.read_bytes()
         dialog = self.open_settings()
@@ -181,28 +190,60 @@ class MetadataSettingsTests(unittest.TestCase):
             self.buttons.button(QDialogButtonBox.Ok).click()
         self.assertTrue(dialog.isVisible())
         self.assertFalse(self.path.exists())
-        self.assertIn('write permissions', error.call_args.args[2])
+        self.assertIn('metadata storage failure', error.call_args.args[2])
+        self.assertIn('General preferences were not published', error.call_args.args[2])
         self.assertIn(str(blocked), error.call_args.args[2])
         self.assertEqual('Keep this file', blocked.read_text())
 
     def test_general_storage_failure_reports_partial_save_without_accepting(self):
-        self.path.mkdir()
-        # Reading a directory is correctly refused; replace it after loading.
-        self.path.rmdir()
         dialog = self.open_settings()
         dialog.show()
-        self.path.mkdir()
         self.jpeg_quality(dialog).setValue(72)
         self.sync.setChecked(True)
-        with patch.object(settings.QMessageBox, 'critical') as error:
+
+        real_replace = settings.os.replace
+        def fail_final_publication(source, destination, *args, **kwargs):
+            if Path(destination) == self.path:
+                raise OSError("Injected final Settings publication failure")
+            return real_replace(source, destination, *args, **kwargs)
+
+        with patch.object(settings.os, "replace", side_effect=fail_final_publication), \
+             patch.object(settings.QMessageBox, "critical") as error:
             self.buttons.button(QDialogButtonBox.Ok).click()
+
         self.assertTrue(dialog.isVisible())
+        self.assertEqual(QDialog.Rejected, dialog.result())
         self.assertTrue(self.read_preferences().sync_default)
-        self.assertIn('General settings were not saved', error.call_args.args[2])
-        self.path.rmdir()
+        self.assertFalse(self.path.exists())
+        message = error.call_args.args[2]
+        self.assertIn("publish general preferences", message)
+        self.assertIn("Metadata preferences were saved and verified", message)
+        self.assertIn("General preferences were not published", message)
+
         self.buttons.button(QDialogButtonBox.Ok).click()
         self.assertEqual(QDialog.Accepted, dialog.result())
-        self.assertEqual('72', settings.load_settings(self.path)['KIM_WEB_QUALITY_JPEG'])
+        self.assertEqual("72", settings.load_settings(self.path)["KIM_WEB_QUALITY_JPEG"])
+        self.assertTrue(self.read_preferences().sync_default)
+
+    def test_general_preflight_failure_does_not_modify_metadata(self):
+        dialog = self.open_settings()
+        dialog.show()
+        self.jpeg_quality(dialog).setValue(72)
+        self.sync.setChecked(True)
+        before = self.metadata_path.read_bytes() if self.metadata_path.exists() else None
+        self.path.mkdir()
+
+        with patch.object(settings.QMessageBox, "critical") as error:
+            self.buttons.button(QDialogButtonBox.Ok).click()
+
+        self.assertTrue(dialog.isVisible())
+        self.assertEqual(QDialog.Rejected, dialog.result())
+        self.assertFalse(self.read_preferences().sync_default)
+        after = self.metadata_path.read_bytes() if self.metadata_path.exists() else None
+        self.assertEqual(before, after)
+        self.assertTrue(self.path.is_dir())
+        self.assertIn("No general configuration was published", error.call_args.args[2])
+        self.path.rmdir()
 
     def select_category(self, name):
         index = next(
@@ -229,10 +270,12 @@ class MetadataSettingsTests(unittest.TestCase):
         values = {
             **settings.DEFAULTS,
             'KIM_POLICY': 'create',
+            settings.DESTINATION_MODE_KEY: 'preferred',
+            settings.DESTINATION_FOLDER_KEY: str(self.root),
             'KIM_LOCATION_UNITS': settings.system_location_units(),
             'KIM_LOCATION_ONLINE_MAPS': 'yes',
             'KIM_WEB_QUALITY_JPEG': '83',
-            'KIM_COPYRIGHT_CREATOR': 'Photographer',
+            settings.METADATA_PROFILE_KEY: self.profile_setting(),
             'KIM_AFFIX_COMPRESSED': 'small',
         }
         settings.save_settings(self.path, values)
@@ -247,7 +290,9 @@ class MetadataSettingsTests(unittest.TestCase):
 
         expected = {
             **values,
-            'KIM_POLICY': settings.DEFAULTS['KIM_POLICY'],
+            'KIM_POLICY': 'create',
+            settings.DESTINATION_MODE_KEY: settings.DEFAULTS[settings.DESTINATION_MODE_KEY],
+            settings.DESTINATION_FOLDER_KEY: settings.DEFAULTS[settings.DESTINATION_FOLDER_KEY],
         }
         self.assertEqual(expected, settings.load_settings(self.path))
 
@@ -258,7 +303,7 @@ class MetadataSettingsTests(unittest.TestCase):
             'KIM_WEB_QUALITY_JPEG': '83',
             'KIM_WEB_QUALITY_WEBP': '76',
             'KIM_WEB_QUALITY_AVIF': '68',
-            'KIM_COPYRIGHT_CREATOR': 'Photographer',
+            settings.METADATA_PROFILE_KEY: self.profile_setting(),
             'KIM_LOCATION_ONLINE_MAPS': 'yes',
         }
         settings.save_settings(self.path, values)
@@ -291,18 +336,29 @@ class MetadataSettingsTests(unittest.TestCase):
         self.assertIsNotNone(search)
         self.assertIsNotNone(navigation)
 
-        self.assertEqual(14, navigation.count())
-        self.assertEqual(13, self.tabs.count())
+        expected = [
+            "Settings", "After Report", "Image processing", "Output filenames",
+            "Metadata", "Location and maps", "Configuration Backup/Restore",
+            "System information", "About", "What's new", "License", "User guide",
+        ]
+        self.assertEqual(expected, [
+            self.tabs.tabText(i) for i in range(self.tabs.count())
+        ])
+        self.assertEqual(len(expected) + 1, navigation.count())
 
         def visible_categories():
             return [
                 navigation.item(i).text()
                 for i in range(navigation.count())
-                if not navigation.item(i).isHidden()
+                if not navigation.item(i).isHidden() and navigation.item(i).text()
             ]
 
         search.setText('GPS')
         self.assertIn('Location and maps', visible_categories())
+        self.assertIn('Metadata', visible_categories())
+        self.assertIn(navigation.currentItem().text(), visible_categories())
+        search.setText('geographic coordinates')
+        self.assertEqual(['Location and maps'], visible_categories())
         self.assertEqual(
             'Location and maps',
             self.tabs.tabText(self.tabs.currentIndex()),
@@ -324,7 +380,9 @@ class MetadataSettingsTests(unittest.TestCase):
         self.assertEqual([], visible_categories())
 
         search.clear()
-        self.assertEqual(9, len(visible_categories()))
+        self.assertEqual(
+            ["General", *expected[1:]], visible_categories()
+        )
 
     def test_save_remains_available_on_read_only_pages(self):
         dialog = self.open_settings()

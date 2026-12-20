@@ -74,6 +74,11 @@ action_about() {
     return 1
   fi
 
+  if ! command -v kdialog >/dev/null 2>&1; then
+    show_error "KDialog is required to open About KIMng."
+    return 1
+  fi
+
   kdialog --title "$(gettext 'About KIMng')" --msgbox "$(<"$about_file")"
 }
 
@@ -94,8 +99,7 @@ action_manual() {
   local viewer_script
 
   if [ ! -r "$manual_file" ]; then
-    kdialog --title "KIMng - User guide" --error \
-      "The installed KIMng User Guide is missing."
+    show_error "The installed KIMng User Guide is missing."
     return 1
   fi
 
@@ -117,8 +121,7 @@ action_manual() {
     return $?
   fi
 
-  kdialog --title "KIMng - User guide" --error \
-    "Unable to open the User Guide. Neither a working browser nor the internal viewer is available."
+  show_error "Unable to open the User Guide. Neither a working browser nor the internal viewer is available."
   return 1
 }
 
@@ -277,27 +280,32 @@ Commands:
       Always creates separate derivatives; selected originals are never replaced.
       Custom AV1 settings accept --custom-crf and --custom-speed.
 
-  videoframes --mode single --at HH:MM:SS[.sss] [--format png|jpg] -- <videos...>
-  videoframes --mode thumbnail|contact [--grid 3x3|4x4|5x5] [--format png|jpg] -- <videos...>
+  videoframes --mode single [--at HH:MM:SS[.sss]] [--format png|jpg] [--interactive] -- <videos...>
+  videoframes --mode thumbnail|contact [--grid 3x3|4x4|5x5] [--format png|jpg] [--interactive] -- <videos...>
       Extract a single frame, a midpoint thumbnail, or a contact sheet.
+      The default single-frame timestamp is 00:00:01.
       Contact sheets provide configurable layout and appearance.
       Sampling spans the video duration; short sources may repeat frames.
       Graphical publication requires Review Changes.
 
-  videoaudio --mode extract --format m4a|mp3|flac|wav -- <videos...>
-  videoaudio --mode mute -- <videos...>
+  videoaudio --mode extract [--format m4a|mp3|flac|wav] [--interactive] -- <videos...>
+  videoaudio --mode mute [--interactive] -- <videos...>
       Export the first audio stream, or remux a silent video copy.
       Removing audio from an already silent video creates no new file.
       Audio extraction requires an audio stream.
       Both graphical workflows require Settings and Review Changes.
       These actions always create derived files.
 
-  videogif --start HH:MM:SS[.sss] --duration SECONDS --fps 10|12|15|24
-           --width 320|480|640|800 --loop infinite|once -- <videos...>
+  videogif [--start HH:MM:SS[.sss]] [--duration SECONDS] [--fps 10|12|15|24]
+           [--width 320|480|640|800] [--loop infinite|once] [--interactive] -- <videos...>
       Create a palette-optimized GIF for at most 15 seconds and 360 frames.
+      Defaults: 00:00:00, 3 seconds, 10 FPS, 480 pixels, infinite loop.
       Width is a maximum; source video is never enlarged.
       Graphical creation requires Settings and Review Changes.
       All video utilities preserve selected source media.
+
+  inspectintegrity -- <files...>
+      Open Check Image Health with integrity checks enabled.
 
   settings
       Open KIMng Settings.

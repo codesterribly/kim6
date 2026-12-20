@@ -9677,6 +9677,7 @@ def create_dialog(about_path, path=None, metadata_preferences=None, *, metadata_
             elif stage == "save metadata preferences":
                 details.extend((
                     "",
+                    f"Metadata preferences: {preferences.settings.fileName()}",
                     "Metadata storage may have changed partially.",
                     "General preferences were not published.",
                     "Reopen Settings before retrying.",
