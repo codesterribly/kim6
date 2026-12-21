@@ -2500,3 +2500,14 @@ windows and restored splitter positions.
 - Edit profile opens the selected collection in central Settings. Built-in
   collections use the existing copy-profile flow. Do not add a competing
   profile editor or read-only viewer.
+
+## Batch metadata profile checkpoint
+
+- Place New profile beside Edit profile. Both use central Settings.
+- Keep profile and operation selectors compact.
+- Keep field text boxes visible. Leave unchanged excludes a field;
+  Fill empty or Replace enables its input.
+- Use one field column at normal dialog width and two when sufficient
+  width is available. Preserve values and operations while resizing.
+- Show exact EXIF Artist separately from common Creator fields.
+- Avoid separate per-field Details dialogs in the batch form.

@@ -1517,9 +1517,23 @@ def checkpoint_local_time(payload):
 
 
 def export_checkpoint_document(document, destination):
+    """Export a validated configuration checkpoint without overwriting."""
+    ConfigurationCheckpoints.validate(document)
+    return _export_json_document(document, destination, CHECKPOINT_LIMIT)
+
+
+def export_metadata_profiles(document, destination):
+    """Export validated custom profiles through the shared JSON publisher."""
+    from kim_metadata_profiles import PROFILE_DOCUMENT_BYTES
+    document = validate_metadata_profile_document(document)
+    # Enforce the same bound accepted by the profile decoder.
+    encode_metadata_profile_document(document)
+    return _export_json_document(document, destination, PROFILE_DOCUMENT_BYTES)
+
+
+def _export_json_document(document, destination, limit):
     """Export validated literal JSON without overwriting a file."""
 
-    ConfigurationCheckpoints.validate(document)
 
     destination = Path(destination)
 
@@ -1534,8 +1548,8 @@ def export_checkpoint_document(document, destination):
         + "\n"
     ).encode("utf-8")
 
-    if len(encoded) > CHECKPOINT_LIMIT:
-        raise ValueError("Checkpoint exceeds its size limit.")
+    if len(encoded) > limit:
+        raise ValueError("Export exceeds its size limit.")
 
     fd, temporary = tempfile.mkstemp(
         prefix=".kimng-export-",
@@ -2688,6 +2702,22 @@ class MetadataProfilesTab(QWidget):
 
         layout.addLayout(actions)
 
+        transfers = QHBoxLayout()
+        for label, icon, callback in (
+            ("Import profiles…", "document-import", self.import_profiles),
+            ("Export profiles…", "document-export", self.export_profiles),
+        ):
+            button = QPushButton(QIcon.fromTheme(icon), label)
+            button.clicked.connect(callback)
+            transfers.addWidget(button)
+        transfers.addStretch()
+        layout.addLayout(transfers)
+
+        self.transfer_status = QLabel()
+        self.transfer_status.setWordWrap(True)
+        self.transfer_status.hide()
+        layout.addWidget(self.transfer_status)
+
         self.selector.currentIndexChanged.connect(self.show_profile)
         self.profile_fields.itemDoubleClicked.connect(
             lambda *_: self.edit_value()
@@ -2698,6 +2728,100 @@ class MetadataProfilesTab(QWidget):
                 values[METADATA_PROFILE_KEY]
             )
         )
+
+
+    def import_profiles(self):
+        from kim_metadata_profiles import PROFILE_DOCUMENT_BYTES
+
+        filename, _ = QFileDialog.getOpenFileName(
+            self, "Import metadata profiles", "",
+            "KIMng metadata profiles (*.json);;All files (*)",
+        )
+        if not filename:
+            return
+
+        try:
+            with open(filename, "rb") as stream:
+                raw = stream.read(PROFILE_DOCUMENT_BYTES + 1)
+            if len(raw) > PROFILE_DOCUMENT_BYTES:
+                raise ValueError("Metadata profile document exceeds its size limit.")
+            incoming = decode_metadata_profile_document(raw.decode("utf-8"))
+            if not incoming["profiles"]:
+                raise ValueError("This file contains no custom metadata profiles.")
+
+            document = self.candidate()
+            names = {
+                profile["name"].casefold()
+                for profile in available_metadata_profiles(document)
+            }
+            selected = None
+            for profile in incoming["profiles"]:
+                while profile["name"].casefold() in names:
+                    name, accepted = QInputDialog.getText(
+                        self, "Rename imported metadata profile",
+                        f'A profile named "{profile["name"]}" already exists.\n'
+                        "Import this profile with another name:",
+                        text=profile["name"],
+                    )
+                    if not accepted:
+                        return
+                    profile["name"] = name.strip()
+
+                candidate = {
+                    **document,
+                    "profiles": [*document["profiles"], profile],
+                }
+                # Validate the complete collection before changing pending state.
+                encode_metadata_profile_document(candidate)
+                document = validate_metadata_profile_document(candidate)
+                names.add(profile["name"].casefold())
+                selected = profile["name"]
+
+            self.load_document(document, selected)
+        except (OSError, ValueError, TypeError, RecursionError) as error:
+            QMessageBox.warning(
+                self, "Unable to import metadata profiles", str(error)
+            )
+            return
+
+        self.transfer_status.setText(
+            "Profiles imported into pending Settings. Use Apply or OK to save."
+        )
+        self.transfer_status.show()
+
+    def export_profiles(self):
+        document = self.candidate()
+        if not document["profiles"]:
+            QMessageBox.information(
+                self, "Export metadata profiles",
+                "There are no custom metadata profiles to export.",
+            )
+            return
+
+        filename, _ = QFileDialog.getSaveFileName(
+            self, "Export metadata profiles", "kimng-metadata-profiles.json",
+            "KIMng metadata profiles (*.json)",
+        )
+        if not filename:
+            return
+
+        destination = Path(filename)
+        if destination.suffix.lower() != ".json":
+            destination = destination.with_name(destination.name + ".json")
+
+        try:
+            export_metadata_profiles(document, destination)
+        except (OSError, ValueError, TypeError, RecursionError) as error:
+            QMessageBox.warning(
+                self, "Unable to export metadata profiles", str(error)
+            )
+            return
+
+        self.transfer_status.setText(
+            "Custom profiles exported. Pending Settings were not saved."
+        )
+        self.transfer_status.show()
+
 
     def serialized(self):
         return encode_metadata_profile_document(self.document)

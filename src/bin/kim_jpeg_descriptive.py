@@ -248,6 +248,10 @@ def verify(before, after, edits):
         editable.append((0xe1, jpeg.XMP))
     if any(key.startswith("IPTC:") for key in edits):
         editable.append((0xed, b"Photoshop 3.0\0"))
+    # Semantic scope verification independently checks every EXIF
+    # observation, including untargeted fields and binary MakerNotes.
+    if "IFD0:Artist" in edits:
+        editable.append((0xe1, b"Exif\x00\x00"))
     original, updated = inspect(before), inspect(after)
     if original.kind != updated.kind or before[original.end:] != after[updated.end:]:
         raise ValueError('JPEG auxiliary representation or payload changed.')

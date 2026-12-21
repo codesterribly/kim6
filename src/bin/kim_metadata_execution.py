@@ -1136,7 +1136,7 @@ def verify_metadata_scope(
         not removal
         and encoded_format == 'JPEG'
         and any(
-            assignment.startswith('EXIF:') and value
+            (assignment.startswith('EXIF:') or assignment == 'IFD0:Artist') and value
             for assignment, value in edits.items()
         )
         and not any(
@@ -1516,9 +1516,15 @@ def write_exiftool(snapshot, output, assignments, *, auxiliary=None, removal=Fal
             assignments = [arg for arg in assignments if not arg.startswith('-XMP-')]
         if not assignments:
             return
+    # Keep existing mandatory EXIF fields when clearing the last
+    # descriptive tag. Verification still checks every untargeted field.
+    tool_options = (
+        ["-api", "NoMandatory=1"]
+        if edits.get("IFD0:Artist") == "" else []
+    )
     checked_metadata_tool(
-        ["exiftool", "-overwrite_original_in_place", "-P", *assignments,
-         "--", str(output)],
+        ["exiftool", "-overwrite_original_in_place", "-P",
+         *tool_options, *assignments, "--", str(output)],
         reject_diagnostics=True,
     )
     if auxiliary is not None and auxiliary.index:

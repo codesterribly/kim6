@@ -345,6 +345,13 @@ def _source_mapping(spec, entry, source):
     aliases = {str(value).casefold() for value in spec.aliases}
     if name not in aliases:
         return None
+    exact_exif = getattr(spec, "exact_exif", None)
+    if exact_exif:
+        return (
+            exact_exif
+            if source == "EXIF" and "ifd0" in groups
+            else None
+        )
     if source in ("Embedded XMP", "XMP sidecar") and any(g.startswith("xmp") for g in groups):
         return spec.xmp
     if source == "IPTC-IIM" and spec.iim and any(g.startswith("iptc") for g in groups):
@@ -399,6 +406,8 @@ def _representations_from_entries(record, spec, entries):
         if not source:
             continue
         mapping = _source_mapping(spec, entry, source)
+        if getattr(spec, "exact_exif", None) and not mapping:
+            continue
         editable = bool(mapping)
         if not mapping and source == "EXIF":
             # Keep a qualified, inspectable provenance representation without

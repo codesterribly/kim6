@@ -326,10 +326,10 @@ class MetadataEditorPlannerTests(unittest.TestCase):
         self.assertEqual("blocked", row["status"])
         self.assertIn("sidecar-capable save mode", row["warning"])
 
-    def test_registry_contains_only_the_six_canonical_fields(self):
+    def test_registry_preserves_common_fields_and_exact_exif_artist(self):
         self.assertEqual(
             ["Title", "Description", "Keywords", "Creator",
-             "Copyright", "Usage terms"],
+             "Copyright", "Usage terms", "Artist (EXIF IFD0)"],
             [spec.label for spec in FIELD_SPECS],
         )
         self.assertEqual(64, FIELD_SPECS[0].iim_limit)
@@ -338,6 +338,17 @@ class MetadataEditorPlannerTests(unittest.TestCase):
         self.assertEqual(32, FIELD_SPECS[3].iim_limit)
         self.assertEqual(128, FIELD_SPECS[4].iim_limit)
         self.assertIsNone(FIELD_SPECS[5].iim)
+        artist = FIELD_SPECS[6]
+        self.assertEqual("ifd0_artist", artist.key)
+        self.assertEqual(("Artist",), artist.aliases)
+        self.assertEqual("IFD0:Artist", artist.exact_exif)
+        self.assertEqual("", artist.xmp)
+        self.assertIsNone(artist.iim)
+        self.assertFalse(artist.multiple)
+        self.assertFalse(artist.language_alt)
+        self.assertTrue(all(spec.exact_exif is None for spec in FIELD_SPECS[:6]))
+        self.assertEqual(len(FIELD_SPECS), len({spec.key for spec in FIELD_SPECS}))
+
 
     def test_field_state_shows_conflict_sources_without_selecting_winner(self):
         path = Path("/tmp/editor-conflict.jpg").resolve()

@@ -93,6 +93,10 @@ class FieldSpec:
     multiple: bool = False
     language_alt: bool = False
 
+    @property
+    def exact_exif(self):
+        return self.exif if not self.xmp and not self.iim else None
+
 
 # Canonical six-field contract from §3.1. These names are intended targets;
 # displaying them is not a claim that any write command has been qualified.
@@ -109,6 +113,8 @@ FIELD_SPECS = (
               "XMP-dc:Rights", "IPTC:CopyrightNotice", 128, language_alt=True),
     FieldSpec("usage", "Usage terms", ("UsageTerms",),
               "XMP-xmpRights:UsageTerms", None, None, multiline=True, language_alt=True),
+    FieldSpec("ifd0_artist", "Artist (EXIF IFD0)", ("Artist",),
+              "", None, None, exif="IFD0:Artist"),
 )
 
 
@@ -137,7 +143,11 @@ def _entry_value(entry: MetadataEntry) -> str:
 
 def field_entries(record: MetadataRecord, spec: FieldSpec) -> list[MetadataEntry]:
     aliases = {name.casefold() for name in spec.aliases}
-    return [entry for entry in record.entries if entry.name.casefold() in aliases]
+    return [entry for entry in record.entries if entry.name.casefold() in aliases
+            and (not spec.exact_exif or (
+                entry_source(record, entry) == "EXIF"
+                and "IFD0" in entry.groups
+            ))]
 
 
 def entry_source(record: MetadataRecord, entry: MetadataEntry) -> str:
@@ -153,6 +163,8 @@ def entry_source(record: MetadataRecord, entry: MetadataEntry) -> str:
 
 
 def comparable_entries(entries: list[MetadataEntry], spec: FieldSpec) -> list[MetadataEntry]:
+    if spec.exact_exif:
+        return entries
     canonical = [entry for entry in entries if any(
         str(group).casefold().startswith(("xmp", "iptc")) for group in entry.groups)]
     if not spec.language_alt:
@@ -229,6 +241,8 @@ def aggregate_field_state(paths: list[str], records: dict[str, MetadataRecord],
 
 
 def intended_targets(spec: FieldSpec) -> tuple[str, ...]:
+    if spec.exact_exif:
+        return (f"embedded {spec.exact_exif}",)
     xmp = f"embedded {spec.xmp}"
     if spec.language_alt:
         xmp += " (x-default)"
@@ -239,6 +253,11 @@ def intended_targets(spec: FieldSpec) -> tuple[str, ...]:
 
 def new_destination(path, spec, priority=SOURCE_PRIORITY_DEFAULT):
     """Choose a qualified embedded destination without creating it."""
+    if spec.exact_exif:
+        return TargetIdentity(
+            "EXIF", str(Path(path).resolve(strict=False)),
+            spec.exact_exif, None, (), True,
+        )
     candidates = [source for source in priority
                   if source in ("Embedded XMP", "IPTC-IIM") and
                   (source == "Embedded XMP" or spec.iim)]
@@ -347,7 +366,16 @@ def _targeted_plan_row(path, record, spec, draft, priority, *, proposed_out=None
     if not target.is_new and exact is None and draft.operation not in ('Clear', 'Remove keywords'):
         issue = 'The selected source representation is no longer present. Choose and authorize a new target in Sources & targets.'
     if target.source == "EXIF":
-        issue = "EXIF is available for inspection but has no approved editable mapping for this field"
+        if spec.exact_exif != "IFD0:Artist" or target.qualified_tag != spec.exact_exif:
+            issue = "This EXIF field has no approved editable mapping"
+        elif metadata_write_format(record) != "JPEG":
+            issue = "Exact EXIF Artist editing is currently qualified for JPEG images"
+        elif target.language is not None:
+            issue = "EXIF Artist cannot have an XMP language target"
+        elif not draft.value.isascii():
+            issue = "EXIF Artist requires ASCII text"
+        elif exact and exact.ambiguous:
+            issue = "Duplicate EXIF Artist values require separate qualification"
     if draft.sync:
         if target.source not in ("Embedded XMP", "IPTC-IIM"):
             issue = "Sync IPTC and XMP applies only to embedded XMP and IPTC-IIM"
@@ -480,7 +508,7 @@ def build_plan(paths: list[str], records: dict[str, MetadataRecord],
                                       if resolved in session.get("paths", ()) and
                                       session.get("fields", {}).get(spec.key) is draft), None)
                 pinned_targets = batch_session.get("targets", {}).get(spec.key, {}) if batch_session else {}
-                source_policy = draft.batch_preferred_source
+                source_policy = draft.batch_preferred_source or bool(spec.exact_exif)
                 if not source_policy:
                     plan.append({"image": Path(path).name, "path": path, "field": spec.label,
                                  "operation": f"Blocked · {draft.operation}", "status": "blocked",
@@ -1480,6 +1508,8 @@ def profile_batch_values(profile):
     profile = validate_metadata_profile(profile)
     aliases = {}
     for spec in FIELD_SPECS:
+        if spec.exact_exif:
+            continue
         for name in (*spec.aliases, spec.key, spec.label):
             aliases[name.casefold()] = spec
     aliases["copyright"] = next(s for s in FIELD_SPECS if s.key == "copyright")
@@ -1491,7 +1521,12 @@ def profile_batch_values(profile):
         if value is None:
             unspecified += 1
             continue
-        spec = aliases.get(selector.casefold()) if ":" not in selector else None
+        spec = (
+            next((item for item in FIELD_SPECS
+                  if item.exact_exif
+                  and item.exact_exif.casefold() == selector.casefold()), None)
+            if ":" in selector else aliases.get(selector.casefold())
+        )
         if spec is None:
             problems.append(
                 selector + (
@@ -1527,8 +1562,8 @@ class BatchEditDialog(QDialog):
         self.priority = priority
         self.sync_default = sync_default
         self.controls = {}
-        self.setWindowTitle("Batch edit images")
-        self.resize(820, 560)
+        self.setWindowTitle("KIMng - Batch edit images")
+        self.resize(900, 680)
         self.setMinimumSize(680, 480)
         layout = QVBoxLayout(self)
 
@@ -1566,12 +1601,21 @@ class BatchEditDialog(QDialog):
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.NoFrame)
         content = QWidget()
-        fields = QVBoxLayout(content)
+        scroll.setAlignment(Qt.AlignTop)
+        self._batch_scroll = scroll
+        self._batch_cards = []
+        self._batch_columns = 0
+        self._batch_reflow_pending = False
+        fields = QGridLayout(content)
+        self._batch_grid = fields
+        fields.setAlignment(Qt.AlignTop)
+        fields.setHorizontalSpacing(12)
         fields.setContentsMargins(2, 2, 2, 4)
         fields.setSpacing(5)
         for spec in FIELD_SPECS:
             card = QFrame()
             card.setFrameShape(QFrame.StyledPanel)
+            card.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Maximum)
             box = QVBoxLayout(card)
             box.setContentsMargins(8, 5, 8, 5)
             header = QHBoxLayout()
@@ -1582,9 +1626,6 @@ class BatchEditDialog(QDialog):
             state = QLabel(summary)
             state.setWordWrap(True)
             header.addWidget(state, 1)
-            details = QPushButton("Details…")
-            details.clicked.connect(lambda _checked=False, s=spec: self.show_values(s))
-            header.addWidget(details)
             box.addLayout(header)
 
             controls = QWidget()
@@ -1594,6 +1635,16 @@ class BatchEditDialog(QDialog):
             operation.setObjectName(f"batch_operation_{spec.key}")
             operation.addItems(["Leave unchanged", "Fill empty", "Replace", "Clear"])
             edit = _input_widget(spec, f"batch_value_{spec.key}")
+            if isinstance(edit, QPlainTextEdit):
+                lines = 3 if spec.multiple else 4
+                height = int(
+                    edit.fontMetrics().lineSpacing() * lines
+                    + edit.document().documentMargin() * 2
+                    + edit.frameWidth() * 2 + 4
+                )
+                edit.setMinimumHeight(height)
+                edit.setMaximumHeight(height)
+                edit.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
             sync = QCheckBox("Sync IPTC and XMP")
             sync.setChecked(False)
             sync.setEnabled(bool(spec.iim))
@@ -1606,7 +1657,9 @@ class BatchEditDialog(QDialog):
             clear_note = QLabel("Clear removes applicable values from every eligible image in this batch.")
             clear_note.setWordWrap(True)
             clear_note.hide()
-            control_layout.addWidget(operation)
+            operation.setSizeAdjustPolicy(QComboBox.AdjustToContents)
+            operation.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
+            header.insertWidget(2, operation)
             control_layout.addWidget(edit)
             control_layout.addWidget(sync)
             control_layout.addWidget(counterpart)
@@ -1614,7 +1667,7 @@ class BatchEditDialog(QDialog):
             control_layout.addWidget(clear_note)
             control_layout.addWidget(byte_status)
             box.addWidget(controls)
-            fields.addWidget(card)
+            self._batch_cards.append(card)
 
             previous = self.existing.get(spec.key)
             if previous:
@@ -1626,8 +1679,10 @@ class BatchEditDialog(QDialog):
                 counterpart.setChecked(previous.create_counterpart)
                 new_target.setChecked(previous.authorize_new_target)
             def update_operation(value, edit=edit, clear_note=clear_note, sync=sync,
-                                 counterpart=counterpart, new_target=new_target):
+                                 counterpart=counterpart, new_target=new_target,
+                                 controls=controls):
                 active = value != "Leave unchanged"
+                controls.setVisible(True)
                 edit.setEnabled(active and value != "Clear")
                 clear_note.setVisible(value == "Clear")
                 for control in (sync, counterpart, new_target):
@@ -1644,8 +1699,8 @@ class BatchEditDialog(QDialog):
                 "sync": sync, "counterpart": counterpart,
                 "new_target": new_target,
             }
-        fields.addStretch(1)
         scroll.setWidget(content)
+        QTimer.singleShot(0, self._reflow_batch_fields)
         layout.addWidget(scroll, 1)
 
         buttons = QDialogButtonBox(QDialogButtonBox.Cancel)
@@ -1683,14 +1738,7 @@ class BatchEditDialog(QDialog):
             return
         super().accept()
 
-    def show_values(self, spec):
-        blocks = []
-        for path in self.paths:
-            record = self.records.get(str(Path(path).resolve(strict=False)))
-            state, details, sources = field_state(record, spec) if record else ("Scanning", "", "")
-            blocks.append(f"{Path(path).name} · {state}\n{details or '(not present)'}"
-                          + (f"\nSources: {sources}" if sources else ""))
-        FieldDetailsDialog(spec.label, "\n\n".join(blocks), self).exec()
+
 
     def selected_fields(self):
         result = {}
@@ -1726,11 +1774,28 @@ class BatchEditDialog(QDialog):
             profiles, problem = [], str(exc)
         for profile in profiles:
             self.profile_choice.addItem(profile["name"], profile)
-        row.addWidget(self.profile_choice, 1)
+        self.profile_choice.setSizeAdjustPolicy(
+            QComboBox.AdjustToMinimumContentsLengthWithIcon
+        )
+        self.profile_choice.setMinimumContentsLength(24)
+        self.profile_choice.setMaximumWidth(
+            self.fontMetrics().horizontalAdvance("M" * 38) + 48
+        )
+        self.profile_choice.view().setMaximumWidth(
+            self.profile_choice.maximumWidth()
+        )
+        row.addWidget(self.profile_choice)
 
         self.profile_details = QPushButton("Edit profile…")
         self.profile_details.clicked.connect(self._show_batch_profile_details)
+        self.profile_details.setIcon(QIcon.fromTheme("document-edit"))
         row.addWidget(self.profile_details)
+        self.profile_new = QPushButton(
+            QIcon.fromTheme("document-new"), "New profile…"
+        )
+        self.profile_new.clicked.connect(self._new_batch_profile)
+        row.addWidget(self.profile_new)
+        row.addStretch(1)
         box.addLayout(row)
 
         row = QHBoxLayout()
@@ -1740,6 +1805,8 @@ class BatchEditDialog(QDialog):
         self.profile_operation.addItem("Add missing", "Fill empty")
         self.profile_operation.addItem("Add or replace", "Replace")
         label.setBuddy(self.profile_operation)
+        self.profile_operation.setSizeAdjustPolicy(QComboBox.AdjustToContents)
+        self.profile_operation.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
         row.addWidget(self.profile_operation)
         self.profile_load = QPushButton("Load values")
         self.profile_load.clicked.connect(self._load_profile_values)
@@ -1781,6 +1848,10 @@ class BatchEditDialog(QDialog):
         from kim_ui import edit_metadata_profile
         edit_metadata_profile(self.profile_choice, self)
 
+    def _new_batch_profile(self):
+        from kim_ui import edit_metadata_profile
+        edit_metadata_profile(self.profile_choice, self, create=True)
+
     def _load_profile_values(self):
         profile = self.profile_choice.currentData()
         if profile is None:
@@ -1802,6 +1873,51 @@ class BatchEditDialog(QDialog):
             f"Loaded {len(values)} fields. Check the values and target permissions "
             "below before adding batch changes."
         )
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if (
+            hasattr(self, "_batch_grid")
+            and not self._batch_reflow_pending
+        ):
+            self._batch_reflow_pending = True
+            QTimer.singleShot(0, self._reflow_batch_fields)
+
+    def _reflow_batch_fields(self):
+        self._batch_reflow_pending = False
+        if not hasattr(self, "_batch_grid"):
+            return
+
+        minimum_column = (
+            self.fontMetrics().horizontalAdvance("M" * 52) + 80
+        )
+        available = self._batch_scroll.viewport().width()
+        margins = self._batch_grid.contentsMargins()
+        available -= margins.left() + margins.right()
+        columns = (
+            2 if available >= (
+                minimum_column * 2
+                + self._batch_grid.horizontalSpacing()
+            ) else 1
+        )
+        if columns == self._batch_columns:
+            return
+
+        while self._batch_grid.count():
+            self._batch_grid.takeAt(0)
+
+        self._batch_grid.setColumnStretch(0, 1)
+        self._batch_grid.setColumnStretch(1, 1 if columns == 2 else 0)
+        self._batch_grid.setColumnMinimumWidth(1, 0)
+
+        for index, card in enumerate(self._batch_cards):
+            self._batch_grid.addWidget(
+                card, index // columns, index % columns,
+                Qt.AlignTop,
+            )
+
+        self._batch_columns = columns
+
 
 
 
@@ -3938,7 +4054,7 @@ class MetadataEditor(QMainWindow, ListThumbnails):
             pinned_targets = {}
             for spec in FIELD_SPECS:
                 draft = fields.get(spec.key)
-                if not draft or not draft.batch_preferred_source:
+                if not draft or not (draft.batch_preferred_source or spec.exact_exif):
                     continue
                 previous = existing.get("fields", {}).get(spec.key) if existing else None
                 same_draft = bool(previous and

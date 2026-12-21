@@ -250,12 +250,19 @@ def _description(path, record, spec, draft, priority, conflict="") -> Change:
     if target is None:
         errors.append("No explicitly qualified metadata target")
     else:
-        if target.source not in ("Embedded XMP", "IPTC-IIM"):
-            errors.append("Only embedded XMP and IPTC-IIM are supported")
+        if target.source not in ("Embedded XMP", "IPTC-IIM", "EXIF"):
+            errors.append("Unsupported metadata source")
+        if target.source == "EXIF":
+            if spec.exact_exif != "IFD0:Artist" or fmt != "JPEG":
+                errors.append("Exact EXIF Artist editing requires a qualified JPEG")
+            if target.language is not None:
+                errors.append("EXIF Artist cannot have a language target")
+            if not draft.value.isascii():
+                errors.append("EXIF Artist requires ASCII text")
 
         expected = (
             spec.xmp if target.source == "Embedded XMP"
-            else spec.iim
+            else spec.exif if target.source == "EXIF" else spec.iim
         )
         if not expected or target.qualified_tag != expected:
             errors.append("Target tag does not match the field mapping")
@@ -284,6 +291,11 @@ def _description(path, record, spec, draft, priority, conflict="") -> Change:
                 target.qualified_tag, target.language
             )
         ]
+
+        if spec.exact_exif and (
+            len(occupied) > 1 or any(item.ambiguous for item in occupied)
+        ):
+            errors.append("Ambiguous exact EXIF target")
 
         if target.is_new:
             if occupied:
@@ -441,7 +453,7 @@ def _resolve_batch_target(
     pins = session.get("targets", {}).get(spec.key, {})
     if path in pins:
         target = pins[path]
-    elif draft.batch_preferred_source:
+    elif draft.batch_preferred_source or spec.exact_exif:
         preferred, alternatives = preferred_representation(
             record, spec, priority, locale
         )
@@ -780,13 +792,17 @@ def compile_image_assignments(image: ImageContract):
         if (
             spec is None
             or target.source_path != image.source
-            or target.source not in ("Embedded XMP", "IPTC-IIM")
+            or target.source not in ("Embedded XMP", "IPTC-IIM", "EXIF")
+        or (target.source == "EXIF" and (
+            spec.exact_exif != "IFD0:Artist"
+            or image.metadata_format != "JPEG"
+        ))
         ):
             raise ValueError("Unqualified metadata target")
 
         expected = (
             spec.xmp if target.source == "Embedded XMP"
-            else spec.iim
+            else spec.exif if target.source == "EXIF" else spec.iim
         )
 
         if not expected or target.qualified_tag != expected:
@@ -815,6 +831,9 @@ def compile_image_assignments(image: ImageContract):
                 raise ValueError("Expected a typed metadata list")
         elif not isinstance(value, str):
             raise ValueError("Expected a typed scalar value")
+
+        if field == "IFD0:Artist" and not value.isascii():
+            raise ValueError("EXIF Artist requires ASCII text")
 
         if target.source == "IPTC-IIM" and spec.iim_limit:
             values = value if isinstance(value, tuple) else (value,)

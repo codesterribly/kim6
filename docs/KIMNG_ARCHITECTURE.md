@@ -3761,3 +3761,18 @@ review and publication. Current assignment support covers the six existing
 descriptive fields through unqualified selectors. Explicitly qualified
 selectors, including IFD0:Artist, remain unsupported by this loader.
 Fields without values do not authorize assignments or clearing.
+
+## Exact EXIF Artist and profile transfer checkpoint
+
+- Profile import/export uses the unified profile document and shared
+  create-only JSON export publisher. Imports remain pending until Settings
+  is saved. Conflicting imported names require explicit renaming.
+- Exact `IFD0:Artist` assignments use the existing Editor drafts, immutable
+  execution contract, mandatory review, protected staging and publication.
+  Qualification currently covers ASCII scalar values in JPEG images.
+- Missing Artist targets require explicit creation consent. Common Creator
+  values remain separate from the exact EXIF assignment.
+- Clearing Artist suppresses ExifTool's automatic mandatory-directory
+  cleanup. Untargeted metadata preservation checks remain enforced.
+- Batch profile creation reuses central Settings. Responsive layouts
+  rearrange existing controls without replacing drafts.

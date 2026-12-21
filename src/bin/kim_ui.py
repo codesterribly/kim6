@@ -618,36 +618,40 @@ class RotationInput(QWidget):
 
 
 
-def edit_metadata_profile(combo, parent=None):
+def edit_metadata_profile(combo, parent=None, *, create=False):
     """Edit the selected saved profile and refresh this selector."""
     from PySide6.QtCore import QTimer
-    from PySide6.QtWidgets import QMessageBox
+    from PySide6.QtWidgets import QDialog, QMessageBox
     from kim_settings_dialog import create_dialog, runtime_root, development_root
     from kim_settings_file import read_metadata_profile_document
     from kim_metadata_profiles import available_metadata_profiles, builtin_metadata_profiles
 
     profile = combo.currentData()
-    if profile is None:
+    if profile is None and not create:
         return
-    name = profile["name"]
+    name = profile["name"] if profile is not None else None
     placeholder = combo.itemText(0) if combo.count() and combo.itemData(0) is None else None
 
     try:
         about = (development_root() or runtime_root()) / "ABOUT"
         dialog = create_dialog(
-            str(about), metadata_profile=name, parent=parent
+            str(about), metadata_profile="" if create else name, parent=parent
         )
     except (OSError, ValueError, RuntimeError) as exc:
         QMessageBox.warning(parent, "Unable to edit metadata profile", str(exc))
         return
 
-    if any(item["name"] == name for item in builtin_metadata_profiles()):
+    if create:
+        QTimer.singleShot(0, dialog.metadata_profiles_tab.new_profile)
+    elif any(item["name"] == name for item in builtin_metadata_profiles()):
         QTimer.singleShot(
             0, lambda: dialog.metadata_profiles_tab.new_profile(copy_from=name)
         )
 
-    dialog.exec()
+    result = dialog.exec()
     selected = dialog.metadata_profiles_tab.selector.currentData()
+    if create and result != QDialog.Accepted:
+        selected = name
     dialog.deleteLater()
 
     try:
