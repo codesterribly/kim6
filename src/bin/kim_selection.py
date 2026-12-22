@@ -177,3 +177,29 @@ def selected_sources(inputs):
         elif str(path) not in seen:
             seen.add(str(path))
             yield str(path), False
+
+
+
+def require_raster_action_header(header):
+    """Reject editable documents from raster editing actions."""
+    from kim_process import is_psd_header
+    from kim_xcf_source import is_xcf_header
+
+    if is_psd_header(header) or is_xcf_header(header):
+        raise ValueError(
+            "Layered documents cannot be edited by this action. "
+            "Convert to a raster image first."
+        )
+
+
+def require_raster_action_source(path):
+    """Inspect a protected source without changing its access time."""
+    from kim_process import check_source, source_token
+
+    path = Path(path)
+    with os.fdopen(open_inspection_fd(path), "rb") as stream:
+        token = source_token(os.fstat(stream.fileno()))
+        require_raster_action_header(os.pread(stream.fileno(), 26, 0))
+        if source_token(os.fstat(stream.fileno())) != token:
+            raise ValueError("Source changed during inspection")
+    check_source(path, token)

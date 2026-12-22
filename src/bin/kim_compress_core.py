@@ -481,6 +481,9 @@ def check_compression_eligibility(
             raise ValueError("Source changed while opening for compression")
         token = expected_token if expected_token is not None else observed
 
+        from kim_selection import require_raster_action_header
+        require_raster_action_header(os.pread(stream.fileno(), 26, 0))
+
         from kim_image_encoding import (
             inspect_image_descriptor, is_jxl_signature, qualify_jxl_recompression,
         )

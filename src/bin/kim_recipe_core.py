@@ -1319,6 +1319,19 @@ def destination_for(recipe, source, chosen=None, create=False, *, state=None):
     return directory.absolute()
 
 
+def require_recipe_raster_source(recipe, source):
+    """Require raster input when a Recipe changes image pixels."""
+    if any(
+        step["op"].startswith("image.") and step["op"] != "image.convert"
+        for step in enabled_steps(recipe["steps"])
+    ):
+        from kim_selection import require_raster_action_source
+        try:
+            require_raster_action_source(source)
+        except ValueError as exc:
+            raise RecipeError(str(exc)) from exc
+
+
 def plan(recipe, source, index=1, chosen=None, create=False):
     recipe = validate(recipe)
     source = Path(os.path.abspath(source))
@@ -1327,6 +1340,7 @@ def plan(recipe, source, index=1, chosen=None, create=False):
     before = source.lstat()
     if not stat.S_ISREG(before.st_mode):
         raise RecipeError('Source must be a regular file, not a symlink')
+    require_recipe_raster_source(recipe, source)
     state = handler(recipe['media']).plan(source, recipe['steps'], index)
     after = source.lstat()
     if (before.st_dev,before.st_ino,before.st_size,before.st_mtime_ns,before.st_ctime_ns) != (after.st_dev,after.st_ino,after.st_size,after.st_mtime_ns,after.st_ctime_ns):
@@ -2060,6 +2074,7 @@ def execute(recipe, sources, chosen=None, progress=None, start_index=1,
                     checkpoint()
                     job_stage('Checking approved source')
                     source_path = Path(item.source)
+                    require_recipe_raster_source(recipe, source_path)
                     before_path = os.stat(source_path, follow_symlinks=False)
                     if not stat.S_ISREG(before_path.st_mode) or source_token(before_path) != item.identity:
                         raise RecipeError('Source changed since review; review again')

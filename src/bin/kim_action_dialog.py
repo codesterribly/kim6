@@ -140,6 +140,10 @@ class SourceHeaders(QThread):
                 try:
                     checkpoint()
 
+                    if self.kind in ("resize", "percent"):
+                        from kim_selection import require_raster_action_source
+                        require_raster_action_source(path)
+
                     info = Path(path).lstat()
 
                     if (
@@ -5215,6 +5219,9 @@ def resize_output_review(
     geometry_cache = {}
 
     def inspect_dimensions(source):
+        from kim_selection import require_raster_action_source
+        require_raster_action_source(source)
+
         # No source access-time changes. Use the established protected
         # stdin inspection method, rather than opening images normally.
         source_stamp, observations = resize_frame_inspection(

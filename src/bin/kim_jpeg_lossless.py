@@ -447,6 +447,8 @@ def plan_lossless_transform(path: str | Path, operation: str, angle: str = "", *
                             jpegtran_path: str | None = None,
                             inspect_preservation: bool = True) -> LosslessPlan:
     """Determine lossless and auxiliary-preservation eligibility during Review Changes."""
+    from kim_selection import require_raster_action_source
+    require_raster_action_source(path)
     source = str(path)
     canonical = normalize_operation(operation, angle)
     if canonical is None:

@@ -1878,6 +1878,13 @@ Other outputs retain their format-specific precision restrictions.
 Native PSD, PSB and XCF generation and editable-document
 modification remain outside the approved output scope.
 
+Layered documents are accepted as rendered inputs for Convert,
+supported creation workflows and previews. Resize, crop, rotate,
+flip, compression and other pixel-editing actions require a raster
+source. Recipes that change image pixels follow the same rule.
+Qualification checks protected source signatures before processing.
+Shared composite renderers remain available to supported consumers.
+
 ### SVG ownership
 
 kim_svg supplies the shared protected static-SVG qualification,
