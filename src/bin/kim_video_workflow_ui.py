@@ -1534,10 +1534,6 @@ def video_review(
 
         dialog.reject()
 
-    destination_controls.submitted.connect(
-        request_change
-    )
-
     row = QHBoxLayout()
 
     def approve():
@@ -1576,9 +1572,20 @@ def video_review(
         apply.setEnabled(
             (ready > 0 or noop) and valid
         )
+        return valid
 
-    destination_controls.entry.textChanged.connect(
-        update_apply
+    from kim_review_ui import DestinationReviewLifecycle
+
+    destination_lifecycle = DestinationReviewLifecycle(
+        destination_controls,
+        dialog,
+        invalidate=lambda: apply.setEnabled(False),
+        replan=request_change,
+        unchanged=update_apply,
+    )
+
+    destination_controls.entry.editingFinished.connect(
+        destination_lifecycle.submit
     )
 
     update_apply()

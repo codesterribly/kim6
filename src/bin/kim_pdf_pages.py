@@ -19,6 +19,7 @@ from PySide6.QtWidgets import QLineEdit, QAbstractItemView, QPlainTextEdit
 from kim_dialog_buttons import style_button
 from kim_review_ui import (
     DestinationControls,
+    DestinationReviewLifecycle,
     configure_image_review_table,
 )
 from kim_destination import (
@@ -785,9 +786,21 @@ def add_pdf_visual_preview(dialog, layout, renderer, caption):
     splitter.addWidget(dialog.visual_preview)
     splitter.setStretchFactor(0, 3)
     splitter.setStretchFactor(1, 2)
-    splitter.setSizes([320, 240])
+    splitter.setSizes([260, 380])
 
     layout.addWidget(splitter, 1)
+class PDFPageStack(QStackedWidget):
+    """Size the dialog using the visible page."""
+
+    def sizeHint(self):
+        page = self.currentWidget()
+        return page.sizeHint() if page else super().sizeHint()
+
+    def minimumSizeHint(self):
+        page = self.currentWidget()
+        return page.minimumSizeHint() if page else super().minimumSizeHint()
+
+
 class PDFPagesDialog(QDialog):
     ACTION = "Convert PDF pages to images"
 
@@ -806,7 +819,10 @@ class PDFPagesDialog(QDialog):
         outer.setContentsMargins(12, 12, 12, 12)
         outer.setSpacing(10)
 
-        self.stack = QStackedWidget()
+        self.stack = PDFPageStack()
+        self.stack.currentChanged.connect(
+            lambda _: self.stack.updateGeometry()
+        )
         outer.addWidget(self.stack)
 
         self.create_settings()
@@ -825,13 +841,13 @@ class PDFPagesDialog(QDialog):
             "Review Changes",
             QDialogButtonBox.AcceptRole,
         )
-        style_button(self.primary, "review")
+        style_button(self.primary, "review", workflow_colors=True)
         self.primary.clicked.connect(self.advance)
 
         cancel = self.actions.addButton(
             QDialogButtonBox.Cancel
         )
-        style_button(cancel, "cancel")
+        style_button(cancel, "cancel", workflow_colors=True)
         cancel.clicked.connect(self.reject)
 
         buttons.addWidget(self.actions)
@@ -856,6 +872,7 @@ class PDFPagesDialog(QDialog):
         form.addRow("Output format:", self.output_format)
 
         self.dpi_presets = QComboBox()
+        self.dpi_presets.setMaximumWidth(240)
 
         for label, value in (
             ("72 DPI", 72),
@@ -922,8 +939,7 @@ class PDFPagesDialog(QDialog):
         self.all_pages.toggled.connect(toggle_range)
 
         layout.addLayout(form)
-        layout.addStretch(1)
-        layout.addSpacing(14)
+        layout.addSpacing(12)
 
         self.settings_destination_controls = (
             add_pdf_destination_controls(
@@ -939,6 +955,7 @@ class PDFPagesDialog(QDialog):
         self.settings_destination_controls.submitted.connect(
             self.settings_destination_controls.set_current
         )
+        layout.addStretch(1)
 
         self.stack.addWidget(widget)
 
@@ -982,17 +999,12 @@ class PDFPagesDialog(QDialog):
             self.review_destination_controls.feedback
         )
 
-        self.review_destination_controls.edited.connect(
-            lambda: self.primary.setEnabled(False)
-            if self.stack.currentIndex() == 1 else None
-        )
-
-        self.review_destination_controls.submitted.connect(
-            self.submit_review_destination
-        )
-
-        self.review_entry.editingFinished.connect(
-            self.review_destination_controls.submit
+        self.review_lifecycle = DestinationReviewLifecycle(
+            self.review_destination_controls,
+            self,
+            invalidate=self.invalidate_review_destination,
+            replan=self.submit_review_destination,
+            unchanged=self.populate_review,
         )
 
         self.stack.addWidget(widget)
@@ -1011,14 +1023,18 @@ class PDFPagesDialog(QDialog):
         )
 
     def show_settings(self):
+        self.review_lifecycle.timer.stop()
+        self.review_lifecycle.dirty = False
         self.visual_preview.clear()
         self.setWindowTitle(f"KIMng - {self.ACTION} - Settings")
         self.stack.setCurrentIndex(0)
         self.back.hide()
         self.primary.setText("Review Changes")
-        style_button(self.primary, "review")
+        style_button(self.primary, "review", workflow_colors=True)
         self.primary.setEnabled(True)
-        self.resize(860, 380)
+        self.stack.updateGeometry()
+        self.layout().invalidate()
+        self.resize(800, max(300, self.layout().sizeHint().height()))
 
     def create_plan(self):
         destination = self.destination_entry.text().strip()
@@ -1106,14 +1122,17 @@ class PDFPagesDialog(QDialog):
 
         return rows
 
+    def invalidate_review_destination(self):
+        if self.stack.currentIndex() == 1:
+            self.review_signature = None
+            self.primary.setEnabled(False)
+
     def submit_review_destination(self, directory):
         if self.stack.currentIndex() != 1:
-            return
+            return False
 
-        self.settings_destination_controls.set_current(
-            directory
-        )
-        self.populate_review()
+        self.settings_destination_controls.set_current(directory)
+        return self.populate_review()
 
     def update_details(self, index):
         if index < 0 or index >= len(self.plan):
@@ -1231,12 +1250,16 @@ class PDFPagesDialog(QDialog):
         )
         self.back.show()
         self.primary.setText("Apply Changes")
-        style_button(self.primary, "apply")
+        style_button(self.primary, "apply", workflow_colors=True)
         self.resize(1160, 740)
 
-        self.populate_review()
+        if self.populate_review():
+            self.review_lifecycle.directory = self.destination_entry.text().strip()
+            self.review_lifecycle.dirty = False
 
     def apply_changes(self):
+        if self.review_lifecycle.dirty:
+            return
         self.visual_preview.clear()
         progress = None
         published = 0
@@ -1587,7 +1610,7 @@ class PDFBlockedSelectionDialog(QDialog):
         cancel = actions.addButton(
             QDialogButtonBox.Cancel
         )
-        style_button(cancel, "cancel")
+        style_button(cancel, "cancel", workflow_colors=True)
         cancel.clicked.connect(self.reject)
 
         buttons.addWidget(actions)
@@ -1903,7 +1926,7 @@ def build_pdf_selection_settings(results, action, valid_factory):
     cancel = actions.addButton(
         QDialogButtonBox.Cancel
     )
-    style_button(cancel, "cancel")
+    style_button(cancel, "cancel", workflow_colors=True)
     cancel.clicked.connect(dialog.reject)
 
     buttons.addWidget(actions)

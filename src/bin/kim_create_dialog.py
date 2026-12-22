@@ -2488,7 +2488,8 @@ class OrderedImageDialog(QDialog):
         )
         from PySide6.QtGui import QIcon, QPixmap
         from kim_review_ui import (
-            DestinationControls, review_title, review_buttons,
+            DestinationControls, DestinationReviewLifecycle,
+            review_title, review_buttons,
         )
 
         selected_paths = self.ordered.images.paths()
@@ -2935,6 +2936,8 @@ class OrderedImageDialog(QDialog):
 
         def approve():
             nonlocal approved
+            if destination_lifecycle.dirty:
+                return
             candidate = validate()
             if candidate is None:
                 return
@@ -2965,18 +2968,21 @@ class OrderedImageDialog(QDialog):
             status.setText(message)
             apply.setEnabled(False)
 
-        def destination_submitted(selected):
-            destination_controls.set_current(selected)
-            validate()
+        def invalidate_destination():
+            apply.setEnabled(False)
 
-        destination_controls.edited.connect(
-            lambda: apply.setEnabled(False)
+        def replan_destination(*_):
+            return validate() is not None
+
+        destination_lifecycle = DestinationReviewLifecycle(
+            destination_controls,
+            dialog,
+            invalidate=invalidate_destination,
+            replan=replan_destination,
+            unchanged=replan_destination,
         )
         destination_controls.validation_failed.connect(
             destination_failed
-        )
-        destination_controls.submitted.connect(
-            destination_submitted
         )
 
         if directory_output:
@@ -2985,6 +2991,7 @@ class OrderedImageDialog(QDialog):
             )
             filename.textChanged.connect(
                 lambda *_: validate()
+                if not destination_lifecycle.dirty else None
             )
 
         validate()

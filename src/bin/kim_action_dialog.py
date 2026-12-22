@@ -116,100 +116,92 @@ class SourceHeaders(QThread):
             self.inspect_compression_sources()
             return
 
+        import os
         import stat
+        from contextlib import ExitStack
         from kim_image_encoding import inspect_protected_image
         from kim_process import (
-            checkpoint,
-            check_source,
-            inspection_context,
-            ProcessCancelled,
-            source_token,
+            checkpoint, check_source, inspection_context,
+            ordered_inspections, ProcessCancelled, source_token,
         )
 
+        kind = self.kind
+        frame_cache = self.frame_cache
         total = len(self.files)
 
-        with inspection_context(
-            cancelled=self.isInterruptionRequested
-        ):
-            for completed, filename in enumerate(
-                self.files, 1
-            ):
-                path = str(filename)
-                record = None
-                problem = ""
+        def inspect_one(filename):
+            path = str(filename)
+            try:
+                checkpoint()
 
-                try:
-                    checkpoint()
+                if kind in ("resize", "percent"):
+                    from kim_selection import require_raster_action_source
+                    require_raster_action_source(path)
 
-                    if self.kind in ("resize", "percent"):
-                        from kim_selection import require_raster_action_source
-                        require_raster_action_source(path)
-
-                    info = Path(path).lstat()
-
-                    if (
-                        not stat.S_ISREG(info.st_mode)
-                        or info.st_nlink != 1
-                    ):
-                        raise ValueError(
-                            "Source must be an independent regular image"
-                        )
-
-                    token = source_token(info)
-
-                    frame_cache = self.frame_cache
-
-                    if (
-                        self.kind in ("resize", "percent")
-                        and frame_cache is not None
-                    ):
-                        stamp, records = resize_frame_inspection(
-                            path,
-                            frame_cache,
-                            include_records=True,
-                        )
-
-                        if tuple(stamp[:5]) != token:
-                            raise ValueError(
-                                "Source changed during inspection"
-                            )
-
-                        coder, width, height, _ = records[0]
-
-                    else:
-                        records = inspect_protected_image(
-                            Path(path),
-                            token,
-                            timeout=30,
-                        )
-
-                        coder, width, height = records[0]
-
-                    check_source(Path(path), token)
-
-                    record = (
-                        width, height, coder, None
+                info = Path(path).lstat()
+                if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+                    raise ValueError(
+                        "Source must be an independent regular image"
                     )
 
-                    self.headers[path] = record
-                    self.stamps[path] = token
+                token = source_token(info)
 
-                except ProcessCancelled:
-                    return
+                if kind in ("resize", "percent") and frame_cache is not None:
+                    stamp, records = resize_frame_inspection(
+                        path, frame_cache, include_records=True
+                    )
+                    if tuple(stamp[:5]) != token:
+                        raise ValueError("Source changed during inspection")
+                    coder, width, height, _ = records[0]
+                else:
+                    records = inspect_protected_image(
+                        Path(path), token, timeout=30
+                    )
+                    coder, width, height = records[0]
 
-                except Exception as exc:
-                    # Settings inspection is advisory.
-                    # Review performs specialized source qualification.
-                    problem = str(exc)
-                    self.problems[path] = problem
+                check_source(Path(path), token)
+                return path, (width, height, coder, None), token, ""
 
-                self.header_progress.emit(
-                    completed,
-                    total,
-                    path,
-                    record,
-                    problem,
-                )
+            except ProcessCancelled:
+                raise
+            except Exception as exc:
+                return path, None, None, str(exc)
+
+        try:
+            with inspection_context(
+                cancelled=self.isInterruptionRequested
+            ), ExitStack() as stack:
+                if kind in ("resize", "percent") and total >= 4:
+                    try:
+                        requested = int(
+                            os.environ.get("KIMNG_REVIEW_WORKERS", "3")
+                        )
+                    except ValueError:
+                        requested = 3
+
+                    workers = max(1, min(requested, 4, os.cpu_count() or 1))
+                    results = stack.enter_context(
+                        ordered_inspections(
+                            inspect_one, self.files, workers=workers
+                        )
+                    )
+                else:
+                    results = map(inspect_one, self.files)
+
+                for completed, result in enumerate(results, 1):
+                    path, record, token, problem = result
+                    if record is not None:
+                        self.headers[path] = record
+                        self.stamps[path] = token
+                    else:
+                        self.problems[path] = problem
+
+                    self.header_progress.emit(
+                        completed, total, path, record, problem
+                    )
+
+        except ProcessCancelled:
+            return
 
     def inspect_compression_sources(self):
         """Inspect formats independently without modifying sources."""
@@ -3889,16 +3881,18 @@ class RotateReviewDialog(QDialog):
                 parent=self,
             )
 
-            self.destination_controls.edited.connect(
-                self.invalidate_destination
-            )
+            from kim_review_ui import DestinationReviewLifecycle
 
-            self.destination_controls.submitted.connect(
-                self.submit_destination
+            self.destination_lifecycle = DestinationReviewLifecycle(
+                self.destination_controls,
+                self,
+                invalidate=self.invalidate_destination,
+                replan=self.submit_destination,
+                unchanged=lambda: self.submit_destination(self.destination),
             )
 
             self.destination_controls.entry.editingFinished.connect(
-                self.destination_controls.submit
+                self.destination_lifecycle.submit
             )
 
             outer.addWidget(self.destination_controls)
@@ -3946,17 +3940,17 @@ class RotateReviewDialog(QDialog):
 
     def submit_destination(self, directory):
         if self.requested_destination is not None:
-            return
+            return False
 
         if directory == self.destination:
             self.destination_dirty = True
             self.apply_button.setEnabled(False)
             if not self.validate_review_plan():
-                return
+                return False
             self.destination_controls.set_current(directory)
             self.destination_dirty = False
             self.apply_button.setEnabled(bool(self.plan.get('entries')))
-            return
+            return True
 
         self.destination_dirty = True
         self.apply_button.setEnabled(False)
@@ -3965,6 +3959,7 @@ class RotateReviewDialog(QDialog):
         # End this review before constructing its replacement.
         # Its old plan and preview worker cannot authorize output.
         self.done(132)
+        return True
 
     def validate_review_plan(self):
         from kim_jpeg_lossless import verify_rotate_plan
@@ -4265,48 +4260,18 @@ class FlipBatchDialog(VirtualTransformSettings, QDialog):
 
 
 def grouped_resize_details(records):
-    """Group identical Resize outcomes without losing per-image paths."""
-    from collections import defaultdict
-    import os
+    """Present Resize outcomes through the shared review formatter."""
+    from kim_review_ui import grouped_image_review_details
 
-    groups = defaultdict(list)
-
-    for source, target, status, note in records:
-        groups[(status, note)].append((source, target))
-
-    sections = []
-
-    for status in ("Blocked", "Skipped", "Ready", "Pending"):
-        matching = [
-            (note, images)
-            for (group_status, note), images in groups.items()
-            if group_status == status
-        ]
-
-        if not matching:
-            continue
-
-        count = sum(len(images) for _, images in matching)
-
-        section = [f"{status.upper()} ({count})"]
-
-        for note, images in matching:
-            if note:
-                section.append(f"  {note} ({len(images)})")
-
-            for source, target in images:
-                section.append(
-                    "    " + os.path.basename(source)
-                )
-
-                if target:
-                    section.append(
-                        "      Output: " + target
-                    )
-
-        sections.append("\n".join(section))
-
-    return "\n\n".join(sections)
+    return grouped_image_review_details(
+        {
+            "source": source,
+            "target": target,
+            "status": status,
+            "reasons": (note,) if note else (),
+        }
+        for source, target, status, note in records
+    )
 
 
 def resize_output_review(
@@ -4862,12 +4827,16 @@ def resize_output_review(
     preview_timer.setSingleShot(True)
     preview_timer.setInterval(120)
 
-    def set_preview_images(original, planned, message=""):
-        for canvas, image in zip(
+    def set_preview_images(original, planned, message="", planned_message=None):
+        for index, (canvas, image) in enumerate(zip(
             canvases, (original, planned)
-        ):
+        )):
             canvas.image = image
-            canvas.message = message
+            canvas.message = (
+                planned_message
+                if index == 1 and planned_message is not None
+                else message
+            )
             canvas.update()
 
     def preview_reader(filename, size):
@@ -4924,6 +4893,13 @@ def resize_output_review(
                     raise ValueError(
                         "Source changed since review opened."
                     )
+
+                if width is None:
+                    set_preview_images(
+                        original, QImage(),
+                        planned_message="No output planned. See Show details.",
+                    )
+                    return
 
                 planned_size = QSize(width, height)
                 bounded = planned_size.scaled(
@@ -5038,15 +5014,16 @@ def resize_output_review(
                 "Planned: " + table.item(row, 3).text()
             )
 
-            if status not in ("Ready", "Skipped"):
-                set_preview_images(
-                    QImage(), QImage(), note
-                )
+            if status not in ("Ready", "Skipped", "Blocked"):
+                set_preview_images(QImage(), QImage(), note)
                 return
 
             expected = reviewed_identities.get(
                 logical_absolute(filename)
             )
+
+            if expected is None and status == "Blocked":
+                expected = identity(filename)
 
             if expected is None:
                 raise ValueError(
@@ -5054,6 +5031,17 @@ def resize_output_review(
                 )
 
             expected = tuple(expected)
+
+            if status == "Blocked":
+                preview_state["requested"] = (
+                    preview_state["generation"], filename, expected, None, None
+                )
+                set_preview_images(
+                    QImage(), QImage(), "Loading preview…",
+                    planned_message="No output planned. See Show details.",
+                )
+                preview_timer.start()
+                return
 
             import re
 
