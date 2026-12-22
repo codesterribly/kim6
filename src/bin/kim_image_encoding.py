@@ -527,6 +527,14 @@ def qualify_heif_source(source, identity, source_format, coder, profile, depth):
     alpha = channels in ("srgba", "rgba", "graya")
     if channels not in ("srgb", "gray", "srgba", "rgba", "graya") or parts[2] not in ("sRGB", "Gray"):
         raise ValueError("Explicit AVIF/HEIC requires qualified sRGB or grayscale.")
+    if alpha:
+        opacity = inspect_image_source(
+            source, identity, fields="%[opaque]\\n", full_decode=True,
+        )
+        observed = opacity.stdout.decode("ascii", errors="replace").strip().lower()
+        if opacity.returncode or observed not in ("true", "false"):
+            raise ValueError("Cannot establish AVIF/HEIC source transparency.")
+        alpha = observed == "false"
     if alpha and (coder != "AVIF" or str(depth) != "8" or int(parts[0]) > 8):
         raise ValueError("Alpha preservation requires an 8-bit source and 8-bit Custom AVIF output.")
     if profile and (parts[2] != "sRGB" or _validate_icc_profile_header(profile) != b"RGB "):
@@ -3905,6 +3913,7 @@ def encode_verified_conversion(
     jp2_quality=75,
     tiff_compression="auto",
     png_depth="auto",
+    png_truecolor=False,
     webp_mode="auto",
     webp_quality="",
     jxl_settings=("auto", "", ""),
@@ -4062,6 +4071,11 @@ def encode_verified_conversion(
     if webp_mode != "auto" and coder != "WEBP":
         raise ValueError("Explicit WebP mode requires WebP output.")
     flags.extend(webp_options(webp_mode, webp_quality))
+
+    if png_truecolor:
+        if coder != "PNG":
+            raise ValueError("Truecolor PNG requires PNG output.")
+        flags.extend(("-define", "png:color-type=6"))
 
     if png_depth != "auto":
         if coder != "PNG":
@@ -4438,6 +4452,7 @@ def encode_reviewed_still_entry(entry, destination, config):
     source_format = format_class(facts["format"])
     coder = format_class(config["format"])
     background = ()
+    xcf_png_depth = None
 
     if source_format == "SVG":
         from kim_svg import conversion_raster
@@ -4477,11 +4492,12 @@ def encode_reviewed_still_entry(entry, destination, config):
         pixel_identity = source_token(pixels.lstat())
 
     elif entry.get("xcf"):
-        from kim_xcf_source import inspect, normalize
+        from kim_xcf_source import inspect, normalize, raster_depth
 
         document = inspect(source)
         if document is None or document[:2] != (facts["width"], facts["height"]):
             raise ValueError("XCF dimensions changed after review.")
+        xcf_png_depth = "16" if raster_depth(document[3]) == 16 else None
         check_source(source, expected)
         pixels = Path(normalize(source, destination.parent))
         check_source(source, expected)
@@ -4547,7 +4563,9 @@ def encode_reviewed_still_entry(entry, destination, config):
         jp2_mode=config.get("jp2_mode", ""),
         jp2_quality=config.get("jp2_quality", 75),
         tiff_compression=conversion_tiff_mode(config),
-        png_depth=conversion_png_depth(config),
+        png_depth=(xcf_png_depth if coder == "PNG" and xcf_png_depth
+                   and conversion_png_depth(config) == "auto" else conversion_png_depth(config)),
+        png_truecolor=bool((entry.get("xcf") or entry.get("xcf_raster_depth")) and coder == "PNG"),
         webp_mode=webp_mode,
         webp_quality=webp_quality,
         heif_settings=conversion_heif_settings(config),
@@ -4557,7 +4575,7 @@ def encode_reviewed_still_entry(entry, destination, config):
         reviewed_output_dimensions=entry.get("output_dimensions"),
     )
 
-    if entry.get("xcf") and coder == "JPEG":
+    if (entry.get("xcf") or entry.get("xcf_raster_depth")) and coder == "JPEG":
         _repair_xcf_jpeg_thumbnail(destination)
 
     check_source(source, expected)
@@ -4583,7 +4601,7 @@ def _resolved_opaque_background(config=None):
 _CONVERT_OPAQUE_BACKGROUND_FORMATS = frozenset({
     "jpeg", "jpg", "jpe", "jfif",
     "bmp", "bmp2", "bmp3", "dib",
-    "pdf", "ppm", "pgm", "pbm", "pnm",
+    "pdf", "ppm", "pgm", "pbm", "pnm", "gif87",
 })
 
 _CONVERT_ICC_BEARING_FORMATS = frozenset({
@@ -4762,6 +4780,9 @@ def classify_conversion_entry(entry, config):
         raise ValueError("Conversion entry PSD classification mismatch.")
     if source_format == "SVG" and (not is_svg_ext or is_psd):
         raise ValueError("Conversion entry SVG classification mismatch.")
+    if is_xcf:
+        source_format = "PNG"
+
     if strip_metadata and (fmt != "pdf" or not is_psd or is_svg_ext):
         raise ValueError(
             "Metadata stripping is available only for PSD to PDF conversion."
@@ -5107,49 +5128,125 @@ def _encode_psd_to_pdf(entry, destination, config, *, timeout=180):
 
 
 
-EXR_COLOR_FLAGS = ('-colorspace', 'RGB')
+@cache
+def exr_encoder_available():
+    """Check the installed FFmpeg build once per process."""
+    try:
+        result = subprocess.run(
+            ["ffmpeg", "-hide_banner", "-encoders"], capture_output=True,
+            text=True, timeout=10, check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return result.returncode == 0 and re.search(
+        r"^\s*V\S*\s+exr\s", result.stdout, re.MULTILINE,
+    ) is not None
 
 
-def exr_options():
-    return [
-        *EXR_COLOR_FLAGS,
-        "-alpha", "off",
-        "-define", "exr:color-type=RGB",
-        "-compress", "ZIP",
-    ]
+def _qualify_sdr_srgb_source(source, identity, source_format, label, *, timeout=180):
+    """Qualify RGB raster input and its profile without discarding alpha."""
+    if format_class(source_format) not in ("JPEG", "PNG", "BMP", "TIFF"):
+        raise ValueError(f"{label} requires a qualified ordinary raster source.")
+    result = inspect_image_source(
+        source, identity, fields="%z|%[channels]|%[colorspace]\n",
+        timeout=timeout,
+    )
+    records = result.stdout.decode("ascii", errors="replace").splitlines()
+    if result.returncode or len(records) != 1:
+        raise ValueError(f"Cannot establish {label} source properties.")
+    parts = records[0].split("|")
+    channels = parts[1].partition(" ")[0].lower() if len(parts) == 3 else ""
+    if len(parts) != 3 or parts[0] not in ("8", "16") or parts[2] != "sRGB" or channels not in ("srgb", "srgba"):
+        raise ValueError(f"{label} requires an 8-bit or 16-bit RGB image.")
+    profile = inspect_protected_icc(source, identity, timeout=timeout)
+    if profile:
+        target = find_srgb_profile()
+        if _validate_icc_profile_header(profile) != b"RGB " or not target:
+            raise ValueError(f"{label} requires a convertible RGB profile and an installed sRGB profile.")
+        if _validate_icc_profile_header(Path(target).read_bytes()) != b"RGB ":
+            raise ValueError("The installed sRGB profile is invalid.")
+    return profile, int(parts[0]), channels == "srgba"
 
 
 def qualify_exr_source(source, identity, source_format, *, timeout=180):
-    """Qualified opaque SDR source for half-float linear OpenEXR."""
-    if format_class(source_format) not in ("JPEG", "PNG", "BMP", "TIFF"):
-        raise ValueError("OpenEXR requires a qualified ordinary SDR raster source.")
+    return _qualify_sdr_srgb_source(source, identity, source_format, "OpenEXR", timeout=timeout)
 
-    result = inspect_image_source(
+
+def _prepare_srgb_raster(source, identity, directory, *, depth=8, alpha=False, timeout=180):
+    """Convert the embedded RGB profile before removing it, retaining alpha and depth."""
+    from kim_process import check_source, source_token
+    target = find_srgb_profile()
+    if not target:
+        raise ValueError("An installed sRGB profile is required for color conversion.")
+    profile = Path(target).read_bytes()
+    if _validate_icc_profile_header(profile) != b"RGB ":
+        raise ValueError("The installed sRGB profile is invalid.")
+    if depth not in (8, 16):
+        raise ValueError("Unsupported raster depth.")
+    target_copy = Path(directory) / "target.icc"
+    target_copy.write_bytes(profile)
+    raster = Path(directory) / "srgb.png"
+    coder = ("PNG64" if alpha else "PNG48") if depth == 16 else ("PNG32" if alpha else "PNG24")
+    result = run_protected_image_encoder(
         source, identity,
-        fields="%z|%[channels]|%[colorspace]\\n",
+        ["magick", "-regard-warnings", "-", "-profile", str(target_copy),
+         "-strip", "-orient", "Undefined", "-colorspace", "sRGB", "-depth", str(depth),
+         "-define", "png:exclude-chunks=all", f"{coder}:{raster}"],
         timeout=timeout,
     )
-
-    records = result.stdout.decode("ascii", errors="replace").splitlines()
-
-    if result.returncode or len(records) != 1:
-        raise ValueError("Cannot establish OpenEXR source properties.")
-
-    parts = records[0].split("|")
-
-    if (
-        len(parts) != 3
-        or parts[0] != "8"
-        or parts[1].partition(" ")[0].lower() != "srgb"
-        or parts[2] != "sRGB"
-    ):
-        raise ValueError("OpenEXR requires opaque 8-bit SDR sRGB.")
-
-    if inspect_protected_icc(source, identity, timeout=timeout):
-        raise ValueError("Profiled OpenEXR inputs require additional color qualification.")
+    if result.returncode:
+        raise ValueError(result.stderr.decode("utf-8", errors="replace").strip() or "sRGB conversion failed.")
+    check_source(source, identity)
+    raster_identity = source_token(raster.lstat())
+    if inspect_protected_icc(raster, raster_identity, timeout=timeout):
+        raise ValueError("Converted raster unexpectedly retains an ICC profile.")
+    return raster, raster_identity
 
 
-def verify_exr_output(destination, dimensions):
+def _encode_linear_exr(source, identity, destination, dimensions, *, alpha, profile, timeout):
+    """Encode linear half-float EXR with the existing FFmpeg dependency."""
+    import tempfile
+    from kim_process import run_process
+    if not exr_encoder_available():
+        raise ValueError("The installed FFmpeg build does not provide the OpenEXR encoder.")
+    width, height = dimensions
+    with tempfile.TemporaryDirectory(prefix=".kimng-exr.", dir=Path(destination).parent) as private:
+        raw = Path(private) / "linear.raw"
+        channels = "RGBA" if alpha else "RGB"
+        profile_flags = []
+        if profile:
+            target = find_srgb_profile()
+            if not target:
+                raise ValueError("An installed sRGB profile is required for color conversion.")
+            target_bytes = Path(target).read_bytes()
+            if _validate_icc_profile_header(target_bytes) != b"RGB ":
+                raise ValueError("The installed sRGB profile is invalid.")
+            target_copy = Path(private) / "target.icc"
+            target_copy.write_bytes(target_bytes)
+            profile_flags = ["-profile", str(target_copy)]
+        result = run_protected_image_encoder(
+            source, identity,
+            ["magick", "-regard-warnings", "-", *profile_flags, "-colorspace", "RGB",
+             "-alpha", "on" if alpha else "off", "-depth", "16", "-endian", "LSB",
+             f"{channels}:{raw}"],
+            timeout=timeout,
+        )
+        if result.returncode:
+            raise ValueError(result.stderr.decode("utf-8", errors="replace").strip() or "Linear raster conversion failed.")
+        if raw.stat().st_size != width * height * len(channels) * 2:
+            raise ValueError("Linear raster size differs from the reviewed dimensions.")
+        return run_process(
+            ["ffmpeg", "-nostdin", "-v", "error", "-f", "rawvideo",
+             "-pixel_format", "rgba64le" if alpha else "rgb48le",
+             "-video_size", f"{width}x{height}", "-i", str(raw),
+             "-vf", "format=gbrapf32le,premultiply=inplace=1" if alpha else "format=gbrpf32le",
+             "-frames:v", "1", "-c:v", "exr", "-format", "half",
+             "-compression", "zip16", "-y", str(destination)],
+            timeout=timeout,
+        )
+
+
+def verify_exr_output(destination, dimensions, *, alpha=False, pixel_type=1):
     """Validate half-float RGB scanline EXR and ZIP compression."""
     import struct
 
@@ -5245,45 +5342,19 @@ def verify_exr_output(destination, dimensions):
     if channels[pos:] != bytes(1):
         raise ValueError("Malformed OpenEXR channel terminator.")
 
-    if observed != {b"R": 1, b"G": 1, b"B": 1}:
-        raise ValueError("OpenEXR output must contain half-float RGB channels.")
+    expected_channels = {b"R": pixel_type, b"G": pixel_type, b"B": pixel_type}
+    if alpha:
+        expected_channels[b"A"] = pixel_type
+    if observed != expected_channels:
+        raise ValueError("OpenEXR output must contain the expected half-float channels.")
 
 
 def qualify_dds_source(source, identity, source_format, *, timeout=180):
-    """Basic DDS output: opaque, unsigned 8-bit ordinary sRGB raster."""
-    if format_class(source_format) not in ("JPEG", "PNG", "BMP", "TIFF"):
-        raise ValueError("DDS requires a qualified ordinary raster source.")
-
-    result = inspect_image_source(
-        source, identity,
-        fields="%z|%[channels]|%[colorspace]\\n",
-        timeout=timeout,
-    )
-
-    records = result.stdout.decode("ascii", errors="replace").splitlines()
-
-    if result.returncode or len(records) != 1:
-        raise ValueError("Cannot establish DDS source properties.")
-
-    parts = records[0].split("|")
-
-    if (
-        len(parts) != 3
-        or parts[0] != "8"
-        or parts[1].partition(" ")[0].lower() != "srgb"
-        or parts[2] != "sRGB"
-    ):
-        raise ValueError("DDS requires an opaque 8-bit sRGB image.")
-
-    if inspect_protected_icc(source, identity, timeout=timeout):
-        raise ValueError(
-            "DDS cannot retain an embedded ICC profile; "
-            "profiled inputs require additional color qualification."
-        )
+    return _qualify_sdr_srgb_source(source, identity, source_format, "DDS", timeout=timeout)
 
 
-def verify_dds_output(destination, dimensions):
-    """Verify a single ordinary DXT1 surface without mipmaps."""
+def verify_dds_output(destination, dimensions, *, alpha=False):
+    """Verify a single DXT1 or DXT5 surface without mipmaps."""
     import struct
 
     destination = Path(destination)
@@ -5306,16 +5377,57 @@ def verify_dds_output(destination, dimensions):
         or values[6] not in (0, 1)
         or values[18] != 32
         or not values[19] & 4
-        or header[84:88] != b"DXT1"
+        or header[84:88] != (b"DXT5" if alpha else b"DXT1")
         or values[27] != 0
         or values[26] & 0x400008
     ):
-        raise ValueError("DDS output differs from the qualified DXT1 surface.")
+        raise ValueError("DDS output differs from the qualified surface.")
 
-    expected_size = 128 + ((width + 3) // 4) * ((height + 3) // 4) * 8
+    expected_size = 128 + ((width + 3) // 4) * ((height + 3) // 4) * (16 if alpha else 8)
 
     if destination.stat().st_size != expected_size:
         raise ValueError("DDS compressed payload length differs.")
+
+
+def _finalize_cursor_output(destination):
+    """Repair an ICO directory emitted by the ImageMagick CUR writer."""
+    import os
+    import struct
+
+    with Path(destination).open("r+b") as stream:
+        size = os.fstat(stream.fileno()).st_size
+        header = bytearray(stream.read(6))
+        if len(header) != 6:
+            raise ValueError("Truncated cursor header.")
+
+        reserved, kind, count = struct.unpack("<HHH", header)
+        if reserved or kind not in (1, 2) or not 1 <= count <= 256:
+            raise ValueError("Invalid cursor directory.")
+
+        directory = bytearray(stream.read(count * 16))
+        if len(directory) != count * 16:
+            raise ValueError("Truncated cursor directory.")
+
+        for index in range(count):
+            offset = index * 16
+            w, h, _, reserved, x, y, length, start = struct.unpack_from(
+                "<BBBBHHII", directory, offset
+            )
+            width, height = w or 256, h or 256
+
+            if reserved or not length or start < 6 + count * 16 or start + length > size:
+                raise ValueError("Invalid cursor image range.")
+
+            if kind == 1:
+                struct.pack_into("<HH", directory, offset + 4, 0, 0)
+            elif x >= width or y >= height:
+                raise ValueError("Cursor hotspot is outside the image.")
+
+        if kind == 1:
+            struct.pack_into("<H", header, 2, 2)
+            stream.seek(0)
+            stream.write(header)
+            stream.write(directory)
 
 
 def _encode_specialized_still(entry, destination, config, *, timeout=180):
@@ -5406,6 +5518,52 @@ def _encode_specialized_still(entry, destination, config, *, timeout=180):
     ):
         raise ValueError("Output dimensions differ from reviewed geometry.")
 
+    sdr_alpha = False
+    sdr_depth = 8
+    sdr_profile = b""
+    if output_class in ("EXR", "DDS"):
+        import tempfile
+        qualify = qualify_exr_source if output_class == "EXR" else qualify_dds_source
+        profile, sdr_depth, sdr_alpha = qualify(pixels, pixel_identity, source_format, timeout=timeout)
+        if output_class == "EXR":
+            sdr_profile = profile
+        elif profile:
+            with tempfile.TemporaryDirectory(prefix=".kimng-srgb.", dir=destination.parent) as private:
+                raster, raster_identity = _prepare_srgb_raster(
+                    pixels, pixel_identity, private, depth=8, alpha=sdr_alpha, timeout=timeout,
+                )
+                adapted = dict(entry, source=str(raster), identity=raster_identity,
+                               xcf=False, psd=False, preview_source=dict(facts, format="PNG"))
+                _encode_specialized_still(adapted, destination, config, timeout=timeout)
+                check_source(source, expected)
+            return
+
+    if fmt in ("gif87", "cur"):
+        import tempfile
+
+        profile = inspect_protected_icc(pixels, pixel_identity, timeout=timeout)
+        if profile:
+            if _validate_icc_profile_header(profile) != b"RGB ":
+                raise ValueError(f"{fmt.upper()} requires a convertible RGB profile.")
+
+            with tempfile.TemporaryDirectory(
+                prefix=".kimng-indexed-rgb.", dir=destination.parent
+            ) as private:
+                raster, raster_identity = _prepare_srgb_raster(
+                    pixels, pixel_identity, private,
+                    depth=8, alpha=True, timeout=timeout,
+                )
+                adapted = dict(
+                    entry, source=str(raster), identity=raster_identity,
+                    xcf=False, psd=False,
+                    preview_source=dict(facts, format="PNG"),
+                )
+                _encode_specialized_still(
+                    adapted, destination, config, timeout=timeout
+                )
+                check_source(source, expected)
+            return
+
     source_profile = b""
     if (
         fmt in _CONVERT_ICC_BEARING_FORMATS
@@ -5446,39 +5604,42 @@ def _encode_specialized_still(entry, destination, config, *, timeout=180):
         else:
             flags.extend(("-quality", str(int(config.get("jp2_quality", 75)))))
 
-    if output_class == "EXR":
-        qualify_exr_source(
-            pixels, pixel_identity, source_format, timeout=timeout)
-        flags.extend(exr_options())
-
     if output_class == "DDS":
-        qualify_dds_source(
-            pixels, pixel_identity, source_format, timeout=timeout)
         flags.extend((
-            "-define", "dds:compression=dxt1",
+            "-depth", "8",
+            "-define", "dds:compression=dxt5" if sdr_alpha else "dds:compression=dxt1",
             "-define", "dds:mipmaps=0",
         ))
 
     coder = _explicit_convert_coder(fmt)
     checkpoint()
-    result = run_protected_image_encoder(
-        pixels,
-        pixel_identity,
-        [
-            "magick",
-            "-",
-            *conversion_geometry_flags(output_class),
-            *background,
-            *flags,
-            f"{coder}:{destination}",
-        ],
-        timeout=timeout,
-    )
+    if output_class == "EXR":
+        result = _encode_linear_exr(
+            pixels, pixel_identity, destination, output_dimensions,
+            alpha=sdr_alpha, profile=sdr_profile, timeout=timeout,
+        )
+    else:
+        result = run_protected_image_encoder(
+            pixels,
+            pixel_identity,
+            [
+                "magick",
+                "-",
+                *conversion_geometry_flags(output_class),
+                *background,
+                *flags,
+                f"{coder}:{destination}",
+            ],
+            timeout=timeout,
+        )
     checkpoint()
 
     if result.returncode:
         detail = result.stderr.decode("utf-8", errors="replace").strip()
         raise ValueError(detail or "Conversion encoder failed.")
+
+    if fmt == "cur":
+        _finalize_cursor_output(destination)
 
     if source_profile:
         retain_exact_icc_profile(
@@ -5490,15 +5651,22 @@ def _encode_specialized_still(entry, destination, config, *, timeout=180):
             timeout=timeout,
         )
 
-    _verify_encoded_frames(
-        destination, fmt, [output_dimensions], timeout=timeout
-    )
-
     if output_class == "EXR":
-        verify_exr_output(destination, output_dimensions)
+        from kim_process import run_process
+        verify_exr_output(destination, output_dimensions, alpha=sdr_alpha)
+        decoded = run_process(
+            ["ffmpeg", "-nostdin", "-v", "error", "-xerror", "-i", str(destination),
+             "-f", "null", "-"], timeout=timeout,
+        )
+        if decoded.returncode:
+            raise ValueError(decoded.stderr.decode("utf-8", errors="replace").strip() or "OpenEXR decode failed.")
+    else:
+        _verify_encoded_frames(
+            destination, fmt, [output_dimensions], timeout=timeout
+        )
 
     if output_class == "DDS":
-        verify_dds_output(destination, output_dimensions)
+        verify_dds_output(destination, output_dimensions, alpha=sdr_alpha)
 
     if output_class == "PNG":
         verify_png_depth(destination, conversion_png_depth(config))
@@ -6009,6 +6177,55 @@ def _encode_multiframe_document(entry, destination, config, *, timeout=180):
 
 def encode_reviewed_conversion_entry(entry, destination, config, *, category=None):
     """Dispatch a single reviewed Convert entry to its explicitly admitted encoder."""
+    if entry.get("xcf"):
+        import tempfile
+        from kim_xcf_source import inspect, normalize
+        from kim_process import check_source, checkpoint, source_token
+
+        resolved = category or classify_conversion_entry(entry, config)
+        source = Path(entry["source"])
+        expected = tuple(entry["identity"][:5])
+        facts = entry["preview_source"]
+
+        check_source(source, expected)
+        document = inspect(source)
+        if document is None or document[:2] != (facts["width"], facts["height"]):
+            raise ValueError("XCF dimensions changed after review.")
+        checkpoint()
+
+        with tempfile.TemporaryDirectory(
+            prefix=".kimng-xcf-convert.", dir=Path(destination).parent
+        ) as private:
+            from kim_xcf_source import FLOAT_PRECISIONS, encode_float_exr
+            if document[3] in FLOAT_PRECISIONS and format_class(config["format"]) == "EXR":
+                raster = Path(normalize(source, private, float_output=True))
+                check_source(source, expected)
+                encode_float_exr(raster, destination, (facts["width"], facts["height"]))
+                check_source(source, expected)
+                return
+            raster = Path(normalize(source, private))
+            check_source(source, expected)
+
+            adapted = dict(entry)
+            adapted["source"] = str(raster)
+            adapted["identity"] = source_token(raster.lstat())
+            adapted["xcf"] = False
+            with raster.open("rb") as stream:
+                adapted["xcf_raster_depth"] = stream.read(25)[24]
+            adapted["input_format"] = "PNG"
+            adapted["preview_source"] = dict(facts, format="PNG")
+
+            raster_config = dict(config)
+            if str(config["format"]).lower() == "png" and conversion_png_depth(config) == "auto":
+                if adapted["xcf_raster_depth"] == 16:
+                    raster_config["png_depth"] = "16"
+
+            encode_reviewed_conversion_entry(
+                adapted, destination, raster_config, category=resolved
+            )
+            check_source(raster, adapted["identity"])
+            check_source(source, expected)
+        return
     resolved = category or classify_conversion_entry(entry, config)
     if resolved == "ordinary_still":
         encode_reviewed_still_entry(entry, destination, config)

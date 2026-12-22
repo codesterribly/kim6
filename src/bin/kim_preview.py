@@ -425,13 +425,9 @@ def conversion_rules(input_format,frames,apng,webp_animation,config,extension):
     from kim_image_encoding import conversion_png_depth, conversion_tiff_mode, conversion_webp_settings, conversion_jxl_settings, format_class
 
     fmt=config['format'].lower(); source=format_class(input_format)
-    if source == 'XCF' and fmt not in (
-        'png', 'jpeg', 'jpg', 'jpe', 'jfif',
-        'tif', 'tiff', 'webp', 'bmp', 'dib',
-    ):
-        raise InapplicableConversion(
-            'XCF output requires PNG, JPEG, TIFF, WebP or BMP.'
-        )
+    is_xcf = source == 'XCF'
+    if is_xcf:
+        source = 'PNG'
     from kim_image_encoding import conversion_heif_settings, HEIF_INPUTS
     heif = conversion_heif_settings(config)
     if heif and (frames != 1 or apng or webp_animation or source not in HEIF_INPUTS):
@@ -476,7 +472,7 @@ def conversion_rules(input_format,frames,apng,webp_animation,config,extension):
         raise InapplicableConversion('Requested format cannot preserve this multi-frame input.')
     # Same-format conversion without explicit processing is unnecessary.
     # Keep processing if the extension does not describe the actual format.
-    if (source==format_class(fmt) and format_class(extension)==source and
+    if (not is_xcf and source==format_class(fmt) and format_class(extension)==source and
         not heif and not tiff_recompression and config.get('tiff_compression', 'auto') != 'jpeg' and png_depth == 'auto' and webp_mode == 'auto' and jxl_mode == 'auto' and
         not config.get('jpeg_scan') and
         config.get('jpeg_optimize')!='true' and
@@ -507,6 +503,16 @@ def conversion_impact_warnings(
 ):
     """Report only supported source facts and documented format impacts."""
     warnings = []
+    if str(config.get("format", "")).lower() == "gif87":
+        warnings.append(
+            "GIF87 uses indexed color without transparency or ICC profiles. "
+            "Profiled RGB colors are converted to sRGB."
+        )
+    elif str(config.get("format", "")).lower() == "cur":
+        warnings.append(
+            "Cursor colors are converted to sRGB. The hotspot defaults to "
+            "the top-left pixel when no hotspot is available."
+        )
 
     if source_alpha:
         from kim_image_encoding import (
@@ -736,7 +742,23 @@ def conversion_plan(entry,config,registry):
                     "XCF conversion requires optional GIMP 3."
                 )
             width, height, version, precision = document
-            source_depth = 8
+            from kim_xcf_source import PRECISION_BITS, precision_warning, raster_depth
+            from kim_xcf_source import FLOAT_PRECISIONS
+            if raster_depth(precision) == 16 and not (precision in FLOAT_PRECISIONS and output == "EXR"):
+                from kim_image_encoding import magick_native_quantum_supported
+                if not magick_native_quantum_supported():
+                    raise InapplicableConversion("16-bit XCF rendering requires ImageMagick Q16 without HDRI.")
+            source_depth = PRECISION_BITS[precision]
+            from kim_xcf_source import MAX_RENDER_BYTES
+            float_exr = precision in FLOAT_PRECISIONS and output == "EXR"
+            if float_exr and width * height * 16 > MAX_RENDER_BYTES:
+                raise InapplicableConversion("Floating-point XCF exceeds the qualified export limits.")
+            warning = (
+                "OpenEXR will use 32-bit floating-point linear sRGB with premultiplied alpha."
+                if float_exr else precision_warning(precision)
+            )
+            if warning:
+                entry['warnings'].append(warning)
             source_alpha = True
             input_format = 'XCF'
             frames = 1
@@ -814,6 +836,18 @@ def conversion_plan(entry,config,registry):
         return
 
     if output == 'EXR':
+        from kim_image_encoding import exr_encoder_available
+        if not exr_encoder_available():
+            raise InapplicableConversion(
+                'The installed FFmpeg build does not provide the OpenEXR encoder.'
+            )
+    if xcf and output in ('EXR', 'DDS'):
+        entry['warnings'].append(
+            'Embedded RGB profiles are converted to sRGB before encoding. '
+            'DDS uses 8-bit samples and lossy texture compression.' if output == 'DDS' else
+            'Embedded RGB profiles are converted to sRGB before linear half-float export.'
+        )
+    if output == 'EXR' and not xcf:
         from kim_image_encoding import qualify_exr_source
         try:
             qualify_exr_source(
@@ -832,7 +866,7 @@ def conversion_plan(entry,config,registry):
             'Embedded photographic metadata may not be retained.'
         )
 
-    if output == 'DDS':
+    if output == 'DDS' and not xcf:
         from kim_image_encoding import qualify_dds_source
         try:
             qualify_dds_source(
@@ -845,13 +879,13 @@ def conversion_plan(entry,config,registry):
             raise InapplicableConversion(str(exc)) from exc
 
         entry['warnings'].append(
-            'DDS: lossy DXT1 texture compression; one surface without '
+            'DDS: lossy DXT1/DXT5 texture compression; one surface without '
             'mipmaps. Color detail may change. Embedded photographic '
             'metadata is not guaranteed to survive.'
         )
 
     from kim_image_encoding import qualify_tiff_recompression, tiff_recompression_requested, qualify_tiff_jpeg
-    if config.get('tiff_compression') == 'jpeg':
+    if config.get('tiff_compression') == 'jpeg' and not xcf:
         try:
             qualify_tiff_jpeg(Path(entry['source']), tuple(entry['identity'][:5]))
         except ValueError as exc:
@@ -882,7 +916,18 @@ def conversion_plan(entry,config,registry):
     from kim_image_encoding import conversion_jxl_settings
     from kim_image_encoding import conversion_heif_settings
     heif = conversion_heif_settings(config)
-    if heif:
+    if heif and xcf:
+        from kim_image_encoding import heif_backend
+        try:
+            heif_backend(output)
+        except ValueError as exc:
+            raise InapplicableConversion(str(exc)) from exc
+        entry['warnings'].append(
+            'AVIF/HEIC encoder checks and portable metadata handling apply '
+            'to the rendered XCF composite. Transparency and color must '
+            'meet the selected encoder settings.'
+        )
+    if heif and not xcf:
         from kim_image_encoding import inspect_protected_icc, qualify_heif_source
         source = Path(entry['source'])
         identity = tuple(entry['identity'][:5])
@@ -910,7 +955,7 @@ def conversion_plan(entry,config,registry):
     lossy_jxl = conversion_jxl_settings(config)[0] == 'lossy'
     lossy_profile = b''
     profile_model = None
-    if lossy_jxl and not (psd or svg):
+    if lossy_jxl and not (psd or svg or xcf):
         from kim_image_encoding import inspect_protected_icc, _validate_icc_profile_header
         lossy_profile = inspect_protected_icc(Path(entry['source']), tuple(entry['identity'][:5]))
         if lossy_profile:
@@ -920,7 +965,7 @@ def conversion_plan(entry,config,registry):
     if (
         frames == 1
         and not animated
-        and not (psd or svg)
+        and not (psd or svg or xcf)
         and not heif
         and (lossy_jxl or format_class(input_format) in (
             'AVIF', 'HEIC', 'WEBP', 'JXL', 'TIFF', 'JP2',
@@ -1049,7 +1094,7 @@ def conversion_plan(entry,config,registry):
         and bool(value)
         for key, value in data.items()
     )
-    if heif:
+    if heif and not xcf:
         from kim_image_encoding import heif_portable_metadata, validate_heif_metadata_warnings
         try:
             validate_heif_metadata_warnings(metadata_warnings, format_class(input_format))

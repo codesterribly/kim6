@@ -90,7 +90,7 @@ class XCFHeaderTests(unittest.TestCase):
 
     def test_unqualified_precision_rejected(self):
         with self.assertRaises(XCFError):
-            parse_header(header(precision=250))
+            parse_header(header(precision=999))
 
     def test_unqualified_color_model_rejected(self):
         with self.assertRaises(XCFError):

@@ -22,6 +22,7 @@ KIMng uses the installed ImageMagick 7 build, ExifTool, FFmpeg, and ffprobe. A r
 | PNM family (PBM/PGM/PPM/PAM/PNM) | ImageMagick decoder | Available PNM coders | Typically still images with limited profile and metadata support. |
 | SVG/SVGZ | Rasterized through isolated resvg rendering | Coder-dependent; conversion is primarily raster-oriented | Rasterization loses vector structure. SVG processing requires the qualified renderer and its isolation safeguards. |
 | PDF | ImageMagick PDF delegate when local policy allows | Validated PDF output; `album` and `print` generate PDFs | Page count and layout are checked. Untrusted PDF input remains subject to local delegate/security policy. |
+| XCF | Optional native GIMP 3 rendering | Raster conversion outputs | Visible composite only. Editable layers and document structure remain in the original. Output precision and transparency depend on the target. |
 | PSD | KIMng Photoshop source preparation for supported photo workflows | No PSD output | Supported 8- or 16-bit RGB, grayscale, or profiled CMYK PSD input, subject to canvas and decoding limits. Layers are rendered, not retained as an editable document. Recipes require a supported output format. |
 | PSB | Rejected | Not supported | Large Photoshop Document (PSB) files are explicitly refused; do not assume they are interchangeable with PSD. |
 | Radiance HDR / OpenEXR | Coder-dependent decoder | Coder-dependent encoder | Direct conversion and slideshow workflows reject HDR/OpenEXR input. No automatic HDR-to-SDR tone mapping is promised. |
@@ -38,6 +39,32 @@ For direct PSD-to-PDF conversion, `python3 kim_convert.py --format pdf --strip-m
 Some PSDs contain CMYK data, transparency, embedded ICC profiles, or higher bit depths. KIMng checks source and output capabilities and applies operation-specific profile, alpha, and precision handling. The output's format and properties must be inspected rather than assuming the source document's characteristics will be preserved identically.
 
 For the full workflow, see [Recipes](RECIPES.md#review-changes-publication-safety-and-collision-handling).
+
+## GIMP XCF Inputs
+
+GIMP 3 is optional. When installed, KIMng can render an XCF document
+to its visible composite for supported Convert operations. The original
+XCF remains unchanged. Layers, masks, text and other editable structures
+are not retained in raster derivatives.
+
+GIMP determines whether the installed version can read a particular
+XCF version. KIMng checks the document dimensions, precision and
+resource limits before rendering.
+
+Floating-point XCF to EXR uses 32-bit linear sRGB with premultiplied
+alpha. Other raster outputs may reduce precision or clip values outside
+the supported range. Review Changes discloses applicable limitations.
+
+GIF87 cannot retain transparency or ICC profiles. Transparent pixels
+are composited onto the reviewed background, and profiled RGB colors
+are converted to sRGB. CUR output uses a top-left hotspot when no
+hotspot is available.
+
+The native conversion matrix covers 8-bit, 16-bit and floating-point
+XCF fixtures. Run it from the repository root with
+`KIMNG_XCF_REPORT` set to the desired JSON report path and
+`PYTHONPATH=src/bin:tests`, then execute
+`python3 tests/test_xcf_conversion_matrix.py`.
 
 ## Frame Preservation
 

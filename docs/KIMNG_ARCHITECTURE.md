@@ -1869,9 +1869,11 @@ Review must disclose flattening and the loss of editable
 structures where applicable, including layers, masks, text,
 channels, document effects and other application-specific data.
 
-PSD-specific restrictions remain in force. GIMP XCF input
-support is approved future functionality and is not established
-as a fully qualified runtime capability by this architecture.
+PSD-specific restrictions remain in force. XCF input uses optional
+GIMP 3 for native composite rendering. Shared conversion paths
+handle raster outputs, with explicit precision and alpha handling.
+Floating-point XCF to EXR uses a linear floating-point composite.
+Other outputs retain their format-specific precision restrictions.
 
 Native PSD, PSB and XCF generation and editable-document
 modification remain outside the approved output scope.

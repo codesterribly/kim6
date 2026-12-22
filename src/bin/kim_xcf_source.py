@@ -32,6 +32,35 @@ MAX_PIXELS = 64_000_000
 MAX_EDGE = 16000
 MAX_RENDER_BYTES = 512 * 1024**2
 
+PRECISION_BITS = {
+    100: 8, 150: 8, 175: 8,
+    200: 16, 250: 16, 275: 16,
+    300: 32, 350: 32, 375: 32,
+    500: 16, 550: 16, 575: 16,
+    600: 32, 650: 32, 675: 32,
+    700: 64, 750: 64, 775: 64,
+}
+FLOAT_PRECISIONS = frozenset((500, 550, 575, 600, 650, 675, 700, 750, 775))
+
+def raster_depth(precision):
+    return 8 if PRECISION_BITS[precision] == 8 else 16
+
+def precision_warning(precision):
+    bits = PRECISION_BITS[precision]
+    if precision in FLOAT_PRECISIONS:
+        return (
+            f"XCF uses {bits}-bit floating-point samples. The raster is rendered "
+            "to 16-bit integer; values outside 0 to 1 may be clipped and "
+            "precision may be lost. The original remains unchanged."
+        )
+    if bits > 16:
+        return (
+            f"XCF uses {bits}-bit integer samples. The raster is rendered "
+            "to 16-bit integer and may lose precision. The original remains unchanged."
+        )
+    return None
+
+
 @lru_cache(maxsize=1)
 def gimp_executable():
     """Find an installed GIMP 3 executable once per process."""
@@ -94,7 +123,8 @@ def parse_header(data):
 
     # Preserve the existing raster precision contract.
     # GIMP determines whether the actual document version is readable.
-    if base_type not in (0, 1, 2) or precision != 150:
+    if (base_type not in (0, 1, 2) or precision not in PRECISION_BITS
+        or (base_type == 2 and precision != 150)):
         raise XCFError(
             "XCF color model or precision requires qualification"
         )
@@ -167,7 +197,7 @@ if image is None:
 try:
     original_base = int(image.get_base_type())
     original_precision = int(image.get_precision())
-    if original_base not in (0, 1, 2) or original_precision != 150:
+    if original_base not in (0, 1, 2) or original_precision != int(os.environ["KIMNG_XCF_PRECISION"]):
         raise RuntimeError("Unsupported XCF color model or precision")
     if original_base != 0 and not image.convert_rgb():
         raise RuntimeError("GIMP could not convert the XCF to RGB")
@@ -216,6 +246,12 @@ finally:
 '''
 
 
+# Float output shares the native loader and protected staging with PNG.
+_FLOAT_RENDER_PROGRAM = _RENDER_PROGRAM.split(
+    '    procedure = Gimp.get_pdb().lookup_procedure("file-png-export")', 1
+)[0] + '\n    import sys\n    from array import array\n    gi.require_version("Gegl", "0.4")\n    from gi.repository import Gegl\n\n    layer = image.merge_visible_layers(Gimp.MergeType.CLIP_TO_IMAGE)\n    if layer is None:\n        raise RuntimeError("GIMP could not merge the visible layers")\n\n    profile = Gimp.ColorProfile.new_rgb_srgb_linear()\n    current = image.get_effective_color_profile()\n    if not current.is_equal(profile) and not image.convert_color_profile(\n        profile, Gimp.ColorRenderingIntent.RELATIVE_COLORIMETRIC, False\n    ):\n        raise RuntimeError("GIMP could not convert to linear sRGB")\n\n    if int(image.get_precision()) != original_precision:\n        raise RuntimeError("GIMP changed floating-point precision")\n\n    width, height = image.get_width(), image.get_height()\n    ok, x, y = layer.get_offsets()\n    if not ok or (x, y, layer.get_width(), layer.get_height()) != (0, 0, width, height):\n        raise RuntimeError("Merged layer does not match the canvas")\n\n    buffer = layer.get_buffer()\n    plane_bytes = width * height * 4\n\n    with open(target, "xb") as stream:\n        stream.truncate(plane_bytes * 4)\n        for top in range(0, height, 32):\n            rows = min(32, height - top)\n            rect = Gegl.Rectangle.new(0, top, width, rows)\n            data = array("f")\n            data.frombytes(buffer.get(rect, 1.0, "RGBA float", Gegl.AbyssPolicy.NONE))\n            if len(data) != width * rows * 4:\n                raise RuntimeError("Unexpected GEGL buffer length")\n\n            for plane, channel in enumerate((1, 2, 0, 3)):\n                values = data[channel::4]\n                if sys.byteorder != "little":\n                    values.byteswap()\n                stream.seek(plane * plane_bytes + top * width * 4)\n                stream.write(values.tobytes())\n\n    print("KIMNG_XCF_RESULT=" + json.dumps({\n        "width": width, "height": height, "precision": original_precision,\n        "base_type": original_base,\n    }))\nfinally:\n    image.delete()\n'
+
+
 def _png_header(path):
     with path.open("rb") as stream:
         header = stream.read(29)
@@ -230,7 +266,7 @@ def _png_header(path):
     return struct.unpack(">IIBBBBB", header[16:29])
 
 
-def normalize(path, directory):
+def normalize(path, directory, *, float_output=False):
     """Return a verified private PNG composite for a qualified XCF.
 
     Original documents are never supplied by filename to GIMP.
@@ -264,6 +300,14 @@ def normalize(path, directory):
             raise XCFError("XCF exceeds the qualified input size limit")
 
         width, height, version, precision = document
+        if float_output and (
+            precision not in FLOAT_PRECISIONS or width * height * 16 > MAX_RENDER_BYTES
+        ):
+            raise XCFError("Floating-point XCF exceeds the qualified export limits")
+        if raster_depth(precision) == 16 and not float_output:
+            from kim_image_encoding import magick_native_quantum_supported
+            if not magick_native_quantum_supported():
+                raise XCFError("16-bit XCF rendering requires ImageMagick Q16 without HDRI")
 
         with tempfile.TemporaryDirectory(
             prefix=".xcf-render-", dir=directory
@@ -271,7 +315,7 @@ def normalize(path, directory):
 
             workspace = Path(temporary)
             copied = workspace / "source.xcf"
-            output = workspace / "composite.png"
+            output = workspace / ("composite.gbrapf32le" if float_output else "composite.png")
 
             # Copy from the already protected descriptor.
             digest = hashlib.sha256()
@@ -303,6 +347,7 @@ def normalize(path, directory):
                 "TMPDIR": str(workspace / "tmp"),
                 "KIMNG_XCF_SOURCE": str(copied),
                 "KIMNG_XCF_OUTPUT": str(output),
+                "KIMNG_XCF_PRECISION": str(precision),
                 "GEGL_THREADS": "2",
             })
 
@@ -315,7 +360,7 @@ def normalize(path, directory):
                     "--no-interface",
                     "--console-messages",
                     "--batch-interpreter=python-fu-eval",
-                    "--batch=" + _RENDER_PROGRAM,
+                    "--batch=" + (_FLOAT_RENDER_PROGRAM if float_output else _RENDER_PROGRAM),
                     "--quit",
                 ],
                 env=env,
@@ -363,38 +408,42 @@ def normalize(path, directory):
             ):
                 raise XCFError("XCF composite exceeds qualified limits")
 
-            png = _png_header(output)
+            if float_output:
+                if output.stat().st_size != width * height * 16:
+                    raise XCFError("Floating-point composite size differs")
+            else:
+                png = _png_header(output)
 
-            if (
-                png[:2] != (width, height)
-                or png[2] != 8
-                or png[3] not in (2, 6)
-            ):
-                raise XCFError(
-                    "XCF composite geometry, precision or channels differ"
+                if (
+                    png[:2] != (width, height)
+                    or png[2] != raster_depth(precision)
+                    or png[3] not in (2, 6)
+                ):
+                    raise XCFError(
+                        "XCF composite geometry, precision or channels differ"
+                    )
+
+                # Verify complete raster decoding, rather than trusting IHDR.
+                from kim_image_encoding import inspect_image_source
+                from kim_process import source_token
+
+                decoded = inspect_image_source(
+                    output,
+                    source_token(output.lstat()),
+                    fields="%w|%h|%z\n",
+                    full_decode=True,
+                    regard_warnings=True,
+                    timeout=120,
                 )
 
-            # Verify complete raster decoding, rather than trusting IHDR.
-            from kim_image_encoding import inspect_image_source
-            from kim_process import source_token
+                expected = f"{width}|{height}|{raster_depth(precision)}"
 
-            decoded = inspect_image_source(
-                output,
-                source_token(output.lstat()),
-                fields="%w|%h|%z\n",
-                full_decode=True,
-                regard_warnings=True,
-                timeout=120,
-            )
-
-            expected = f"{width}|{height}|8"
-
-            if (
-                decoded.returncode
-                or decoded.stderr
-                or decoded.stdout.decode().strip() != expected
-            ):
-                raise XCFError("XCF composite failed full raster validation")
+                if (
+                    decoded.returncode
+                    or decoded.stderr
+                    or decoded.stdout.decode().strip() != expected
+                ):
+                    raise XCFError("XCF composite failed full raster validation")
 
             if (
                 identity(os.fstat(fd)) != before
@@ -405,7 +454,7 @@ def normalize(path, directory):
             # Exclusive private output allocation. No original replacement.
             output_fd, name = tempfile.mkstemp(
                 prefix="xcf-composite-",
-                suffix=".png",
+                suffix=".gbrapf32le" if float_output else ".png",
                 dir=directory,
             )
 
@@ -431,3 +480,32 @@ def normalize(path, directory):
 
     finally:
         os.close(fd)
+
+
+def encode_float_exr(raster, destination, dimensions, *, timeout=180):
+    """Encode the linear GIMP composite as full-float, premultiplied EXR."""
+    from kim_image_encoding import exr_encoder_available, verify_exr_output
+    if not exr_encoder_available():
+        raise XCFError("The installed FFmpeg build does not provide the OpenEXR encoder.")
+
+    width, height = dimensions
+    if Path(raster).stat().st_size != width * height * 16:
+        raise XCFError("Floating-point composite size differs")
+
+    result = process.run_process([
+        "ffmpeg", "-nostdin", "-v", "error", "-f", "rawvideo",
+        "-pixel_format", "gbrapf32le", "-video_size", f"{width}x{height}",
+        "-i", str(raster), "-vf", "premultiply=inplace=1",
+        "-frames:v", "1", "-c:v", "exr", "-format", "float",
+        "-compression", "zip16", "-y", str(destination),
+    ], timeout=timeout)
+    if result.returncode:
+        raise XCFError(result.stderr.decode("utf-8", errors="replace")[-2000:] or "OpenEXR encoding failed")
+
+    verify_exr_output(destination, dimensions, alpha=True, pixel_type=2)
+    decoded = process.run_process([
+        "ffmpeg", "-nostdin", "-v", "error", "-xerror",
+        "-i", str(destination), "-f", "null", "-",
+    ], timeout=timeout)
+    if decoded.returncode:
+        raise XCFError(decoded.stderr.decode("utf-8", errors="replace")[-2000:] or "OpenEXR decoding failed")
