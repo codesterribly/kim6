@@ -5428,6 +5428,25 @@ PRINT_LAYOUT_PRESETS = (
 )
 
 
+def print_layout_presets(units):
+    """Display dimensions in the preferred units without changing layout IDs."""
+    inches = {
+        "1": "3.54x5.12 in",
+        "2": "3.94x5.91 in",
+        "3": "4.53x5.91 in",
+        "4": "5.12x7.09 in",
+        "5": "7.87x9.84 in",
+    }
+
+    result = []
+    for caption, value in PRINT_LAYOUT_PRESETS:
+        if units == "imperial" and value in inches:
+            caption = inches[value] + ": " + caption.split(": ", 1)[1]
+        result.append((caption, value))
+
+    return result
+
+
 class PrintLayoutDialog(OrderedImageDialog):
     """Output approval for the existing print and multi-page TIFF renderers."""
 
@@ -5458,7 +5477,9 @@ class PrintLayoutDialog(OrderedImageDialog):
         layout.addLayout(form)
         if not tiff:
             self.preset = QComboBox()
-            for caption, value in PRINT_LAYOUT_PRESETS:
+            from kim_location_ui import preferred_units
+
+            for caption, value in print_layout_presets(preferred_units()):
                 self.preset.addItem(caption, value)
             self.preset.setCurrentIndex(2)
             form.addRow('Print layout:', self.preset)

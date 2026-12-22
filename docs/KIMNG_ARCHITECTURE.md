@@ -3802,3 +3802,18 @@ approved settings and full resolution.
 
 Verify reuse with real workers across dialog instances. A mocked cache
 insertion alone does not establish live preview performance.
+
+
+### Review and bounded PDF processing
+
+Compatible reviews share destination invalidation and replanning through
+DestinationReviewLifecycle. Operation owners retain approval, source
+verification and publication.
+
+Album and Print render PDF pages in bounded batches. Contact Sheets
+render pages independently. Multipage assembly uses bounded Poppler
+merges and verifies the resulting pages individually. Multipage
+assembly requires pdfunite and pdfseparate.
+
+Print layout labels follow the existing measurement preference while
+retaining the same layout identifiers and page geometry.

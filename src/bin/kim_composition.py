@@ -1004,6 +1004,86 @@ def render_caption_tile(
     )
 
 
+def require_pdf_assembly(page_count):
+    if page_count <= 1:
+        return
+
+    import shutil
+    missing = [
+        tool for tool in ("pdfunite", "pdfseparate")
+        if shutil.which(tool) is None
+    ]
+    if missing:
+        raise ValueError(
+            "Multipage PDF assembly requires Poppler tools: "
+            + ", ".join(missing)
+        )
+
+
+def assemble_pdf_pages(pages, output, width, height):
+    """Merge with bounded fan-in and verify each final page independently."""
+    from tempfile import TemporaryDirectory
+
+    if not pages:
+        raise ValueError("No PDF pages to assemble.")
+
+    require_pdf_assembly(len(pages))
+
+    with TemporaryDirectory(
+        prefix=".pdf-assembly-", dir=Path(output).parent
+    ) as directory:
+        work = Path(directory)
+        current = [Path(page) for page in pages]
+        level = 0
+
+        while len(current) > 1:
+            merged = []
+            for start in range(0, len(current), 32):
+                checkpoint()
+                group = current[start:start + 32]
+                if len(group) == 1:
+                    merged.append(group[0])
+                    continue
+
+                target = work / f"merge-{level}-{start:06d}.pdf"
+                checked_tool([
+                    "pdfunite", *map(str, group), str(target)
+                ], timeout=1800)
+                merged.append(target)
+
+            current = merged
+            level += 1
+
+        result = current[0]
+
+        if len(pages) == 1:
+            verify_pdf_document(result, 1, width, height)
+        else:
+            split = work / "verify"
+            split.mkdir()
+            pattern = str(split / "page-%06d.pdf")
+            # Escape percent signs in the directory portion for Poppler.
+            pattern = str(split).replace("%", "%%") + "/page-%06d.pdf"
+
+            checked_tool([
+                "pdfseparate", str(result), pattern
+            ], timeout=1800)
+
+            verified_pages = sorted(split.glob("page-*.pdf"))
+            if len(verified_pages) != len(pages):
+                raise ValueError("Assembled PDF page count differs.")
+
+            for index, page in enumerate(verified_pages, 1):
+                checkpoint()
+                composition_stage(
+                    f"Verifying PDF page {index} of {len(pages)}",
+                    index - 1, len(pages),
+                )
+                verify_pdf_document(page, 1, width, height)
+
+        os.replace(result, output)
+
+
 def render_pdf_composition(inputs, output, plan, operation):
     """Render an ordered PDF Album or Print document."""
     settings = plan["settings"]
@@ -1026,6 +1106,7 @@ def render_pdf_composition(inputs, output, plan, operation):
     )
 
     frames = 0
+    frame_counts = []
     total = len(inputs)
 
     for index, path in enumerate(inputs, 1):
@@ -1035,6 +1116,7 @@ def render_pdf_composition(inputs, output, plan, operation):
             total,
         )
         count = len(frame_geometry(path))
+        frame_counts.append(count)
 
         if annotated and count != 1:
             raise ValueError(
@@ -1054,6 +1136,8 @@ def render_pdf_composition(inputs, output, plan, operation):
 
     if not expected_pages:
         raise ValueError("No PDF pages to render.")
+
+    require_pdf_assembly(expected_pages)
 
     tiles = list(inputs)
 
@@ -1094,26 +1178,51 @@ def render_pdf_composition(inputs, output, plan, operation):
 
             tiles.append(str(tile))
 
-    stage(
-        f"Rendering PDF document: {expected_pages} "
-        + ("page" if expected_pages == 1 else "pages")
-    )
+    from itertools import islice
+    from tempfile import TemporaryDirectory
 
-    checked_tool([
-        "magick", "montage",
-        "-tile", f"{columns}x{rows}",
-        "-geometry", f"{cell_width}x{cell_height}+5+5",
-        "-page", f"{width}x{height}",
-        "-density", "72",
-        "-background", "white",
-        "--",
-        *tiles,
-        str(output),
-    ], timeout=1800)
+    def ordered_frames():
+        for tile, count in zip(tiles, frame_counts):
+            for frame in range(count):
+                yield str(tile) if count == 1 else f"{tile}[{frame}]"
 
-    verify_pdf_document(
-        output, expected_pages, width, height
-    )
+    frames_iter = iter(ordered_frames())
+
+    with TemporaryDirectory(
+        prefix=".pdf-pages-", dir=Path(output).parent
+    ) as directory:
+        pages = []
+
+        for index in range(expected_pages):
+            checkpoint()
+            batch = list(islice(frames_iter, capacity))
+            if not batch:
+                raise ValueError("Missing PDF page inputs.")
+
+            composition_stage(
+                f"Rendering PDF page {index + 1} of {expected_pages}",
+                index, expected_pages,
+            )
+
+            page = Path(directory) / f"page-{index:06d}.pdf"
+
+            checked_tool([
+                "magick", "montage",
+                "-tile", f"{columns}x{rows}",
+                "-geometry", f"{cell_width}x{cell_height}+5+5",
+                "-page", f"{width}x{height}",
+                "-density", "72",
+                "-background", "white",
+                "--", *batch, str(page),
+            ], timeout=1800)
+
+            pages.append(page)
+
+        if next(frames_iter, None) is not None:
+            raise ValueError("Unexpected additional PDF frames.")
+
+        stage("Assembling PDF document")
+        assemble_pdf_pages(pages, output, width, height)
 
 
 def composition_selection(arguments, missing_message, *, empty_fallback=True):
@@ -1559,14 +1668,29 @@ def render_contactsheet(inputs, output, plan):
 
     stage("Rendering contact-sheet PDF")
 
-    checked_tool([
-        "magick", *page_files,
-        "-adjoin", "PDF:" + str(output),
-    ], timeout=1800)
+    from tempfile import TemporaryDirectory
 
-    verify_pdf_document(
-        output, len(pages), pdf_width, pdf_height
-    )
+    require_pdf_assembly(len(page_files))
+
+    with TemporaryDirectory(
+        prefix=".contact-pdf-", dir=Path(output).parent
+    ) as directory:
+        documents = []
+
+        for index, image in enumerate(page_files):
+            checkpoint()
+            document = Path(directory) / f"page-{index:06d}.pdf"
+            checked_tool([
+                "magick",
+                "-units", "PixelsPerInch",
+                "-density", str(dpi),
+                image, "PDF:" + str(document),
+            ], timeout=300)
+            documents.append(document)
+
+        assemble_pdf_pages(
+            documents, output, pdf_width, pdf_height
+        )
 
 
 def run_contactsheet_action(arguments):

@@ -198,22 +198,6 @@ Remaining investigation:
 Do not reopen accepted representation preservation without
 new evidence.
 
-### VIDEO-UI-02: Remaining preview reuse and real-media qualification
-
-Synthetic inventory construction and filtering have been
-qualified through 10,000 records. Representative preview
-tests establish bounded concurrency, thumbnail dimensions,
-source integrity and worker teardown.
-
-Remaining follow-up:
-
-- Reuse composed preview frames as inventory thumbnails.
-- Qualify sustained large real-media selections and
-  long high-resolution camera recordings.
-
-Do not replace working inventory infrastructure without
-a demonstrated defect or performance limitation.
-
 ## 2. Performance and runtime consolidation
 
 ### ME06: Shared Metadata Editor batch lifecycle
@@ -236,20 +220,6 @@ Retain independent pre-staging and final publication
 verification. Do not reopen accepted ICC observation
 consolidation or redundant contract-check removal without
 new evidence.
-
-### GUI02: Recipe Runner incremental classification counts
-
-Priority: High. Reported quadratic processing defect.
-
-Reuse existing incremental inventory counters. Eliminate
-classification_counts over the complete inventory on each
-inspection callback and progress update.
-
-Account for replacement rows, cancellation, generation resets,
-filtering and repeated inspection. Preserve exact approval gating.
-
-Measure aggregate row visits and GUI responsiveness through
-10,000-image inventories. Preserve warning and problem accounting.
 
 ### PY-JXL-02: Remaining JPEG XL staging optimization
 
@@ -428,25 +398,6 @@ Investigate only remaining independently demonstrated geometry
 or cross-stage observation redundancy. Coordinate with PY-OBS-01.
 Do not rebuild the accepted cache or repeat its qualification.
 
-### ARCH-04 / GUI01: Virtualized transformation inventory
-
-Priority: High. Candidate rejected during independent source audit.
-
-The isolated asynchronous transformation implementation is not
-approved for integration.
-
-Correct dropped pending inspections after single-row edits,
-per-request generation handling, stale A-B-A result delivery,
-thumbnail memory accounting and unused synchronous helpers.
-
-Replace unbounded QFrame row realization with existing compatible
-native model/view inventory infrastructure. Preserve per-image
-controls, orientation, previews, review and cancellation.
-
-Measure first paint, interactive readiness, GUI heartbeat,
-retained Qt resources and cancellation at representative sizes,
-including 10,000 images. Require installed native acceptance.
-
 ### PY-CAP-01: Remaining ImageMagick capability consumers
 
 Shared identity-aware single-flight capability caching is accepted.
@@ -575,53 +526,6 @@ longer reproduces the problem.
 
 ## 3. Creation and large-selection responsiveness
 
-### CREATE-06: Integrated inventory performance qualification
-
-Priority: Normal.
-
-Creation uses model-backed inventory infrastructure
-and has passed representative native acceptance.
-
-Rebenchmark the final integrated implementation.
-
-Measure admission, duplicate admission, sorting,
-membership changes, reordering, thumbnail scheduling
-and GUI event-loop latency independently.
-
-Use representative 10,000-item selections where
-operation constraints permit.
-
-Preserve composition ordering, drag-and-drop membership,
-identity deduplication and operation-specific limits.
-
-Maintain incremental counters and viewport-bounded work.
-
-Do not rebuild accepted inventory architecture without
-a demonstrated defect.
-
-Synthetic candidate benchmarks do not establish final
-integrated performance.
-
-### Resize inventory responsiveness
-
-Priority: Normal.
-
-The previous model migration was rejected during native
-acceptance. The established item-based inventory has
-corrected mixed-selection admission and expandable layout.
-
-Rebenchmark current first paint, interactive readiness,
-protected inspection and geometry planning independently.
-
-Reuse compatible bounded admission or model-backed
-infrastructure only where measured benefit is established.
-
-Preserve per-image eligibility, geometry, progress,
-thumbnails, ordering and Review Changes navigation.
-
-Require native acceptance. Synthetic table construction
-benchmarks alone are insufficient.
-
 ### CREATE-05: Shared preview and image preparation
 
 Priority: Normal.
@@ -649,74 +553,7 @@ Do not introduce a competing preview framework.
 
 Measure actual avoided processing and memory bounds.
 
-### CREATE-03: Reliable bounded PDF composition
-
-Priority: Normal. Lower priority than ordinary image workflows.
-
-Qualify bounded document rendering and assembly for
-practical photographic workloads.
-
-Inspect Album, Print PDF and Contact Sheet page preparation,
-ImageMagick invocation limits and document assembly.
-
-Preserve specialized page layouts, annotations, ordering,
-dimensions and complete output decoding and verification.
-
-Avoid unbounded process arguments, simultaneously decoded
-images and whole-document memory accumulation.
-
-Reuse protected input, staging, cancellation and publication.
-
-Replace existing Album image-count restrictions only after
-demonstrating safe supported resource bounds.
-
-Extreme-scale optimization remains deferred under CREATE-03E.
-
 ## 4. Architecture and shared UI
-
-### ARCH-08 and UI-CONSISTENCY: Shared review lifecycle
-
-Priority: High.
-
-Inspect the current integrated Crop review and shared
-kim_review_ui components before designing further changes.
-
-Consolidate remaining compatible Resize, Compression,
-Convert, Creation, Video and other review responsibilities:
-
-- Grouped details and preservation warnings.
-- Incremental eligibility and status counts.
-- Shared inventory filtering and presentation.
-- Destination change invalidation and replanning.
-- Authoritative inspection reuse.
-- Exact approval and worker lifecycle.
-- Adaptive geometry and useful vertical space allocation.
-- Readable filename, dimension and status columns.
-
-Use Status consistently for inventory headings.
-
-Show No output and appropriate unavailable dimensions
-for blocked items.
-
-Group identical reasons without hiding affected filenames
-or exact output paths.
-
-Keep optional Details closed by default.
-
-Use native Breeze warning indicators and natural
-singular/plural wording.
-
-Standardize Apply Changes and compatible navigation.
-Remove obsolete disabled overwrite controls only where
-their removal preserves the existing safety policy.
-
-Preserve specialized operation previews, composition
-ordering and existing Cancel and Back contracts.
-
-Do not introduce a universal review dialog.
-
-Qualify mixed eligibility, destination changes, repeated
-navigation and normal/maximized window behavior.
 
 ### ARCH-05A and ARCH-09: Configuration ownership
 
