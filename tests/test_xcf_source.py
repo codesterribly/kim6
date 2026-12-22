@@ -63,9 +63,30 @@ class XCFHeaderTests(unittest.TestCase):
         with self.assertRaises(XCFError):
             parse_header(b"gimp xcf v011\x00")
 
-    def test_unqualified_version_rejected(self):
+    def test_version_is_delegated_to_native_renderer(self):
+        for version in (0, 1, 2, 3, 4, 5, 6, 11, 12, 22, 26, 99):
+            with self.subTest(version=version):
+                data = header(version=version)
+                if version == 0:
+                    data = b"gimp xcf file\x00" + data[14:]
+                elif version == 4:
+                    data = data[:26] + struct.pack(">I", 0)
+
+                self.assertEqual(
+                    parse_header(data), (2048, 2048, version, 150)
+                )
+
+    def test_legacy_header_needs_no_precision_field(self):
+        data = b"gimp xcf file\x00" + struct.pack(">III", 20, 30, 0)
+        self.assertEqual(parse_header(data), (20, 30, 0, 150))
+
+    def test_invalid_version_header_rejected(self):
         with self.assertRaises(XCFError):
-            parse_header(header(version=12))
+            parse_header(b"gimp xcf nope\x00" + bytes(16))
+
+    def test_modern_precision_header_required(self):
+        with self.assertRaises(XCFError):
+            parse_header(header(version=22)[:26])
 
     def test_unqualified_precision_rejected(self):
         with self.assertRaises(XCFError):
@@ -73,7 +94,7 @@ class XCFHeaderTests(unittest.TestCase):
 
     def test_unqualified_color_model_rejected(self):
         with self.assertRaises(XCFError):
-            parse_header(header(base_type=1))
+            parse_header(header(base_type=3))
 
     def test_resource_limits(self):
         for dimensions in (

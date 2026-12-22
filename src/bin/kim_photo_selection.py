@@ -311,6 +311,22 @@ def read_thumbnail(
     """Shared native preview with bounded AVIF fallback."""
     expected = identity(path)
 
+    if image_format is None:
+        from kim_xcf_source import is_xcf_header, normalize
+        with inspection_path(path) as (_opened, fd):
+            is_xcf = is_xcf_header(os.pread(fd, 9, 0))
+        if is_xcf:
+            import tempfile
+            with tempfile.TemporaryDirectory(prefix="kimng-xcf-preview-") as directory:
+                raster = normalize(path, directory)
+                image, _ = _read_native_thumbnail(
+                    raster, size, auto_orient=auto_orient,
+                    allow_upscale=allow_upscale, image_format=None,
+                )
+            if identity(path) != expected:
+                raise ValueError("Image changed while previewing")
+            return image, expected
+
     try:
         return _read_native_thumbnail(
             path,

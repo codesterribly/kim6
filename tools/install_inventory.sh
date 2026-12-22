@@ -123,6 +123,7 @@ src/bin/kim_recipe_author_ui.py|bin/kim_recipe_author_ui.py|0644
 src/bin/kim_recipe_image.py|bin/kim_recipe_image.py|0644
 src/bin/kim_recipe_dates.py|bin/kim_recipe_dates.py|0644
 src/bin/kim_psd_source.py|bin/kim_psd_source.py|0644
+src/bin/kim_xcf_source.py|bin/kim_xcf_source.py|0644
 src/bin/kim_source_advisories.py|bin/kim_source_advisories.py|0644
 src/bin/kim_recipe_dialog.py|bin/kim_recipe_dialog.py|0644
 src/recipes/builtins.json|recipes/builtins.json|0644

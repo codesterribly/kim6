@@ -425,6 +425,13 @@ def conversion_rules(input_format,frames,apng,webp_animation,config,extension):
     from kim_image_encoding import conversion_png_depth, conversion_tiff_mode, conversion_webp_settings, conversion_jxl_settings, format_class
 
     fmt=config['format'].lower(); source=format_class(input_format)
+    if source == 'XCF' and fmt not in (
+        'png', 'jpeg', 'jpg', 'jpe', 'jfif',
+        'tif', 'tiff', 'webp', 'bmp', 'dib',
+    ):
+        raise InapplicableConversion(
+            'XCF output requires PNG, JPEG, TIFF, WebP or BMP.'
+        )
     from kim_image_encoding import conversion_heif_settings, HEIF_INPUTS
     heif = conversion_heif_settings(config)
     if heif and (frames != 1 or apng or webp_animation or source not in HEIF_INPUTS):
@@ -680,6 +687,8 @@ def conversion_plan(entry,config,registry):
         signature = os.pread(fd, 26, 0)
         svg = Path(entry['source']).suffix.lower() == '.svg'
         psd = not svg and is_psd_header(signature)
+        from kim_xcf_source import is_xcf_header
+        xcf = not svg and is_xcf_header(signature)
         source_alpha = False
         source_depth = None
 
@@ -719,6 +728,23 @@ def conversion_plan(entry,config,registry):
                 'The original vector image will be preserved.'
             )
 
+        elif xcf:
+            from kim_xcf_source import parse_header, gimp_executable, WARNING
+            document = parse_header(os.pread(fd, 30, 0))
+            if not gimp_executable():
+                raise InapplicableConversion(
+                    "XCF conversion requires optional GIMP 3."
+                )
+            width, height, version, precision = document
+            source_depth = 8
+            source_alpha = True
+            input_format = 'XCF'
+            frames = 1
+            entry['warnings'].append(WARNING)
+            entry['warnings'].append(
+                'XCF XMP is excluded from the raster export. '
+                'The original remains unchanged.'
+            )
         elif psd:
             from kim_psd_source import WARNING
             import struct
@@ -762,6 +788,7 @@ def conversion_plan(entry,config,registry):
         _,ext=split_name(entry['source'])
         entry['input_format']=input_format
         entry['psd']=psd
+        entry['xcf']=xcf
 
         # Comparison admission uses these already inspected
         # source characteristics. This is not authorization
@@ -771,11 +798,11 @@ def conversion_plan(entry,config,registry):
             'frames': frames,
             'animated': bool(animated),
             'width': (
-                width if svg or psd
+                width if svg or psd or xcf
                 else int(records[0][1])
             ),
             'height': (
-                height if svg or psd
+                height if svg or psd or xcf
                 else int(records[0][2])
             ),
         }
@@ -922,7 +949,7 @@ def conversion_plan(entry,config,registry):
         conversion_output_geometry,
     )
 
-    if frames == 1 and not animated and not psd and not svg:
+    if frames == 1 and not animated and not psd and not svg and not xcf:
         facts = entry['preview_source']
         orientation = "Undefined"
 
@@ -991,7 +1018,7 @@ def conversion_plan(entry,config,registry):
             )
 
 
-    if input_format == 'SVG':
+    if input_format in ('SVG', 'XCF'):
         data = {}
     else:
         from kim_metadata_reader import embedded_fields

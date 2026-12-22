@@ -351,6 +351,7 @@ kimng_report_dependencies() {
       apt:magick) echo imagemagick-7.q16 ;;
       apt:exiftool) echo libimage-exiftool-perl ;;
       apt:jpeg-xl) echo libjxl-tools ;;
+      apt:gimp-xcf) echo gimp ;;
       apt:jpegtran) echo libjpeg-turbo-progs ;;
       apt:kdialog) echo kdialog ;;
       apt:qdbus) echo qdbus-qt6 ;;
@@ -372,6 +373,7 @@ kimng_report_dependencies() {
       dnf:magick) echo ImageMagick ;;
       dnf:exiftool) echo perl-Image-ExifTool ;;
       dnf:jpeg-xl) echo libjxl-utils ;;
+      dnf:gimp-xcf) echo gimp ;;
       dnf:jpegtran) echo libjpeg-turbo-utils ;;
       dnf:kdialog) echo kdialog ;;
       dnf:qdbus) echo qt6-qttools ;;
@@ -392,6 +394,7 @@ kimng_report_dependencies() {
       pacman:magick) echo imagemagick ;;
       pacman:exiftool) echo perl-image-exiftool ;;
       pacman:jpeg-xl) echo libjxl ;;
+      pacman:gimp-xcf) echo gimp ;;
       pacman:jpegtran) echo libjpeg-turbo ;;
       pacman:kdialog) echo kdialog ;;
       pacman:qdbus) echo qt6-tools ;;
@@ -485,18 +488,18 @@ kimng_report_dependencies() {
      [ "$required_missing" -gt 0 ] ||
      [ "$optional_missing" -gt 0 ]; then
     # The table is displayed in two groups, independent of check order.
-    printf '\n%-34s %-27s %s\n' 'REQUIRED DEPENDENCIES' 'FUNCTION' 'STATUS'
+    printf '\n%-34s  %-30s  %s\n' 'REQUIRED DEPENDENCIES' 'FUNCTION' 'STATUS'
     separator
     for row in "${required_rows[@]}"; do
       IFS='|' read -r label purpose status <<< "$row"
-      printf '%-34s %-27s %s\n' "$label" "$purpose" "$(status_color "$status" required | sed "s/MISSING/Not Found/g")"
+      printf '%-34s  %-30s  %s\n' "$label" "$purpose" "$(status_color "$status" required | sed "s/MISSING/Not Found/g")"
     done
 
-    printf '\n%-34s %-27s %s\n' 'OPTIONAL DEPENDENCIES' 'FUNCTION' 'STATUS'
+    printf '\n%-34s  %-30s  %s\n' 'OPTIONAL DEPENDENCIES' 'FUNCTION' 'STATUS'
     separator
     for row in "${optional_rows[@]}"; do
       IFS='|' read -r label purpose status <<< "$row"
-      printf '%-34s %-27s %s\n' "$label" "$purpose" "$(status_color "$status" optional | sed "s/MISSING/Not Found/g")"
+      printf '%-34s  %-30s  %s\n' "$label" "$purpose" "$(status_color "$status" optional | sed "s/MISSING/Not Found/g")"
     done
 
     printf '\n%s\n' '------------------------------------------------------------'
@@ -542,6 +545,7 @@ kimng_report_dependencies() {
         qtwebenginewidgets) purpose='Embedded HTML User Guide' ;;
         pdftoppm) purpose='PDF pages to images' ;;
         jpegtran) purpose='Lossless JPEG rotation and flipping' ;;
+        gimp-xcf) purpose='Optional GIMP 3 renderer for XCF files' ;;
         jpeg-xl) purpose='Optional JPEG XL reference codec backend' ;;
         kbuildsycoca6) purpose='Automatic Dolphin menu refresh' ;;
         *) purpose='Associated KIMng functionality' ;;
@@ -690,6 +694,9 @@ if [ "$check_dependencies_only" = false ]; then
 fi
 
 kimng_report_dependencies
+if [ "$check_dependencies_only" = true ] || [ "$verbose" = true ]; then
+  kimng_print_dependency_details
+fi
 if [ "$check_dependencies_only" = true ]; then exit 0; fi
 
 # Both graphical configuration dialogs require PySide6 Qt Widgets.

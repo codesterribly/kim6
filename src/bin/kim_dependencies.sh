@@ -24,8 +24,52 @@ optional|qtwebenginewidgets|PySide6 QtWebEngineWidgets|Embedded User Guide
 optional|pdftoppm|pdftoppm (Poppler)|PDF rendering
 optional|jpegtran|jpegtran|Lossless JPEG transforms
 optional|jpeg-xl|JPEG XL tools|JPEG XL encoding/decoding
+optional|gimp-xcf|GIMP 3|XCF rendering
 optional|kbuildsycoca6|kbuildsycoca6|Dolphin menu refresh
 KIMNG_DEPENDENCIES
+}
+
+kimng_dependency_description() {
+  case "$1" in
+    magick) echo "Inspects, converts, resizes and validates raster images." ;;
+    exiftool) echo "Reads and writes supported image metadata." ;;
+    kdialog) echo "Displays KDE selection dialogs and notifications." ;;
+    qdbus) echo "Communicates with desktop services through D-Bus." ;;
+    ffmpeg) echo "Encodes and processes supported video formats." ;;
+    ffprobe) echo "Inspects video streams and media properties." ;;
+    python3) echo "Runs KIMng processing, planning and interface code." ;;
+    qtwidgets) echo "Provides graphical dialogs and review windows." ;;
+    qtnetwork) echo "Provides networking and map components for GPS tools." ;;
+    xdg-open) echo "Opens files in their associated desktop applications." ;;
+    tinycss2) echo "Parses SVG stylesheets during protected inspection." ;;
+    resvg) echo "Rasterizes supported SVG artwork." ;;
+    bwrap) echo "Isolates SVG rendering from the host environment." ;;
+    prlimit) echo "Applies resource limits to protected processes." ;;
+    isolated-resvg) echo "Checks that the isolated SVG renderer can run." ;;
+    qt-ico) echo "Enables Qt decoding of Windows icon files." ;;
+    qt-icns) echo "Enables Qt decoding of macOS icon files." ;;
+    qtwebenginewidgets) echo "Displays the embedded HTML User Guide." ;;
+    pdftoppm) echo "Renders PDF pages as images using Poppler." ;;
+    jpegtran) echo "Provides lossless JPEG rotation and flipping." ;;
+    jpeg-xl) echo "Provides reference JPEG XL encoding and decoding tools." ;;
+    gimp-xcf) echo "Provides native GIMP 3 rendering for XCF preparation." ;;
+    kbuildsycoca6) echo "Refreshes KDE's service cache for Dolphin menus." ;;
+    *) echo "See the dependency function column for its purpose." ;;
+  esac
+}
+
+kimng_print_dependency_details() {
+  local group tool label purpose previous=''
+  printf '\nDEPENDENCY DETAILS\n'
+  printf '%s\n' '----------------------------------------------------------------'
+
+  while IFS='|' read -r group tool label purpose; do
+    if [ "$group" != "$previous" ]; then
+      printf '\n%s\n' "${group^^}"
+      previous="$group"
+    fi
+    printf '  %s\n    %s\n' "$label" "$(kimng_dependency_description "$tool")"
+  done < <(kimng_dependency_inventory)
 }
 
 kimng_probe_dependency() {
@@ -69,6 +113,17 @@ kimng_probe_dependency() {
         ;;
       tinycss2)
         if python3 -B -c 'import tinycss2' >/dev/null 2>&1; then found=available; fi
+        ;;
+      gimp-xcf)
+        local executable version
+        for executable in gimp-console gimp; do
+          if command -v "$executable" >/dev/null 2>&1 &&
+             version="$(timeout 10 "$executable" --version 2>/dev/null)" &&
+             [[ "$version" =~ version[[:space:]]3\. ]]; then
+            found="$(command -v "$executable")"
+            break
+          fi
+        done
         ;;
       jpeg-xl)
         if command -v cjxl >/dev/null 2>&1 &&

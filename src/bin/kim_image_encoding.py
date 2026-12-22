@@ -4359,6 +4359,61 @@ def encode_verified_conversion(
 
 
 
+def _repair_xcf_jpeg_thumbnail(destination):
+    """Unlink stale EXIF thumbnails without rewriting MakerNotes."""
+    import os
+    import stat
+    import struct
+    import tempfile
+    from pathlib import Path
+
+    from kim_jpeg_gainmap import protected_read, scan, locate
+    from kim_jpeg_webp_metadata import exif_jpeg_thumbnail, verify_selective
+    from kim_process import checkpoint, check_source, source_token
+
+    destination = Path(destination)
+    identity = source_token(destination.lstat())
+    before = protected_read(str(destination))
+
+    if exif_jpeg_thumbnail(before) is None:
+        return
+
+    _, segments = scan(before)
+    segment = locate(before, segments, 0xe1, b"Exif" + bytes(2), required=True)
+    tiff_start = segment.payload + 6
+    endian = {b"II": "<", b"MM": ">"}[before[tiff_start:tiff_start + 2]]
+
+    ifd0 = struct.unpack_from(endian + "I", before, tiff_start + 4)[0]
+    count = struct.unpack_from(endian + "H", before, tiff_start + ifd0)[0]
+    link = tiff_start + ifd0 + 2 + 12 * count
+
+    if link + 4 > segment.end:
+        raise ValueError("Invalid EXIF thumbnail directory link.")
+
+    candidate = before[:link] + bytes(4) + before[link + 4:]
+
+    if exif_jpeg_thumbnail(candidate) is not None:
+        raise ValueError("Could not unlink the stale EXIF thumbnail.")
+
+    verify_selective(before, candidate, "jpeg")
+    checkpoint()
+    check_source(destination, identity)
+
+    fd, temporary = tempfile.mkstemp(
+        prefix=".kimng-exif-", dir=destination.parent
+    )
+    try:
+        with os.fdopen(fd, "wb") as stream:
+            os.fchmod(stream.fileno(), stat.S_IMODE(destination.stat().st_mode))
+            stream.write(candidate)
+
+        checkpoint()
+        check_source(destination, identity)
+        os.replace(temporary, destination)
+    finally:
+        Path(temporary).unlink(missing_ok=True)
+
+
 def encode_reviewed_still_entry(entry, destination, config):
     """Encode one reviewed still image using its qualified source adapter."""
     import os
@@ -4419,6 +4474,19 @@ def encode_reviewed_still_entry(entry, destination, config):
         with pixels.open("xb") as stream:
             stream.write(payload)
 
+        pixel_identity = source_token(pixels.lstat())
+
+    elif entry.get("xcf"):
+        from kim_xcf_source import inspect, normalize
+
+        document = inspect(source)
+        if document is None or document[:2] != (facts["width"], facts["height"]):
+            raise ValueError("XCF dimensions changed after review.")
+        check_source(source, expected)
+        pixels = Path(normalize(source, destination.parent))
+        check_source(source, expected)
+        if pixels == source:
+            raise ValueError("XCF source was not normalized.")
         pixel_identity = source_token(pixels.lstat())
 
     elif entry.get("psd"):
@@ -4488,6 +4556,9 @@ def encode_reviewed_still_entry(entry, destination, config):
         bmp5=config.get("bmp5") in ("true", True),
         reviewed_output_dimensions=entry.get("output_dimensions"),
     )
+
+    if entry.get("xcf") and coder == "JPEG":
+        _repair_xcf_jpeg_thumbnail(destination)
 
     check_source(source, expected)
     checkpoint()
@@ -4682,6 +4753,9 @@ def classify_conversion_entry(entry, config):
     source_format = format_class(raw_source_format)
     output_class = format_class(fmt)
     is_psd = bool(entry.get("psd"))
+    is_xcf = bool(entry.get("xcf"))
+    if is_xcf != (source_format == "XCF"):
+        raise ValueError("Conversion entry XCF classification mismatch.")
     is_svg_ext = Path(entry["source"]).suffix.lower() == ".svg"
 
     if is_psd != (source_format == "PSD"):
@@ -4748,7 +4822,7 @@ def classify_conversion_entry(entry, config):
         and not strip_metadata
         and frames == 1
         and not animated
-        and source_format in (ORDINARY_CONVERSION_CODERS | {"SVG", "PSD"})
+        and source_format in (ORDINARY_CONVERSION_CODERS | {"SVG", "PSD", "XCF"})
     ):
         return "ordinary_still"
 

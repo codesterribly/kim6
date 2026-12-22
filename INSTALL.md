@@ -545,6 +545,14 @@ with `cjxl` and `djxl`; the runtime additionally requires `jxlinfo`.
 Individual images and conversion requests remain subject to
 operation-specific format, metadata, color, and output validation.
 
+### Optional XCF rendering
+
+GIMP 3 is an optional dependency for the planned XCF renderer.
+The dependency report checks for GIMP 3 using `gimp-console` or
+`gimp`. GIMP 2 does not satisfy this check. KIMng does not install
+GIMP automatically. XCF conversion remains unavailable until the
+renderer is integrated and qualified.
+
 ### Optional dependency recommendations
 
 The installer checks optional capabilities independently

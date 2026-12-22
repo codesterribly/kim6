@@ -13,6 +13,8 @@ import shutil
 import stat
 import struct
 import tempfile
+import subprocess
+from functools import lru_cache
 
 import kim_process as process
 
@@ -30,9 +32,23 @@ MAX_PIXELS = 64_000_000
 MAX_EDGE = 16000
 MAX_RENDER_BYTES = 512 * 1024**2
 
-# Initially restrict admission to the version actually observed
-# on the development system. Additional versions require qualification.
-SUPPORTED_VERSIONS = {11}
+@lru_cache(maxsize=1)
+def gimp_executable():
+    """Find an installed GIMP 3 executable once per process."""
+    for name in ("gimp-console", "gimp"):
+        executable = shutil.which(name)
+        if not executable:
+            continue
+        try:
+            result = subprocess.run(
+                [executable, "--version"], capture_output=True,
+                text=True, timeout=10, check=False,
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            continue
+        if result.returncode == 0 and re.search(r"\bversion 3\.", result.stdout):
+            return executable
+    return None
 
 
 def is_xcf_header(data):
@@ -43,24 +59,30 @@ def parse_header(data):
     if not is_xcf_header(data):
         return None
 
-    if len(data) < 30:
+    if len(data) < 26:
         raise XCFError("Truncated XCF header")
 
-    match = re.fullmatch(rb"v([0-9]{3})\x00", data[9:14])
+    tag = data[9:14]
+    if tag == b"file\x00":
+        version = 0
+    else:
+        match = re.fullmatch(rb"v([0-9]{3})\x00", tag)
+        if match is None:
+            raise XCFError("Invalid XCF version header")
+        version = int(match.group(1))
 
-    if match is None:
-        raise XCFError("Unqualified XCF version")
+    width, height, base_type = struct.unpack(">III", data[14:26])
 
-    version = int(match.group(1))
-
-    if version not in SUPPORTED_VERSIONS:
-        raise XCFError(
-            f"XCF version {version} requires qualification"
-        )
-
-    width, height, base_type, precision = struct.unpack(
-        ">IIII", data[14:30]
-    )
+    # XCF 0 through 3 have implicit 8-bit nonlinear precision.
+    if version <= 3:
+        precision = 150
+    else:
+        if len(data) < 30:
+            raise XCFError("Truncated XCF precision header")
+        precision, = struct.unpack(">I", data[26:30])
+        # XCF 4 used 0 for 8-bit nonlinear precision.
+        if version == 4 and precision == 0:
+            precision = 150
 
     if (
         not width or not height
@@ -70,9 +92,9 @@ def parse_header(data):
     ):
         raise XCFError("XCF canvas exceeds the qualified resource limits")
 
-    # The initial qualified representation is 8-bit nonlinear RGB.
-    # Do not silently quantize unsupported higher-precision documents.
-    if base_type != 0 or precision != 150:
+    # Preserve the existing raster precision contract.
+    # GIMP determines whether the actual document version is readable.
+    if base_type not in (0, 1, 2) or precision != 150:
         raise XCFError(
             "XCF color model or precision requires qualification"
         )
@@ -143,6 +165,14 @@ if image is None:
     raise RuntimeError("GIMP could not load the XCF document")
 
 try:
+    original_base = int(image.get_base_type())
+    original_precision = int(image.get_precision())
+    if original_base not in (0, 1, 2) or original_precision != 150:
+        raise RuntimeError("Unsupported XCF color model or precision")
+    if original_base != 0 and not image.convert_rgb():
+        raise RuntimeError("GIMP could not convert the XCF to RGB")
+    if int(image.get_base_type()) != 0 or int(image.get_precision()) != original_precision:
+        raise RuntimeError("GIMP changed XCF precision during RGB conversion")
     procedure = Gimp.get_pdb().lookup_procedure("file-png-export")
 
     if procedure is None:
@@ -158,9 +188,15 @@ try:
         "include-color-profile",
         "include-exif",
         "include-iptc",
-        "include-xmp",
     ):
         config.set_property(name, True)
+
+    # XCF XMP can trigger ImageMagick XML parsing warnings.
+    # Keep it out of the intermediate raster. The source retains it.
+    config.set_property("include-xmp", False)
+
+    # Temporary lossless raster. Avoid expensive PNG compression.
+    config.set_property("compression", 0)
 
     result = procedure.run(config)
 
@@ -170,8 +206,8 @@ try:
     print("KIMNG_XCF_RESULT=" + json.dumps({
         "width": image.get_width(),
         "height": image.get_height(),
-        "precision": int(image.get_precision()),
-        "base_type": int(image.get_base_type()),
+        "precision": original_precision,
+        "base_type": original_base,
         "layers": len(image.get_layers()),
     }))
 
@@ -206,7 +242,7 @@ def normalize(path, directory):
     if not directory.is_dir():
         raise XCFError("XCF staging directory is unavailable")
 
-    gimp = shutil.which("gimp")
+    gimp = gimp_executable()
 
     if gimp is None:
         raise XCFError("Native GIMP rendering is unavailable")
@@ -315,7 +351,7 @@ def normalize(path, directory):
                 observed["width"] != width
                 or observed["height"] != height
                 or observed["precision"] != precision
-                or observed["base_type"] != 0
+                or observed["base_type"] not in (0, 1, 2)
             ):
                 raise XCFError(
                     "Native XCF rendering changed document properties"
