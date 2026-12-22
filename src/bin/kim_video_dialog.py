@@ -211,14 +211,20 @@ def frame_review(records, destination, contact_config=None, *,
     update_details()
 
     contact_preview = None
+    contact_prefetch = None
 
     if contact_config:
         from kim_video_contactsheet import (
             ContactPreview,
+            ContactPreviewPrefetch,
         )
 
         config = dict(contact_config)
         contact_preview = ContactPreview(dialog)
+        contact_prefetch = ContactPreviewPrefetch(
+            dialog,
+            [(record[0], None) for record in records if record[5] == "Ready"],
+        )
 
         layout.addWidget(QLabel("Planned contact sheet"))
         layout.addWidget(contact_preview, 1)
@@ -228,10 +234,12 @@ def frame_review(records, destination, contact_config=None, *,
 
             if row >= 0 and records[row][5] == "Ready":
                 contact_preview.request(records[row][0], config)
+                contact_prefetch.update(records[row][0], config)
             else:
                 contact_preview.invalidate(
                     "Select a ready video to preview its contact sheet"
                 )
+                contact_prefetch.update(None, {})
 
         table.itemSelectionChanged.connect(update_contact_preview)
         update_contact_preview()
@@ -352,6 +360,8 @@ def frame_review(records, destination, contact_config=None, *,
 
         return outcome
     finally:
+        if contact_prefetch is not None:
+            contact_prefetch.shutdown()
         if contact_preview is not None:
             contact_preview.shutdown()
 

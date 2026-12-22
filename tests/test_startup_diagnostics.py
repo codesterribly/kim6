@@ -57,6 +57,7 @@ class StartupDiagnosticsTests(unittest.TestCase):
         with (
             patch.dict(os.environ, {"DISPLAY": ":0"}, clear=True),
             patch.dict(sys.modules, {"PySide6.QtWidgets": fake_widgets}),
+            patch.object(kim_diagnostics, "_kimng_gui_trace_started", None),
         ):
             kim_diagnostics.show_action_error(
                 "KIMng - Test", "Boom", parent=fake_parent

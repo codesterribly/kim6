@@ -520,7 +520,7 @@ class CreationInventoryModel(QAbstractTableModel):
 
     def headerData(self, section, orientation, role=Qt.DisplayRole):
         if orientation == Qt.Horizontal and role == Qt.DisplayRole:
-            return ("Filename", "State")[section]
+            return ("Filename", "Status")[section]
         return None
 
     def supportedDropActions(self):
@@ -1850,6 +1850,17 @@ class OrderedImages(QWidget):
 
             self.preview_failure_sizes.pop(path, None)
 
+            # The same protected, auto-oriented pixels qualify for the
+            # inventory when the preview was requested at sufficient size.
+            if (path not in self.thumbnails
+                    and self.active_preview_size.width() >= 192
+                    and self.active_preview_size.height() >= 140):
+                thumbnail = image.scaled(
+                    QSize(192, 140), Qt.KeepAspectRatio, Qt.SmoothTransformation
+                )
+                self.unavailable.discard(path)
+                self.cache_thumbnail(path, thumbnail)
+
         self.thumbnail_changed.emit(path)
 
     def receive_thumbnail(self, path, image, stamp):
@@ -1870,18 +1881,21 @@ class OrderedImages(QWidget):
             self.unavailable.add(path)
             self.refresh_item(path)
         else:
-            self.thumbnails[path] = image
-            self.thumbnails.move_to_end(path)
-            self.refresh_item(path)
-
-            while len(self.thumbnails) > 64:
-                old_path, _ = self.thumbnails.popitem(last=False)
-
-                if old_path in self.admission_tokens:
-                    self.refresh_item(old_path)
-                    self.thumbnail_changed.emit(old_path)
+            self.cache_thumbnail(path, image)
 
         self.thumbnail_changed.emit(path)
+
+    def cache_thumbnail(self, path, image):
+        self.thumbnails[path] = image
+        self.thumbnails.move_to_end(path)
+        self.refresh_item(path)
+
+        while len(self.thumbnails) > 64:
+            old_path, _ = self.thumbnails.popitem(last=False)
+
+            if old_path in self.admission_tokens:
+                self.refresh_item(old_path)
+                self.thumbnail_changed.emit(old_path)
 
     def thumbnails_finished(self):
         worker, self.thumbnail_worker = self.thumbnail_worker, None

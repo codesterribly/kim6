@@ -365,15 +365,21 @@ def contact_time_label(seconds):
 
 
 def contact_extract(source, config, info, edge,
-                    cancelled=lambda: False, own_group=True):
-    frames = []
+                    cancelled=lambda: False, own_group=True, *, parallel=False):
+    from threading import Event
+    from kim_process import ProcessCancelled
 
-    for timestamp in contact_times(config, info):
+    stop = Event()
+
+    def frame_cancelled():
+        return stop.is_set() or cancelled()
+
+    def extract_frame(timestamp):
         from kim_process import checkpoint, ProcessCancelled
 
         checkpoint()
 
-        if cancelled():
+        if frame_cancelled():
             raise ProcessCancelled("Contact sheet cancelled")
 
         # Filter expressions contain numeric settings only.
@@ -391,7 +397,7 @@ def contact_extract(source, config, info, edge,
                 "force_original_aspect_ratio=decrease",
                 "-threads", "1",
                 "-f", "image2pipe", "-vcodec", "png", "pipe:1",
-            ], cancelled, own_group,
+            ], frame_cancelled, own_group,
                 source=source, expected=info["identity"])
 
         payload = extract_at(timestamp)
@@ -420,7 +426,44 @@ def contact_extract(source, config, info, edge,
                 + contact_time_label(timestamp)
             )
 
-        frames.append((actual_position, image))
+        return actual_position, image
+
+    timestamps = list(contact_times(config, info))
+
+    if parallel and len(timestamps) > 1:
+        from concurrent.futures import (
+            ThreadPoolExecutor, wait, FIRST_COMPLETED,
+        )
+        from contextvars import copy_context
+
+        frames = [None] * len(timestamps)
+        workers = min(3, len(timestamps))
+        pool = ThreadPoolExecutor(max_workers=workers)
+        pending = {}
+        next_index = 0
+
+        try:
+            while next_index < len(timestamps) or pending:
+                while next_index < len(timestamps) and len(pending) < workers:
+                    if frame_cancelled():
+                        raise ProcessCancelled("Contact sheet cancelled")
+
+                    index = next_index
+                    next_index += 1
+                    future = pool.submit(
+                        copy_context().run, extract_frame, timestamps[index]
+                    )
+                    pending[future] = index
+
+                done, _ = wait(pending, return_when=FIRST_COMPLETED)
+                for future in done:
+                    index = pending.pop(future)
+                    frames[index] = future.result()
+        finally:
+            stop.set()
+            pool.shutdown(wait=True, cancel_futures=True)
+    else:
+        frames = [extract_frame(timestamp) for timestamp in timestamps]
 
     if contact_stamp(source) != info["identity"]:
         raise ValueError("Video changed during frame extraction")
@@ -665,6 +708,7 @@ class ContactFrameWorker(QThread):
             frames = contact_extract(
                 self.source, self.config, info, 640,
                 self.isInterruptionRequested,
+                parallel=True,
             )
 
             if not self.isInterruptionRequested():
@@ -673,6 +717,12 @@ class ContactFrameWorker(QThread):
         except Exception as exc:
             if not self.isInterruptionRequested():
                 self.failed.emit(self.key, str(exc))
+
+
+from collections import OrderedDict
+
+# Shared by Settings and Review for this invocation.
+_contact_frame_cache = OrderedDict()
 
 
 class ContactPreview(QWidget):
@@ -702,6 +752,7 @@ class ContactPreview(QWidget):
         self.worker = None
         self.key = None
         self.cache = None
+        self.frame_cache = _contact_frame_cache
         self.source = None
         self.config = None
         self.observation = None
@@ -741,9 +792,15 @@ class ContactPreview(QWidget):
 
         self.key = key
 
-        # Appearance changes reuse the existing frame inventory.
+        cached = self.frame_cache.get(key)
+        if cached is not None:
+            self.frame_cache.move_to_end(key)
+            self.cache = cached
+
         if self.cache is not None and self.cache[0] == key:
             self.timer.stop()
+            if self.worker is not None and self.worker.key != key:
+                self.worker.requestInterruption()
             self.compose()
             return
 
@@ -775,6 +832,11 @@ class ContactPreview(QWidget):
         if self.closing or self.key is None or self.worker is not None:
             return
 
+        cached = self.frame_cache.get(self.key)
+        if cached is not None:
+            self.frame_cache.move_to_end(self.key)
+            self.cache = cached
+
         if self.cache is not None and self.cache[0] == self.key:
             self.compose()
             return
@@ -796,6 +858,17 @@ class ContactPreview(QWidget):
             return
 
         self.cache = (key, info, frames)
+
+        from kim_image_cache import remember_bounded
+
+        remember_bounded(
+            self.frame_cache, key, self.cache,
+            measure=lambda entry: sum(
+                image.sizeInBytes() for _, image in entry[2]
+            ),
+            maximum_bytes=256 * 1024 * 1024,
+            maximum_entries=8,
+        )
         self.compose()
 
     def failure(self, key, message):
@@ -876,6 +949,110 @@ class ContactPreview(QWidget):
             worker.wait()
             self.worker = None
             worker.deleteLater()
+
+
+class _ContactPreload(ContactPreview):
+    completed = Signal()
+
+    def compose(self):
+        if self.closing or self.cache is None:
+            return
+
+        try:
+            if contact_stamp(self.source) != self.cache[1]["identity"]:
+                raise ValueError("Video changed during preload")
+        except Exception as exc:
+            self.invalidate(str(exc))
+            return
+
+        self.completed.emit()
+
+    def invalidate(self, message):
+        super().invalidate(message)
+        self.completed.emit()
+
+
+class ContactPreviewPrefetch:
+    """Preload neighboring videos with one background preview worker."""
+
+    def __init__(self, parent, sources):
+        self.sources = list(sources)
+        self.positions = {
+            source: index for index, (source, _) in enumerate(self.sources)
+        }
+        self.preview = _ContactPreload(parent)
+        self.preview.hide()
+
+        self.timer = QTimer(parent)
+        self.timer.setSingleShot(True)
+        self.timer.timeout.connect(self.advance)
+        self.preview.completed.connect(self.completed)
+
+        self.queue = []
+        self.config = None
+        self.signature = None
+        self.resetting = False
+        self.closed = False
+
+    def update(self, selected, config):
+        if self.closed:
+            return
+
+        signature = None
+        if selected in self.positions:
+            try:
+                signature = (
+                    selected, tuple(contact_stamp(selected)),
+                    config["columns"], config["rows"],
+                    config["range"], config["start"], config["end"],
+                )
+            except (KeyError, OSError, ValueError):
+                pass
+
+        if signature == self.signature:
+            return
+
+        self.signature = signature
+        self.timer.stop()
+        self.queue.clear()
+
+        self.resetting = True
+        try:
+            self.preview.invalidate("Preload selection changed")
+        finally:
+            self.resetting = False
+
+        if signature is None:
+            return
+
+        self.config = dict(config)
+        position = self.positions[selected]
+
+        # Limit speculative work to three neighboring videos.
+        for offset in range(1, min(4, len(self.sources))):
+            index = (position + offset) % len(self.sources)
+            self.queue.append(self.sources[index])
+
+        if self.queue:
+            # The selected preview starts after its 300 ms debounce.
+            self.timer.start(400)
+
+    def advance(self):
+        if self.closed or not self.queue:
+            return
+
+        source, info = self.queue.pop(0)
+        self.preview.request(source, self.config, info=info)
+
+    def completed(self):
+        if not self.closed and not self.resetting and self.queue:
+            self.timer.start(0)
+
+    def shutdown(self):
+        self.closed = True
+        self.timer.stop()
+        self.queue.clear()
+        self.preview.shutdown()
 
 
 class VideoContactDesigner(QDialog):
@@ -999,6 +1176,14 @@ class VideoContactDesigner(QDialog):
         from kim_video_workflow_ui import create_video_inventory
 
         self.preview = ContactPreview(self)
+        self.preview_prefetch = ContactPreviewPrefetch(
+            self,
+            [
+                (record["source"], record["info"])
+                for record in inspected
+                if record.get("info")
+            ],
+        )
 
         preview_splitter = QSplitter(Qt.Horizontal)
         preview_splitter.setChildrenCollapsible(False)
@@ -1403,6 +1588,7 @@ class VideoContactDesigner(QDialog):
             )
 
             if not record or not record.get("info"):
+                self.preview_prefetch.update(None, {})
                 self.preview.invalidate(
                     "Select an inspected video."
                 )
@@ -1413,8 +1599,10 @@ class VideoContactDesigner(QDialog):
                 config,
                 info=record["info"],
             )
+            self.preview_prefetch.update(self.preview_source, config)
 
         except Exception as exc:
+            self.preview_prefetch.update(None, {})
             self.estimate.setText(str(exc))
             self.preview.invalidate(str(exc))
 
@@ -1539,6 +1727,7 @@ class VideoContactDesigner(QDialog):
         self.accept()
 
     def done(self, result):
+        self.preview_prefetch.shutdown()
         self.preview.shutdown()
         self.preferences.setValue("geometry", self.saveGeometry())
         self.preferences.setValue(

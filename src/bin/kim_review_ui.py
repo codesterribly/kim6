@@ -1590,7 +1590,7 @@ def configure_persistent_review(
 
 
 
-def fit_transform_review_rows(table, maximum_rows=6):
+def fit_transform_review_rows(table, maximum_rows=8, minimum_rows=4):
     """Fit native row metrics without reserving empty table space."""
     from PySide6.QtWidgets import QStyle, QSizePolicy
 
@@ -1623,6 +1623,10 @@ def fit_transform_review_rows(table, maximum_rows=6):
         max(table.rowHeight(row), minimum_row)
         for row in range(visible_rows)
     )
+
+    rows_height += max(
+        0, min(minimum_rows, maximum_rows) - visible_rows
+    ) * minimum_row
 
     horizontal_scroll = 0
 

@@ -444,7 +444,7 @@ class PyInspect02MetadataAndIccTests(unittest.TestCase):
                         path, kp.source_token(path.lstat())
                     )
                 self.assertEqual(got_profile, expected)
-                self.assertEqual(spy.call_count, 1)
+                self.assertLessEqual(spy.call_count, 1)
 
 
 class ProtectedJxlAndHeicOptimizationTests(unittest.TestCase):

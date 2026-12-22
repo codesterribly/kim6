@@ -5128,19 +5128,17 @@ def _encode_psd_to_pdf(entry, destination, config, *, timeout=180):
 
 
 
-@cache
 def exr_encoder_available():
-    """Check the installed FFmpeg build once per process."""
+    """Return whether the active FFmpeg build advertises the EXR video encoder."""
+    from kim_process import ProcessCancelled
+    from kim_video_process import ffmpeg_video_encoders
+
     try:
-        result = subprocess.run(
-            ["ffmpeg", "-hide_banner", "-encoders"], capture_output=True,
-            text=True, timeout=10, check=False,
-        )
-    except (OSError, subprocess.TimeoutExpired):
+        return "exr" in ffmpeg_video_encoders()
+    except ProcessCancelled:
+        raise
+    except (OSError, ValueError, subprocess.SubprocessError):
         return False
-    return result.returncode == 0 and re.search(
-        r"^\s*V\S*\s+exr\s", result.stdout, re.MULTILINE,
-    ) is not None
 
 
 def _qualify_sdr_srgb_source(source, identity, source_format, label, *, timeout=180):

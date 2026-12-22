@@ -569,7 +569,26 @@ def create_video_inventory(
 
         return True
 
-    def render_thumbnail(source, record):
+    def cached_frames(record):
+        key = (record["source"], tuple(record["identity"]))
+        frames = cache.get(key)
+        if frames is not None:
+            cache.move_to_end(key)
+        return frames
+
+    def prepare_thumbnail(source, item):
+        record = records[source]
+        if not record.get("info"):
+            return None
+        return record, cached_frames(record)
+
+    def render_thumbnail(source, payload):
+        from kim_video_workflow import check_source
+
+        record, frames = payload
+        if frames:
+            check_source(record)
+            return frames[:1]
         return sample_video_preview(
             record, columns=1, rows=1, edge=96
         )
@@ -579,11 +598,7 @@ def create_video_inventory(
         dialog,
         render_fn=render_thumbnail,
         apply_fn=apply_thumbnail,
-        prepare_fn=lambda source, item: (
-            records[source]
-            if records[source].get("info")
-            else None
-        ),
+        prepare_fn=prepare_thumbnail,
         is_eligible_fn=lambda: (
             show_contact_sheet
             and host.isVisible()
@@ -624,8 +639,20 @@ def create_video_inventory(
         )
 
         if key in cache:
-            cache.move_to_end(key)
-            show_frames(cache[key])
+            from kim_video_workflow import check_source
+
+            try:
+                check_source(record)
+            except (OSError, ValueError) as exc:
+                cache.pop(key)
+                message.show()
+                message.setText("Preview unavailable: " + str(exc))
+            else:
+                frames = cached_frames(record)
+                show_frames(frames)
+                if source not in icons:
+                    apply_thumbnail(source, items[source], frames, None)
+                    scheduler.mark_loaded(source)
             scheduler.resume()
             return
 

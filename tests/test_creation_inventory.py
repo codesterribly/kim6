@@ -109,3 +109,31 @@ class CreationInventoryTests(unittest.TestCase):
         self.assertEqual(view.paths(), tuple(paths[i] for i in (1, 3, 4, 0, 2)))
         self.assertEqual(set(view.selected_paths()), {paths[0], paths[2]})
         self.assertEqual(w.counts(), (0, 0, 5))
+
+    def test_large_preview_populates_missing_inventory_thumbnail(self):
+        import tempfile
+        from PySide6.QtCore import QSize
+        from PySide6.QtGui import QImage
+        from kim_process import identity
+
+        with tempfile.TemporaryDirectory() as directory:
+            source = str(Path(directory) / "photo.png")
+            image = QImage(400, 300, QImage.Format_RGB32)
+            image.fill(0xff336699)
+            self.assertTrue(image.save(source))
+            stamp = identity(source)
+            widget = OrderedImages(mode="animation")
+            try:
+                widget._admit_batch([source])
+                widget.states[source] = ("Ready", "", {"stamp": stamp, "frames": 1})
+                widget.refresh_item(source)
+                widget.preview_requests = (source,)
+                widget.active_preview_size = widget.preview_request_size = QSize(400, 300)
+                widget.preview_items = {source: widget.admission_tokens[source]}
+                widget.receive_large_preview(source, image, stamp)
+                self.assertIn(source, widget.thumbnails)
+                self.assertEqual(widget.thumbnails[source].size(), QSize(186, 140))
+                self.assertEqual(widget.thumbnails[source].pixelColor(0, 0),
+                                 image.pixelColor(0, 0))
+            finally:
+                widget.stop()

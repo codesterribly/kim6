@@ -4447,64 +4447,42 @@ class MetadataEditor(QMainWindow, ListThumbnails):
         }
 
         def work(*, cancelled, progress, finished):
-            from kim_metadata_reader import staged_metadata_session
+            from kim_metadata_execution import execute_metadata_batch
 
-            with staged_metadata_session():
-                if cancelled():
-                    return
-                try:
-                    with inspection_context(cancelled=cancelled):
-                        session = open_execution_session(
-                            approved, approved_seal=approved.seal,
+            session = None
+
+            def open_session():
+                nonlocal session
+                session = open_execution_session(
+                    approved, approved_seal=approved.seal,
+                )
+
+            def apply_image(entry):
+                return execute_approved_image(
+                    session, entry["source"],
+                    approved_seal=approved.seal,
+                )
+
+            def annotate_result(result):
+                if result.get("ok") and result["source"] in preservation_warnings:
+                    from kim_jpeg_descriptive import CREDENTIAL_COMPLETION_NOTICE
+
+                    result["warning"] = "; ".join(filter(
+                        None, (
+                            result.get("warning", ""),
+                            CREDENTIAL_COMPLETION_NOTICE,
                         )
-                except ProcessCancelled:
-                    return
-                for index, entry in enumerate(entries, 1):
-                    if cancelled():
-                        break
+                    ))
 
-                    path = entry["source"]
-
-                    result = {
-                        "source": path,
-                        "output": entry["target"],
-                        "ok": False,
-                    }
-
-                    def report_stage(label):
-                        progress(index, len(entries), path, label)
-
-                    try:
-                        with inspection_context(
-                            cancelled=cancelled,
-                            progress=report_stage,
-                        ):
-                            result["ok"] = execute_approved_image(
-                                session, path,
-                                approved_seal=approved.seal,
-                            )
-
-                    except PostPublicationDurabilityError as exc:
-                        result.update(ok=True, warning=str(exc))
-                    except ProcessCancelled:
-                        result["cancelled"] = True
-                    except Exception as exc:
-                        result["error"] = str(exc)
-
-                    if result.get("ok") and path in preservation_warnings:
-                        from kim_jpeg_descriptive import CREDENTIAL_COMPLETION_NOTICE
-
-                        result["warning"] = "; ".join(filter(
-                            None, (
-                                result.get("warning", ""),
-                                CREDENTIAL_COMPLETION_NOTICE,
-                            )
-                        ))
-
-                    finished(result)
-
-                    if result.get("cancelled"):
-                        break
+            execute_metadata_batch(
+                batch,
+                apply_image,
+                cancelled=cancelled,
+                progress=progress,
+                finished=finished,
+                verify=open_session,
+                annotate_result=annotate_result,
+            )
 
         batch = {"entries": entries}
 

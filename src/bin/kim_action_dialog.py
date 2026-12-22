@@ -6,6 +6,7 @@ from PySide6.QtCore import Signal
 """Shared action settings and review dialogs."""
 from kim_dialog_buttons import style_button, style_button_box
 import sys
+from collections import deque
 from pathlib import Path
 from PySide6.QtCore import QTimer, QThread, Qt, QSize
 from PySide6.QtWidgets import (QApplication,QDialog,QVBoxLayout,QFormLayout,QLabel,
@@ -3383,7 +3384,7 @@ def _build_transform_review_plan(self, operation):
 
 
 def _update_transform_state(self, selected_action):
-    if not hasattr(self, 'apply'):
+    if not hasattr(self, 'apply') or getattr(self, '_setting_all_modes', False):
         return
 
     _resolved, dest_error = self.validate_destination()
@@ -3605,7 +3606,7 @@ class RotateBatchDialog(QDialog):
 
         # Process one thumbnail per event-loop turn, keeping the
         # dialog responsive while reviewing a larger selection.
-        self.pending = list(self.rows)
+        self.pending = deque(self.rows)
         self.update_output_controls()
         from kim_review_ui import remember_dialog_size
         remember_dialog_size(
@@ -3718,8 +3719,13 @@ class RotateBatchDialog(QDialog):
         self.set_mode(row, preset)
 
     def set_all(self, mode):
-        for row in self.rows:
-            self.set_mode(row, mode)
+        self._setting_all_modes = True
+        try:
+            for row in self.rows:
+                self.set_mode(row, mode)
+        finally:
+            self._setting_all_modes = False
+            self.update_state()
 
     def set_mode(self, row, mode):
         row['mode'] = mode
@@ -3759,7 +3765,7 @@ class RotateBatchDialog(QDialog):
             self.update_state()
             return
 
-        row = self.pending.pop(0)
+        row = self.pending.popleft()
         row['inspected'] = True
 
         try:
@@ -4779,7 +4785,7 @@ class FlipBatchDialog(QDialog):
         controls.rejected.connect(self.reject)
         outer.addWidget(controls)
 
-        self.pending = list(self.rows)
+        self.pending = deque(self.rows)
         self.update_output_controls()
         from kim_review_ui import remember_dialog_size
         remember_dialog_size(
@@ -4877,8 +4883,13 @@ class FlipBatchDialog(QDialog):
         self.set_mode(row, preset)
 
     def set_all(self, mode):
-        for row in self.rows:
-            self.set_mode(row, mode)
+        self._setting_all_modes = True
+        try:
+            for row in self.rows:
+                self.set_mode(row, mode)
+        finally:
+            self._setting_all_modes = False
+            self.update_state()
 
     def set_mode(self, row, mode):
         row['mode'] = mode
@@ -4894,7 +4905,7 @@ class FlipBatchDialog(QDialog):
             self.update_state()
             return
 
-        row = self.pending.pop(0)
+        row = self.pending.popleft()
         row['inspected'] = True
         try:
             from kim_photo_selection import read_thumbnail

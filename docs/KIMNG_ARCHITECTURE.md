@@ -3785,3 +3785,20 @@ Fields without values do not authorize assignments or clearing.
   cleanup. Untargeted metadata preservation checks remain enforced.
 - Batch profile creation reuses central Settings. Responsive layouts
   rearrange existing controls without replacing drafts.
+
+
+### Preview reuse and background processing
+
+Dialogs showing derived previews should reuse completed previews across
+selection changes and between settings and review within the same invocation.
+Cache keys must include source identity and settings that affect the result.
+Bound caches by memory and entry count, and invalidate changed sources.
+
+Use the shared review scheduling and bounded cache infrastructure where
+compatible. Keep decoding off the GUI thread. Limit concurrent work, cancel
+obsolete requests, and discard stale results. Recompose cached frames when
+only presentation settings change. Production output must retain its
+approved settings and full resolution.
+
+Verify reuse with real workers across dialog instances. A mocked cache
+insertion alone does not establish live preview performance.

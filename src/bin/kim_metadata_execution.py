@@ -1676,12 +1676,22 @@ def execute_staged_metadata(entry, prepare, *, mtime_ns=None, original_update_au
 
 
 def execute_metadata_batch(plan, apply, *, cancelled, progress, finished,
-                           stop_on_failure=False):
+                           stop_on_failure=False, verify=None,
+                           annotate_result=None):
     """Account for the results of independent reviewed metadata operations."""
     from kim_metadata_reader import staged_metadata_session
 
     with staged_metadata_session():
-        verify_plan(plan)
+        if verify is None:
+            verify_plan(plan)
+        else:
+            if cancelled():
+                return []
+            try:
+                with inspection_context(cancelled=cancelled):
+                    verify()
+            except ProcessCancelled:
+                return []
         results = []
         total = len(plan["entries"])
         for index, entry in enumerate(plan["entries"], 1):
@@ -1740,6 +1750,8 @@ def execute_metadata_batch(plan, apply, *, cancelled, progress, finished,
                     flush=True,
                 )
 
+            if annotate_result is not None:
+                annotate_result(result)
             results.append(result)
             finished(result)
             if result.get("cancelled") or (
