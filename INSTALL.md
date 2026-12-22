@@ -547,11 +547,16 @@ operation-specific format, metadata, color, and output validation.
 
 ### Optional XCF rendering
 
-GIMP 3 is an optional dependency for the planned XCF renderer.
-The dependency report checks for GIMP 3 using `gimp-console` or
-`gimp`. GIMP 2 does not satisfy this check. KIMng does not install
-GIMP automatically. XCF conversion remains unavailable until the
-renderer is integrated and qualified.
+GIMP 3 is an optional dependency for XCF conversion. The dependency
+report checks for GIMP 3 using `gimp-console` or `gimp`. GIMP 2 does
+not satisfy this check. KIMng does not install GIMP automatically.
+
+When GIMP 3 is available, Convert can render the visible XCF composite
+to supported raster formats. The original XCF remains unchanged.
+Raster outputs do not retain editable layers, masks or text.
+GIMP determines which XCF versions it can open, and KIMng applies
+resource and output validation. See [Supported formats](docs/FORMATS.md)
+for precision, transparency and color limitations.
 
 ### Optional dependency recommendations
 

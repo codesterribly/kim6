@@ -845,7 +845,7 @@ def conversion_plan(entry,config,registry):
         entry['warnings'].append(
             'Embedded RGB profiles are converted to sRGB before encoding. '
             'DDS uses 8-bit samples and lossy texture compression.' if output == 'DDS' else
-            'Embedded RGB profiles are converted to sRGB before linear half-float export.'
+            'Embedded RGB profiles are converted to sRGB before linear floating-point export.'
         )
     if output == 'EXR' and not xcf:
         from kim_image_encoding import qualify_exr_source

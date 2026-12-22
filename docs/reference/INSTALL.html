@@ -377,7 +377,8 @@ bash uninstall.sh --verbose</code></pre>
 <p>KIMng includes the reference codec integration for supported JPEG XL conversion workflows. The installer tests basic encoding and decoding with <code>cjxl</code> and <code>djxl</code>; the runtime additionally requires <code>jxlinfo</code>.</p>
 <p>Individual images and conversion requests remain subject to operation-specific format, metadata, color, and output validation.</p>
 <h3 id="optional-xcf-rendering">Optional XCF rendering</h3>
-<p>GIMP 3 is an optional dependency for the planned XCF renderer. The dependency report checks for GIMP 3 using <code>gimp-console</code> or <code>gimp</code>. GIMP 2 does not satisfy this check. KIMng does not install GIMP automatically. XCF conversion remains unavailable until the renderer is integrated and qualified.</p>
+<p>GIMP 3 is an optional dependency for XCF conversion. The dependency report checks for GIMP 3 using <code>gimp-console</code> or <code>gimp</code>. GIMP 2 does not satisfy this check. KIMng does not install GIMP automatically.</p>
+<p>When GIMP 3 is available, Convert can render the visible XCF composite to supported raster formats. The original XCF remains unchanged. Raster outputs do not retain editable layers, masks or text. GIMP determines which XCF versions it can open, and KIMng applies resource and output validation. See <a href="FORMATS.html">Supported formats</a> for precision, transparency and color limitations.</p>
 <h3 id="optional-dependency-recommendations">Optional dependency recommendations</h3>
 <p>The installer checks optional capabilities independently of the required dependency inventory.</p>
 <p>When optional components are missing, the captain presents their purpose, known distribution package names and a consolidated installation command.</p>

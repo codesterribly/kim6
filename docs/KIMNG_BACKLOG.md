@@ -1109,14 +1109,17 @@ implement another encoder interface.
 
 ### CONVERT-XCF: Full GIMP XCF input support
 
-Priority: Approved future functionality.
+Status: Convert implemented and qualified.
 
-Qualify GIMP XCF as a first-class layered-document input.
+Convert uses optional GIMP 3 rendering for protected XCF composite
+preparation. Qualification covers representative 8-bit, 16-bit and
+floating-point inputs and supported raster outputs. The original
+document remains unchanged.
 
-Integrate the existing protected GIMP 3 composite preparation
-for version 11 nonlinear 8-bit RGB into Convert first. Verify
-flattening disclosures, color profiles and representative layers
-before extending admission to other workflows.
+Remaining scope: evaluate and qualify compatible Resize, Crop,
+Rotate, Flip, Flop, Compress, Recipes and creation workflows
+individually. Convert qualification does not establish support
+for those workflows.
 
 Inventory existing decoder capabilities, supported XCF
 versions, compression methods, document properties and
@@ -1161,8 +1164,8 @@ Review must explicitly disclose flattening and loss of
 editable layers, masks, text, channels and other native
 document structures in raster derivatives.
 
-This is full qualified XCF input support across compatible
-image workflows, not native XCF document editing.
+The remaining workflow integrations require their own qualification.
+Native XCF document editing remains outside scope.
 
 Native XCF generation, in-place XCF modification and
 editable layer preservation in raster derivatives are
@@ -2230,7 +2233,7 @@ representative native acceptance over repetitive manual tests.
     independently when needed for measured performance work.
 
 13. CONVERT-XCF:
-    Qualified GIMP layered-document input support.
+    Convert qualified. Other compatible workflows remain pending.
 
 14. F05:
     Qualified Apple Live Photo paired-resource processing.
