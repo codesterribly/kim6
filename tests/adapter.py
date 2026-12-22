@@ -642,6 +642,33 @@ def main():
 
         return completed.returncode
 
+    if (
+        tool == "identify" and "real_transform" in plan
+        and response is None and len(args) == 5
+        and args[0] == "-regard-warnings"
+        and args[1] in ("-ping", "+ping")
+        and args[2] == "-format" and args[4] == "TGA:-"
+    ):
+        import re
+        fields = args[3]
+        if not re.fullmatch(r"[%a-zA-Z0-9 |_\[\]\\\n]+", fields):
+            raise ValueError("Unsupported TGA inspection format")
+
+        fixture = owned(os.readlink("/proc/self/fd/0"))
+        if not fixture.is_file() or fixture.stat().st_size > 65536:
+            raise ValueError("TGA inspection exceeds test fixture bounds")
+
+        payload = sys.stdin.buffer.read(65537)
+        if len(payload) > 65536:
+            raise ValueError("TGA inspection exceeds test fixture bounds")
+
+        return subprocess.run(
+            real_inspection_command(args),
+            input=payload,
+            timeout=15,
+            env=dict(os.environ, PATH=os.defpath),
+        ).returncode
+
     if tool == "identify" and response is None:
         executable = shutil.which("magick", path=os.defpath)
         if executable and args and "--" in args and args[-1] != "-":

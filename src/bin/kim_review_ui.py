@@ -70,7 +70,14 @@ def remember_dialog_size(dialog, name, default_size):
     if not isinstance(size, QSize) or size.isEmpty():
         size = default_size
     _resize_to_screen(dialog, size)
-    dialog.finished.connect(lambda _: settings.setValue('size', dialog.size()))
+    def save_size(_):
+        size = dialog.normalGeometry().size() if (
+            dialog.isMaximized() or dialog.isFullScreen()
+        ) else dialog.size()
+        if size.isValid() and not size.isEmpty():
+            settings.setValue('size', size)
+
+    dialog.finished.connect(save_size)
 
 
 

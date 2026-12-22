@@ -656,7 +656,7 @@ class Workspace:
                 "def _batch_exec(orig):\n"
                 "    def _exec(self):\n"
                 "        def _step():\n"
-                "            if getattr(self, 'pending', None):\n"
+                "            if (getattr(self, 'pending', None) or getattr(self, 'queue', None) or getattr(self, 'tasks', None)):\n"
                 "                QTimer.singleShot(15, _step)\n"
                 "                return\n"
                 "            if self.apply.isEnabled():\n"

@@ -7527,13 +7527,14 @@ def encode_reviewed_transform(plan, entry, destination):
                     raise ValueError("Unexpected geometry for the reviewed orthogonal transform")
 
     stage("Verifying transformed image")
+    output_operand = "TGA:-" if coder == "TGA" else "-"
     with os.fdopen(open_inspection_fd(destination), "rb") as stream:
         actual = _decode_raster_frame_records(
             inspect_image_descriptor(
                 stream.fileno(),
                 fields=fmt,
                 full_decode=True,
-                operand=operand,
+                operand=output_operand,
                 timeout=180,
             )
         )
