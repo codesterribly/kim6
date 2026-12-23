@@ -24,7 +24,7 @@ from PySide6.QtWidgets import (
 )
 
 from kim_dialog_buttons import style_button
-from kim_process import ProcessError
+from kim_process import ProcessError, run_bounded_process
 from kim_pdf_pages import (
     PDFError, identity, inspect_pdf, execute_pdf,
     publish_pdf_output, pdf_stage_workspace, validate_pdf_selection,
@@ -35,7 +35,10 @@ from kim_pdf_pages import (
     KDialogBatchProgress,
 )
 from kim_pdf_pages import pdf_display_destination
-from kim_pdf_pages import add_pdf_visual_preview
+from kim_pdf_pages import add_pdf_visual_preview, PDFThumbnailCache
+from kim_review_ui import ReviewPreviewTask, InventoryThumbnailScheduler
+from PySide6.QtCore import QTimer, QSize
+from PySide6.QtGui import QIcon, QPixmap
 
 
 ACTION = "Extract embedded images from PDF"
@@ -59,13 +62,37 @@ EXTRACTION_OPTIONS = (
 
 from kim_image_encoding import inspect_pdf_raster
 
+def component_label(kind):
+    return {
+        "image": "Image",
+        "smask": "Transparency mask",
+        "mask": "Image mask",
+        "stencil": "Stencil mask",
+    }.get(kind, "Mask")
+
+
+def format_label(encoding):
+    return {
+        "jpeg": "JPEG",
+        "jpg": "JPEG",
+        "jpx": "JPEG 2000",
+        "jp2": "JPEG 2000",
+        "png": "PNG",
+        "tif": "TIFF",
+        "tiff": "TIFF",
+        "ccitt": "CCITT",
+        "jbig2": "JBIG2",
+        "image": "PDF raster",
+    }.get(encoding.lower(), encoding.upper())
+
+
 def extension_for(record):
     encoding = record["encoding"].lower()
     color = record["color"].lower()
 
     if encoding == "jpeg":
         return "jpg"
-    if encoding == "jp2":
+    if encoding in ("jp2", "jpx"):
         return "jp2"
     if color == "cmyk":
         return "tif"
@@ -74,7 +101,7 @@ def extension_for(record):
 
 
 
-def image_listing(source, first, last):
+def image_listing(source, first, last, *, background=False):
     """Return ordered image records grouped by PDF page."""
 
     if not 1 <= first <= last <= source["pages"]:
@@ -89,6 +116,7 @@ def image_listing(source, first, last):
             "-list", "-",
         ],
         expected=source["identity"],
+        background=background,
     )
 
     records = defaultdict(list)
@@ -202,68 +230,65 @@ def extract_pdf_page(
 
     return extracted
 
-def render_embedded_preview(source, page, ordinal, records):
-    """Preview the actual selected embedded raster or mask."""
-    from tempfile import TemporaryDirectory
+def render_embedded_preview(artifact):
+    """Decode a bounded preview of an extracted raster."""
     from PySide6.QtCore import QSize
+    from PySide6.QtGui import QImage
     from kim_photo_selection import read_thumbnail
+    from kim_process import run_bounded_process
 
-    if ordinal is None or not 0 <= ordinal < len(records):
-        raise PDFError("Invalid embedded-image selection.")
+    if not artifact.is_file() or artifact.is_symlink() or not artifact.stat().st_size:
+        raise PDFError("Embedded preview unavailable.")
 
-    pixels = sum(
-        item["width"] * item["height"]
-        for item in records
+    try:
+        image, _ = read_thumbnail(
+            str(artifact), QSize(640, 640), allow_upscale=False
+        )
+        return image
+
+    except ValueError:
+        if artifact.suffix.lower() != ".jp2":
+            raise
+
+    result = run_bounded_process(
+        ["magick", str(artifact), "-thumbnail", "640x640>", "png:-"],
+        limit=16 * 1024**2, timeout=30,
     )
 
-    if len(records) > 128 or pixels > 64_000_000:
-        raise PDFError(
-            "Page inventory exceeds preview resource limits."
-        )
+    image = QImage.fromData(result.stdout, "PNG")
 
-    with TemporaryDirectory(prefix="kimng-pdf-assets-") as scratch:
-        extracted = extract_pdf_page(
-            source, page, Path(scratch), records,
-            background=True,
-        )
+    if result.returncode or image.isNull():
+        raise PDFError("JPEG 2000 preview could not be decoded.")
 
-        if sum(
-            path.stat().st_size for _, path in extracted
-        ) > 256 * 1024**2:
-            raise PDFError(
-                "Extracted artifacts exceed preview resource limits."
-            )
+    return image
 
-        artifact = extracted[ordinal][1]
 
-        if (
-            not artifact.is_file()
-            or artifact.is_symlink()
-            or artifact.stat().st_size == 0
-        ):
-            raise PDFError("Embedded preview unavailable.")
-
-        image, _ = read_thumbnail(
-            str(artifact),
-            QSize(1280, 1280),
-            allow_upscale=False,
-        )
-
-        return image
 class ExtractDialog(QDialog):
     def __init__(self, paths):
         super().__init__()
 
-        self.sources = [inspect_pdf(p) for p in paths]
+        self.paths = list(paths)
+        self.sources = []
+        self.entries = []
+        self.entry_keys = {}
+        self.listing_cache = {}
         self.plan = []
         self.signature = None
-        self.listing_cache = {}
+        self.naming_warnings = {}
         self.shared_directory = initial_pdf_destination()
 
-        self.setWindowTitle(
-            f"KIMng - {ACTION} - Settings"
+        self.preview_cache = PDFThumbnailCache(
+            extract_pdf_page, render_embedded_preview
         )
-        self.resize(850, 340)
+
+        self.tasks = set()
+        self.revision = 0
+        self.loading = True
+        self.load_index = 0
+        self.load_errors = []
+        self.plan_task = None
+
+        self.setWindowTitle(f"KIMng - {ACTION} - Settings")
         self.setMinimumWidth(740)
 
         outer = QVBoxLayout(self)
@@ -271,11 +296,7 @@ class ExtractDialog(QDialog):
         outer.setSpacing(10)
 
         self.stack = QStackedWidget()
-        self.stack.setSizePolicy(
-            QSizePolicy.Preferred,
-            QSizePolicy.Ignored,
-        )
-        outer.addWidget(self.stack)
+        outer.addWidget(self.stack, 1)
 
         self.build_settings()
         self.build_review()
@@ -285,29 +306,253 @@ class ExtractDialog(QDialog):
         self.back = QPushButton("Back")
         style_button(self.back, "back")
         self.back.clicked.connect(self.show_settings)
-
         buttons.addWidget(self.back)
         buttons.addStretch(1)
 
         self.actions = QDialogButtonBox()
-
         self.primary = self.actions.addButton(
-            "Review Changes",
-            QDialogButtonBox.AcceptRole,
+            "Review Changes…", QDialogButtonBox.AcceptRole
         )
-        style_button(self.primary, "review")
+        style_button(self.primary, "review", workflow_colors=True)
         self.primary.clicked.connect(self.advance)
 
-        cancel = self.actions.addButton(
-            QDialogButtonBox.Cancel
-        )
-        style_button(cancel, "cancel")
+        cancel = self.actions.addButton(QDialogButtonBox.Cancel)
+        style_button(cancel, "cancel", workflow_colors=True)
         cancel.clicked.connect(self.reject)
 
         buttons.addWidget(self.actions)
         outer.addLayout(buttons)
 
+        self.settings_thumbnails = self.make_scheduler(
+            self.settings_table, 0
+        )
+        self.review_thumbnails = self.make_scheduler(self.table, 1)
+
+        self.finished.connect(self.shutdown_tasks)
+        self.all_pages.toggled.connect(self.refresh_settings_rows)
+        self.first.valueChanged.connect(self.refresh_settings_rows)
+        self.last.valueChanged.connect(self.refresh_settings_rows)
+        self.include_masks.toggled.connect(self.refresh_settings_rows)
+        self.include_masks.toggled.connect(self.update_load_status)
+
         self.show_settings()
+        QTimer.singleShot(0, self.load_next)
+
+    def task(self, operation, callback):
+        def completed(task, value, error, cancelled):
+            self.tasks.discard(task)
+            callback(task, value, error, cancelled)
+
+        task = ReviewPreviewTask(operation, completed, self)
+        self.tasks.add(task)
+        task.start()
+        return task
+
+    def shutdown_tasks(self, *_):
+        self.revision += 1
+        self.row_generation = getattr(self, "row_generation", 0) + 1
+
+        self.settings_thumbnails.shutdown()
+        self.review_thumbnails.shutdown()
+
+        for task in list(self.tasks):
+            task.discard(wait=True)
+
+        self.tasks.clear()
+        self.preview_cache.close()
+
+    def make_scheduler(self, table, stage):
+        def prepare(key, item):
+            if not 0 <= key < len(self.entries):
+                return None
+            return self.entries[key]
+
+        def render(key, entry):
+            source, page, ordinal, record = entry
+            return self.preview_cache.get(
+                source, page, ordinal,
+                self.listing_cache[(source["path"], page)]
+            )
+
+        def apply(key, item, image, error):
+            if image is not None and not image.isNull():
+                item.setIcon(QIcon(QPixmap.fromImage(image.scaled(
+                    QSize(96, 72), Qt.KeepAspectRatio,
+                    Qt.SmoothTransformation
+                ))))
+            elif error:
+                item.setToolTip(error)
+
+        return InventoryThumbnailScheduler(
+            table, self,
+            render_fn=render,
+            apply_fn=apply,
+            prepare_fn=prepare,
+            is_eligible_fn=lambda: self.stack.currentIndex() == stage,
+        )
+
+    def load_next(self):
+        if self.load_index >= len(self.paths):
+            self.loading = False
+            self.refresh_settings_rows()
+            self.update_load_status()
+            self.settings_thumbnails.resume()
+            return
+
+        path = self.paths[self.load_index]
+        self.load_index += 1
+        self.update_load_status()
+
+        def operation():
+            source = inspect_pdf(path, background=True)
+            listing = image_listing(
+                source, 1, source["pages"], background=True
+            )
+            return source, listing
+
+        def completed(task, value, error, cancelled):
+            if cancelled or error or value is None:
+                self.load_errors.append(
+                    (path, error or "Inspection cancelled")
+                )
+            else:
+                source, listing = value
+                self.sources.append(source)
+
+                for page, records in sorted(listing.items()):
+                    self.listing_cache[(source["path"], page)] = records
+
+                    for ordinal, record in enumerate(records):
+                        key = len(self.entries)
+                        self.entries.append(
+                            (source, page, ordinal, record)
+                        )
+                        self.entry_keys[
+                            (source["path"], page, ordinal)
+                        ] = key
+
+                if self.sources:
+                    self.last.blockSignals(True)
+                    self.last.setValue(
+                        min(s["pages"] for s in self.sources)
+                    )
+                    self.last.blockSignals(False)
+
+                self.refresh_settings_rows()
+
+            QTimer.singleShot(0, self.load_next)
+
+        self.task(operation, completed)
+
+    def update_load_status(self):
+        if self.loading:
+            self.primary.setEnabled(False)
+            self.inventory_status.setText(
+                f"Inspecting PDFs: {self.load_index} / {len(self.paths)}"
+            )
+        else:
+            self.primary.setEnabled(
+                bool(self.entries) and not self.load_errors
+            )
+
+            images = sum(r["kind"] == "image" for _, _, _, r in self.entries)
+            masks = len(self.entries) - images
+            text = f"Found {images:,} images"
+            if masks:
+                text += f" and {masks:,} masks"
+                if not self.include_masks.isChecked():
+                    text += " (masks excluded)"
+            text += "."
+
+            if self.load_errors:
+                text += " Inspection failed: " + "; ".join(
+                    f"{Path(path).name}: {error}"
+                    for path, error in self.load_errors
+                )
+
+            self.inventory_status.setText(text)
+
+    def refresh_settings_rows(self, *_):
+        if not hasattr(self, "settings_thumbnails"):
+            return
+
+        self.row_generation = getattr(self, "row_generation", 0) + 1
+        generation = self.row_generation
+
+        self.settings_thumbnails.suspend()
+        self.settings_thumbnails.reset_inventory()
+        self.settings_table.setRowCount(0)
+
+        all_pages = self.all_pages.isChecked()
+        first, last = self.first.value(), self.last.value()
+        masks = self.include_masks.isChecked()
+        entries = tuple(self.entries)
+
+        def fill(start, row):
+            if generation != self.row_generation:
+                return
+
+            stop = min(start + 100, len(entries))
+
+            for key in range(start, stop):
+                source, page, ordinal, record = entries[key]
+
+                if (not all_pages and not first <= page <= last) or (
+                    not masks and record["kind"] != "image"
+                ):
+                    continue
+
+                self.settings_table.setRowCount(row + 1)
+
+                item = QTableWidgetItem(
+                    f"{Path(source['path']).name}  ·  Page {page}, item {ordinal + 1}"
+                )
+                item.setData(Qt.UserRole, key)
+                self.settings_table.setItem(row, 0, item)
+
+                self.settings_table.setItem(
+                    row, 1, QTableWidgetItem(
+                        f"{record['width']} × {record['height']}"
+                    )
+                )
+                self.settings_table.setItem(
+                    row, 2, QTableWidgetItem(
+                        component_label(record["kind"])
+                    )
+                )
+                self.settings_table.setRowHeight(row, 76)
+                row += 1
+
+            if stop < len(entries):
+                QTimer.singleShot(0, lambda: fill(stop, row))
+            elif self.stack.currentIndex() == 0:
+                self.settings_thumbnails.resume()
+
+        fill(0, 0)
+
+    def show_settings(self):
+        self.revision += 1
+
+        if self.plan_task is not None:
+            self.plan_task.requestInterruption()
+            self.plan_task = None
+
+        self.plan = []
+        self.signature = None
+        self.visual_preview.clear()
+
+        self.setWindowTitle(f"KIMng - {ACTION} - Settings")
+        self.stack.setCurrentIndex(0)
+        self.back.hide()
+        self.primary.setText("Review Changes…")
+        style_button(self.primary, "review", workflow_colors=True)
+        self.resize(1050, 640)
+
+        if hasattr(self, "review_thumbnails"):
+            self.review_thumbnails.suspend()
+            self.settings_thumbnails.resume()
+            self.update_load_status()
+
 
     def destination_controls(self, layout, review=False):
         current = "" if review else self.shared_directory
@@ -329,7 +574,7 @@ class ExtractDialog(QDialog):
         layout = QVBoxLayout(widget)
 
         layout.addWidget(QLabel(
-            f"Selected PDF documents: {len(self.sources)}"
+            f"Selected PDF documents: {len(self.paths)}"
         ))
 
         form = QFormLayout()
@@ -343,9 +588,7 @@ class ExtractDialog(QDialog):
 
         self.last = QSpinBox()
         self.last.setRange(1, 100000)
-        self.last.setValue(
-            min(item["pages"] for item in self.sources)
-        )
+        self.last.setValue(1)
 
         form.addRow("First page:", self.first)
         form.addRow("Last page:", self.last)
@@ -358,18 +601,38 @@ class ExtractDialog(QDialog):
         range_visibility(True)
 
         self.include_masks = QCheckBox(
-            "Include image masks and transparency components"
+            "Extract masks as separate images"
         )
-        self.include_masks.setChecked(True)
+        self.include_masks.setChecked(False)
+        self.include_masks.setToolTip(
+            "Masks control transparency or stenciling. They are saved as "
+            "separate files and are not combined with the images."
+        )
         form.addRow("", self.include_masks)
 
         layout.addLayout(form)
+
+        self.inventory_status = QLabel("Preparing inventory…")
+        self.inventory_status.setWordWrap(True)
+        layout.addWidget(self.inventory_status)
+
+        self.settings_table = QTableWidget(0, 3)
+        self.settings_table.setHorizontalHeaderLabels(
+            ["Embedded image", "Dimensions", "Type"]
+        )
+        self.settings_table.setIconSize(QSize(96, 72))
+        self.settings_table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.settings_table.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.settings_table.horizontalHeader().setSectionResizeMode(
+            0, QHeaderView.Stretch
+        )
+        layout.addWidget(self.settings_table, 1)
 
         note = QLabel(
             "Extract raster images stored inside PDF documents. "
             "JPEG and JPEG 2000 data are preserved where supported. "
             "Other encodings are written as PNG or TIFF. "
-            "Masks may be separate images, not combined transparency."
+            "Transparency masks are not combined with extracted images. Select the checkbox to save masks separately."
         )
         note.setWordWrap(True)
         layout.addWidget(note)
@@ -393,6 +656,7 @@ class ExtractDialog(QDialog):
         layout.addWidget(self.summary)
 
         self.table = QTableWidget(0, 6)
+        self.table.setIconSize(QSize(96, 72))
         self.table.setHorizontalHeaderLabels([
             "Input", "Page / image", "Output",
             "Destination", "Action", "Status",
@@ -408,7 +672,7 @@ class ExtractDialog(QDialog):
         layout.addWidget(self.table, 1)
 
         add_pdf_visual_preview(
-            self, layout, render_embedded_preview,
+            self, layout, self.preview_cache.get,
             'Extracted image preview',
         )
         add_pdf_review_details(self, layout)
@@ -432,16 +696,6 @@ class ExtractDialog(QDialog):
 
         self.stack.addWidget(widget)
 
-
-    def submit_review_destination(self, directory):
-        if self.stack.currentIndex() != 1:
-            return
-
-        self.settings_destination_controls.set_current(
-            directory
-        )
-        self.populate_review()
-
     def settings_signature(self):
         return (
             self.all_pages.isChecked(),
@@ -451,248 +705,39 @@ class ExtractDialog(QDialog):
             self.destination.text().strip(),
         )
 
-    def show_settings(self):
-        self.visual_preview.clear()
-        self.setWindowTitle(
-            f"KIMng - {ACTION} - Settings"
-        )
-        self.stack.setCurrentIndex(0)
-        self.back.hide()
-        self.primary.setText("Review Changes")
-        style_button(self.primary, "review")
-        self.primary.setEnabled(True)
-        self.resize(850, 340)
-
-    def create_plan(self):
-        destination = self.destination.text().strip()
-
-        if destination and not Path(destination).is_absolute():
-            raise PDFError(
-                "Destination must be an absolute directory."
-            )
-
-        plan = []
-        reserved = set()
-        self.listing_cache = {}
-        self.naming_warnings = {}
-
-        for source in self.sources:
-            path = source["path"]
-
-            if identity(path) != source["identity"]:
-                raise PDFError(
-                    "Source changed during review: " + path
-                )
-
-            start, end = (
-                (1, source["pages"])
-                if self.all_pages.isChecked()
-                else (self.first.value(), self.last.value())
-            )
-
-            if start > end or end > source["pages"]:
-                raise PDFError(
-                    f"Invalid page range for {Path(path).name}. "
-                    f"PDF has {source['pages']} pages."
-                )
-
-            folder = resolve_pdf_destination(destination, path)
-
-            info = folder.stat()
-            parent_id = (info.st_dev, info.st_ino)
-
-            listing = image_listing(source, start, end)
-
-            for page in range(start, end + 1):
-                records = listing.get(page, [])
-                self.listing_cache[(path, page)] = records
-
-                for ordinal, record in enumerate(records):
-                    if (
-                        not self.include_masks.isChecked()
-                        and record["kind"] != "image"
-                    ):
-                        continue
-
-                    extension = extension_for(record)
-                    filename = (
-                        f"{Path(path).stem}-page-"
-                        f"{page:03d}-image-"
-                        f"{ordinal + 1:03d}.{extension}"
-                    )
-
-                    preferred = folder / filename
-                    target = preferred
-
-                    # Resolve known collisions during review,
-                    # never during publication after approval.
-                    suffix_number = 1
-
-                    while (
-                        str(target) in reserved
-                        or os.path.lexists(target)
-                    ):
-                        if suffix_number > 9999:
-                            raise PDFError(
-                                "Cannot find an available output "
-                                "filename for " + str(preferred)
-                            )
-
-                        target = folder / (
-                            f"{preferred.stem}_{suffix_number}"
-                            f"{preferred.suffix}"
-                        )
-                        suffix_number += 1
-
-                    if target != preferred:
-                        self.naming_warnings[str(target)] = (
-                            "Existing filename: "
-                            + preferred.name
-                            + "\nProposed unique filename: "
-                            + target.name
-                            + "\nThe existing file will not be changed."
-                        )
-
-                    reserved.add(str(target))
-
-                    plan.append((
-                        source, page, ordinal, record,
-                        target, parent_id,
-                    ))
-
-                    if len(plan) > 2000:
-                        raise PDFError(
-                            "More than 2,000 extracted outputs. "
-                            "Choose a smaller page range."
-                        )
-
-        return plan
-
     def update_details(self, row):
         if row < 0 or row >= len(self.plan):
             self.details.clear()
             self.visual_preview.clear()
             return
 
-        source, page, ordinal, image, target, _ = (
-            self.plan[row]
-        )
+        source, page, ordinal, image, target, _ = self.plan[row]
         self.visual_preview.request(
             source, page, ordinal,
             self.listing_cache[(source["path"], page)],
         )
-
         details = [
-            f"PDF page: {page} of {source['pages']}",
-            f"Embedded image: {ordinal + 1}",
-            f"Dimensions: {image['width']} × {image['height']}",
-            f"Encoding: {image['encoding']}",
-            f"Color space: {image['color']}",
-            f"Type: {image['kind']}",
+            f"Source PDF: {source['path']}",
+            f"Page: {page} of {source['pages']}",
+            f"Item: {ordinal + 1} ({component_label(image['kind'])})",
+            f"Dimensions: {image['width']} × {image['height']} pixels",
+            f"Source encoding: {format_label(image['encoding'])}",
+            f"Output format: {format_label(target.suffix.lstrip('.'))}",
             f"Output filename: {target.name}",
-            "Destination: " + pdf_display_destination(
-                self.destination.text().strip(),
-                source["path"],
-            ),
-            f"Resolved directory: {target.parent}",
-            f"Source: {source['path']}",
+            f"Output folder: {target.parent}",
         ]
-
         if image["kind"] != "image":
             details.append(
-                "Mask or stencil extracted separately. "
-                "Transparency is not recomposited."
+                "This mask controls transparency or stenciling. "
+                "It will be saved separately."
             )
-
-        naming_note = self.naming_warnings.get(
-            str(target)
-        )
-
-        if naming_note:
+        if str(target) in self.naming_warnings:
             details.extend([
                 "",
-                "Filename collision:",
-                naming_note,
+                "The suggested name is already in use by an existing file "
+                "or another planned output. A number was added to keep names unique.",
             ])
-
         self.details.setPlainText("\n".join(details))
-
-    def populate_review(self):
-        self.visual_preview.clear()
-        current = self.destination.text().strip()
-        self.review_destination_controls.set_current(current)
-
-        try:
-            plan = self.create_plan()
-        except (PDFError, OSError) as exc:
-            self.plan = []
-            self.signature = None
-            self.table.setRowCount(0)
-            self.primary.setEnabled(False)
-            self.summary.setText(
-                "Review blocked: " + str(exc)
-            )
-            self.details.clear()
-            return
-
-        self.plan = plan
-        self.signature = self.settings_signature()
-
-        self.table.setRowCount(len(plan))
-
-        for index, row in enumerate(plan):
-            source, page, ordinal, image, target, _ = row
-
-            values = (
-                Path(source["path"]).name,
-                f"{page} / {ordinal + 1}",
-                target.name,
-                pdf_display_destination(
-                    self.destination.text().strip(),
-                    source["path"],
-                ),
-                (
-                    image["encoding"].upper() + " image"
-                    if image["kind"] == "image"
-                    else image["kind"].capitalize()
-                ),
-                (
-                    "Ready (renamed)"
-                    if str(target) in self.naming_warnings
-                    else "Ready"
-                ),
-            )
-
-            for column, value in enumerate(values):
-                item = QTableWidgetItem(value)
-                item.setToolTip(value)
-
-                if column == 2:
-                    item.setData(Qt.UserRole, str(target))
-                elif column == 3:
-                    item.setToolTip(
-                        value + "\nResolved directory: "
-                        + str(target.parent)
-                    )
-
-                self.table.setItem(index, column, item)
-
-        self.summary.setText(
-            f"Selected: {len(self.sources)} PDF documents  |  "
-            f"Ready: {len(plan)}  |  "
-            f"Warnings: {len(self.naming_warnings)}"
-        )
-
-        self.primary.setEnabled(bool(plan))
-
-        if plan:
-            self.table.selectRow(0)
-            self.update_details(0)
-        else:
-            self.details.setPlainText(
-                "No embedded raster images matched "
-                "the selected pages and options."
-            )
 
     def advance(self):
         if self.stack.currentIndex() == 1:
@@ -706,10 +751,235 @@ class ExtractDialog(QDialog):
         self.back.show()
 
         self.primary.setText("Apply Changes")
-        style_button(self.primary, "apply")
+        style_button(self.primary, "apply", workflow_colors=True)
 
         self.resize(1160, 740)
         self.populate_review()
+
+
+    def populate_review(self):
+        self.revision += 1
+        revision = self.revision
+
+        if self.plan_task is not None:
+            self.plan_task.requestInterruption()
+
+        self.signature = None
+        self.plan = []
+        self.primary.setEnabled(False)
+        self.visual_preview.clear()
+        self.review_thumbnails.reset_inventory()
+        self.settings_thumbnails.suspend()
+        self.table.setRowCount(0)
+        self.summary.setText("Preparing review…")
+
+        signature = self.settings_signature()
+        entries = tuple(self.entries)
+        sources = tuple(self.sources)
+        self.review_destination_controls.set_current(signature[-1])
+
+        def operation():
+            from kim_process import checkpoint
+            from kim_destination import allocate, DestinationReservations
+
+            all_pages, first, last, masks, destination = signature
+
+            if destination and not Path(destination).is_absolute():
+                raise PDFError("Destination must be an absolute directory.")
+
+            folders = {}
+
+            for source in sources:
+                checkpoint()
+
+                if identity(source["path"]) != source["identity"]:
+                    raise PDFError("Source changed: " + source["path"])
+
+                if not all_pages and (
+                    first > last or last > source["pages"]
+                ):
+                    raise PDFError(
+                        "Invalid page range for " + Path(source["path"]).name
+                    )
+
+                folder = resolve_pdf_destination(
+                    destination, source["path"]
+                )
+                folders[source["path"]] = (folder, folder.stat())
+
+            plan, warnings = [], {}
+            reserved = DestinationReservations()
+
+            for source, page, ordinal, record in entries:
+                checkpoint()
+
+                if not all_pages and not first <= page <= last:
+                    continue
+
+                if not masks and record["kind"] != "image":
+                    continue
+
+                folder, info = folders[source["path"]]
+                parent_id = (info.st_dev, info.st_ino)
+                ext = extension_for(record)
+
+                preferred = folder / (
+                    f"{Path(source['path']).stem}-page-{page:03d}"
+                    f"-image-{ordinal + 1:03d}.{ext}"
+                )
+
+                target = Path(allocate(
+                    source["path"], str(preferred), "create", reserved,
+                    preserve_alias=True,
+                    _normalized_parent=(str(folder), info),
+                ))
+
+                if target != preferred:
+                    warnings[str(target)] = (
+                        "Existing filename: " + preferred.name
+                        + "\nProposed unique filename: " + target.name
+                    )
+
+                plan.append((
+                    source, page, ordinal, record, target, parent_id
+                ))
+
+                if len(plan) > 2000:
+                    raise PDFError(
+                        "More than 2,000 outputs. Choose a smaller page range."
+                    )
+
+            return plan, warnings
+
+        def completed(task, value, error, cancelled):
+            if revision != self.revision:
+                return
+
+            self.plan_task = None
+
+            if cancelled:
+                self.summary.setText("Review preparation cancelled.")
+                return
+
+            if error or value is None:
+                self.summary.setText("Review blocked: " + error)
+                return
+
+            self.plan, self.naming_warnings = value
+            self.table.setRowCount(0)
+            self.fill_review_rows(0, revision, signature)
+
+        self.plan_task = self.task(operation, completed)
+
+    def fill_review_rows(self, start, revision, signature):
+        if revision != self.revision or self.stack.currentIndex() != 1:
+            return
+
+        stop = min(start + 100, len(self.plan))
+        self.table.setRowCount(stop)
+
+        for row in range(start, stop):
+            source, page, ordinal, record, target, _ = self.plan[row]
+            key = self.entry_keys[(source["path"], page, ordinal)]
+
+            values = (
+                Path(source["path"]).name,
+                f"{page} / {ordinal + 1}",
+                target.name,
+                pdf_display_destination(signature[-1], source["path"]),
+                ("Extract" if record["kind"] == "image" else "Extract mask"),
+                'Ready'
+                if str(target) in self.naming_warnings else "Ready",
+            )
+
+            for column, value in enumerate(values):
+                item = QTableWidgetItem(value)
+                item.setToolTip(value)
+
+                if column == 0:
+                    item.setData(Qt.UserRole, key)
+                elif column == 2:
+                    item.setData(Qt.UserRole, str(target))
+
+                self.table.setItem(row, column, item)
+
+            self.table.setRowHeight(row, 76)
+
+        self.summary.setText(
+            f"Preparing review: {stop:,} / {len(self.plan):,}"
+        )
+
+        if stop < len(self.plan):
+            QTimer.singleShot(
+                0, lambda: self.fill_review_rows(stop, revision, signature)
+            )
+            return
+
+        self.signature = signature
+
+        self.summary.setText(
+            f"{len(self.sources)} PDFs  |  {len(self.plan):,} files ready"
+            + (f"  |  {len(self.naming_warnings):,} names numbered to avoid conflicts"
+               if self.naming_warnings else "")
+        )
+
+        self.primary.setEnabled(bool(self.plan))
+        self.review_thumbnails.resume()
+        self.review_thumbnails.schedule()
+
+        if self.plan:
+            self.table.selectRow(0)
+            self.update_details(0)
+
+    def submit_review_destination(self, directory):
+        if self.stack.currentIndex() != 1:
+            return
+
+        if directory.strip() == self.destination.text().strip():
+            return
+
+        self.settings_destination_controls.set_current(directory)
+        self.populate_review()
+
+    def validate_approved_plan(self):
+        if (
+            self.signature is None
+            or self.settings_signature() != self.signature
+            or self.review_destination.text().strip() != self.signature[-1]
+        ):
+            raise PDFError("Review settings changed. Review again.")
+
+        if not self.plan:
+            raise PDFError("No approved outputs.")
+
+        checked_sources, checked_destinations = set(), set()
+
+        for source, page, ordinal, record, target, parent_id in self.plan:
+            path = source["path"]
+
+            if path not in checked_sources:
+                if identity(path) != source["identity"]:
+                    raise PDFError("Source changed after review: " + path)
+                checked_sources.add(path)
+
+            key = (path, target.parent, parent_id)
+
+            if key not in checked_destinations:
+                folder = resolve_pdf_destination(self.signature[-1], path)
+                info = folder.stat()
+
+                if folder != target.parent or (
+                    info.st_dev, info.st_ino
+                ) != parent_id:
+                    raise PDFError("Destination changed after review.")
+
+                checked_destinations.add(key)
+
+            if os.path.lexists(target):
+                raise PDFError(
+                    "Output already exists. Review again: " + str(target)
+                )
+
 
     def apply_changes(self):
         self.visual_preview.clear()
@@ -717,13 +987,7 @@ class ExtractDialog(QDialog):
         published = 0
 
         try:
-            if (
-                self.settings_signature() != self.signature
-                or self.create_plan() != self.plan
-            ):
-                raise PDFError(
-                    "Review plan changed. Review again."
-                )
+            self.validate_approved_plan()
 
             # Group one PDF page into one extraction invocation.
             groups = defaultdict(list)
@@ -859,6 +1123,8 @@ class ExtractDialog(QDialog):
                 progress.close()
 
 
+
+
 def main():
     os.environ.pop("KIM_PSD_CACHE", None)
 
@@ -898,22 +1164,6 @@ def main():
         return 1
 
     try:
-        from kim_pdf_pages import (
-            inspect_pdf_selection,
-            build_pdf_selection_settings,
-        )
-
-        inspected = inspect_pdf_selection(paths)
-
-        if any(reason for _, _, reason in inspected):
-            dialog = build_pdf_selection_settings(
-                inspected,
-                ACTION,
-                ExtractDialog,
-            )
-            dialog.exec()
-            return 1
-
         dialog = ExtractDialog(paths)
         return (
             0 if dialog.exec() == QDialog.Accepted

@@ -291,14 +291,14 @@ def validate_pdf_selection(paths):
         )
 
 
-def inspect_pdf(path):
+def inspect_pdf(path, *, background=False):
     path = str(Path(path).absolute())
     if "\n" in path or "\r" in path:
         raise PDFError("Filenames containing line breaks are unsupported.")
 
     before = validate_pdf_source(path)
     information = execute_pdf(
-        path, ["pdfinfo", "-"], expected=before
+        path, ["pdfinfo", "-"], expected=before, background=background
     )
     match = re.search(
         r"^Pages:\s+(\d+)\s*$", information, re.MULTILINE
@@ -506,7 +506,7 @@ def add_pdf_destination_controls(dialog, layout, directory):
     """Shared PDF destination presentation and validation."""
     controls = DestinationControls(
         directory,
-        str(Path(dialog.sources[0]["path"]).parent),
+        str(Path(dialog.sources[0]["path"] if dialog.sources else dialog.paths[0]).parent),
         "Choose output directory",
         parent=dialog,
         preserve_alias=True,
@@ -601,6 +601,111 @@ def render_pdf_page_preview(source, page, ordinal=None, records=()):
         )
 
         return image
+
+
+class PDFThumbnailCache:
+    """Bounded page artifacts and thumbnails shared by both review stages."""
+
+    def __init__(self, extract_page, render, budget=64 * 1024**2):
+        from collections import OrderedDict
+        from threading import Lock
+        self.extract_page = extract_page
+        self.render = render
+        self.budget = budget
+        self.images = OrderedDict()
+        self.pages = OrderedDict()
+        self.bytes = 0
+        self.lock = Lock()
+
+    def get(self, source, page, ordinal, records):
+        from kim_process import checkpoint
+        from tempfile import TemporaryDirectory
+
+        key = (source["path"], tuple(source["identity"]), page, ordinal)
+
+        while not self.lock.acquire(timeout=.05):
+            checkpoint()
+
+        try:
+            checkpoint()
+
+            if identity(source["path"]) != source["identity"]:
+                raise PDFError("Source changed during preview.")
+
+            if key in self.images:
+                self.images.move_to_end(key)
+                return self.images[key]
+
+            page_key = key[:3]
+
+            if page_key not in self.pages:
+                if len(records) > 2000 or sum(
+                    r["width"] * r["height"] for r in records
+                ) > 512_000_000:
+                    raise PDFError(
+                        "Page inventory exceeds preview resource limits."
+                    )
+
+                while len(self.pages) >= 2:
+                    _, (temp, _) = self.pages.popitem(last=False)
+                    temp.cleanup()
+
+                temp = TemporaryDirectory(prefix="kimng-pdf-assets-")
+
+                try:
+                    artifacts = self.extract_page(
+                        source, page, Path(temp.name), records,
+                        background=True,
+                    )
+
+                    if sum(
+                        path.stat().st_size for _, path in artifacts
+                    ) > 256 * 1024**2:
+                        raise PDFError(
+                            "Extracted page exceeds preview resource limits."
+                        )
+
+                except BaseException:
+                    temp.cleanup()
+                    raise
+
+                self.pages[page_key] = (temp, artifacts)
+
+            self.pages.move_to_end(page_key)
+            artifacts = self.pages[page_key][1]
+
+            if not 0 <= ordinal < len(artifacts):
+                raise PDFError("Invalid embedded-image selection.")
+
+            image = self.render(artifacts[ordinal][1])
+            checkpoint()
+
+            if identity(source["path"]) != source["identity"]:
+                raise PDFError("Source changed during preview.")
+
+            size = image.sizeInBytes()
+
+            if size <= self.budget and not image.isNull():
+                while self.images and self.bytes + size > self.budget:
+                    _, old = self.images.popitem(last=False)
+                    self.bytes -= old.sizeInBytes()
+
+                self.images[key] = image
+                self.bytes += size
+
+            return image
+
+        finally:
+            self.lock.release()
+
+    def close(self):
+        with self.lock:
+            for temp, _ in self.pages.values():
+                temp.cleanup()
+            self.pages.clear()
+            self.images.clear()
+            self.bytes = 0
+
 
 class PDFReviewPreview(QWidget):
     """Selected-output preview with bounded caching and cancellation."""

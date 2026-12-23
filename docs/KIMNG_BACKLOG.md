@@ -117,18 +117,6 @@ Use protected disposable camera fixtures.
 
 Coordinate with C07, C08, C09 and PY-INSPECT-01.
 
-### NA12: Metadata Compare Details action
-
-Status: Implementation present; native acceptance outstanding.
-
-Verify that Details opens the existing metadata details
-dialog for the appropriate comparison record.
-
-Confirm first-visible-row selection when necessary, correct
-column handling and disabled state when no records exist.
-
-Preserve accepted inventory layout and preview behavior.
-
 ### NA13: Direct Recipe Runner cancellation
 
 Status: Implementation present; native acceptance outstanding.
@@ -141,27 +129,6 @@ worker cleanup, window close, Editor handoffs and explicit
 Back navigation.
 
 Preserve preferred destination inheritance.
-
-### NA14: PDF destination alias presentation
-
-Status: Implementation present; native acceptance outstanding.
-
-Qualify PDF Pages and PDF Extract with representative
-logical directory aliases, including aliases to mounted
-filesystems where available.
-
-Verify:
-
-- User-selected logical destination spelling.
-- Physical destination identity and exact output paths.
-- Collision detection through equivalent directory aliases.
-- Rejection of alias retargeting.
-- Beside-each-source and shared destinations.
-- Mixed eligible and blocked selections.
-- PDF extraction masks and exact approved filenames.
-
-Never infer an alias after its original spelling has been
-discarded.
 
 ### Resize derivative publication qualification
 
