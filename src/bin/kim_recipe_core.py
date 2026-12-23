@@ -2004,6 +2004,8 @@ def execute(recipe, sources, chosen=None, progress=None, start_index=1,
     from kim_process import open_inspection_fd, cancelled, checkpoint, stage as job_stage, ProcessError
     try:
         if approved_plan is None:
+            if any(step['op'] == 'image.redact' for step in enabled_steps(recipe['steps'])):
+                raise RecipeError('Redaction requires explicit Review Changes approval')
             approved_plan = approve_rows(recipe, sources,
                 preview(recipe, sources, chosen, start_index), chosen)
         approved_plan = tuple(approved_plan)

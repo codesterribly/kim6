@@ -73,130 +73,145 @@ class ImageSourceInspector(QThread):
         self.paths = list(paths)
         self.mode = mode
 
-    def run(self):
-        from kim_process import inspection_context
+    def inspect_one(self, path):
+        from kim_process import ProcessCancelled
 
-        with inspection_context(cancelled=self.isInterruptionRequested):
-            for path in self.paths:
-                if self.isInterruptionRequested():
-                    break
-                try:
-                    if '\n' in path or '\r' in path:
-                        raise ValueError('KIMng publication does not support paths containing line breaks')
-                    if (self.mode == 'slideshow'
-                            and Path(path).suffix.lower().lstrip('.') not in SLIDESHOW_EXTENSIONS):
-                        raise ValueError('Unsupported format; remove this image')
-                    before = identity(path)
-                    from kim_image_encoding import (
-                        inspect_image_descriptor,
+        try:
+            if '\n' in path or '\r' in path:
+                raise ValueError('KIMng publication does not support paths containing line breaks')
+            if (self.mode == 'slideshow'
+                    and Path(path).suffix.lower().lstrip('.') not in SLIDESHOW_EXTENSIONS):
+                raise ValueError('Unsupported format; remove this image')
+            before = identity(path)
+            from kim_image_encoding import (
+                inspect_image_descriptor,
+            )
+            from kim_process import (
+                has_apng_control_chunk,
+            )
+
+            with inspection_path(path) as (_, fd):
+                if descriptor_identity(fd) != before:
+                    raise ValueError(
+                        'Source changed while opening inspection'
                     )
-                    from kim_process import (
-                        has_apng_control_chunk,
+
+                signature = os.pread(fd, 8, 0)
+
+                gif_canvas = None
+
+                if (
+                    self.mode == 'animation'
+                    and signature[:6] in (
+                        b'GIF87a', b'GIF89a'
                     )
+                ):
+                    import struct
 
-                    with inspection_path(path) as (_, fd):
-                        if descriptor_identity(fd) != before:
-                            raise ValueError(
-                                'Source changed while opening inspection'
-                            )
+                    header = os.pread(fd, 13, 0)
 
-                        signature = os.pread(fd, 8, 0)
-
-                        gif_canvas = None
-
-                        if (
-                            self.mode == 'animation'
-                            and signature[:6] in (
-                                b'GIF87a', b'GIF89a'
-                            )
-                        ):
-                            import struct
-
-                            header = os.pread(fd, 13, 0)
-
-                            if len(header) != 13:
-                                raise ValueError(
-                                    'Truncated GIF logical canvas'
-                                )
-
-                            gif_canvas = struct.unpack_from(
-                                '<HH', header, 6
-                            )
-
-                            if not all(gif_canvas):
-                                raise ValueError(
-                                    'Invalid GIF logical canvas'
-                                )
-
-                        psd_composite = (
-                            self.mode == 'animation'
-                            and signature.startswith(b'8BPS')
-                        )
-
-                        animated_png = (
-                            has_apng_control_chunk(os.dup(fd))
-                            if signature == b'\x89PNG\r\n\x1a\n'
-                            else False
-                        )
-
-                        result = inspect_image_descriptor(
-                            fd,
-                            fields='%m|%w|%h|%n|%[orientation]\\n',
-                            operand=(
-                                'psd:-[0]'
-                                if psd_composite
-                                else '-'
-                            ),
-                            # Configuration requires observations.
-                            # Slideshow rendering independently
-                            # performs complete source decoding.
-                            full_decode=False,
-                            timeout=30,
-                        )
-
-                        if descriptor_identity(fd) != before:
-                            raise ValueError(
-                                'Source changed during inspection'
-                            )
-
-                    if result.returncode:
+                    if len(header) != 13:
                         raise ValueError(
-                            'ImageMagick could not inspect this image'
+                            'Truncated GIF logical canvas'
                         )
 
-                    records = [line.split('|') for line in result.stdout.decode("ascii").splitlines()]
-                    if not records or any(
-                        len(row) != 5 or not re.fullmatch(r'[A-Za-z0-9]+', row[0])
-                        or any(not value.isdigit() or int(value) < 1 for value in row[1:4])
-                        for row in records
-                    ):
-                        raise ValueError('Invalid image dimensions or frame headers')
-                    if self.mode == 'slideshow' and (
-                        len(records) != 1 or records[0][3] != '1'
-                        or records[0][0] not in SLIDESHOW_CODERS
-                    ):
-                        raise ValueError('Unsupported encoding or multiple frames')
-                    if identity(path) != before:
-                        raise ValueError('Source changed during inspection')
-                    geometry = [(int(row[2]), int(row[1]))
-                                if row[4] in ('LeftTop', 'RightTop', 'RightBottom', 'LeftBottom')
-                                else (int(row[1]), int(row[2])) for row in records]
-                    if gif_canvas is not None:
-                        geometry = [gif_canvas] * len(records)
+                    gif_canvas = struct.unpack_from(
+                        '<HH', header, 6
+                    )
 
-                    details = dict(stamp=before, frames=len(records),
-                                   format=records[0][0],
-                                   width=max(w for w, _ in geometry),
-                                   height=max(h for _, h in geometry),
-                                   animated_png=animated_png)
-                    note = 'Ready for rendering validation'
-                    if len(records) > 1 or animated_png:
-                        note += '; multi-frame source: preview unavailable'
-                    if not self.isInterruptionRequested():
-                        self.inspected.emit(path, 'Ready', note, details)
-                except Exception as exc:
-                    if not self.isInterruptionRequested():
-                        self.inspected.emit(path, 'Blocked', str(exc), None)
+                    if not all(gif_canvas):
+                        raise ValueError(
+                            'Invalid GIF logical canvas'
+                        )
+
+                psd_composite = (
+                    self.mode == 'animation'
+                    and signature.startswith(b'8BPS')
+                )
+
+                animated_png = (
+                    has_apng_control_chunk(os.dup(fd))
+                    if signature == b'\x89PNG\r\n\x1a\n'
+                    else False
+                )
+
+                result = inspect_image_descriptor(
+                    fd,
+                    fields='%m|%w|%h|%n|%[orientation]\\n',
+                    operand=(
+                        'psd:-[0]'
+                        if psd_composite
+                        else '-'
+                    ),
+                    # Configuration requires observations.
+                    # Slideshow rendering independently
+                    # performs complete source decoding.
+                    full_decode=False,
+                    timeout=30,
+                )
+
+                if descriptor_identity(fd) != before:
+                    raise ValueError(
+                        'Source changed during inspection'
+                    )
+
+            if result.returncode:
+                raise ValueError(
+                    'ImageMagick could not inspect this image'
+                )
+
+            records = [line.split('|') for line in result.stdout.decode("ascii").splitlines()]
+            if not records or any(
+                len(row) != 5 or not re.fullmatch(r'[A-Za-z0-9]+', row[0])
+                or any(not value.isdigit() or int(value) < 1 for value in row[1:4])
+                for row in records
+            ):
+                raise ValueError('Invalid image dimensions or frame headers')
+            if self.mode == 'slideshow' and (
+                len(records) != 1 or records[0][3] != '1'
+                or records[0][0] not in SLIDESHOW_CODERS
+            ):
+                raise ValueError('Unsupported encoding or multiple frames')
+            if identity(path) != before:
+                raise ValueError('Source changed during inspection')
+            geometry = [(int(row[2]), int(row[1]))
+                        if row[4] in ('LeftTop', 'RightTop', 'RightBottom', 'LeftBottom')
+                        else (int(row[1]), int(row[2])) for row in records]
+            if gif_canvas is not None:
+                geometry = [gif_canvas] * len(records)
+
+            details = dict(stamp=before, frames=len(records),
+                           format=records[0][0],
+                           width=max(w for w, _ in geometry),
+                           height=max(h for _, h in geometry),
+                           animated_png=animated_png)
+            note = 'Ready for rendering validation'
+            if len(records) > 1 or animated_png:
+                note += '; multi-frame source: preview unavailable'
+            return path, 'Ready', note, details
+        except ProcessCancelled:
+            raise
+        except Exception as exc:
+            return path, 'Blocked', str(exc), None
+
+    def run(self):
+        from kim_process import (
+            inspection_context, inspection_worker_count,
+            ordered_inspections, ProcessCancelled,
+        )
+
+        workers = min(3, inspection_worker_count(len(self.paths)))
+        try:
+            with inspection_context(cancelled=self.isInterruptionRequested):
+                with ordered_inspections(
+                    self.inspect_one, self.paths, workers=workers
+                ) as inspected:
+                    for result in inspected:
+                        if self.isInterruptionRequested():
+                            break
+                        self.inspected.emit(*result)
+        except ProcessCancelled:
+            return
 
 
 class SourceAdvisoryNotice(QLabel):

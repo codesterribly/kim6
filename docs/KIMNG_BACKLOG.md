@@ -1,6 +1,6 @@
 # KIMng development backlog
 
-Last reconciled: December 14, 2026
+Last reconciled: December 23, 2026
 
 ## Authority and development discipline
 
@@ -200,27 +200,6 @@ new evidence.
 
 ## 2. Performance and runtime consolidation
 
-### ME06: Shared Metadata Editor batch lifecycle
-
-Status: Audit finding; implementation outstanding.
-
-Consolidate equivalent Editor execution accounting with
-execute_metadata_batch without weakening the sealed indexed
-metadata execution contract.
-
-Preserve cancellation, progress, exclusions, error notes,
-timing diagnostics, exact outputs and independent failures.
-
-Preserve the accepted batch-scoped read-only ExifTool
-verification lifecycle and execution-owned private-stage
-authorization. Reuse these services without introducing
-another persistent process owner.
-
-Retain independent pre-staging and final publication
-verification. Do not reopen accepted ICC observation
-consolidation or redundant contract-check removal without
-new evidence.
-
 ### PY-JXL-02: Remaining JPEG XL staging optimization
 
 Priority: Normal. Investigation candidate.
@@ -250,36 +229,6 @@ measured benefit and independent processing safety are established.
 Preserve worker and encoder limits, bounded scratch storage,
 cancellation, publication verification and exact reviewed outputs.
 Do not repeat the accepted ordinary-image concurrency work.
-
-### I03: Remaining integrated destination allocation qualification
-
-Priority: High. Reconciliation and measurement.
-
-The shared destination allocator has expanded reservation
-and allocation infrastructure. Inspect the current
-implementation before proposing further changes.
-
-Rebenchmark the original workloads:
-
-| Workload | Historical baseline |
-|---|---:|
-| 100 colliding filenames | 65.25 ms |
-| 1,000 colliding filenames | 5,634.68 ms |
-| 2,000 colliding filenames | 22,350.05 ms |
-| 10,000 unique filenames | 3,227.31 ms |
-
-Qualify scaling at 100, 1,000, 5,000 and 10,000 items.
-
-Investigate only remaining measured defects.
-
-Preserve exact numbering and collision policy, dangling
-symlinks, directory identity, logical aliases, interleaved
-filename families, private reservation ownership,
-destination invalidation, cancellation and exact reviewed
-publication.
-
-Do not repeat implemented reservation work or skip
-candidates based on stale filesystem observations.
 
 ### ARCH-11: Verified obsolete implementation removal
 
@@ -683,24 +632,6 @@ a static import graph.
 Metadata-writing-dependent changes remain deferred unless
 independently needed by an approved read-only workflow.
 
-### ARCH-13: Logical directory alias consistency
-
-Priority: High.
-
-Audit derivative workflows for consistent logical source
-and target presentation, physical collision identity,
-reviewed directory binding and exact publication.
-
-Reuse existing shared path infrastructure.
-
-Qualify directory aliases, equivalent physical
-destinations and alias retargeting.
-
-Do not broaden final-component source symlink support
-or change global path policy without qualification.
-
-Coordinate with I03 and NA14.
-
 ### Output-policy reconciliation
 
 Priority: Normal. Investigation.
@@ -1036,210 +967,6 @@ behavior without claiming unsupported multi-file atomicity.
 
 Do not rebuild association detection.
 
-### F06: Image Integrity and Format Validation
-
-Combine content-based format identification, image integrity
-inspection and reviewed correction of incorrect extensions.
-
-Initial scope is read-only analysis of selected images and
-explicitly selected directory contents.
-
-Report:
-
-- Actual image format and filename extension discrepancies.
-- Empty, truncated, malformed and incompletely decodable files.
-- Image dimensions, frame structure and relevant container validity.
-- Malformed metadata, ICC profiles and auxiliary structures where
-  existing qualified validators establish their validity.
-- Unsupported representations separately from confirmed damage.
-- Inspection limitations and actionable failure reasons.
-
-Distinguish inexpensive structural inspection from complete
-decode verification. Reuse existing protected inspection,
-format identification, container validation and decode services.
-
-Expose incremental results through compatible existing inventory,
-filtering, progress and reporting components.
-
-Add reviewed extension correction only after read-only
-inspection is qualified. Reuse existing Rename planning,
-collision handling and source identity verification.
-
-An incorrect extension must not itself establish that an
-image is corrupt. Do not rewrite image content to correct
-its filename.
-
-Automatic image repair, deletion and original-content
-replacement are outside initial scope.
-
-Qualify representative valid, malformed, truncated, incorrectly
-named, unsupported and auxiliary-bearing images. Preserve source
-bytes and filesystem attributes throughout inspection.
-
-#### F06 implementation checkpoint
-
-Status: accepted on December 15, 2026.
-Implemented within the approved scope, focused automated
-qualification passed, installed and live-tested in Dolphin
-on natacha.
-
-Implemented:
-
-- Content-based image format and extension qualification.
-- Structural inspection and qualified pixel decoding.
-- Technical, metadata, ICC, animation, embedded preview,
-  auxiliary-container and sidecar diagnostics where supported.
-- Diagnostic severity, evidence, coverage and finding grouping.
-- Collection summaries and portable reports.
-- Metadata Browser integration.
-- Reviewed filename-extension correction.
-- Optional persistent qualified inspection observations.
-- Shared protected inspection, metadata reading, preview
-  rendering, scheduling and compatible existing validators.
-
-The approved F06 implementation includes the applicable
-A26-A34, A36 and A38-A41 work.
-
-Excluded from this implementation:
-
-- A35: User-visible fingerprinting and fingerprint manifests.
-- A37: Archive verification.
-- Automatic image-content repair, deletion and replacement.
-
-The excluded features remain deferred and require separate
-authorization. Do not treat the completion of F06's approved
-scope as implementation of these features.
-
-Qualification:
-
-- 83 focused regression tests passed.
-- Representative 109-file structural and metadata equivalence.
-- Protected source bytes and filesystem attributes preserved.
-- 10,000-item synthetic scheduler and collection aggregation
-  qualification.
-- 256 real PNG structural and decoding observations qualified.
-- 288 cache qualification combinations equivalent.
-- Single-pass ExifTool invocation count reduced by 47.2%.
-- Serial inspection qualification time reduced by 42.1%.
-
-The timing improvement applies to the measured inspection
-harness rather than overall GUI latency.
-
-Final acceptance and regression qualification:
-
-- Live Dolphin acceptance completed on December 15, 2026.
-- Mixed-format collection: 100 images inspected in 18.1 seconds.
-- Results: 67 clean, 15 advisories, 16 warnings, two incomplete,
-  zero damaged or empty images and zero failed checks.
-- All 83 focused Image Health and cache tests passed.
-- Python syntax validation passed for 114 files.
-- Bash syntax and installation verification passed.
-- Broader shared infrastructure qualification ran 101 tests
-  and reported five failures and 14 errors, including
-  subtest failure records.
-- Isolated comparison against baseline commit
-  `a1b4cfc0c64426274d4bef4bd7cda661948e99ac`
-  reproduced all 19 failure records with identical signatures.
-- No new, changed or unclassified failure signatures were found
-  in the affected baseline comparison.
-- Translation regeneration is deferred until the end of the
-  wider feature development program.
-
-The accepted F06 scope is complete. The deferred fingerprinting
-and archive-verification features remain outside that scope.
-
-#### Pre-existing regression and performance debt
-
-The F06 baseline comparison identified the following existing
-issues for separately authorized investigation:
-
-- Modernize obsolete GPS and metadata-removal test interfaces.
-  Preserve source identity, destination validation, collision,
-  cancellation and publication safety assertions.
-- Investigate the two GIF metadata-removal dispatcher timeouts.
-  Determine whether the cause is the test harness or production
-  dispatch behavior before changing either.
-- Requalify recipe and logo subprocess accounting against the
-  current shared execution paths.
-- Investigate quadratic metadata presentation inventory
-  traversal. The controlled test recorded 55, 5,050 and 125,250
-  visits for inventories of 10, 100 and 500 rows respectively.
-  Establish the actual live execution boundary and consolidate
-  compatible incremental presentation infrastructure.
-
-These failures were reproduced before and after F06.
-Baseline equivalence does not establish that the underlying
-functionality is correct.
-
-Do not weaken assertions or remove meaningful safety tests
-merely to restore a passing test suite. Keep this work separate
-from the accepted F06 implementation.
-
-### F07: Image Statistics
-
-Provide read-only statistical analysis of selected photographs
-and explicitly selected directory contents.
-
-Initial equipment and photographic statistics:
-
-- Camera manufacturers and models.
-- Lens identification and equipment combinations.
-- Focal length and qualified 35mm-equivalent focal length.
-- Aperture, shutter speed, ISO and exposure compensation.
-- Capture dates, shooting intervals and session distributions.
-- Image formats, dimensions, sample depths and storage usage.
-
-Geographic and trip statistics:
-
-- Geographic coverage and recorded locations.
-- Available altitude observations and elevation ranges.
-- Shooting sessions grouped by time and location.
-- Distance, duration and elevation statistics from qualified GPX
-  tracks where supplied.
-
-Distinguish recorded tracks from estimates derived from sparse
-photograph locations. Do not manufacture missing capture times,
-equipment details or geographic observations.
-
-Reuse Metadata Browser inspection, representation resolution,
-protected observations, GPS services and compatible inventory
-filtering.
-
-Provide interactive statistical views linked to the relevant
-image subsets, with portable report export.
-
-Use incremental aggregation and bounded background inspection.
-Do not retain full decoded images merely to calculate statistics.
-
-Coordinate geographic analysis with F08. Do not establish
-separate photographic statistics engines in different dialogs.
-
-Implementation and acceptance checkpoint, December 15, 2026:
-
-**Status: Implemented, automated-qualified and native Dolphin accepted.**
-
-- Protected image and sidecar observations with source preferences,
-  identity retention and directory-scoped sidecar indexing.
-- Equipment, exposure, technical, storage, geographic, capture-date,
-  shooting-session and qualified GPX statistics.
-- Exact and grouped exposure distributions, year/month/day date grouping,
-  and numerically sortable storage distributions.
-- Native categorized application with grouped overview, aligned metrics,
-  dedicated inspection progress, linked searchable and sortable inventory,
-  shared asynchronous previews and explicit diagnostic presentation.
-- Contextual integration with existing Metadata Browser, GPS Browser,
-  date, GPS editing, conversion, resize, compression and Image Health
-  workflows.
-- Explicit collection refresh and portable HTML/JSON reports with
-  create-only publication.
-- Automated 10,000-image aggregation, presentation, search and reporting
-  qualification.
-- Source identity preservation and cooperative cancellation qualified.
-- Standalone shooting intervals removed during live acceptance.
-- F08 must reuse the existing observations, geographic qualification
-  and applicable collection analysis rather than introducing an
-  independent inspection or statistics engine.
-
 ### F08: Image Journey Map
 
 Extend existing Location and GPS map infrastructure to visualize
@@ -1414,51 +1141,6 @@ technical image requirements and exportable reports.
 Do not create a second metadata editor, writer, inspection
 engine or independent metadata precedence policy.
 
-### F14: Image Privacy and Redaction
-
-Provide selection-oriented photographic privacy inspection
-and reviewed image redaction.
-
-Initial privacy inspection:
-
-- Report embedded GPS and location descriptions.
-- Identify camera and lens serial numbers.
-- Identify potentially sensitive descriptive metadata.
-- Identify embedded thumbnails and auxiliary representations
-  that may retain sensitive information.
-- Report unsupported or uninspectable representations.
-
-Qualified privacy corrections:
-
-- Selective removal of sensitive metadata using existing
-  metadata assignment and removal infrastructure.
-- Manual rectangular and freeform redaction regions.
-- Opaque masking, pixelation and blur.
-- Optional application of consistent regions across
-  compatible selected images.
-- Original and planned image previews.
-- Verification of redacted derivatives and relevant
-  embedded representations.
-
-Reuse Metadata Browser, Metadata Editor, metadata removal,
-GPS services, Crop selection controls, shared image
-transformations, Review Changes and protected publication.
-
-Distinguish visual concealment from irreversible redaction.
-Do not claim that blur or pixelation guarantees anonymity.
-
-Prevent embedded thumbnails, previews or auxiliary images
-from retaining unredacted content in qualified outputs.
-
-Initial implementation: read-only privacy inspection,
-followed by qualified manual opaque masking.
-
-Automatic face detection and recognition are outside
-initial scope. Do not introduce AI dependencies.
-
-Preserve originals and require explicit review of every
-derivative operation.
-
 ### F06-F09 and F14: Shared infrastructure and code-growth constraints
 
 Infrastructure reuse and minimal net production code growth
@@ -1567,201 +1249,6 @@ it is negligible.
 
 Consider compatible Chrome Trace Event or Perfetto exports.
 
-### CLI-02: Protected media inspection
-
-Priority: High.
-
-Proposed interface:
-
-    kim_all inspect -- FILE [FILE...]
-
-Expose existing protected inspection for images and video.
-
-Report format, extension, dimensions, orientation,
-bit depth, color information, metadata representations,
-sidecars, HDR and auxiliary content, Motion Photo and
-Live Photo associations, MPF/SEF structure, video streams,
-source identity and operation eligibility.
-
-Distinguish absent information from unsupported
-representations.
-
-Preserve original SHA-256, size, atime, mtime and ctime.
-
-Avoid precise GPS disclosure by default, including
-location-bearing metadata structures and alternate
-representations.
-
-Use an explicitly permitted default reporting inventory.
-Do not rely solely on suppressing latitude and longitude
-fields.
-
-Do not introduce a competing metadata reader, detector
-or eligibility engine.
-
-### CLI-03: Runtime capability discovery
-
-Priority: High.
-
-Proposed interfaces:
-
-    kim_all capabilities
-    kim_all capabilities --format jpeg
-    kim_all capabilities --format avif
-    kim_all capabilities --video
-    kim_all capabilities --preservation
-
-Expose available decoders, encoders, codecs, containers,
-dependencies and qualified preservation capabilities.
-
-Distinguish installed backend capabilities from qualified
-KIMng operation support.
-
-Reuse Settings, diagnostics and capability registries.
-Coordinate with PY-CAP-01 and PY-CAP-02.
-
-### CLI-04: Read-only processing plans
-
-Priority: High.
-
-Proposed interface:
-
-    kim_all plan ACTION [settings...] -- FILE [FILE...]
-
-Expose authoritative graphical-workflow planning
-without executing or publishing derivatives.
-
-Report eligibility, resolved settings and provenance,
-planned operations, exact dimensions, output filenames,
-destinations, collisions, preservation requirements,
-warnings and supported resource estimates.
-
-Do not mutate originals, create outputs or establish
-a competing execution policy.
-
-Initial scope is derivative workflows.
-
-Exported plans are informational reports, not independent
-execution or publication authorization.
-
-Serialized-plan execution, metadata writing and
-original replacement require separate authorization.
-
-### CLI-05: Version and installed build identification
-
-Proposed interface:
-
-    kim_all --version
-
-Report installed version, revision, build fingerprint
-and relevant runtime identity.
-
-Reuse the installed manifest.
-
-Distinguish clean source revisions from modified builds.
-
-Do not require Qt, processing tools or complete
-installation diagnostics for version reporting.
-
-### CLI-06: Discoverable action inventory
-
-Proposed interface:
-
-    kim_all actions
-
-Expose active public operations and invocation contracts.
-
-Consolidate existing operation metadata rather than
-creating another manually synchronized command registry.
-
-Reconcile dispatcher routing, Dolphin menus, backend
-entry points and documentation.
-
-Reduce embedded dispatcher help through this shared
-command-discovery mechanism.
-
-Retire public invocation contracts only through
-explicitly approved changes.
-
-### CLI-07: Operation explanation
-
-Proposed interface:
-
-    kim_all explain ACTION
-
-Expose operation purpose, settings, eligibility,
-dependencies, preservation and review requirements.
-
-Where useful, identify entry points, shared planning
-services, preview ownership, processing and publication
-backends and installed documentation.
-
-Reuse authoritative operation metadata.
-
-Do not create a separate architecture database.
-
-### CLI-08: Installed doctor
-
-Proposed interface:
-
-    kim_all doctor
-
-Expose established installation diagnostics without
-requiring the original source checkout.
-
-Report dependencies, runtime integrity, build identity,
-service menu ownership and duplicate installations.
-
-Reuse existing doctor infrastructure.
-
-Do not perform automatic repairs, privileged actions
-or package installation.
-
-### CLI-09: Effective configuration reporting
-
-Proposed interfaces:
-
-    kim_all config
-    kim_all config show
-    kim_all config explain KEY
-
-Expose validated effective configuration and provenance.
-
-Distinguish defaults, persisted settings, environment
-overrides, explicit invocation settings and invalid values.
-
-Reuse authoritative schema and settings resolution.
-
-Initial scope is read-only.
-
-Exclude credentials and sensitive configuration from
-default reports.
-
-### CLI-10: Structured JSON reporting
-
-Cross-cutting requirement.
-
-Proposed interfaces:
-
-    kim_all --json actions
-    kim_all --json capabilities
-    kim_all --json inspect -- FILE
-    kim_all --json plan ACTION [arguments...]
-
-Provide versioned schemas, stable identifiers,
-deterministic ordering where appropriate, structured
-warnings, documented exit statuses and bounded memory.
-
-Distinguish unavailable, unsupported, blocked and failed.
-
-Keep structured stdout JSON-only and separate diagnostic
-output.
-
-Support Unicode paths and privacy-conscious defaults.
-
-Design the reporting contract before implementing
-individual CLI commands.
-
 ### CLI sequencing
 
 1. Shared reporting and structured-output contracts.
@@ -1788,6 +1275,35 @@ Remove obsolete implementation descriptions and
 superseded interfaces.
 
 Maintain established architectural and UI requirements.
+
+### Historical regression investigations
+
+Reproduce against current source before scheduling fixes.
+
+The F06 baseline comparison identified the following existing
+issues for separately authorized investigation:
+
+- Modernize obsolete GPS and metadata-removal test interfaces.
+  Preserve source identity, destination validation, collision,
+  cancellation and publication safety assertions.
+- Investigate the two GIF metadata-removal dispatcher timeouts.
+  Determine whether the cause is the test harness or production
+  dispatch behavior before changing either.
+- Requalify recipe and logo subprocess accounting against the
+  current shared execution paths.
+- Investigate quadratic metadata presentation inventory
+  traversal. The controlled test recorded 55, 5,050 and 125,250
+  visits for inventories of 10, 100 and 500 rows respectively.
+  Establish the actual live execution boundary and consolidate
+  compatible incremental presentation infrastructure.
+
+These failures were reproduced before and after F06.
+Baseline equivalence does not establish that the underlying
+functionality is correct.
+
+Do not weaken assertions or remove meaningful safety tests
+merely to restore a passing test suite. Keep this work separate
+from the accepted F06 implementation.
 
 ### QA01: Focused obsolete test migration
 
@@ -1999,130 +1515,13 @@ Ordinary PDF reliability remains under CREATE-03.
 Do not weaken validation or remove resource restrictions
 without demonstrated safe replacement behavior.
 
-## 11. Recommended development sequence
+## 11. Development sequencing
 
-Subject to individual assignment approval and reconciliation
-with concurrent development.
+Prioritize outstanding correctness and native acceptance obligations, then measured performance and shared infrastructure work.
 
-Prioritize measured performance, shared infrastructure,
-elimination of redundant processing and removal of verified
-obsolete implementations.
+CLI-01 tracing remains an independent investigation. The implemented CLI commands are no longer active assignments. The operation explanation command was deliberately removed.
 
-Consolidation should reduce duplicated responsibility or
-processing, not merely redistribute source lines.
-
-### Grouped development programs
-
-Group related assignments where they share actual execution
-boundaries, reusable infrastructure or qualification fixtures.
-
-Each program remains subject to explicit scope approval.
-Inspect concurrent development before implementation.
-Prefer consolidated automated qualification and minimal
-representative native acceptance over repetitive manual tests.
-
-1. GUI02 and ARCH-04 / GUI01:
-   Recipe Runner and transformation inventory scalability.
-   Correct independently demonstrated asynchronous defects
-   and quadratic processing.
-
-2. PY-OBS-01 and PY-CACHE-01:
-   Cross-stage source observation and geometry reuse.
-   Eliminate demonstrated redundant inspection and decoding.
-
-3. PY-WORKER-01 and PY-BATCH-01:
-   Shared worker lifecycle, resource admission and remaining
-   specialized concurrency.
-
-4. ME06:
-   Consolidate the remaining Metadata Editor batch lifecycle.
-   Preserve accepted metadata verification and publication.
-
-5. I03 and ARCH-13:
-   Destination allocation scaling, collision protection and
-   logical directory alias consistency.
-
-6. ARCH-07, ARCH-05D and ARCH-11:
-   Foundational planning boundaries and verified obsolete
-   implementation removal.
-
-7. PY-CAP-01, PY-CAP-02, ARCH-10 and PY-VIDEO-01:
-   Remaining backend capability and startup consolidation.
-
-8. ARCH-08, UI-CONSISTENCY and CREATE-05:
-   Shared review lifecycle, preview and composition preparation.
-
-9. ARCH-05A, ARCH-05B, ARCH-05C, ARCH-09 and ARCH-12:
-   Remaining configuration, presentation and foundational
-   dependency ownership.
-
-10. PRES01, PRES02, PRES03, CROP-HEIC and CROP-CAMERA:
-    Bounded preservation policy migration and confirmed
-    camera-related correctness defects.
-
-11. CONVERT-ENCODERS and PY-JXL-02:
-    Qualified encoder controls, additional output capabilities
-    and remaining JPEG XL optimization.
-
-12. CLI-01 through CLI-10:
-    Shared reporting, tracing, inspection, capabilities,
-    planning and developer tooling. Pull forward tracing
-    independently when needed for measured performance work.
-
-13. CONVERT-XCF:
-    Convert qualified. Other compatible workflows remain pending.
-
-14. F05:
-    Qualified Apple Live Photo paired-resource processing.
-
-15. F06:
-    Image integrity inspection, followed by qualified extension
-    correction using existing Rename infrastructure.
-
-16. F09:
-    Metadata Profiles and read-only compliance auditing.
-    Integrate template assignments and reviewed correction
-    after audit qualification.
-
-17. F07 and F08:
-    Shared photographic statistics and geographic analysis.
-    Establish equipment and trip statistics, then multi-image
-    journey visualization and qualified geographic exports.
-
-18. F14:
-    Image privacy inspection and reviewed manual redaction.
-    Reuse metadata inspection, selection controls,
-    transformation and publication infrastructure.
-
-### Independent qualification and maintenance
-
-Complete remaining native acceptance obligations when their
-associated workflows are under active development.
-
-Rebenchmark CREATE-06, Resize inventory responsiveness and
-KDE-001 against the current integrated implementation.
-
-Investigate remaining camera compatibility, video preservation,
-composed-preview thumbnail reuse, protected inspection and
-sorting candidates independently. Do not reopen accepted
-implementations without concrete evidence.
-
-Integrate focused QA01 corrections where needed to establish
-meaningful qualification. Keep production defects separate
-from obsolete test maintenance.
-
-Resolve practical PDF reliability after higher-priority
-ordinary image workflows.
-
-Complete documentation reconciliation, public installation
-qualification and release preparation after stabilization.
-
-Deferred RAW Creation, gallery downloads, advanced metadata
-writing and other deferred features remain outside this sequence.
-
-Remove each assignment when its remaining obligations
-are complete. Do not append completion reports, previous
-roadmaps or historical acceptance inventories.
+Do not reopen accepted work without new evidence. Deferred features still require explicit approval.
 
 ### Metadata profile and GPS checkpoint follow-up
 

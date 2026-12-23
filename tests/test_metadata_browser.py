@@ -1098,13 +1098,13 @@ print(json.dumps([doc]))
     def test_metadata_failure_does_not_remove_the_preview(self):
         self.configure(delay=0.1, entries=0, fail=True)
         window = self.open_browser()
-        self.wait_for(lambda: 'fixture metadata failure' in window.notice.text())
+        self.wait_for(lambda: 'fixture metadata failure' in window.overview_loading.text())
         self.assertFalse(window.preview.image.isNull())
 
     def test_extraction_exception_is_local_and_does_not_retry_forever(self):
         self.configure(delay=0.05, entries=0, broken_json=True)
         window = self.open_browser()
-        self.wait_for(lambda: 'unexpected JSON structure' in window.notice.text())
+        self.wait_for(lambda: 'unexpected JSON structure' in window.overview_loading.text())
         self.wait_for(lambda: window.worker is None)
         self.assertEqual(1, len(self.calls()))
         self.assertFalse(window.preview.image.isNull())
@@ -1141,7 +1141,7 @@ print(json.dumps([doc]))
         window = MetadataBrowser([str(link)])
         self.windows.append(window)
         window.show()
-        self.wait_for(lambda: 'symbolic link' in window.notice.text())
+        self.wait_for(lambda: 'symbolic link' in window.overview_loading.text())
         self.assertEqual([], self.calls())
         self.assertEqual(str(link), window.paths[0])
         self.assertEqual(before, link.lstat())
@@ -1230,7 +1230,12 @@ print(json.dumps([doc]))
             def show(self): pass
             def close(self): pass
 
-        with patch.object(browser_module, 'MetadataBrowser', DummyWindow), \
+        from contextlib import chdir
+
+        self.workspace.jpeg('photos/-leading.jpg')
+        self.workspace.jpeg('photos/second.jpg')
+        with chdir(self.paths[0].parent), \
+             patch.object(browser_module, 'MetadataBrowser', DummyWindow), \
              patch.object(browser_module, 'QApplication') as fake_app, \
              patch.object(browser_module, 'QTimer'):
             fake_app.return_value.exec.return_value = 0

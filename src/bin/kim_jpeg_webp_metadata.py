@@ -517,8 +517,21 @@ def selective_jpeg_core(data):
 
 
 
-def exif_jpeg_thumbnail(data):
-    """Extract the JPEG addressed by a qualified EXIF IFD1."""
+_TIFF_TYPE_SIZES = {
+    1: 1, 2: 1, 3: 2, 4: 4, 5: 8, 6: 1,
+    7: 1, 8: 2, 9: 4, 10: 8, 11: 4, 12: 8,
+}
+
+_AUXILIARY_PADDING_SIGNATURES = (
+    b"\xff\xd8",
+    b"Exif\x00\x00",
+    b"MPF\x00",
+    b"http://ns.adobe.com/xap/1.0/",
+)
+
+
+def _parse_exif_thumbnail_region(data):
+    """Parse and validate EXIF IFD1 thumbnail pointers without relaxing boundaries."""
     from kim_jpeg_gainmap import locate, payload, scan
 
     _, segments = scan(data)
@@ -608,11 +621,129 @@ def exif_jpeg_thumbnail(data):
             raise UnsafeImage("Thumbnail overlaps EXIF directory")
 
     thumbnail = tiff[offset:end]
+    jpeg_end = scan(thumbnail)[0]
 
-    if scan(thumbnail)[0] != len(thumbnail):
+    return (
+        tiff,
+        endian,
+        offset,
+        length,
+        ifd0,
+        ifd0_end,
+        ifd1,
+        ifd1_end,
+        jpeg_end,
+    )
+
+
+def _padding_is_unreferenced(tiff, endian, ifd0, ifd1, pad_start, pad_end):
+    """Ensure no IFD0/IFD1/ExifIFD/GPSIFD entry references [pad_start, pad_end)."""
+    def unpack(fmt, offset):
+        size = struct.calcsize(endian + fmt)
+        if offset < 0 or offset + size > len(tiff):
+            return None
+        return struct.unpack_from(endian + fmt, tiff, offset)
+
+    queue = [ifd0, ifd1]
+    visited = set()
+    while queue:
+        ifd_off = queue.pop(0)
+        if not ifd_off or ifd_off in visited:
+            continue
+        visited.add(ifd_off)
+        header = unpack("H", ifd_off)
+        if header is None:
+            return False
+        count, = header
+        dir_end = ifd_off + 2 + count * 12 + 4
+        if dir_end > len(tiff):
+            return False
+        if ifd_off < pad_end and dir_end > pad_start:
+            return False
+        for index in range(count):
+            pos = ifd_off + 2 + index * 12
+            entry = unpack("HHI", pos)
+            if entry is None:
+                return False
+            tag, kind, number = entry
+            if tag in (0x0201, 0x0202) and ifd_off == ifd1:
+                continue
+            unit = _TIFF_TYPE_SIZES.get(kind)
+            if unit is None:
+                return False
+            size = unit * number
+            if tag in (0x8769, 0x8825) and kind == 4 and number == 1:
+                sub = unpack("I", pos + 8)
+                if sub is not None and sub[0]:
+                    queue.append(sub[0])
+                continue
+            if size > 4:
+                val = unpack("I", pos + 8)
+                if val is None:
+                    return False
+                ref_start = val[0]
+                ref_end = ref_start + size
+                if ref_start < pad_end and ref_end > pad_start:
+                    return False
+    return True
+
+
+def exif_jpeg_thumbnail(data):
+    """Extract the JPEG addressed by a qualified EXIF IFD1."""
+    parsed = _parse_exif_thumbnail_region(data)
+
+    if parsed is None:
+        return None
+
+    tiff, _, offset, length, _, _, _, _, jpeg_end = parsed
+
+    if jpeg_end != length:
         raise UnsafeImage("Invalid EXIF thumbnail JPEG boundary")
 
-    return thumbnail
+    return tiff[offset:offset + length]
+
+
+def _exif_thumbnail_for_regeneration(data):
+    """Locate an existing EXIF thumbnail for safe replacement on derivatives.
+
+    Allows replacement of a camera-padded IFD1 thumbnail buffer (such as DJI
+    AC006 fixed 12 KB buffers) only when a complete standalone JPEG precedes
+    unreferenced trailing padding ending at the TIFF boundary.
+    """
+    parsed = _parse_exif_thumbnail_region(data)
+
+    if parsed is None:
+        return None
+
+    tiff, endian, offset, length, ifd0, _, ifd1, _, jpeg_end = parsed
+    thumbnail = tiff[offset:offset + length]
+
+    if jpeg_end == length:
+        return thumbnail
+
+    pad_start = offset + jpeg_end
+    pad_end = offset + length
+    padding = tiff[pad_start:pad_end]
+
+    if (
+        jpeg_end < 4
+        or pad_end != len(tiff)
+        or thumbnail[:2] != b"\xff\xd8"
+        or thumbnail[jpeg_end - 2:jpeg_end] != b"\xff\xd9"
+        or any(sig in padding for sig in _AUXILIARY_PADDING_SIGNATURES)
+        or not _padding_is_unreferenced(
+            tiff, endian, ifd0, ifd1, pad_start, pad_end
+        )
+    ):
+        raise UnsafeImage("Invalid EXIF thumbnail JPEG boundary")
+
+    from kim_process import add_warning
+
+    add_warning(
+        "Replaced padded EXIF IFD1 thumbnail "
+        f"({length - jpeg_end} trailing bytes after JPEG EOI)."
+    )
+    return thumbnail[:jpeg_end]
 
 
 def regenerate_exif_jpeg_thumbnail(source_data, destination):
@@ -624,7 +755,7 @@ def regenerate_exif_jpeg_thumbnail(source_data, destination):
     from kim_process import checkpoint, run_process
     from kim_jpeg_gainmap import protected_read
 
-    original = exif_jpeg_thumbnail(source_data)
+    original = _exif_thumbnail_for_regeneration(source_data)
 
     if original is None:
         return

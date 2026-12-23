@@ -1090,11 +1090,14 @@ class DependentThumbnailMPFTests(unittest.TestCase):
         self.assertEqual(_snapshot_source(gopro), before_gopro)
 
         dji_plan = location.build_plan("apply", "create", [str(dji)], cfg)
-        dji_res = location.execute_location(
-            dji_plan, cancelled=lambda: False, progress=lambda *a: None, finished=lambda r: None,
-        )[0]
-        self.assertFalse(dji_res["ok"])
-        self.assertFalse(Path(dji_res["output"]).exists())
+        dji_entry = dji_plan["entries"][0]
+        self.assertEqual(dji_entry["status"], "error")
+        self.assertIsNone(dji_entry.get("target"))
+        self.assertIn("Unsupported auxiliary image attributes", dji_entry["error"])
+        with self.assertRaisesRegex(ValueError, "Unsupported auxiliary image attributes"):
+            location.execute_location(
+                dji_plan, cancelled=lambda: False, progress=lambda *a: None, finished=lambda r: None,
+            )
         self.assertEqual(_snapshot_source(dji), before_dji)
 
 

@@ -905,9 +905,30 @@ def main():
                      and args[3] == signature_format and args[4] in ("-", "TGA:-"))
         hinted = args == ["-regard-warnings", "+ping", "-format", "%m %w %h\\n", "TGA:-"]
         compression = hinted or args == ["-regard-warnings", "+ping", "-format", "%m %w %h\\n", "-"]
+        compression = compression or (
+            len(args) == 5
+            and args[:3] == ["-regard-warnings", "+ping", "-format"]
+            and args[3].replace(chr(92) + "n", chr(10))
+                == "%m %w %h %n" + chr(10)
+            and args[4] == "-"
+        )
         formatted = signature or compression or args == ["-regard-warnings", "+ping", "-format", "%m\\n", "-"]
         limit = 8388608 if signature else (8388608 if compression and "real_resize" in plan else (65536 if compression else 4096))
-        if (len(args) == 4 and args[:3] == ['-ping', '-format', web_color_input_format]
+        expanded = (
+            len(args) == 5
+            and args[:3] == ["-regard-warnings", "-ping", "-format"]
+            and args[3].replace("\\n", "\n") == "%m|%w|%h|%n|%[orientation]\n"
+            and args[4] == "-"
+        )
+        if expanded:
+            fixture_path = owned(os.readlink("/proc/self/fd/0"))
+            if fixture_path.stat().st_size > 8388608:
+                raise ValueError("expanded observation exceeds test fixture bounds")
+            limit = 8388608
+            payload = sys.stdin.buffer.read(limit + 1)
+            image_format = args[3]
+            formatted = True
+        elif (len(args) == 4 and args[:3] == ['-ping', '-format', web_color_input_format]
                 and args[3] == '-'):
             payload = sys.stdin.buffer.read(limit + 1)
             image_format = web_color_input_format
@@ -924,11 +945,11 @@ def main():
             image_format = image_records_format
         elif formatted:
             payload = sys.stdin.buffer.read(limit + 1)
-            image_format = args[3] if signature else ("%m %w %h\\n" if compression else "%m\\n")
+            image_format = args[3] if signature or compression else ("%m %w %h\\n" if compression else "%m\\n")
         elif len(args) == 4 and args[:3] == ["-regard-warnings", "+ping", "--"]:
             payload = owned(args[3]).read_bytes()
         else:
-            raise ValueError("unconfigured external command: identify")
+            raise ValueError("unconfigured external command: identify " + repr(args))
         if len(payload) > limit:
             raise ValueError("validation fixture too large")
         executable = shutil.which("magick", path=os.defpath)

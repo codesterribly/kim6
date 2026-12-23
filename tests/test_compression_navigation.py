@@ -66,52 +66,6 @@ def drive_compression_dialogs():
                     QTimer.singleShot(15, operate)
                     return
 
-                needs_preview = step in ('create', 'apply changes') or (
-                    step == 'back' and len(scenario['steps']) == 4
-                )
-                if not settings and needs_preview:
-                    canvases = dialog.findChildren(ImageCanvas)
-                    table = dialog.findChild(QTableWidget)
-
-                    if table is not None:
-                        for row in range(table.rowCount()):
-                            item = table.item(row, 2)
-
-                            if (
-                                item is not None
-                                and item.text() == 'Blocked'
-                            ):
-                                raise AssertionError(
-                                    'Review preview blocked: '
-                                    + item.toolTip()
-                                )
-
-                    worker = getattr(
-                        dialog, 'preview_worker', None
-                    )
-
-                    preview_ready = bool(canvases) and all(
-                        not canvas.image.isNull()
-                        for canvas in canvases
-                    )
-
-                    if (
-                        not button('apply changes').isEnabled()
-                        or not preview_ready
-                    ):
-                        if worker is None:
-                            messages = [
-                                getattr(canvas, 'message', '')
-                                for canvas in canvases
-                            ]
-
-                            raise AssertionError(
-                                'Preview incomplete without active worker: '
-                                + repr(messages)
-                            )
-
-                        QTimer.singleShot(15, operate)
-                        return
                 calls = config.with_name('calls.jsonl').read_text().splitlines()
                 assert not any(is_publication_encode(json.loads(line)) for line in calls)
                 table = dialog.findChild(QTableWidget)
@@ -161,9 +115,15 @@ def drive_compression_dialogs():
                         'change': change.text().replace('&', '') if change else '',
                         'icons': all(not widget.icon().isNull() for widget in (back, apply, cancel)),
                         'back_on_left': back.geometry().left() < apply.parentWidget().geometry().left(),
+                        'table_height': table.height(),
+                        'table_minimum': table.minimumHeight(),
+                        'canvas_minimum': max(
+                            (c.minimumHeight() for c in dialog.findChildren(ImageCanvas)),
+                            default=0,
+                        ),
                         'height': dialog.height(),
-                        'preview_height': max(canvas.height() for canvas in dialog.findChildren(ImageCanvas)),
-                        'preview_ready': all(not canvas.image.isNull() for canvas in dialog.findChildren(ImageCanvas)),
+                        'preview_count': len(dialog.findChildren(ImageCanvas)),
+                        'table_height': table.height(),
                     })
                     if step == 'directory':
                         chooser = QFileDialog.getExistingDirectory
@@ -296,9 +256,9 @@ class CompressionNavigationTests(unittest.TestCase):
         self.assertFalse(result.outputs)
         heading = screens[0]
         self.assertEqual(heading['tabs'], [
-            'JPEG (1 image)', 'PNG (2 images)', 'WebP (1 image)', 'AVIF (1 image)',
+            'All (5)', 'JPEG (1)', 'PNG (2)', 'WebP (1)', 'AVIF (1)',
         ])
-        self.assertEqual(heading['review'], 'Review Changes')
+        self.assertEqual(heading['review'], 'Review Changes…')
         self.assertTrue(heading['icons'])
         self.assertIn('5 eligible images', screens[1]['labels'])
         self.assertEqual(screens[1]['columns'], ['Original', 'Planned', 'Status'])
@@ -315,19 +275,19 @@ class CompressionNavigationTests(unittest.TestCase):
         self.workspace.use_real_compression()
         result, screens = self.run_cycle(['settings', 'back', 'settings', 'apply changes'])
         self.assertIn('1 eligible image', screens[1]['labels'])
-        self.assertLess(screens[1]['height'] - screens[1]['preview_height'], 410)
-        self.assertTrue(screens[1]['preview_ready'])
-        self.assertTrue(screens[-1]['preview_ready'])
-        [preview] = [call for call in result.calls
-                     if call['tool'] == 'magick' and not is_publication_encode(call)]
-        self.assertEqual(preview['argv'][preview['argv'].index('-quality') + 1], '47')
-        self.assertIn('None', preview['argv'])
-        self.assertIn('jpeg:optimize-coding=true', preview['argv'])
+        self.assertEqual(screens[1]['preview_count'], 0)
+        self.assertEqual(screens[-1]['preview_count'], 0)
+        self.assertGreater(screens[1]['table_height'], 150)
+        self.assertFalse([call for call in result.calls
+                          if call['tool'] == 'magick' and not is_publication_encode(call)])
         self.assertFalse(list(self.workspace.root.rglob('compress-previews')))
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(set(result.outputs), {'input/photo 雪_compressed.jpg'})
-        # Artifact reuse avoids a duplicate encode when the verified preview artifact matches.
-        self.assertFalse([call for call in result.calls if is_publication_encode(call)])
+        [encode] = [call for call in result.calls if is_publication_encode(call)]
+        self.assertEqual(encode['argv'][encode['argv'].index('-quality') + 1], '47')
+        self.assertIn('None', encode['argv'])
+        self.assertIn('jpeg:optimize-coding=true', encode['argv'])
+
 
 
     def test_unviewed_images_can_be_approved_and_encoded(self):

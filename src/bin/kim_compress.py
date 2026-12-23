@@ -25,7 +25,11 @@ import stat
 import sys
 import tempfile
 
-from kim_diagnostics import has_display, require_action_dependencies
+from kim_diagnostics import (
+    has_display,
+    require_action_dependencies,
+    show_action_error,
+)
 from kim_compress_artifact import ArtifactCache, CompressionOptions
 from kim_compress_core import (
     CompressionBatchResult,
@@ -73,22 +77,7 @@ def _translator():
 
 
 def _show_error(title: str, message: str) -> None:
-    if not has_display():
-        print(f"{title}: {message}", file=sys.stderr)
-        return
-    from PySide6.QtCore import Qt
-    from PySide6.QtWidgets import QApplication, QMessageBox
-
-    _app = QApplication.instance() or QApplication(sys.argv[:1])
-    if _kimng_gui_trace_started is not None:
-        from kim_trace_qt import install_gui_trace
-        install_gui_trace(_app, _kimng_gui_trace_started)
-    box = QMessageBox()
-    box.setWindowTitle(title)
-    box.setIcon(QMessageBox.Critical)
-    box.setTextFormat(Qt.PlainText)
-    box.setText(message)
-    box.exec()
+    show_action_error(title, message, plain_text=True)
 
 
 def _check_required_tools(*, interactive: bool) -> str | None:

@@ -5,6 +5,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+import time
 import unittest
 from unittest.mock import patch
 
@@ -32,7 +33,7 @@ orig_review_exec = ui.RotateReviewDialog.exec
 
 def batch_exec(dialog):
     def click():
-        if dialog.pending:
+        if dialog.queue or dialog.tasks:
             ui.QTimer.singleShot(10, click)
             return
         if options.get('destination'):
@@ -57,15 +58,35 @@ def batch_exec(dialog):
     return orig_batch_exec(dialog)
 
 def review_exec(dialog):
+    rows = []
+    requested = set()
+
     def click():
-        rows = [{'source': item['source'], 'target': item['target'],
-                 'name': Path(item['target']).name if item.get('target') else 'Blocked',
-                 'directory': str(Path(item['target']).parent) if item.get('target') else str(Path(item['source']).parent),
-                 'original_colour': item['original'].pixelColor(0, 0).name()
-                     if item.get('original') is not None and not item['original'].isNull() else None,
-                 'result_colour': item['result'].pixelColor(0, 0).name()
-                     if item.get('result') is not None and not item['result'].isNull() else None}
-                for item in dialog.review_rows]
+        if len(rows) < len(dialog.review_rows):
+            item = dialog.review_rows[len(rows)]
+            source = item['source']
+            if not item.get('error') and not item.get('collision_skip'):
+                if source not in requested:
+                    requested.add(source)
+                    dialog.table.selectRow(len(rows))
+                    dialog.review_preview.request(item)
+                pair = next((value for key, value in dialog.review_preview.cache.items()
+                             if key[0] == source), None)
+                if pair is None:
+                    ui.QTimer.singleShot(10, click)
+                    return
+                original, planned = pair
+            else:
+                original = planned = None
+            rows.append({'source': source, 'target': item['target'],
+                         'name': Path(item['target']).name if item.get('target') else 'Blocked',
+                         'directory': str(Path(item['target']).parent) if item.get('target') else str(Path(source).parent),
+                         'original_colour': original.pixelColor(0, 0).name()
+                             if original is not None and not original.isNull() else None,
+                         'result_colour': planned.pixelColor(0, 0).name()
+                             if planned is not None and not planned.isNull() else None})
+            ui.QTimer.singleShot(0, click)
+            return
         (root / 'flip-reviewed.json').write_text(json.dumps(rows))
         if options.get('cancel') or not dialog.apply_button.isEnabled():
             dialog.reject()
@@ -95,9 +116,10 @@ import kim_image_encoding_real as actual
 
 root = Path(__file__).parent
 options = json.loads((root / 'flip-test-options.json').read_text())
-execute = actual.execute_reviewed_image_batch
+execute = actual._execute_validated_image_batch
 
-def run(plan, *, expected_request, progress=None, item_finished=None, cancelled=None):
+def run(validated, *, progress=None, item_finished=None, cancelled=None):
+    plan = validated.plan
     def report(index, total, source, stage):
         if options.get('late_collision') and stage == 'Publishing approved output':
             Path(plan['entries'][index - 1]['target']).write_bytes(b'late collision; preserve me')
@@ -110,15 +132,13 @@ def run(plan, *, expected_request, progress=None, item_finished=None, cancelled=
                     and (root / 'progress-state').exists()))
 
     return execute(
-        plan,
-        expected_request=expected_request,
+        validated,
         progress=report,
         item_finished=item_finished,
         cancelled=stopped,
     )
 
-actual.execute_reviewed_image_batch = run
-execute_reviewed_image_batch = run
+actual._execute_validated_image_batch = run
 if __name__ == '__main__':
     sys.exit(actual.main(sys.argv[1:]))
 ''')
@@ -350,8 +370,12 @@ class FlipReviewContractTests(unittest.TestCase):
 
         def review(window):
             self.assertFalse(window.apply.isEnabled())
-            while window.pending:
-                window.load_next()
+            deadline = time.monotonic() + 5
+            while (window.queue or window.tasks) and time.monotonic() < deadline:
+                self.app.processEvents()
+                time.sleep(0.01)
+            self.assertFalse(window.queue)
+            self.assertFalse(window.tasks)
             self.assertTrue(window.apply.isEnabled())
             self.assertEqual('Review Changes…', window.apply.text())
             directory = window.findChild(self.ui.QLineEdit)
@@ -368,6 +392,7 @@ class FlipReviewContractTests(unittest.TestCase):
             self.assertEqual(str(target), plan['entries'][0]['target'])
             directory.setText('')
             self.assertTrue(window.apply.isEnabled())
+            window.reject()
             return self.ui.QDialog.Rejected
 
         with patch.object(self.ui.FlipBatchDialog, 'exec', review):

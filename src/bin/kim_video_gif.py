@@ -26,7 +26,6 @@ from kim_video_frames import (
     validate_output_filename,
 )
 
-from kim_video_contactsheet import contact_probe
 from kim_video_process import protected_video_command
 from kim_video_process import encode_with_progress
 from kim_video_workflow import check_source
@@ -710,6 +709,8 @@ def cli(arguments=None):
     destination = preferred_destination_from_settings(
         validate=False
     )
+
+    from kim_video_contactsheet import contact_probe
 
     inspected = inspect_video_batch(
         sources, contact_probe, {}, graphical

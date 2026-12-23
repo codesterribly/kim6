@@ -5543,25 +5543,24 @@ def runtime_diagnostics(configuration, cache_root):
         "Backend availability, not a guarantee of safe conversion.",
     ))
 
-    listing = diagnostic_command(
-        "magick",
-        ["-list", "format"],
-        timeout=8,
-    )
+    try:
+        from kim_image_encoding import (
+            conversion_coder_supported,
+            magick_format_registry,
+        )
 
-    if listing is None:
+        registry = magick_format_registry(timeout=8)
+    except Exception as error:
+        if type(error).__name__ == "ProcessCancelled":
+            raise
+        registry = None
+
+    if registry is None:
         lines.append(
             "ImageMagick format registry unavailable."
         )
     else:
         try:
-            from kim_image_encoding import (
-                FormatRegistry,
-                conversion_coder_supported,
-            )
-
-            registry = FormatRegistry.parse(listing)
-
             for coder in (
                 "JPEG", "PNG", "WEBP", "AVIF", "HEIC",
                 "TIFF", "GIF", "BMP", "JXL", "SVG",

@@ -4,7 +4,7 @@
 from kim_settings_file import execution_trace_origin
 _kimng_gui_trace_started = execution_trace_origin()
 
-from kim_dialog_buttons import style_button, style_button_box
+from kim_dialog_buttons import style_button, style_button_box, tint_button_icon
 import copy
 import os
 import re
@@ -56,10 +56,11 @@ from kim_ui import CaptureDateInput, CaptureDateOptions, CaptureAdjustment, Rota
 class ExamplePreviewWorker(QThread):
     stage_changed = Signal(str)
 
-    def __init__(self, recipe, sample, index, generation, parent, checked_inputs=None):
+    def __init__(self, recipe, sample, index, generation, parent, checked_inputs=None, validation_error=None):
         super().__init__(parent)
         self.recipe, self.sample, self.index = copy.deepcopy(recipe), sample, index
         self.generation, self.row = generation, None
+        self.validation_error = validation_error
         # Workers own their cache copies; never share mutable Qt worker state.
         self.checked_inputs = copy.deepcopy(checked_inputs or {})
 
@@ -69,12 +70,17 @@ class ExamplePreviewWorker(QThread):
         from kim_recipe_image import checked_input_headers
         try:
             with inspection_context(self.stage_changed.emit,self.isInterruptionRequested), checked_input_headers(self.checked_inputs):
-                self.row = preview(
-                    self.recipe,
-                    [self.sample],
-                    start_index=self.index,
-                    number_collisions=True
-                )[0]
+                if self.validation_error:
+                    from kim_recipe_image import ImageHandler
+                    properties = ImageHandler().source_properties(self.sample)
+                    self.row = PreviewRow(str(self.sample), media='image',
+                                          properties=properties,
+                                          problems=[self.validation_error])
+                else:
+                    self.row = preview(
+                        self.recipe, [self.sample], start_index=self.index,
+                        number_collisions=True
+                    )[0]
         except Exception as exc:
             self.row = PreviewRow(str(self.sample),problems=[str(exc)])
 
@@ -1056,6 +1062,11 @@ class RecipeWidget(QWidget):
         # 2. Native QTabWidget with Operations, Parameters, and Preview tabs.
         self.workspace_tabs = QTabWidget()
         controls.addWidget(self.workspace_tabs, 1)
+        self.validation_message = QLabel()
+        self.validation_message.setTextFormat(Qt.PlainText)
+        self.validation_message.setWordWrap(True)
+        self.validation_message.hide()
+        controls.addWidget(self.validation_message)
 
         # --- Tab 0: Operations ---
         operations_tab = QWidget()
@@ -1403,6 +1414,20 @@ class RecipeWidget(QWidget):
         self.edit_splitter.splitterMoved.connect(
             self.save_step_settings_sizes
         )
+
+        icon_roles = {
+            "New Recipe": "positive",
+            "New Folder": "positive",
+            "Save Recipe": "positive",
+            "Add Operation…": "positive",
+            "Remove": "negative",
+            "Reset to Defaults": "neutral",
+            "Choose…": "neutral",
+        }
+        for button in self.findChildren(QPushButton):
+            role = icon_roles.get(button.text().replace("&", ""))
+            if role:
+                tint_button_icon(button, role)
 
     def save_panel_sizes(self, *_):
         self.panel_settings.setValue(
@@ -3319,6 +3344,8 @@ class RecipeWidget(QWidget):
         self.update_preview()
 
     def changed(self, *args):
+        if hasattr(self, 'validation_message'):
+            self.validation_message.hide()
         if not self.loading and self.recipe and not self.immutable:
             self.recipe['name'] = self.name.text()
             self.recipe['description'] = self.description.toPlainText()
@@ -4881,6 +4908,16 @@ class RecipeWidget(QWidget):
             self._preview_expected_snapshot = None
             self.status.setText(str(exc))
             self.show_preview_fields(fields + [('Validation problem', str(exc)), ('Originals', 'Not being changed')])
+            if sample and isinstance(exc, RecipeError):
+                self._preview_expected_snapshot = copy.deepcopy(self.recipe)
+                worker = ExamplePreviewWorker(
+                    self.recipe, sample, self.files.index(sample) + 1 if sample in self.files else 1,
+                    self.preview_generation, self, checked_inputs=self.checked_inputs,
+                    validation_error=str(exc),
+                )
+                self.preview_worker = worker
+                worker.finished.connect(self.preview_finished)
+                worker.start()
 
     def preview_stage(self, message):
         worker = self.sender()
@@ -4923,7 +4960,8 @@ class RecipeWidget(QWidget):
         self.status.setText('Preview cancelled. Change a step or example image to retry.')
 
     def error(self, exc):
-        QMessageBox.warning(self, 'Recipes', str(exc))
+        self.validation_message.setText(str(exc))
+        self.validation_message.show()
 
     def load_photos_and_run(self, files=None):
         is_dev_draft = (
@@ -5125,21 +5163,21 @@ def make_editor_dialog(parent=None, from_run=False, files=(), recipe=None, repai
     # Keep the original image selection separate from the example-image dropdown
     # used only for preview, while keeping footer buttons synced if selection changes.
     dialog.choose_other_button = QPushButton('Choose other images && run…')
-    style_button(dialog.choose_other_button, 'review')
+    style_button(dialog.choose_other_button, 'review', workflow_colors=True)
     dialog.choose_other_button.clicked.connect(
         lambda checked=False: widget.load_photos_and_run()
     )
     buttons.addWidget(dialog.choose_other_button)
 
     dialog.run_selected_button = QPushButton()
-    style_button(dialog.run_selected_button, 'apply')
+    style_button(dialog.run_selected_button, 'apply', workflow_colors=True)
     dialog.run_selected_button.clicked.connect(
         lambda checked=False: widget.load_photos_and_run(list(widget.files))
     )
     buttons.addWidget(dialog.run_selected_button)
 
     dialog.choose_images_button = QPushButton('Choose images && run…')
-    style_button(dialog.choose_images_button, 'apply')
+    style_button(dialog.choose_images_button, 'apply', workflow_colors=True)
     dialog.choose_images_button.clicked.connect(
         lambda checked=False: widget.load_photos_and_run()
     )
@@ -5147,7 +5185,7 @@ def make_editor_dialog(parent=None, from_run=False, files=(), recipe=None, repai
 
     if from_run:
         cancel = QPushButton('Cancel')
-        style_button(cancel, 'cancel')
+        style_button(cancel, 'cancel', workflow_colors=True)
         cancel.clicked.connect(dialog.reject)
         dialog.cancel_button = cancel
         buttons.addWidget(cancel)
@@ -5168,7 +5206,7 @@ def make_editor_dialog(parent=None, from_run=False, files=(), recipe=None, repai
 
     if not from_run:
         close = QPushButton('Close')
-        style_button(close, 'cancel')
+        style_button(close, 'cancel', workflow_colors=True)
         close.clicked.connect(dialog.accept)
         buttons.addWidget(close)
 

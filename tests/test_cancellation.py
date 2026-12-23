@@ -1,6 +1,8 @@
 """K14: cancellation gates across direct Python execution boundaries."""
 from pathlib import Path
 import sys
+import os
+from unittest.mock import patch
 import unittest
 from support import Workspace
 
@@ -138,6 +140,7 @@ class CancellationTests(unittest.TestCase):
         self.assertFalse(target_b.exists())
 
 
+    @patch.dict(os.environ, {"KIMNG_BATCH_WORKERS": "1"})
     def test_cancellation_at_reviewed_batch_boundaries(self):
         # Python executors receive a single cancellation predicate. Exercise
         # each real progress boundary instead of duplicating shell bus states.

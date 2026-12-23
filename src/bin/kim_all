@@ -340,6 +340,13 @@ main() {
       export KIMNG_TRACE=1
       main "$@"
       ;;
+    --json)
+      [[ $# -ge 1 ]] || die "Usage: kim_all --json <version|actions|doctor|config|capabilities|inspect|plan> [arguments...]"
+      python3 -B "$DISPATCHER_DIR/kim_cli.py" --json "$@"
+      ;;
+    --version|version|actions|doctor|config|capabilities|inspect|plan)
+      python3 -B "$DISPATCHER_DIR/kim_cli.py" "$cmd" "$@"
+      ;;
     crop|overlay)    python3 "$DISPATCHER_DIR/kim_image_ops_dialog.py" "$cmd" "$@" ;;
     pdf-pages)       python3 "$DISPATCHER_DIR/kim_pdf_pages.py" "$@" ;;
     pdf-extract)     python3 "$DISPATCHER_DIR/kim_pdf_extract.py" "$@" ;;
@@ -373,7 +380,7 @@ main() {
     license)         action_license "$@" ;;
     manual)          action_manual "$@" ;;
     help|-h|--help)  usage ;;
-    *) die "Unknown command: $cmd" ;;
+    *) echo "Unknown command: $cmd" >&2; exit 1 ;;
   esac
 }
 

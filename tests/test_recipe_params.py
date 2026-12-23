@@ -887,9 +887,11 @@ class RecipeParameterResolutionTests(unittest.TestCase):
     def test_23_ordinary_confirmation_snapshot_resilience_and_disabled_steps(self):
         from kim_recipe_run import confirmation_snapshot
 
-        rec = core.builtins()[0]
-        rec['steps'][3]['quality'] = None  # enabled image.convert -> invalid JPEG setting
-        rec['steps'][6]['enabled'] = True  # enabled metadata.copyright_notice -> valid setting
+        rec = base_recipe([
+            {'op': 'image.convert', 'format': 'jpeg', 'quality': None},
+            {'op': 'metadata.creator', 'enabled': False},
+            {'op': 'metadata.copyright_notice', 'enabled': True},
+        ])
         with patch.dict(
             os.environ,
             {
@@ -902,9 +904,9 @@ class RecipeParameterResolutionTests(unittest.TestCase):
             self.assertIsNotNone(err)
             self.assertIn('Correct Settings', err)
             # Other enabled field still resolved despite earlier error.
-            self.assertEqual(snap['steps'][6]['value'], 'Active Notice 2026')
+            self.assertEqual(snap['steps'][2]['value'], 'Active Notice 2026')
             # Disabled step still resolved for presentation.
-            self.assertEqual(snap['steps'][5]['value'], 'Disabled Presentation Artist')
+            self.assertEqual(snap['steps'][1]['value'], 'Disabled Presentation Artist')
 
     # 24. Effective constraints inherit from bound operations and intersect across fields.
     def test_24_effective_constraints_inherit_and_intersect(self):

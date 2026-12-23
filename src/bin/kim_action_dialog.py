@@ -19,8 +19,7 @@ from PySide6.QtGui import QPixmap, QTransform
 from kim_recipe_image import copyright_settings
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import (
-    QScrollArea,
-    QDoubleSpinBox, QFrame, QButtonGroup, QRadioButton
+    QButtonGroup, QRadioButton
 )
 
 
@@ -1399,6 +1398,7 @@ class ActionDialog(QDialog):
         )
         self.compress_table.setIconSize(QSize(84,64))
         header=self.compress_table.horizontalHeader()
+        header.setSortIndicator(-1, Qt.AscendingOrder)
         header.setSectionResizeMode(0,QHeaderView.Stretch)
         header.setSectionResizeMode(1,QHeaderView.Fixed)
         header.setSectionResizeMode(2,QHeaderView.Fixed)
@@ -1976,6 +1976,7 @@ class ActionDialog(QDialog):
                 status == 'Skipped',
             )
 
+        self.compress_table.horizontalHeader().setSortIndicator(-1, Qt.AscendingOrder)
         self.compress_table.setSortingEnabled(
             inspected and self.kind == 'compress'
         )
@@ -3109,26 +3110,6 @@ def _shared_transform_update_output_controls(self):
     self.update_state()
 
 
-class _TransformFilenameLabel(QLabel):
-    """Display a filename without forcing the dialog wider."""
-
-    def __init__(self, filename, parent=None):
-        super().__init__(parent)
-        self._filename = str(filename)
-        self.setToolTip(self._filename)
-        self.setMinimumWidth(0)
-        self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
-        self.setText(self._filename)
-
-    def resizeEvent(self, event):
-        super().resizeEvent(event)
-        self.setText(self.fontMetrics().elidedText(
-            self._filename,
-            Qt.ElideMiddle,
-            max(0, self.contentsRect().width()),
-        ))
-
-
 def _build_transform_review_plan(self, operation):
     import os
     from kim_jpeg_lossless import plan_lossless_transform, verify_rotate_plan
@@ -3376,59 +3357,6 @@ def _build_transform_review_plan(self, operation):
         return None, review_rows, errors
 
     return plan, review_rows, errors
-
-
-def _update_transform_state(self, selected_action):
-    if not hasattr(self, 'apply') or getattr(self, '_setting_all_modes', False):
-        return
-
-    _resolved, dest_error = self.validate_destination()
-
-    if self.pending or getattr(self, "_transform_tasks", {}):
-        completed = (len(self.rows) - len(self.pending)
-                     - len(self._transform_tasks))
-        self.apply.setEnabled(False)
-        self.status.setText(
-            f'Inspecting images: {completed} of {len(self.rows)}'
-            + (' — invalid destination' if dest_error else '')
-        )
-        return
-
-    active = [
-        row for row in self.rows
-        if selected_action(row) != 'SKIP'
-    ]
-    skipped_count = len(self.rows) - len(active)
-    blocked_rows = [
-        row for row in active
-        if row.get('method') == 'blocked'
-    ]
-    ready_rows = [
-        row for row in active
-        if row.get('method') != 'blocked'
-    ]
-    preview_failed = [
-        row for row in ready_rows
-        if row['error'] or row['result_error']
-    ]
-
-    self.apply.setEnabled(
-        bool(ready_rows)
-        and dest_error is None
-    )
-
-    parts = [f'{len(ready_rows)} Ready']
-    if skipped_count:
-        parts.append(f'{skipped_count} Skipped')
-    if blocked_rows:
-        parts.append(f'{len(blocked_rows)} Blocked')
-    summary = '; '.join(parts) + '.'
-    if preview_failed:
-        noun = 'preview' if len(preview_failed) == 1 else 'previews'
-        summary += f' {len(preview_failed)} {noun} unavailable.'
-    if dest_error:
-        summary += ' Invalid destination.'
-    self.status.setText(summary)
 
 
 def _validate_transform_preview_sources(self, selected_action):
@@ -4162,7 +4090,7 @@ def run_rotate_batch_workflow(preset, files, *, destination='', naming=None):
 
 
 class FlipBatchDialog(VirtualTransformSettings, QDialog):
-    CHOICES = (('Flip', 'flip'), ('Flop', 'flop'), ('Skip', 'SKIP'))
+    CHOICES = (('Flip Vertically', 'flip'), ('Flop Horizontally', 'flop'), ('Skip', 'SKIP'))
 
     def __init__(self, files, preset, candidates=None, *, destination='', naming=None):
         if preset not in ('flip', 'flop') or not files:

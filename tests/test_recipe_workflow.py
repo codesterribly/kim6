@@ -16,18 +16,26 @@ import kim_recipe_core as core
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def user_library(recipes=(), folders=()):
+    return core.RecipeLibrary(
+        [dict(r, dolphin_shortcut=r.get('dolphin_shortcut', False)) for r in recipes],
+        [dict(f, parent_id=f.get('parent_id')) for f in folders],
+    )
+
+
 class RecipeFolderTests(unittest.TestCase):
     def test_legacy_library_empty_folders_moves_and_stable_ids(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp)/'recipes.json'; original = base.recipe()
-            path.write_text(json.dumps([original]))
+            original['dolphin_shortcut'] = False
+            path.write_text(json.dumps({'schema': core.LIBRARY_SCHEMA, 'recipes': [original], 'folders': []}))
             library = core.read_library(path)
             portfolio = library.create_folder('Portfolio')
             empty = library.create_folder('Empty Folder')
             library.move_recipe(original['id'], portfolio)
             core.save_library(library, path)
             payload = json.loads(path.read_text())
-            self.assertEqual(payload['schema'], 3)
+            self.assertEqual(payload['schema'], core.LIBRARY_SCHEMA)
             self.assertEqual(len(payload['folders']), 2)
             library = core.read_library(path)
             library.rename_folder(portfolio, 'Portfolio Renamed')
@@ -58,7 +66,7 @@ class RecipeFolderTests(unittest.TestCase):
             first = base.recipe(); first['name'] = 'Same Name'
             second = base.recipe(); second.update(id='second', name='Same Name')
             second['steps'][0]['pattern'] = '{stem}_second'
-            core.save_library(core.RecipeLibrary([first, second]))
+            core.save_library(user_library([first, second]))
             self.assertEqual(core.lookup_recipe('second')['steps'][0]['pattern'], '{stem}_second')
             with self.assertRaises(core.RecipeError): core.lookup_recipe('Same Name')
             with self.assertRaises(core.RecipeError): core.lookup_recipe('../recipes.json')
@@ -77,7 +85,7 @@ class RecipeMenuTests(unittest.TestCase):
         self.assertEqual(parser['Desktop Action 999RecipeEditor']['Exec'], 'python3 kim_recipe_core.py --editor -- %F')
         self.assertEqual(len(parser.sections()), 3)
         with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {'XDG_CONFIG_HOME': tmp}):
-            core.save_library(core.RecipeLibrary([base.recipe()]))
+            core.save_library(user_library([base.recipe()]))
             self.assertEqual(list(Path(tmp).rglob('*.desktop')), [])
 
     def test_generic_cli_preserves_verbatim_files_and_boundary(self):
@@ -87,20 +95,20 @@ class RecipeMenuTests(unittest.TestCase):
         launcher = types.ModuleType('kim_recipe_run')
         from unittest.mock import Mock
         launcher.launch_run = Mock(return_value=0)
-        with patch.dict(sys.modules, {'kim_recipe_run': launcher}), patch.object(sys, 'argv', ['kim_recipe_core.py', '--choose', '--', *paths]):
+        with patch.dict(sys.modules, {'kim_recipe_run': launcher}), patch('kim_recipe_core.recipe_image_selection', side_effect=lambda files: files), patch.object(sys, 'argv', ['kim_recipe_core.py', '--choose', '--', *paths]):
             self.assertEqual(core.main(), 0)
         launcher.launch_run.assert_called_once_with(None, paths)
 
     def test_grouped_library_has_stable_ids_sorted_names_and_empty_folders(self):
         a = base.recipe(); a.update(id='a', name='same', folder='z')
         b = base.recipe(); b.update(id='b', name='Same', folder='a')
-        library = core.RecipeLibrary([a, b], [{'id': 'z', 'name': 'Zoo'}, {'id': 'a', 'name': 'alpha'}, {'id': 'empty', 'name': 'Empty'}])
+        library = user_library([a, b], [{'id': 'z', 'name': 'Zoo'}, {'id': 'a', 'name': 'alpha'}, {'id': 'empty', 'name': 'Empty'}])
         groups = core.library_groups(library)
-        self.assertEqual([g[1] for g in groups], ['Built-In', 'Root', 'alpha', 'Empty', 'Zoo', 'Unfiled'])
-        self.assertEqual(groups[2][2][0]['id'], 'b')
+        self.assertEqual([g[1] for g in groups], ['Built-ins / Common', 'Built-ins / Adventure', 'Built-ins / Asset Management', 'User / Unfiled', 'User / alpha', 'User / Empty', 'User / Zoo'])
+        self.assertEqual(groups[4][2][0]['id'], 'b')
         library.rename_folder('a', 'renamed')
         self.assertEqual(b['folder'], 'a')
-        self.assertEqual(core.library_groups(core.RecipeLibrary())[0][2][0]['id'], 'web-export')
+        self.assertEqual({r['id'] for g in core.library_groups(core.RecipeLibrary()) for r in g[2]}, {r['id'] for r in core.builtins()})
 
 
 WAIT = '''
@@ -115,7 +123,16 @@ def settle(dialog):
 
 
 class WorkflowGuiTests(unittest.TestCase):
-    run_gui = base.RecipeGuiTests.run_gui
+    def run_gui(self, code):
+        prefix = '''
+from kim_recipe_core import RecipeLibrary as _Library
+def user_library(recipes=(), folders=()):
+    return _Library(
+        [dict(r, dolphin_shortcut=r.get('dolphin_shortcut', False)) for r in recipes],
+        [dict(f, parent_id=f.get('parent_id')) for f in folders],
+    )
+'''
+        return base.RecipeGuiTests.run_gui(self, prefix + code)
 
     def test_generic_selector_search_stable_ids_and_editor_round_trips(self):
         self.run_gui('''
@@ -128,11 +145,11 @@ app = QApplication([])
 ''' + WAIT + '''
 a = builtins()[0]; a.update(id='a', name='Same', folder='alpha')
 b = builtins()[0]; b.update(id='b', name='Same')
-save_library(RecipeLibrary([b, a], [{'id': 'alpha', 'name': 'Alpha'}, {'id': 'empty', 'name': 'Empty'}]))
+save_library(user_library([b, a], [{'id': 'alpha', 'name': 'Alpha'}, {'id': 'empty', 'name': 'Empty'}]))
 def preview(recipe, files, chosen, start_index):
-    return [PreviewRow(files[0], '/planned/' + recipe['id'] + str(start_index) + '.jpg', 'image', 'jpeg')]
+    return PreviewRow(files[0], '/planned/' + recipe['id'] + str(start_index) + '.jpg', 'image', 'jpeg')
 files = ['/Dolphin/photo $one.jpg', '/Dolphin/photo two.jpg']
-with patch('kim_recipe_run.approve_rows', return_value=('reviewed',)), patch('kim_recipe_run.preview', side_effect=preview), patch('kim_recipe_run.execute') as execute:
+with patch('kim_recipe_run.approve_rows', return_value=('reviewed',)), patch('kim_recipe_core.inspect_review_source', side_effect=lambda recipe, source, chosen, **kw: (preview(recipe, [source], chosen, kw.get('index', 0)), False)), patch('kim_recipe_run.RecipeWorker') as execute:
     w = RunRecipeDialog(None, files)
     assert w.selected_id is None and w.selector.currentIndex() == -1
     assert w.preflight_worker is None and not w.run_button.isEnabled()
@@ -142,12 +159,12 @@ with patch('kim_recipe_run.approve_rows', return_value=('reviewed',)), patch('ki
     w.selector.setCurrentIndex(w.selector.findData('a')); settle(w)
     assert w.recipe['id'] == 'a' and w.run_button.isEnabled()
     w.inputs.setCurrentItem(w.inputs.topLevelItem(1))
-    selected_preview = w.inputs.currentItem()
-    chosen = w.chosen = '/previous-context'
+    selected_preview = w.inputs.source_index(w.inputs.currentItem())
+    chosen = w.chosen
     def save_new(dialog):
         editor = dialog.widget
         assert editor.from_run
-        editor.load_photos_and_run(); assert editor.run_dialog is None
+        editor.load_photos_and_run([]); assert editor.run_dialog is None
         editor.new(); new_id = editor.recipe['id']
         assert not any(r['id'] == new_id for r in load_library().recipes)
         editor.name.setText('New saved'); editor.changed()
@@ -158,7 +175,7 @@ with patch('kim_recipe_run.approve_rows', return_value=('reviewed',)), patch('ki
     settle(w)
     new_id = w.selected_id
     assert w.recipe['name'] == 'New saved' and w.recipe['folder'] == 'alpha'
-    assert w.files == files and w.inputs.currentItem() is selected_preview and w.chosen == chosen
+    assert w.files == files and w.inputs.source_index(w.inputs.currentItem()) == selected_preview and w.chosen == chosen, (w.files, w.inputs.source_index(w.inputs.currentItem()), selected_preview, w.chosen, chosen)
     def cancel_draft(dialog):
         dialog.widget.duplicate()
         assert dialog.widget.saved_new_recipe_id is None
@@ -167,7 +184,7 @@ with patch('kim_recipe_run.approve_rows', return_value=('reviewed',)), patch('ki
     for i in range(3):
         with patch('kim_recipe_dialog.RecipeDialog.open', lambda dialog: QTimer.singleShot(0,lambda:cancel_draft(dialog))): w.create_recipe()
         settle(w)
-        assert w.selected_id == new_id and w.files == files and w.inputs.currentItem() is selected_preview
+        assert w.selected_id == new_id and w.files == files and w.inputs.source_index(w.inputs.currentItem()) == selected_preview
     assert len(load_library().recipes) == 3 and not execute.called
     # A deleted selected definition cannot be silently replaced or executed.
     library = load_library(); library.recipes = [r for r in library.recipes if r['id'] != new_id]; save_library(library)
@@ -188,7 +205,7 @@ from kim_recipe_run import RunRecipeDialog
 app = QApplication([])
 ''' + WAIT + '''
 empty = RunRecipeDialog(None, ['/input.jpg'])
-assert [empty.selector.itemData(i) for i in range(empty.selector.count()) if empty.selector.itemData(i)] == ['web-export']
+assert {empty.selector.itemData(i) for i in range(empty.selector.count()) if empty.selector.itemData(i)} == {r['id'] for r in builtins()}
 assert empty.selector.currentIndex() == -1 and not empty.run_button.isEnabled()
 empty.reject()
 recipes = []
@@ -196,12 +213,12 @@ for i in range(200):
     r = copy.deepcopy(builtins()[0]); r.update(id='user-' + str(i), name='Preset ' + str(i), folder='collection')
     recipes.append(r)
 recipes[137]['name'] = 'Target preset'
-save_library(RecipeLibrary(recipes, [{'id': 'collection', 'name': 'Collection'}]))
-with patch('kim_recipe_run.approve_rows', return_value=('reviewed',)), patch('kim_recipe_run.preview', return_value=[PreviewRow('/input.jpg')]):
+save_library(user_library(recipes, [{'id': 'collection', 'name': 'Collection'}]))
+with patch('kim_recipe_run.approve_rows', return_value=('reviewed',)), patch('kim_recipe_core.inspect_review_source', return_value=(PreviewRow('/input.jpg'), False)):
     w = RunRecipeDialog(None, ['/input.jpg']); w.show(); app.processEvents()
     w.search.setFocus()
-    QApplication.sendEvent(w.search, QKeyEvent(QEvent.KeyPress, Qt.Key_T, Qt.NoModifier, 'TARGET'))
-    assert w.selector.count() == 2 and w.selected_id is None
+    w.search.setText('TARGET')
+    assert w.selector.findData('user-137') >= 0 and w.selected_id is None
     w.selector.setFocus()
     QApplication.sendEvent(w.selector, QKeyEvent(QEvent.KeyPress, Qt.Key_Down, Qt.NoModifier))
     settle(w)
@@ -222,27 +239,32 @@ app = QApplication([])
 ''' + WAIT + '''
 a = builtins()[0]; a.update(id='a', name='First')
 b = builtins()[0]; b.update(id='b', name='Second')
-save_library(RecipeLibrary([a, b]))
+save_library(user_library([a, b]))
 started = threading.Event(); release = threading.Event(); calls = []
 def preview(recipe, files, chosen, start_index):
     calls.append(recipe['id'])
     if len(calls) == 1:
         started.set(); assert release.wait(10)
-    return [PreviewRow(files[0], '/planned/' + recipe['id'] + '.jpg', 'image', 'jpeg')]
-with patch('kim_recipe_run.approve_rows', return_value=('reviewed',)), patch('kim_recipe_run.preview', side_effect=preview), patch('kim_recipe_run.execute') as execute:
+    return PreviewRow(files[0], '/planned/' + recipe['id'] + '.jpg', 'image', 'jpeg')
+with patch('kim_recipe_run.approve_rows', return_value=('reviewed',)), patch('kim_recipe_core.inspect_review_source', side_effect=lambda recipe, source, chosen, **kw: (preview(recipe, [source], chosen, kw.get('index', 0)), False)), patch('kim_recipe_run.RecipeWorker') as execute:
     w = RunRecipeDialog(None, ['/selected.jpg'])
     w.selector.setCurrentIndex(w.selector.findData('a'))
     loop = QEventLoop(); timer = QTimer(); timer.setInterval(10)
+    states = []
     def switch():
         if not started.is_set(): return
         timer.stop()
-        for recipe_id in ('b', 'a', 'b'):
-            w.selector.setCurrentIndex(w.selector.findData(recipe_id))
-            assert not w.run_button.isEnabled() and not w.rows and w.properties.rowCount() == 0
-            w.start_execution(); assert not execute.called
-        release.set(); loop.quit()
-    timer.timeout.connect(switch); timer.start(); QTimer.singleShot(12000, loop.quit); loop.exec()
+        try:
+            for recipe_id in ('b', 'a', 'b'):
+                w.selector.setCurrentIndex(w.selector.findData(recipe_id))
+                states.append((w.run_button.isEnabled(), bool(w.rows), sum(g.childCount() for g in w.properties.groups.values())))
+        finally:
+            release.set()
+            loop.quit()
+    timer.timeout.connect(switch); timer.start()
+    QTimer.singleShot(12000, lambda: (release.set(), loop.quit())); loop.exec()
     settle(w)
+    assert states == [(False, False, 0)] * 3, states
     assert calls == ['a', 'b'], calls
     assert w.recipe['id'] == 'b' and w.rows[0].output == '/planned/b.jpg'
     assert w.run_button.isEnabled() and w.reviewed_generation == w.generation
@@ -265,10 +287,10 @@ w.duplicate(); recipe_id = w.recipe['id']
 w.library_folder.setCurrentIndex(w.library_folder.findData(folder_id))
 assert w.is_dirty() and w.save()
 assert load_library().recipes[0]['folder'] == folder_id
-assert w.recipe['destination']['folder'] == 'Web'
+assert w.recipe['destination']['mode'] in ('beside', 'directory')
 with patch('kim_recipe_dialog.QInputDialog.getItem', return_value=('Portfolio', True)), patch('kim_recipe_dialog.QInputDialog.getText', return_value=('Portfolio New', True)):
     w.rename_folder()
-assert load_library().folders[0] == {'id': folder_id, 'name': 'Portfolio New'}
+assert load_library().folders[0] == {'id': folder_id, 'name': 'Portfolio New', 'parent_id': None}
 assert load_library().recipes[0]['id'] == recipe_id
 with patch('kim_recipe_dialog.QInputDialog.getItem', return_value=('Portfolio New', True)), patch('kim_recipe_dialog.QMessageBox.exec', return_value=QMessageBox.Cancel):
     w.delete_folder()
@@ -291,7 +313,7 @@ w = RecipeWidget(); w.set_examples(['/example-only.jpg']); w.duplicate()
 w.name.setText('Changed'); w.changed()
 with patch('kim_recipe_dialog.QMessageBox.question', return_value=QMessageBox.Cancel), patch('kim_recipe_dialog.choose_images') as picker:
     w.load_photos_and_run(); assert not picker.called
-with patch('kim_recipe_dialog.QMessageBox.question', return_value=QMessageBox.Save), patch('kim_recipe_dialog.choose_images', return_value=['/selected-one.jpg', '/selected-two.jpg']), patch('kim_recipe_dialog.RunRecipeDialog') as confirmation, patch('kim_recipe_run.execute') as execute:
+with patch('kim_recipe_dialog.QMessageBox.question', return_value=QMessageBox.Save), patch('kim_recipe_dialog.choose_images', return_value=['/selected-one.jpg', '/selected-two.jpg']), patch('kim_recipe_dialog.RunRecipeDialog') as confirmation, patch('kim_recipe_run.RecipeWorker') as execute:
     confirmation.return_value.exec.return_value = QDialog.Rejected
     w.load_photos_and_run()
     assert confirmation.call_args.args[0]['name'] == 'Changed'
@@ -319,22 +341,22 @@ from kim_recipe_core import RecipeLibrary, save_library, builtins
 from kim_recipe_run import launch_run
 app = QApplication([])
 r = builtins()[0]; r.update(id='saved-id', name='Display Name', folder='portfolio')
-save_library(RecipeLibrary([r], [{'id': 'portfolio', 'name': 'Portfolio'}]))
-with patch('kim_recipe_run.RunRecipeDialog') as confirmation, patch('kim_recipe_run.execute') as execute:
+save_library(user_library([r], [{'id': 'portfolio', 'name': 'Portfolio'}]))
+with patch('kim_recipe_run.RunRecipeDialog') as confirmation, patch('kim_recipe_run.RecipeWorker') as execute:
     confirmation.return_value.exec.return_value = QDialog.Rejected
     launch_run('saved-id', ['/selected.jpg'])
     assert confirmation.call_args.args[0]['id'] == 'saved-id'
     assert confirmation.call_args.args[1] == ['/selected.jpg']
     assert confirmation.call_args.args[2][0]['name'] == 'Portfolio'
     assert not execute.called
-with patch('kim_recipe_run.QMessageBox.critical') as error, patch('kim_recipe_run.execute') as execute:
+with patch('kim_recipe_run.QMessageBox.critical') as error, patch('kim_recipe_run.RecipeWorker') as execute:
     assert launch_run('deleted-id', ['/selected.jpg']) == 1
     assert 'Unknown saved recipe id' in error.call_args.args[2]
     assert not execute.called
 ''')
 
     @unittest.skipUnless(shutil.which('magick') and shutil.which('exiftool'), 'ImageMagick and ExifTool required')
-    def test_complete_batch_preflight_reports_every_input_and_blocks_run(self):
+    def test_complete_batch_preflight_reports_every_input_and_excludes_blocked(self):
         self.run_gui('''
 import subprocess
 from pathlib import Path
@@ -353,10 +375,11 @@ before = {p: (p.read_bytes(), p.stat().st_mtime_ns) for p in (first, second, bad
 r = builtins()[0]; r.update(id='proofs', name='Client Proofs', folder='portfolio')
 r['steps'] = [{'op': 'metadata.strip_all'}, {'op': 'metadata.creator', 'enabled': False}, {'op': 'metadata.copyright_notice', 'value': 'Copyright {YEAR} Example'}]
 files = [str(first), str(second), str(bad)]
-w = RunRecipeDialog(r, files, [{'id': 'portfolio', 'name': 'Portfolio'}]); settle(w)
-assert w.heading.text() == 'Recipe: Portfolio / Client Proofs'
+w = RunRecipeDialog(r, files, [{'id': 'portfolio', 'name': 'Portfolio', 'parent_id': None}]); settle(w)
+assert w.heading.text() == 'Recipe: User / Portfolio / Client Proofs', w.heading.text()
 assert w.inputs.topLevelItemCount() == 3 and w.files == files
-assert '1 ready; 2 problems' in w.summary.text() and not w.run_button.isEnabled()
+assert w.ready_count == 1 and w.problem_count == 2, w.summary.text()
+assert tuple(w.approved_indices) == (0,) and w.run_button.isEnabled(), w.diagnostics.toPlainText()
 diagnostic = w.diagnostics.toPlainText()
 assert 'Copyright {YEAR}' in diagnostic, diagnostic
 assert 'image capture date' in diagnostic, diagnostic
@@ -364,7 +387,7 @@ assert 'Set Image Capture Date' in diagnostic, diagnostic
 assert w.operations.topLevelItemCount() == 3 and 'Disabled' in w.operations.topLevelItem(1).text(0)
 assert 'Not included' in w.operations.topLevelItem(1).child(0).text(0)
 w.inputs.setCurrentItem(w.inputs.topLevelItem(1))
-labels = {w.properties.item(i, 0).text() for i in range(w.properties.rowCount())}
+labels = {g.child(i).text(0) for g in w.properties.groups.values() for i in range(g.childCount())}
 assert 'Original dimensions' in labels and 'Output dimensions' not in labels and 'Final format' not in labels
 assert 'Compressed size' not in labels and w.files == files
 w.reject()
@@ -389,14 +412,14 @@ subprocess.run(['exiftool', '-overwrite_original', '-Orientation#=6', str(source
 original = source.read_bytes(); mtime = source.stat().st_mtime_ns; occupied.write_bytes(b'occupied')
 r = builtins()[0]; r['steps'] = [{'op': 'file.rename_output', 'pattern': '{stem}_copy'}]; r['destination'] = {'mode': 'beside'}
 w = RunRecipeDialog(r, [str(source)]); assert not w.run_button.isEnabled(); settle(w)
-assert not w.run_button.isEnabled() and 'collision' in w.diagnostics.toPlainText()
-assert w.rows[0].output == str(occupied)
+assert w.run_button.isEnabled() and w.rows[0].output == str(base/'source_copy_1.jpg')
+assert occupied.read_bytes() == b'occupied'
 occupied.unlink(); w.start_preflight(); settle(w)
-assert w.run_button.isEnabled() and w.run_button.text() == 'Run Recipe on 1 File'
-values = {w.properties.item(i, 0).text(): w.properties.item(i, 1).text() for i in range(w.properties.rowCount())}
+assert w.run_button.isEnabled() and w.run_button.text() == 'Run Recipe on 1 image'
+values = {g.child(i).text(0): g.child(i).text(1) for g in w.properties.groups.values() for i in range(g.childCount())}
 assert values['Original dimensions'].startswith('20 × 40') and values['Output dimensions'].startswith('20 × 40')
-assert values['File modified'] == 'When exported' and 'Compressed size' not in values
-assert 'exact output path is binding' in values['Publication']
+assert 'Compressed size' not in values, values
+assert 'exact output path is binding' in w.rows[0].certainty.casefold()
 assert not occupied.exists()
 w.start_execution(); worker = w.worker; w.start_execution(); assert w.worker is worker
 settle(w)
@@ -427,21 +450,21 @@ source = base/'source.jpg'; output = base/'output'; output.mkdir()
 subprocess.run(['magick', '-size', '40x20', 'xc:blue', str(source)], check=True)
 subprocess.run(['exiftool', '-overwrite_original', '-DateTimeOriginal=2020:01:02 03:04:05', '-GPSLatitude=20', str(source)], check=True, capture_output=True)
 original = source.read_bytes(); mtime = source.stat().st_mtime_ns
-r = builtins()[0]; r['steps'][5]['enabled'] = True; r['steps'][6].update(enabled=True, value='Copyright {YEAR} Custom')
+r = builtins()[0]; r['id'] = 'test-rights'; r['steps'] = [{'op': 'metadata.strip_all'}, {'op': 'metadata.creator'}, {'op': 'metadata.copyright_notice', 'value': 'Copyright {YEAR} Custom'}]
 r['destination'] = {'mode': 'directory', 'ask': True}
 w = RunRecipeDialog(r, [str(source)]); settle(w)
-assert not w.run_button.isEnabled() and 'Choose an output directory' in w.diagnostics.toPlainText()
-creator = w.operations.topLevelItem(5).child(0).text(0)
+assert not w.run_button.isEnabled() and 'Choose an output directory' in w.diagnostics.toPlainText(), w.diagnostics.toPlainText()
+creator = w.operations.topLevelItem(1).child(0).text(0)
 assert 'Confirmed Artist' in creator and 'inherited from Settings' in creator
-assert 'recipe override' in w.operations.topLevelItem(6).child(0).text(0)
-values = {w.properties.item(i, 0).text(): w.properties.item(i, 1).text() for i in range(w.properties.rowCount())}
+assert 'recipe override' in w.operations.topLevelItem(2).child(0).text(0)
+values = {g.child(i).text(0): g.child(i).text(1) for g in w.properties.groups.values() for i in range(g.childCount())}
 # The unresolved directory is an error; no final property is presented as reliable yet.
 assert values['Output plan'].startswith('Unavailable')
 settings.write_text('KIM_COPYRIGHT_CREATOR=Later Artist\\n')
 with patch('kim_recipe_run.QFileDialog.getExistingDirectory', return_value=str(output)):
     w.select_destination()
 settle(w); assert w.run_button.isEnabled()
-values = {w.properties.item(i, 0).text(): w.properties.item(i, 1).text() for i in range(w.properties.rowCount())}
+values = {g.child(i).text(0): g.child(i).text(1) for g in w.properties.groups.values() for i in range(g.childCount())}
 assert values['Creator / Artist (EXIF)'] == '"Confirmed Artist"'
 assert values['Usage Rights (XMP-xmpRights)'] == 'Removed'
 assert w.chosen == str(output) and r['destination'] == {'mode': 'directory', 'ask': True}
@@ -468,9 +491,9 @@ subprocess.run(['exiftool', '-overwrite_original', '-Orientation#=6', str(source
 w = RecipeWidget(files=[str(source)]); w.duplicate()
 def settle_editor():
     deadline=time.monotonic()+10
-    while w.preview_worker is not None and time.monotonic()<deadline:
+    while (w.preview_worker is not None or w.preview_pending or w.timer.isActive()) and time.monotonic()<deadline:
         app.processEvents();time.sleep(.005)
-    assert w.preview_worker is None, 'Editor preview did not finish'
+    assert w.preview_worker is None and not w.preview_pending, 'Editor preview did not finish'
 settle_editor()
 def values(): return {group.child(i).text(0): group.child(i).text(1) for group in w.table.groups.values() for i in range(group.childCount())}
 assert values()['Original dimensions'].startswith('20 × 40') and values()['Output dimensions'].startswith('20 × 40')
@@ -480,6 +503,7 @@ assert gps_item.parent().text(0) == 'Metadata'
 assert gps_item.text(1).startswith('Removed')
 w.steps.setCurrentRow(3); w.move(1); w.update_preview()
 settle_editor()
+assert 'Original dimensions' in values(), (values(), w.status.text())
 assert values()['Original dimensions'].startswith('20 × 40')
 assert 'Final format' not in values() and 'Output filename' not in values()
 assert 'Move Convert Format above Remove All Metadata' in values()['Validation problem']
@@ -499,8 +523,8 @@ started = threading.Event(); release = threading.Event(); calls = []
 def preview(recipe, files, chosen, start_index):
     assert QThread.currentThread() != app.thread()
     calls.append(files[0]); started.set(); assert release.wait(10)
-    return [PreviewRow(files[0])]
-with patch('kim_recipe_run.preview', side_effect=preview), patch('kim_recipe_run.execute') as execute:
+    return PreviewRow(files[0])
+with patch('kim_recipe_core.inspect_review_source', side_effect=lambda recipe, source, chosen, **kw: (preview(recipe, [source], chosen, kw.get('index', 0)), False)), patch('kim_recipe_run.RecipeWorker') as execute:
     w = RunRecipeDialog(builtins()[0], ['file-' + str(i) for i in range(50)])
     loop = QEventLoop(); timer = QTimer(); timer.setInterval(10); ticks = []
     def tick():
@@ -511,7 +535,8 @@ with patch('kim_recipe_run.preview', side_effect=preview), patch('kim_recipe_run
     timer.timeout.connect(tick); timer.start()
     deadline = QTimer(); deadline.setSingleShot(True); deadline.timeout.connect(lambda: (release.set(), loop.quit())); deadline.start(15000)
     loop.exec(); timer.stop(); deadline.stop()
-    assert len(ticks) >= 3 and len(calls) == 1 and not execute.called
+    from kim_recipe_core import review_worker_count
+    assert len(ticks) >= 3 and 1 <= len(calls) <= review_worker_count(w.files) and not execute.called, (len(ticks), len(calls), execute.called)
     assert w.preflight_worker is None and not w.run_button.isEnabled()
     assert len(w.files) == 50
     w.close()

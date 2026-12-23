@@ -227,6 +227,8 @@ src/bin/kim_pdf_extract.py|bin/kim_pdf_extract.py|0644
 src/bin/kim_convert.py|bin/kim_convert.py|0644
 src/bin/kim_resize.py|bin/kim_resize.py|0644
 src/bin/kim_transform.py|bin/kim_transform.py|0644
+src/bin/kim_cli.py|bin/kim_cli.py|0644
+src/bin/kim_privacy.py|bin/kim_privacy.py|0644
 KIMNG_RUNTIME_FILES
 
 # Retired runtime artifacts from earlier KIMng installations.

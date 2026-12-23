@@ -31,18 +31,6 @@ from kim_video_workflow import (
     parse_video_launcher_arguments,
 )
 from kim_video_process import protected_video_command
-from kim_video_contactsheet import (
-    CONTACT_DEFAULTS,
-    VideoContactDesigner,
-    contact_probe,
-    contact_extract,
-    contact_compose,
-    contact_dimensions,
-    contact_interval,
-    contact_time_label,
-    validate_contact_settings,
-    write_contact_image,
-)
 
 ACTION_NAMES = {
     "single": "Extract Video Frame",
@@ -198,10 +186,14 @@ def build_plan(sources, config, destination):
             elif mode == "thumbnail":
                 seconds = info["duration"] / 2
                 entry["sample"] = seconds
+                from kim_video_contactsheet import contact_time_label
+
                 entry["when"] = contact_time_label(seconds)
                 entry["detail"] = "Automatic midpoint frame."
 
             else:
+                from kim_video_contactsheet import contact_interval, contact_time_label
+
                 start, end = contact_interval(config, info)
 
                 entry["when"] = (
@@ -215,14 +207,15 @@ def build_plan(sources, config, destination):
                     f'{config["fit"]} placement.'
                 )
 
-            width, height = (
-                contact_dimensions(config)
-                if mode == "contact"
-                else (
+            if mode == "contact":
+                from kim_video_contactsheet import contact_dimensions
+
+                width, height = contact_dimensions(config)
+            else:
+                width, height = (
                     info["display_width"],
                     info["display_height"],
                 )
-            )
 
             if width is None or height is None:
                 raise ValueError(
@@ -332,6 +325,13 @@ def render_frame(entry, config, output, cancelled, progress):
     progress("Extracting video frames")
 
     if entry["mode"] == "contact":
+        from kim_video_contactsheet import (
+            contact_compose,
+            contact_dimensions,
+            contact_extract,
+            write_contact_image,
+        )
+
         frames = contact_extract(
             entry["source"],
             config,
@@ -448,6 +448,8 @@ def cli(arguments):
     }
 
     if args.mode == "contact":
+        from kim_video_contactsheet import CONTACT_DEFAULTS, validate_contact_settings
+
         columns, rows = map(int, args.grid.split("x"))
 
         config.update(CONTACT_DEFAULTS)
@@ -473,6 +475,8 @@ def cli(arguments):
     observations = {}
 
     while True:
+        from kim_video_contactsheet import contact_probe
+
         inspected = inspect_video_batch(
             sources, contact_probe, observations, graphical
         )
@@ -484,6 +488,8 @@ def cli(arguments):
 
         if graphical and args.interactive:
             if args.mode == "contact":
+                from kim_video_contactsheet import VideoContactDesigner
+
                 designer = VideoContactDesigner(
                     args.grid, args.format, paths,
                     previous=config if observations else None,

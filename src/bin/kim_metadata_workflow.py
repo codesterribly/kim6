@@ -310,11 +310,42 @@ def run_metadata_worker(title, plan, work):
     return worker.results, worker.error, dialog.completion_active
 
 
-def run_metadata_progress(title, plan, excluded, work):
+def finish_metadata_batch(title, plan, excluded, results, error, active):
+    """Present the actual reviewed batch outcomes after caller-specific cleanup."""
     from kim_job import (
         build_batch_result, present_batch_completion,
         published_batch_outputs,
     )
+    import os
+    import sys
+    import time
+
+    completion_started = time.perf_counter()
+    scheduled = [entry['source'] for entry in plan['entries'] if entry['status'] == 'change']
+    observed = {row['source'] for row in results}
+    summary = build_batch_result(
+        title, excluded, scheduled, results,
+        stopped=not error and any(source not in observed for source in scheduled),
+        error=error,
+    )
+    present_batch_completion(
+        summary,
+        outputs=published_batch_outputs(plan['entries'], results),
+        active=active,
+        force_report=bool(error),
+    )
+    if os.environ.get('KIMNG_METADATA_TIMING') == '1':
+        print(
+            'KIMNG_TIMING completion presentation '
+            '(includes report dismissal): '
+            f'{time.perf_counter() - completion_started:.3f}s',
+            file=sys.stderr,
+            flush=True,
+        )
+    return summary
+
+
+def run_metadata_progress(title, plan, excluded, work):
     import os
     import sys
     import time
@@ -332,29 +363,7 @@ def run_metadata_progress(title, plan, excluded, work):
             flush=True,
         )
 
-    completion_started = time.perf_counter()
-    scheduled = [entry['source'] for entry in plan['entries'] if entry['status'] == 'change']
-    observed = {row['source'] for row in results}
-    summary = build_batch_result(
-        title, excluded, scheduled, results,
-        stopped=not error and any(source not in observed for source in scheduled),
-        error=error,
-    )
-    present_batch_completion(
-        summary,
-        outputs=published_batch_outputs(plan['entries'], results),
-        active=active,
-        force_report=bool(error),
-    )
-    if timing:
-        print(
-            'KIMNG_TIMING completion presentation '
-            '(includes report dismissal): '
-            f'{time.perf_counter() - completion_started:.3f}s',
-            file=sys.stderr,
-            flush=True,
-        )
-
+    summary = finish_metadata_batch(title, plan, excluded, results, error, active)
     if summary['stopped']:
         return 130
     return int(bool(summary['failed'] or summary['excluded'] or summary['groups']['diagnostic']))

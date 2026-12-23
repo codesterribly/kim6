@@ -70,10 +70,10 @@ class GeneratedImages(unittest.TestCase):
         with patch.object(image, 'run', counted):
             row = core.preview(base.recipe(), [self.source])[0]
         self.assertFalse(row.problems, row.problems)
-        self.assertEqual(counts, {'exiftool': 3, 'magick': 2})
+        self.assertEqual(counts, {'exiftool': 2})
         details = '\n'.join(row.metadata)
         for expected in ('EXIF artist', 'XMP creator', 'IPTC author', 'Test system',
-                         'GPS: present', 'ICC: preserved sRGB', 'EXIF DateTimeOriginal'):
+                         'GPS: present', 'ICC: preserved sRGB', '2020-01-02 03:04:05.00123 +0530'):
             self.assertIn(expected, details)
         info = image.inspect(self.source)[0]
         self.assertEqual(info['SubSecTimeOriginal'], '00123')

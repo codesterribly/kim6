@@ -1438,7 +1438,7 @@ planned filenames, conversion actions, eligibility,
 warnings and destination controls.
 
 The Original and Planned comparison panel is not displayed
-in Convert. No comparison toggle is provided.
+in Convert or Compress. No comparison toggle is provided.
 
 Hidden comparison panels do not initiate preview encoding.
 
@@ -1446,7 +1446,7 @@ This is a presentation decision, not an architectural
 rollback. Shared encoding, preview caching, comparison
 components and worker infrastructure are retained.
 
-Compression comparison behavior remains unchanged.
+Compression also uses inventory-only review.
 
 
 ### Convert Back navigation
@@ -1513,8 +1513,7 @@ each action. Window placement remains controlled by KDE.
 Fixed historical default sizes are not carried into the
 initial adaptive geometry preferences.
 
-Compression retains its comparison presentation.
-Convert remains inventory-only.
+Compression and Convert use inventory-only review.
 
 
 ### Shared ordinary-image execution progress
@@ -1573,8 +1572,8 @@ Convert, Resize, Rotate, Flip/Flop, and Compression use
 create-only image derivative publication and bind an
 independent execution request before execution. Rotate and
 Flip/Flop capture per-image action selections and reviewed
-output names before approval. Compression retains its
-staged-artifact execution and comparison review presentation.
+output names before approval. Compression uses inventory-only
+review with encoding settings and size statistics.
 
 Explicitly authorized original-modification workflows remain
 available and distinct for Rename, metadata (`stripmeta` and
@@ -1965,8 +1964,8 @@ Back navigation and destination changes preserve inventory accounting.
 
 The review inventory absorbs available vertical space. Show details
 retains its natural compact height, and collapsed disclosures consume
-no unnecessary space. Preserve usable splitter adjustment, comparison
-canvases and persisted geometry.
+no unnecessary space. Compress has no comparison canvases or
+preview encoding. Preserve persisted geometry.
 
 Compression uses the shared completion dialog, including:
 
@@ -2511,3 +2510,19 @@ windows and restored splitter positions.
   width is available. Preserve values and operations while resizing.
 - Show exact EXIF Artist separately from common Creator fields.
 - Avoid separate per-field Details dialogs in the batch form.
+
+## Accepted interaction corrections
+
+- Flip Vertically mirrors top to bottom. Flop Horizontally mirrors
+  left to right. Use these labels in bulk and per-image controls.
+- Transformation inventories must keep action controls readable at
+  normal window sizes without clipping.
+- Compress Review Changes emphasizes the file inventory, exact
+  destinations, encoding settings, and size statistics.
+- Recipe validation errors appear inline with actionable guidance.
+  Edit Recipe uses the shared colored action icons.
+- Privacy inspection is read-only. Remove All Metadata and GPS
+  operations use existing qualified workflows. Numeric rectangle
+  entry is not a supported privacy interface.
+- The public CLI retains its existing help. The separate explain
+  command and config explain are not supported.

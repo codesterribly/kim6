@@ -4284,11 +4284,8 @@ class MetadataEditor(QMainWindow, ListThumbnails):
         from kim_job import (
             create_job_progress_dialog,
             run_progress_worker,
-            build_batch_result,
-            present_batch_completion,
-            published_batch_outputs,
         )
-        from kim_metadata_workflow import run_metadata_worker
+        from kim_metadata_workflow import run_metadata_worker, finish_metadata_batch
         from kim_metadata_execution_plan import (
             _snapshot,
             _sidecar_names,
@@ -4298,7 +4295,6 @@ class MetadataEditor(QMainWindow, ListThumbnails):
             open_execution_session,
             execute_approved_image,
         )
-        from kim_preview import PostPublicationDurabilityError
         from kim_process import ProcessCancelled, checkpoint
 
         drafts = deepcopy(self.drafts)
@@ -4525,22 +4521,8 @@ class MetadataEditor(QMainWindow, ListThumbnails):
         self._image_changed(self.file_list.editing_row)
         self._refresh_pending()
 
-        observed = {result["source"] for result in results}
-
-        report = build_batch_result(
-            "Write metadata",
-            excluded,
-            [entry["source"] for entry in entries],
-            results,
-            stopped=not error and bool(selected - observed),
-            error=error,
-        )
-
-        present_batch_completion(
-            report,
-            outputs=published_batch_outputs(entries, results),
-            active=active,
-            force_report=bool(error),
+        finish_metadata_batch(
+            "Write metadata", batch, excluded, results, error, active
         )
 
     def closeEvent(self, event):

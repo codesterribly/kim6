@@ -1,5 +1,4 @@
 """Focused Recipes contracts and real, disposable image integration."""
-from kim_process import source_token
 import copy
 import hashlib
 import json
@@ -14,6 +13,7 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'src/bin'))
+from kim_process import source_token
 import kim_recipe_core as core
 from kim_recipe_image import ImageHandler
 
@@ -1022,9 +1022,12 @@ def _wait_for_preview(widget):
     assert widget.preview_worker is None and not widget.preview_pending
 """
             result = subprocess.run([sys.executable, '-c', settle+code], capture_output=True, text=True,
-                timeout=30, env={**os.environ, 'QT_QPA_PLATFORM': 'offscreen',
-                                 'XDG_CONFIG_HOME': tmp, 'PYTHONPATH': str(ROOT/'src/bin'),
-                                 'KIM_COPYRIGHT_CREATOR': '', 'KIM_COPYRIGHT_NOTICE': '', 'KIM_COPYRIGHT_USAGE_RIGHTS': ''})
+                timeout=30, env={**{k: v for k, v in os.environ.items()
+                        if k not in ('KIM_COPYRIGHT_CREATOR',
+                                     'KIM_COPYRIGHT_NOTICE',
+                                     'KIM_COPYRIGHT_USAGE_RIGHTS')},
+                    'QT_QPA_PLATFORM': 'offscreen',
+                                 'XDG_CONFIG_HOME': tmp, 'PYTHONPATH': str(ROOT/'src/bin')})
             self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_examples_handler_parameters_and_unsaved_switching(self):
@@ -1523,9 +1526,12 @@ assert read_recipes(config_path()) == []
 w.close()
 """
             result = subprocess.run([sys.executable, '-c', code], capture_output=True, text=True,
-                timeout=30, env={**os.environ, 'QT_QPA_PLATFORM': 'offscreen',
-                                 'XDG_CONFIG_HOME': tmp, 'PYTHONPATH': str(ROOT/'src/bin'),
-                                 'KIM_COPYRIGHT_CREATOR': '', 'KIM_COPYRIGHT_NOTICE': '', 'KIM_COPYRIGHT_USAGE_RIGHTS': ''})
+                timeout=30, env={**{k: v for k, v in os.environ.items()
+                        if k not in ('KIM_COPYRIGHT_CREATOR',
+                                     'KIM_COPYRIGHT_NOTICE',
+                                     'KIM_COPYRIGHT_USAGE_RIGHTS')},
+                    'QT_QPA_PLATFORM': 'offscreen',
+                                 'XDG_CONFIG_HOME': tmp, 'PYTHONPATH': str(ROOT/'src/bin')})
             self.assertEqual(result.returncode, 0, result.stderr)
 
 

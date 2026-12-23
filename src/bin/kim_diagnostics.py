@@ -251,7 +251,7 @@ def report_startup_failure(title, message):
             pass
 
 
-def show_action_error(title, message, *, parent=None):
+def show_action_error(title, message, *, parent=None, plain_text=False):
     """Present an action error via Qt when a display is available, else stderr."""
     import sys
 
@@ -269,4 +269,14 @@ def show_action_error(title, message, *, parent=None):
     if _kimng_gui_trace_started is not None:
         from kim_trace_qt import install_gui_trace
         install_gui_trace(_app, _kimng_gui_trace_started)
+    if plain_text:
+        from PySide6.QtCore import Qt
+
+        box = QMessageBox(parent)
+        box.setWindowTitle(title)
+        box.setIcon(QMessageBox.Critical)
+        box.setTextFormat(Qt.PlainText)
+        box.setText(message)
+        box.exec()
+        return
     QMessageBox.critical(parent, title, message)

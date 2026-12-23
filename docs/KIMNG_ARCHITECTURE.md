@@ -1928,10 +1928,11 @@ Review Changes and Back navigation.
 Successful source inspection is reusable while the complete
 source identity and required observation scope remain valid.
 
-Compression uses demand-driven comparison previews and
-format-specific encoder identity.
+Compression uses inventory-only Review Changes. It does not
+generate Original and Planned comparison panels or encode
+previews for review. The reviewed plan retains the exact
+format-specific encoder settings and output destinations.
 
-Retained encoded artifacts remain private optimizations.
 Final staging and publication retain independent
 authorization and verification.
 
@@ -2879,7 +2880,7 @@ selects VP8. Existing Recipe conversions without a JPEG XL mode map
 quality 100 to lossless and lower qualities to lossy. New Automatic JPEG XL
 and both Compression presets use lossless effort 3. A final compression
 step controls the single output encode. Reviewed settings are part of the
-approved operation and the Compression preview key.
+approved operation.
 
 JPEG XL uses cjxl, djxl and jxlinfo. Compress qualifies normalized
 8/16-bit stills and compares supported EXIF and XMP boxes before
@@ -2888,7 +2889,7 @@ Only an eligible original JPEG can use verified reconstruction. Recipe
 pixel operations feed a private PNG to the reference encoder. Verification
 uses decoded ICC bytes because metadata tools may omit codestream profiles.
 WebP checks the encoded mode and qualified sample and ICC preservation,
-including reused preview artifacts.
+before publication.
 
 Ordinary qualified compression batches reuse the shared derivative
 worker-budget and bounded scheduling infrastructure. Encoder thread

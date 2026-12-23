@@ -156,12 +156,12 @@ class VirtualTransformSettings:
         header.setStretchLastSection(False)
         for column in (0, 2, 3, 4):
             header.setSectionResizeMode(column, QHeaderView.Fixed)
-        header.setSectionResizeMode(1, QHeaderView.Interactive)
+        header.setSectionResizeMode(1, QHeaderView.Interactive if rotating else QHeaderView.Stretch)
 
-        self.table.setColumnWidth(1, 420)
-        self.table.setColumnWidth(0, 200)
+        self.table.setColumnWidth(1, 280 if rotating else 180)
+        self.table.setColumnWidth(0, 180 if rotating else 140)
         self.table.setColumnWidth(2, self.row_delegate.action_width() + 4)
-        self.table.setColumnWidth(3, 200)
+        self.table.setColumnWidth(3, 180 if rotating else 140)
         self.table.setColumnWidth(4, 95)
         # Keep each preview beside its action controls.
         header.moveSection(header.visualIndex(1), 0)
@@ -395,19 +395,22 @@ from PySide6.QtWidgets import (
 )
 
 
-def render_transform_row(path, stamp, angle, rotating, blocked):
+def render_transform_row(path, stamp, angle, rotating, blocked, original=None):
     from kim_photo_selection import read_thumbnail
     from kim_process import identity, checkpoint
 
     checkpoint()
     expected = tuple(stamp) if stamp else tuple(identity(path))
 
-    original, token = read_thumbnail(
-        path, QSize(184, 168),
-        auto_orient=False, allow_upscale=False,
-    )
-    if tuple(token) != expected or original.isNull():
-        raise ValueError("Image changed or preview unavailable")
+    if original is None:
+        original, token = read_thumbnail(
+            path, QSize(184, 168),
+            auto_orient=False, allow_upscale=False,
+        )
+        if tuple(token) != expected or original.isNull():
+            raise ValueError("Image changed or preview unavailable")
+    elif tuple(identity(path)) != expected:
+        raise ValueError("Image changed before reusing preview")
 
     checkpoint()
     planned = None
@@ -518,9 +521,19 @@ class TransformRowPreviews(QObject):
                 continue
 
             path, stamp, angle, rotating, blocked = key
+            original = None
+            if stamp:
+                # The source thumbnail is independent of the requested
+                # action and belongs to the same bounded preview cache.
+                for previous in reversed(self.cache):
+                    if previous[:2] == key[:2]:
+                        original = self.cache[previous][0]
+                        if original is not None and not original.isNull():
+                            break
+                        original = None
             task = ReviewPreviewTask(
-                lambda p=path, s=stamp, a=angle, r=rotating, b=blocked:
-                    render_transform_row(p, s, a, r, b),
+                lambda p=path, s=stamp, a=angle, r=rotating, b=blocked, o=original:
+                    render_transform_row(p, s, a, r, b, o),
                 self.completed,
                 self,
             )
@@ -614,19 +627,21 @@ class TransformRowDelegate(QStyledItemDelegate):
         self.gap = 4
 
     def action_width(self):
-        return 3 * self.button_width + 4 * self.gap
+        columns = 3 if self.owner.rotating else 1
+        return columns * self.button_width + (columns + 1) * self.gap
 
     def buttons(self, rect):
         choices = self.owner.CHOICES
-        lines = (len(choices) + 2) // 3
+        columns = 3 if self.owner.rotating else 1
+        lines = (len(choices) + columns - 1) // columns
         total = lines * self.button_height + (lines - 1) * self.gap
         top = rect.y() + max(0, (rect.height() - total) // 2)
         left = rect.x() + max(0, (rect.width() - self.action_width()) // 2)
 
         for i, (caption, mode, *_) in enumerate(choices):
             yield caption, mode, QRect(
-                left + self.gap + (i % 3) * (self.button_width + self.gap),
-                top + (i // 3) * (self.button_height + self.gap),
+                left + self.gap + (i % columns) * (self.button_width + self.gap),
+                top + (i // columns) * (self.button_height + self.gap),
                 self.button_width,
                 self.button_height,
             )

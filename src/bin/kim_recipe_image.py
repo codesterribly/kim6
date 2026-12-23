@@ -18,7 +18,7 @@ from kim_process import source_token, ProcessError
 from kim_image_ops import CROP_DEFAULTS, OVERLAY_DEFAULTS
 from kim_psd_source import prepared, prepared_read, PSDError, WARNING as PSD_WARNING, protected_header as psd_header
 from kim_image_encoding import FormatRegistry, canonical_file_type, encoder_definition, find_srgb_profile, jpeg_options, tiff_options, png_depth_options, verify_png_depth
-from kim_process import has_psd_signature, open_inspection_fd, run_process, metadata_diagnostics, session_warnings, stage
+from kim_process import add_warning, has_psd_signature, open_inspection_fd, run_process, metadata_diagnostics, session_warnings, stage
 from kim_recipe_core import RecipeError, OutputFormatRequired, keys, text, enabled_steps, config_path, format_output_pattern, display_output_pattern
 
 _OMIT_STANDALONE_OVERLAY_METADATA = contextvars.ContextVar(
@@ -189,11 +189,9 @@ def literal_settings(defaults):
 
 
 def copyright_settings():
-    """Explicit environment overrides for direct copyright actions."""
-    values = {
-        field: os.environ.get(key, "")
-        for field, key in SETTING_KEYS.items()
-    }
+    """Read copyright Settings with environment overrides."""
+    settings = literal_settings({key: "" for key in SETTING_KEYS.values()})
+    values = {field: settings[key] for field, key in SETTING_KEYS.items()}
 
     for field, value in values.items():
         if (
@@ -719,11 +717,48 @@ def _restore_extended_jpeg_metadata(source, output, groups):
         '-Warning', '-Error', str(output),
     ]))[0]
 
-    if any(key != 'SourceFile' for key in observation):
+    unexpected = []
+    for key, value in observation.items():
+        if key == 'SourceFile':
+            continue
+        if key == 'ExifTool:Warning':
+            from kim_metadata_reader import auxiliary_metadata_diagnostic
+
+            items = value if isinstance(value, list) else [value]
+            if items and all(
+                auxiliary_metadata_diagnostic(item) == 'makernotes_offsets'
+                for item in items
+            ):
+                for item in items:
+                    add_warning('exiftool: Warning: ' + str(item))
+                continue
+        unexpected.append(key)
+
+    if unexpected:
         raise RecipeError(
             'Unexpected auxiliary metadata remains '
             'in the JPEG derivative'
         )
+
+
+def _record_makernotes_offset_diagnostics(args, returncode, diagnostics):
+    """Record established MakerNotes offset advisories without hiding errors."""
+    if args[0] != 'exiftool' or returncode or not diagnostics:
+        return diagnostics
+    import re
+    from kim_metadata_reader import auxiliary_metadata_diagnostic
+
+    remaining = []
+    for line in diagnostics.splitlines():
+        match = re.fullmatch(r'Warning: (.+) - .+', line)
+        if (
+            match
+            and auxiliary_metadata_diagnostic(match.group(1)) == 'makernotes_offsets'
+        ):
+            add_warning(line)
+        else:
+            remaining.append(line)
+    return '\n'.join(remaining)
 
 
 TOOL_TIMEOUT = 180
@@ -741,6 +776,9 @@ def run(args, allow_icc_removal=False, allow_png_iptc=False, *, source=None, fd=
     except (OSError, subprocess.TimeoutExpired, PSDError) as exc:
         raise RecipeError(str(exc)) from exc
     diagnostics = metadata_diagnostics(args, result.returncode, result.stderr)
+    diagnostics = _record_makernotes_offset_diagnostics(
+        args, result.returncode, diagnostics
+    )
     if allow_icc_removal:
         diagnostics = '\n'.join(line for line in diagnostics.splitlines() if not line.startswith('Warning: ICC_Profile deleted. Image colors may be affected - '))
     if allow_png_iptc:

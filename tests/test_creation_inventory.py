@@ -137,3 +137,70 @@ class CreationInventoryTests(unittest.TestCase):
                                  image.pixelColor(0, 0))
             finally:
                 widget.stop()
+
+    def test_creation_header_worker_delivers_ordered_mixed_results_with_bounded_admission(self):
+        import tempfile
+        import threading
+        import time
+        from PySide6.QtGui import QImage
+        from kim_create_dialog import ImageSourceInspector
+        from kim_process import identity
+        import kim_image_encoding as encoding
+
+        with tempfile.TemporaryDirectory() as directory:
+            paths = []
+            image = QImage(80, 60, QImage.Format_RGB32)
+            image.fill(0xff335577)
+            for i in range(8):
+                source = Path(directory) / f"{i}.png"
+                self.assertTrue(image.save(str(source)))
+                paths.append(str(source))
+            paths.insert(3, str(Path(directory) / "missing.png"))
+            before = {p: (identity(p), Path(p).stat().st_atime_ns)
+                      for p in paths if Path(p).exists()}
+            worker = ImageSourceInspector(paths, None, "animation")
+            results = []
+            worker.inspected.connect(lambda path, state, reason, details:
+                                     results.append((path, state, details)))
+            original = encoding.inspect_image_descriptor
+            lock = threading.Lock()
+            active = peak = 0
+
+            def inspect(*args, **kwargs):
+                nonlocal active, peak
+                with lock:
+                    active += 1
+                    peak = max(active, peak)
+                try:
+                    time.sleep(0.03)
+                    return original(*args, **kwargs)
+                finally:
+                    with lock:
+                        active -= 1
+
+            with patch.object(encoding, "inspect_image_descriptor", side_effect=inspect), \
+                 patch("kim_process.inspection_worker_count", return_value=3):
+                worker.run()
+
+            self.assertEqual([item[0] for item in results], paths)
+            self.assertEqual([item[1] for item in results],
+                             ["Ready"] * 3 + ["Blocked"] + ["Ready"] * 5)
+            self.assertGreater(peak, 1)
+            self.assertLessEqual(peak, 3)
+            self.assertEqual(active, 0)
+            for path, expected in before.items():
+                self.assertEqual((identity(path), Path(path).stat().st_atime_ns), expected)
+
+            worker = ImageSourceInspector(paths, None, "animation")
+            started = threading.Event()
+            def delayed(*args, **kwargs):
+                started.set()
+                time.sleep(0.10)
+                return original(*args, **kwargs)
+            with patch.object(encoding, "inspect_image_descriptor", side_effect=delayed), \
+                 patch("kim_process.inspection_worker_count", return_value=3):
+                worker.start()
+                self.assertTrue(started.wait(3))
+                worker.requestInterruption()
+                self.assertTrue(worker.wait(3000))
+            self.assertFalse(worker.isRunning())

@@ -155,6 +155,11 @@ def allocate(source, candidate, policy, reserved, separator='_',
         and not source.startswith(f"{parent_prefix}{stem}{sep}")
     )
     if sequential is None and (policy == 'create' or number_original):
+        # Canonical callers share the same live directory collision
+        # watermarks as logical-path callers. Reservation key spelling
+        # stays compatible with the caller's publication policy.
+        if parent_info is None and isinstance(reserved, DestinationReservations):
+            parent_info = os.stat(parent_dir)
         prefix_len = len(parent_prefix)
         if preserve_alias:
             parent_dev = parent_info.st_dev

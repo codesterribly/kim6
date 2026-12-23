@@ -102,6 +102,33 @@ def style_button(button, kind=None, *, workflow_colors=False):
         button.setIcon(icon)
 
 
+
+def tint_button_icon(button, role):
+    """Tint an existing icon without changing its shape."""
+    icon = button.icon()
+    if icon.isNull():
+        return
+    dark = button.palette().color(QPalette.ColorRole.Button).lightness() < 128
+    colors = {
+        "positive": ("#49cf84", "#14864c"),
+        "negative": ("#f56875", "#bb2737"),
+        "neutral": ("#75baff", "#2469ad"),
+    }
+    color = QColor(colors[role][0 if dark else 1])
+    tinted = QIcon()
+    for edge in (16, 24, 32, 48):
+        pixmap = icon.pixmap(edge, edge)
+        if pixmap.isNull():
+            continue
+        painter = QPainter(pixmap)
+        painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceIn)
+        painter.fillRect(pixmap.rect(), color)
+        painter.end()
+        tinted.addPixmap(pixmap)
+    if not tinted.isNull():
+        button.setIcon(tinted)
+
+
 def style_button_box(box, *, workflow_colors=True):
     """Style standard roles already present in a button box."""
     for standard in (

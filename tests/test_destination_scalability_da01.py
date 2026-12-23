@@ -75,6 +75,23 @@ class DestinationScalabilityDA01Tests(unittest.TestCase):
         # (vs ~25,000+ under O(N*K) quadratic probing).
         self.assertLessEqual(lexists_calls, 620)
 
+    def test_canonical_allocator_reuses_live_collision_watermarks(self):
+        folder = self.root / "canonical"
+        folder.mkdir()
+        seed = str(folder / "photo.jpg")
+        for i in range(100):
+            (folder / ("photo.jpg" if i == 0 else f"photo_{i}.jpg")).touch()
+        reserved = kd.DestinationReservations()
+        with mock.patch("os.path.lexists", wraps=os.path.lexists) as probes:
+            outputs = [kd.allocate("/tmp/input.jpg", seed, "create", reserved)
+                       for _ in range(20)]
+        self.assertEqual(outputs, [str(folder / f"photo_{i}.jpg")
+                                  for i in range(100, 120)])
+        self.assertLessEqual(probes.call_count, 140)
+        (folder / "photo_15.jpg").unlink()
+        self.assertEqual(kd.allocate("/tmp/input.jpg", seed, "create", reserved),
+                         str(folder / "photo_15.jpg"))
+
     def test_freed_disk_slot_becomes_eligible_when_directory_changes(self):
         d = self.root / "freed"
         d.mkdir()
