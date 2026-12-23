@@ -76,78 +76,6 @@ Do not remove source, destination, requested-output or verification
 protections. Do not silently expand approved losses. Coordinate
 with camera compatibility and shared review assignments.
 
-### CROP-HEIC: Apple HEIC Crop output discrepancy
-
-Priority: High. Confirmed unresolved defect.
-
-The Apple HEIC sample iphone IMG_1382.HEIC passes Crop
-planning but fails output format or dimensions verification
-with the manual 80-percent crop fixture.
-
-Determine the actual orientation, encoded geometry,
-decoded geometry and approved Crop coordinate relationships.
-
-Compare existing qualified HEIC transformation paths.
-Reuse authoritative orientation and geometry observations.
-
-Preserve exact reviewed dimensions and qualified container
-representations. Do not weaken publication verification.
-
-### CROP-CAMERA: Camera metadata restoration diagnostics
-
-Priority: High. Outstanding investigation.
-
-Investigate the following observed Crop diagnostics:
-
-- DJI JPEG MakerNotes during inspection and restoration.
-- GoPro JPEG MakerNotes during inspection and restoration.
-- Google Pixel JPEG GainMap trailer restoration.
-
-Distinguish harmless backend diagnostics from actual
-metadata or auxiliary-content loss.
-
-Trace affected JPEG metadata inspection, reconstruction,
-thumbnail regeneration and publication validation.
-
-Reuse qualified camera-specific preservation infrastructure.
-Do not suppress meaningful warnings or silently discard
-proprietary metadata.
-
-Use protected disposable camera fixtures.
-
-Coordinate with C07, C08, C09 and PY-INSPECT-01.
-
-### NA13: Direct Recipe Runner cancellation
-
-Status: Implementation present; native acceptance outstanding.
-
-Confirm cancellation of a directly launched named Recipe
-returns to Dolphin rather than the generic Recipe selector.
-
-Verify cancellation during inspection and execution,
-worker cleanup, window close, Editor handoffs and explicit
-Back navigation.
-
-Preserve preferred destination inheritance.
-
-### Resize derivative publication qualification
-
-Status: Remaining targeted qualification only.
-
-Verify successful native publication where existing
-acceptance evidence establishes eligibility and review
-but not completed output.
-
-Include mixed Ready, Skipped and Blocked selections,
-exact approved dimensions, destination paths and
-source attribute preservation.
-
-Mixed-selection failure isolation, expandable inventory
-layout and individual qualification have been accepted.
-Do not reopen them without a demonstrated defect.
-
-Coordinate with NA15.
-
 ### VIDEO-PRESERVATION: Remaining camera and HDR metadata qualification
 
 Ordinary representation preservation, encoder selection,
@@ -471,65 +399,6 @@ Measure actual avoided processing and memory bounds.
 
 ## 4. Architecture and shared UI
 
-### ARCH-05A and ARCH-09: Configuration ownership
-
-Priority: High.
-
-Location UI and Location Map import Settings GUI code
-for configuration reading and persistence.
-
-Separate compatible configuration policy and persistence
-from graphical Settings presentation.
-
-The existing literal settings reader does not by itself
-own the complete configuration authority.
-
-Preserve:
-
-- Authoritative defaults and validation.
-- Schema and unknown-key retention.
-- Atomic writes and file locking.
-- Concurrent modification detection.
-- Configuration backup and restoration.
-- Environment override precedence.
-- Privacy profiles and location units.
-- Existing Settings, GPS and map behavior.
-
-Do not introduce competing configuration parsers,
-validators or persistence engines.
-
-Do not simply relocate eight functions without tracing
-their actual dependencies.
-
-Avoid arbitrary Settings page splitting.
-
-Measure fresh imports, first window and first-use costs.
-
-### ARCH-05B: Shared metadata presentation
-
-Priority: Normal.
-
-Metadata Editor imports substantial inspection and
-presentation functionality from Metadata Browser.
-
-Investigate shared ownership of compatible:
-
-- Inspection and preview workers.
-- Metadata inspection caches.
-- Tag models and filtering.
-- Source identity helpers.
-- Overview presentation.
-- Delegates and details dialogs.
-
-Preserve duplicate tags, group provenance, structured
-values, language alternatives and sidecars.
-
-Preserve protected source inspection, pending drafts
-and the Editor's read-only planning boundary.
-
-Do not import one complete application merely to provide
-foundational shared widgets.
-
 ### ARCH-05C: Icon and Recipe dependencies
 
 Priority: Normal.
@@ -757,39 +626,7 @@ geometry, metadata, profiles and container validity.
 Reuse existing JPEG, MPF, thumbnail and metadata
 infrastructure.
 
-Coordinate with C07, CROP-CAMERA and PY-INSPECT-01.
-
-### NA15: Remaining Pixel JPEG Resize qualification
-
-Status: Implemented; remaining output qualification.
-
-Qualified HDR Resize uses the existing gain-map backend.
-Identified HDR and Motion Photo JPEGs whose auxiliary
-representation cannot be preserved can produce standard
-JPEG derivatives through explicitly reviewed authorization.
-
-Preserve source identity, original bytes and attributes,
-qualified HDR preservation and warnings about discarded
-gain maps, motion content and invalidated credentials.
-
-Remaining obligations:
-
-- Establish successful native publication where not
-  already verified.
-- Verify reviewed dimensions, retained metadata and ICC.
-- Verify preserved gain-map geometry and container
-  integrity where HDR preservation applies.
-- Verify discarded auxiliary references and payloads
-  are absent from standard JPEG derivatives.
-
-Do not rebuild accepted qualification or fallback paths.
-
-Unknown auxiliary layouts require qualified preservation or
-safe primary-image isolation with explicitly reviewed losses
-under A04A.
-Embedded motion-video preservation during Resize and
-additional Samsung auxiliary representations remain
-separate compatibility assignments.
+Coordinate with C07 and PY-INSPECT-01.
 
 ## 7. Approved future functionality
 
@@ -808,13 +645,6 @@ Remaining scope:
   decoded samples, precision, orientation and ICC verified.
   Native Dolphin acceptance completed. Remaining: TIFF JPEG
   compression and additional raster representations.
-- WebP and JPEG XL modes implemented for qualified still images in
-  Compress and Recipe conversion and compression. Native Dolphin
-  acceptance remains open for mixed selections, previews, settings,
-  review, cancellation, saved Recipes and transformed JPEG XL outputs.
-  JPEG XL recompression excludes reconstruction data, non-normal
-  orientation and unsupported metadata boxes. Additional layouts and
-  metadata policies require separate qualification.
 - Qualified animation interoperability.
 - First-class OpenEXR output.
 - Radiance HDR output only with qualified HDR and
