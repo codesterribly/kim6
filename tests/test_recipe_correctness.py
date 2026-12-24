@@ -278,6 +278,7 @@ class CorrectnessTests(unittest.TestCase):
     def test_quality_inheritance_stays_a_reference_and_confirmation_binds_it(self):
         from kim_recipe_run import confirmation_snapshot
         recipe = base.recipe([step('image.convert',quality=None)])
+        recipe['dolphin_shortcut'] = False
         path = self.root/'recipes.json';core.save_users([recipe],path)
         self.assertIsNone(core.read_recipes(path)[0]['steps'][0]['quality'])
         with patch.dict(os.environ,KIM_WEB_QUALITY_JPEG='81'):
@@ -450,9 +451,9 @@ with tempfile.TemporaryDirectory() as tmp:
         output.setText(str(root/'collage'));assert 'collage_4.png' in label.text()
         return QDialog.Rejected
     # Test filename collision advice without starting image inspection workers.
-    with patch.object(collage.CreationImages, 'add_paths'), \
-         patch.object(collage.sys,'argv',['collage',str(root/'options'),str(source)]), \
+    with patch.object(collage.CreationImages, 'add_initial_paths'), \
+         patch.object(collage.OrderedImageDialog, 'creation_selection_status', return_value=([str(source)], 1, 0, 0)), \
          patch.object(QDialog,'exec',inspect):
-        assert collage.main()==1
+        assert collage.collect_collage_plan([str(source)]) is None
     assert (root/'collage.png').read_bytes()==b'occupied'
 ''')

@@ -87,16 +87,12 @@ class MetadataUIConsistencyTests(unittest.TestCase):
         heading = self.heading(overview, "GPS position")
 
         self.assertIsInstance(heading.itemAt(1).widget(), QToolButton)
-        self.assertEqual(
-            ["View on map…", "Add GPS"],
-            [
-                heading.itemAt(index).widget().text()
-                for index in (2, 3)
-            ],
-        )
         self.assertIsNotNone(
             heading.itemAt(heading.count() - 1).spacerItem()
         )
+        # Camera GPS action controls live on the Location section header,
+        # not duplicated on the GPS position field heading.
+        self.assertEqual(heading.count(), 3)
 
     def test_gif_without_gps_is_not_mislabeled(self):
         record = MetadataRecord("/my_animation_1.gif")

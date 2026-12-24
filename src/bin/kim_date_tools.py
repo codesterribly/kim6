@@ -190,7 +190,7 @@ def resolve(path, config):
         kind == 'reference-to-file'
         and config.get('reference_type') == 'file'
     ):
-        from kim_preview import identity
+        from kim_process import identity
 
         reference = config['reference_path']
         expected = config['reference_identity']
@@ -239,7 +239,7 @@ def resolve(path, config):
             config.get('datetime', ''), zone
         )
     elif kind in ('reference-to-exif', 'reference-to-file'):
-        from kim_preview import identity
+        from kim_process import identity
 
         reference = config['reference_path']
 

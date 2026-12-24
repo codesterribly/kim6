@@ -3165,8 +3165,6 @@ class RunRecipeDialog(QDialog):
         self.inputs.source_item(index).setToolTip(1, '\n'.join(row.problems))
         if row.properties.get('_cancelled'):
             status = 'Cancelled'
-        elif self.operation_title:
-            status = 'Blocked' if row.problems else 'Ready'
         self.inputs.source_item(index).setText(1, status)
         self.filter_source_item(index)
         previous_problems = (

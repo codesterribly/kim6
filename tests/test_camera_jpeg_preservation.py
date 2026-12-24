@@ -1432,5 +1432,93 @@ class PixelUltraHDRResizeTests(unittest.TestCase):
                 )
 
 
+class RotatePreservationBindingTests(unittest.TestCase):
+    """PRES02: Verify approved Rotate preservation plans bind digest, class, and disclosures."""
+
+    def test_verify_rotate_plan_rejects_all_five_mismatches_and_accepts_valid(self):
+        from unittest.mock import patch
+
+        with tempfile.TemporaryDirectory(prefix="kimng-pres02-bind-") as tmp:
+            src = Path(tmp) / "a.jpg"
+            src.write_bytes(_build_pixel_ultrahdr_jpeg(mode="dual"))
+            digest = hashlib.sha256(gainmap.protected_read(str(src))).hexdigest()
+            st = src.lstat()
+            base_plan = {"operation": "rotate-batch", "policy": "create", "entries": []}
+
+            def make_entry(pres, pclass, warnings=None):
+                entry = {
+                    "source": str(src),
+                    "atime_ns": st.st_atime_ns,
+                    "method": "preserved",
+                    "angle": "90",
+                    "preservation": pres,
+                    "preservation_class": pclass,
+                }
+                if warnings is not None:
+                    entry["warnings"] = list(warnings)
+                return entry
+
+            with patch("kim_preview.verify_entry"):
+                # Valid Ready and Partial entries pass
+                lossless.verify_rotate_plan(
+                    base_plan,
+                    [make_entry({"source_sha256": digest, "disclosures": []}, "Ready")],
+                )
+                lossless.verify_rotate_plan(
+                    base_plan,
+                    [make_entry(
+                        {"source_sha256": digest, "disclosures": ["C2PA removed"]},
+                        "Partial",
+                        ["C2PA removed"],
+                    )],
+                )
+
+                # All five mismatched/forged entries must fail closed
+                cases = (
+                    ("downgraded class", make_entry(
+                        {"source_sha256": digest, "disclosures": ["C2PA removed"]},
+                        "Ready",
+                        ["C2PA removed"],
+                    )),
+                    ("missing warning", make_entry(
+                        {"source_sha256": digest, "disclosures": ["C2PA removed"]},
+                        "Partial",
+                        [],
+                    )),
+                    ("mismatched warning", make_entry(
+                        {"source_sha256": digest, "disclosures": ["C2PA removed"]},
+                        "Partial",
+                        ["Different warning"],
+                    )),
+                    ("missing source_sha256", make_entry({"disclosures": []}, "Ready")),
+                    ("unexpected warning", make_entry(
+                        {"source_sha256": digest, "disclosures": []},
+                        "Ready",
+                        ["Unapproved warning"],
+                    )),
+                )
+                for label, bad_entry in cases:
+                    with self.subTest(case=label):
+                        with self.assertRaises(ValueError):
+                            lossless.verify_rotate_plan(base_plan, [bad_entry])
+
+    def test_execute_preserved_transform_rejects_mismatched_source_digest(self):
+        with tempfile.TemporaryDirectory(prefix="kimng-pres02-exec-") as tmp:
+            root = Path(tmp)
+            src = root / "hdr.jpg"
+            src.write_bytes(_build_pixel_ultrahdr_jpeg(mode="dual"))
+            before = _backdate_48h(src)
+            out = root / "out.jpg"
+            with self.assertRaisesRegex(Exception, "changed|digest"):
+                lossless.execute_preserved_transform(
+                    str(src),
+                    str(out),
+                    {"source_sha256": "0" * 64, "operation": "rotate_90", "disclosures": []},
+                    1,
+                )
+            self.assertFalse(out.exists())
+            self.assertEqual(_snapshot_source(src), before)
+
+
 if __name__ == "__main__":
     unittest.main()

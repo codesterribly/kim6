@@ -126,10 +126,24 @@ def _prepare_strip(plan, entry, snapshot, output):
 
     if mode == 'all':
         # Preserve the old generic writer's orientation and ICC policy.
-        checked_metadata_tool([
-            'exiftool', '-all=', '-tagsfromfile', str(snapshot), '-icc_profile',
-            '-Orientation', '-o', str(output), '--', str(snapshot),
-        ], reject_diagnostics=True)
+        if fmt in ('tiff', 'tif'):
+            from kim_process import run_process
+            result = run_process([
+                    'exiftool', '-all=', '-tagsfromfile', str(snapshot), '-icc_profile',
+                    '-Orientation', '-IFD0:Artist=', '-IFD0:Copyright=', '-IFD0:ImageDescription=', '-EXIF:DateTimeOriginal=', '-EXIF:UserComment=', '-IPTC:all=', '-XMP:all=', '-GPS:all=', '-Comment=', '-o', str(output), '--', str(snapshot),
+                ], timeout=180)
+            detail = result.stderr.decode('utf-8', errors='replace').strip()
+            expected = f"Warning: [minor] Can't delete IFD0 from TIFF - {snapshot}"
+            if result.returncode or any(line != expected for line in detail.splitlines()):
+                raise ValueError(detail[:1000] or 'TIFF metadata removal failed.')
+        else:
+            checked_metadata_tool([
+                'exiftool', '-all=', '-tagsfromfile', str(snapshot), '-icc_profile',
+                '-Orientation', '-o', str(output), '--', str(snapshot),
+            ], reject_diagnostics=True, allowed_diagnostics=(
+                (f"Warning: [minor] Can't delete IFD0 from TIFF - {snapshot}",)
+                if fmt in ('tiff', 'tif') else ()
+            ))
         _assert_removed(output, _FULL_REMOVAL_CHECKS)
     else:
         allowed = set(GPS_TAGS if mode == 'gps' else ())
@@ -394,7 +408,7 @@ def parse_arguments(argv):
 
 
 def output_seeds(operation, files, settings, remove_ai=False):
-    from kim_preview import split_name
+    from kim_destination import split_name
     from kim_settings_file import validated_affix, affix_position
 
     def affix(label):

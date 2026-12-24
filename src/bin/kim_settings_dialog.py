@@ -28,7 +28,19 @@ import threading
 import sys
 import tempfile
 from pathlib import Path
-from kim_settings_file import read_settings, MAX_SETTINGS_BYTES
+from kim_settings_file import (
+    config_path, read_settings, MAX_SETTINGS_BYTES,
+    AFFIX_ITEMS, AFFIX_DEFAULTS,
+    PROCESSING_DEFAULTS, PROCESSING_CHOICES,
+    WORKFLOW_PLANNING_DEFAULTS,
+    SETTINGS_SCHEMA_KEY, SETTINGS_SCHEMA_VERSION,
+    VALID_POLICIES, VALID_AFFIXES,
+    default_settings, normalized_quality, validated_setting,
+    settings_schema, settings_from_entries, load_settings,
+    settings_file_identity, settings_snapshot, prepare_settings_file,
+    settings_lock, save_settings,
+    system_location_units, location_unit_choices, location_unit_selection,
+)
 from kim_diagnostics import (
     read_manifest, inspect_manifest_files, dependency_results,
     REQUIRED_MANIFEST_ENTRIES,
@@ -60,59 +72,7 @@ from PySide6.QtWidgets import (
     QHeaderView, QAbstractItemView,
 )
 
-# Logical action label, Settings description, preview extension, separator.
-AFFIX_ITEMS = (
-    ('compressed', 'Compression', 'jpg', '_'),
-    ('resized', 'Resize', 'jpg', '_'),
-    ('web', 'Web export', 'jpg', '_'),
-    ('rotated', 'Rotate', 'jpg', '_'),
-    ('auto_rotated', 'Auto-rotate', 'jpg', '_'),
-    ('flipped_vertical', 'Flip', 'jpg', '_'),
-    ('flipped_horizontal', 'Flop', 'jpg', '_'),
-    ('stripped', 'Remove all metadata', 'jpg', '_'),
-    ('gps', 'Remove GPS metadata', 'jpg', '_'),
-    ('ai', 'Remove AI metadata', 'jpg', '_'),
-    ('copyright', 'Copyright information', 'jpg', '_'),
-    ('timeshift', 'Shift image capture time', 'jpg', '_'),
-    ('datesync', 'Synchronize dates', 'jpg', '_'),
-    ('transcoded', 'Video transcode', 'mp4', '-'),
-    ('frame', 'Extract video frame', 'png', '_'),
-    ('thumbnail', 'Video thumbnail', 'jpg', '_'),
-    ('contact-sheet', 'Video contact sheet', 'jpg', '_'),
-    ('audio', 'Extract audio', 'mp3', '-'),
-    ('muted', 'Remove video audio', 'mp4', '-'),
-    ('animated', 'GIF from video', 'gif', '_'),
-    ('slideshow', 'Slideshow from images', 'mp4', '_'),
-)
-_AFFIX_DEFAULT_VALUES = {
-    'flipped_vertical': 'flipped_vertical',
-    'flipped_horizontal': 'flopped_horizontal',
-}
-AFFIX_DEFAULTS = {
-    "KIM_AFFIX_" + tag.upper().replace("-", "_"): _AFFIX_DEFAULT_VALUES.get(tag, tag)
-    for tag, _description, _extension, _separator in AFFIX_ITEMS
-}
 AFFIX_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,31}\Z")
-
-
-def system_location_units():
-    # Qt follows the desktop's regional measurement setting.
-    try:
-        if QLocale.system().measurementSystem() in (QLocale.ImperialUSSystem, QLocale.ImperialUKSystem):
-            return 'imperial'
-    except (AttributeError, RuntimeError): pass
-    return 'metric'
-
-
-def location_unit_choices():
-    system = system_location_units()
-    other = 'metric' if system == 'imperial' else 'imperial'
-    return [('System (' + system.title() + ')', 'system'), (other.title(), other)]
-
-
-def location_unit_selection(value):
-    # A legacy explicit choice equal to today's system becomes Follow System.
-    return 'system' if value == system_location_units() else value
 
 
 from kim_metadata_profiles import (
@@ -151,30 +111,6 @@ from kim_destination import (
 )
 
 
-PROCESSING_DEFAULTS = {
-    "KIM_PROCESSING_JPEG_SCAN": "auto",
-    "KIM_PROCESSING_JPEG_OPTIMIZE": "no",
-    "KIM_PROCESSING_JP2_MODE": "lossy",
-    "KIM_PROCESSING_JP2_QUALITY": "95",
-    "KIM_PROCESSING_RESIZE_FILTER": "auto",
-    "KIM_PROCESSING_BACKGROUND": "#FFFFFF",
-}
-
-PROCESSING_CHOICES = {
-    "KIM_PROCESSING_JPEG_SCAN": {
-        "auto", "baseline", "progressive",
-    },
-    "KIM_PROCESSING_JPEG_OPTIMIZE": {
-        "yes", "no",
-    },
-    "KIM_PROCESSING_JP2_MODE": {
-        "lossless", "lossy",
-    },
-    "KIM_PROCESSING_RESIZE_FILTER": {
-        "auto", "Lanczos", "Cubic", "Point",
-    },
-}
-
 PROCESSING_LABELS = {
     "KIM_PROCESSING_JPEG_SCAN": "JPEG encoding mode",
     "KIM_PROCESSING_JPEG_OPTIMIZE": "Optimize JPEG encoding",
@@ -184,12 +120,6 @@ PROCESSING_LABELS = {
     "KIM_PROCESSING_BACKGROUND": "Transparency background color",
 }
 
-
-WORKFLOW_PLANNING_DEFAULTS = {
-    "KIM_DESTINATION_SUBFOLDER_MODE": "none",
-    "KIM_DESTINATION_SUBFOLDER_NAME": "Edited",
-    "KIM_FILENAME_COLLISION_POLICY": "number",
-}
 
 WORKFLOW_PLANNING_LABELS = {
     "KIM_DESTINATION_SUBFOLDER_MODE": "Destination subfolder",
@@ -230,37 +160,7 @@ WORKFLOW_PLANNING_LABELS = {
 
 
 
-DEFAULTS = {
-    METADATA_PROFILE_KEY: encode_metadata_profile_document(
-        default_metadata_profile_document()
-    ),
-    **WORKFLOW_PLANNING_DEFAULTS,
-    **PROCESSING_DEFAULTS,
-    "KIM_CHECKPOINT_RETENTION": "20",
-    "KIM_EXECUTION_TRACE": "no",
-    "KIM_POLICY": "prompt",
-    DESTINATION_MODE_KEY: "source",
-    DESTINATION_FOLDER_KEY: "",
-    "KIM_COMPLETION_NOTIFY": "inactive",
-    "KIM_COMPLETION_OPEN_OUTPUT": "no",
-    "KIM_COMPLETION_SOUND": "no",
-    "KIM_AFTER_REPORT_MODE": "issues",
-    "KIM_AFTER_REPORT_DESTINATIONS": "yes",
-    "KIM_AFTER_REPORT_DETAILS": "no",
-    "KIM_LOCATION_UNITS": "system",
-    "KIM_LOCATION_ONLINE_MAPS": "no",
-    "KIM_NAME_AFFIX_POSITION": "suffix",
-    **AFFIX_DEFAULTS,
-    "KIM_WEB_QUALITY_JPEG": "95",
-    "KIM_WEB_QUALITY_WEBP": "95",
-    "KIM_WEB_QUALITY_AVIF": "95",
-}
-
-SETTINGS_SCHEMA_KEY = "KIM_SETTINGS_SCHEMA"
-SETTINGS_SCHEMA_VERSION = "1"
-
-VALID_POLICIES = {"prompt", "create"}
-VALID_AFFIXES = {"prefix", "suffix"}
+DEFAULTS = default_settings()
 
 
 def affix_preference_labels():
@@ -269,168 +169,6 @@ def affix_preference_labels():
         description + " filename label"
         for tag, description, _extension, _separator in AFFIX_ITEMS
     }
-
-
-
-
-
-def config_path():
-    base = Path(
-        os.environ.get("XDG_CONFIG_HOME")
-        or str(Path.home() / ".config")
-    )
-    return base / "kimng" / "settings.conf"
-
-
-def normalized_quality(value):
-    if value.isascii() and value.isdecimal() and len(value) <= 3:
-        number = int(value)
-        if 1 <= number <= 100:
-            return str(number)
-    return None
-
-
-def validated_setting(key, value):
-    """Return a normalized valid preference, or None."""
-    if not isinstance(value, str):
-        return None
-
-    if any(character in value for character in ("\r", "\n", "\0")):
-        return None
-
-    if key == METADATA_PROFILE_KEY:
-        try:
-            return encode_metadata_profile_document(
-                decode_metadata_profile_document(value)
-            )
-        except (ValueError, TypeError, RecursionError):
-            return None
-
-    if key == DESTINATION_FOLDER_KEY:
-        return value if valid_destination_preference(value) else None
-
-    if key == "KIM_DESTINATION_SUBFOLDER_MODE":
-        return (
-            value
-            if value in {"none", "named", "operation"}
-            else None
-        )
-
-    if key == "KIM_DESTINATION_SUBFOLDER_NAME":
-        if (
-            1 <= len(value) <= 64
-            and value == value.strip()
-            and value not in (".", "..")
-            and not any(
-                character in value
-                for character in '/\\'
-            )
-            and all(character.isprintable() for character in value)
-        ):
-            return value
-
-        return None
-
-    if key == "KIM_FILENAME_COLLISION_POLICY":
-        return (
-            value
-            if value in {"number", "skip", "block"}
-            else None
-        )
-
-    if key in PROCESSING_CHOICES:
-        return (
-            value
-            if value in PROCESSING_CHOICES[key]
-            else None
-        )
-
-    if key == "KIM_PROCESSING_JP2_QUALITY":
-        return normalized_quality(value)
-
-    if key == "KIM_PROCESSING_BACKGROUND":
-        if re.fullmatch(r"#[0-9A-Fa-f]{6}", value):
-            return value.upper()
-
-        return None
-
-    choices = {
-        DESTINATION_MODE_KEY: {"source", "preferred"},
-        "KIM_CHECKPOINT_RETENTION": {
-            "5", "10", "20", "50", "100"
-        },
-        "KIM_POLICY": VALID_POLICIES,
-        "KIM_LOCATION_UNITS": {"system", "imperial", "metric"},
-        "KIM_LOCATION_ONLINE_MAPS": {"yes", "no"},
-        "KIM_NAME_AFFIX_POSITION": VALID_AFFIXES,
-        "KIM_COMPLETION_NOTIFY": {"always", "inactive", "never"},
-        "KIM_COMPLETION_OPEN_OUTPUT": {"yes", "no"},
-        "KIM_COMPLETION_SOUND": {"yes", "no"},
-        "KIM_EXECUTION_TRACE": {"yes", "no"},
-        "KIM_AFTER_REPORT_MODE": {"always", "issues", "never"},
-        "KIM_AFTER_REPORT_DESTINATIONS": {"yes", "no"},
-        "KIM_AFTER_REPORT_DETAILS": {"yes", "no"},
-    }
-
-    if key in choices:
-        return value if value in choices[key] else None
-
-    if key in AFFIX_DEFAULTS:
-        if not AFFIX_PATTERN.fullmatch(value):
-            return None
-
-        if (
-            key == "KIM_AFFIX_FLIPPED_HORIZONTAL"
-            and value == "flipped_horizontal"
-        ):
-            return "flopped_horizontal"
-
-        return value
-
-    if key.startswith("KIM_WEB_QUALITY_") and key in DEFAULTS:
-        return normalized_quality(value)
-
-    return None
-
-
-def settings_schema(entries):
-    versions = [
-        value for key, value in entries
-        if key == SETTINGS_SCHEMA_KEY
-    ]
-
-    if not versions:
-        return "unversioned"
-
-    if versions != [SETTINGS_SCHEMA_VERSION]:
-        raise ValueError(
-            "Unsupported or ambiguous Settings schema. "
-            "The configuration has not been modified."
-        )
-
-    return SETTINGS_SCHEMA_VERSION
-
-
-def settings_from_entries(entries):
-    settings_schema(entries)
-
-    settings = DEFAULTS.copy()
-
-
-    for key, value in entries:
-        if key not in settings:
-            continue
-
-        normalized = validated_setting(key, value)
-
-        if normalized is not None:
-            settings[key] = normalized
-
-    return settings
-
-
-def load_settings(path):
-    return settings_from_entries(read_settings(path))
 
 
 def validate_pending_settings(settings):
@@ -459,179 +197,6 @@ def validate_pending_settings(settings):
         )
 
     return result
-
-
-def settings_file_identity(path):
-    """Detect external replacement and observable in-place changes."""
-    try:
-        info = path.lstat()
-    except FileNotFoundError:
-        return None
-
-    if not stat.S_ISREG(info.st_mode):
-        raise ValueError(
-            "KIMng Settings must be an ordinary regular file."
-        )
-
-    return (
-        info.st_dev,
-        info.st_ino,
-        info.st_size,
-        info.st_mtime_ns,
-        info.st_ctime_ns,
-        info.st_mode,
-        info.st_uid,
-    )
-
-
-def settings_snapshot(path):
-    before = settings_file_identity(path)
-    entries = tuple(read_settings(path))
-    after = settings_file_identity(path)
-
-    if before != after:
-        raise ValueError(
-            "Settings changed while being read. Reopen Settings."
-        )
-
-    settings_schema(entries)
-
-    return before, entries
-
-
-def prepare_settings_file(path, settings, entries):
-    """Stage a complete configuration before changing either store."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-
-    settings_schema(entries)
-
-    # Preserve valid unknown literal keys, including their ordering
-    # and repeated occurrences. Do not interpret their values.
-    preserved = []
-
-    for key, value in entries:
-        if (
-            key in DEFAULTS
-            or key == SETTINGS_SCHEMA_KEY
-            or key in RETIRED_METADATA_PROFILE_KEYS
-        ):
-            continue
-
-        if (
-            not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", key)
-            or any(character in value for character in ("\r", "\n", "\0"))
-        ):
-            raise ValueError(
-                "The existing configuration contains an unknown "
-                "entry that cannot be safely preserved."
-            )
-
-        preserved.append((key, value))
-
-    payload = (
-        "# KIMng user preferences\n"
-        "# Environment variables may override applicable preferences.\n"
-        f"{SETTINGS_SCHEMA_KEY}={SETTINGS_SCHEMA_VERSION}\n"
-        + "".join(
-            f"{key}={settings[key]}\n"
-            for key in DEFAULTS
-        )
-    )
-
-    if preserved:
-        payload += "\n# Preferences owned by other components\n"
-        payload += "".join(
-            f"{key}={value}\n"
-            for key, value in preserved
-        )
-
-    encoded = payload.encode("utf-8")
-
-    if len(encoded) > MAX_SETTINGS_BYTES:
-        raise ValueError(
-            "The resulting configuration exceeds its size limit."
-        )
-
-    fd, temporary = tempfile.mkstemp(
-        prefix=".settings-",
-        dir=str(path.parent),
-    )
-
-    try:
-        with os.fdopen(fd, "wb") as stream:
-            stream.write(encoded)
-            stream.flush()
-            os.fsync(stream.fileno())
-
-        os.chmod(temporary, 0o600)
-
-    except BaseException:
-        Path(temporary).unlink(missing_ok=True)
-        raise
-
-    return Path(temporary)
-
-
-def settings_lock(path):
-    path.parent.mkdir(parents=True, exist_ok=True)
-
-    lock_path = path.with_name(path.name + ".kimng-write.lock")
-
-    if lock_path.is_symlink():
-        raise ValueError("Unexpected Settings lock type.")
-
-    if lock_path.exists():
-        info = lock_path.lstat()
-
-        if (
-            not stat.S_ISREG(info.st_mode)
-            or info.st_uid != os.getuid()
-            or info.st_nlink != 1
-        ):
-            raise ValueError("Unexpected Settings lock ownership.")
-
-    lock = QLockFile(str(lock_path))
-
-    if not lock.tryLock(0):
-        raise OSError(
-            "Another Settings instance is saving preferences. "
-            "Retry after that operation finishes."
-        )
-
-    return lock
-
-
-def save_settings(path, settings):
-    """Preserve the existing public save interface."""
-    if set(settings) != set(DEFAULTS):
-        raise ValueError("Incomplete Settings inventory.")
-
-    for key, value in settings.items():
-        if validated_setting(key, value) is None:
-            raise ValueError(f"Invalid preference: {key}")
-
-    lock = settings_lock(path)
-    temporary = None
-
-    try:
-        snapshot = settings_snapshot(path)
-
-        temporary = prepare_settings_file(
-            path, settings, snapshot[1]
-        )
-
-        if settings_snapshot(path) != snapshot:
-            raise ValueError(
-                "Settings changed during saving. Reopen Settings."
-            )
-
-        os.replace(temporary, path)
-
-    finally:
-        if temporary is not None:
-            temporary.unlink(missing_ok=True)
-
-        lock.unlock()
 
 
 def metadata_store_snapshot(preferences):

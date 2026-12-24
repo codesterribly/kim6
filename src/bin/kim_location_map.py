@@ -22,7 +22,7 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QDialog, QDialogButtonBo
     QHBoxLayout, QLabel, QMessageBox, QPlainTextEdit, QPushButton, QSplitter, QToolButton, QVBoxLayout, QWidget, QSizePolicy)
 from kim_location import coordinate
 from kim_location_ui import distance, position_text
-from kim_settings_dialog import config_path, load_settings, save_settings
+from kim_settings_file import config_path, load_settings, save_settings
 
 try:
     from PySide6.QtNetwork import QNetworkAccessManager, QNetworkDiskCache, QNetworkRequest, QNetworkReply, QSslSocket

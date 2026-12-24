@@ -1412,7 +1412,7 @@ class ConversionInspectionPool:
         cache, cancelled,
     ):
         from contextlib import ExitStack
-        from kim_process import ordered_inspections
+        from kim_process import ordered_inspections, review_inspection_worker_count
 
         self.cache = cache
         self.cancelled = cancelled
@@ -1420,18 +1420,8 @@ class ConversionInspectionPool:
         self.observations = iter(())
         self.keys = set()
 
-        try:
-            requested = int(
-                os.environ.get("KIMNG_REVIEW_WORKERS", "3")
-            )
-        except ValueError:
-            requested = 3
-
-        workers = max(
-            1, min(requested, 4, os.cpu_count() or 1)
-        )
-
-        if workers == 1 or len(files) < 4:
+        workers = review_inspection_worker_count(len(files))
+        if workers == 1:
             return
 
         jobs = []

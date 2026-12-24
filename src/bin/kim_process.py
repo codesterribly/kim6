@@ -401,6 +401,17 @@ def inspection_worker_count(count):
 
 
 
+def review_inspection_worker_count(count):
+    """Existing Resize/Convert review admission policy."""
+    if count < 4:
+        return 1
+    try:
+        requested = int(os.environ.get("KIMNG_REVIEW_WORKERS", "3"))
+    except ValueError:
+        requested = 3
+    return max(1, min(requested, 4, os.cpu_count() or 1))
+
+
 def derivative_worker_budget(
     entries, requested, *,
     worker_ceiling=4,

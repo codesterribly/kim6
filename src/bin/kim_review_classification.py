@@ -9,6 +9,18 @@ PARTIAL = "Partial"
 BLOCKED = "Blocked"
 
 
+def classify_preservation(*, blocked=False, warnings=()):
+    """Return the A04A-010 preservation class from normalized flags."""
+
+    if blocked:
+        return BLOCKED
+
+    if warnings:
+        return PARTIAL
+
+    return FULL
+
+
 def classify_row(row):
     """Return the preservation class of a completed Review Changes row."""
 
@@ -22,7 +34,4 @@ def classify_row(row):
     # any actionable entry with a warning is Partial.
     # Future typed warning provenance may distinguish purely
     # informational notices without changing this contract.
-    if row.warnings:
-        return PARTIAL
-
-    return FULL
+    return classify_preservation(blocked=False, warnings=row.warnings)

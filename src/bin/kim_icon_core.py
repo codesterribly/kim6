@@ -28,8 +28,12 @@ import kim_svg as svg
 import kim_recipe_image as image
 from kim_process import checkpoint, identity, run_process, stage
 from kim_psd_source import LIMITS, source_session
-from kim_recipe_core import component, directory_binding, directory_identity
-from kim_process import _open_directory_chain, rename_no_replace
+from kim_destination import directory_binding, directory_identity
+from kim_process import (
+    _open_directory_chain,
+    rename_no_replace,
+    validate_workflow_component as component,
+)
 
 WEBSITE_SIZES = (16, 32, 96)
 LINUX_SIZES = (16, 22, 24, 32, 48, 64, 128, 256, 512)

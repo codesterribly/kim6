@@ -173,21 +173,37 @@ class EXROutputTests(unittest.TestCase):
             enc.verify_exr_output(target, (68, 49))
 
     def test_unqualified_sources_excluded(self):
-        for source in (
-            self.source("alpha.png", alpha=True),
-            self.source("high.png", depth=16),
+        for source, expected_channels in (
+            (self.source("alpha.png", alpha=True), "srgba"),
+            (self.source("high.png", depth=16), "srgb"),
         ):
             with self.subTest(source=source.name):
                 before = snapshot(source)
-                plan, _ = self.plan(source)
+                plan, config = self.plan(source)
+                entry = plan["entries"][0]
 
-                self.assertNotEqual(
-                    plan["entries"][0]["status"], "change", plan
+                self.assertEqual(entry["status"], "change", plan)
+                self.assertIn("half-precision floating-point", str(entry["warnings"]))
+                self.assertIn("lossless ZIP", str(entry["warnings"]))
+
+                approved = preview.convert_approval_plan(plan)
+                request = dict(
+                    operation="convert", policy="create",
+                    sources=[str(source)], config=copy.deepcopy(config), destination="",
                 )
+                result = enc.execute_reviewed_image_batch(approved, expected_request=request)
+                self.assertTrue(result[0]["ok"], result)
 
-                self.assertIn("opaque 8-bit", str(plan))
+                target = Path(approved["entries"][0]["target"])
+                enc.verify_exr_output(target, (67, 49), alpha=source.name == "alpha.png")
+                info = subprocess.check_output(
+                    ["magick", "identify", "-format", "%m|%w|%h|%z|%[channels]|%[compression]", str(target)],
+                    text=True, timeout=10,
+                ).strip()
+                self.assertTrue(info.startswith("EXR|67|49|16|"), info)
+                self.assertIn(expected_channels, info)
+                self.assertTrue(info.endswith("|Zip"), info)
                 self.assertEqual(snapshot(source), before)
-                self.assertFalse(source.with_suffix(".exr").exists())
 
     def test_multiframe_excluded(self):
         with self.assertRaisesRegex(ValueError, "qualified ordinary"):

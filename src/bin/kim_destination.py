@@ -626,14 +626,9 @@ def valid_destination_preference(value):
 
 def preferred_destination_from_settings(*, validate=True):
     """Read the preferred destination through the protected Settings reader."""
-    from kim_settings_file import read_settings
+    from kim_settings_file import config_path, read_settings
 
-    base = Path(
-        os.environ.get("XDG_CONFIG_HOME")
-        or str(Path.home() / ".config")
-    )
-
-    path = base / "kimng" / "settings.conf"
+    path = config_path()
 
     mode = "source"
     folder = ""
@@ -663,6 +658,57 @@ def preferred_destination_from_settings(*, validate=True):
         raise ValueError("Choose a preferred destination folder.")
 
     return validate_shared_directory(folder) if validate else folder
+
+
+def directory_identity(fd):
+    """Return the (device, inode) pair for an open directory descriptor."""
+    info = os.fstat(fd)
+    return info.st_dev, info.st_ino
+
+
+def directory_binding(directory, *, allow_aliases=False, error_type=ValueError):
+    """Bind every path component without following symlinks, including ancestors.
+
+    Only the final component may be absent (a new approved directory). Its
+    existing parent is still bound and mkdir must subsequently create it anew.
+    """
+    from kim_process import validate_workflow_component
+
+    directory = Path(directory)
+    flags = os.O_RDONLY | os.O_DIRECTORY
+
+    if not allow_aliases:
+        flags |= os.O_NOFOLLOW
+
+    fd = os.open(
+        directory.anchor,
+        os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    )
+    identities = [directory_identity(fd)]
+    try:
+        for index, part in enumerate(directory.parts[1:], 1):
+            try:
+                child = os.open(part, flags, dir_fd=fd)
+            except FileNotFoundError:
+                try:
+                    os.stat(part, dir_fd=fd, follow_symlinks=False)
+                except FileNotFoundError:
+                    pass
+                else:
+                    raise error_type(
+                        'Destination contains an unavailable directory alias'
+                    )
+
+                for remaining in directory.parts[index:]:
+                    validate_workflow_component(remaining, error_type=error_type)
+                    identities.append(None)
+                break
+            os.close(fd)
+            fd = child
+            identities.append(directory_identity(fd))
+    finally:
+        os.close(fd)
+    return tuple(identities)
 
 
 def initial_derivative_destination(explicit=None):

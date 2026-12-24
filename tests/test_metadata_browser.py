@@ -622,7 +622,7 @@ print(json.dumps([doc]))
         buttons = [button for button in window.overview_body.findChildren(QToolButton)
                    if button.toolTip() == 'View field details']
         self.assertTrue(buttons)
-        self.assertFalse(buttons[0].autoRaise())
+        self.assertTrue(buttons[0].autoRaise())
         self.assertEqual(Qt.StrongFocus, buttons[0].focusPolicy())
         captured = []
         def inspect():

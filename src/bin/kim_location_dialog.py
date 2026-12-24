@@ -3376,7 +3376,7 @@ def run_location(kind, arguments, *, initial=None):
     from kim_settings_file import (
         read_affix_preferences, read_setting_values,
     )
-    from kim_preview import derivative_filename_seed
+    from kim_destination import derivative_filename_seed
 
     if arguments[:1] == ['--interactive']:
         arguments = arguments[1:]

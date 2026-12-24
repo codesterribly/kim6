@@ -619,6 +619,9 @@ class JxlSingleDecodeAndPamVerificationTests(unittest.TestCase):
             launched.append(Path(str(args[0])).name)
             return orig_run(args, *a, **kw)
 
+        # Measure processing with backend capabilities already cached.
+        # Capability discovery has separate cold/warm tests.
+        encoding.magick_format_listing()
         self._clear_caches()
         with (
             patch.object(process, "run_process", side_effect=spy_run),
@@ -628,8 +631,8 @@ class JxlSingleDecodeAndPamVerificationTests(unittest.TestCase):
 
         self.assertEqual(_snapshot_noatime(png16), before)
         self.assertEqual(spy_copy.call_count, 0, "Raster->JXL verification must not copy private staged JXL")
-        # Only 1 exiftool via kim_image_encoding (for source ICC; 0 for JXL output ICC!)
-        self.assertEqual(launched.count("exiftool"), 1, f"Unexpected exiftool count: {launched}")
+        # Native ICC extraction may avoid ExifTool entirely.
+        self.assertLessEqual(launched.count("exiftool"), 1, f"Unexpected exiftool count: {launched}")
         self.assertLessEqual(launched.count("magick"), 4, f"Unexpected magick count: {launched}")
         self.assertEqual(launched.count("djxl"), 1)
 
@@ -732,6 +735,305 @@ class JxlSingleDecodeAndPamVerificationTests(unittest.TestCase):
         tags = _run(["exiftool", "-s3", "-EXIF:Artist", "-XMP:Description", "--", str(out_png)]).stdout.decode()
         self.assertIn("CampaignArtist", tags)
         self.assertIn("CampaignDesc", tags)
+
+    def test_metadata_profile_carrier_preserves_exact_normalized_metadata(self):
+        for depth, alpha, compressed in ((8, False, False), (16, True, True),
+                                         (8, True, False), (16, False, True)):
+            with self.subTest(depth=depth, alpha=alpha, compressed=compressed):
+                png = self.root / f"metadata-{depth}.png"
+                _run(["magick", "-size", "80x50", "gradient:red-blue",
+                      "-alpha", "on" if alpha else "off",
+                      *(["-channel", "A", "-evaluate", "set", "60%", "+channel"] if alpha else []),
+                      "-depth", str(depth), "-profile", str(self.adobe), str(png)])
+                _run(["exiftool", "-overwrite_original", "-EXIF:Orientation#=1",
+                      "-EXIF:Artist=FixtureArtist", "-XMP:Description=FixtureDescription",
+                      "-XMP-dc:Subject=First", "-XMP-dc:Subject+=Second",
+                      "-XMP-iptcExt:LocationShownCity=FixtureCity", str(png)])
+                source = png.with_suffix(".jxl")
+                _run(["cjxl", str(png), str(source), "-d", "0", "-e", "3",
+                      f"--compress_boxes={int(compressed)}"])
+                before = _backdate_48h(source)
+                stamp = process.source_token(source.lstat())
+                baseline_raster = self.root / f"baseline-{depth}.png"
+                encoding.decode_reference_jxl(source, stamp, baseline_raster, 60)
+
+                for fmt in ("png", "jpg", "webp", "avif"):
+                    coder = {"png": "PNG", "jpg": "JPEG", "webp": "WEBP", "avif": "AVIF"}[fmt]
+                    background = ("-background", "#FFFFFF", "-alpha", "remove", "-alpha", "off") if fmt == "jpg" else ()
+                    old = self.root / f"old-{depth}.{fmt}"
+                    encoding.encode_staged_conversion(
+                        baseline_raster, old, coder=coder, background_flags=background,
+                        jpeg_flags=encoding.conversion_geometry_flags(coder),
+                        expected_identity=process.source_token(baseline_raster.lstat()))
+                    with (
+                        patch.object(encoding, "_JXL_METADATA_PAM_MIN_PIXELS", 0, create=True),
+                        patch.object(encoding, "decode_reference_jxl", side_effect=AssertionError("unexpected full PNG staging")),
+                    ):
+                        out, _ = _convert_to_target(source, fmt, self.root)
+                    for tag in ("EXIF", "XMP", "ICC_Profile"):
+                        self.assertEqual(
+                            _run(["exiftool", "-b", "-" + tag, str(out)]).stdout,
+                            _run(["exiftool", "-b", "-" + tag, str(old)]).stdout,
+                            (depth, fmt, tag),
+                        )
+                    self.assertIn(b"FixtureArtist", _run(["exiftool", "-s3", "-EXIF:Artist", str(out)]).stdout)
+                    comparison = subprocess.run(
+                        ["magick", "compare", "-metric", "AE", str(old), str(out), "null:"],
+                        capture_output=True, timeout=60)
+                    self.assertEqual(comparison.returncode, 0, comparison.stderr)
+                    if fmt == "png" and depth == 16:
+                        self.assertEqual(out.read_bytes()[24:26], b"\x10\x06" if alpha else b"\x10\x02")
+                    self.assertEqual(_snapshot_noatime(source), before)
+
+    def metadata_fixture(self, name, orientation=1, *, compressed=True):
+        png = self.root / f"{name}.png"
+        _run(["magick", str(self.ppm), "-profile", str(self.adobe), str(png)])
+        _run(["exiftool", "-overwrite_original", f"-EXIF:Orientation#={orientation}",
+              "-EXIF:Artist=FixtureArtist", "-XMP:Description=FixtureDescription",
+              "-IPTC:Caption-Abstract=FixtureCaption", str(png)])
+        source = png.with_suffix(".jxl")
+        _run(["cjxl", str(png), str(source), "-d", "0", "-e", "3",
+              f"--compress_boxes={int(compressed)}"])
+        return source
+
+    def test_unqualified_metadata_and_orientation_keep_reference_png(self):
+        normal = self.metadata_fixture("normal", compressed=False)
+        oriented = self.metadata_fixture("oriented", 6, compressed=False)
+        unknown = self.root / "unknown.jxl"
+        unknown.write_bytes(normal.read_bytes() + struct.pack(">I4s", 12, b"free") + b"data")
+        duplicate = self.root / "duplicate.jxl"
+        packet = b"<xml/>"
+        duplicate.write_bytes(normal.read_bytes() + struct.pack(">I4s", 8 + len(packet), b"xml ") + packet)
+        for source, fmt in ((oriented, "png"), (unknown, "png"), (duplicate, "png"), (normal, "tiff")):
+            with self.subTest(source=source.name, fmt=fmt):
+                before = _backdate_48h(source)
+                with (
+                    patch.object(encoding, "_JXL_METADATA_PAM_MIN_PIXELS", 0),
+                    patch.object(encoding, "decode_reference_jxl", wraps=encoding.decode_reference_jxl) as png_decode,
+                    patch.object(encoding, "_decode_reference_jxl_to_pam", wraps=encoding._decode_reference_jxl_to_pam) as pam_decode,
+                ):
+                    out, _ = _convert_to_target(source, fmt, self.root)
+                self.assertEqual(png_decode.call_count, 1)
+                self.assertEqual(pam_decode.call_count, 0)
+                self.assertEqual(_snapshot_noatime(source), before)
+                if source == oriented:
+                    self.assertEqual(encoding.inspect_protected_image(
+                        out, process.source_token(out.lstat()), full_decode=True), (("PNG", 50, 80),))
+                    self.assertEqual(_run(["exiftool", "-n", "-s3", "-orientation", str(out)]).stdout.strip(), b"1")
+
+    def test_failed_profile_retention_uses_verified_png_fallback(self):
+        source = self.metadata_fixture("restore")
+        before = _backdate_48h(source)
+        real_encode = encoding.encode_staged_conversion
+
+        def drop_metadata(raster, dest, **kwargs):
+            result = real_encode(raster, dest, **kwargs)
+            if Path(raster).suffix == ".pam":
+                _run(["exiftool", "-overwrite_original", "-EXIF:all=", "-XMP:all=", str(dest)])
+            return result
+
+        with (
+            patch.object(encoding, "_JXL_METADATA_PAM_MIN_PIXELS", 0),
+            patch.object(encoding, "encode_staged_conversion", side_effect=drop_metadata),
+            patch.object(encoding, "decode_reference_jxl", wraps=encoding.decode_reference_jxl) as png_decode,
+            patch.object(encoding, "_decode_reference_jxl_to_pam", wraps=encoding._decode_reference_jxl_to_pam) as pam_decode,
+        ):
+            output, _ = _convert_to_target(source, "png", self.root)
+        png_decode.assert_called_once()
+        pam_decode.assert_called_once()
+        for tag in ("EXIF", "XMP"):
+            with os.fdopen(process.open_inspection_fd(source), "rb") as stream:
+                expected = subprocess.run(
+                    ["exiftool", "-b", "-" + tag, "-"], stdin=stream,
+                    capture_output=True, check=True, timeout=60).stdout
+            self.assertEqual(_run(["exiftool", "-b", "-" + tag, str(output)]).stdout, expected)
+        self.assertEqual(_snapshot_noatime(source), before)
+        self.assertEqual(list(self.root.glob(".kimng-jxl-convert.*")), [])
+
+    def test_reviewed_metadata_carrier_publication_cancellation_and_collision(self):
+        import threading
+
+        source = self.metadata_fixture("review")
+        before = _backdate_48h(source)
+        output = self.root / "output"
+        output.mkdir()
+        target = output / "review.png"
+        config = {"format": "png", "jpeg_scan": "", "jpeg_optimize": "false",
+                  "jp2_mode": "", "jp2_quality": "75", "bmp5": "false",
+                  "strip_metadata": "false", "background": "#FFFFFF",
+                  "directory": str(output)}
+        def reviewed():
+            plan = preview.build_plan("convert", "create", [str(source)], config=config, seeds=[str(target)])
+            return preview.convert_approval_plan(plan)
+        request = {"operation": "convert", "policy": "create", "sources": [str(source)],
+                   "destination": str(output), "config": dict(config)}
+        stopped = threading.Event()
+        real_verify = encoding._verify_jxl_conversion_profiles
+
+        def cancel_after_verification(*args):
+            verified = real_verify(*args)
+            self.assertTrue(verified)
+            stopped.set()
+            process.checkpoint()
+
+        with (
+            patch.object(encoding, "_JXL_METADATA_PAM_MIN_PIXELS", 0),
+            patch.object(encoding, "_verify_jxl_conversion_profiles", side_effect=cancel_after_verification),
+            patch.object(encoding, "decode_reference_jxl", wraps=encoding.decode_reference_jxl) as png_decode,
+        ):
+            results = encoding.execute_reviewed_image_batch(reviewed(), expected_request=request, cancelled=stopped.is_set)
+        self.assertFalse(results[0]["ok"])
+        self.assertTrue(results[0]["cancelled"])
+        png_decode.assert_not_called()
+        self.assertEqual(list(output.iterdir()), [])
+
+        real_publish = preview.publish_reviewed_derivative
+        def collide(entry, stage, **kwargs):
+            target.write_bytes(b"late collision")
+            return real_publish(entry, stage, **kwargs)
+
+        with (
+            patch.object(encoding, "_JXL_METADATA_PAM_MIN_PIXELS", 0),
+            patch.object(preview, "publish_reviewed_derivative", side_effect=collide),
+        ):
+            results = encoding.execute_reviewed_image_batch(reviewed(), expected_request=request)
+        self.assertFalse(results[0]["ok"])
+        self.assertEqual(target.read_bytes(), b"late collision")
+        self.assertEqual(list(output.iterdir()), [target])
+        self.assertEqual(_snapshot_noatime(source), before)
+        target.unlink()
+
+        def change_after_verification(*args):
+            verified = real_verify(*args)
+            self.assertTrue(verified)
+            # Simulate a concurrent edit after decoding and metadata verification.
+            with source.open("ab") as stream:
+                stream.write(b"changed")
+            return verified
+
+        with (
+            patch.object(encoding, "_JXL_METADATA_PAM_MIN_PIXELS", 0),
+            patch.object(encoding, "_verify_jxl_conversion_profiles", side_effect=change_after_verification),
+        ):
+            results = encoding.execute_reviewed_image_batch(reviewed(), expected_request=request)
+        self.assertFalse(results[0]["ok"])
+        self.assertIn("changed", results[0]["error"].lower())
+        self.assertEqual(list(output.iterdir()), [])
+
+    def test_unrecognized_makernotes_keep_reference_png_and_opaque_bytes(self):
+        marker = b"UnknownMakerNote\x00OpaqueVendorPayload"
+        # A disposable, normalized TIFF EXIF block with a nested MakerNote.
+        raw = b"II*\0" + struct.pack("<I", 8) + struct.pack("<H", 2)
+        raw += struct.pack("<HHIH", 0x112, 3, 1, 1) + b"\0\0"
+        raw += struct.pack("<HHII", 0x8769, 4, 1, 38) + b"\0" * 4
+        raw += struct.pack("<H", 1) + struct.pack("<HHII", 0x927c, 7, len(marker), 56)
+        raw += b"\0" * 4 + marker
+        exif = self.root / "maker.exif"
+        exif.write_bytes(raw)
+        png = self.root / "maker.png"
+        _run(["magick", str(self.ppm), str(png)])
+        _run(["exiftool", "-overwrite_original", "-EXIF<=" + str(exif),
+              "-XMP:Description=MakerFixture", str(png)])
+        source = self.root / "maker.jxl"
+        _run(["cjxl", str(png), str(source), "-d", "0", "-e", "3", "--compress_boxes=0"])
+        before = _backdate_48h(source)
+        with (
+            patch.object(encoding, "_JXL_METADATA_PAM_MIN_PIXELS", 0),
+            patch.object(encoding, "decode_reference_jxl", wraps=encoding.decode_reference_jxl) as png_decode,
+            patch.object(encoding, "_decode_reference_jxl_to_pam", wraps=encoding._decode_reference_jxl_to_pam) as pam_decode,
+        ):
+            out, _ = _convert_to_target(source, "png", self.root)
+        png_decode.assert_called_once()
+        pam_decode.assert_not_called()
+        self.assertEqual(_run(["exiftool", "-b", "-EXIF", str(out)]).stdout, raw)
+        self.assertEqual(_snapshot_noatime(source), before)
+
+    def test_xmp_only_without_icc_preserves_raw_packet(self):
+        png = self.root / "xmp.png"
+        _run(["magick", str(self.ppm), "-strip", str(png)])
+        _run(["exiftool", "-overwrite_original", "-XMP:Description=XMPOnly",
+              "-XMP-dc:Subject=One", "-XMP-dc:Subject+=Two", str(png)])
+        source = png.with_suffix(".jxl")
+        _run(["cjxl", str(png), str(source), "-d", "0", "-e", "3", "--compress_boxes=1"])
+        before = _backdate_48h(source)
+        baseline = self.root / "xmp-baseline.png"
+        encoding.decode_reference_jxl(source, process.source_token(source.lstat()), baseline, 60)
+        with (
+            patch.object(encoding, "_JXL_METADATA_PAM_MIN_PIXELS", 0),
+            patch.object(encoding, "decode_reference_jxl", side_effect=AssertionError("unexpected PNG staging")),
+        ):
+            out, _ = _convert_to_target(source, "png", self.root)
+        for tag in ("EXIF", "XMP", "ICC_Profile"):
+            self.assertEqual(_run(["exiftool", "-b", "-" + tag, str(out)]).stdout,
+                             _run(["exiftool", "-b", "-" + tag, str(baseline)]).stdout)
+        self.assertEqual(_snapshot_noatime(source), before)
+
+    def test_embedded_iptc_iim_remains_exact_in_the_exif_profile(self):
+        # TIFF IPTC/NAA (33723) stores an IIM Caption-Abstract record.
+        caption = b"FixtureCaption"
+        iptc = b"\x1c\x02\x78" + struct.pack(">H", len(caption)) + caption
+        iptc += b"\0" * (-len(iptc) % 4)
+        raw = b"MM\0*" + struct.pack(">I", 8) + struct.pack(">H", 2)
+        raw += struct.pack(">HHIH", 0x112, 3, 1, 1) + b"\0\0"
+        raw += struct.pack(">HHII", 0x83bb, 4, len(iptc) // 4, 38) + b"\0" * 4 + iptc
+        exif = self.root / "iptc.exif"
+        exif.write_bytes(raw)
+        png = self.root / "iptc.png"
+        _run(["magick", str(self.ppm), str(png)])
+        _run(["exiftool", "-overwrite_original", "-EXIF<=" + str(exif),
+              "-XMP:Description=IPTCFixture", str(png)])
+        source = png.with_suffix(".jxl")
+        _run(["cjxl", str(png), str(source), "-d", "0", "-e", "3", "--compress_boxes=0"])
+        before = _backdate_48h(source)
+        baseline = self.root / "iptc-baseline.png"
+        encoding.decode_reference_jxl(source, process.source_token(source.lstat()), baseline, 60)
+        with (
+            patch.object(encoding, "_JXL_METADATA_PAM_MIN_PIXELS", 0),
+            patch.object(encoding, "decode_reference_jxl", side_effect=AssertionError("unexpected PNG staging")),
+        ):
+            out, _ = _convert_to_target(source, "png", self.root)
+        for tag in ("EXIF", "IPTC", "XMP"):
+            self.assertEqual(_run(["exiftool", "-b", "-" + tag, str(out)]).stdout,
+                             _run(["exiftool", "-b", "-" + tag, str(baseline)]).stdout)
+        self.assertEqual(_run(["exiftool", "-s3", "-IPTC:Caption-Abstract", str(out)]).stdout.strip(), caption)
+        self.assertEqual(_snapshot_noatime(source), before)
+
+    def test_unprofiled_rec2100_primaries_keep_reference_png(self):
+        png = self.root / "wide.png"
+        _run(["magick", str(self.ppm), str(png)])
+        _run(["exiftool", "-overwrite_original", "-XMP:Description=WideGamut", str(png)])
+        xmp = self.root / "wide.xmp"
+        xmp.write_bytes(_run(["exiftool", "-b", "-XMP", str(png)]).stdout)
+        source = png.with_suffix(".jxl")
+        _run(["cjxl", str(self.ppm), str(source), "-d", "0", "-e", "3",
+              "-x", "color_space=RGB_D65_202_Rel_SRG", "-x", "xmp=" + str(xmp)])
+        before = _backdate_48h(source)
+        with (
+            patch.object(encoding, "_JXL_METADATA_PAM_MIN_PIXELS", 0),
+            patch.object(encoding, "decode_reference_jxl", wraps=encoding.decode_reference_jxl) as png_decode,
+            patch.object(encoding, "_decode_reference_jxl_to_pam", wraps=encoding._decode_reference_jxl_to_pam) as pam_decode,
+        ):
+            out, _ = _convert_to_target(source, "png", self.root)
+        png_decode.assert_called_once()
+        pam_decode.assert_not_called()
+        self.assertEqual(_run(["exiftool", "-b", "-XMP", str(out)]).stdout, xmp.read_bytes())
+        self.assertEqual(_snapshot_noatime(source), before)
+
+    def test_bounded_scratch_admission_keeps_reference_png(self):
+        from types import SimpleNamespace
+
+        source = self.metadata_fixture("scratch")
+        before = _backdate_48h(source)
+        with (
+            patch.object(encoding, "_JXL_METADATA_PAM_MIN_PIXELS", 0),
+            patch("shutil.disk_usage", return_value=SimpleNamespace(free=1)),
+            patch.object(encoding, "decode_reference_jxl", wraps=encoding.decode_reference_jxl) as png_decode,
+            patch.object(encoding, "_decode_reference_jxl_to_pam", wraps=encoding._decode_reference_jxl_to_pam) as pam_decode,
+        ):
+            _convert_to_target(source, "png", self.root)
+        png_decode.assert_called_once()
+        pam_decode.assert_not_called()
+        self.assertEqual(_snapshot_noatime(source), before)
 
     def test_convert_from_true_16bit_rgba_jxl_to_png_preserves_16bit_precision(self):
         png16 = self.root / "src16.png"

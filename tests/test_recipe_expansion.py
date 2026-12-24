@@ -59,12 +59,24 @@ class ConvertDiagnosticsTests(unittest.TestCase):
         self.assertFalse(source.with_suffix('.jpg').exists())
 
     def test_resource_and_unsupported_decode_diagnostics(self):
-        probe=self.w.control/'failed-identify'
+        magick_link = self.w.bin/'magick'
+        real_magick = os.path.realpath(magick_link)
+        probe = self.w.control/'failed-magick'
         for message in ('cache resources exhausted','no decode delegate for this image format'):
-            probe.write_text('#!/bin/sh\necho '+repr(message)+' >&2\nexit 1\n');probe.chmod(0o700)
-            (self.w.bin/'identify').unlink();(self.w.bin/'identify').symlink_to(probe)
+            probe.write_text(
+                '#!/bin/sh\n'
+                'if [ "$1" = "identify" ]; then\n'
+                '    echo ' + repr(message) + ' >&2\n'
+                '    exit 1\n'
+                'fi\n'
+                'exec ' + repr(real_magick) + ' "$@"\n'
+            )
+            probe.chmod(0o700)
+            magick_link.unlink()
+            magick_link.symlink_to(probe)
             result=self.w.python_action('kim_convert.py','--format','jpg','--',self.fixture.inputs[2])
             self.assertNotEqual(result.returncode,0)
+            self.assertIn(message,result.stdout+result.stderr)
             self.assertNotIn('APNG',result.stdout+result.stderr)
 
 
@@ -85,12 +97,21 @@ class RecipeFormatTests(unittest.TestCase):
             with self.subTest(format=fmt):
                 r=base.recipe([{'op':'image.convert','format':fmt,'quality':75}])
                 result=core.execute(r,[self.source])[0]
-                available=any(len(p:=line.split())>=3 and p[0].rstrip('*')==CODERS[fmt] and 'w' in p[2] for line in formats.splitlines())
+                if fmt == 'jxl':
+                    available = bool(shutil.which('cjxl') and shutil.which('djxl'))
+                else:
+                    available=any(len(p:=line.split())>=3 and p[0].rstrip('*')==CODERS[fmt] and 'w' in p[2] for line in formats.splitlines())
                 if not available:
                     self.assertFalse(result['ok']);self.assertIn('writer unavailable',result['error']);continue
                 self.assertTrue(result['ok'],result)
                 output=Path(result['output'])
-                self.assertEqual(self.cmd('magick','identify','-format','%n|%w|%h',output),b'1|40|30')
+                if fmt == 'jxl':
+                    decoded = self.root / 'jxl_check.png'
+                    self.cmd('djxl', output, decoded)
+                    self.assertEqual(self.cmd('magick','identify','-format','%n|%w|%h',decoded),b'1|40|30')
+                    decoded.unlink()
+                else:
+                    self.assertEqual(self.cmd('magick','identify','-format','%n|%w|%h',output),b'1|40|30')
                 original_output = output.read_bytes()
                 collision = core.execute(r,[self.source])[0]
                 self.assertFalse(collision['ok'], collision)
@@ -180,12 +201,15 @@ class SourceLifetimeTests(unittest.TestCase):
         def spy(args,**kwargs):
             if 'psd:-[0]' in args: decodes.append(Path(args[-1][5:]).parent)
             return actual(args,**kwargs)
+        recipe=base.recipe([{'op':'image.convert','format':'png','quality':90}])
         with patch('kim_psd_source.command',side_effect=spy):
-            self.assertFalse(core.preview(core.builtins()[0],[source])[0].problems)
+            rows=core.preview(recipe,[source])
+            self.assertFalse(rows[0].problems)
             self.assertEqual(len(decodes),1)
-            self.assertTrue(core.execute(core.builtins()[0],[source])[0]['ok'])
+            approved=core.approve_rows(recipe,[source],rows)
+            self.assertTrue(core.execute(recipe,[source],approved_plan=approved)[0]['ok'])
             self.assertEqual(len(decodes),2)
-            self.assertFalse(core.preview(core.builtins()[0],[source])[0].problems)
+            self.assertFalse(core.preview(recipe,[source],number_collisions=True)[0].problems)
             self.assertEqual(len(decodes),3)
         self.assertTrue(all(not directory.exists() for directory in decodes))
 
@@ -214,8 +238,9 @@ class SourceLifetimeTests(unittest.TestCase):
         import struct
         source=self.root/'oversized.psd';self.cmd('magick',self.source,source)
         data=bytearray(source.read_bytes());data[14:22]=struct.pack('>II',30000,30000);source.write_bytes(data)
+        recipe=base.recipe([{'op':'image.convert','format':'png','quality':90}])
         with patch('shutil.copyfileobj',side_effect=AssertionError('Oversized PSD must not be copied')):
-            result=core.execute(core.builtins()[0],[source])[0]
+            result=core.execute(recipe,[source])[0]
         self.assertFalse(result['ok']);self.assertIn('safety limit',result['error'])
         self.assertEqual(source.read_bytes(),data)
         self.assertFalse(list(self.root.rglob('.kimng-stage.*')))
@@ -231,7 +256,11 @@ class SourceLifetimeTests(unittest.TestCase):
                 if args[:2]==['magick','identify']: return b'40|30|8|sRGB\n'
                 if '-ICC_Profile' in args: return b'profile-present'
                 return b''
-            with patch('kim_psd_source.command',side_effect=sized):
+            def fake_inspect(*args,**kwargs):
+                from types import SimpleNamespace
+                return SimpleNamespace(returncode=0,stdout=b'40|30|8|sRGB\n',stderr=b'')
+            with patch('kim_psd_source.command',side_effect=sized), \
+                 patch('kim_image_encoding.inspect_image_source',side_effect=fake_inspect):
                 if success: self.assertTrue(Path(psd.normalize(source,cache)).exists())
                 else:
                     with self.assertRaisesRegex(psd.PSDError,'2 GiB'): psd.normalize(source,cache)

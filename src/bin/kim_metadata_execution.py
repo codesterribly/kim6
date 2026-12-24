@@ -15,10 +15,11 @@ _IMAGE_RECORD = r"%m %w %h %[orientation] %[colorspace] %[gamma] %g %T %D %#\n"
 _PROFILE_VALUE = re.compile(r"base64:[A-Za-z0-9+/=]+|-")
 
 
-def checked_metadata_tool(arguments, *, reject_diagnostics=False):
+def checked_metadata_tool(arguments, *, reject_diagnostics=False, allowed_diagnostics=()):
     result = run_process(arguments, timeout=180)
     detail = result.stderr.decode("utf-8", errors="replace").strip()
-    if result.returncode or (reject_diagnostics and detail):
+    unexpected = '\n'.join(line for line in detail.splitlines() if line not in allowed_diagnostics)
+    if result.returncode or (reject_diagnostics and unexpected):
         raise ValueError(detail[:1000] or f"{arguments[0]} could not complete the metadata operation.")
     return result.stdout
 
@@ -476,7 +477,7 @@ def qualify_gps_credentials(entry, policy):
     from kim_jpeg_descriptive import (
         descriptive_reference, CREDENTIAL_DISCLOSURE,
     )
-    from kim_preview import identity
+    from kim_process import identity
 
     source = entry["source"]
 

@@ -1021,7 +1021,12 @@ class CropReview(QDialog):
                     if not errors else None
                 )
 
-                status = "Blocked" if errors else "Ready"
+                from kim_review_classification import classify_preservation
+
+                status = classify_preservation(
+                    blocked=bool(errors),
+                    warnings=row.warnings,
+                )
 
                 values = (
                     Path(source).name,
@@ -1041,6 +1046,8 @@ class CropReview(QDialog):
                         item.setToolTip(str(output))
                     elif column == 4 and errors:
                         item.setToolTip("; ".join(errors))
+                    elif column == 4 and row.warnings:
+                        item.setToolTip("\n".join(str(w) for w in row.warnings))
                     else:
                         item.setToolTip(value)
 

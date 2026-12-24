@@ -219,6 +219,7 @@ class TIFFEncodedPreservationTests(unittest.TestCase):
         )
 
     def strip(self, mode):
+        self.w.use_headless_image_reviews()
         self.w.env["KIM_POLICY"] = "create"
 
         return self.w.dispatch(

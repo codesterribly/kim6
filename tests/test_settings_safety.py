@@ -26,14 +26,14 @@ class SettingsSafetyTests(unittest.TestCase):
     def test_missing_literal_values_precedence_and_atomic_replacement(self):
         self.assertEqual(load_settings(self.path), DEFAULTS)
         self.assertEqual(literal_settings({'KIM_COPYRIGHT_USAGE_RIGHTS': ''}), {'KIM_COPYRIGHT_USAGE_RIGHTS': ''})
-        values = {**DEFAULTS, 'KIM_COPYRIGHT_USAGE_RIGHTS': '雪 $HOME; literal',
+        values = {**DEFAULTS, 'KIM_DESTINATION_SUBFOLDER_NAME': '雪 $HOME; literal',
                   'KIM_AFFIX_COMPRESSED': 'small', 'KIM_WEB_QUALITY_JPEG': '83',
                   'KIM_LOCATION_UNITS': 'imperial', 'KIM_LOCATION_ONLINE_MAPS': 'yes'}
         save_settings(self.path, values)
         self.assertEqual(load_settings(self.path), values)
-        self.assertEqual(literal_settings({'KIM_COPYRIGHT_USAGE_RIGHTS': ''})['KIM_COPYRIGHT_USAGE_RIGHTS'], '雪 $HOME; literal')
-        with patch.dict(os.environ, {'KIM_COPYRIGHT_USAGE_RIGHTS': 'environment'}):
-            self.assertEqual(literal_settings({'KIM_COPYRIGHT_USAGE_RIGHTS': ''})['KIM_COPYRIGHT_USAGE_RIGHTS'], 'environment')
+        self.assertEqual(literal_settings({'KIM_DESTINATION_SUBFOLDER_NAME': ''})['KIM_DESTINATION_SUBFOLDER_NAME'], '雪 $HOME; literal')
+        with patch.dict(os.environ, {'KIM_DESTINATION_SUBFOLDER_NAME': 'environment'}):
+            self.assertEqual(literal_settings({'KIM_DESTINATION_SUBFOLDER_NAME': ''})['KIM_DESTINATION_SUBFOLDER_NAME'], 'environment')
         replacement = self.root / 'replacement'
         replacement.write_text('KIM_LOCATION_UNITS=metric\n')
         os.replace(replacement, self.path)

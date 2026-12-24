@@ -18,7 +18,7 @@ from kim_diagnostics import (
     inspect_manifest_files,
     read_manifest,
 )
-from kim_settings_file import PROCESSING_DEFAULTS, read_settings
+from kim_settings_file import PROCESSING_DEFAULTS, config_path, read_settings
 
 
 SCHEMA_VERSION = 1
@@ -115,8 +115,7 @@ def _runtime_root() -> Path:
 
 
 def _settings_path() -> Path:
-    xdg = os.environ.get("XDG_CONFIG_HOME") or str(Path.home() / ".config")
-    return Path(xdg) / "kimng" / "settings.conf"
+    return config_path()
 
 
 def _is_sensitive_key(key: str) -> bool:

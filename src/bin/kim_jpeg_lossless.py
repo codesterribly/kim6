@@ -18,8 +18,8 @@ import struct
 import sys
 import tempfile
 
-from kim_preview import identity, inspection_path
-from kim_process import checkpoint, run_process
+from kim_process import checkpoint, identity, inspection_path, run_process
+from kim_review_classification import BLOCKED, classify_preservation
 
 
 SUPPORTED_OPS = {
@@ -697,13 +697,13 @@ def plan_lossless_transform(path: str | Path, operation: str, angle: str = "", *
                 mcu_width=header.mcu_width, mcu_height=header.mcu_height,
                 sampling=header.sampling,
                 preservation=None,
-                preservation_class="Blocked",
+                preservation_class=BLOCKED,
                 blocked_reason=reason,
             )
 
         if pres is not None:
             disclosures = tuple(pres.get("disclosures") or ())
-            p_class = "Partial" if disclosures else "Ready"
+            p_class = classify_preservation(blocked=False, warnings=disclosures)
             jpegtran = jpegtran_path if jpegtran_path is not None else shutil.which("jpegtran")
             if (
                 (pres.get("primary_method") == "lossless" or pres.get("gain_method") == "lossless")
@@ -720,7 +720,7 @@ def plan_lossless_transform(path: str | Path, operation: str, angle: str = "", *
                     mcu_width=header.mcu_width, mcu_height=header.mcu_height,
                     sampling=header.sampling,
                     preservation=None,
-                    preservation_class="Blocked",
+                    preservation_class=BLOCKED,
                     blocked_reason=reason,
                 )
             return LosslessPlan(
@@ -1412,25 +1412,6 @@ def execute_preserved_transform(source: str | Path, tmp_output: str | Path,
     return out_header.width, out_header.height
 
 
-def _find_plan_entry(plan_data: dict, source: str) -> dict | None:
-    """Locate an approved plan entry by logical or canonical source path."""
-    from kim_preview import absolute, approved_path
-
-    candidates = set()
-    try:
-        candidates.add(approved_path(plan_data, source))
-    except Exception:
-        pass
-    try:
-        candidates.add(absolute(source))
-    except Exception:
-        pass
-    for entry in plan_data.get("entries", []):
-        if isinstance(entry, dict) and entry.get("source") in candidates:
-            return entry
-    return None
-
-
 def verify_rotate_plan(plan: dict, entries: list[dict] | None = None) -> None:
     """Verify an approved native Rotate Review Changes plan before publication."""
     from kim_preview import verify_entry, verify_plan
@@ -1449,8 +1430,20 @@ def verify_rotate_plan(plan: dict, entries: list[dict] | None = None) -> None:
         method = entry.get("method")
         if method not in ("lossless", "reencode", "preserved"):
             raise ValueError("Invalid Rotate transformation method: " + str(method))
-        if method == "preserved" and not isinstance(entry.get("preservation"), dict):
-            raise ValueError("Missing frozen preservation plan for Rotate entry")
+        if method == "preserved":
+            preservation = entry.get("preservation")
+            if not isinstance(preservation, dict):
+                raise ValueError("Missing frozen preservation plan for Rotate entry")
+            if not preservation.get("source_sha256"):
+                raise ValueError("Missing source digest binding in Rotate preservation plan")
+            disclosures = tuple(preservation.get("disclosures") or ())
+            expected_class = classify_preservation(blocked=False, warnings=disclosures)
+            if "preservation_class" in entry and entry.get("preservation_class") != expected_class:
+                raise ValueError("Rotate preservation class does not match reviewed disclosures")
+            if disclosures and tuple(entry.get("warnings") or ()) != disclosures:
+                raise ValueError("Rotate warnings do not match frozen preservation disclosures")
+            if not disclosures and entry.get("warnings"):
+                raise ValueError("Unexpected unapproved warnings in Rotate preservation entry")
         if not entry.get("angle") or entry.get("angle") == "SKIP":
             raise ValueError("Invalid Rotate angle in approved plan")
 
@@ -1463,129 +1456,3 @@ def run_source_read(source: str | Path, command: list[str]) -> int:
     with inspection_path(str(source)) as (_, fd):
         completed = run_process(command, stdin=fd, stdout=None, stderr=None)
     return completed.returncode
-
-
-def main(argv: list[str] | None = None) -> int:
-    args = list(sys.argv[1:] if argv is None else argv)
-    if not args:
-        return 2
-    cmd = args[0]
-    if cmd == "plan" and len(args) >= 3:
-        source, operation = args[1], args[2]
-        angle = args[3] if len(args) >= 4 else ""
-        plan = plan_lossless_transform(source, operation, angle)
-        print(json.dumps(asdict(plan)))
-        return 0
-    if cmd == "transform" and len(args) >= 4:
-        plan_path = None
-        rest = args[1:]
-        if len(rest) >= 2 and rest[0] in ("--flip-plan", "--rotate-plan"):
-            plan_path = Path(rest[1])
-            rest = rest[2:]
-        if len(rest) < 3:
-            return 2
-        source, tmp_output, operation = rest[0], rest[1], rest[2]
-        angle = rest[3] if len(rest) >= 4 else ""
-        expected_identity = None
-        entry = None
-        try:
-            if plan_path is not None:
-                plan_data = json.loads(plan_path.read_text())
-                entry = _find_plan_entry(plan_data, source)
-                if entry is None:
-                    raise ValueError("Source is not in the approved plan")
-                if os.lstat(entry["source"]).st_atime_ns != entry["atime_ns"]:
-                    raise ValueError("Source access time changed after preview")
-                expected_identity = tuple(entry["identity"])
-            if entry is not None and entry.get("method") == "preserved":
-                w, h = execute_preserved_transform(
-                    entry["source"],
-                    tmp_output,
-                    entry["preservation"],
-                    int(entry.get("exif_orientation", 1)),
-                    expected_identity=expected_identity,
-                )
-            else:
-                w, h = execute_lossless_transform(
-                    entry["source"] if entry is not None else source,
-                    tmp_output,
-                    operation,
-                    angle,
-                    expected_identity=expected_identity,
-                )
-        except Exception as exc:
-            print(str(exc), file=sys.stderr)
-            return 1
-        print(f"{w} {h}")
-        return 0
-    if cmd == "source-read" and len(args) >= 3:
-        return run_source_read(args[1], args[2:])
-    if cmd == "flip-method" and len(args) == 3:
-        plan_data = json.loads(Path(args[1]).read_text())
-        entry = _find_plan_entry(plan_data, args[2])
-        method = entry.get("method", "reencode") if isinstance(entry, dict) else "reencode"
-        print(method if method in ("lossless", "reencode", "preserved") else "reencode")
-        return 0
-    if cmd == "flip-plan-policy" and len(args) == 2:
-        try:
-            plan_data = json.loads(Path(args[1]).read_text())
-            policy = plan_data.get("policy")
-            if policy not in ("create", "overwrite"):
-                raise ValueError("Invalid Flip plan policy")
-        except Exception as exc:
-            print(str(exc), file=sys.stderr)
-            return 1
-        print(policy)
-        return 0
-    if cmd == "flip-plan-entry" and len(args) == 3:
-        try:
-            plan_data = json.loads(Path(args[1]).read_text())
-            entry = _find_plan_entry(plan_data, args[2])
-            if entry is None:
-                sys.stdout.buffer.write(b"SKIP\0\0\0")
-                return 0
-            op = entry.get("flip") or plan_data.get("config", {}).get("flip")
-            if op not in ("flip", "flop"):
-                raise ValueError("Invalid Flip operation in approved plan")
-            method = entry.get("method", "reencode")
-            if method not in ("lossless", "reencode", "preserved"):
-                raise ValueError("Invalid Flip transformation method in approved plan")
-            target = entry.get("target")
-            if not target:
-                raise ValueError("Missing Flip target in approved plan")
-        except Exception as exc:
-            print(str(exc), file=sys.stderr)
-            return 1
-        sys.stdout.buffer.write(
-            op.encode("ascii") + b"\0" + method.encode("ascii") + b"\0" + os.fsencode(target) + b"\0"
-        )
-        return 0
-    if cmd == "rotate-plan-policy" and len(args) == 2:
-        try:
-            plan_data = json.loads(Path(args[1]).read_text())
-            verify_rotate_plan(plan_data)
-        except Exception as exc:
-            print(str(exc), file=sys.stderr)
-            return 1
-        print(plan_data["policy"])
-        return 0
-    if cmd == "rotate-plan-entry" and len(args) == 3:
-        try:
-            plan_data = json.loads(Path(args[1]).read_text())
-            entry = _find_plan_entry(plan_data, args[2])
-            if entry is None:
-                sys.stdout.buffer.write(b"SKIP\0\0")
-                return 0
-            verify_rotate_plan(plan_data, [entry])
-        except Exception as exc:
-            print(str(exc), file=sys.stderr)
-            return 1
-        sys.stdout.buffer.write(
-            entry["method"].encode("ascii") + b"\0" + os.fsencode(entry["target"]) + b"\0"
-        )
-        return 0
-    return 2
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())

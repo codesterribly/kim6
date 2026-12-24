@@ -378,10 +378,24 @@ class BackendCapabilityTests(unittest.TestCase):
             with self.assertRaises(recipe_image.RecipeError):
                 recipe_image.encoder_capabilities()
             # Recipe _input_name_filters falls back cleanly without caching.
-            self.assertEqual(
-                recipe_image.input_name_filters(),
-                ["All Supported Images ()", "All Files (*)"],
-            )
+            real_which = shutil.which
+            with patch.object(
+                shutil, "which",
+                side_effect=lambda cmd, *a, **kw: None if cmd == "djxl" else real_which(cmd, *a, **kw),
+            ):
+                self.assertEqual(
+                    recipe_image.input_name_filters(),
+                    ["All Supported Images ()", "All Files (*)"],
+                )
+            # Independent djxl decoder remains available even when ImageMagick times out.
+            with patch.object(
+                shutil, "which",
+                side_effect=lambda cmd, *a, **kw: "/usr/bin/djxl" if cmd == "djxl" else real_which(cmd, *a, **kw),
+            ):
+                self.assertEqual(
+                    recipe_image.input_name_filters(),
+                    ["All Supported Images (*.jxl)", "JPEG XL Images (*.jxl)", "All Files (*)"],
+                )
             self.assertEqual(len(process._MAGICK_FORMAT_CACHE), 0)
 
         # FFmpeg timeout translates to ValueError without caching.

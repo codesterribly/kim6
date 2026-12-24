@@ -45,13 +45,13 @@ from kim_metadata_sources import (
     MetadataSourcePreferences, MetadataRepresentation, TargetIdentity,
     SOURCE_PRIORITY_DEFAULT, OVERVIEW_DEFAULTS, metadata_representations, index_metadata_representations,
     ordered_representations, preferred_entry, preferred_representation, OverviewPreferences, overview_source,
+    kimng_simple_field_label, metadata_alternatives, InspectionCache, _file_stamp, _record_stamp, _record_bytes,
 )
 
 
-from kim_metadata_browser import kimng_simple_field_label
-from kim_metadata_browser import (MetadataWorker as InspectionWorker, PreviewWorker, InspectionCache,
-    _file_stamp, _record_stamp, _record_bytes, TagModel, TagFilterWorker, OverviewFieldsDialog,
-    MetadataBrowser, PinDelegate, MetadataDetailsDialog, metadata_alternatives, MetadataOverview, ListThumbnails)
+from kim_metadata_browser import (MetadataWorker as InspectionWorker, PreviewWorker,
+    TagModel, TagFilterWorker, OverviewFieldsDialog,
+    MetadataBrowser, PinDelegate, MetadataDetailsDialog, MetadataOverview, ListThumbnails)
 
 
 def kimng_source_display_text(value):
@@ -1079,11 +1079,13 @@ class ReviewDialog(QDialog):
             rows_by_image.setdefault(key, []).append(row)
         for key, rows in rows_by_image.items():
             statuses = {row.get("status") for row in rows}
+            from kim_review_classification import BLOCKED, classify_preservation
+
             if "blocked" in statuses:
-                image_status = "Blocked"
+                image_status = BLOCKED
             elif "valid" in statuses:
-                image_status = (
-                    "Partial" if key in partial_images else "Ready"
+                image_status = classify_preservation(
+                    blocked=False, warnings=(key in partial_images,)
                 )
             elif "noop" in statuses:
                 image_status = "No change required"

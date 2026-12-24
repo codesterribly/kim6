@@ -83,28 +83,50 @@ class DDSOutputTests(unittest.TestCase):
 
     def test_unqualified_sources_excluded(self):
         sources = (
-            self.fixture(
-                "alpha.png",
-                ["-alpha", "set", "-channel", "A",
-                 "-evaluate", "set", "50%", "+channel", "-depth", "8"],
-                "PNG32",
+            (
+                self.fixture(
+                    "alpha.png",
+                    ["-alpha", "set", "-channel", "A",
+                     "-evaluate", "set", "50%", "+channel", "-depth", "8"],
+                    "PNG32",
+                ),
+                "srgba",
+                "DXT5",
             ),
-            self.fixture(
-                "high.png", ["-alpha", "off", "-depth", "16"], "PNG48"
+            (
+                self.fixture(
+                    "high.png", ["-alpha", "off", "-depth", "16"], "PNG48"
+                ),
+                "srgb",
+                "DXT1",
             ),
         )
 
-        for source in sources:
+        for source, expected_channels, expected_compression in sources:
             with self.subTest(source=source.name):
                 before = snapshot(source)
                 plan, config, target = self.plan(source)
+                entry = plan["entries"][0]
 
-                self.assertNotEqual(
-                    plan["entries"][0]["status"], "change", plan
+                self.assertEqual(entry["status"], "change", plan)
+                self.assertIn("lossy DXT1/DXT5", str(entry["warnings"]))
+
+                approved = preview.convert_approval_plan(plan)
+                request = dict(
+                    operation="convert", policy="create",
+                    sources=[str(source)], config=copy.deepcopy(config), destination="",
                 )
+                result = enc.execute_reviewed_image_batch(approved, expected_request=request)
+                self.assertTrue(result[0]["ok"], result)
 
-                self.assertIn("opaque 8-bit", str(plan))
-                self.assertFalse(target.exists())
+                enc.verify_dds_output(target, (67, 49), alpha=source.name == "alpha.png")
+                info = subprocess.check_output(
+                    ["magick", "identify", "-format", "%m|%w|%h|%z|%[channels]|%[compression]", str(target)],
+                    text=True, timeout=10,
+                ).strip()
+                self.assertTrue(info.startswith("DDS|67|49|8|"), info)
+                self.assertIn(expected_channels, info)
+                self.assertTrue(info.endswith(f"|{expected_compression}"), info)
                 self.assertEqual(snapshot(source), before)
 
     def test_multiframe_dds_blocked(self):

@@ -102,7 +102,7 @@ class RecipeMenuTests(unittest.TestCase):
     def test_grouped_library_has_stable_ids_sorted_names_and_empty_folders(self):
         a = base.recipe(); a.update(id='a', name='same', folder='z')
         b = base.recipe(); b.update(id='b', name='Same', folder='a')
-        library = user_library([a, b], [{'id': 'z', 'name': 'Zoo'}, {'id': 'a', 'name': 'alpha'}, {'id': 'empty', 'name': 'Empty'}])
+        library = user_library([a, b], [{'id': 'z', 'name': 'Zoo', 'parent_id': None}, {'id': 'a', 'name': 'alpha', 'parent_id': None}, {'id': 'empty', 'name': 'Empty', 'parent_id': None}])
         groups = core.library_groups(library)
         self.assertEqual([g[1] for g in groups], ['Built-ins / Common', 'Built-ins / Adventure', 'Built-ins / Asset Management', 'User / Unfiled', 'User / alpha', 'User / Empty', 'User / Zoo'])
         self.assertEqual(groups[4][2][0]['id'], 'b')
@@ -145,7 +145,7 @@ app = QApplication([])
 ''' + WAIT + '''
 a = builtins()[0]; a.update(id='a', name='Same', folder='alpha')
 b = builtins()[0]; b.update(id='b', name='Same')
-save_library(user_library([b, a], [{'id': 'alpha', 'name': 'Alpha'}, {'id': 'empty', 'name': 'Empty'}]))
+save_library(user_library([b, a], [{'id': 'alpha', 'name': 'Alpha', 'parent_id': None}, {'id': 'empty', 'name': 'Empty', 'parent_id': None}]))
 def preview(recipe, files, chosen, start_index):
     return PreviewRow(files[0], '/planned/' + recipe['id'] + str(start_index) + '.jpg', 'image', 'jpeg')
 files = ['/Dolphin/photo $one.jpg', '/Dolphin/photo two.jpg']
@@ -213,7 +213,7 @@ for i in range(200):
     r = copy.deepcopy(builtins()[0]); r.update(id='user-' + str(i), name='Preset ' + str(i), folder='collection')
     recipes.append(r)
 recipes[137]['name'] = 'Target preset'
-save_library(user_library(recipes, [{'id': 'collection', 'name': 'Collection'}]))
+save_library(user_library(recipes, [{'id': 'collection', 'name': 'Collection', 'parent_id': None}]))
 with patch('kim_recipe_run.approve_rows', return_value=('reviewed',)), patch('kim_recipe_core.inspect_review_source', return_value=(PreviewRow('/input.jpg'), False)):
     w = RunRecipeDialog(None, ['/input.jpg']); w.show(); app.processEvents()
     w.search.setFocus()
@@ -341,7 +341,7 @@ from kim_recipe_core import RecipeLibrary, save_library, builtins
 from kim_recipe_run import launch_run
 app = QApplication([])
 r = builtins()[0]; r.update(id='saved-id', name='Display Name', folder='portfolio')
-save_library(user_library([r], [{'id': 'portfolio', 'name': 'Portfolio'}]))
+save_library(user_library([r], [{'id': 'portfolio', 'name': 'Portfolio', 'parent_id': None}]))
 with patch('kim_recipe_run.RunRecipeDialog') as confirmation, patch('kim_recipe_run.RecipeWorker') as execute:
     confirmation.return_value.exec.return_value = QDialog.Rejected
     launch_run('saved-id', ['/selected.jpg'])

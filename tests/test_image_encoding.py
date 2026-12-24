@@ -147,7 +147,7 @@ class EncodingDataTests(unittest.TestCase):
         for label, (contents, message) in unusable.items():
             with self.subTest(label=label), tempfile.TemporaryDirectory() as directory:
                 target = Path(directory)
-                for leaf in ('kim_all', 'kim_image_encoding.py'):
+                for leaf in ('kim_all', 'kim_image_encoding.py', 'kim_settings_file.py'):
                     shutil.copy2(runtime / leaf, target / leaf)
                 if label == 'not a file':
                     (target / name).mkdir()

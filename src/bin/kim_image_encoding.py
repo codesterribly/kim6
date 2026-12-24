@@ -1562,9 +1562,9 @@ def _verify_pam_file(
         )
 
 
-def jxl_metadata_digests(source, identity):
-    """Read only bounded EXIF/XMP boxes. Reject reconstruction and unknown boxes."""
-    import hashlib
+def _jxl_metadata_boxes(source, identity, *, allow_compressed=False):
+    """Read bounded metadata boxes, retaining compressed-box identities only."""
+
     import os
     from kim_isobmff_verify import read_box_header
     from kim_process import check_source, checkpoint, open_inspection_fd, source_token
@@ -1586,20 +1586,161 @@ def jxl_metadata_digests(source, identity):
             if len(header) < 8 or (header[:4] == bytes.fromhex("00000001") and len(header) < 16):
                 raise ValueError("Truncated JPEG XL box header.")
             kind, start, end = read_box_header(header, 0, identity[2] - position)
+            compressed = kind == b"brob"
+            if compressed and allow_compressed:
+                kind = os.pread(fd, 4, position + start)
+                if kind not in (b"Exif", b"xml "):
+                    raise ValueError("Unsupported compressed JPEG XL metadata box.")
             if kind in (b"Exif", b"xml "):
                 if kind in result or not 0 < end - start <= 16 * 1024**2:
                     raise ValueError("Unsupported JPEG XL metadata size or duplicate box.")
-                data = os.pread(fd, end - start, position + start)
-                if len(data) != end - start:
-                    raise ValueError("Truncated JPEG XL metadata.")
-                result[kind] = hashlib.sha256(data).digest()
+                if compressed:
+                    if end - start <= 4:
+                        raise ValueError("Truncated compressed JPEG XL metadata.")
+                    result[kind] = None
+                else:
+                    data = os.pread(fd, end - start, position + start)
+                    if len(data) != end - start:
+                        raise ValueError("Truncated JPEG XL metadata.")
+                    result[kind] = data
             elif kind.decode("latin1") not in _JXL_NON_METADATA_BOXES or kind == b"jbrd":
                 raise ValueError("Cannot preserve compressed or unknown JPEG XL boxes.")
             position += end
         else:
             raise ValueError("JPEG XL box limit exceeded.")
+        if source_token(os.fstat(fd)) != identity:
+            raise ValueError("JPEG XL source changed during metadata inspection.")
     check_source(source, identity)
     return result
+
+
+def jxl_metadata_digests(source, identity):
+    """Read only bounded EXIF/XMP boxes. Reject reconstruction and unknown boxes."""
+    import hashlib
+    return {
+        kind: hashlib.sha256(data).digest()
+        for kind, data in _jxl_metadata_boxes(source, identity).items()
+    }
+
+
+# The extra raw-profile inspections outweigh PNG staging on small images.
+_JXL_METADATA_PAM_MIN_PIXELS = 8_000_000
+
+
+def _read_raw_conversion_profile(source, identity, tag, timeout):
+    import os
+    from kim_process import (
+        checkpoint, check_source, open_inspection_fd, run_bounded_process,
+        source_token,
+    )
+
+    check_source(source, identity)
+    with os.fdopen(open_inspection_fd(source), "rb") as stream:
+        if source_token(os.fstat(stream.fileno())) != identity:
+            raise ValueError("Source changed before metadata inspection")
+        result = run_bounded_process(
+            ["exiftool", "-a", "-b", "-" + tag, "-"],
+            stdin=stream, limit=16 * 1024**2, timeout=timeout,
+        )
+        if source_token(os.fstat(stream.fileno())) != identity:
+            raise ValueError("Source changed during metadata inspection")
+    check_source(source, identity)
+    checkpoint()
+    if result.returncode or result.stderr.strip():
+        raise ValueError("Cannot establish an exact " + tag + " profile")
+    return result.stdout
+
+
+def _qualified_jxl_conversion_profiles(source, identity, info, timeout):
+    """Return exact EXIF/XMP profiles for a qualified normalized still."""
+    from kim_jpeg_webp_metadata import orientation_from_exif
+    from kim_process import ProcessCancelled, check_source, checkpoint
+
+    if info.orientation != 1 or info.has_jbrd or info.channels not in ("RGB", "RGB+Alpha"):
+        return None
+    if info.has_icc:
+        if info.icc_colorspace != "RGB ":
+            return None
+    elif "D65," not in info.color_description or "sRGB primaries," not in info.color_description:
+        # A PAM cannot retain the PNG decoder's non-sRGB color declarations.
+        return None
+
+    try:
+        boxes = _jxl_metadata_boxes(source, identity, allow_compressed=True)
+        profiles = {}
+        for kind, payload in boxes.items():
+            tag = "EXIF" if kind == b"Exif" else "XMP"
+            if payload is None:
+                # ExifTool reads Brotli metadata boxes without decoding pixels.
+                payload = _read_raw_conversion_profile(source, identity, tag, timeout)
+            elif tag == "EXIF":
+                # Only the standard zero-offset TIFF representation is qualified.
+                if not payload.startswith(b"\0\0\0\0"):
+                    return None
+                payload = payload[4:]
+                # Let the established metadata reader reject uncertain IFDs
+                # (including unrecognized MakerNotes) before raster decoding.
+                if _read_raw_conversion_profile(source, identity, tag, timeout) != payload:
+                    return None
+
+            if not payload:
+                return None
+            if tag == "EXIF":
+                if orientation_from_exif(b"Exif\0\0" + payload) not in (None, 1):
+                    return None
+            else:
+                # PNG iTXt carries UTF-8 XML. Retain other encodings on the
+                # reference decoder's established metadata path.
+                if b"\0" in payload:
+                    return None
+                payload.decode("utf-8", errors="strict")
+            profiles[tag] = payload
+
+        return profiles or None
+
+    except ProcessCancelled:
+        raise
+    except (ValueError, OSError, subprocess.TimeoutExpired):
+        # Unknown representations remain on the reference PNG path.
+        check_source(source, identity)
+        checkpoint()
+        return None
+
+
+def _write_jxl_metadata_carrier(path, profiles):
+    """A one-pixel PNG carrying exact profiles for ImageMagick's -profile."""
+    import struct
+    import zlib
+
+    def chunk(kind, data):
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+
+    with Path(path).open("xb") as stream:
+        stream.write(b"\x89PNG\r\n\x1a\n")
+        stream.write(chunk(b"IHDR", struct.pack(">IIBBBBB", 1, 1, 8, 2, 0, 0, 0)))
+        if "EXIF" in profiles:
+            stream.write(chunk(b"eXIf", profiles["EXIF"]))
+        if "XMP" in profiles:
+            stream.write(chunk(b"iTXt", b"XML:com.adobe.xmp\0\0\0\0\0" + profiles["XMP"]))
+        stream.write(chunk(b"IDAT", zlib.compress(b"\0\0\0\0")))
+        stream.write(chunk(b"IEND", b""))
+
+
+def _verify_jxl_conversion_profiles(destination, profiles, timeout):
+    from kim_process import ProcessCancelled, source_token, check_source, checkpoint
+
+    identity = source_token(Path(destination).lstat())
+    try:
+        return all(
+            _read_raw_conversion_profile(destination, identity, tag, timeout) == profiles.get(tag, b"")
+            for tag in ("EXIF", "XMP")
+        )
+    except ProcessCancelled:
+        raise
+    except (ValueError, OSError, subprocess.TimeoutExpired):
+        check_source(destination, identity)
+        checkpoint()
+        return False
 
 
 def recompress_jxl(source, identity, output, settings, timeout):
@@ -4154,6 +4295,7 @@ def encode_verified_conversion(
             )
 
     stage("Encoding output image")
+    profile_verified = False
 
     if heif_settings:
         _, heif_alpha = qualify_heif_source(
@@ -4178,6 +4320,7 @@ def encode_verified_conversion(
             jxl_settings=jxl_settings,
         )
     elif source_is_jxl:
+        import shutil
         import tempfile
 
         verification = None
@@ -4195,68 +4338,97 @@ def encode_verified_conversion(
         ) as temporary:
             workspace = Path(temporary)
             decoded_icc = workspace / "source.icc"
-            input_profile_path = None
+            metadata_profiles = None
+            if (
+                jxl_info.has_metadata_boxes
+                and coder in ("JPEG", "PNG", "WEBP", "AVIF")
+                and width * height >= _JXL_METADATA_PAM_MIN_PIXELS
+            ):
+                metadata_profiles = _qualified_jxl_conversion_profiles(
+                    source, expected_identity, jxl_info, timeout
+                )
+                if metadata_profiles is not None:
+                    channels, _ = _PAM_CHANNEL_SPECS[jxl_info.channels]
+                    raster_bytes = width * height * channels * (jxl_info.depth // 8)
+                    profile_bytes = sum(map(len, metadata_profiles.values()))
+                    if shutil.disk_usage(workspace).free < raster_bytes + profile_bytes + 4096:
+                        metadata_profiles = None
 
-            if not jxl_info.has_metadata_boxes:
-                decoded_raster = workspace / "decoded.pam"
-                _decode_reference_jxl_to_pam(
-                    source,
-                    expected_identity,
-                    decoded_raster,
-                    timeout,
-                    icc_destination=decoded_icc if need_icc else None,
-                )
-                if need_icc:
-                    if not decoded_icc.is_file():
-                        raise ValueError(
-                            "Cannot extract JPEG XL embedded ICC profile"
-                        )
-                    extracted_icc = decoded_icc.read_bytes()
-                    if _validate_icc_profile_header(extracted_icc) is None:
-                        raise ValueError(
-                            "Invalid JPEG XL embedded ICC profile"
-                        )
-                    source_profile = extracted_icc
-                    input_profile_path = decoded_icc
-            else:
-                decoded_raster = workspace / "decoded.png"
-                decode_reference_jxl(
-                    source,
-                    expected_identity,
-                    decoded_raster,
-                    timeout,
-                    icc_destination=decoded_icc if need_icc else None,
-                )
-                if need_icc:
-                    extracted_icc = (
-                        decoded_icc.read_bytes()
-                        if decoded_icc.is_file()
-                        else b""
+            use_pam = not jxl_info.has_metadata_boxes or metadata_profiles is not None
+
+            while True:
+                input_profile_path = None
+                encode_flags = flags
+
+                if use_pam:
+                    decoded_raster = workspace / "decoded.pam"
+                    _decode_reference_jxl_to_pam(
+                        source, expected_identity, decoded_raster, timeout,
+                        icc_destination=decoded_icc if need_icc else None,
                     )
-                    if _validate_icc_profile_header(extracted_icc) is not None:
+                    if need_icc:
+                        if not decoded_icc.is_file():
+                            raise ValueError("Cannot extract JPEG XL embedded ICC profile")
+                        extracted_icc = decoded_icc.read_bytes()
+                        if _validate_icc_profile_header(extracted_icc) is None:
+                            raise ValueError("Invalid JPEG XL embedded ICC profile")
                         source_profile = extracted_icc
-                    else:
-                        source_profile = inspect_protected_icc(
-                            decoded_raster,
-                            source_token(decoded_raster.lstat()),
-                            timeout=timeout,
-                        )
+                        input_profile_path = decoded_icc
+                    if metadata_profiles is not None:
+                        carrier = workspace / "metadata.png"
+                        _write_jxl_metadata_carrier(carrier, metadata_profiles)
+                        encode_flags = ["-orient", "TopLeft", "-profile", str(carrier), *flags]
+                else:
+                    decoded_raster = workspace / "decoded.png"
+                    decode_reference_jxl(
+                        source, expected_identity, decoded_raster, timeout,
+                        icc_destination=decoded_icc if need_icc else None,
+                    )
+                    if need_icc:
+                        extracted_icc = decoded_icc.read_bytes() if decoded_icc.is_file() else b""
+                        if _validate_icc_profile_header(extracted_icc) is not None:
+                            source_profile = extracted_icc
+                        else:
+                            source_profile = inspect_protected_icc(
+                                decoded_raster,
+                                source_token(decoded_raster.lstat()),
+                                timeout=timeout,
+                            )
 
-            encode_kwargs = dict(
-                coder=coder,
-                jpeg_flags=flags,
-                background_flags=background_flags,
-                expected_identity=source_token(decoded_raster.lstat()),
-                timeout=timeout,
-            )
-            if input_profile_path is not None:
-                encode_kwargs["input_profile_path"] = input_profile_path
+                encode_kwargs = dict(
+                    coder=coder, jpeg_flags=encode_flags,
+                    background_flags=background_flags,
+                    expected_identity=source_token(decoded_raster.lstat()),
+                    timeout=timeout,
+                )
+                if input_profile_path is not None:
+                    encode_kwargs["input_profile_path"] = input_profile_path
+                encode_staged_conversion(decoded_raster, destination, **encode_kwargs)
 
-            encode_staged_conversion(
-                decoded_raster,
-                destination,
-                **encode_kwargs,
-            )
+                if metadata_profiles is None:
+                    break
+
+                if source_profile:
+                    stage("Verifying embedded color profile")
+                    retain_exact_icc_profile(
+                        destination, source_profile,
+                        allow_restore=coder in ("JPEG", "PNG"), timeout=timeout,
+                    )
+                    profile_verified = True
+                stage("Verifying JPEG XL metadata profiles")
+                if _verify_jxl_conversion_profiles(destination, metadata_profiles, timeout):
+                    break
+
+                # A writer that changes a raw profile is not qualified for
+                # PAM staging. Retry only the known reference PNG path.
+                checkpoint()
+                check_source(source, expected_identity)
+                destination.unlink()
+                decoded_raster.unlink()
+                decoded_icc.unlink(missing_ok=True)
+                metadata_profiles = None
+                use_pam = False
+                profile_verified = False
 
         check_source(source, expected_identity)
     else:
@@ -4273,7 +4445,7 @@ def encode_verified_conversion(
 
     checkpoint()
 
-    if coder != "JXL" and source_profile:
+    if coder != "JXL" and source_profile and not profile_verified:
         stage("Verifying embedded color profile")
         retain_exact_icc_profile(
             destination,

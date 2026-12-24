@@ -685,9 +685,9 @@ def _restore_extended_jpeg_metadata(source, output, groups):
 
     run([
         'exiftool', '-overwrite_original',
-        '-TagsFromFile', str(source),
+        '-TagsFromFile', '-',
         *selected, *exclusions, str(output),
-    ])
+    ], source=source)
 
     try:
         restored = protected_read(str(output))
@@ -3692,7 +3692,10 @@ else [])
                     except ValueError as exc:
                         raise RecipeError(str(exc)) from exc
                 else:
-                    run(['magick', str(raster), *operations, *args, CODERS[fmt] + ':' + str(output)])
+                    if raster == source:
+                        run(['magick', '-', *operations, *args, CODERS[fmt] + ':' + str(output)], source=raster)
+                    else:
+                        run(['magick', str(raster), *operations, *args, CODERS[fmt] + ':' + str(output)])
 
                 # PNG writers can represent sRGB through native
                 # color chunks without retaining the ICC payload.
@@ -3736,7 +3739,7 @@ else [])
                 ):
 
                     # Copy descriptive metadata without replacing the encoded color profile.
-                    tags = json.loads(run(['exiftool', '-json', '-EXIF:all', '-XMP:all', '-IPTC:all', str(source)]))[0]
+                    tags = json.loads(run(['exiftool', '-json', '-EXIF:all', '-XMP:all', '-IPTC:all', '-'], source=source))[0]
                     if len(tags) > 1 and not state['strip_all'] and not any(s['op'] == 'metadata.strip_descriptive' for s in steps):
                         # Block-copy XMP verbatim (and EXIF verbatim for JPEG->JPEG
                         # to preserve exact GPS rationals and opaque blocks without
@@ -3756,7 +3759,7 @@ else [])
                                 source, output, groups
                             )
                         else:
-                            run(['exiftool', '-overwrite_original', '-TagsFromFile', str(source)] + groups + [str(output)], allow_png_iptc=fmt == 'png')
+                            run(['exiftool', '-overwrite_original', '-TagsFromFile', '-'] + groups + [str(output)], allow_png_iptc=fmt == 'png', source=source)
                     geometry_tags = [
                         '-EXIF:ExifImageWidth=' + str(state['properties']['width']),
                         '-EXIF:ExifImageHeight=' + str(state['properties']['height']),

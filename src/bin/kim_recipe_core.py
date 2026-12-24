@@ -1133,51 +1133,18 @@ class ApprovedOutput:
 
 
 def directory_identity(fd):
-    info = os.fstat(fd)
-    return info.st_dev, info.st_ino
+    from kim_destination import directory_identity as _directory_identity
+
+    return _directory_identity(fd)
 
 
 def directory_binding(directory, *, allow_aliases=False):
-    """Bind every path component without following symlinks, including ancestors.
+    """Bind every path component without following symlinks, including ancestors."""
+    from kim_destination import directory_binding as _directory_binding
 
-    Only the final component may be absent (a new approved directory). Its
-    existing parent is still bound and mkdir must subsequently create it anew.
-    """
-    directory = Path(directory)
-    flags = os.O_RDONLY | os.O_DIRECTORY
-
-    if not allow_aliases:
-        flags |= os.O_NOFOLLOW
-
-    fd = os.open(
-        directory.anchor,
-        os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    return _directory_binding(
+        directory, allow_aliases=allow_aliases, error_type=RecipeError
     )
-    identities = [directory_identity(fd)]
-    try:
-        for index, part in enumerate(directory.parts[1:], 1):
-            try:
-                child = os.open(part, flags, dir_fd=fd)
-            except FileNotFoundError:
-                try:
-                    os.stat(part, dir_fd=fd, follow_symlinks=False)
-                except FileNotFoundError:
-                    pass
-                else:
-                    raise RecipeError(
-                        'Destination contains an unavailable directory alias'
-                    )
-
-                for remaining in directory.parts[index:]:
-                    component(remaining)
-                    identities.append(None)
-                break
-            os.close(fd)
-            fd = child
-            identities.append(directory_identity(fd))
-    finally:
-        os.close(fd)
-    return tuple(identities)
 
 
 def recipe_directory_binding(directory):

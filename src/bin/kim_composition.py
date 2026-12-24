@@ -30,7 +30,7 @@ from kim_video_process import ffmpeg_video_encoders, run_ffmpeg_progress
 
 def freeze_composition(paths, target, *, observations=None):
     """Capture ordered source identities and the exact destination."""
-    from kim_preview import logical_absolute
+    from kim_destination import logical_absolute
 
     sources = []
     seen = set()
@@ -755,7 +755,7 @@ def choose_cli_target(
 ):
     """Preserve explicit CLI naming before execution approval is frozen."""
     from kim_destination import reserve_numbered_destination
-    from kim_preview import logical_absolute, physical_target_key
+    from kim_destination import logical_absolute, physical_target_key
 
     path = Path(requested).expanduser().absolute()
 
@@ -4345,7 +4345,7 @@ def _slideshow_order(paths):
 
 def _default_slideshow_target(first_source):
     from kim_destination import reserve_numbered_destination
-    from kim_preview import physical_target_key, split_name
+    from kim_destination import physical_target_key, split_name
 
     source = Path(first_source)
     stem, _ = split_name(source.name)

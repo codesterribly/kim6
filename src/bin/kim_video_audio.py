@@ -124,7 +124,7 @@ def probe_media(path, *, source=True, expected=None):
 
 def inspect_audio(source):
     """One protected source inspection for both audio operations."""
-    from kim_preview import identity
+    from kim_process import identity
 
     before = identity(source)
 

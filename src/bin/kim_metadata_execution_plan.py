@@ -105,27 +105,19 @@ def _stat_key(info):
 
 def _snapshot(path: str | Path) -> FileIdentity:
     """Hash through O_NOATIME and reject changed or unsafe sources."""
-    from kim_preview import absolute
+    from kim_destination import absolute
+    from kim_process import checkpoint, open_inspection_fd
 
     name = absolute(path)
     before = os.lstat(name)
     if not stat.S_ISREG(before.st_mode) or before.st_nlink != 1:
         raise ValueError("Source must be an independent regular file")
 
-    noatime = getattr(os, "O_NOATIME", None)
-    if noatime is None:
-        raise ValueError("O_NOATIME is unavailable")
-
-    flags = (
-        os.O_RDONLY | os.O_NOFOLLOW | noatime |
-        getattr(os, "O_CLOEXEC", 0)
-    )
-    fd = os.open(name, flags)
+    fd = open_inspection_fd(name)
     try:
         if _stat_key(os.fstat(fd)) != _stat_key(before):
             raise ValueError("Source changed before protected inspection")
         digest = hashlib.sha256()
-        from kim_process import checkpoint
 
         while True:
             checkpoint()
@@ -594,7 +586,7 @@ def build_execution_contract(
     """Build a non-executable snapshot from current in-memory drafts."""
     from kim_metadata_editor import FIELD_SPECS, _plan_draft, metadata_write_format
     from kim_metadata_reader import MetadataRecord
-    from kim_preview import absolute
+    from kim_destination import absolute
 
     from kim_destination import DestinationReservations
     from kim_process import checkpoint

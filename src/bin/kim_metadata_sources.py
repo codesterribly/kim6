@@ -1,10 +1,13 @@
 """Shared, read-only metadata source preference and selection helpers."""
 from __future__ import annotations
 
-from dataclasses import dataclass
+from collections import OrderedDict
+from collections.abc import MutableMapping
+from dataclasses import dataclass, is_dataclass
 import json
 import os
 from pathlib import Path
+import sys
 from typing import Any
 
 def _metadata_settings():
@@ -526,3 +529,123 @@ def preferred_representation(record, spec, priority=SOURCE_PRIORITY_DEFAULT, loc
         if len(values) > 1:
             return None, representations
     return first, representations
+
+
+def kimng_simple_field_label(label):
+    """Friendly display name without storage hierarchy."""
+    name = str(label).split(" · ", 1)[0].strip()
+    aliases = {
+        "ExposureTime": "Shutter Speed",
+        "ShutterSpeedValue": "Shutter Speed",
+        "FNumber": "Aperture",
+        "ApertureValue": "Aperture",
+        "PhotographicSensitivity": "ISO",
+        "ISOSpeedRatings": "ISO",
+        "FocalLength": "Focal Length",
+        "DateTimeOriginal": "Capture Date",
+        "CreateDate": "Creation Date",
+        "ImageWidth": "Image Width",
+        "ImageHeight": "Image Height",
+        "ExposureBiasValue": "Exposure Compensation",
+        "ExposureCompensation": "Exposure Compensation",
+        "ExposureProgram": "Exposure Program",
+        "ExposureMode": "Exposure Mode",
+        "WhiteBalance": "White Balance",
+    }
+    return aliases.get(name, name)
+
+
+def metadata_alternatives(entry, record):
+    names = next((field.selectors for field in OVERVIEW_DEFAULTS
+                  if entry.name.casefold() in {name.casefold() for name in field.selectors}), (entry.name,))
+    names = {name.casefold() for name in names}
+    return [entry] + [other for other in record.entries if other is not entry and other.name.casefold() in names]
+
+
+def _file_stamp(path):
+    try:
+        info = os.lstat(path)
+        return (info.st_dev, info.st_ino, info.st_mode, info.st_nlink,
+                info.st_size, info.st_atime_ns, info.st_mtime_ns, info.st_ctime_ns)
+    except OSError:
+        return None
+
+
+def _record_stamp(path, sidecars):
+    image = _file_stamp(path)
+    if image is None:
+        return None
+    try:
+        folder = os.stat(Path(path).parent)
+    except OSError:
+        return None
+    return (image, (folder.st_dev, folder.st_ino, folder.st_mtime_ns, folder.st_ctime_ns),
+            tuple((str(sidecar), _file_stamp(sidecar)) for sidecar in sidecars))
+
+
+def _record_bytes(record):
+    """Measure owned Python data outside the GUI thread, without serializing it."""
+    pending = [record]
+    seen = set()
+    total = 0
+    while pending:
+        value = pending.pop()
+        if id(value) in seen:
+            continue
+        seen.add(id(value))
+        total += sys.getsizeof(value)
+        if isinstance(value, dict):
+            pending.extend(value.keys())
+            pending.extend(value.values())
+        elif isinstance(value, (list, tuple)):
+            pending.extend(value)
+        elif is_dataclass(value) and not isinstance(value, type):
+            pending.append(vars(value))
+    return total
+
+
+class InspectionCache(MutableMapping):
+    """LRU with byte and entry limits; every lookup validates its source stamp."""
+    def __init__(self, entries, budget, preview=False):
+        self.limit = entries
+        self.budget = budget
+        self.preview = preview
+        self.bytes = 0
+        self._items = OrderedDict()
+
+    def __len__(self):
+        return len(self._items)
+
+    def __iter__(self):
+        return iter(tuple(self._items))
+
+    def __delitem__(self, key):
+        self.bytes -= self._items.pop(key)[2]
+
+    def clear(self):
+        self._items.clear()
+        self.bytes = 0
+
+    def __getitem__(self, key):
+        stamp, value, _weight = self._items[key]
+        current = (_file_stamp(key) if self.preview else _record_stamp(key, value.sidecars))
+        if (stamp is None and not getattr(value, 'error', False)) or current != stamp:
+            del self[key]
+            raise KeyError(key)
+        self._items.move_to_end(key)
+        return value
+
+    def __setitem__(self, key, value):
+        stamp = _file_stamp(key) if self.preview else _record_stamp(key, value.sidecars)
+        weight = value[0].sizeInBytes() if self.preview else _record_bytes(value)
+        self.store(key, value, stamp, weight)
+
+    def store(self, key, value, stamp, weight):
+        if key in self._items:
+            del self[key]
+        if (stamp is None and not getattr(value, 'error', False)) or weight > self.budget:
+            return
+        self._items[key] = (stamp, value, weight)
+        self.bytes += weight
+        while len(self._items) > self.limit or self.bytes > self.budget:
+            del self[next(iter(self._items))]

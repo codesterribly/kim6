@@ -115,13 +115,12 @@ class SourceHeaders(QThread):
             self.inspect_compression_sources()
             return
 
-        import os
         import stat
-        from contextlib import ExitStack
         from kim_image_encoding import inspect_protected_image
         from kim_process import (
             checkpoint, check_source, inspection_context,
-            ordered_inspections, ProcessCancelled, source_token,
+            ordered_inspections, review_inspection_worker_count,
+            ProcessCancelled, source_token,
         )
 
         kind = self.kind
@@ -166,27 +165,17 @@ class SourceHeaders(QThread):
             except Exception as exc:
                 return path, None, None, str(exc)
 
+        workers = (
+            review_inspection_worker_count(total)
+            if kind in ("resize", "percent") else 1
+        )
+
         try:
             with inspection_context(
                 cancelled=self.isInterruptionRequested
-            ), ExitStack() as stack:
-                if kind in ("resize", "percent") and total >= 4:
-                    try:
-                        requested = int(
-                            os.environ.get("KIMNG_REVIEW_WORKERS", "3")
-                        )
-                    except ValueError:
-                        requested = 3
-
-                    workers = max(1, min(requested, 4, os.cpu_count() or 1))
-                    results = stack.enter_context(
-                        ordered_inspections(
-                            inspect_one, self.files, workers=workers
-                        )
-                    )
-                else:
-                    results = map(inspect_one, self.files)
-
+            ), ordered_inspections(
+                inspect_one, self.files, workers=workers
+            ) as results:
                 for completed, result in enumerate(results, 1):
                     path, record, token, problem = result
                     if record is not None:
@@ -204,7 +193,6 @@ class SourceHeaders(QThread):
 
     def inspect_compression_sources(self):
         """Inspect formats independently without modifying sources."""
-        import os
         import stat
 
         from kim_compress_core import (
@@ -212,7 +200,7 @@ class SourceHeaders(QThread):
             collect_valid_sources,
         )
         from kim_process import (
-            inspection_context, ProcessCancelled,
+            inspection_context, ordered_inspections, ProcessCancelled,
             source_token,
         )
 
@@ -222,239 +210,176 @@ class SourceHeaders(QThread):
         self.problems = {}
         self.error = None
 
+        def inspect_one(filename):
+            path = str(filename)
+            if path not in validated:
+                return path, (None, None, 'PDF', None), None, None, ''
+
+            before_stamp = None
+            record = None
+            observed_aux = []
+
+            def remember_format(coder):
+                nonlocal record
+                record = (None, None, coder, None)
+
+            try:
+                before = Path(path).lstat()
+                if not stat.S_ISREG(before.st_mode) or before.st_nlink != 1:
+                    raise ValueError('Not an independent regular file')
+                before_stamp = source_token(before)
+                coder, width, height = check_compression_eligibility(
+                    Path(path), before_stamp, timeout=30,
+                    observed_format=remember_format,
+                    observe_auxiliary=observed_aux.append,
+                )
+                if before_stamp != source_token(Path(path).lstat()):
+                    raise ValueError('Source changed during inspection')
+                auxiliary = bool(observed_aux[-1]) if observed_aux else None
+                return path, (width, height, coder, None), before_stamp, auxiliary, ''
+
+            except ProcessCancelled:
+                raise
+
+            except Exception as exc:
+                # Retain an observed format only for the same independent
+                # regular source, even when its eligibility check fails.
+                try:
+                    current = Path(path).lstat()
+                    unchanged = (
+                        before_stamp is not None
+                        and stat.S_ISREG(current.st_mode)
+                        and current.st_nlink == 1
+                        and source_token(current) == before_stamp
+                    )
+                except (OSError, ValueError):
+                    unchanged = False
+                if not unchanged:
+                    record = None
+                return path, record, before_stamp if record is not None else None, None, str(exc)
+
         try:
             with inspection_context(
                 cancelled=self.isInterruptionRequested
             ):
-                validated = set(
-                    collect_valid_sources(self.files)
-                )
-
-                for index, filename in enumerate(self.files, 1):
-                    if self.isInterruptionRequested():
-                        break
-
-                    path = str(filename)
-                    before = None
-
-                    try:
-                        if path not in validated:
-                            self.headers[path] = (
-                                None, None, 'PDF', None
-                            )
-                            continue
-
-                        before = Path(path).lstat()
-
-                        if (
-                            not stat.S_ISREG(before.st_mode)
-                            or before.st_nlink != 1
-                        ):
-                            raise ValueError(
-                                'Not an independent regular file'
-                            )
-
-                        before_stamp = source_token(before)
-
-                        def remember_format(coder):
-                            self.headers[path] = (
-                                None, None, coder, None
-                            )
-
-                        observed_aux = []
-
-                        coder, width, height = (
-                            check_compression_eligibility(
-                                Path(path),
-                                before_stamp,
-                                timeout=30,
-                                observed_format=remember_format,
-                                observe_auxiliary=observed_aux.append,
-                            )
+                validated = set(collect_valid_sources(self.files))
+                # Compression eligibility can read large auxiliary containers
+                # and stage reference JXL input. Retain serial admission.
+                with ordered_inspections(
+                    inspect_one, self.files, workers=1
+                ) as results:
+                    for index, (path, record, stamp, auxiliary, problem) in enumerate(results, 1):
+                        if record is not None:
+                            self.headers[path] = record
+                        if stamp is not None:
+                            self.stamps[path] = stamp
+                        if auxiliary is not None:
+                            self.auxiliary[path] = auxiliary
+                        if problem:
+                            self.problems[path] = problem
+                        self.compression_progress.emit(
+                            index, len(self.files), path, record, problem
                         )
 
-                        after = Path(path).lstat()
-
-                        if before_stamp != source_token(after):
-                            raise ValueError(
-                                'Source changed during inspection'
-                            )
-
-                        self.headers[path] = (
-                            width,
-                            height,
-                            coder,
-                            None,
-                        )
-
-                        self.stamps[path] = source_token(after)
-                        if observed_aux:
-                            self.auxiliary[path] = bool(observed_aux[-1])
-
-                    except ProcessCancelled:
-                        return
-
-                    except Exception as exc:
-                        # One failed source does not erase results
-                        # already collected for other images.
-                        self.problems[path] = str(exc)
-
-                        # Retain format and protected source identity only if
-                        # the inspected source is an unchanged regular file.
-                        try:
-                            current = Path(path).lstat()
-                            if (
-                                before is None
-                                or not stat.S_ISREG(before.st_mode)
-                                or before.st_nlink != 1
-                                or source_token(current) != source_token(before)
-                            ):
-                                self.headers.pop(path, None)
-                                self.stamps.pop(path, None)
-                            elif path in self.headers:
-                                self.stamps[path] = source_token(before)
-                            else:
-                                self.stamps.pop(path, None)
-                        except OSError:
-                            self.headers.pop(path, None)
-                            self.stamps.pop(path, None)
-                    finally:
-                        if not self.isInterruptionRequested():
-                            self.compression_progress.emit(
-                                index,
-                                len(self.files),
-                                path,
-                                self.headers.get(path),
-                                self.problems.get(path, ''),
-                            )
+        except ProcessCancelled:
+            return
 
         except Exception as exc:
             self.error = str(exc)
 
 
 class GeometryPlan(QThread):
-    def __init__(self,files,headers,geometry,parent):
-        super().__init__(parent); self.files,self.headers,self.geometry=files,headers,geometry; self.lines=[]; self.rows=[]; self.error=None
+    def __init__(self, files, headers, geometry, parent):
+        super().__init__(parent)
+        self.files = tuple(files)
+        self.headers = dict(headers)
+        self.header_errors = dict(getattr(parent, "header_errors", {}))
+        self.geometry = geometry
+        self.lines = []
+        self.rows = []
+        self.error = None
 
     def run(self):
         import time
         from kim_process import (
-            inspection_context,
-            checkpoint,
-            source_token,
-            ProcessCancelled,
-            open_inspection_fd,
+            inspection_context, ordered_inspections, checkpoint,
+            source_token, ProcessCancelled, open_inspection_fd,
             has_apng_control_chunk,
         )
         from kim_image_encoding import inspect_resize_preservation
 
         started = time.monotonic()
+        cache = {}
+
+        def inspect_one(path):
+            record = self.headers.get(str(path))
+            problem = self.header_errors.get(str(path), "")
+            w, h = record[:2] if record else (0, 0)
+
+            if not problem:
+                if not w or not h:
+                    problem = "Cannot inspect image dimensions."
+                elif w * h > 256_000_000:
+                    problem = (
+                        "Source dimensions exceed the "
+                        "256 megapixel safety limit."
+                    )
+            if problem:
+                return (str(path), int(w or 0), int(h or 0),
+                        0, 0, "Blocked", problem), None
+
+            key = (int(w), int(h))
+            if key not in cache:
+                cache[key] = resize_image_geometry(*key, self.geometry)
+            width, height = cache[key]
+            checkpoint()
+
+            status = "Skipped"
+            problem = ""
+            if (w, h) != (width, height):
+                try:
+                    source = Path(path)
+                    token = source_token(source.lstat())
+                    if has_apng_control_chunk(open_inspection_fd(source)):
+                        raise ValueError(
+                            "Animated PNG cannot be resized safely."
+                        )
+                    problem = inspect_resize_preservation(
+                        source, token, geometry=self.geometry,
+                        planned_dimensions=(int(width), int(height)),
+                        observe_hdr=lambda _: None,
+                    ) or ""
+                    status = "Ready"
+                except ProcessCancelled:
+                    raise
+                except (OSError, ValueError) as exc:
+                    status = "Blocked"
+                    problem = str(exc)
+
+            return (
+                (str(path), int(w), int(h), int(width), int(height),
+                 status, problem),
+                f"{Path(path).name}: {w} × {h} → {width} × {height}",
+            )
 
         try:
+            # Keep authoritative geometry memoization and preservation
+            # inspection serial, while sharing cancellation and teardown.
             with inspection_context(
                 cancelled=self.isInterruptionRequested
-            ):
-                cache = {}
-
-                def calculate(w, h):
-                    key = (int(w), int(h))
-
-                    if key not in cache:
-                        cache[key] = resize_image_geometry(
-                            key[0], key[1],
-                            self.geometry,
-                        )
-
-                    return cache[key]
-
-                for path in self.files:
-                    if self.isInterruptionRequested():
-                        return
-
-                    record = self.headers.get(str(path))
-                    problem = getattr(
-                        self.parent(), "header_errors", {}
-                    ).get(str(path), "")
-
-                    w, h = record[:2] if record else (0, 0)
-
-                    if not problem:
-                        if not w or not h:
-                            problem = "Cannot inspect image dimensions."
-                        elif w * h > 256_000_000:
-                            problem = (
-                                "Source dimensions exceed the "
-                                "256 megapixel safety limit."
-                            )
-
-                    if problem:
-                        self.rows.append((
-                            str(path),
-                            int(w or 0), int(h or 0),
-                            0, 0, "Blocked", problem,
-                        ))
-                        continue
-
-                    width, height = calculate(w, h)
-
-                    checkpoint()
-
-                    status = "Skipped"
-                    problem = ""
-
-                    if (w, h) != (width, height):
-                        try:
-                            source = Path(path)
-                            token = source_token(source.lstat())
-
-                            if has_apng_control_chunk(
-                                open_inspection_fd(source)
-                            ):
-                                raise ValueError(
-                                    "Animated PNG cannot be resized safely."
-                                )
-
-                            problem = inspect_resize_preservation(
-                                source,
-                                token,
-                                geometry=self.geometry,
-                                planned_dimensions=(
-                                    int(width), int(height)
-                                ),
-                                observe_hdr=lambda _: None,
-                            ) or ""
-
-                            status = "Ready"
-
-                        except ProcessCancelled:
-                            return
-
-                        except (OSError, ValueError) as exc:
-                            status = "Blocked"
-                            problem = str(exc)
-
-                    checkpoint()
-
-                    self.rows.append((
-                        str(path),
-                        int(w), int(h),
-                        int(width), int(height),
-                        status, problem,
-                    ))
-
-                    self.lines.append(
-                        f"{Path(path).name}: "
-                        f"{w} × {h} → {width} × {height}"
-                    )
-
+            ), ordered_inspections(
+                inspect_one, self.files, workers=1
+            ) as results:
+                for row, line in results:
+                    self.rows.append(row)
+                    if line is not None:
+                        self.lines.append(line)
+        except ProcessCancelled:
+            return
         except Exception as exc:
             self.error = str(exc)
-
         finally:
             resize_timing("settings geometry worker", started)
-
-
-
 
 
 class ActionDialog(QDialog):
@@ -2207,9 +2132,12 @@ class ActionDialog(QDialog):
 
     def geometry_finished(self):
         worker,self.worker=self.worker,None
-        self.geometry_cache[worker.geometry]=(worker.lines,worker.error,worker.rows); worker.deleteLater()
-        if self.closing: super().reject()
-        else: self.refresh()
+        worker.deleteLater()
+        if self.closing:
+            super().reject()
+        else:
+            self.geometry_cache[worker.geometry] = (worker.lines, worker.error, worker.rows)
+            self.refresh()
 
     def reject(self):
         if self.worker:

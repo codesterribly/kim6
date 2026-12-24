@@ -95,24 +95,6 @@ new evidence.
 
 ## 2. Performance and runtime consolidation
 
-### PY-JXL-02: Remaining JPEG XL staging optimization
-
-Priority: Normal. Investigation candidate.
-
-Metadata-bearing JPEG XL conversion retains the qualified
-PNG intermediate. A representative 50MP source required
-4.793 seconds for decoding and intermediate validation.
-
-Investigate equivalent metadata-preserving raster staging
-and elimination of remaining redundant decoding.
-
-Preserve sample depth, channel semantics, orientation,
-exact ICC retention, metadata, protected source access,
-cancellation and complete output validation.
-
-Do not reopen qualified profiled JPEG recompression or
-single-decode conversion without new evidence.
-
 ### PY-BATCH-01: Remaining derivative concurrency expansion
 
 Ordinary Convert, Resize, orthogonal transformations and
@@ -124,44 +106,6 @@ measured benefit and independent processing safety are established.
 Preserve worker and encoder limits, bounded scratch storage,
 cancellation, publication verification and exact reviewed outputs.
 Do not repeat the accepted ordinary-image concurrency work.
-
-### ARCH-11: Verified obsolete implementation removal
-
-Priority: High.
-
-Initial ordinary runtime candidates:
-
-- kim_action_dialog.main(): approximately 187 lines.
-- kim_preview.main(): approximately 143 lines.
-
-Verify current static and dynamic callers, installer
-inventories, service menus, public CLI documentation,
-acceptance tooling and tests.
-
-Remove obsolete internal adapters rather than maintaining
-them solely for historical subprocess tests.
-
-Migrate tests protecting active behavioral contracts.
-Do not weaken or discard meaningful safety assertions.
-
-Specialized camera implementation candidates require
-separate camera-aware caller verification:
-
-- kim_samsung_sef.rebuild_samsung_rotated_hdr: apparently
-  superseded by the shared gain-map execution backend.
-- kim_jpeg_lossless legacy CLI: main, _find_plan_entry
-  and run_source_read, subject to installed, public and
-  manual invocation verification.
-
-Reconcile Settings capability detection, installer
-inventories and historical existence-guard tests with
-the active implementation before removing superseded code.
-
-Preserve kim_live_photo.py as the existing F05 recognition
-foundation.
-
-Do not remove a function merely because a static import
-inventory reports no callers.
 
 ### ARCH-07 and ARCH-05D: Foundational planning boundaries
 
@@ -242,20 +186,6 @@ Investigate only remaining independently demonstrated geometry
 or cross-stage observation redundancy. Coordinate with PY-OBS-01.
 Do not rebuild the accepted cache or repeat its qualification.
 
-### PY-CAP-01: Remaining ImageMagick capability consumers
-
-Shared identity-aware single-flight capability caching is accepted.
-
-Investigate only remaining independent probes or incomplete
-consumer migration. Preserve executable/environment invalidation
-and distinctions between backend and qualified operation support.
-
-### PY-CAP-02: Remaining FFmpeg capability consumers
-
-Shared backend capability caching is accepted. Verify remaining
-composition and video consumers before proposing additional work.
-Do not introduce a second registry or repeat accepted consolidation.
-
 ### PY-SORT-01: Natural filename sorting
 
 Status: Investigated and rejected. Retain the established external
@@ -306,43 +236,6 @@ GUI event-loop stalls and retained memory.
 
 Require native acceptance for GUI lifecycle changes.
 
-### PY-SAFETY-01: Protected inspection primitive adoption
-
-Priority: Normal.
-
-Investigate the independent protected metadata snapshot
-implementation and remaining direct JPEG subprocess sites.
-
-Reuse compatible kim_process identity, protected descriptor
-and owned-process execution services.
-
-Qualify exact source attribute preservation and cancellation
-cleanup.
-
-Treat metadata snapshot and JPEG process changes as
-independent assignments.
-
-RAW and sidecar writing remain deferred. Qualified embedded
-descriptive metadata writing is available through Metadata Editor.
-
-### PY-VIDEO-01: Remaining video launcher bootstrap consolidation
-
-Priority: Normal.
-
-Compare remaining video argument parsing, application
-initialization and error presentation.
-
-Video Audio, Video Frames and Video GIF already use
-shared dependency diagnostics.
-
-Do not repeat implemented dependency consolidation.
-
-Reuse compatible startup and video workflow services.
-Preserve invocation contracts, exit statuses,
-operation-specific validation and cancellation.
-
-Coordinate with ARCH-10.
-
 ### KDE-001: Large-selection Dolphin invocation latency
 
 Status: External integration investigation; revalidate before
@@ -370,33 +263,6 @@ longer reproduces the problem.
 
 ## 3. Creation and large-selection responsiveness
 
-### CREATE-05: Shared preview and image preparation
-
-Priority: Normal.
-
-Consolidate independently demonstrated duplication in:
-
-- Thumbnail and original-image caches.
-- Fit/fill image placement.
-- Page geometry.
-- Annotation tiles.
-- Protected image preparation.
-- Selection-to-review observation reuse.
-- Compatible Animation and Slideshow preview services.
-
-Include the current Crop, Resize and Compression preview
-implementations in the reuse inventory.
-
-Preserve distinct preview sizes, image identities,
-orientation, color handling, playback and frame semantics.
-
-Keep specialized metadata and map-tile caches separate
-unless concrete compatibility is demonstrated.
-
-Do not introduce a competing preview framework.
-
-Measure actual avoided processing and memory bounds.
-
 ## 4. Architecture and shared UI
 
 ### ARCH-05C: Icon and Recipe dependencies
@@ -414,31 +280,6 @@ Do not migrate operation-specific metadata projection
 or processing policy into generic inspection.
 
 Coordinate with ARCH-07 and ARCH-12.
-
-### ARCH-10: Remaining shared startup diagnostics
-
-Priority: Normal.
-
-Inspect remaining Convert, Resize, Transform, Compression
-and compatible video startup responsibilities.
-
-Video Audio, Video Frames and Video GIF already use
-shared dependency checks.
-
-Investigate remaining duplicated display detection,
-translation setup, dependency qualification and error
-presentation.
-
-Reuse kim_diagnostics and existing application services.
-
-Preserve native parented errors, exit statuses and
-cancellation distinctions.
-
-Do not load Qt merely to diagnose unavailable Qt
-components or run full installation diagnostics during
-ordinary application startup.
-
-Coordinate with PY-VIDEO-01.
 
 ### ARCH-12: Foundational dependency boundaries
 

@@ -434,13 +434,16 @@ class TestLosslessWorkflows(unittest.TestCase):
             "orig_review = ui.RotateReviewDialog.exec\n"
             "orig_workflow = ui.run_rotate_batch_workflow\n"
             "def batch_exec(dialog):\n"
+            "    adjusted = {'done': False}\n"
             "    def step():\n"
-            "        if dialog.pending:\n"
+            "        if dialog.counts['pending'] or dialog.tasks:\n"
             "            ui.QTimer.singleShot(10, step)\n"
             "            return\n"
-            "        if opts.get('custom_angle') is not None:\n"
-            "            dialog.set_mode(dialog.rows[0], 'custom')\n"
-            "            dialog.rows[0]['custom'].setValue(opts['custom_angle'])\n"
+            "        if opts.get('custom_angle') is not None and not adjusted['done']:\n"
+            "            adjusted['done'] = True\n"
+            "            dialog.set_row_action(0, 'custom', opts['custom_angle'])\n"
+            "            ui.QTimer.singleShot(10, step)\n"
+            "            return\n"
             "        dialog.apply.click()\n"
             "    ui.QTimer.singleShot(0, step)\n"
             "    return orig_batch(dialog)\n"
@@ -576,12 +579,12 @@ class TestLosslessWorkflows(unittest.TestCase):
             [str(aligned), str(odd), str(png)], "90"
         )
 
-        while rot_dlg.pending:
-            rot_dlg.load_next()
+        while rot_dlg.counts["pending"] or rot_dlg.tasks:
+            app.processEvents()
             app.processEvents()
 
         self.assertEqual(
-            rot_dlg.planned_methods(),
+            [row["method"] for row in rot_dlg.rows],
             ["lossless", "reencode", "reencode"],
         )
 
@@ -621,13 +624,14 @@ class TestLosslessWorkflows(unittest.TestCase):
             review.reject()
 
         # Custom rotation must update the actual method disclosure.
-        rot_dlg.set_mode(rot_dlg.rows[0], "custom")
-        rot_dlg.rows[0]["custom"].setValue(90.0)
-        app.processEvents()
+        rot_dlg.set_row_action(0, "custom", 90.0)
+        while rot_dlg.counts["pending"] or rot_dlg.tasks:
+            app.processEvents()
         self.assertEqual(rot_dlg.rows[0]["method"], "lossless")
 
-        rot_dlg.rows[0]["custom"].setValue(45.0)
-        app.processEvents()
+        rot_dlg.set_row_action(0, "custom", 45.0)
+        while rot_dlg.counts["pending"] or rot_dlg.tasks:
+            app.processEvents()
 
         self.assertEqual(
             rot_dlg.rows[0]["method"], "reencode"
@@ -642,8 +646,8 @@ class TestLosslessWorkflows(unittest.TestCase):
             [str(aligned), str(odd), str(png)], "flop"
         )
 
-        while flip_dlg.pending:
-            flip_dlg.load_next()
+        while flip_dlg.counts["pending"] or flip_dlg.tasks:
+            app.processEvents()
             app.processEvents()
 
         self.assertEqual(
@@ -923,16 +927,19 @@ class TestNativeRotateReviewWorkflow(unittest.TestCase):
             "orig_workflow = ui.run_rotate_batch_workflow\n"
             "def batch_exec(dialog):\n"
             "    log['config_visits'] += 1\n"
+            "    adjusted = {'done': False}\n"
             "    def step():\n"
-            "        if dialog.pending:\n"
+            "        if dialog.counts['pending'] or dialog.tasks:\n"
             "            ui.QTimer.singleShot(10, step)\n"
             "            return\n"
             "        log['primary_button_text'] = dialog.apply.text()\n"
             "        log['overwrite_enabled'] = dialog.overwrite_radio.isEnabled()\n"
             "        if log['config_visits'] == 1:\n"
-            "            if opts.get('custom_row0') is not None:\n"
-            "                dialog.set_mode(dialog.rows[0], 'custom')\n"
-            "                dialog.rows[0]['custom'].setValue(opts['custom_row0'])\n"
+            "            if opts.get('custom_row0') is not None and not adjusted['done']:\n"
+            "                adjusted['done'] = True\n"
+            "                dialog.set_row_action(0, 'custom', opts['custom_row0'])\n"
+            "                ui.QTimer.singleShot(10, step)\n"
+            "                return\n"
             "            if opts.get('destination'):\n"
             "                dialog.destination_entry.setText(opts['destination'])\n"
             "        else:\n"
@@ -940,7 +947,7 @@ class TestNativeRotateReviewWorkflow(unittest.TestCase):
             "                'policy': dialog.selected_policy(),\n"
             "                'destination': dialog.selected_destination(),\n"
             "                'row0_mode': dialog.rows[0]['mode'],\n"
-            "                'row0_custom': dialog.rows[0]['custom'].value(),\n"
+            "                'row0_custom': dialog.rows[0]['custom_angle'],\n"
             "                'angles': dialog.planned_angles(),\n"
             "            }\n"
             "        dialog.apply.click()\n"
@@ -1153,8 +1160,9 @@ class TestNativeFlipReviewWorkflow(unittest.TestCase):
             "orig_flip_review = ui.flip_output_review\n"
             "def batch_exec(dialog):\n"
             "    log['config_visits'] += 1\n"
+            "    adjusted = {'done': False}\n"
             "    def step():\n"
-            "        if dialog.pending:\n"
+            "        if dialog.counts['pending'] or dialog.tasks:\n"
             "            ui.QTimer.singleShot(10, step)\n"
             "            return\n"
             "        log['config_title'] = dialog.windowTitle()\n"
@@ -1162,8 +1170,12 @@ class TestNativeFlipReviewWorkflow(unittest.TestCase):
             "        log['initial_modes'] = dialog.planned_modes()\n"
             "        log['overwrite_enabled'] = dialog.overwrite_radio.isEnabled()\n"
             "        if log['config_visits'] == 1:\n"
-            "            for idx, mode in opts.get('set_modes', {}).items():\n"
-            "                dialog.set_mode(dialog.rows[int(idx)], mode)\n"
+            "            if opts.get('set_modes') and not adjusted['done']:\n"
+            "                adjusted['done'] = True\n"
+            "                for idx, mode in opts.get('set_modes', {}).items():\n"
+            "                    dialog.set_row_action(int(idx), mode)\n"
+            "                ui.QTimer.singleShot(10, step)\n"
+            "                return\n"
             "            if opts.get('destination'):\n"
             "                dialog.destination_entry.setText(opts['destination'])\n"
             "        else:\n"

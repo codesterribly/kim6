@@ -3,7 +3,8 @@ from contextlib import ExitStack
 import os
 from pathlib import Path
 
-from kim_preview import PostPublicationDurabilityError, verify_entry
+from kim_destination import verify_entry
+from kim_preview import PostPublicationDurabilityError
 from kim_process import (
     _open_directory_chain, checkpoint, open_inspection_fd, rename_no_replace,
     source_token, validate_publication_component,
