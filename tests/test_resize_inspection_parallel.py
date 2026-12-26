@@ -233,7 +233,7 @@ class ResizeInspectionTests(unittest.TestCase):
             context = ("fixture",)
             config = {"policy": "create"}
 
-            def inspect(entry, _config, _registry):
+            def inspect(entry, _config, _registry, *, disclosure=None):
                 nonlocal active, peak
                 with lock:
                     active += 1
@@ -253,8 +253,7 @@ class ResizeInspectionTests(unittest.TestCase):
                     observed = []
                     for path in sites:
                         entry = base_entry(path, preserve_alias=True)
-                        key = (entry["source"], tuple(entry["identity"]), context)
-                        observed.append(pool.observation(key)["source"])
+                        observed.append(pool.observation(entry)["source"])
                     self.assertEqual(observed, sites)
                 finally:
                     pool.close()

@@ -65,6 +65,23 @@ class GPSReviewNavigationTests(unittest.TestCase):
         self.owner = Owner()
         self.addCleanup(self.owner.close)
 
+    def test_partial_review_summary_matches_rows(self):
+        from PySide6.QtWidgets import QLabel
+
+        entry = self.owner.plan["entries"][1]
+        entry["warnings"] = ["Preservation disclosure"]
+        entry["preservation_class"] = "Partial"
+
+        review = gps.GPSReviewDialog(self.owner)
+        self.addCleanup(review.close)
+
+        self.assertEqual(review.table.item(1, 2).text(), "Partial")
+        headings = [label.text() for label in review.findChildren(QLabel)]
+        self.assertTrue(
+            any(text.startswith("1 Partial; 1 Blocked.") for text in headings),
+            headings,
+        )
+
     def test_ready_image_selected_and_blocked_location_unchanged(self):
         review = gps.GPSReviewDialog(self.owner)
         self.addCleanup(review.close)

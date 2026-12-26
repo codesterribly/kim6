@@ -17,6 +17,72 @@ class VideoReviewDestinationTests(unittest.TestCase):
     def setUpClass(cls):
         cls.app = QApplication.instance() or QApplication([])
 
+    def test_frame_review_destination_columns_and_details(self):
+        from PySide6.QtWidgets import QLabel, QPushButton, QTableWidget
+        from kim_video_dialog import frame_review
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            first = root / "first"
+            second = root / "second"
+            first.mkdir()
+            second.mkdir()
+
+            for mixed in (False, True):
+                with self.subTest(mixed=mixed):
+                    records = [
+                        [
+                            str(root / "video1.mp4"), "00:00:01",
+                            "1920x1080", "png",
+                            str(first / "video1.png"),
+                            "Ready", "Source-resolution frame.", "single",
+                        ],
+                        [
+                            str(root / "video2.mp4"), "00:00:01",
+                            "1920x1080", "png",
+                            str((second if mixed else first) / "video2.png"),
+                            "Ready", "Source-resolution frame.", "single",
+                        ],
+                    ]
+
+                    observed = []
+                    test = self
+
+                    class TestDialog(QDialog):
+                        def exec(self):
+                            table = self.findChild(QTableWidget)
+                            headers = [
+                                table.horizontalHeaderItem(i).text()
+                                for i in range(table.columnCount())
+                            ]
+                            test.assertEqual(headers[-1], "Status")
+                            test.assertEqual("Destination" in headers, mixed)
+
+                            details = self.findChild(
+                                QLabel, "videoFrameReviewDetails"
+                            )
+                            toggle = self.findChild(
+                                QPushButton, "videoFrameReviewDetailsToggle"
+                            )
+
+                            test.assertTrue(details.isHidden())
+                            toggle.click()
+                            test.assertFalse(details.isHidden())
+                            test.assertIn(records[0][0], details.text())
+                            test.assertIn(records[0][4], details.text())
+                            toggle.click()
+                            test.assertTrue(details.isHidden())
+
+                            observed.append(headers)
+                            return QDialog.Rejected
+
+                    with patch("kim_video_dialog.QDialog", TestDialog):
+                        frame_review(
+                            records, "" if mixed else str(first)
+                        )
+
+                    self.assertEqual(len(observed), 1)
+
     def test_invalid_then_changed_destination(self):
         with tempfile.TemporaryDirectory() as directory:
             original = Path(directory) / "original"

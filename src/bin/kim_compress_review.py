@@ -34,6 +34,7 @@ from kim_compress_artifact import (
 )
 from kim_process import check_source
 from kim_preview import compression_review_records, verify_plan
+from kim_review_classification import FULL, PARTIAL
 from kim_review_ui import (
     DestinationControls,
     ReviewPreviewTask,
@@ -305,7 +306,7 @@ def run_compression_review(
         if idx is None:
             return False
         _, _, status, _, expected = records[idx]
-        if status not in ("Ready", "Excluded") or len(expected or ()) != 5:
+        if status not in (FULL, PARTIAL, "Excluded") or len(expected or ()) != 5:
             return False
         expected_tuple = tuple(expected)
         if original_cache.decoding(source, expected_tuple):
@@ -322,7 +323,7 @@ def run_compression_review(
         if idx is None:
             return None
         _, _, status, _, expected = records[idx]
-        if status not in ("Ready", "Excluded") or len(expected or ()) != 5:
+        if status not in (FULL, PARTIAL, "Excluded") or len(expected or ()) != 5:
             thumbnail_scheduler.mark_loaded(source)
             return None
         return tuple(expected)
@@ -343,7 +344,7 @@ def run_compression_review(
                 current = records[idx]
                 if (
                     current[0] == source
-                    and current[2] in ("Ready", "Excluded")
+                    and current[2] in (FULL, PARTIAL, "Excluded")
                     and tuple(current[4] or ()) == tuple(expected)
                 ):
                     try:
@@ -452,11 +453,18 @@ def run_compression_review(
             for index, record in enumerate(records)
         )
         ready = sum(
-            record[2] == "Ready" and index not in errors
+            record[2] == FULL and index not in errors
+            for index, record in enumerate(records)
+        )
+        partial = sum(
+            record[2] == PARTIAL and index not in errors
             for index, record in enumerate(records)
         )
 
         message = f"{ready} Ready"
+
+        if partial:
+            message += f"; {partial} Partial"
 
         if skipped:
             message += f"; {skipped} Skipped"

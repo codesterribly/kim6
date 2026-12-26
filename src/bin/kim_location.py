@@ -1268,8 +1268,11 @@ def build_plan(kind, policy, files, config, seeds=None, progress=lambda *_: None
                 finish_entry(entry, target, policy)
                 entry['rows'].append([Path(path).name, 'Output policy / destination', policy, Path(target).name, str(Path(target).parent)])
                 if identity(path) != entry['identity']: raise ValueError('Source changed during planning')
+                if entry['status'] == 'change':
+                    entry['preservation_class'] = _entry_preservation_class(entry)
             except Exception as exc:
                 entry['status'] = 'error'; entry['error'] = str(exc)
+                entry['preservation_class'] = _entry_preservation_class(entry)
                 state = 'Unmatched' if str(exc).startswith('Unmatched:') else 'Ambiguous' if 'ambiguous' in str(exc).lower() else 'Blocked'
                 entry['match_status'] = state.lower()
                 entry['rows'].append([Path(path).name, 'Image update', '', '', state + ': ' + str(exc)])
@@ -1280,6 +1283,7 @@ def build_plan(kind, policy, files, config, seeds=None, progress=lambda *_: None
         dest = entry.get('destination', {}).get('entry')
         if dest and tuple(dest[:2]) in protected and entry.get('target') != entry['source']:
             entry.update(status='error', error='Destination aliases a selected or reference source')
+            entry['preservation_class'] = _entry_preservation_class(entry)
             entry['rows'].append([Path(entry['source']).name, 'Destination', '', '', entry['error']])
     plan['privacy_summary'] = privacy_summary(plan['entries'])
     plan['approval_digest'] = approval_digest(plan)
@@ -1352,13 +1356,27 @@ def matches_approved(info, raw, approved):
     return True
 
 
+def _entry_preservation_class(entry):
+    from kim_review_classification import classify_preservation
+
+    status = entry.get('status')
+    if status == 'change':
+        return classify_preservation(
+            blocked=False,
+            warnings=entry.get('warnings') or (),
+        )
+    if status == 'error':
+        return classify_preservation(blocked=True)
+    return None
+
+
 def approval_digest(plan):
     # Freeze execution data without repeatedly hashing the potentially large
     # presentation tables. Source metadata has its own stable digest.
     frozen = {k: plan[k] for k in ('operation', 'policy', 'total', 'config', 'dependencies')}
     keys = ('source', 'identity', 'status', 'target', 'destination', 'publication',
             'args', 'approved_location', 'metadata_digest', 'removed_fields',
-            'match', 'c2pa_removed')
+            'match', 'c2pa_removed', 'warnings', 'preservation_class')
     frozen['entries'] = [{k: entry[k] for k in keys if k in entry} for entry in plan['entries']]
     return hashlib.sha256(json.dumps(frozen, sort_keys=True).encode()).hexdigest()
 
@@ -1367,8 +1385,18 @@ def verify_dependencies(plan, *, integrity=True):
     if plan.get('operation') != 'location': return
     if plan.get('pending_input') or plan.get('config', {}).get('inspect_only'):
         raise ValueError('Select complete location inputs and approve a fresh Preview Changes before publication')
-    if integrity and plan.get('approval_digest') != approval_digest(plan):
-        raise ValueError('Approved location configuration or plan changed; review a fresh plan')
+    if integrity:
+        if plan.get('approval_digest') != approval_digest(plan):
+            raise ValueError('Approved location configuration or plan changed; review a fresh plan')
+        from kim_review_classification import classify_preservation
+        for entry in plan.get('entries', ()):
+            if entry.get('status') == 'change' and 'preservation_class' in entry:
+                expected_class = classify_preservation(
+                    blocked=False,
+                    warnings=entry.get('warnings') or (),
+                )
+                if entry['preservation_class'] != expected_class:
+                    raise ValueError('Approved location preservation classification disagrees with disclosures; review a fresh plan')
     for dep in plan['dependencies']:
         if identity(dep['path']) != dep['identity']: raise ValueError('Reference image or GPX file changed; review a fresh plan: ' + dep['path'])
     if plan['policy'] not in ('create', 'overwrite'): raise ValueError('Invalid approved output policy')

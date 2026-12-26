@@ -12,6 +12,7 @@ import unittest
 from unittest.mock import patch
 
 import kim_convert
+from kim_destination import PostPublicationDurabilityError, publish_reviewed_derivative
 import kim_image_encoding as encoding
 import kim_preview as preview
 import kim_process as process
@@ -66,7 +67,7 @@ class PublicationTests(unittest.TestCase):
             stage.write_bytes(content)
             if barrier:
                 barrier.wait(timeout=5)
-            preview.publish_reviewed_derivative(entry, stage)
+            publish_reviewed_derivative(entry, stage)
 
     def convert(self):
         files = [str(self.source)]
@@ -185,9 +186,23 @@ class PublicationTests(unittest.TestCase):
                 if parent == self.root:
                     folder.chmod(0o755)
                 with self.assertRaisesRegex(ValueError, 'destination-local|private'):
-                    preview.publish_reviewed_derivative(self.entry(), stage)
+                    publish_reviewed_derivative(self.entry(), stage)
                 self.assertEqual(stage.read_bytes(), b'prepared')
                 self.assertFalse(self.target.exists())
+
+    def test_post_link_sync_failure_keeps_published_output(self):
+        real_fsync = os.fsync
+
+        def fail_after_publication(fd):
+            if self.target.exists():
+                raise OSError(errno.EIO, 'directory sync failed')
+            real_fsync(fd)
+
+        with patch.object(os, 'fsync', side_effect=fail_after_publication):
+            with self.assertRaisesRegex(PostPublicationDurabilityError, 'post-publication'):
+                self.publish(self.entry())
+
+        self.assertEqual(self.target.read_bytes(), b'prepared')
 
     def test_symlinked_parent_publishes_on_physical_filesystem(self):
         alias = self.root / 'alias'

@@ -431,7 +431,7 @@ acceptance remains a separate requirement.
 ### Shared Resize, Convert and Compress implementation
 
 - Compatible independent-image derivatives use the shared
-  filename allocator in kim_preview.py. Logical destination
+  filename allocator in kim_destination.py. Logical destination
   paths remain distinct from physical collision identities.
 - Resize uses the shared allocation contract for initial
   destination planning and subsequent destination changes.
@@ -1758,16 +1758,34 @@ bounded output capture, private staging and compatible
 publication primitives.
 
 kim_destination owns shared directory validation,
-destination preferences, path-control validation and
-numbered destination reservation.
+destination preferences, path-control validation,
+numbered destination reservation and reviewed derivative
+publication through publish_reviewed_derivative and
+PostPublicationDurabilityError.
 
-kim_preview currently contains shared planning, identity,
-approval and publication interfaces together with
-operation-specific planning and Qt presentation.
+Reviewed publication retains late source, destination,
+approval, staging, collision and durability checks while
+reusing kim_process publication primitives.
 
-These existing ownership boundaries must be inspected before
-further extraction. Foundational consumers must not acquire
-unnecessary GUI or operation-specific dependencies.
+kim_preview retains shared and operation-specific planning,
+whole-plan validation, approval construction, inspection
+reuse and review presentation. Foundational consumers use
+the authoritative destination and processing owners directly
+where their contracts permit.
+
+Do not introduce reverse dependencies from foundational
+publication services into preview or GUI planning.
+
+December 26 qualification demonstrated that seven headless
+consumers import independently of kim_preview, kim_image_encoding
+and PySide6. Each loads four fewer modules. Median import latency
+improved by approximately 17 to 27 percent in five paired
+fresh-process measurements per consumer. The complete relocation
+and preceding video import migration reduced production code by
+25 lines.
+
+These measurements describe module import latency, not complete
+application startup time.
 
 kim_image_encoding owns compatible protected image inspection,
 decoded-image record parsing, staged encoding and output
@@ -2839,6 +2857,28 @@ The cache is limited to 10,000 entries and 100,000 frame records.
 Invocation-scoped inspection reuse replaces the previous temporary
 frame-inspection JSON cache.
 
+Single-frame JPEG-to-WebP Convert planning reuses successful
+source-only metadata and auxiliary-content disclosure observations
+within the existing invocation cache across compatible quality changes.
+
+Retained summaries are immutable, identity-bound and limited to
+4,096 sources. Source replacement or incompatible observation scope
+invalidates reuse. Operation-specific eligibility, settings,
+warnings and approval are rebuilt for the current request.
+
+Exact ICC extraction and specialized representations retain their
+independently qualified inspection paths. Execution verification
+must not be replaced with cached planning observations.
+
+December 26 paired measurements of a quality change from 95 to 85
+reduced median review preparation from 105.28 ms to 0.53 ms on
+the qualified JPEG fixture. One ExifTool invocation and one JPEG
+auxiliary scan were eliminated per unchanged eligible cached source.
+
+Initial inspection, actual encoding and independent output
+verification remain necessary. These measurements must not be
+represented as whole-conversion speed improvements.
+
 ### Protected decoding
 
 Qualified ordinary single-frame JPEG, PNG and WebP sources may use
@@ -2899,6 +2939,33 @@ sources retain conservative execution behavior.
 Concurrency must preserve approved output paths, protected source
 identity, private staging, collision-safe publication, cancellation,
 and retention of successfully published outputs.
+
+Qualified Pixel Ultra HDR and HDR Motion Photo JPEGs may proceed
+through Compression as reviewed SDR JPEG derivatives when complete
+auxiliary preservation is unavailable.
+
+The fallback retains the complete primary-image geometry and
+preserves independently supported EXIF, ICC, IPTC and descriptive
+XMP through the existing shared JPEG metadata restoration path.
+
+The reviewed Partial entry identifies applicable omissions of
+HDR gain maps, embedded Motion Photo video, extended XMP camera
+metadata and invalidated Content Credentials.
+
+Auxiliary XMP groups are removed using the established qualified
+metadata restoration contract. Unrelated descriptive XMP is
+retained. Metadata within removed auxiliary namespaces remains
+subject to that disclosed limitation.
+
+The final derivative must contain no stale auxiliary references,
+unsupported retained auxiliary segments or trailing payload bytes.
+Source identity, original bytes and filesystem attributes remain
+protected. Unknown or malformed layouts remain fail-closed.
+
+Native acceptance on December 26 produced five verified Compression
+outputs from three Ready and two Partial images, with no failures.
+Qualified GoPro and DJI dependent-thumbnail compression paths remain
+independent of the SDR fallback.
 
 ### Shared completion accounting
 
@@ -3033,6 +3100,20 @@ Original-file credential removal is not authorized by this workflow.
 Unrelated metadata changes and unsupported or ambiguous container structures
 remain fail-closed. Publication must preserve the reviewed destination and
 leave the original unchanged for create-only operations.
+
+Applicable GPS derivative review entries retain shared preservation
+classifications and source-specific warnings. GPS approval digests
+bind both fields alongside operation-specific reviewed changes.
+
+Review classification must agree with its disclosures. Disclosure
+mutation, removal or substitution must invalidate the corresponding
+approved plan. Existing GPS source, destination, structural and
+publication verification remains mandatory.
+
+Classification does not authorize retaining precise location data
+that the requested privacy operation requires removing. Unsupported
+Samsung MCCData removal and DJI auxiliary-container verification
+remain independently qualified compatibility boundaries.
 
 ### Video representation preservation and shared previews
 

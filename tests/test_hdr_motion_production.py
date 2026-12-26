@@ -19,6 +19,7 @@ if str(SRC_BIN) not in sys.path:
 
 import kim_jpeg_gainmap as gm
 import kim_jpeg_lossless as jl
+from kim_destination import publish_reviewed_derivative
 import kim_preview
 import kim_samsung_sef as sef
 
@@ -132,7 +133,7 @@ class Phase1RotateFlipAndAliasTests(unittest.TestCase):
                 and e["publication"] == "create"
             ]
             self.assertEqual(len(matches), 1)
-            kim_preview.publish_reviewed_derivative(matches[0], str(stage))
+            publish_reviewed_derivative(matches[0], str(stage))
             self.assertTrue(Path(target).is_file())
 
             # Original SHA-256, size, atime, mtime, ctime unchanged

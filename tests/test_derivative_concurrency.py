@@ -20,6 +20,7 @@ sys.path.insert(
 )
 
 import kim_image_encoding as encoding
+import kim_destination as destination
 import kim_preview as preview
 import kim_process as process
 
@@ -755,7 +756,7 @@ class ReviewedConcurrencyTests(unittest.TestCase):
         target = Path(plan["entries"][1]["target"])
         sentinel = b"UNRELATED OCCUPIED DESTINATION"
 
-        real_publish = preview.publish_reviewed_derivative
+        real_publish = destination.publish_reviewed_derivative
 
         def collide(entry, stage, **kwargs):
             if Path(entry["target"]) == target:
@@ -769,7 +770,7 @@ class ReviewedConcurrencyTests(unittest.TestCase):
             )
 
         with patch(
-            "kim_preview.publish_reviewed_derivative",
+            "kim_destination.publish_reviewed_derivative",
             side_effect=collide,
         ):
             results = self.execute(plan, request)
@@ -806,7 +807,7 @@ class ReviewedConcurrencyTests(unittest.TestCase):
         stop = threading.Event()
         published = []
 
-        real_publish = preview.publish_reviewed_derivative
+        real_publish = destination.publish_reviewed_derivative
 
         def publish_and_cancel(entry, stage, **kwargs):
             real_publish(entry, stage, **kwargs)
@@ -815,7 +816,7 @@ class ReviewedConcurrencyTests(unittest.TestCase):
             stop.set()
 
         with patch(
-            "kim_preview.publish_reviewed_derivative",
+            "kim_destination.publish_reviewed_derivative",
             side_effect=publish_and_cancel,
         ):
             results = self.execute(
@@ -1541,7 +1542,7 @@ class ResizeConcurrencyTests(ReviewedConcurrencyTests):
         target = Path(plan["entries"][1]["target"])
         sentinel = b"UNRELATED OCCUPIED DESTINATION"
 
-        real_publish = preview.publish_reviewed_derivative
+        real_publish = destination.publish_reviewed_derivative
 
         def collide(entry, stage, **kwargs):
             if Path(entry["target"]) == target:
@@ -1551,7 +1552,7 @@ class ResizeConcurrencyTests(ReviewedConcurrencyTests):
             return real_publish(entry, stage, **kwargs)
 
         with patch(
-            "kim_preview.publish_reviewed_derivative",
+            "kim_destination.publish_reviewed_derivative",
             side_effect=collide,
         ):
             results = self.execute(
@@ -1586,7 +1587,7 @@ class ResizeConcurrencyTests(ReviewedConcurrencyTests):
         stop = threading.Event()
         published = []
 
-        real_publish = preview.publish_reviewed_derivative
+        real_publish = destination.publish_reviewed_derivative
 
         def publish_and_cancel(entry, stage, **kwargs):
             real_publish(entry, stage, **kwargs)
@@ -1594,7 +1595,7 @@ class ResizeConcurrencyTests(ReviewedConcurrencyTests):
             stop.set()
 
         with patch(
-            "kim_preview.publish_reviewed_derivative",
+            "kim_destination.publish_reviewed_derivative",
             side_effect=publish_and_cancel,
         ):
             results = self.execute(
@@ -1924,7 +1925,7 @@ class TransformConcurrencyTests(ReviewedConcurrencyTests):
         stop = threading.Event()
         published = []
 
-        real_publish = preview.publish_reviewed_derivative
+        real_publish = destination.publish_reviewed_derivative
 
         def publish_and_cancel(entry, stage, **kwargs):
             real_publish(entry, stage, **kwargs)
@@ -1937,7 +1938,7 @@ class TransformConcurrencyTests(ReviewedConcurrencyTests):
                 {"KIMNG_TRANSFORM_CONCURRENCY": "1"},
             ),
             patch(
-                "kim_preview.publish_reviewed_derivative",
+                "kim_destination.publish_reviewed_derivative",
                 side_effect=publish_and_cancel,
             ),
         ):
@@ -1972,7 +1973,7 @@ class TransformConcurrencyTests(ReviewedConcurrencyTests):
         target = Path(plan["entries"][1]["target"])
         sentinel = b"UNRELATED OCCUPIED DESTINATION"
 
-        real_publish = preview.publish_reviewed_derivative
+        real_publish = destination.publish_reviewed_derivative
 
         def collide(entry, stage, **kwargs):
             if Path(entry["target"]) == target:
@@ -1987,7 +1988,7 @@ class TransformConcurrencyTests(ReviewedConcurrencyTests):
                 {"KIMNG_TRANSFORM_CONCURRENCY": "1"},
             ),
             patch(
-                "kim_preview.publish_reviewed_derivative",
+                "kim_destination.publish_reviewed_derivative",
                 side_effect=collide,
             ),
         ):

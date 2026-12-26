@@ -21,7 +21,7 @@ class PlanningDependencyTests(unittest.TestCase):
 
     def test_review_guards_import_without_encoding(self):
         self.assert_imports_without(
-            "from kim_preview import verify_plan, publish_reviewed_derivative",
+            "from kim_preview import verify_plan",
             "kim_image_encoding", "PySide6",
         )
 
@@ -31,8 +31,24 @@ class PlanningDependencyTests(unittest.TestCase):
             "kim_preview", "kim_image_encoding", "PySide6",
         )
 
-    def test_destination_allocation_imports_without_preview(self):
+    def test_destination_and_publication_import_without_preview(self):
         self.assert_imports_without(
-            "from kim_destination import allocate_derivative, verify_entry",
+            "from kim_destination import (allocate_derivative, verify_entry, "
+            "publish_reviewed_derivative, PostPublicationDurabilityError)",
             "kim_preview", "kim_image_encoding", "PySide6",
         )
+
+    def test_headless_publication_consumers_import_without_preview(self):
+        for module in (
+            "kim_composition",
+            "kim_metadata_publication",
+            "kim_video_workflow",
+            "kim_video_audio",
+            "kim_video_convert",
+            "kim_video_frames",
+            "kim_video_gif",
+        ):
+            with self.subTest(module=module):
+                self.assert_imports_without(
+                    f"import {module}", "kim_preview", "kim_image_encoding", "PySide6"
+                )

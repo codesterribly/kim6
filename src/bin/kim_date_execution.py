@@ -3,13 +3,12 @@ import os
 from pathlib import Path
 import re
 
+from kim_destination import PostPublicationDurabilityError, verify_entry
 from kim_metadata_execution import (
     execute_metadata_batch, execute_staged_metadata, image_fingerprint,
     verify_metadata_edit, write_exiftool,
 )
-from kim_preview import (
-    PostPublicationDurabilityError, verify_dependencies, verify_entry,
-)
+from kim_preview import verify_dependencies
 from kim_process import checkpoint, open_inspection_fd, source_token, stage
 
 _DATE_ASSIGNMENT = re.compile(

@@ -13,16 +13,16 @@ import os
 from pathlib import Path
 import sys
 
-from kim_preview import (
-    identity,
-    logical_absolute,
-    verify_entry,
-    publish_reviewed_derivative,
+from kim_destination import (
     PostPublicationDurabilityError,
+    logical_absolute,
+    publish_reviewed_derivative,
+    verify_entry,
 )
 from kim_process import (
     ProcessCancelled,
     checkpoint,
+    identity,
     inspection_context,
     private_stage_workspace,
 )

@@ -538,7 +538,7 @@ class ConversionTests(unittest.TestCase):
         from unittest.mock import patch
 
         import kim_process
-        from kim_preview import publish_reviewed_derivative
+        from kim_destination import publish_reviewed_derivative
 
         before = self.workspace.observe(self.source)
 
@@ -734,10 +734,8 @@ class ConversionTests(unittest.TestCase):
 
     def test_reviewed_conversion_alias_publication(self):
         import tempfile
-        from kim_preview import (
-            build_plan, convert_approval_plan,
-            publish_reviewed_derivative,
-        )
+        from kim_destination import publish_reviewed_derivative
+        from kim_preview import build_plan, convert_approval_plan
 
         physical = self.workspace.path("destination")
         physical.mkdir()
@@ -774,10 +772,8 @@ class ConversionTests(unittest.TestCase):
 
     def test_reviewed_conversion_alias_redirection_blocks_publication(self):
         import tempfile
-        from kim_preview import (
-            build_plan, convert_approval_plan,
-            publish_reviewed_derivative,
-        )
+        from kim_destination import publish_reviewed_derivative
+        from kim_preview import build_plan, convert_approval_plan
 
         first = self.workspace.path("first")
         second = self.workspace.path("second")
@@ -1257,7 +1253,7 @@ class ConversionTests(unittest.TestCase):
     def test_cross_device_publication_fails_without_copy(self):
         import errno
         from unittest.mock import patch
-        from kim_preview import publish_reviewed_derivative
+        from kim_destination import publish_reviewed_derivative
 
         before = self.workspace.observe(self.source)
 
@@ -1341,7 +1337,7 @@ class ConversionTests(unittest.TestCase):
         from unittest.mock import patch
 
         import kim_process
-        from kim_preview import publish_reviewed_derivative
+        from kim_destination import publish_reviewed_derivative
 
         occupied = self.workspace.png(
             "input/photo 雪.png"
@@ -1439,7 +1435,7 @@ def failure_case(mode, failure):
             from unittest.mock import patch
 
             import kim_process
-            from kim_preview import publish_reviewed_derivative
+            from kim_destination import publish_reviewed_derivative
 
             entry = conversion_test_plan(
                 self.source, "png"

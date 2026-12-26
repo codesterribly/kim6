@@ -770,3 +770,303 @@ print('Headless dependency boundary: PASS')
 
         with self.assertRaises(ValueError):
             record.validate(source, expected)
+
+
+class PreservationClassificationAndBindingTests(unittest.TestCase):
+    """A04A-010 / UI10A-001/003/007: Compression review and plan binding."""
+
+    def test_compression_review_records_distinguish_partial_and_preserve_warnings(self):
+        from kim_preview import compression_review_records
+
+        plan = {
+            'entries': [
+                {'source': '/tmp/a.jpg', 'target': '/tmp/a_c.jpg', 'status': 'change', 'note': 'JPEG', 'identity': (1, 2, 3, 4, 5)},
+                {'source': '/tmp/b.jpg', 'target': '/tmp/b_c.jpg', 'status': 'change', 'note': 'JPEG', 'warnings': ['C2PA credentials removed'], 'identity': (1, 2, 3, 4, 6)},
+                {'source': '/tmp/c.jpg', 'target': '', 'status': 'skip', 'note': 'Exists', 'identity': (1, 2, 3, 4, 7)},
+                {'source': '/tmp/d.jpg', 'target': '', 'status': 'error', 'note': 'Corrupt', 'identity': (1, 2, 3, 4, 8)},
+            ],
+            'excluded_entries': [
+                {'source': '/tmp/e.jpg', 'note': 'Unsupported', 'identity': (1, 2, 3, 4, 9)},
+            ],
+        }
+        records = compression_review_records(plan)
+        self.assertEqual([r[2] for r in records], ['Ready', 'Partial', 'Skipped', 'Blocked', 'Excluded'])
+        self.assertIn('C2PA credentials removed', records[1][3])
+        self.assertEqual(records[0][3], 'JPEG')
+
+    def test_verify_plan_rejects_mismatched_preservation_class(self):
+        from unittest.mock import patch
+        from kim_preview import verify_plan
+
+        with patch('kim_preview.verify_entry'), patch('kim_preview.verify_dependencies'):
+            verify_plan({'entries': [{'source': '/tmp/a.jpg', 'preservation_class': 'Ready', 'warnings': []}]})
+            verify_plan({'entries': [{'source': '/tmp/b.jpg', 'preservation_class': 'Partial', 'warnings': ['Loss']}]})
+
+            for bad_entry in (
+                {'source': '/tmp/c.jpg', 'preservation_class': 'Ready', 'warnings': ['Loss']},
+                {'source': '/tmp/d.jpg', 'preservation_class': 'Partial', 'warnings': []},
+            ):
+                with self.subTest(entry=bad_entry):
+                    with self.assertRaisesRegex(ValueError, 'preservation class'):
+                        verify_plan({'entries': [bad_entry]})
+
+    def test_classified_approval_plan_accepts_partial_entries(self):
+        import tempfile
+        from pathlib import Path
+        from kim_preview import classified_approval_plan
+        from kim_process import identity
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            src = root / 'photo.jpg'
+            target = root / 'photo_out.jpg'
+            src.write_bytes(b'src')
+            stamp = identity(str(src))
+            parent = src.parent.stat()
+            dest = {'parent': [parent.st_dev, parent.st_ino], 'entry': None}
+            plan = classified_approval_plan(
+                'convert', 'create', {'format': 'png'},
+                [(str(src), str(target), 'Partial', 'Disclosed warning')],
+                {str(src): stamp},
+                {str(src): dest},
+            )
+            self.assertEqual(len(plan['entries']), 1)
+            self.assertEqual(plan['entries'][0]['target'], str(target))
+
+    def test_convert_approval_plan_binds_immutable_preservation_digest(self):
+        import copy
+        import subprocess
+        import tempfile
+        from pathlib import Path
+        import kim_image_encoding as enc
+        import kim_preview as preview
+
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / 'sample.png'
+            subprocess.run(['magick', '-size', '16x16', 'xc:#8040c0', str(src)], check=True, timeout=5)
+            out = src.with_suffix('.exr')
+            config = {'format': 'exr'}
+            plan = preview.build_plan('convert', 'create', [str(src)], config, [str(out)])
+            plan['entries'][0]['preservation_class'] = 'Partial'
+
+            approved = preview.convert_approval_plan(plan)
+            req = dict(operation='convert', policy='create', sources=[str(src)], config=copy.deepcopy(config), destination='')
+
+            # Baseline passes and ValidatedImageApproval stays immutable post-freeze
+            tok = enc.verify_image_approval_against_request(approved, req)
+            self.assertTrue(tok.plan['entries'][0]['warnings'])
+
+            scenarios = {
+                'clear_warnings_and_set_Ready': lambda e: e.update(warnings=[], preservation_class='Ready'),
+                'remove_preservation_class': lambda e: e.pop('preservation_class', None),
+                'remove_both_fields': lambda e: (e.pop('preservation_class', None), e.pop('warnings', None)),
+                'substitute_warnings_keep_Partial': lambda e: e.update(warnings=['Substituted warning'], preservation_class='Partial'),
+            }
+            for label, mutate in scenarios.items():
+                with self.subTest(scenario=label):
+                    tampered = copy.deepcopy(approved)
+                    mutate(tampered['entries'][0])
+                    with self.assertRaisesRegex(ValueError, 'preservation disclosures or classification changed'):
+                        enc.verify_image_approval_against_request(tampered, req)
+
+
+class CompressionSdrFallbackTests(unittest.TestCase):
+    PIXEL_DIR = Path('/tmp/kimng-preservation-D4GzYR/Compress')
+
+    def _base_jpeg(self):
+        import subprocess
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'base.jpg'
+            subprocess.run(
+                ['magick', '-size', '16x16', 'xc:#4080c0', str(path)],
+                check=True,
+                timeout=5,
+            )
+            return path.read_bytes()
+
+    @staticmethod
+    def _insert_app(jpeg_bytes: bytes, marker: int, payload: bytes) -> bytes:
+        seg = bytes([0xFF, marker]) + (len(payload) + 2).to_bytes(2, 'big') + payload
+        return jpeg_bytes[:2] + seg + jpeg_bytes[2:]
+
+    def test_sdr_fallback_rejects_samsung_seft(self):
+        import kim_compress_core as kcc
+
+        data = self._base_jpeg() + b'SEFT'
+        self.assertIsNone(kcc._primary_jpeg_sdr_fallback(data, has_hdr=True, has_motion=False))
+
+    def test_verify_sdr_fallback_rejects_trailing_and_stale_segments(self):
+        import tempfile
+        import kim_compress_core as kcc
+        import kim_jpeg_gainmap as kjg
+
+        base = self._base_jpeg()
+        hdr = kjg.header(base)
+        info = {'base_dimensions': [hdr.width, hdr.height]}
+
+        cases = {
+            'trailing_bytes': base + b'\x00\x01\x02\x03',
+            'stale_extended_xmp': self._insert_app(base, 0xE1, kjg.EXTENDED_XMP + b'GUID' + b'x'),
+            'stale_hdr_xmp': self._insert_app(base, 0xE1, kjg.XMP + b'<x hdrgm:Version="1.0"/>'),
+            'stale_motion_xmp': self._insert_app(base, 0xE1, kjg.XMP + b'<x GCamera:MotionPhoto="1"/>'),
+            'stale_iso': self._insert_app(base, 0xE2, kjg.ISO + b'\x00\x00'),
+            'stale_mpf': self._insert_app(base, 0xE2, kjg.MPF + b'\x00\x00'),
+            'stale_c2pa': self._insert_app(
+                base,
+                0xEB,
+                b'JP\x00\x01\x00\x00\x00\x01' + (16).to_bytes(4, 'big') + b'jumb' + b'c2pa\x00\x00\x00\x00',
+            ),
+        }
+
+        with tempfile.TemporaryDirectory() as tmp:
+            for label, payload in cases.items():
+                with self.subTest(case=label):
+                    out = Path(tmp) / f'{label}.jpg'
+                    out.write_bytes(payload)
+                    with self.assertRaises(ValueError):
+                        kcc._verify_sdr_fallback_output(out, info)
+
+            with tempfile.TemporaryDirectory() as tmp2:
+                # Reusing kim_recipe_image._restore_extended_jpeg_metadata preserves
+                # descriptive XMP while stripping all stale HDR/Motion/ExtendedXMP tags.
+                from kim_recipe_image import _restore_extended_jpeg_metadata
+
+                xmp_mixed = (
+                    b'<x:xmpmeta xmlns:x="adobe:ns:meta/">'
+                    b'<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">'
+                    b'<rdf:Description rdf:about=""'
+                    b' xmlns:dc="http://purl.org/dc/elements/1.1/"'
+                    b' xmlns:hdrgm="http://ns.adobe.com/hdr-gain-map/1.0/"'
+                    b' xmlns:xmpNote="http://ns.adobe.com/xmp/note/"'
+                    b' xmlns:GCamera="http://ns.google.com/photos/1.0/camera/"'
+                    b' hdrgm:Version="1.0"'
+                    b' xmpNote:HasExtendedXMP="0123456789ABCDEF0123456789ABCDEF"'
+                    b' GCamera:MotionPhoto="1"'
+                    b' dc:title="Preserve Me">'
+                    b'<dc:description><rdf:Alt><rdf:li xml:lang="x-default">'
+                    b'Unrelated caption'
+                    b'</rdf:li></rdf:Alt></dc:description>'
+                    b'<dc:creator><rdf:Seq><rdf:li>Alice Photographer</rdf:li></rdf:Seq></dc:creator>'
+                    b'</rdf:Description></rdf:RDF></x:xmpmeta>'
+                )
+                ext_body = (
+                    b'<x:xmpmeta xmlns:x="adobe:ns:meta/">'
+                    b'<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">'
+                    b'<rdf:Description rdf:about=""'
+                    b' xmlns:GCamera="http://ns.google.com/photos/1.0/camera/"'
+                    b' GCamera:MotionPhotoVersion="1"/>'
+                    b'</rdf:RDF></x:xmpmeta>'
+                )
+                ext_xmp = (
+                    kjg.EXTENDED_XMP
+                    + b'0123456789ABCDEF0123456789ABCDEF'
+                    + len(ext_body).to_bytes(4, 'big')
+                    + (0).to_bytes(4, 'big')
+                    + ext_body
+                )
+                meta_src = Path(tmp2) / 'mixed_src.jpg'
+                meta_src.write_bytes(
+                    self._insert_app(
+                        self._insert_app(base, 0xE1, kjg.XMP + xmp_mixed),
+                        0xE1,
+                        ext_xmp,
+                    )
+                )
+                cleaned_path = Path(tmp2) / 'cleaned.jpg'
+                cleaned_path.write_bytes(base)
+                _restore_extended_jpeg_metadata(meta_src, cleaned_path, ['-EXIF', '-XMP', '-IPTC'])
+                kcc._verify_sdr_fallback_output(cleaned_path, info)
+                cleaned_data = cleaned_path.read_bytes()
+                self.assertIn(b'Preserve Me', cleaned_data)
+                self.assertIn(b'Unrelated caption', cleaned_data)
+                self.assertIn(b'Alice Photographer', cleaned_data)
+                self.assertNotIn(b'MotionPhotoVersion', cleaned_data)
+                self.assertNotIn(b'MotionPhoto', cleaned_data)
+                self.assertNotIn(b'HasExtendedXMP', cleaned_data)
+                self.assertNotIn(b'hdrgm:', cleaned_data)
+
+    def test_verify_sdr_fallback_rejects_dimension_mismatch(self):
+        import tempfile
+        import kim_compress_core as kcc
+
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / 'mismatch.jpg'
+            out.write_bytes(self._base_jpeg())
+            with self.assertRaisesRegex(ValueError, 'dimensions differ'):
+                kcc._verify_sdr_fallback_output(out, {'base_dimensions': [32, 32]})
+
+    def test_pixel_fixtures_produce_partial_clean_sdr_outputs(self):
+        import tempfile
+        import kim_compress_artifact as kca
+        import kim_compress_core as kcc
+        import kim_jpeg_gainmap as kjg
+        import kim_preview as kp
+
+        fixtures = [
+            (
+                'PXL_20260610_161536620.MP.jpg',
+                'HDR gain map, Motion Photo video, Extended XMP camera metadata, and C2PA Content Credentials',
+            ),
+            (
+                'PXL_20261005_182513168.jpg',
+                'HDR gain map, Extended XMP camera metadata, and C2PA Content Credentials',
+            ),
+        ]
+        if not all((self.PIXEL_DIR / name).exists() for name, _ in fixtures):
+            self.skipTest('Disposable Pixel fixtures not present')
+
+        settings = ['80', '80', '80', '6', 'Plane', 'true']
+        options = kca.CompressionOptions.from_args(*settings)
+        with tempfile.TemporaryDirectory() as tmp:
+            sources = [str(self.PIXEL_DIR / name) for name, _ in fixtures]
+            before = {name: source_signature(self.PIXEL_DIR / name) for name, _ in fixtures}
+
+            # Verify both direct planning and inspected_formats/inspected_auxiliary reuse path.
+            for reused in (False, True):
+                with self.subTest(reused_inspection=reused):
+                    kwargs = {}
+                    if reused:
+                        kwargs['expected_identities'] = {
+                            str(self.PIXEL_DIR / name): tuple(kp.identity(str(self.PIXEL_DIR / name))[:5])
+                            for name, _ in fixtures
+                        }
+                        kwargs['inspected_formats'] = {
+                            str(self.PIXEL_DIR / name): ('JPEG', 4080 if 'MP' in name else 3072, 3072 if 'MP' in name else 4080)
+                            for name, _ in fixtures
+                        }
+                        kwargs['inspected_auxiliary'] = {
+                            str(self.PIXEL_DIR / name): True for name, _ in fixtures
+                        }
+                    plan = kp.build_compression_plan(
+                        'create', tmp, 'compressed', 'suffix', settings, sources, **kwargs
+                    )
+                    records = kp.compression_review_records(plan)
+                    for (name, expected_phrase), entry, rec in zip(fixtures, plan['entries'], records):
+                        self.assertEqual(entry['status'], 'change')
+                        self.assertEqual(entry['preservation_class'], 'Partial')
+                        self.assertEqual(rec[2], 'Partial')
+                        self.assertIn(expected_phrase, entry['warnings'][0])
+                        self.assertIn(expected_phrase, rec[3])
+
+            # Encode and verify both outputs once.
+            plan = kp.build_compression_plan(
+                'create', tmp, 'compressed', 'suffix', settings, sources
+            )
+            for (name, _), entry in zip(fixtures, plan['entries']):
+                src = self.PIXEL_DIR / name
+                out = Path(entry['target'])
+                token = tuple(entry['identity'][:5])
+                kcc.encode_compression_image(src, token, 'JPEG', options, out)
+                kcc.verify_compression_jpeg_preservation(src, token, out)
+                out_data = out.read_bytes()
+                end, segs = kjg.scan(out_data)
+                self.assertEqual(end, len(out_data))
+                self.assertFalse(
+                    any(kcc._is_stale_sdr_fallback_segment(s, kjg.payload(out_data, s)) for s in segs)
+                )
+                self.assertTrue(
+                    any(s.marker == 0xE1 and kjg.payload(out_data, s).startswith(b'Exif\x00\x00') for s in segs)
+                )
+                self.assertEqual(source_signature(src), before[name])

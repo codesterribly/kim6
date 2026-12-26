@@ -73,16 +73,25 @@ def frame_review(records, destination, contact_config=None, *,
         f"{names.get(mode, 'Extract video frames')}"
     ))
 
-    table = QTableWidget(len(records), 7)
-    table.setHorizontalHeaderLabels([
+    destinations = {
+        os.path.dirname(record[4])
+        for record in records if record[4]
+    }
+    show_destination = len(destinations) > 1
+
+    columns = [
         "Source video",
-        "Frame selection",
-        "Output size",
+        "Time" if mode == "single" else "Frame selection",
+        "Size",
         "Format",
         "Output filename",
-        "Destination",
-        "Status",
-    ])
+    ]
+    if show_destination:
+        columns.append("Destination")
+    columns.append("Status")
+
+    table = QTableWidget(len(records), len(columns))
+    table.setHorizontalHeaderLabels(columns)
     table.setSelectionBehavior(QAbstractItemView.SelectRows)
     table.setSelectionMode(QAbstractItemView.SingleSelection)
     table.setEditTriggers(QAbstractItemView.NoEditTriggers)
@@ -91,35 +100,38 @@ def frame_review(records, destination, contact_config=None, *,
     header = table.horizontalHeader()
     header.setSectionResizeMode(QHeaderView.Interactive)
 
-    for col, width in enumerate(
-        (205, 240, 110, 70, 240, 245, 90)
+    for col, width in (
+        (1, 135), (2, 105), (3, 70),
+        (len(columns) - 1, 90),
     ):
         table.setColumnWidth(col, width)
+
+    header.setSectionResizeMode(0, QHeaderView.Stretch)
+    header.setSectionResizeMode(4, QHeaderView.Stretch)
+
+    if show_destination:
+        table.setColumnWidth(5, 160)
 
     for row, record in enumerate(records):
         source, when, size, fmt, target, status, detail, _ = record
 
-        values = (
-            os.path.basename(source),
-            when or "Unavailable",
-            size or "Unknown",
-            fmt.upper(),
-            os.path.basename(target) if target else "None",
-            os.path.dirname(target) if target else "None",
-            status,
-        )
+        values = [
+            (os.path.basename(source), source),
+            (when or "Unavailable", when or ""),
+            (size or "Unknown", detail),
+            (fmt.upper(), detail),
+            (os.path.basename(target) if target else "No output", target or ""),
+        ]
 
-        for col, value in enumerate(values):
+        if show_destination:
+            directory = os.path.dirname(target) if target else ""
+            values.append((directory or "None", directory))
+
+        values.append((status, detail))
+
+        for col, (value, tooltip) in enumerate(values):
             item = QTableWidgetItem(value)
-
-            item.setToolTip(
-                source if col == 0
-                else when if col == 1
-                else os.path.dirname(target) if col == 5 and target
-                else target if col == 4
-                else detail
-            )
-
+            item.setToolTip(tooltip)
             table.setItem(row, col, item)
 
     visible_rows = min(len(records), 8)
@@ -129,7 +141,6 @@ def frame_review(records, destination, contact_config=None, *,
         + 2 * table.frameWidth()
         + table.horizontalScrollBar().sizeHint().height()
     )
-    header.setSectionResizeMode(5, QHeaderView.Stretch)
     layout.addWidget(table)
 
     if rename_filename is not None:
@@ -184,14 +195,26 @@ def frame_review(records, destination, contact_config=None, *,
         table.itemSelectionChanged.connect(update_filename_button)
         update_filename_button()
 
+    details_toggle = QPushButton("Show details")
+    details_toggle.setObjectName("videoFrameReviewDetailsToggle")
+    details_toggle.setCheckable(True)
+    layout.addWidget(details_toggle, 0, Qt.AlignLeft)
+
     details = QLabel()
+    details.setObjectName("videoFrameReviewDetails")
     details.setWordWrap(True)
-    details.setMinimumHeight(38)
     details.setTextFormat(Qt.PlainText)
-    details.setTextInteractionFlags(
-        Qt.TextSelectableByMouse
-    )
+    details.setTextInteractionFlags(Qt.TextSelectableByMouse)
+    details.hide()
     layout.addWidget(details)
+
+    def toggle_details(visible):
+        details.setVisible(visible)
+        details_toggle.setText(
+            "Hide details" if visible else "Show details"
+        )
+
+    details_toggle.toggled.connect(toggle_details)
 
     def update_details():
         row = table.currentRow()
@@ -248,17 +271,20 @@ def frame_review(records, destination, contact_config=None, *,
     ready = sum(r[5] == "Ready" for r in records)
     blocked = len(records) - ready
 
+    counts = [
+        f"{count:,} {label}"
+        for count, label in ((ready, "Ready"), (blocked, "Blocked"))
+        if count
+    ]
     summary = QLabel(
-        f"{ready} ready · {blocked} blocked. "
-        "Originals are not being changed."
+        "; ".join(counts) + ". Originals remain unchanged."
     )
     summary.setWordWrap(True)
     layout.addWidget(summary)
 
     if mode == "single":
         note = QLabel(
-            "Frame seeking uses the requested timestamp; "
-            "the decoded frame may fall slightly after that point."
+            "The extracted frame may be slightly after the requested timestamp."
         )
         note.setWordWrap(True)
         layout.addWidget(note)

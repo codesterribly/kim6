@@ -6,9 +6,10 @@ import stat
 
 from kim_file_copy import _preserve_attributes, stage_verified_copy
 from kim_metadata_publication import replace_reviewed_original
-from kim_preview import (
-    PostPublicationDurabilityError, publish_reviewed_derivative, verify_entry, verify_plan,
+from kim_destination import (
+    PostPublicationDurabilityError, publish_reviewed_derivative, verify_entry,
 )
+from kim_preview import verify_plan
 from kim_process import ProcessCancelled, inspection_context, private_stage_workspace, run_process, source_token, stage
 
 _IMAGE_RECORD = r"%m %w %h %[orientation] %[colorspace] %[gamma] %g %T %D %#\n"

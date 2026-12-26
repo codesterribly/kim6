@@ -21,13 +21,13 @@ from kim_compress_artifact import (
     ArtifactCache,
     CompressionOptions,
 )
-from kim_preview import (
+from kim_destination import (
     PostPublicationDurabilityError,
     logical_absolute,
     publish_reviewed_derivative,
     verify_entry,
-    verify_plan,
 )
+from kim_preview import verify_plan
 from kim_process import (
     ProcessCancelled,
     check_source,
@@ -298,12 +298,113 @@ def collect_valid_sources(raw_paths: list[str] | tuple[str, ...]) -> list[str]:
 MAX_AUX_INSPECTION_BYTES = 128 * 1024 * 1024
 
 
+def _primary_jpeg_sdr_fallback(data: bytes, *, has_hdr: bool, has_motion: bool) -> dict | None:
+    """Qualify a primary SDR JPEG derivative when HDR/Motion Photo cannot be preserved."""
+    from kim_jpeg_gainmap import (
+        EXTENDED_XMP,
+        GainMapError,
+        _is_c2pa_app11,
+        digest,
+        inspect_container_full,
+        payload,
+        scan,
+    )
+
+    if data.endswith(b"SEFT"):
+        return None
+    try:
+        inspected = inspect_container_full(data, allow_iso_xmp_reconcile=True)
+    except (GainMapError, ValueError):
+        return None
+
+    _end, segments = scan(data)
+    signed = any(
+        seg.marker == 0xEB and _is_c2pa_app11(payload(data, seg))
+        for seg in segments
+    )
+    has_extended_xmp = any(
+        seg.marker == 0xE1 and payload(data, seg).startswith(EXTENDED_XMP)
+        for seg in segments
+    )
+    discarded = []
+    if has_hdr or inspected.layout.gain is not None:
+        discarded.append("HDR gain map")
+    if has_motion or len(inspected.layout.video) > 0:
+        discarded.append("Motion Photo video")
+    if has_extended_xmp:
+        discarded.append("Extended XMP camera metadata")
+    if signed:
+        discarded.append("C2PA Content Credentials")
+    if not discarded:
+        return None
+
+    if len(discarded) == 1:
+        discarded_text = discarded[0]
+    elif len(discarded) == 2:
+        discarded_text = f"{discarded[0]} and {discarded[1]}"
+    else:
+        discarded_text = ", ".join(discarded[:-1]) + f", and {discarded[-1]}"
+
+    return {
+        "mode": "primary-jpeg",
+        "source_sha256": digest(data),
+        "base_dimensions": [inspected.base_header.width, inspected.base_header.height],
+        "discarded": discarded,
+        "c2pa_removed": signed,
+        "warning": (
+            f"Standard SDR JPEG derivative: {discarded_text} "
+            "will not be retained. Original file is unchanged."
+        ),
+    }
+
+
+def _is_stale_sdr_fallback_segment(seg, p: bytes) -> bool:
+    """Return True if a JPEG APP segment references discarded aux/HDR/Motion/C2PA payloads."""
+    from kim_jpeg_gainmap import EXTENDED_XMP, ISO, MPF, XMP, _is_c2pa_app11
+    from kim_recipe_image import _JPEG_AUXILIARY_XMP_MARKERS
+
+    if seg.marker == 0xE2 and (p.startswith(ISO) or p.startswith(MPF)):
+        return True
+    if seg.marker == 0xE1 and p.startswith(EXTENDED_XMP):
+        return True
+    if seg.marker == 0xE1 and p.startswith(XMP):
+        pkt = p[len(XMP):]
+        if any(marker in pkt for marker in _JPEG_AUXILIARY_XMP_MARKERS):
+            return True
+    if seg.marker == 0xEB and _is_c2pa_app11(p):
+        return True
+    return False
+
+
+def _verify_sdr_fallback_output(output_path: Path, expected_info: dict) -> None:
+    """Verify an SDR fallback derivative has exact dimensions and no stale aux markers."""
+    from kim_jpeg_gainmap import (
+        header,
+        payload,
+        protected_read,
+        scan,
+    )
+
+    data = protected_read(str(output_path))
+    end, segments = scan(data)
+    if end != len(data):
+        raise ValueError("SDR fallback output contains unexpected trailing data")
+    out_header = header(data)
+    expected_dims = tuple(expected_info["base_dimensions"])
+    if (out_header.width, out_header.height) != expected_dims:
+        raise ValueError("SDR fallback output dimensions differ from approved primary")
+    for seg in segments:
+        if _is_stale_sdr_fallback_segment(seg, payload(data, seg)):
+            raise ValueError("SDR fallback output retained stale auxiliary/HDR/Motion/C2PA segment")
+
+
 def _verify_jpeg_has_no_auxiliary_payload(
     fd: int,
     size: int,
     *,
     allow_descriptive_sef: bool = False,
     observe_dependent_mpf=None,
+    observe_sdr_fallback=None,
 ) -> bytes:
     """Fail-closed check ensuring a JPEG has no HDR, SEF, Motion Photo or unknown trailer.
 
@@ -376,6 +477,14 @@ def _verify_jpeg_has_no_auxiliary_payload(
     has_mp4_trailer = bool(len(trailer) >= 8 and trailer[4:8] == b"ftyp")
     has_hdr = has_iso or has_hdr_xmp
     has_motion = has_motion_xmp or has_mp4_trailer
+
+    if (has_hdr or has_motion) and observe_sdr_fallback is not None:
+        fallback = _primary_jpeg_sdr_fallback(
+            data, has_hdr=has_hdr, has_motion=has_motion
+        )
+        if fallback is not None:
+            observe_sdr_fallback(data, fallback)
+            return b""
 
     if has_hdr and has_motion:
         raise ValueError(
@@ -466,6 +575,7 @@ def check_compression_eligibility(
     timeout: int = 60,
     observed_format=None,
     observe_auxiliary=None,
+    observe_fallback=None,
 ) -> tuple[str, int, int]:
     """Shared headless eligibility & format inspection boundary (R02, R03).
 
@@ -564,14 +674,22 @@ def check_compression_eligibility(
 
         if coder == "JPEG":
             has_mpf = []
+            fallbacks = []
+
+            def _record_fallback(_data, info):
+                fallbacks.append(info)
+                if observe_fallback is not None:
+                    observe_fallback(info)
+
             sef_suffix = _verify_jpeg_has_no_auxiliary_payload(
                 stream.fileno(),
                 info.st_size,
                 allow_descriptive_sef=True,
                 observe_dependent_mpf=lambda data, observation: has_mpf.append(True),
+                observe_sdr_fallback=_record_fallback,
             )
             if observe_auxiliary is not None:
-                observe_auxiliary(bool(sef_suffix or has_mpf))
+                observe_auxiliary(bool(sef_suffix or has_mpf or fallbacks))
         elif observe_auxiliary is not None:
             observe_auxiliary(False)
 
@@ -653,9 +771,13 @@ def encode_compression_image(
 
     sef_suffix = b""
     dependent_mpf = []
+    sdr_fallback = []
 
     def observe_mpf(data, observation):
         dependent_mpf.append((data, observation))
+
+    def observe_fallback(data, info):
+        sdr_fallback.append((data, info))
 
     if coder == "JPEG":
         checkpoint()
@@ -676,6 +798,7 @@ def encode_compression_image(
                 info.st_size,
                 allow_descriptive_sef=True,
                 observe_dependent_mpf=observe_mpf,
+                observe_sdr_fallback=observe_fallback,
             )
 
             if source_token(
@@ -716,7 +839,27 @@ def encode_compression_image(
             detail or "Compression encoder failed"
         )
 
-    if dependent_mpf:
+    if sdr_fallback:
+        import tempfile
+        from kim_recipe_image import _restore_extended_jpeg_metadata
+
+        checkpoint()
+        source_data, _info = sdr_fallback[0]
+        output_path = Path(output_path)
+        with tempfile.TemporaryDirectory(
+            prefix=".kimng-sdr-meta-",
+            dir=output_path.parent,
+        ) as workspace:
+            metadata_source = Path(workspace) / "metadata-source.jpg"
+            metadata_source.write_bytes(source_data)
+            _restore_extended_jpeg_metadata(
+                metadata_source,
+                output_path,
+                ["-EXIF", "-XMP", "-IPTC"],
+            )
+        check_source(source, expected_token)
+
+    elif dependent_mpf:
         from kim_jpeg_gainmap import (
             protected_read,
             rebuild_dependent_thumbnail_mpf,
@@ -760,9 +903,13 @@ def verify_compression_jpeg_preservation(
     from kim_samsung_sef import descriptive_sef_suffix
 
     dependent_mpf = []
+    sdr_fallback = []
 
     def observe_mpf(data, observation):
         dependent_mpf.append((data, observation))
+
+    def observe_fallback(data, info):
+        sdr_fallback.append((data, info))
 
     checkpoint()
     check_source(source, expected_token)
@@ -782,6 +929,7 @@ def verify_compression_jpeg_preservation(
             info.st_size,
             allow_descriptive_sef=True,
             observe_dependent_mpf=observe_mpf,
+            observe_sdr_fallback=observe_fallback,
         )
 
         if source_token(
@@ -791,7 +939,9 @@ def verify_compression_jpeg_preservation(
                 "JPEG source changed during SEF verification"
             )
 
-    if dependent_mpf:
+    if sdr_fallback:
+        _verify_sdr_fallback_output(Path(output_path), sdr_fallback[0][1])
+    elif dependent_mpf:
         from kim_jpeg_gainmap import verify_dependent_thumbnail_mpf
 
         source_data, original = dependent_mpf[0]

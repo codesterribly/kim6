@@ -7,11 +7,8 @@ import re
 
 from kim_destination import (
     DestinationReservations,
-    validate_shared_directory,
-)
-
-from kim_preview import (
     allocate_derivative,
+    validate_shared_directory,
     verify_entry,
 )
 

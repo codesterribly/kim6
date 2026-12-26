@@ -3,6 +3,7 @@
 Plans are invocation-private scratch data, never user exports. Only the existing
 kim_all publishers write images. Filename seeds come from its policy/affix rules.
 """
+from collections import namedtuple
 import time
 import copy
 import datetime as dt
@@ -12,6 +13,7 @@ from pathlib import Path
 import re
 from functools import lru_cache
 import sys
+from kim_review_classification import BLOCKED, FULL, PARTIAL, classify_preservation
 from kim_destination import (
     DestinationReservations,
     absolute,
@@ -498,8 +500,22 @@ def metadata_inspection_warnings(diagnostics):
     ]
 
 
+def _conversion_metadata_groups(metadata):
+    groups = {
+        key.split(':', 1)[0]
+        for key, value in metadata.items()
+        if value not in (None, '', [], {})
+    }
+    relevant = groups.intersection(('EXIF', 'IFD0', 'ExifIFD', 'InteropIFD', 'GPS', 'IPTC'))
+    if any(group.startswith('XMP') for group in groups):
+        relevant.add('XMP')
+    if any(group.startswith(('MakerNotes', 'MakerNote')) for group in groups):
+        relevant.add('MakerNotes')
+    return frozenset(relevant)
+
+
 def conversion_impact_warnings(
-    output, config, metadata, source_alpha, source_depth
+    output, config, metadata, source_alpha, source_depth, *, metadata_groups=None,
 ):
     """Report only supported source facts and documented format impacts."""
     warnings = []
@@ -568,12 +584,10 @@ def conversion_impact_warnings(
             'or precision absent from the source.'
         )
 
-    groups = {
-        key.split(':', 1)[0]
-        for key, value in metadata.items()
-        if value not in (None, '', [], {})
-    }
-
+    groups = (
+        _conversion_metadata_groups(metadata)
+        if metadata_groups is None else metadata_groups
+    )
     categories = []
 
     if groups.intersection((
@@ -584,7 +598,7 @@ def conversion_impact_warnings(
     if 'IPTC' in groups:
         categories.append('IPTC-IIM')
 
-    if any(group.startswith('XMP') for group in groups):
+    if 'XMP' in groups:
         categories.append('XMP')
 
     if categories:
@@ -606,10 +620,7 @@ def conversion_impact_warnings(
                     'JPEG XL may omit native IPTC-IIM metadata.'
                 )
 
-    if any(
-        group.startswith(('MakerNotes', 'MakerNote'))
-        for group in groups
-    ):
+    if 'MakerNotes' in groups:
         warnings.append(
             'Proprietary camera metadata may not be retained.'
         )
@@ -671,7 +682,7 @@ def conversion_impact_warnings(
     return warnings
 
 
-def conversion_plan(entry,config,registry):
+def conversion_plan(entry, config, registry, *, disclosure=None):
     from kim_image_encoding import (
         FormatRegistry, _resolved_opaque_background, conversion_coder_supported, format_class,
         inspect_protected_image, is_jxl_signature, output_coder,
@@ -1042,12 +1053,19 @@ def conversion_plan(entry,config,registry):
                     f'Output dimensions: {dimensions[0]} × {dimensions[1]}.'
                 )
 
-    entry['warnings'].extend(
-        inspect_conversion_auxiliary_warnings(
-            entry['source'],
-            format_class(input_format),
-        )
+    source_format = format_class(input_format)
+    reusable_disclosure = (
+        source_format == 'JPEG' and output == 'WEBP'
+        and frames == 1 and not animated
     )
+    reuse = reusable_disclosure and disclosure is not None
+    if reuse:
+        auxiliary_warnings, metadata_warnings, groups, has_icc = disclosure
+    else:
+        auxiliary_warnings = inspect_conversion_auxiliary_warnings(
+            entry['source'], source_format,
+        )
+    entry['warnings'].extend(auxiliary_warnings)
 
     if output == 'JXL' or input_format == 'JXL':
         if input_format in ('PSD', 'SVG'):
@@ -1063,37 +1081,40 @@ def conversion_plan(entry,config,registry):
             )
 
 
-    if input_format in ('SVG', 'XCF'):
-        data = {}
-    else:
-        from kim_metadata_reader import embedded_fields
-
+    if not reuse:
         metadata_warnings = []
-        fields = embedded_fields(
-            entry['source'],
-            [
-                '-ICC_Profile:ProfileDescription',
-                '-ICC_Profile:ProfileFileSignature',
-                '-EXIF:all',
-                '-IPTC:all',
-                '-XMP:all',
-                '-MakerNotes:all',
-                '-JUMBF:all',
-            ],
-            warnings=metadata_warnings,
-        )
+        fields = []
+        if input_format not in ('SVG', 'XCF'):
+            from kim_metadata_reader import embedded_fields
 
-        entry['warnings'].extend(metadata_inspection_warnings(metadata_warnings))
+            fields = embedded_fields(
+                entry['source'],
+                [
+                    '-ICC_Profile:ProfileDescription',
+                    '-ICC_Profile:ProfileFileSignature',
+                    '-EXIF:all',
+                    '-IPTC:all',
+                    '-XMP:all',
+                    '-MakerNotes:all',
+                    '-JUMBF:all',
+                ],
+                warnings=metadata_warnings,
+            )
 
-        # Category detection does not require rejecting
-        # repeated group-qualified metadata fields.
+        # Preserve the existing last-value semantics for repeated fields.
         data = dict(fields)
+        groups = _conversion_metadata_groups(data)
+        has_icc = any(
+            key.split(':')[-1] == 'ProfileFileSignature' and bool(value)
+            for key, value in data.items()
+        )
+        if (
+            reusable_disclosure
+            and sum(map(len, metadata_warnings)) + len(metadata_warnings) <= 4096
+        ):
+            disclosure = (tuple(auxiliary_warnings), tuple(metadata_warnings), groups, has_icc)
 
-    has_icc = any(
-        key.split(':')[-1] == 'ProfileFileSignature'
-        and bool(value)
-        for key, value in data.items()
-    )
+    entry['warnings'].extend(metadata_inspection_warnings(metadata_warnings))
     if heif and not xcf:
         from kim_image_encoding import heif_portable_metadata, validate_heif_metadata_warnings
         try:
@@ -1138,7 +1159,7 @@ def conversion_plan(entry,config,registry):
 
     entry['warnings'].extend(
         conversion_impact_warnings(
-            output, config, data, source_alpha, source_depth
+            output, config, None, source_alpha, source_depth, metadata_groups=groups
         )
     )
 
@@ -1155,6 +1176,8 @@ def conversion_plan(entry,config,registry):
             'Animation/pages: preservation must pass existing '
             'output verification before publication.'
         )
+
+    return disclosure if reusable_disclosure else None
 
 
 def build_recipe_review(
@@ -1400,12 +1423,12 @@ def approve_recipe_review(plan):
 
 
 
-class ConversionInspectionPool:
-    """Adapt ordered shared inspections to conversion review lookahead.
+_CONVERT_DISCLOSURE_LIMIT = 4096
+_ConvertInspection = namedtuple("_ConvertInspection", "identity context entry disclosure")
 
-    Source observations remain independent of destination allocation.
-    The shared scheduler owns workers, cancellation and cleanup.
-    """
+
+class ConversionInspectionPool:
+    """Inspect ordered Convert requests and retain the latest result per source."""
 
     def __init__(
         self, files, config, registry, conversion_context,
@@ -1415,7 +1438,9 @@ class ConversionInspectionPool:
         from kim_process import ordered_inspections, review_inspection_worker_count
 
         self.cache = cache
-        self.cancelled = cancelled
+        self.config = config
+        self.registry = registry
+        self.context = conversion_context
         self.stack = ExitStack()
         self.observations = iter(())
         self.keys = set()
@@ -1432,109 +1457,99 @@ class ConversionInspectionPool:
                 raise ValueError("Planning cancelled")
 
             try:
-                entry = base_entry(
-                    path,
-                    preserve_alias=(
-                        config.get("policy") == "create"
-                    ),
-                )
-
-                physical = tuple(entry["identity"][:2])
-
-                if physical in seen:
-                    continue
-
-                seen.add(physical)
-
-                key = (
-                    entry["source"],
-                    tuple(entry["identity"]),
-                    conversion_context,
-                )
-
-                if key not in cache:
-                    jobs.append((key, entry))
-                    self.keys.add(key)
-
+                entry = base_entry(path, preserve_alias=config.get("policy") == "create")
             except Exception:
-                # The serial planner handles invalid sources.
+                # The serial planner reports invalid sources.
                 continue
 
-        if not jobs:
-            return
+            physical = tuple(entry["identity"][:2])
+            if physical in seen:
+                continue
+            seen.add(physical)
 
-        def inspect(job):
-            key, entry = job
+            key = (entry["source"], tuple(entry["identity"]))
+            cached = self.matching(key)
+            if cached is None or cached.context != self.context:
+                # Pass an immutable observation into each worker. Only the
+                # planner thread reads and updates the cache itself.
+                jobs.append((key, entry, cached.disclosure if cached else None))
+                self.keys.add(key)
 
+        if jobs:
             try:
-                conversion_plan(entry, config, registry)
-
-            except InapplicableConversion as exc:
-                entry["status"] = "skip"
-                entry["skip_reason"] = str(exc)
-                entry["input_format"] = entry.get(
-                    "input_format", "Image"
+                self.stack.enter_context(inspection_context(cancelled=cancelled))
+                self.observations = self.stack.enter_context(
+                    ordered_inspections(self.inspect_job, jobs, workers=workers)
                 )
+            except BaseException:
+                self.stack.close()
+                raise
 
-            except Exception as exc:
-                return key, None, exc
+    def matching(self, key):
+        source, stamp = key
+        cached = self.cache.get(source)
+        return cached if cached is not None and cached.identity == stamp else None
 
-            try:
-                checkpoint()
+    def inspect(self, entry, disclosure):
+        try:
+            observed = conversion_plan(
+                entry, self.config, self.registry, disclosure=disclosure
+            )
+        except InapplicableConversion as exc:
+            entry["status"] = "skip"
+            entry["skip_reason"] = str(exc)
+            entry.setdefault("input_format", "Image")
+            observed = None
 
-                if identity(entry["source"]) != entry["identity"]:
-                    raise ValueError(
-                        "Source changed during inspection; "
-                        "review a fresh plan."
-                    )
+        checkpoint()
+        if identity(entry["source"]) != entry["identity"]:
+            raise ValueError("Source changed during inspection; review a fresh plan.")
+        return observed if observed is not None else disclosure
 
-            except Exception as exc:
-                return key, None, exc
-
-            return key, entry, None
+    def inspect_job(self, job):
+        key, entry, disclosure = job
+        from kim_process import ProcessCancelled
 
         try:
-            self.stack.enter_context(
-                inspection_context(cancelled=cancelled)
-            )
-
-            self.observations = self.stack.enter_context(
-                ordered_inspections(
-                    inspect, jobs, workers=workers
-                )
-            )
-
-        except BaseException:
-            self.stack.close()
+            return key, entry, self.inspect(entry, disclosure), None
+        except ProcessCancelled:
             raise
+        except Exception as exc:
+            return key, None, None, exc
 
-    def observation(self, key):
-        if key in self.cache:
-            return copy.deepcopy(self.cache[key])
+    def observation(self, entry):
+        checkpoint()
+        key = (entry["source"], tuple(entry["identity"]))
+        cached = self.matching(key)
+        if cached is not None and cached.context == self.context:
+            return copy.deepcopy(cached.entry)
 
-        if key not in self.keys:
-            return None
+        disclosure = cached.disclosure if cached else None
+        if key in self.keys:
+            for observed_key, observed, facts, error in self.observations:
+                self.keys.discard(observed_key)
+                if observed_key == key:
+                    if error is not None:
+                        raise error
+                    entry, disclosure = observed, facts
+                    break
+            else:
+                disclosure = self.inspect(entry, disclosure)
+        else:
+            disclosure = self.inspect(entry, disclosure)
 
-        for observed_key, entry, error in self.observations:
-            self.keys.discard(observed_key)
-
-            if self.cancelled():
-                raise ValueError("Planning cancelled")
-
-            if observed_key == key:
-                if error is not None:
-                    raise error
-
-                self.cache[key] = copy.deepcopy(entry)
-                return entry
-
-            # An earlier source may have changed identity
-            # before the serial planner reached its row.
-            # Never substitute its obsolete observation.
-            if error is None:
-                self.cache[observed_key] = copy.deepcopy(entry)
-
-        return None
+        checkpoint()
+        # Keep one plan per path and cap additional disclosure retention.
+        # An uncached source remains fully eligible for fresh inspection.
+        if (
+            len(self.cache) >= _CONVERT_DISCLOSURE_LIMIT
+            and not (cached and cached.disclosure is not None)
+        ):
+            disclosure = None
+        self.cache[key[0]] = _ConvertInspection(
+            key[1], self.context, copy.deepcopy(entry), disclosure
+        )
+        return entry
 
     def close(self):
         self.stack.close()
@@ -1542,6 +1557,7 @@ class ConversionInspectionPool:
 
 
 def build_plan(operation,policy,files,config=None,seeds=None,progress=lambda *_:None,cancelled=lambda:False,conversion_cache=None,entry_ready=None):
+    from kim_process import ProcessCancelled
     from kim_settings_file import read_workflow_planning_preferences
 
     collision_policy = (
@@ -1679,42 +1695,8 @@ def build_plan(operation,policy,files,config=None,seeds=None,progress=lambda *_:
                                 entry = copy.deepcopy(cached)
                         elif operation=='date': date_plan(entry,config)
                         elif operation=='convert':
-                            # Source inspection is independent of the
-                            # proposed output directory. Cache only
-                            # successfully qualified source observations,
-                            # before allocating any destination.
-                            cache_key = (
-                                source,
-                                tuple(entry['identity']),
-                                conversion_context,
-                            )
-                            cached = (
-                                inspection_pool.observation(cache_key)
-                                if inspection_pool is not None
-                                else None
-                            )
-
-                            if cached is not None:
-                                entry = cached
-                            else:
-                                try:
-                                    conversion_plan(entry,config,registry)
-                                except InapplicableConversion as exc:
-                                    entry['status']='skip'
-                                    entry['skip_reason']=str(exc)
-                                    entry['input_format']=entry.get('input_format','Image')
-
-                                if identity(source) != entry['identity']:
-                                    raise ValueError(
-                                        'Source changed during inspection; '
-                                        'review a fresh plan.'
-                                    )
-
-                                if conversion_cache is not None:
-                                    conversion_cache[cache_key] = copy.deepcopy(entry)
-
-                            # Destination allocation and collision checks
-                            # below run afresh for every plan.
+                            # Source observations precede destination allocation.
+                            entry = inspection_pool.observation(entry)
                         else: raise ValueError('Unsupported preview operation')
                         candidate = (source if operation in ('strip', 'copyright', 'date') and policy == 'overwrite'
                                      else seeds[index] if seeds else source)
@@ -1771,6 +1753,8 @@ def build_plan(operation,policy,files,config=None,seeds=None,progress=lambda *_:
                             ]]
                     if identity(source)!=entry['identity']: raise ValueError('Source changed during inspection; review a fresh plan.')
                 except Exception as exc:
+                    if operation == 'convert' and isinstance(exc, ProcessCancelled):
+                        raise
                     if isinstance(exc, IneligibleMetadata):
                         entry['rejection_reason'] = 'ineligible_metadata'
                     entry['status']='error'; entry['error']=str(exc)
@@ -1834,9 +1818,32 @@ def verify_dependencies(plan):
         verify_location(plan)
 
 
+def _preservation_approval_digest(plan):
+    """Hash reviewed preservation classifications and warning disclosures."""
+    import hashlib
+
+    frozen = [
+        {
+            'source': entry.get('source'),
+            'preservation_class': entry.get('preservation_class'),
+            'warnings': list(entry.get('warnings') or ()),
+        }
+        for entry in plan.get('entries', ())
+    ]
+    return hashlib.sha256(
+        json.dumps(frozen, sort_keys=True).encode('utf-8')
+    ).hexdigest()
+
+
 def verify_plan(plan):
     if not plan['entries']: raise ValueError('No selected images.')
     verify_dependencies(plan)
+    if 'preservation_digest' in plan:
+        if plan['preservation_digest'] != _preservation_approval_digest(plan):
+            raise ValueError(
+                'Approved preservation disclosures or classification changed; '
+                'review a fresh plan.'
+            )
     for entry in plan['entries']:
         if (
             plan.get('operation') == 'compress'
@@ -1854,6 +1861,16 @@ def verify_plan(plan):
             continue
 
         verify_entry(entry)
+        if 'preservation_class' in entry:
+            expected_class = classify_preservation(
+                blocked=False,
+                warnings=entry.get('warnings') or (),
+            )
+            if entry['preservation_class'] != expected_class:
+                raise ValueError(
+                    'Reviewed preservation class does not match warnings: '
+                    + entry['source']
+                )
 
 
 class FrameInspectionCache:
@@ -2151,7 +2168,7 @@ def classified_approval_plan(
                 raise ValueError('Blocked entry has an output target.')
             continue
 
-        if status not in ('Ready', 'Skipped'):
+        if status not in (FULL, PARTIAL, 'Skipped'):
             raise ValueError('Blocked or invalid reviewed entry: ' + source)
 
         stamp = identities.get(source)
@@ -2269,13 +2286,21 @@ def classified_plan_inventory(plan, operation, policy, config, sources):
         raise ValueError('Unexpected excluded entry.')
 
     records = [
-        (entry['source'], entry['target'], 'Ready', '')
+        (
+            entry['source'],
+            entry['target'],
+            classify_preservation(
+                blocked=False,
+                warnings=entry.get('warnings') or (),
+            ),
+            '; '.join(str(w) for w in (entry.get('warnings') or ())),
+        )
         for entry in entries
     ] + [
         (
             entry['source'],
             '',
-            'Blocked' if entry['status'] == 'error' else 'Skipped',
+            BLOCKED if entry['status'] == 'error' else 'Skipped',
             entry.get('reason', ''),
         )
         for entry in excluded
@@ -2376,6 +2401,7 @@ def approve_reviewed_subset(plan, operation, policy, config, sources, excluded, 
                 raise ValueError('The output is outside the reviewed destination.')
     approved = dict(plan, entries=[entry for entry in plan['entries'] if entry['status'] != 'error'],
                     excluded_entries=blocked)
+    approved['preservation_digest'] = _preservation_approval_digest(approved)
     verify_plan(approved)
     return approved
 
@@ -2450,103 +2476,9 @@ def convert_approval_plan(plan):
 
         targets.add(target_key)
 
+    approved['preservation_digest'] = _preservation_approval_digest(approved)
     verify_plan(approved)
     return approved
-
-
-class PostPublicationDurabilityError(RuntimeError):
-    """Raised when publication succeeded irreversibly, but post-publication fsync failed."""
-
-
-def publish_reviewed_derivative(
-    entry, stage, *, revalidate=lambda: None
-):
-    """Publish an approved derivative through a verified directory fd."""
-    from kim_process import (
-        _open_directory_chain,
-        publish_completed_file,
-    )
-    from kim_process import validate_workflow_component
-
-    if (
-        entry['status'] != 'change'
-        or entry['publication'] != 'create'
-        or entry['destination']['entry'] is not None
-    ):
-        raise ValueError('Expected an approved create-only derivative.')
-
-    verify_entry(entry)
-
-    target = Path(entry['target'])
-    physical_parent = target.parent.resolve(strict=True)
-    expected = tuple(entry['destination']['parent'])
-
-    stage = Path(stage)
-
-    if not stage.is_absolute():
-        raise ValueError('Invalid output staging path.')
-
-    if not stage.parent.name.startswith('.kimng-stage.'):
-        raise ValueError('Output staging directory is not private.')
-
-    parent_fd = _open_directory_chain(physical_parent)
-    stage_fd = None
-
-    try:
-        info = os.fstat(parent_fd)
-
-        if (info.st_dev, info.st_ino) != expected:
-            raise ValueError('Destination directory changed since review.')
-
-        stage_parent = stage.parent.parent.stat()
-
-        if (stage_parent.st_dev, stage_parent.st_ino) != expected:
-            raise ValueError('Output staging is not destination-local.')
-
-        stage_fd = os.open(
-            stage.parent.name,
-            os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW,
-            dir_fd=parent_fd,
-        )
-
-        stage_info = os.fstat(stage_fd)
-
-        if (
-            stage_info.st_uid != os.getuid()
-            or stage_info.st_mode & 0o077
-        ):
-            raise ValueError('Output staging directory is not private.')
-
-        pinned_stage = Path(
-            f'/proc/self/fd/{stage_fd}'
-        ) / stage.name
-
-        # Revalidate the logical alias and source immediately
-        # before the existing atomic no-replace publisher.
-        verify_entry(entry)
-
-        validate_workflow_component(target.name)
-
-        # Composition callers may have additional approved sources.
-        # Validate them against the frozen review before publication.
-        revalidate()
-
-        publish_completed_file(
-            pinned_stage,
-            parent_fd,
-            target.name,
-        )
-        try:
-            os.fsync(parent_fd)
-        except OSError as exc:
-            raise PostPublicationDurabilityError(
-                'Output was published, but post-publication directory sync failed: ' + str(exc)
-            ) from exc
-
-    finally:
-        if stage_fd is not None:
-            os.close(stage_fd)
-        os.close(parent_fd)
 
 
 def save_plan(path,plan):
@@ -5332,9 +5264,9 @@ def qt_classes():
                         }
 
                         self.conversion_cache = {
-                            key: value
-                            for key, value in worker.conversion_cache.items()
-                            if key[:2] in identities
+                            source: cached
+                            for source, cached in worker.conversion_cache.items()
+                            if (source, cached.identity) in identities
                         }
 
                     if self.rights_tree is not None:
@@ -5991,6 +5923,7 @@ def build_compression_plan(
                 # review above. Reuse only the associated inspection.
                 prev_entry = previous.get(source)
                 auxiliary = None
+                entry_warnings = []
 
                 if source in inspected:
                     coder, width, height = inspected[source]
@@ -5998,6 +5931,17 @@ def build_compression_plan(
                         auxiliary = aux_observed[source]
                     elif coder != 'JPEG':
                         auxiliary = False
+                    if coder == 'JPEG' and auxiliary is True:
+                        observed_fallbacks = []
+                        check_compression_eligibility(
+                            Path(source),
+                            tuple(observed[:5]),
+                            observe_fallback=observed_fallbacks.append,
+                        )
+                        if observed_fallbacks:
+                            entry_warnings = [
+                                str(observed_fallbacks[-1]['warning'])
+                            ]
                 elif (
                     prev_entry
                     and prev_entry.get('status') in ('change', 'skip')
@@ -6007,15 +5951,24 @@ def build_compression_plan(
                     coder = prev_entry['format']
                     width, height = prev_entry['dimensions']
                     auxiliary = prev_entry.get('auxiliary_preservation')
+                    entry_warnings = [
+                        str(w) for w in (prev_entry.get('warnings') or ())
+                    ]
                 else:
                     observed_aux = []
+                    observed_fallbacks = []
                     coder, width, height = check_compression_eligibility(
                         Path(source),
                         tuple(observed[:5]),
                         observe_auxiliary=observed_aux.append,
+                        observe_fallback=observed_fallbacks.append,
                     )
                     if observed_aux:
                         auxiliary = bool(observed_aux[-1])
+                    if observed_fallbacks:
+                        entry_warnings = [
+                            str(observed_fallbacks[-1]['warning'])
+                        ]
 
                 entry['format'] = coder
                 if coder in ('WEBP', 'JXL'):
@@ -6030,6 +5983,9 @@ def build_compression_plan(
                 }
                 if auxiliary is not None:
                     entry['auxiliary_preservation'] = bool(auxiliary)
+                if entry_warnings:
+                    entry['warnings'] = entry_warnings
+                    entry['preservation_class'] = PARTIAL
 
             seed = derivative_filename_seed(
                 source, affix, position
@@ -6067,6 +6023,7 @@ def build_compression_plan(
         except (OSError, ValueError) as error:
             entry['error'] = str(error)
             entry['note'] = str(error)
+            entry.pop('preservation_class', None)
 
         entries.append(entry)
 
@@ -6116,20 +6073,26 @@ def build_compression_plan(
 
 def compression_review_records(plan):
     """Derive presentation records without a second plan format."""
-    records = [
-        (
+    def _record(entry):
+        warnings = tuple(entry.get('warnings') or ())
+        status = {
+            'change': classify_preservation(blocked=False, warnings=warnings),
+            'skip': 'Skipped',
+            'error': BLOCKED,
+        }[entry['status']]
+        note = entry.get('note', '')
+        if warnings:
+            warning_text = '; '.join(str(w) for w in warnings)
+            note = f'{note}; {warning_text}' if note and warning_text not in note else (note or warning_text)
+        return (
             entry['source'],
             entry.get('target', ''),
-            {
-                'change': 'Ready',
-                'skip': 'Skipped',
-                'error': 'Blocked',
-            }[entry['status']],
-            entry.get('note', ''),
+            status,
+            note,
             tuple(entry.get('identity', ())[:5]),
         )
-        for entry in plan['entries']
-    ]
+
+    records = [_record(entry) for entry in plan['entries']]
     for entry in plan.get('excluded_entries') or ():
         reason = (
             entry.get('note')

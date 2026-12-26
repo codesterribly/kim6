@@ -1,6 +1,6 @@
 # KIMng development backlog
 
-Last reconciled: December 23, 2026
+Last reconciled: December 26, 2026
 
 ## Authority and development discipline
 
@@ -59,18 +59,25 @@ unrelated changes, commits or pushes.
 
 Priority: High. Architecture 1.6 and UI design 1.4 govern.
 
-Inventory actual preservation-related blockers across Resize, Crop,
-Rotate, Flip/Flop, Convert, Compress, Metadata Editor, metadata
-removal, GPS, Web Export, creation and Recipes.
+Investigate remaining preservation-related blockers across derivative
+operations only where the current implementation demonstrates a gap.
 
-Separate unsupported execution from unsupported ancillary
-preservation. Reuse existing qualified fallback paths.
+Do not repeat accepted Pixel Ultra HDR and Motion Photo SDR
+Compression fallback processing, Compression review classification,
+GPS review classification, or shared classification binding work.
 
-PRES02: Consolidate compatible preservation classifications,
-warnings, immutable plan binding and completion outcomes.
+PRES02: Complete remaining compatible preservation classification,
+warning binding and completion reporting integration, including
+Creation workflows. Distinguish consequential preservation losses
+from general informational and privacy advisories.
 
-PRES03: Enable qualified partial-preservation alternatives
-incrementally for affected operations.
+PRES03: Qualify remaining safe partial-preservation alternatives.
+Investigate remaining geometry and specialized camera representations
+without rebuilding accepted processing paths.
+
+GPS Samsung MCCData and DJI dependent-thumbnail MPF compatibility
+remain separate investigations. Do not weaken geographic privacy
+guarantees or remove structural verification to admit blocked images.
 
 Do not remove source, destination, requested-output or verification
 protections. Do not silently expand approved losses. Coordinate
@@ -111,15 +118,17 @@ Do not repeat the accepted ordinary-image concurrency work.
 
 Priority: High.
 
-kim_preview combines foundational path, identity, allocation,
-approval and publication services with operation planning,
-inspection caches and Qt review presentation.
+Foundational destination allocation and reviewed derivative
+publication now belong to kim_destination. Protected source access
+and low-level publication primitives remain owned by kim_process.
 
-A previous symbol-level inventory identified 27 of 42
-consumers that used foundational functionality only.
+Do not repeat the accepted publisher relocation or direct video
+destination-import migration.
 
-Separate compatible foundational responsibilities from
-preview and image encoding dependencies.
+Investigate remaining foundational consumers that unnecessarily
+depend on operation planning, preview or encoding infrastructure.
+Retain operation-specific approval and whole-plan validation within
+their authoritative planning services.
 
 Reuse kim_process, kim_destination, kim_image_encoding,
 kim_image_cache and kim_review_ui where appropriate.
@@ -133,11 +142,22 @@ modules solely to reduce individual file sizes.
 
 Measure actual import reachability and runtime effects.
 
-Coordinate with ARCH-12, I03, PY-CACHE-01 and CLI planning.
+Coordinate with ARCH-12, PY-CACHE-01 and CLI planning.
 
 ### PY-OBS-01: Cross-stage source observation reuse
 
 Priority: High. Shared infrastructure investigation.
+
+Do not repeat accepted single-frame JPEG-to-WebP Convert disclosure
+observation reuse across compatible quality changes.
+
+Remaining concrete candidate: eliminate redundant geometry
+inspection of byte-verified, untransformed single-frame JPEG
+staging copies in graphical Contact Sheet execution.
+
+Independently establish additional observation reuse opportunities
+before expanding the scope to specialized formats or exact ICC
+inspection.
 
 Inventory repeated source inspection across selection
 admission, settings, previews, Review Changes and
@@ -175,7 +195,7 @@ Do not replace execution verification with stale
 planning observations.
 
 Coordinate with PY-CACHE-01, PY-WORKER-01,
-ARCH-07, CREATE-05 and PY-BATCH-01.
+ARCH-07 and PY-BATCH-01.
 
 ### PY-CACHE-01: Remaining compatible geometry observation reuse
 
@@ -942,6 +962,19 @@ functionality is correct.
 Do not weaken assertions or remove meaningful safety tests
 merely to restore a passing test suite. Keep this work separate
 from the accepted F06 implementation.
+
+Additional December 26 regression candidates:
+
+- Date and Rename dispatcher timeouts reproduced before and after
+  foundational publication relocation.
+- SVG rendering test failure reproduced before and after the
+  Convert observation reuse changes.
+- GPS dispatcher review-button expectation mismatch and combined
+  Qt test-process instability. Independently establish baseline
+  behavior before modifying production code or test expectations.
+
+Retain behavioral assertions for mandatory review, cancellation,
+source protection and exact publication.
 
 ### QA01: Focused obsolete test migration
 

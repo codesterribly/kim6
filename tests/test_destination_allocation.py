@@ -17,9 +17,10 @@ from kim_destination import (
     allocate,
     allocate_derivative,
     physical_target_key,
+    publish_reviewed_derivative,
     verify_entry,
 )
-from kim_preview import publish_reviewed_derivative, replan_review_destinations
+from kim_preview import replan_review_destinations
 from kim_process import ProcessCancelled, identity, inspection_context
 from kim_recipe_core import (
     ApprovedOutput,

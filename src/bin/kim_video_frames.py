@@ -10,11 +10,9 @@ import sys
 
 from kim_destination import (
     DestinationReservations,
-    validate_shared_directory,
-)
-from kim_preview import (
-    split_name,
     allocate_derivative,
+    split_name,
+    validate_shared_directory,
     verify_entry,
 )
 from kim_process import (

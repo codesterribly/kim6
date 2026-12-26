@@ -1872,6 +1872,19 @@ item results.
 Specialized frame and Contact Sheet dialogs retain their
 sampling and preview requirements.
 
+Frame extraction review gives source and output filename columns
+available horizontal space. Time or frame selection, output size,
+format and status use compact columns.
+
+Show per-row destination directories only when reviewed outputs
+have different destinations. Shared destination controls remain
+at the bottom. Exact source and output paths remain accessible
+through expandable details and applicable filename disclosures.
+
+Do not repeat full paths in the default review presentation.
+Keep the frame-timestamp accuracy disclosure visible.
+Status remains the rightmost inventory column.
+
 Original-video replacement is not offered.
 
 ## Samsung descriptive SEF operation qualification
@@ -1962,6 +1975,14 @@ proceeding. Newly invalid approval conditions remain blocking.
 
 Back navigation and destination changes preserve inventory accounting.
 
+Actionable Partial Compression entries retain thumbnails and the
+same review and Apply availability as Ready entries. Summary counts
+distinguish Ready, Partial and excluded images independently.
+
+Qualified SDR fallback warnings identify the affected ancillary
+components before approval. Successful Partial derivatives are
+reported as successful outputs, not failures.
+
 The review inventory absorbs available vertical space. Show details
 retains its natural compact height, and collapsed disclosures consume
 no unnecessary space. Compress has no comparison canvases or
@@ -2024,6 +2045,15 @@ and review action controls remain outside the splitter.
 
 Required C2PA Content Credentials removal is disclosed before Apply Changes,
 with explicit confirmation that the original remains unchanged.
+
+GPS settings, review headings, inventory rows, status filters and
+summary presentation must use consistent preservation classifications.
+Partial entries remain actionable and independently counted.
+Unchanged and blocked entries must not inflate the actionable counts.
+
+Review details retain source-specific preservation disclosures.
+Classification and warning information remains associated with the
+exact approved GPS plan.
 
 ### Shared video source inventory and contact sheet previews
 

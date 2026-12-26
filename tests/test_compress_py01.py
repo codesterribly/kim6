@@ -20,6 +20,7 @@ if str(SRC_BIN) not in sys.path:
 
 import kim_compress_artifact as kca
 import kim_compress_core as kcc
+from kim_destination import PostPublicationDurabilityError
 import kim_preview
 import kim_process as _shared_identity
 kp = kim_preview
@@ -713,7 +714,7 @@ class Py01CorrectiveReviewTests(unittest.TestCase):
 
             def _pub_then_sync_warn(entry, stage):
                 real_pub(entry, stage)
-                raise kp.PostPublicationDurabilityError("parent directory fsync failed")
+                raise PostPublicationDurabilityError("parent directory fsync failed")
 
             with mock.patch.object(kcc, "publish_reviewed_derivative", side_effect=_pub_then_sync_warn):
                 batch = kcc.execute_compression(plan)

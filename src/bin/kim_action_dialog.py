@@ -5779,8 +5779,8 @@ def run_convert_workflow(destination, files, *, preset_request=None):
         review = PreviewDialog(spec)
         review._original_cache = settings.compression_original_cache
 
-        # Existing cache keys include the complete source
-        # identity and conversion-relevant settings.
+        # Carry source disclosures and the latest settings-specific
+        # inspection into the next review.
         review.conversion_cache = dict(inspection_cache)
 
         result = review.exec()

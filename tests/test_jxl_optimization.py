@@ -26,6 +26,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src" / "bin"))
 
 import kim_image_encoding as encoding
+import kim_destination as destination
 import kim_preview as preview
 import kim_process as process
 
@@ -887,14 +888,14 @@ class JxlSingleDecodeAndPamVerificationTests(unittest.TestCase):
         png_decode.assert_not_called()
         self.assertEqual(list(output.iterdir()), [])
 
-        real_publish = preview.publish_reviewed_derivative
+        real_publish = destination.publish_reviewed_derivative
         def collide(entry, stage, **kwargs):
             target.write_bytes(b"late collision")
             return real_publish(entry, stage, **kwargs)
 
         with (
             patch.object(encoding, "_JXL_METADATA_PAM_MIN_PIXELS", 0),
-            patch.object(preview, "publish_reviewed_derivative", side_effect=collide),
+            patch.object(destination, "publish_reviewed_derivative", side_effect=collide),
         ):
             results = encoding.execute_reviewed_image_batch(reviewed(), expected_request=request)
         self.assertFalse(results[0]["ok"])

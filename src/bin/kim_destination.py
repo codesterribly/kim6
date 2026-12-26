@@ -1,10 +1,11 @@
-"""Destination paths, reservations and reviewed derivative filenames."""
+"""Destination paths, reservations and reviewed publication."""
 import os
 import re
 import stat
 from pathlib import Path
 
 from kim_process import checkpoint, identity
+from kim_review_classification import classify_preservation
 
 
 PATH_CONTROL_CHARACTERS = ("\r", "\n", "\0")
@@ -223,6 +224,111 @@ def verify_entry(entry):
     if entry['status']=='error': raise ValueError(entry.get('error','Blocking error'))
     if identity(entry['source'])!=entry['identity']: raise ValueError('Source changed after preview: '+entry['source'])
     if target_snapshot(entry['target'])!=entry['destination']: raise ValueError('Destination changed after preview: '+entry['target'])
+
+
+class PostPublicationDurabilityError(RuntimeError):
+    """Raised when publication succeeded irreversibly, but post-publication fsync failed."""
+
+
+def publish_reviewed_derivative(
+    entry, stage, *, revalidate=lambda: None
+):
+    """Publish an approved derivative through a verified directory fd."""
+    from kim_process import (
+        _open_directory_chain,
+        publish_completed_file,
+    )
+    from kim_process import validate_workflow_component
+
+    if (
+        entry['status'] != 'change'
+        or entry['publication'] != 'create'
+        or entry['destination']['entry'] is not None
+    ):
+        raise ValueError('Expected an approved create-only derivative.')
+
+    verify_entry(entry)
+
+    target = Path(entry['target'])
+    physical_parent = target.parent.resolve(strict=True)
+    expected = tuple(entry['destination']['parent'])
+
+    stage = Path(stage)
+
+    if not stage.is_absolute():
+        raise ValueError('Invalid output staging path.')
+
+    if not stage.parent.name.startswith('.kimng-stage.'):
+        raise ValueError('Output staging directory is not private.')
+
+    parent_fd = _open_directory_chain(physical_parent)
+    stage_fd = None
+
+    try:
+        info = os.fstat(parent_fd)
+
+        if (info.st_dev, info.st_ino) != expected:
+            raise ValueError('Destination directory changed since review.')
+
+        stage_parent = stage.parent.parent.stat()
+
+        if (stage_parent.st_dev, stage_parent.st_ino) != expected:
+            raise ValueError('Output staging is not destination-local.')
+
+        stage_fd = os.open(
+            stage.parent.name,
+            os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW,
+            dir_fd=parent_fd,
+        )
+
+        stage_info = os.fstat(stage_fd)
+
+        if (
+            stage_info.st_uid != os.getuid()
+            or stage_info.st_mode & 0o077
+        ):
+            raise ValueError('Output staging directory is not private.')
+
+        pinned_stage = Path(
+            f'/proc/self/fd/{stage_fd}'
+        ) / stage.name
+
+        # Revalidate the logical alias and source immediately
+        # before the existing atomic no-replace publisher.
+        verify_entry(entry)
+        if 'preservation_class' in entry:
+            expected_class = classify_preservation(
+                blocked=False,
+                warnings=entry.get('warnings') or (),
+            )
+            if entry['preservation_class'] != expected_class:
+                raise ValueError(
+                    'Reviewed preservation class does not match warnings: '
+                    + entry['source']
+                )
+
+        validate_workflow_component(target.name)
+
+        # Composition callers may have additional approved sources.
+        # Validate them against the frozen review before publication.
+        revalidate()
+
+        publish_completed_file(
+            pinned_stage,
+            parent_fd,
+            target.name,
+        )
+        try:
+            os.fsync(parent_fd)
+        except OSError as exc:
+            raise PostPublicationDurabilityError(
+                'Output was published, but post-publication directory sync failed: ' + str(exc)
+            ) from exc
+
+    finally:
+        if stage_fd is not None:
+            os.close(stage_fd)
+        os.close(parent_fd)
 
 
 def derivative_filename_seed(source, affix, position):

@@ -237,11 +237,8 @@ def publish_reviewed_copy(entry):
     Preserve the complete reviewed identity contract while adapting
     to the protected copy engine's processing token.
     """
-    from kim_process import private_stage_workspace
-    from kim_preview import (
-        identity as reviewed_identity,
-        publish_reviewed_derivative,
-    )
+    from kim_destination import PostPublicationDurabilityError, publish_reviewed_derivative
+    from kim_process import identity as reviewed_identity, private_stage_workspace
 
     source = Path(entry["source"])
     target = Path(entry["target"])
@@ -264,8 +261,6 @@ def publish_reviewed_copy(entry):
 
     if target.exists() or target.is_symlink():
         raise FileExistsError("Reviewed destination is occupied")
-
-    from kim_preview import PostPublicationDurabilityError
 
     published = False
     publication_warning = None
@@ -319,7 +314,7 @@ def rename_reviewed_original(entry):
         rename_no_replace,
         validate_workflow_component,
     )
-    from kim_preview import verify_entry
+    from kim_destination import verify_entry
 
     if (
         entry["status"] != "change"
@@ -446,12 +441,8 @@ def move_reviewed_original(entry):
     Cross-filesystem moves retain both files if removal cannot safely
     complete after verified publication.
     """
-    from kim_process import _open_directory_chain
-    from kim_preview import (
-        identity as reviewed_identity,
-        verify_entry,
-        PostPublicationDurabilityError,
-    )
+    from kim_destination import PostPublicationDurabilityError, verify_entry
+    from kim_process import _open_directory_chain, identity as reviewed_identity
 
     if (
         entry["status"] != "change"
@@ -775,10 +766,8 @@ def execute_reviewed_copies(
     Original renaming requires separate explicit authorization.
     Report irreversible publication separately from failures.
     """
-    from kim_preview import (
-        PostPublicationDurabilityError,
-        verify_plan,
-    )
+    from kim_destination import PostPublicationDurabilityError
+    from kim_preview import verify_plan
 
     if plan.get("operation") not in ("rename", "checkextensions"):
         raise ValueError("Unsupported reviewed filename operation")

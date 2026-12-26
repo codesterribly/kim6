@@ -129,3 +129,90 @@ class GoProPreservationTests(unittest.TestCase):
                     execution.verify_preservation(
                         "source", "output", b"pixels", [], opaque_gopro=True
                     )
+
+
+class LocationPreservationBindingTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        source = self.root / "signed.jpg"
+        blocked = self.root / "blocked.jpg"
+        source.write_bytes(b"signed")
+        blocked.write_bytes(b"blocked")
+        target = str(self.root / "result.jpg")
+        self.plan = dict(
+            operation="location",
+            policy="create",
+            total=2,
+            config={"kind": "reduce", "grid": 1000},
+            dependencies=[],
+            entries=[
+                dict(
+                    source=str(source),
+                    identity=identity(str(source)),
+                    status="change",
+                    target=target,
+                    publication="create",
+                    destination=target_snapshot(target),
+                    args=[],
+                    c2pa_removed=True,
+                    warnings=["C2PA Content Credentials will be removed from the new image."],
+                    preservation_class="Partial",
+                ),
+                dict(
+                    source=str(blocked),
+                    identity=identity(str(blocked)),
+                    status="error",
+                    error="Unsupported location store",
+                    preservation_class="Blocked",
+                ),
+            ],
+        )
+        self.plan["approval_digest"] = approval_digest(self.plan)
+
+    def test_partial_entry_remains_actionable_and_bound(self):
+        approved = location_execution_plan(self.plan)
+        self.assertEqual(len(approved["entries"]), 1)
+        self.assertEqual(approved["entries"][0]["preservation_class"], "Partial")
+        self.assertEqual(
+            approved["entries"][0]["warnings"],
+            ["C2PA Content Credentials will be removed from the new image."],
+        )
+        self.assertEqual(approved["excluded_entries"][0]["preservation_class"], "Blocked")
+        verify_dependencies(approved)
+
+    def test_disclosure_mutations_invalidate_approval(self):
+        scenarios = {
+            "clear_warnings_and_set_Ready": lambda e: e.update(warnings=[], preservation_class="Ready"),
+            "remove_preservation_class": lambda e: e.pop("preservation_class", None),
+            "remove_both_fields": lambda e: (e.pop("preservation_class", None), e.pop("warnings", None)),
+            "substitute_warnings_keep_Partial": lambda e: e.update(warnings=["Substituted warning"], preservation_class="Partial"),
+            "remove_c2pa_flag": lambda e: e.update(c2pa_removed=False),
+        }
+        for label, mutate in scenarios.items():
+            with self.subTest(scenario=label):
+                tampered = copy.deepcopy(self.plan)
+                mutate(tampered["entries"][0])
+                with self.assertRaisesRegex(ValueError, "Approved location configuration or plan changed"):
+                    verify_dependencies(tampered)
+
+    def test_recomputed_digest_rejects_inconsistent_preservation_class(self):
+        for label, update in (
+            ("ready_with_warnings", dict(preservation_class="Ready")),
+            ("partial_without_warnings", dict(warnings=[], preservation_class="Partial")),
+        ):
+            with self.subTest(scenario=label):
+                tampered = copy.deepcopy(self.plan)
+                tampered["entries"][0].update(update)
+                tampered["approval_digest"] = approval_digest(tampered)
+                with self.assertRaisesRegex(ValueError, "preservation classification disagrees with disclosures"):
+                    verify_dependencies(tampered)
+
+    def test_gps_status_labels_and_tiles_classify_partial(self):
+        import kim_location_dialog as dlg
+
+        self.assertEqual(dlg._gps_entry_status_label({"status": "change", "warnings": []}), "Ready")
+        self.assertEqual(dlg._gps_entry_status_label({"status": "change", "warnings": ["Notice"]}), "Partial")
+        self.assertEqual(dlg._gps_entry_status_label({"status": "skip", "warnings": ["Notice"]}), "Unchanged")
+        self.assertEqual(dlg._gps_entry_status_label({"status": "error", "error": "Fail"}), "Blocked")

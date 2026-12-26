@@ -29,6 +29,19 @@ from kim_location_ui import (preferred_units, unit_preference, persist_units, al
 from kim_photo_selection import choose_images, ThumbnailWorker, PhotoPreview, ImageList, photo_extensions
 from kim_photo_selection import start_thumbnail_worker
 from kim_location_map import LocationMap, check_graphical_session
+from kim_review_classification import BLOCKED, FULL, PARTIAL, classify_preservation
+
+
+def _gps_entry_status_label(entry):
+    status = entry.get('status')
+    if status == 'change':
+        return classify_preservation(
+            blocked=False,
+            warnings=entry.get('warnings') or (),
+        )
+    if status == 'skip':
+        return 'Unchanged'
+    return BLOCKED
 
 
 class LocationWorker(QThread):
@@ -868,9 +881,10 @@ class LocationDialog(QDialog):
         self.reduction_tiles = []
         for title, icon in (
             ("Images", "view-list-images"),
-            ("Ready", "dialog-ok"),
+            (FULL, "dialog-ok"),
+            (PARTIAL, "dialog-warning"),
             ("Unchanged", "dialog-information"),
-            ("Blocked", "dialog-warning"),
+            (BLOCKED, "dialog-warning"),
         ):
             tile = MetricTile(title, icon)
             tile.set_value("…")
@@ -2058,7 +2072,7 @@ class LocationDialog(QDialog):
 
         inspecting = self.selection_only or bool(self.plan and self.plan.get('pending_input'))
         refreshing = not self.plan and bool(self.worker or self.timer.isActive())
-        ready = matching = blocked_count = pending = 0
+        ready = partial = matching = blocked_count = pending = 0
         for entry in self.display_entries:
             self.validate_thumbnail(entry['source'])
             # Canonical paths identify the source; similar photographs stay separate.
@@ -2091,28 +2105,33 @@ class LocationDialog(QDialog):
                     caption = 'GPS change pending'
                 if blocked: blocked_count += 1
                 elif not self.plan or inspecting: pending += 1
-                elif entry['status'] == 'change': ready += 1
+                elif entry['status'] == 'change':
+                    if _gps_entry_status_label(entry) == PARTIAL:
+                        partial += 1
+                    else:
+                        ready += 1
                 elif entry['status'] == 'skip': matching += 1
                 if self.plan and not inspecting and not blocked and entry['status'] == 'change' and entry.get('target'):
                     caption += '\n' + ('New: ' if self.policy == 'create' else 'Original: ') + Path(entry['target']).name
             details = list(dict.fromkeys(
                 [caption, camera_status(info), *gps_summary_changes(entry)]
             ))
+            if entry.get('warnings'):
+                details.extend(str(w) for w in entry['warnings'] if str(w) not in details)
             if entry.get('error'): details.append(entry['error'])
             if self.kind == 'reduce':
                 if blocked:
-                    caption = 'Blocked'
+                    caption = BLOCKED
                 elif not self.plan or inspecting:
                     caption = 'Inspecting'
                 else:
-                    caption = {'change': 'Ready', 'skip': 'Unchanged'}.get(
-                        entry.get('status'), 'Blocked'
-                    )
+                    caption = _gps_entry_status_label(entry)
             rows.append(dict(source=entry['source'], caption=caption, details='\n'.join(details), blocked=blocked))
             if self.kind == 'reduce':
                 rows[-1]['status_icon'] = {
-                    'Ready': 'dialog-ok',
-                    'Blocked': 'dialog-warning',
+                    FULL: 'dialog-ok',
+                    PARTIAL: 'dialog-warning',
+                    BLOCKED: 'dialog-warning',
                     'Unchanged': 'dialog-information',
                     'Inspecting': 'view-refresh',
                 }.get(caption, '')
@@ -2138,12 +2157,15 @@ class LocationDialog(QDialog):
             elif inspecting or not self.plan:
                 lines = ['Preview required: ' + images(pending)]
             else:
-                lines = ['Ready to update: ' + images(ready), 'No changes needed: ' + images(matching)]
+                lines = ['Ready to update: ' + images(ready)]
+                if partial:
+                    lines.append('Partial (review disclosures): ' + images(partial))
+                lines.append('No changes needed: ' + images(matching))
             lines.append('Blocked / unsupported: ' + images(blocked_count))
             if self.uses_reference() and self.reference: lines.append('GPS source unchanged')
             if self.kind == 'reduce':
                 for tile, number in zip(self.reduction_tiles, (
-                    len(rows), ready, matching, blocked_count
+                    len(rows), ready, partial, matching, blocked_count
                 )):
                     tile.set_value(f'{number:,}' if self.plan else '…')
                 if self.plan:
@@ -2151,11 +2173,17 @@ class LocationDialog(QDialog):
                         entry.get('status') == 'error'
                         for entry in self.plan['entries']
                     )
+                    actionable = ready + partial
+                    parts = []
+                    if ready:
+                        parts.append(f'{ready:,} ready')
+                    if partial:
+                        parts.append(f'{partial:,} partial')
                     if has_errors and self.policy == 'create':
                         self.summary.setText(
-                            f'{ready:,} ready; {blocked_count:,} blocked images will be excluded. '
+                            '; '.join(parts) + f'; {blocked_count:,} blocked images will be excluded. '
                             'Originals remain unchanged.'
-                            if ready else
+                            if actionable else
                             'No eligible GPS copies. Select a blocked image for details.'
                         )
                     elif has_errors:
@@ -2167,10 +2195,19 @@ class LocationDialog(QDialog):
                         self.summary.setText(
                             'Select a blocked image to see why it cannot be processed.'
                         )
-                    elif ready:
-                        self.summary.setText(
-                            f'{ready:,} image{"s" if ready != 1 else ""} ready to update.'
-                        )
+                    elif actionable:
+                        if partial and not ready:
+                            self.summary.setText(
+                                f'{partial:,} image{"s" if partial != 1 else ""} partial (review disclosures).'
+                            )
+                        elif partial:
+                            self.summary.setText(
+                                f'{ready:,} ready; {partial:,} partial (review disclosures).'
+                            )
+                        else:
+                            self.summary.setText(
+                                f'{ready:,} image{"s" if ready != 1 else ""} ready to update.'
+                            )
                     else:
                         self.summary.setText('No GPS changes required.')
             else:
@@ -2834,10 +2871,16 @@ class GPSReviewDialog(QDialog):
 
         layout = QVBoxLayout(self)
 
-        ready = sum(e['status'] == 'change' for e in self.entries)
-        blocked = sum(e['status'] == 'error' for e in self.entries)
+        statuses = [_gps_entry_status_label(e) for e in self.entries]
+        counts = [
+            (status, statuses.count(status))
+            for status in (FULL, PARTIAL, 'Unchanged', BLOCKED)
+        ]
+        summary = '; '.join(
+            f'{count:,} {status}' for status, count in counts if count
+        )
         heading = QLabel(
-            f'{ready:,} ready · {blocked:,} blocked · '
+            (summary + '. ' if summary else '')
             + ('Create new images. Originals remain unchanged.'
                if owner.policy == 'create' else 'Replace reviewed original images.')
         )
@@ -2882,19 +2925,18 @@ class GPSReviewDialog(QDialog):
             values = (
                 Path(entry['source']).name,
                 action,
-                {
-                    'change': 'Ready',
-                    'skip': 'Unchanged',
-                    'error': 'Blocked',
-                }.get(status, status)
+                _gps_entry_status_label(entry),
             )
 
+            warnings = entry.get('warnings') or ()
+            tooltip = (
+                entry.get('error', '')
+                or '; '.join(str(w) for w in warnings)
+                or entry['source']
+            )
             for column, value in enumerate(values):
                 item = QTableWidgetItem(str(value))
-                item.setToolTip(
-                    entry.get('error', '')
-                    or entry['source']
-                )
+                item.setToolTip(tooltip)
                 self.table.setItem(row, column, item)
 
         table_height = (

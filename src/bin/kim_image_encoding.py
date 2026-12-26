@@ -8223,13 +8223,11 @@ def _execute_validated_image_batch(
 ):
     import os
 
-    from kim_preview import (
-        verify_plan,
-        verify_entry,
-        publish_reviewed_derivative,
+    from kim_destination import (
         PostPublicationDurabilityError,
+        publish_reviewed_derivative,
+        verify_entry,
     )
-
     from kim_process import (
         checkpoint,
         inspection_context,

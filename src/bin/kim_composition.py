@@ -7,17 +7,17 @@ import re
 import sys
 
 from kim_file_copy import stage_verified_copy
-from kim_preview import (
-    logical_absolute,
+from kim_destination import (
     PostPublicationDurabilityError,
     absolute,
-    identity,
+    logical_absolute,
     publish_reviewed_derivative,
     target_snapshot,
 )
 from kim_process import (
     ProcessCancelled,
     checkpoint,
+    identity,
     inspection_context,
     private_stage_workspace,
     run_process,
@@ -30,8 +30,6 @@ from kim_video_process import ffmpeg_video_encoders, run_ffmpeg_progress
 
 def freeze_composition(paths, target, *, observations=None):
     """Capture ordered source identities and the exact destination."""
-    from kim_destination import logical_absolute
-
     sources = []
     seen = set()
 
