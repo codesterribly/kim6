@@ -75,9 +75,10 @@ PRES03: Qualify remaining safe partial-preservation alternatives.
 Investigate remaining geometry and specialized camera representations
 without rebuilding accepted processing paths.
 
-GPS Samsung MCCData and DJI dependent-thumbnail MPF compatibility
-remain separate investigations. Do not weaken geographic privacy
-guarantees or remove structural verification to admit blocked images.
+Qualified Samsung MCCData removal during GPS Reduce and subsequent
+GPS Apply passed native acceptance. Samsung GPS Remove and DJI GPS
+compatibility remain outstanding. Do not weaken geographic privacy
+guarantees or structural verification.
 
 Do not remove source, destination, requested-output or verification
 protections. Do not silently expand approved losses. Coordinate
@@ -151,9 +152,9 @@ Priority: High. Shared infrastructure investigation.
 Do not repeat accepted single-frame JPEG-to-WebP Convert disclosure
 observation reuse across compatible quality changes.
 
-Remaining concrete candidate: eliminate redundant geometry
-inspection of byte-verified, untransformed single-frame JPEG
-staging copies in graphical Contact Sheet execution.
+Accepted: Contact Sheet geometry reuse for compatible,
+byte-verified staging copies. The measured 100-image case
+eliminated 100 redundant identify calls.
 
 Independently establish additional observation reuse opportunities
 before expanding the scope to specialized formats or exact ICC
@@ -221,10 +222,13 @@ sorting in kim_create_dialog is not semantically equivalent.
 
 Priority: High.
 
-Inspect ConversionInspectionPool, SourceHeaders,
-GeometryPlan, ImageSourceInspector, InventoryAdmissionWorker,
-ReviewPreparationWorker and other independent executor
-or callable worker implementations.
+Accepted: incremental Compression admission and bounded parallel
+Resize geometry inspection reuse ordered_inspections, preserving
+ordering, cancellation and per-source failure isolation.
+
+InventoryAdmissionWorker and ReviewPreparationWorker retain
+distinct GUI contracts. Investigate further consolidation only
+where concrete defects or duplication remain.
 
 Compare kim_process ordered_inspections, protected
 subprocess ownership, kim_job lifecycle services and
@@ -312,7 +316,6 @@ processing services.
 Current candidates include:
 
 - Icon format discovery and SVG rendering.
-- Video Frames/GIF importing Video Contact Sheet.
 - Metadata planning importing GUI source-policy services.
 - Foundational preview dependencies.
 - Configuration ownership.
@@ -869,48 +872,29 @@ Reuse existing authoritative operation services.
 
 ### CLI-01: Execution tracing and profiling
 
-Priority: High.
+Status: Implemented, automated-tested and native accepted.
 
-Proposed interface:
+Opt-in instrumentation covers dispatcher and interpreter handoff,
+qualification, admission, inspection, usable previews, actionable
+review, cache activity, execution, verification, publication,
+cancellation and cleanup.
 
-    kim_all trace ACTION [arguments...]
+Reports distinguish subprocess attempts from launches, retain
+aggregate counts with bounded event histories, and omit sensitive
+source details. Disabled overhead has been measured.
 
-Provide opt-in instrumentation of actual execution stages:
+Qt paint is not compositor visibility. Inclusive spans are not
+exclusive processing times. Uninstrumented delegates and persistent
+child lifetimes are not fully accounted for.
 
-- Dispatcher and interpreter startup.
-- Runtime imports and dependency qualification.
-- Selection admission.
-- First visible window and interactive readiness.
-- Source inspection and metadata extraction.
-- Preview decoding, preparation and presentation.
-- Review planning and validation.
-- Processing, encoding and publication.
-- Cancellation and cleanup.
-- External subprocess counts and durations.
-- Cache hits, misses and repeated observations.
-
-Distinguish elapsed time, exclusive time and overlapping
-worker activity.
-
-Tracing must impose negligible overhead when inactive.
-
-Support readable and structured reports, representative
-large selections and privacy-conscious output.
-
-Omit sensitive filenames, full paths and metadata values
-from default tracing reports. Distinguish complete aggregate
-counts from sampled detailed events.
-
-Disclose instrumentation boundaries and uncounted subprocess
-paths. Measure disabled-tracing overhead rather than assuming
-it is negligible.
-
-Consider compatible Chrome Trace Event or Perfetto exports.
+Remaining: verify attribution after incremental Compression
+admission and extend coverage only where demonstrated gaps
+affect diagnosis. Standard trace exports remain optional.
 
 ### CLI sequencing
 
 1. Shared reporting and structured-output contracts.
-2. CLI-01 tracing.
+2. CLI-01 tracing (accepted).
 3. CLI-02 inspection.
 4. CLI-03 capabilities.
 5. CLI-04 planning.
@@ -1190,7 +1174,7 @@ without demonstrated safe replacement behavior.
 
 Prioritize outstanding correctness and native acceptance obligations, then measured performance and shared infrastructure work.
 
-CLI-01 tracing remains an independent investigation. The implemented CLI commands are no longer active assignments. The operation explanation command was deliberately removed.
+CLI-01 tracing is implemented and accepted. The implemented CLI commands are no longer active assignments. The operation explanation command was deliberately removed.
 
 Do not reopen accepted work without new evidence. Deferred features still require explicit approval.
 
@@ -1216,3 +1200,18 @@ Regression checkpoint, December 20, 2026:
 - The obsolete modal review callback no longer hangs the Editor suite.
 - Explicit new-target consent passed native acceptance.
 - Exact-source profile assignments, including IFD0:Artist, remain unfinished.
+
+
+### December 27, 2026: Outstanding qualification
+
+- PRES02 Creation preservation classification and approval binding:
+  experimental implementation and focused tests completed;
+  integration and native acceptance remain pending.
+- DJI GPS Apply: metadata-only MPF relocation and coordinate
+  synchronization demonstrated on qualified fixtures;
+  production implementation remains pending.
+- DJI and Samsung GPS Remove remain unqualified.
+- Remaining Icon/Recipe, metadata inventory and foundational
+  dependency investigations require evidence before implementation.
+- Resolve reported legacy Contact Sheet adapter and GPS source I/O
+  test failures without weakening production verification.

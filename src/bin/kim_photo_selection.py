@@ -15,7 +15,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QDialog, QDialogBut
     QFileDialog, QHBoxLayout, QLabel, QLineEdit, QListView, QListWidget, QListWidgetItem,
     QMessageBox, QPushButton, QStyle, QStyledItemDelegate, QStyleOptionViewItem,
     QVBoxLayout, QWidget)
-from kim_process import descriptor_identity, identity, inspection_context, inspection_path
+from kim_process import descriptor_identity, identity, inspection_context, inspection_path, trace_milestone
 
 # These formats remain selectable even if Qt lacks their thumbnail plugin:
 # ExifTool may still read them. Selecting one never broadens the write allowlist.
@@ -890,6 +890,7 @@ class ImageCanvas(QWidget):
             rect = QRectF((self.width()-size.width())/2, (self.height()-size.height())/2, size.width(), size.height())
             painter.setRenderHint(QPainter.SmoothPixmapTransform)
             painter.drawImage(rect, self.image)
+            trace_milestone("gui.first_preview_ready")
 
 
 class PhotoPreview(QWidget):

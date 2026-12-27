@@ -4,7 +4,7 @@ import re
 import stat
 from pathlib import Path
 
-from kim_process import checkpoint, identity
+from kim_process import checkpoint, identity, trace_span
 from kim_review_classification import classify_preservation
 
 
@@ -230,6 +230,7 @@ class PostPublicationDurabilityError(RuntimeError):
     """Raised when publication succeeded irreversibly, but post-publication fsync failed."""
 
 
+@trace_span("output.publication", detail=False)
 def publish_reviewed_derivative(
     entry, stage, *, revalidate=lambda: None
 ):

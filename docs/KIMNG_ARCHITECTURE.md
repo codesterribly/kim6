@@ -3111,9 +3111,9 @@ approved plan. Existing GPS source, destination, structural and
 publication verification remains mandatory.
 
 Classification does not authorize retaining precise location data
-that the requested privacy operation requires removing. Unsupported
-Samsung MCCData removal and DJI auxiliary-container verification
-remain independently qualified compatibility boundaries.
+that the requested privacy operation requires removing. Qualified Samsung descriptive SEF MCCData removal is supported
+during GPS Reduce. DJI GPS compatibility and Samsung GPS Remove
+remain separate qualification boundaries.
 
 ### Video representation preservation and shared previews
 
@@ -3899,3 +3899,33 @@ assembly requires pdfunite and pdfseparate.
 
 Print layout labels follow the existing measurement preference while
 retaining the same layout identifiers and page geometry.
+
+
+## December 27, 2026: Accepted processing checkpoint
+
+Qualified Samsung GPS Reduce removes the explicitly reviewed
+MCC_Data record from a version-107, 143-byte descriptive SEF
+trailer, producing a verified 112-byte trailer retaining
+Image_UTC_Data and Camera_Capture_Mode_Info. GPS Apply preserves
+the exact qualified input trailer, including reduced derivatives.
+Source access-time protection remains mandatory.
+
+Contact Sheet execution reuses compatible geometry observations
+from byte-verified staging copies. Independent output verification
+remains mandatory.
+
+Compression admission validates sources incrementally. Resize
+geometry planning reuses bounded shared inspection concurrency
+and synchronized memoization. The 10,000-image synthetic
+Compression benchmark improved first progress from 149.35 ms
+to 3.04 ms, with a 63.3 ms increase in total admission time.
+The 60-image Resize benchmark improved from 606 ms to 446 ms.
+
+Headless video probing, protected commands and source stamps
+belong to kim_video_process. Compatible video operations reuse
+these services without pulling in unrelated presentation code.
+
+CLI-01 measures shared lifecycle boundaries through opt-in,
+bounded and privacy-conscious tracing. Distinguish application
+paint, usable preview and actionable review, and distinguish
+elapsed, cumulative and inclusive measurements.

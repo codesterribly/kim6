@@ -2556,3 +2556,19 @@ windows and restored splitter positions.
   entry is not a supported privacy interface.
 - The public CLI retains its existing help. The separate explain
   command and config explain are not supported.
+
+
+## December 27, 2026: Accepted responsive review behavior
+
+- Video Contact Sheet connects preview readiness before requesting
+  cached or newly generated previews. Valid cached previews must
+  enable Apply Changes. Pending or invalid previews must not
+  authorize execution.
+- Compression reports progress incrementally and supports
+  cancellation before inspecting unvisited sources.
+- Parallel Resize inspection preserves inventory order, dimensions,
+  eligibility and preservation disclosures.
+- Samsung GPS Reduce displays Partial for authorized MCCData
+  removal. GPS Apply retains the qualified input trailer.
+- First paint, usable preview and actionable review are distinct
+  responsiveness milestones.

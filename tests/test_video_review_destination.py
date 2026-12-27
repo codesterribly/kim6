@@ -83,6 +83,73 @@ class VideoReviewDestinationTests(unittest.TestCase):
 
                     self.assertEqual(len(observed), 1)
 
+    def test_cached_contact_preview_enables_apply(self):
+        from PySide6.QtCore import Signal
+        from PySide6.QtWidgets import QWidget, QDialogButtonBox
+        from kim_video_dialog import frame_review
+        from kim_video_contactsheet import ContactPreview, ContactPreviewPrefetch
+
+        test = self
+
+        class CachedPreview(QWidget):
+            changed = Signal(bool)
+
+            def request(self, source, config):
+                self.changed.emit(True)
+
+            def invalidate(self, message):
+                self.changed.emit(False)
+
+            def shutdown(self):
+                pass
+
+        class TestDialog(QDialog):
+            def exec(self):
+                preview = self.findChild(CachedPreview)
+                box = self.findChild(QDialogButtonBox)
+                button = box.button(QDialogButtonBox.Ok)
+
+                test.assertTrue(
+                    button.isEnabled(),
+                    "Cached preview must enable Apply",
+                )
+
+                preview.changed.emit(False)
+                test.assertFalse(button.isEnabled())
+
+                preview.changed.emit(True)
+                test.assertTrue(button.isEnabled())
+
+                button.click()
+                return self.result()
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            records = [[
+                str(root / "video.mp4"),
+                "00:00:00 to 00:00:15",
+                "1480x1003",
+                "jpg",
+                str(root / "video_contact-sheet.jpg"),
+                "Ready",
+                "9 frames",
+                "contact",
+            ]]
+
+            with (
+                patch("kim_video_dialog.QDialog", TestDialog),
+                patch(
+                    "kim_video_contactsheet.ContactPreview",
+                    CachedPreview,
+                ),
+                patch("kim_video_contactsheet.ContactPreviewPrefetch"),
+            ):
+                result = frame_review(
+                    records, "", {"columns": 3, "rows": 3}
+                )
+
+            self.assertEqual(result, ("apply", ""))
+
     def test_invalid_then_changed_destination(self):
         with tempfile.TemporaryDirectory() as directory:
             original = Path(directory) / "original"

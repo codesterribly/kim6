@@ -267,11 +267,12 @@ def _read_execution_tracing_enabled(*, env=None):
 
 _TRACE_ACTIVATION = None
 _TRACE_ORIGIN_NS = None
+_TRACE_LAUNCH_NS = None
 
 
 def execution_tracing_enabled(*, env=None):
     """Keep one activation decision for the process lifetime."""
-    global _TRACE_ACTIVATION, _TRACE_ORIGIN_NS
+    global _TRACE_ACTIVATION, _TRACE_ORIGIN_NS, _TRACE_LAUNCH_NS
 
     if env is not None:
         return _read_execution_tracing_enabled(env=env)
@@ -285,6 +286,23 @@ def execution_tracing_enabled(*, env=None):
         _TRACE_ORIGIN_NS = started if enabled else None
         _TRACE_ACTIVATION = enabled
 
+        if enabled:
+            dispatch = os.environ.pop("KIMNG_TRACE_DISPATCH_US", "")
+            handoff = os.environ.pop("KIMNG_TRACE_HANDOFF_US", "")
+            if all(len(value) == 16 and value.isascii() and value.isdecimal()
+                   for value in (dispatch, handoff)):
+                from time import time_ns
+
+                # Pair both clocks after reading Settings. Keep the
+                # original activation timestamp as the handoff endpoint.
+                sampled = perf_counter_ns()
+                wall = time_ns()
+                first, last = int(dispatch) * 1000, int(handoff) * 1000
+                dispatcher = sampled - (wall - first)
+                interpreter = sampled - (wall - last)
+                if 0 <= started - interpreter <= started - dispatcher <= 300_000_000_000:
+                    _TRACE_LAUNCH_NS = (dispatcher, interpreter)
+
     return _TRACE_ACTIVATION
 
 
@@ -292,6 +310,12 @@ def execution_trace_origin():
     """Earliest shared tracing activation boundary in this process."""
     execution_tracing_enabled()
     return _TRACE_ORIGIN_NS
+
+
+def execution_trace_launch():
+    """Validated dispatcher and handoff times on the process clock."""
+    execution_tracing_enabled()
+    return _TRACE_LAUNCH_NS
 
 
 # Logical action label, Settings description, preview extension, separator.

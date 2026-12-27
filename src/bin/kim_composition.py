@@ -24,11 +24,50 @@ from kim_process import (
     stage,
     validate_workflow_component,
 )
-from kim_process import composition_stage
+from kim_process import composition_stage, run_observed, trace_span
 from kim_video_process import ffmpeg_video_encoders, run_ffmpeg_progress
 
 
-def freeze_composition(paths, target, *, observations=None):
+def _valid_geometry_observation(observation, expected_identity):
+    """Validate an identity-bound single-frame JPEG geometry observation."""
+    return (
+        isinstance(observation, dict)
+        and observation.get("format") == "JPEG"
+        and type(observation.get("frames")) is int
+        and observation["frames"] == 1
+        and type(observation.get("width")) is int
+        and observation["width"] >= 1
+        and type(observation.get("height")) is int
+        and observation["height"] >= 1
+        and not observation.get("animated_png")
+        and observation.get("identity") == list(expected_identity)
+    )
+
+
+def _freeze_geometry_observation(raw_observation, expected_identity):
+    """Return a qualified JPEG geometry record bound to expected_identity."""
+    if not isinstance(raw_observation, dict):
+        return None
+    stamp = raw_observation.get("stamp", raw_observation.get("identity"))
+    if stamp is None:
+        return None
+    candidate = {
+        "format": raw_observation.get("format"),
+        "frames": raw_observation.get("frames"),
+        "width": raw_observation.get("width"),
+        "height": raw_observation.get("height"),
+        "animated_png": bool(raw_observation.get("animated_png")),
+        "identity": list(stamp),
+    }
+    if not _valid_geometry_observation(candidate, expected_identity):
+        return None
+    candidate.pop("animated_png", None)
+    return candidate
+
+
+def freeze_composition(
+    paths, target, *, observations=None, geometry_observations=None
+):
     """Capture ordered source identities and the exact destination."""
     sources = []
     seen = set()
@@ -60,11 +99,20 @@ def freeze_composition(paths, target, *, observations=None):
                 "Source changed during review: " + source
             )
 
-        sources.append({
+        entry = {
             "source": source,
             "identity": stamp,
             "atime_ns": atime,
-        })
+        }
+
+        if geometry_observations is not None:
+            geometry = _freeze_geometry_observation(
+                geometry_observations.get(str(raw)), stamp
+            )
+            if geometry is not None:
+                entry["geometry"] = geometry
+
+        sources.append(entry)
 
     if not sources:
         raise ValueError("Select at least one image.")
@@ -89,6 +137,7 @@ def freeze_composition(paths, target, *, observations=None):
     return plan
 
 
+@trace_span("review.validation", detail=False)
 def verify_composition(plan):
     """Verify all sources and the exact create-only destination."""
     presentation = plan.get("settings", {}).get(
@@ -126,6 +175,13 @@ def verify_composition(plan):
 
         if key in seen:
             raise ValueError("Repeated composition source.")
+
+        if "geometry" in entry and not _valid_geometry_observation(
+            entry["geometry"], entry["identity"]
+        ):
+            raise ValueError(
+                "Invalid or mismatched source geometry observation: " + source
+            )
 
         seen.add(key)
 
@@ -873,6 +929,7 @@ def validate_pdf_settings(operation, settings, source_count):
         raise ValueError("Invalid ordered caption inventory.")
 
 
+@trace_span("output.verification", detail=False)
 def verify_pdf_document(path, expected_pages, width, height):
     """Fully decode the PDF and verify its exact page geometry."""
     stage("Verifying resulting PDF")
@@ -1480,14 +1537,36 @@ def render_contactsheet(inputs, output, plan):
 
     total = len(inputs)
     dimensions = []
+    workspace = Path(output).parent
 
-    for index, path in enumerate(inputs, 1):
+    def original_snapshot(index):
+        return (
+            workspace
+            / f"input-{index + 1:06d}"
+            / Path(plan["sources"][index]["source"]).name
+        )
+
+    for index, path in enumerate(inputs):
         composition_stage(
-            f"Planning contact-sheet image {index} of {total}",
-            index - 1,
+            f"Planning contact-sheet image {index + 1} of {total}",
+            index,
             total,
         )
-        dimensions.append(contact_input_geometry(path))
+        entry = (
+            plan["sources"][index]
+            if index < len(plan["sources"])
+            else None
+        )
+        geometry = entry.get("geometry") if entry is not None else None
+        if (
+            geometry is not None
+            and len(inputs) == len(plan["sources"])
+            and Path(path) == original_snapshot(index)
+            and _valid_geometry_observation(geometry, entry["identity"])
+        ):
+            dimensions.append((geometry["width"], geometry["height"]))
+        else:
+            dimensions.append(contact_input_geometry(path))
 
     composition_stage(
         'Contact-sheet geometry inspection complete',
@@ -1499,7 +1578,6 @@ def render_contactsheet(inputs, output, plan):
         dimensions, settings, width, height
     )
 
-    workspace = Path(output).parent
     page_dir = workspace / "pages"
     tile_dir = workspace / "tiles"
 
@@ -1507,13 +1585,6 @@ def render_contactsheet(inputs, output, plan):
     tile_dir.mkdir(mode=0o700)
 
     page_files = []
-
-    def original_snapshot(index):
-        return (
-            workspace
-            / f"input-{index + 1:06d}"
-            / Path(plan["sources"][index]["source"]).name
-        )
 
     for page_index, geometry in enumerate(pages):
         checkpoint()
@@ -4319,7 +4390,7 @@ def _slideshow_order(paths):
 
         records.append(name + b"\t" + raw)
 
-    result = subprocess.run(
+    result = run_observed(
         ["sort", "-z", "-t", "\t", "-k1,1V", "-k2,2V"],
         input=b"\0".join(records) + b"\0",
         stdout=subprocess.PIPE,

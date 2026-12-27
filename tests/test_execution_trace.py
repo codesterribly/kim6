@@ -26,6 +26,75 @@ class ExecutionTraceTests(unittest.TestCase):
             check=True,
         )
 
+    def test_trace_routes_dedicated_image_actions_without_rewriting_argv(self):
+        dispatcher = Path(__file__).resolve().parents[1] / "src/bin/kim_all"
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            script = root / "kim_all"
+            script.write_bytes(dispatcher.read_bytes())
+            for action in ("convert", "compress"):
+                (root / f"kim_{action}.py").write_text(
+                    "import json, os, sys\n"
+                    "print(json.dumps([os.environ.get('KIMNG_TRACE'), sys.argv]))\n"
+                    "sys.exit(23)\n"
+                )
+                with self.subTest(action=action):
+                    argv = ["--", "/private/test selection.jpg", "-literal"]
+                    env = dict(os.environ, KIMNG_TRACE="0")
+                    result = subprocess.run(
+                        ["bash", str(script), "trace", action, *argv],
+                        env=env, capture_output=True, text=True, timeout=10,
+                    )
+                    self.assertEqual(result.returncode, 23, result.stderr)
+                    enabled, forwarded = json.loads(result.stdout)
+                    self.assertEqual(enabled, "1")
+                    self.assertEqual(Path(forwarded[0]).name, f"kim_{action}.py")
+                    self.assertEqual(forwarded[1:], argv)
+
+    def test_dispatcher_records_handoff_and_preview_readiness_separately(self):
+        dispatcher = Path(__file__).resolve().parents[1] / "src/bin/kim_all"
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            script = root / "kim_all"
+            script.write_bytes(dispatcher.read_bytes())
+            (root / "kim_convert.py").write_text(
+                "from kim_process import trace_milestone\n"
+                "trace_milestone('gui.first_preview_ready')\n"
+                "trace_milestone('gui.first_preview_ready')\n"
+            )
+            subprocess.run(
+                ["bash", str(script), "trace", "convert", "--", "private-name.jpg"],
+                env=dict(os.environ, XDG_STATE_HOME=directory, KIMNG_TRACE="0"),
+                check=True, capture_output=True, text=True, timeout=10,
+            )
+            report, = root.rglob("report.json")
+            text = report.read_text()
+            names = {row["name"]: row["count"] for row in json.loads(text)["internal_spans"]}
+            self.assertEqual(names["startup.dispatch_to_handoff"], 1)
+            self.assertEqual(names["startup.handoff_to_activation"], 1)
+            self.assertEqual(names["gui.first_preview_ready"], 1)
+            self.assertNotIn("gui.first_window_paint", names)
+            self.assertNotIn("private-name.jpg", text)
+
+    def test_launch_conversion_pairs_wall_and_monotonic_clocks(self):
+        with tempfile.TemporaryDirectory() as directory:
+            self.run_python("""
+from unittest.mock import patch
+from kim_settings_file import execution_trace_launch, execution_trace_origin
+
+wall_at_activation = 1_700_000_000_000_000_000
+with (
+    patch.dict("os.environ", {
+        "KIMNG_TRACE_DISPATCH_US": str((wall_at_activation - 40_000_000) // 1000),
+        "KIMNG_TRACE_HANDOFF_US": str((wall_at_activation - 10_000_000) // 1000),
+    }),
+    patch("time.perf_counter_ns", side_effect=[1_000_000_000, 1_120_000_000]),
+    patch("time.time_ns", return_value=wall_at_activation + 120_000_000),
+):
+    assert execution_trace_launch() == (960_000_000, 990_000_000)
+    assert execution_trace_origin() == 1_000_000_000
+""", directory)
+
     def test_disabled_tracing_preserves_original_functions(self):
         with tempfile.TemporaryDirectory() as directory:
             self.run_python("""
@@ -40,6 +109,29 @@ assert not hasattr(
 """, directory, enabled=False)
 
             self.assertFalse(list(Path(directory).rglob("*")))
+
+    def test_creation_progress_keeps_stage_and_metadata_span_is_aggregate_only(self):
+        with tempfile.TemporaryDirectory() as directory:
+            self.run_python("""
+import sys
+from pathlib import Path
+from kim_metadata_reader import embedded_fields
+from kim_process import composition_stage, inspection_context, run_process
+from kim_trace import snapshot
+
+with inspection_context(progress=lambda *_: None):
+    composition_stage("Rendering private thumbnail.jpg", 1, 2)
+    run_process([sys.executable, "-c", "pass"])
+try:
+    embedded_fields(Path("/private/nonexistent.jpg"), ["-EXIF:all"])
+except FileNotFoundError:
+    pass
+report = snapshot()
+assert report["aggregates"][0]["stage"] == "Rendering", report
+assert any(row["name"] == "metadata.embedded_fields" and row["outcome"] == "failed"
+           for row in report["internal_spans"]), report
+assert all(row["name"] != "metadata.embedded_fields" for row in report["traceEvents"])
+""", directory)
 
     def test_counts_and_privacy(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -103,6 +195,34 @@ data = trace.snapshot()
 assert data["subprocess_count"] == 100
 assert len(data["traceEvents"]) == 3
 assert data["dropped_detail_events"] == 97
+""", directory)
+
+    def test_launch_accounting_and_detail_sampling(self):
+        with tempfile.TemporaryDirectory() as directory:
+            self.run_python("""
+import sys
+from kim_process import ProcessCancelled, inspection_context, run_bounded_process, run_process
+from kim_trace import begin_process, end_process, snapshot
+
+with inspection_context(cancelled=lambda: True):
+    try:
+        run_bounded_process([sys.executable, "-c", "pass"], limit=64)
+    except ProcessCancelled:
+        pass
+assert snapshot()["subprocess_launches"] == 0
+
+try:
+    run_process(["/private/never-exists"])
+except FileNotFoundError:
+    pass
+assert run_process([sys.executable, "-c", "pass"]).returncode == 0
+for _ in range(10000):
+    end_process(begin_process(["magick"]))
+report = snapshot()
+assert report["subprocess_attempts"] == 10003, report
+assert report["subprocess_launches"] == 1, report
+assert len(report["traceEvents"]) < 200, report
+assert report["dropped_detail_events"] > 9800
 """, directory)
 
     def test_failed_and_timed_out_subprocesses(self):

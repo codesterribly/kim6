@@ -197,7 +197,7 @@ class SourceHeaders(QThread):
 
         from kim_compress_core import (
             check_compression_eligibility,
-            collect_valid_sources,
+            validate_compression_source,
         )
         from kim_process import (
             inspection_context, ordered_inspections, ProcessCancelled,
@@ -209,13 +209,16 @@ class SourceHeaders(QThread):
         self.auxiliary = {}
         self.problems = {}
         self.error = None
+        seen_identities = set()
 
         def inspect_one(filename):
             path = str(filename)
-            if path not in validated:
+            _logical, before_stamp, is_pdf = validate_compression_source(
+                filename, seen_identities
+            )
+            if is_pdf:
                 return path, (None, None, 'PDF', None), None, None, ''
 
-            before_stamp = None
             record = None
             observed_aux = []
 
@@ -224,10 +227,6 @@ class SourceHeaders(QThread):
                 record = (None, None, coder, None)
 
             try:
-                before = Path(path).lstat()
-                if not stat.S_ISREG(before.st_mode) or before.st_nlink != 1:
-                    raise ValueError('Not an independent regular file')
-                before_stamp = source_token(before)
                 coder, width, height = check_compression_eligibility(
                     Path(path), before_stamp, timeout=30,
                     observed_format=remember_format,
@@ -262,7 +261,6 @@ class SourceHeaders(QThread):
             with inspection_context(
                 cancelled=self.isInterruptionRequested
             ):
-                validated = set(collect_valid_sources(self.files))
                 # Compression eligibility can read large auxiliary containers
                 # and stage reference JXL input. Retain serial admission.
                 with ordered_inspections(
@@ -300,16 +298,18 @@ class GeometryPlan(QThread):
         self.error = None
 
     def run(self):
+        import threading
         import time
         from kim_process import (
             inspection_context, ordered_inspections, checkpoint,
             source_token, ProcessCancelled, open_inspection_fd,
-            has_apng_control_chunk,
+            has_apng_control_chunk, review_inspection_worker_count,
         )
         from kim_image_encoding import inspect_resize_preservation
 
         started = time.monotonic()
         cache = {}
+        cache_lock = threading.Lock()
 
         def inspect_one(path):
             record = self.headers.get(str(path))
@@ -329,9 +329,10 @@ class GeometryPlan(QThread):
                         0, 0, "Blocked", problem), None
 
             key = (int(w), int(h))
-            if key not in cache:
-                cache[key] = resize_image_geometry(*key, self.geometry)
-            width, height = cache[key]
+            with cache_lock:
+                if key not in cache:
+                    cache[key] = resize_image_geometry(*key, self.geometry)
+                width, height = cache[key]
             checkpoint()
 
             status = "Skipped"
@@ -362,13 +363,12 @@ class GeometryPlan(QThread):
                 f"{Path(path).name}: {w} × {h} → {width} × {height}",
             )
 
+        workers = review_inspection_worker_count(len(self.files))
         try:
-            # Keep authoritative geometry memoization and preservation
-            # inspection serial, while sharing cancellation and teardown.
             with inspection_context(
                 cancelled=self.isInterruptionRequested
             ), ordered_inspections(
-                inspect_one, self.files, workers=1
+                inspect_one, self.files, workers=workers
             ) as results:
                 for row, line in results:
                     self.rows.append(row)
@@ -1378,6 +1378,8 @@ class ActionDialog(QDialog):
             image, _ = read_thumbnail(filename, QSize(84, 64))
             return image, None
 
+        from kim_process import trace_milestone
+
         def _settings_thumb_apply(filename, item, value, error):
             try:
                 image, expected = value if value is not None else (None, None)
@@ -1391,6 +1393,7 @@ class ActionDialog(QDialog):
                             and filename not in self.compress_eligible,
                         )
                     )
+                    trace_milestone("gui.first_preview_ready")
                 elif error:
                     item.setToolTip(
                         item.toolTip()

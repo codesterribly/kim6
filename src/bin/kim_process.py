@@ -27,6 +27,7 @@ if _TRACE_ENABLED:
     from kim_trace import (
         begin_process as _trace_begin,
         end_process as _trace_end,
+        process_launched as _trace_launch,
         set_stage as _trace_stage,
     )
 
@@ -35,12 +36,24 @@ if _TRACE_ENABLED:
     from kim_trace import (
         timed_span as trace_span,
         count_event as trace_count,
+        milestone as trace_milestone,
+        record_interval as trace_interval,
     )
+    trace_clock = time.perf_counter_ns
 else:
-    def trace_span(name):
+    def trace_span(name, *, detail=True):
         return lambda function: function
 
     def trace_count(name, amount=1):
+        pass
+
+    def trace_milestone(name):
+        pass
+
+    def trace_clock():
+        return None
+
+    def trace_interval(name, started, *, detail=True):
         pass
 
 
@@ -71,6 +84,36 @@ def _trace_owned_process(function):
             _trace_end(token, outcome)
 
     return traced
+
+
+def spawn_observed(args, **kwargs):
+    """Observe a direct launch without taking ownership from the caller."""
+    if not _TRACE_ENABLED:
+        return subprocess.Popen(args, **kwargs)
+
+    token = _trace_begin(args)
+    outcome = "failed"
+    try:
+        process = subprocess.Popen(args, **kwargs)
+        _trace_launch(args)
+        outcome = "completed"
+        return process
+    finally:
+        _trace_end(token, outcome)
+
+
+@_trace_owned_process
+def run_observed(args, **kwargs):
+    """Observe a direct subprocess.run without changing its handling."""
+    try:
+        result = subprocess.run(args, **kwargs)
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+        if _TRACE_ENABLED:
+            _trace_launch(args)
+        raise
+    if _TRACE_ENABLED:
+        _trace_launch(args)
+    return result
 
 
 class ProcessError(ValueError):
@@ -759,6 +802,7 @@ def stop_owned_group(process):
         pass
 
 
+@trace_span("cleanup.subprocess_abort", detail=False)
 def abort_process(process, own_group, reap):
     """Terminate owned work without changing the caller's capture strategy."""
     if own_group:
@@ -793,6 +837,8 @@ def run_process(args, timeout=150, *, on_poll=None,
 
     process = subprocess.Popen(args, stdout=stdout, stderr=stderr,
                                start_new_session=own_group, **kwargs)
+    if _TRACE_ENABLED:
+        _trace_launch(args)
     started = time.monotonic()
     try:
         while True:
@@ -827,6 +873,9 @@ def run_bounded_process(args, *, stdin=None, limit, timeout=120,
         args, stdin=stdin, stdout=subprocess.PIPE,
         stderr=subprocess.PIPE, start_new_session=own_group,
     )
+
+    if _TRACE_ENABLED:
+        _trace_launch(args)
 
     outputs = [bytearray(), bytearray()]
     deadline = time.monotonic() + timeout
@@ -1502,24 +1551,28 @@ def private_stage_workspace(parent, *, report_cleanup=False):
             try:
                 yield parent / name
             finally:
-                for child in os.listdir(fd):
-                    try:
-                        info = os.stat(child, dir_fd=fd, follow_symlinks=False)
-                        if stat.S_ISDIR(info.st_mode):
-                            shutil.rmtree(child, dir_fd=fd)
-                        else:
-                            os.unlink(child, dir_fd=fd)
-                    except FileNotFoundError:
-                        continue
+                cleanup_started = trace_clock()
                 try:
-                    named = os.stat(name, dir_fd=parent_fd, follow_symlinks=False)
-                    if (named.st_dev, named.st_ino) == (opened.st_dev, opened.st_ino):
-                        os.rmdir(name, dir_fd=parent_fd)
-                    elif report_cleanup:
-                        raise OSError("The stage directory was replaced. The new entry was retained.")
-                except FileNotFoundError:
-                    if report_cleanup:
-                        raise OSError("The owned stage directory disappeared during cleanup.") from None
+                    for child in os.listdir(fd):
+                        try:
+                            info = os.stat(child, dir_fd=fd, follow_symlinks=False)
+                            if stat.S_ISDIR(info.st_mode):
+                                shutil.rmtree(child, dir_fd=fd)
+                            else:
+                                os.unlink(child, dir_fd=fd)
+                        except FileNotFoundError:
+                            continue
+                    try:
+                        named = os.stat(name, dir_fd=parent_fd, follow_symlinks=False)
+                        if (named.st_dev, named.st_ino) == (opened.st_dev, opened.st_ino):
+                            os.rmdir(name, dir_fd=parent_fd)
+                        elif report_cleanup:
+                            raise OSError("The stage directory was replaced. The new entry was retained.")
+                    except FileNotFoundError:
+                        if report_cleanup:
+                            raise OSError("The owned stage directory disappeared during cleanup.") from None
+                finally:
+                    trace_interval("cleanup.stage", cleanup_started, detail=False)
         finally:
             os.close(fd)
     finally:
@@ -1585,6 +1638,8 @@ def composition_stage(message, completed, total):
     callback = _PROGRESS.get()
 
     if callback:
+        if _TRACE_ENABLED:
+            _trace_stage(message)
         callback(message, percent)
     else:
         stage(message)

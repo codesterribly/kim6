@@ -263,34 +263,48 @@ def load_compression_affix(env: dict[str, str] | None = None) -> tuple[str, str]
     )
 
 
+from kim_process import trace_span
+
+
+def validate_compression_source(
+    raw: str,
+    seen_identities: set[tuple[int, int]],
+) -> tuple[str, tuple[int, ...], bool]:
+    """Validate one regular source file and return (logical_path, token, is_pdf)."""
+    checkpoint()
+
+    if not raw or "\n" in raw or "\r" in raw:
+        raise ValueError(f"Unsupported source path: {raw!r}")
+    logical = logical_absolute(raw)
+    try:
+        fd = open_inspection_fd(logical)
+    except OSError as exc:
+        raise ValueError(f"Cannot inspect source file {logical}: {exc}") from exc
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+            raise ValueError(f"Source must be an independent regular file: {logical}")
+        if pdf_descriptor(fd):
+            return logical, source_token(info), True
+        key = (info.st_dev, info.st_ino)
+        if key in seen_identities:
+            raise ValueError(f"The same file was selected more than once: {logical}")
+        seen_identities.add(key)
+        return logical, source_token(info), False
+    finally:
+        os.close(fd)
+
+
+@trace_span("admission.selection")
 def collect_valid_sources(raw_paths: list[str] | tuple[str, ...]) -> list[str]:
     """Validate selected regular image files, preserving logical directory aliases."""
     valid: list[str] = []
     seen_identities: set[tuple[int, int]] = set()
 
     for raw in raw_paths:
-        checkpoint()
-
-        if not raw or "\n" in raw or "\r" in raw:
-            raise ValueError(f"Unsupported source path: {raw!r}")
-        logical = logical_absolute(raw)
-        try:
-            fd = open_inspection_fd(logical)
-        except OSError as exc:
-            raise ValueError(f"Cannot inspect source file {logical}: {exc}") from exc
-        try:
-            info = os.fstat(fd)
-            if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
-                raise ValueError(f"Source must be an independent regular file: {logical}")
-            if pdf_descriptor(fd):
-                continue
-            key = (info.st_dev, info.st_ino)
-            if key in seen_identities:
-                raise ValueError(f"The same file was selected more than once: {logical}")
-            seen_identities.add(key)
-        finally:
-            os.close(fd)
-        valid.append(logical)
+        logical, _token, is_pdf = validate_compression_source(raw, seen_identities)
+        if not is_pdf:
+            valid.append(logical)
 
     return valid
 
@@ -892,6 +906,7 @@ def encode_compression_image(
 
 
 
+@trace_span("output.verification", detail=False)
 def verify_compression_jpeg_preservation(
     source,
     expected_token,

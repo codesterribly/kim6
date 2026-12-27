@@ -216,3 +216,232 @@ class LocationPreservationBindingTests(unittest.TestCase):
         self.assertEqual(dlg._gps_entry_status_label({"status": "change", "warnings": ["Notice"]}), "Partial")
         self.assertEqual(dlg._gps_entry_status_label({"status": "skip", "warnings": ["Notice"]}), "Unchanged")
         self.assertEqual(dlg._gps_entry_status_label({"status": "error", "error": "Fail"}), "Blocked")
+
+
+class SamsungMccRemovalTests(unittest.TestCase):
+    FIXTURE_DIR = Path("/home/coolian/tmp/picexamples")
+
+    def test_samsung_mcc_flag_is_bound_to_approval_digest(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        root = Path(temp.name)
+        src = root / "samsung.jpg"
+        src.write_bytes(b"data")
+        target = str(root / "out.jpg")
+        plan = dict(
+            operation="location",
+            policy="create",
+            total=1,
+            config={"kind": "reduce", "grid": 1000},
+            dependencies=[],
+            entries=[
+                dict(
+                    source=str(src),
+                    identity=identity(str(src)),
+                    status="change",
+                    target=target,
+                    publication="create",
+                    destination=target_snapshot(target),
+                    args=[],
+                    samsung_mcc_removed=True,
+                    warnings=["Samsung carrier country code (MCC_Data, 0x0AA1) will be removed."],
+                    preservation_class="Partial",
+                ),
+            ],
+        )
+        plan["approval_digest"] = approval_digest(plan)
+        verify_dependencies(plan)
+
+        tampered = copy.deepcopy(plan)
+        tampered["entries"][0]["samsung_mcc_removed"] = False
+        with self.assertRaisesRegex(ValueError, "Approved location configuration or plan changed"):
+            verify_dependencies(tampered)
+
+    def test_descriptive_sef_without_mcc_rejects_unqualified_layouts(self):
+        import kim_samsung_sef as sef
+
+        with self.assertRaises(sef.SEFError):
+            sef.descriptive_sef_without_mcc(b"\xff\xd8\xff\xd9invalid", jpeg_end=4)
+
+        with self.assertRaises(sef.SEFError):
+            sef.descriptive_sef_suffix(
+                b"\xff\xd8\xff\xd9" + b"\x00" * 104 + (96).to_bytes(4, "little") + b"SEFT",
+                jpeg_end=4,
+                allow_mcc_removed=True,
+            )
+
+    def test_real_samsung_fixtures_reduce_removes_mcc_and_apply_preserves_sef(self):
+        import json
+        import shutil
+        import subprocess
+        import kim_jpeg_gainmap as kjg
+        import kim_location as kl
+        import kim_samsung_sef as sef
+
+        fixtures = ("20250712_162247.jpg", "20250822_110600.jpg")
+        if not all((self.FIXTURE_DIR / name).exists() for name in fixtures):
+            self.skipTest("Samsung camera fixtures not present")
+
+        for name in fixtures:
+            with self.subTest(fixture=name), tempfile.TemporaryDirectory() as tmp:
+                dst = Path(tmp) / name
+                shutil.copy2(self.FIXTURE_DIR / name, dst)
+                before_id = identity(str(dst))
+                before_bytes_sha = kjg.digest(kjg.protected_read(str(dst)))
+
+                plan = kl.build_plan("reduce", "create", [str(dst)], {"kind": "reduce", "grid": 1000})
+                entry = plan["entries"][0]
+                self.assertEqual(entry["status"], "change")
+                self.assertEqual(entry["preservation_class"], "Partial")
+                self.assertTrue(entry.get("samsung_mcc_removed"))
+                self.assertTrue(any("MCC_Data" in w for w in entry["warnings"]))
+
+                kl.execute_location(
+                    plan,
+                    cancelled=lambda: False,
+                    progress=lambda *a: None,
+                    finished=lambda *a: None,
+                )
+
+                out_path = Path(entry["target"])
+                self.assertTrue(out_path.exists())
+                out_data = kjg.protected_read(str(out_path))
+                out_end, _ = kjg.scan(out_data)
+                suffix = sef.descriptive_sef_suffix(
+                    out_data, jpeg_end=out_end, allow_mcc_removed=True
+                )
+                self.assertEqual(len(suffix), 112)
+                inv = sef.inspect_sef(out_data, jpeg_end=out_end)
+                self.assertEqual(
+                    {(c.tag, c.name) for c in inv.components},
+                    {(0x0A01, "Image_UTC_Data"), (0x0C61, "Camera_Capture_Mode_Info")},
+                )
+                with self.assertRaises(sef.SEFError):
+                    sef.descriptive_sef_suffix(out_data, jpeg_end=out_end)
+
+                et = json.loads(subprocess.check_output(
+                    ["exiftool", "-j", "-G1:4", "-a", "-Samsung:all", "-Warning", "-Error", str(out_path)],
+                    timeout=10,
+                ))[0]
+                self.assertNotIn("Samsung:MCCData", et)
+                self.assertIn("Samsung:TimeStamp", et)
+                self.assertNotIn("Warning", et)
+                self.assertNotIn("Error", et)
+
+                # Original untouched.
+                self.assertEqual(identity(str(dst)), before_id)
+                self.assertEqual(kjg.digest(kjg.protected_read(str(dst))), before_bytes_sha)
+
+                # GPS apply keeps 143 B SEF intact without flagging MCC removal.
+                apply_plan = kl.build_plan(
+                    "apply", "create", [str(dst)],
+                    {"kind": "apply", "method": "manual", "latitude": "37.7749", "longitude": "-122.4194"},
+                )
+                ae = apply_plan["entries"][0]
+                self.assertEqual(ae["status"], "change")
+                self.assertEqual(ae["preservation_class"], "Ready")
+                self.assertFalse(ae.get("samsung_mcc_removed"))
+
+    def test_samsung_gps_apply_preserves_full_attributes_and_accepts_reduced_112b_sef(self):
+        import json
+        import os
+        import shutil
+        import subprocess
+        import kim_jpeg_gainmap as kjg
+        import kim_location as kl
+        import kim_samsung_sef as sef
+
+        fixtures = ("20250712_162247.jpg", "20250822_110600.jpg")
+        if not all((self.FIXTURE_DIR / name).exists() for name in fixtures):
+            self.skipTest("Samsung camera fixtures not present")
+
+        def full_stat(path: Path):
+            st = path.lstat()
+            return (
+                st.st_ino,
+                st.st_size,
+                st.st_atime_ns,
+                st.st_mtime_ns,
+                st.st_ctime_ns,
+                kjg.digest(kjg.protected_read(str(path))),
+            )
+
+        for name in fixtures:
+            with self.subTest(fixture=name), tempfile.TemporaryDirectory() as tmp:
+                dst = Path(tmp) / name
+                shutil.copyfile(self.FIXTURE_DIR / name, dst)
+                st = dst.stat()
+                # Force old atime so any non-O_NOATIME read under relatime bumps it.
+                os.utime(dst, ns=(st.st_mtime_ns - 86_400_000_000_000, st.st_mtime_ns))
+                before = full_stat(dst)
+
+                # 1. GPS Apply on original 143 B Samsung JPEG retains MCCData and preserves source attributes.
+                apply_plan = kl.build_plan(
+                    "apply", "create", [str(dst)],
+                    {"kind": "apply", "method": "manual", "latitude": "37.7749", "longitude": "-122.4194"},
+                )
+                self.assertEqual(apply_plan["entries"][0]["status"], "change")
+                self.assertEqual(apply_plan["entries"][0]["preservation_class"], "Ready")
+                kl.execute_location(
+                    apply_plan,
+                    cancelled=lambda: False,
+                    progress=lambda *a: None,
+                    finished=lambda *a: None,
+                )
+                apply_out = Path(apply_plan["entries"][0]["target"])
+                self.assertTrue(apply_out.exists())
+                apply_data = kjg.protected_read(str(apply_out))
+                apply_end, _ = kjg.scan(apply_data)
+                self.assertEqual(
+                    len(sef.descriptive_sef_suffix(apply_data, jpeg_end=apply_end)), 143
+                )
+                self.assertEqual(full_stat(dst), before)
+
+                # 2. Reduce -> 112 B Samsung derivative (no MCCData).
+                reduce_plan = kl.build_plan(
+                    "reduce", "create", [str(dst)], {"kind": "reduce", "grid": 1000}
+                )
+                kl.execute_location(
+                    reduce_plan,
+                    cancelled=lambda: False,
+                    progress=lambda *a: None,
+                    finished=lambda *a: None,
+                )
+                reduced = Path(reduce_plan["entries"][0]["target"])
+                self.assertTrue(reduced.exists())
+                self.assertEqual(full_stat(dst), before)
+
+                # 3. Subsequent GPS Apply on the 112 B reduced derivative succeeds and preserves 112 B SEF.
+                rst = reduced.stat()
+                os.utime(reduced, ns=(rst.st_mtime_ns - 86_400_000_000_000, rst.st_mtime_ns))
+                reduced_before = full_stat(reduced)
+                reapply_plan = kl.build_plan(
+                    "apply", "create", [str(reduced)],
+                    {"kind": "apply", "method": "manual", "latitude": "37.7749", "longitude": "-122.4194"},
+                )
+                self.assertEqual(reapply_plan["entries"][0]["status"], "change")
+                self.assertEqual(reapply_plan["entries"][0]["preservation_class"], "Ready")
+                self.assertFalse(reapply_plan["entries"][0].get("samsung_mcc_removed"))
+                kl.execute_location(
+                    reapply_plan,
+                    cancelled=lambda: False,
+                    progress=lambda *a: None,
+                    finished=lambda *a: None,
+                )
+                reapply_out = Path(reapply_plan["entries"][0]["target"])
+                self.assertTrue(reapply_out.exists())
+                reapply_data = kjg.protected_read(str(reapply_out))
+                reapply_end, _ = kjg.scan(reapply_data)
+                self.assertEqual(
+                    len(sef.descriptive_sef_suffix(reapply_data, jpeg_end=reapply_end, allow_mcc_removed=True)),
+                    112,
+                )
+                et = json.loads(subprocess.check_output(
+                    ["exiftool", "-j", "-G1:4", "-a", "-Samsung:all", "-Warning", "-Error", str(reapply_out)],
+                    timeout=10,
+                ))[0]
+                self.assertNotIn("Samsung:MCCData", et)
+                self.assertIn("Samsung:TimeStamp", et)
+                self.assertNotIn("Warning", et)
+                self.assertNotIn("Error", et)
+                self.assertEqual(full_stat(reduced), reduced_before)

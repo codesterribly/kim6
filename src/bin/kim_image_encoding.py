@@ -13,6 +13,8 @@ import subprocess
 import sys
 from types import MappingProxyType
 
+from kim_process import trace_count, trace_span
+
 
 _CODER = re.compile(r"[A-Za-z0-9][A-Za-z0-9_+-]*\*?")
 _MODE = re.compile(r"[r-][w-][+-]")
@@ -1817,6 +1819,7 @@ def _inspect_protected_jxl_header(source, expected_identity, timeout):
             if cached is not None:
                 _JXL_OBSERVATIONS.move_to_end(stamp)
 
+        trace_count("cache.jxl_header.miss" if cached is None else "cache.jxl_header.hit")
         if cached is not None:
             if _descriptor_stamp(fd) != stamp:
                 raise ValueError("JPEG XL source changed during header inspection")
@@ -2635,6 +2638,7 @@ def encode_staged_conversion(
         )
 
 
+@trace_span("output.verification", detail=False)
 def verify_encoded_still_image(
     stage_path,
     expected_coder,
@@ -3124,6 +3128,7 @@ def inspect_image_descriptor(
         if observed is not None:
             _IMAGE_OBSERVATIONS.move_to_end(expected)
 
+    trace_count("cache.header.miss" if observed is None else "cache.header.hit")
     if observed is None:
         result = _decode_image_descriptor(
             fd,
@@ -3191,6 +3196,7 @@ def inspect_image_descriptor(
                     > _IMAGE_OBSERVATION_LIMIT
                 ):
                     _IMAGE_OBSERVATIONS.popitem(last=False)
+                    trace_count("cache.header.eviction")
 
     checkpoint()
 
@@ -3967,6 +3973,7 @@ def verify_opaque_webp_output(
         raise ValueError("WebP changed expected opaque samples.")
 
 
+@trace_span("output.verification", detail=False)
 def verify_webp_samples(source, identity, output, mode, quality, *, timeout=180):
     """Verify the reviewed WebP bitstream and exact promised samples."""
     from kim_process import source_token
@@ -5089,6 +5096,7 @@ def admit_conversion_plan(plan):
     return categories
 
 
+@trace_span("output.verification", detail=False)
 def _verify_encoded_frames(
     stage_path,
     expected_format,
@@ -7827,6 +7835,7 @@ def _make_validated_approval(
     )
 
 
+@trace_span("approval.validation", detail=False)
 def verify_image_approval_against_request(plan, expected_request):
     """Independently verify an approved plan against the authoritative request.
 

@@ -7,6 +7,8 @@ from dataclasses import dataclass, field
 import os
 from pathlib import Path
 
+from kim_process import run_observed, spawn_observed, trace_clock, trace_interval, trace_milestone
+
 
 @dataclass
 class JobStatus:
@@ -391,7 +393,7 @@ def send_completion_notification(action, message):
     if executable is None:
         return False
 
-    result = subprocess.run(
+    result = run_observed(
         [
             executable,
             '--app-name=KIMng',
@@ -1032,7 +1034,16 @@ def run_progress_worker(dialog, worker, *, request_cancel=None):
     if request_cancel is None:
         request_cancel = worker.requestInterruption
 
-    dialog.canceled.connect(request_cancel)
+    cancelled_at = None
+
+    def cancel():
+        nonlocal cancelled_at
+        if cancelled_at is None:
+            cancelled_at = trace_clock()
+            trace_milestone("cancel.requested")
+        request_cancel()
+
+    dialog.canceled.connect(cancel)
     worker.finished.connect(dialog.complete)
 
     worker.start()
@@ -1041,6 +1052,9 @@ def run_progress_worker(dialog, worker, *, request_cancel=None):
         dialog.exec()
     finally:
         if worker.isRunning():
+            if cancelled_at is None:
+                cancelled_at = trace_clock()
+                trace_milestone("cancel.requested")
             worker.requestInterruption()
 
             while worker.isRunning():
@@ -1048,6 +1062,7 @@ def run_progress_worker(dialog, worker, *, request_cancel=None):
                 worker.wait(50)
 
         worker.wait()
+        trace_interval("cancel.worker_settlement", cancelled_at)
 
 
 
@@ -1699,13 +1714,12 @@ def batch_result_dialog(result, *, decision=None, outputs=()):
         reveal.setIcon(QIcon.fromTheme('folder-open'))
 
         def reveal_outputs():
-            import subprocess
             from pathlib import Path
             from PySide6.QtWidgets import QMessageBox
 
             try:
                 if len(outputs) == 1:
-                    subprocess.Popen([
+                    spawn_observed([
                         'dolphin', '--select',
                         str(outputs[0]),
                     ])
@@ -1715,7 +1729,7 @@ def batch_result_dialog(result, *, decision=None, outputs=()):
                         for output in outputs
                     )
 
-                    subprocess.Popen([
+                    spawn_observed([
                         'dolphin', *directories,
                     ])
             except OSError as exc:

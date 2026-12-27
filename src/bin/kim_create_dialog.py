@@ -22,7 +22,7 @@ from kim_photo_selection import (
 )
 from kim_photo_selection import start_thumbnail_worker
 from kim_destination import logical_absolute, physical_target_key
-from kim_process import descriptor_identity, identity, inspection_path
+from kim_process import descriptor_identity, identity, inspection_path, trace_milestone, trace_span
 
 from PySide6.QtWidgets import (
     QComboBox,
@@ -999,6 +999,7 @@ class InventoryAdmissionWorker(QThread):
 
         return not self.isInterruptionRequested()
 
+    @trace_span("admission.selection")
     def run(self):
         def source_key(path):
             info = os.stat(path)
@@ -1813,6 +1814,7 @@ class OrderedImages(QWidget):
             return
 
 
+    @trace_span("preview.creation.deliver", detail=False)
     def receive_large_preview(self, path, image, stamp):
         if (
             self.stopped
@@ -1857,6 +1859,7 @@ class OrderedImages(QWidget):
             )
         else:
             self.preview_images[path] = image
+            trace_milestone("gui.first_preview_ready")
             self.preview_images.move_to_end(path)
 
             self.preview_cache_sizes[path] = QSize(
@@ -2922,11 +2925,16 @@ class OrderedImageDialog(QDialog):
                         path: self.ordered.states[path][2]["stamp"]
                         for path in paths
                     }
+                    geometry_observations = {
+                        path: self.ordered.states[path][2]
+                        for path in paths
+                    }
 
                     reviewed_plan = freeze_composition(
                         paths,
                         candidate,
                         observations=observations,
+                        geometry_observations=geometry_observations,
                     )
 
                     if directory_output:
@@ -2942,7 +2950,9 @@ class OrderedImageDialog(QDialog):
                     verify_composition(reviewed_plan)
 
                 status.clear()
-                apply.setEnabled(True)
+                from kim_review_ui import set_review_actionable
+
+                set_review_actionable(apply, True)
                 return str(candidate)
             except (OSError, ValueError) as exc:
                 status.setText(str(exc))

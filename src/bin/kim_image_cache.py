@@ -254,5 +254,6 @@ class OriginalImageCache:
     def clear(self):
         with self._lock:
             self._generation += 1
+            _trace_count("cache.original.invalidation", len(self._entries))
             self._entries.clear()
             self._used_bytes = 0

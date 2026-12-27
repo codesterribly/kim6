@@ -31,6 +31,7 @@ from kim_diagnostics import (
     show_action_error,
 )
 from kim_compress_artifact import ArtifactCache, CompressionOptions
+from kim_process import trace_clock, trace_interval
 from kim_compress_core import (
     CompressionBatchResult,
     CompressionItemResult,
@@ -477,6 +478,7 @@ def run_compression_workflow(argv: list[str] | tuple[str, ...]) -> int:
 
 
 
+    selection_started = trace_clock() if request.interactive else None
     try:
         if request.interactive:
             all_files = []
@@ -498,7 +500,8 @@ def run_compression_workflow(argv: list[str] | tuple[str, ...]) -> int:
     except (OSError, ValueError) as exc:
         _show_error(tr("KIMng – Compress"), str(exc))
         return 1
-
+    finally:
+        trace_interval("admission.selection", selection_started, detail=False)
 
     if not all_files:
         return 0

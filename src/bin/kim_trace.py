@@ -18,12 +18,14 @@ import time
 from kim_settings_file import (
     execution_tracing_enabled,
     execution_trace_origin,
+    execution_trace_launch,
 )
 
 ENABLED = execution_tracing_enabled()
 
 # Bound detailed events independently of complete aggregate counts.
-MAX_EVENTS = 20000
+MAX_EVENTS = 2048
+MAX_EVENTS_PER_GROUP = 64
 MAX_REPORTS = 50
 _REPORT_FILES = frozenset({
     "report.json", "report.txt", "timeline.json",
@@ -163,20 +165,44 @@ _stage = contextvars.ContextVar(
     default="Unclassified",
 )
 
-_start_ns = execution_trace_origin()
-if _start_ns is None:
-    _start_ns = time.perf_counter_ns()
+_activation_ns = execution_trace_origin() or time.perf_counter_ns()
+_launch_ns = execution_trace_launch()
+_start_ns = _launch_ns[0] if _launch_ns else _activation_ns
 _lock = threading.Lock()
 _events = []
 _totals = {}
+_launches = {}
 _dropped = 0
 _flushed = False
 _stage_intervals = {}
 _stage_totals = {}
 _span_totals = {}
 _counters = {}
+_milestones = set()
 
 _SPANS = frozenset({
+    "metadata.embedded_fields",
+    "review.plan",
+    "review.convert.settings_replan",
+    "review.compression.prepare",
+    "review.compression.rows",
+    "review.validation",
+    "approval.validation",
+    "preview.prepare",
+    "preview.creation.deliver",
+    "output.verification",
+    "output.publication",
+    "cancel.requested",
+    "cancel.worker_settlement",
+    "cleanup.subprocess_abort",
+    "cleanup.stage",
+    "cleanup.metadata_backend",
+    "startup.dispatch_to_handoff",
+    "startup.handoff_to_activation",
+    "admission.dependencies",
+    "admission.selection",
+    "gui.first_preview_ready",
+    "gui.first_review_actionable",
     "metadata.persistent.start",
     "metadata.persistent.read",
     "inspection.worker",
@@ -189,6 +215,19 @@ _SPANS = frozenset({
 })
 
 _COUNTERS = frozenset({
+    "cache.original.invalidation",
+    "cache.header.hit",
+    "cache.header.miss",
+    "cache.header.eviction",
+    "cache.jxl_header.hit",
+    "cache.jxl_header.miss",
+    "cache.convert_plan.hit",
+    "cache.convert_plan.miss",
+    "cache.convert_plan.invalidation",
+    "cache.convert_disclosure.hit",
+    "cache.convert_disclosure.miss",
+    "cache.compression_inspection.hit",
+    "cache.compression_inspection.miss",
     "cache.original.hit",
     "cache.original.miss",
     "cache.original.eviction",
@@ -292,14 +331,14 @@ def _record_stage(category, duration):
 
 
 def count_event(name, amount=1):
-    if not ENABLED or name not in _COUNTERS:
+    if not ENABLED or name not in _COUNTERS or type(amount) is not int or amount < 0:
         return
 
     with _lock:
         _counters[name] = _counters.get(name, 0) + amount
 
 
-def timed_span(name):
+def timed_span(name, *, detail=True):
     """Measure an allowlisted internal operation, without arguments."""
     def decorate(function):
         if not ENABLED:
@@ -321,23 +360,36 @@ def timed_span(name):
                 outcome = "failed"
                 raise
             finally:
-                _finish_span(name, started, outcome)
+                _finish_span(name, started, outcome, detail=detail)
 
         return measured
 
     return decorate
 
 
-def record_interval(name, started):
+def record_interval(name, started, *, detail=True):
     """Record an explicitly measured, allowlisted lifecycle interval."""
-    if ENABLED and name in _SPANS:
-        _finish_span(name, started, "completed")
+    if ENABLED and started is not None and name in _SPANS:
+        _finish_span(name, started, "completed", detail=detail)
 
 
-def _finish_span(name, started, outcome):
+def milestone(name):
+    """Record the first actual readiness transition for this invocation."""
+    if not ENABLED or name not in _SPANS:
+        return
+    with _lock:
+        if name in _milestones:
+            return
+        _milestones.add(name)
+    _finish_span(name, _activation_ns, "completed")
+
+
+def _finish_span(name, started, outcome, ended=None, *, detail=True):
     global _dropped
 
-    duration = max(0, time.perf_counter_ns() - started)
+    if ended is None:
+        ended = time.perf_counter_ns()
+    duration = max(0, ended - started)
     key = (name, outcome)
 
     with _lock:
@@ -351,7 +403,9 @@ def _finish_span(name, started, outcome):
             max(maximum, duration),
         )
 
-        if len(_events) < MAX_EVENTS:
+        if not detail:
+            return
+        if count < MAX_EVENTS_PER_GROUP and len(_events) < MAX_EVENTS:
             _events.append({
                 "name": name,
                 "cat": "Internal operations",
@@ -366,22 +420,30 @@ def _finish_span(name, started, outcome):
             _dropped += 1
 
 
-def begin_process(args):
-    if not ENABLED:
-        return None
-
+def _tool_label(args):
     try:
         executable = os.path.basename(os.fsdecode(args[0]))
     except (IndexError, TypeError, ValueError):
         executable = "other"
 
-    if executable not in _TOOLS:
-        executable = "other"
+    return executable if executable in _TOOLS else "other"
+
+
+def process_launched(args):
+    if ENABLED:
+        key = (_stage.get(), _tool_label(args))
+        with _lock:
+            _launches[key] = _launches.get(key, 0) + 1
+
+
+def begin_process(args):
+    if not ENABLED:
+        return None
 
     return (
         time.perf_counter_ns(),
         _stage.get(),
-        executable,
+        _tool_label(args),
         threading.get_ident(),
     )
 
@@ -411,7 +473,7 @@ def end_process(token, outcome="completed"):
             max(maximum, duration),
         )
 
-        if len(_events) < MAX_EVENTS:
+        if count < MAX_EVENTS_PER_GROUP and len(_events) < MAX_EVENTS:
             _events.append({
                 "name": executable,
                 "cat": stage,
@@ -634,6 +696,10 @@ def snapshot():
         counters = dict(_counters)
 
         stages = dict(_stage_totals)
+        launches = [
+            {"stage": stage, "executable": tool, "count": count}
+            for (stage, tool), count in sorted(_launches.items())
+        ]
 
         # Open intervals are deliberately excluded: a stage
         # notification alone does not establish when work ended.
@@ -660,19 +726,23 @@ def snapshot():
             in sorted(stages.items())
         ]
 
+    attempts = sum(row["count"] for row in aggregates)
     own = resource.getrusage(resource.RUSAGE_SELF)
     children = resource.getrusage(resource.RUSAGE_CHILDREN)
 
     return {
         "schema": 1,
         "application": application_name(),
+        "elapsed_origin": "dispatcher" if _launch_ns else "python_activation",
+        "gui_milestone_origin": "python_activation",
         "pid": os.getpid(),
         "elapsed_seconds": (
             time.perf_counter_ns() - _start_ns
         ) / 1e9,
-        "subprocess_count": sum(
-            row["count"] for row in aggregates
-        ),
+        "subprocess_count": attempts,
+        "subprocess_attempts": attempts,
+        "subprocess_launches": sum(row["count"] for row in launches),
+        "subprocess_launches_by_stage": launches,
         "subprocess_cumulative_seconds": sum(
             row["total_seconds"] for row in aggregates
         ),
@@ -691,10 +761,10 @@ def snapshot():
         "traceEvents": events,
         "dropped_detail_events": dropped,
         "coverage": (
-            "Completed calls through instrumented "
-            "kim_process subprocess boundaries. "
-            "Includes overlapping subprocess time; "
-            "does not measure exclusive application CPU time."
+            "Counts cover instrumented process attempts and successful launches. "
+            "Uninstrumented children and delegates are outside coverage. "
+            "Durations are inclusive and can overlap. Persistent and detached "
+            "children contribute launch time, not their full lifetime."
         ),
     }
 
@@ -731,9 +801,10 @@ def summary(document):
         "KIMng execution trace",
         "Application: " + document["application"],
         "",
-        f"Elapsed: {document['elapsed_seconds']:.3f} s",
-        f"Subprocesses: {document['subprocess_count']}",
-        "Cumulative subprocess time: "
+        f"Elapsed wall time ({document['elapsed_origin']}): {document['elapsed_seconds']:.3f} s",
+        f"Subprocess attempts: {document['subprocess_attempts']}",
+        f"Successful launches: {document['subprocess_launches']}",
+        "Cumulative subprocess attempt time: "
         f"{document['subprocess_cumulative_seconds']:.3f} s",
         "",
         "Stage / executable / outcome / calls / total / max",
@@ -754,6 +825,7 @@ def summary(document):
     lines += [
         "",
         "Internal operations (inclusive durations)",
+        "GUI milestones are relative to Python activation.",
     ]
 
     for row in document["internal_spans"]:
@@ -882,4 +954,8 @@ def _shutdown():
 
 
 if ENABLED:
+    if _launch_ns:
+        dispatch, handoff = _launch_ns
+        _finish_span("startup.dispatch_to_handoff", dispatch, "completed", handoff)
+        _finish_span("startup.handoff_to_activation", handoff, "completed", _activation_ns)
     atexit.register(_shutdown)

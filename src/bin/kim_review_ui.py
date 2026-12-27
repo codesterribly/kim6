@@ -9,7 +9,21 @@ from pathlib import Path
 
 from kim_destination import validate_shared_directory
 from kim_dialog_buttons import style_button, style_button_box
-from kim_process import identity
+from kim_process import identity, trace_milestone, trace_span
+from kim_settings_file import execution_tracing_enabled
+
+_TRACE_GUI_MILESTONES = execution_tracing_enabled()
+
+
+def set_review_actionable(button, actionable):
+    """Record the same transition that enables a qualified Review Apply."""
+    button.setEnabled(actionable)
+    if _TRACE_GUI_MILESTONES and actionable:
+        if button.isVisible() and button.isEnabled():
+            trace_milestone("gui.first_review_actionable")
+        else:
+            # The observer handles buttons qualified before their dialog shows.
+            button.setProperty("_kimng_review_apply", True)
 
 
 def style_read_only_field(field):
@@ -1678,6 +1692,7 @@ class ReviewPreviewTask(QThread):
             Qt.ConnectionType.QueuedConnection,
         )
 
+    @trace_span("preview.prepare", detail=False)
     def run(self):
         from kim_process import (
             checkpoint,

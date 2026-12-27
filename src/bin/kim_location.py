@@ -792,7 +792,30 @@ def safe_format(path, raw):
     return fmt
 
 
-def removal_args(info, reduce=False):
+def _is_samsung_mcc_key(key):
+    group, name = tag_parts(key)
+    return group == 'Samsung' and name == 'MCCData'
+
+
+def _qualifies_samsung_mcc_removal(path, expected_identity):
+    """Return True only for a strictly qualified 143-byte descriptive SEF JPEG."""
+    if Path(path).suffix.lower() not in ('.jpg', '.jpeg', '.jpe'):
+        return False
+    if identity(path) != expected_identity:
+        raise ValueError('Source changed before Samsung SEF inspection')
+    from kim_metadata_execution import jpeg_preservation_data
+    from kim_samsung_sef import SEFError, qualify_descriptive_sef_data
+
+    try:
+        suffix = qualify_descriptive_sef_data(jpeg_preservation_data(path))
+    except (SEFError, OSError, ValueError):
+        return False
+    if identity(path) != expected_identity:
+        raise ValueError('Source changed during Samsung SEF inspection')
+    return bool(suffix)
+
+
+def removal_args(info, reduce=False, *, allow_samsung_mcc=False):
     """Only established writable families are cleared; unknown precise stores block."""
     args = list(GPS_CLEAR) + list(GPS_EXT_CLEAR); removed = []
     for key in info['fields']:
@@ -817,6 +840,9 @@ def removal_args(info, reduce=False):
                 removed.append(key); continue
             raise ValueError('Recognized precise location cannot safely be reconciled: ' + key)
         if reduce:
+            if allow_samsung_mcc and _is_samsung_mcc_key(key):
+                removed.append(key)
+                continue
             if group not in ('IPTC', 'XMP-photoshop', 'XMP-iptcCore', 'XMP-iptcExt') or place_base(name) not in PLACE_NAMES:
                 raise ValueError('Recognized place field cannot safely be removed: ' + key)
             args.append('-' + group + ':' + place_base(name) + '='); removed.append(key)
@@ -1163,7 +1189,18 @@ def build_plan(kind, policy, files, config, seeds=None, progress=lambda *_: None
                     entry['status'] = 'skip'; entry['rows'] = [[Path(path).name, 'Reference image', display_position(info['position']), 'Preserve reference unchanged', 'Skipped reference']]
                     finish_entry(entry, path, 'overwrite'); plan['entries'].append(entry); continue
                 safe_format(path, raw)
-                args, removed = removal_args(info, kind == 'reduce')
+                allow_samsung_mcc = (
+                    kind == 'reduce'
+                    and any(_is_samsung_mcc_key(k) for k in info['fields'])
+                    and _qualifies_samsung_mcc_removal(path, entry['identity'])
+                )
+                args, removed = removal_args(
+                    info, kind == 'reduce',
+                    allow_samsung_mcc=allow_samsung_mcc,
+                )
+                samsung_mcc_removed = allow_samsung_mcc and any(
+                    _is_samsung_mcc_key(k) for k in removed
+                )
                 altitude = direction = altitude_ref = None; direction_ref = 'T'
                 if kind == 'apply':
                     location_input = drafts[path] if individual else config
@@ -1252,6 +1289,13 @@ def build_plan(kind, policy, files, config, seeds=None, progress=lambda *_: None
                 entry['rows'].extend(changes['rows'])
                 entry['removed_fields'] = changes['removed_fields']
                 entry['warnings'].extend(changes['warnings'])
+                if samsung_mcc_removed:
+                    entry['samsung_mcc_removed'] = True
+                    entry['warnings'].append(
+                        'Samsung carrier country code (MCC_Data, 0x0AA1) will be removed '
+                        'from the SEF trailer; Image_UTC_Data and Camera_Capture_Mode_Info '
+                        'are preserved.'
+                    )
                 if changes['noop']: entry['status'] = 'skip'
 
                 if (
@@ -1376,7 +1420,8 @@ def approval_digest(plan):
     frozen = {k: plan[k] for k in ('operation', 'policy', 'total', 'config', 'dependencies')}
     keys = ('source', 'identity', 'status', 'target', 'destination', 'publication',
             'args', 'approved_location', 'metadata_digest', 'removed_fields',
-            'match', 'c2pa_removed', 'warnings', 'preservation_class')
+            'match', 'c2pa_removed', 'samsung_mcc_removed',
+            'warnings', 'preservation_class')
     frozen['entries'] = [{k: entry[k] for k in keys if k in entry} for entry in plan['entries']]
     return hashlib.sha256(json.dumps(frozen, sort_keys=True).encode()).hexdigest()
 
@@ -1570,6 +1615,15 @@ def verify_output(plan, source, output, *, entry,
                     before.pop(key)
                     after.pop(key)
 
+    if entry.get('samsung_mcc_removed'):
+        for key in list(before):
+            if _is_samsung_mcc_key(key):
+                if key in after:
+                    raise ValueError(
+                        'Samsung MCC_Data remained after authorized removal: ' + key
+                    )
+                before.pop(key)
+
     if before != after: raise ValueError(
         'Unrelated descriptive, date, orientation or rights metadata changed during GPS staging'
     )
@@ -1742,9 +1796,14 @@ def execute_location(
                 )
 
             if coder == 'JPEG':
-                from kim_metadata_execution import normalize_staged_gps_mpf
+                if entry.get('samsung_mcc_removed'):
+                    from kim_metadata_execution import remove_staged_samsung_mcc
 
-                normalize_staged_gps_mpf(reference, output)
+                    remove_staged_samsung_mcc(reference, output)
+                else:
+                    from kim_metadata_execution import normalize_staged_gps_mpf
+
+                    normalize_staged_gps_mpf(reference, output)
 
             stage('Verifying approved GPS assignments')
 
@@ -1753,7 +1812,8 @@ def execute_location(
                 from kim_metadata_execution import JPEGMetadataVerification
 
                 jpeg_verification = JPEGMetadataVerification(
-                    reference, output, gps=True
+                    reference, output, gps=True,
+                    allow_mcc_removed=bool(entry.get('samsung_mcc_removed')),
                 )
                 jpeg_verification.verify_encoded()
 

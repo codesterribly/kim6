@@ -1070,3 +1070,151 @@ class CompressionSdrFallbackTests(unittest.TestCase):
                     any(s.marker == 0xE1 and kjg.payload(out_data, s).startswith(b'Exif\x00\x00') for s in segs)
                 )
                 self.assertEqual(source_signature(src), before[name])
+
+
+class PyWorker01RegressionTests(unittest.TestCase):
+    def _ensure_qapp(self):
+        from PySide6.QtWidgets import QApplication
+        return QApplication.instance() or QApplication([])
+
+    def test_source_headers_incremental_admission_cancel_pdf_and_isolation(self):
+        import tempfile
+        from unittest.mock import patch
+        import kim_action_dialog as kad
+        import kim_compress_core as kcc
+
+        self._ensure_qapp()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            files = []
+            for i in range(25):
+                p = root / f'img_{i:02d}.jpg'
+                p.write_bytes(b'\xff\xd8\xff\xd9')
+                files.append(str(p))
+
+            pdf = root / 'doc.pdf'
+            pdf.write_bytes(b'%PDF-1.4\n%%EOF\n')
+
+            # 1. Active cancellation after progress item 1 skips unvisited tail.
+            opened = [0]
+            cancelled = [False]
+            real_open = kcc.open_inspection_fd
+
+            def counting_open(path):
+                opened[0] += 1
+                return real_open(path)
+
+            worker = kad.SourceHeaders(files, None)
+
+            def on_prog(idx, _total, _path, _rec, _prob):
+                if idx >= 1:
+                    cancelled[0] = True
+
+            worker.compression_progress.connect(on_prog)
+            with patch.object(worker, 'isInterruptionRequested', side_effect=lambda: cancelled[0]), \
+                 patch.object(kcc, 'open_inspection_fd', side_effect=counting_open), \
+                 patch.object(kcc, 'check_compression_eligibility', return_value=('JPEG', 64, 64)):
+                worker.inspect_compression_sources()
+            self.assertEqual(opened[0], 1)
+
+            # 2. Ordering, PDF handling, source preservation, and per-file error isolation.
+            mixed = [files[0], str(pdf), files[1], files[2]]
+            before = {p: source_signature(Path(p)) for p in mixed}
+            emitted = []
+            worker2 = kad.SourceHeaders(mixed, None)
+            worker2.compression_progress.connect(lambda idx, total, path, rec, prob: emitted.append(path))
+
+            def fake_elig(p, *a, **kw):
+                if str(p) == files[1]:
+                    raise ValueError('Unsupported format')
+                return ('JPEG', 64, 32)
+
+            with patch.object(kcc, 'check_compression_eligibility', side_effect=fake_elig):
+                worker2.inspect_compression_sources()
+
+            self.assertIsNone(worker2.error)
+            self.assertEqual(emitted, mixed)
+            self.assertEqual(worker2.headers[str(pdf)], (None, None, 'PDF', None))
+            self.assertEqual(worker2.headers[files[0]], (64, 32, 'JPEG', None))
+            self.assertIn('Unsupported format', worker2.problems[files[1]])
+            for p in mixed:
+                self.assertEqual(source_signature(Path(p)), before[p])
+
+            # 3. Duplicate physical identity rejected.
+            dup = kad.SourceHeaders([files[0], files[0]], None)
+            with patch.object(kcc, 'check_compression_eligibility', return_value=('JPEG', 64, 32)):
+                dup.inspect_compression_sources()
+            self.assertIsNotNone(dup.error)
+            self.assertIn('more than once', dup.error)
+
+    def test_geometry_plan_bounded_parallel_ordering_isolation_and_cancel(self):
+        import subprocess
+        import tempfile
+        import threading
+        import time
+        from unittest.mock import patch
+        import kim_action_dialog as kad
+        import kim_image_encoding as kie
+        from kim_process import review_inspection_worker_count
+
+        self._ensure_qapp()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            files = []
+            headers = {}
+            for i in range(12):
+                p = root / f'ord_{i:02d}.jpg'
+                subprocess.run(['magick', '-size', '64x32', 'xc:#336699', str(p)], check=True, timeout=5)
+                files.append(str(p))
+                headers[str(p)] = (64, 32, 'JPEG', None)
+            missing = str(root / 'missing.jpg')
+            files.append(missing)
+            headers[missing] = (64, 32, 'JPEG', None)
+
+            max_workers = review_inspection_worker_count(len(files))
+            active = [0]
+            peak = [0]
+            lock = threading.Lock()
+            real_inspect = kie.inspect_resize_preservation
+
+            def spy_inspect(*args, **kwargs):
+                with lock:
+                    active[0] += 1
+                    peak[0] = max(peak[0], active[0])
+                try:
+                    time.sleep(0.02)
+                    return real_inspect(*args, **kwargs)
+                finally:
+                    with lock:
+                        active[0] -= 1
+
+            gp = kad.GeometryPlan(files, headers, '50%', None)
+            with patch.object(kie, 'inspect_resize_preservation', side_effect=spy_inspect):
+                gp.run()
+
+            self.assertIsNone(gp.error)
+            self.assertEqual([r[0] for r in gp.rows], files)
+            self.assertEqual(gp.rows[-1][5], 'Blocked')
+            self.assertTrue(all(r[5] == 'Ready' for r in gp.rows[:-1]))
+            self.assertGreater(peak[0], 1)
+            self.assertLessEqual(peak[0], max_workers)
+
+            # Active cancellation mid-inspection stops cleanly.
+            seen = [0]
+            cancelled = [False]
+            real_check = kie.inspect_resize_preservation
+
+            def cancel_on_second(*args, **kwargs):
+                with lock:
+                    seen[0] += 1
+                    if seen[0] >= 2:
+                        cancelled[0] = True
+                time.sleep(0.02)
+                return real_check(*args, **kwargs)
+
+            gp_cancel = kad.GeometryPlan(files, headers, '50%', None)
+            with patch.object(gp_cancel, 'isInterruptionRequested', side_effect=lambda: cancelled[0]), \
+                 patch.object(kie, 'inspect_resize_preservation', side_effect=cancel_on_second):
+                gp_cancel.run()
+            self.assertIsNone(gp_cancel.error)
+            self.assertLess(len(gp_cancel.rows), len(files))

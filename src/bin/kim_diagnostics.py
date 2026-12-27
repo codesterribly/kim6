@@ -209,6 +209,10 @@ def missing_action_dependencies(commands):
     ]
 
 
+from kim_process import trace_span
+
+
+@trace_span("admission.dependencies")
 def require_action_dependencies(commands):
     """Fail before processing when an essential executable is absent."""
     missing = missing_action_dependencies(commands)

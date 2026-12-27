@@ -593,13 +593,39 @@ def normalize_staged_gps_mpf(reference, output):
     return True
 
 
+def remove_staged_samsung_mcc(reference, output):
+    """Strip MCC_Data from a qualified descriptive SEF trailer after GPS staging."""
+    from kim_jpeg_gainmap import scan
+    from kim_samsung_sef import (
+        descriptive_sef_without_mcc,
+        restore_descriptive_sef,
+    )
+
+    source = jpeg_preservation_data(reference)
+    staged = jpeg_preservation_data(output)
+    orig_end, _ = scan(source)
+    staged_end, _ = scan(staged)
+
+    expected_suffix = descriptive_sef_without_mcc(source, jpeg_end=orig_end)
+    rebuilt = restore_descriptive_sef(
+        staged[:staged_end],
+        expected_suffix,
+        allow_mcc_removed=True,
+    )
+    if rebuilt == staged:
+        return False
+    Path(output).write_bytes(rebuilt)
+    return True
+
+
 class JPEGMetadataVerification:
     """Transaction-local verification of private staged JPEGs."""
 
     def __init__(self, before, after, *, descriptive_edits=None,
-                 gps=False):
+                 gps=False, allow_mcc_removed=False):
         self.descriptive_edits = descriptive_edits
         self.gps = gps
+        self.allow_mcc_removed = allow_mcc_removed
         self._xmp_observations = None
         self.mpf_relocations = {}
         self.before = Path(before)
@@ -647,7 +673,8 @@ class JPEGMetadataVerification:
             from kim_jpeg_descriptive import verify_gps
 
             self.mpf_relocations = verify_gps(
-                self.original, self.updated
+                self.original, self.updated,
+                allow_mcc_removed=self.allow_mcc_removed,
             )
         elif self.descriptive_edits is not None:
             from kim_jpeg_descriptive import verify

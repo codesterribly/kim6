@@ -422,7 +422,7 @@ _PERSISTENT_TAGS = (
 )
 
 
-from kim_process import trace_span as _trace_span, trace_count as _trace_count
+from kim_process import spawn_observed, trace_span as _trace_span, trace_count as _trace_count
 
 
 class _StagedMetadataReader:
@@ -440,7 +440,7 @@ class _StagedMetadataReader:
 
         checkpoint()
 
-        self.process = subprocess.Popen(
+        self.process = spawn_observed(
             ["exiftool", "-stay_open", "True", "-@", "-"],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
@@ -457,6 +457,7 @@ class _StagedMetadataReader:
             self.close()
             raise
 
+    @_trace_span("cleanup.metadata_backend", detail=False)
     def close(self):
         from kim_process import stop_owned_group
 
@@ -643,6 +644,7 @@ def staged_metadata_session():
             _staged_reader.reset(token)
 
 
+@_trace_span("metadata.embedded_fields", detail=False)
 def embedded_fields(path, tags, *, warnings=None, staged_output=False):
     """Read one embedded document from verified no-atime stdin."""
     from kim_process import open_inspection_fd

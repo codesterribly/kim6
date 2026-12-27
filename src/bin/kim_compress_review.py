@@ -32,7 +32,7 @@ from PySide6.QtWidgets import (
 from kim_compress_artifact import (
     CompressionOptions,
 )
-from kim_process import check_source
+from kim_process import check_source, trace_milestone
 from kim_preview import compression_review_records, verify_plan
 from kim_review_classification import FULL, PARTIAL
 from kim_review_ui import (
@@ -43,6 +43,7 @@ from kim_review_ui import (
     review_buttons,
     review_title,
     save_review_columns,
+    set_review_actionable,
 )
 
 
@@ -351,6 +352,7 @@ def run_compression_review(
                         check_source(Path(source), expected)
                         if image is not None and not image.isNull():
                             item.setIcon(_inventory_icon(image))
+                            trace_milestone("gui.first_preview_ready")
                     except (OSError, ValueError):
                         pass
         return True
@@ -485,7 +487,8 @@ def run_compression_review(
 
         summary.setText(message)
 
-        apply.setEnabled(
+        set_review_actionable(
+            apply,
             ready > 0
             and not blocked
             and not errors

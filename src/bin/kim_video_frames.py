@@ -473,7 +473,7 @@ def cli(arguments):
     observations = {}
 
     while True:
-        from kim_video_contactsheet import contact_probe
+        from kim_video_process import contact_probe
 
         inspected = inspect_video_batch(
             sources, contact_probe, observations, graphical

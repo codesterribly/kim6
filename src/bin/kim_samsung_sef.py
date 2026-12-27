@@ -149,11 +149,14 @@ def inspect_sef(data: bytes, *, jpeg_end: int) -> SEFInventory:
 
 
 
-def descriptive_sef_suffix(data, *, jpeg_end):
+def descriptive_sef_suffix(data, *, jpeg_end, allow_mcc_removed=False):
     """Return a strictly qualified descriptive-only Samsung trailer.
 
     This is not the Samsung HDR representation. No auxiliary
     image or video payload is permitted in the qualified layout.
+
+    When allow_mcc_removed is True, also accept the strictly qualified
+    two-record trailer produced by removing (0x0aa1, "MCC_Data").
     """
 
     inventory = inspect_sef(data, jpeg_end=jpeg_end)
@@ -163,27 +166,36 @@ def descriptive_sef_suffix(data, *, jpeg_end):
             "Unqualified descriptive SEF directory version."
         )
 
+    trailer_length = len(data) - jpeg_end
     if (
-        len(inventory.components) != 3
-        or inventory.directory_length != 48
+        len(inventory.components) == 3
+        and inventory.directory_length == 48
+        and trailer_length == 143
     ):
+        expected = {
+            (0x0a01, "Image_UTC_Data"):
+                rb"[0-9]{13}",
+            (0x0aa1, "MCC_Data"):
+                rb"[0-9]{3}",
+            (0x0c61, "Camera_Capture_Mode_Info"):
+                rb"1",
+        }
+    elif (
+        allow_mcc_removed
+        and len(inventory.components) == 2
+        and inventory.directory_length == 36
+        and trailer_length == 112
+    ):
+        expected = {
+            (0x0a01, "Image_UTC_Data"):
+                rb"[0-9]{13}",
+            (0x0c61, "Camera_Capture_Mode_Info"):
+                rb"1",
+        }
+    else:
         raise SEFError(
             "Unqualified descriptive SEF record inventory."
         )
-
-    if len(data) - jpeg_end != 143:
-        raise SEFError(
-            "Unqualified descriptive SEF trailer length."
-        )
-
-    expected = {
-        (0x0a01, "Image_UTC_Data"):
-            rb"[0-9]{13}",
-        (0x0aa1, "MCC_Data"):
-            rb"[0-9]{3}",
-        (0x0c61, "Camera_Capture_Mode_Info"):
-            rb"1",
-    }
 
     seen = set()
     cursor = jpeg_end
@@ -260,7 +272,63 @@ def descriptive_sef_suffix(data, *, jpeg_end):
     return data[jpeg_end:]
 
 
-def restore_descriptive_sef(primary, suffix):
+def descriptive_sef_without_mcc(data, *, jpeg_end):
+    """Rebuild a qualified 143-byte descriptive SEF trailer without MCC_Data.
+
+    Preserves Image_UTC_Data and Camera_Capture_Mode_Info verbatim and
+    independently verifies the resulting 112-byte, two-record trailer.
+    """
+    descriptive_sef_suffix(data, jpeg_end=jpeg_end)
+    inventory = inspect_sef(data, jpeg_end=jpeg_end)
+
+    kept = [
+        component
+        for component in sorted(
+            inventory.components,
+            key=lambda item: item.record_offset,
+        )
+        if (component.tag, component.name) != (0x0aa1, "MCC_Data")
+    ]
+
+    if len(kept) != 2:
+        raise SEFError("Unexpected descriptive SEF record count after MCC removal.")
+
+    body = bytearray()
+    entries = []
+    for component in kept:
+        start = len(body)
+        chunk = data[
+            component.record_offset:
+            component.record_offset + component.record_length
+        ]
+        body.extend(chunk)
+        entries.append((component.tag, start, len(chunk)))
+
+    directory_offset = len(body)
+    directory = bytearray(b"SEFH")
+    directory.extend(inventory.version.to_bytes(4, "little"))
+    directory.extend(len(entries).to_bytes(4, "little"))
+    for tag, start, length in entries:
+        directory.extend(b"\0\0")
+        directory.extend(tag.to_bytes(2, "little"))
+        directory.extend((directory_offset - start).to_bytes(4, "little"))
+        directory.extend(length.to_bytes(4, "little"))
+
+    suffix = (
+        bytes(body)
+        + bytes(directory)
+        + len(directory).to_bytes(4, "little")
+        + b"SEFT"
+    )
+    rebuilt = data[:jpeg_end] + suffix
+    if descriptive_sef_suffix(
+        rebuilt, jpeg_end=jpeg_end, allow_mcc_removed=True
+    ) != suffix:
+        raise SEFError("Descriptive SEF MCC removal verification failed.")
+    return suffix
+
+
+def restore_descriptive_sef(primary, suffix, *, allow_mcc_removed=False):
     """Reassemble a private JPEG derivative and validate its trailer."""
 
     from kim_jpeg_gainmap import scan
@@ -277,6 +345,7 @@ def restore_descriptive_sef(primary, suffix):
     if descriptive_sef_suffix(
         result,
         jpeg_end=end,
+        allow_mcc_removed=allow_mcc_removed,
     ) != suffix:
         raise SEFError(
             "Descriptive SEF reconstruction verification failed."
@@ -649,7 +718,9 @@ def rebuild_samsung_rotated_hdr(
     return assembled
 
 
-def qualify_descriptive_sef_data(data, *, end=None, segments=None):
+def qualify_descriptive_sef_data(
+    data, *, end=None, segments=None, allow_mcc_removed=False
+):
     """Qualify descriptive SEF using one authoritative JPEG inspection."""
 
     from kim_jpeg_gainmap import (
@@ -720,7 +791,9 @@ def qualify_descriptive_sef_data(data, *, end=None, segments=None):
                 "unqualified auxiliary references."
             )
 
-    return descriptive_sef_suffix(data, jpeg_end=end)
+    return descriptive_sef_suffix(
+        data, jpeg_end=end, allow_mcc_removed=allow_mcc_removed
+    )
 
 
 def qualified_descriptive_sef_suffix(source):

@@ -29,6 +29,7 @@ from kim_destination import (
 from kim_process import (
     PNG_SIGNATURE, checkpoint, identity, inspection_context, inspection_path,
     is_psd_header, png_review_features, run_process, webp_review_features,
+    trace_clock, trace_count, trace_interval, trace_milestone, trace_span,
 )
 
 
@@ -1059,6 +1060,8 @@ def conversion_plan(entry, config, registry, *, disclosure=None):
         and frames == 1 and not animated
     )
     reuse = reusable_disclosure and disclosure is not None
+    if reusable_disclosure:
+        trace_count("cache.convert_disclosure.hit" if reuse else "cache.convert_disclosure.miss")
     if reuse:
         auxiliary_warnings, metadata_warnings, groups, has_icc = disclosure
     else:
@@ -1522,7 +1525,11 @@ class ConversionInspectionPool:
         key = (entry["source"], tuple(entry["identity"]))
         cached = self.matching(key)
         if cached is not None and cached.context == self.context:
+            trace_count("cache.convert_plan.hit")
             return copy.deepcopy(cached.entry)
+        trace_count("cache.convert_plan.miss")
+        if cached is None and key[0] in self.cache:
+            trace_count("cache.convert_plan.invalidation")
 
         disclosure = cached.disclosure if cached else None
         if key in self.keys:
@@ -1556,6 +1563,7 @@ class ConversionInspectionPool:
         self.keys.clear()
 
 
+@trace_span("review.plan", detail=False)
 def build_plan(operation,policy,files,config=None,seeds=None,progress=lambda *_:None,cancelled=lambda:False,conversion_cache=None,entry_ready=None):
     from kim_process import ProcessCancelled
     from kim_settings_file import read_workflow_planning_preferences
@@ -1604,10 +1612,17 @@ def build_plan(operation,policy,files,config=None,seeds=None,progress=lambda *_:
             )
 
     inspection_pool = None
+    replan_started = None
 
     if operation == "convert":
         if conversion_cache is None:
             conversion_cache = {}
+
+        started = trace_clock()
+        if started is not None and any(
+            cached.context != conversion_context for cached in conversion_cache.values()
+        ):
+            replan_started = started
 
         inspection_pool = ConversionInspectionPool(
             files, config, registry, conversion_context,
@@ -1775,6 +1790,7 @@ def build_plan(operation,policy,files,config=None,seeds=None,progress=lambda *_:
     finally:
         if inspection_pool is not None:
             inspection_pool.close()
+        trace_interval("review.convert.settings_replan", replan_started, detail=False)
 
 
 def verify_dependencies(plan):
@@ -1835,6 +1851,7 @@ def _preservation_approval_digest(plan):
     ).hexdigest()
 
 
+@trace_span("review.validation", detail=False)
 def verify_plan(plan):
     if not plan['entries']: raise ValueError('No selected images.')
     verify_dependencies(plan)
@@ -2985,6 +3002,7 @@ def qt_classes():
                             item.setIcon(
                                 review_icon(image, skipped and not strip_review)
                             )
+                            trace_milestone("gui.first_preview_ready")
                         except (OSError, ValueError) as exc:
                             item.setToolTip(
                                 item.toolTip()
@@ -5449,7 +5467,9 @@ def qt_classes():
                 self.apply.setEnabled(False)
                 self.apply.setToolTip(str(exc))
             else:
-                self.apply.setEnabled(True)
+                from kim_review_ui import set_review_actionable
+
+                set_review_actionable(self.apply, True)
                 self.apply.setToolTip('')
 
         def accept(self):
@@ -5796,6 +5816,7 @@ def build_resize_records(
 
 
 
+@trace_span("review.compression.prepare", detail=False)
 def build_compression_plan(
     policy, destination, affix, position, settings, sources, *,
     expected_identities=None, previous_plan=None,
@@ -6071,6 +6092,7 @@ def build_compression_plan(
     )
 
 
+@trace_span("review.compression.rows", detail=False)
 def compression_review_records(plan):
     """Derive presentation records without a second plan format."""
     def _record(entry):

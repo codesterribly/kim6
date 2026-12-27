@@ -264,8 +264,7 @@ def frame_review(records, destination, contact_config=None, *,
                 )
                 contact_prefetch.update(None, {})
 
-        table.itemSelectionChanged.connect(update_contact_preview)
-        update_contact_preview()
+        # Start preview delivery after approval readiness is connected.
 
 
     ready = sum(r[5] == "Ready" for r in records)
@@ -347,6 +346,8 @@ def frame_review(records, destination, contact_config=None, *,
 
     if contact_preview is not None:
         contact_preview.changed.connect(preview_changed)
+        table.itemSelectionChanged.connect(update_contact_preview)
+        update_contact_preview()
 
     destination_controls.edited.connect(update_apply)
     destination_controls.validation_failed.connect(
@@ -403,7 +404,7 @@ def frame_options(
         QPushButton,
     )
 
-    from kim_video_contactsheet import contact_probe
+    from kim_video_process import contact_probe
 
     from kim_video_frames import timestamp_seconds
 

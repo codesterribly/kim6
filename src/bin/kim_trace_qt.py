@@ -4,7 +4,7 @@ import time
 
 from PySide6.QtCore import QObject, QEvent, QTimer
 
-from kim_trace import record_interval
+from kim_trace import milestone, record_interval
 from PySide6.QtWidgets import QWidget
 
 
@@ -58,6 +58,13 @@ class GuiTraceObserver(QObject):
 
         if not isinstance(watched, QWidget):
             return False
+
+        if (
+            kind == QEvent.Type.Show
+            and watched.property("_kimng_review_apply")
+            and watched.isEnabled()
+        ):
+            milestone("gui.first_review_actionable")
 
         if not watched.isWindow():
             return False

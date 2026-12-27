@@ -5,7 +5,7 @@ import shutil
 import subprocess
 import sys
 
-from kim_process import checkpoint, open_inspection_fd, run_process
+from kim_process import checkpoint, open_inspection_fd, run_process, trace_span
 
 
 def pdf_descriptor(fd):
@@ -24,6 +24,7 @@ def notify_selection(message, *, modal=False, error=False):
             pass
 
 
+@trace_span("admission.selection")
 def partition_images(paths, *, allow_directories=False):
     """Return original non-PDF operands and excluded count. Inspection errors propagate."""
     def stamp(st):

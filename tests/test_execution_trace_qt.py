@@ -11,6 +11,57 @@ import unittest
 
 class GuiTraceTests(unittest.TestCase):
 
+    def test_review_readiness_and_worker_settlement(self):
+        with tempfile.TemporaryDirectory() as directory:
+            subprocess.run(
+                [sys.executable, "-c", """
+import tempfile
+from pathlib import Path
+from PySide6.QtCore import QThread, QTimer, Signal
+from PySide6.QtWidgets import QApplication, QDialog, QPushButton, QVBoxLayout
+from kim_job import run_progress_worker
+from kim_process import private_stage_workspace
+from kim_review_ui import set_review_actionable
+from kim_settings_file import execution_trace_origin
+from kim_trace import snapshot
+from kim_trace_qt import install_gui_trace
+
+app = QApplication([])
+install_gui_trace(app, execution_trace_origin())
+
+class Dialog(QDialog):
+    canceled = Signal()
+
+    def complete(self):
+        self.accept()
+
+class Worker(QThread):
+    def run(self):
+        with tempfile.TemporaryDirectory() as root:
+            with private_stage_workspace(Path(root)):
+                while not self.isInterruptionRequested():
+                    self.msleep(1)
+
+dialog = Dialog()
+layout = QVBoxLayout(dialog)
+apply = QPushButton("Private; this text is never traced")
+layout.addWidget(apply)
+set_review_actionable(apply, True)
+assert "gui.first_review_actionable" not in {r["name"] for r in snapshot()["internal_spans"]}
+worker = Worker()
+QTimer.singleShot(100, dialog.canceled.emit)
+run_progress_worker(dialog, worker)
+report = snapshot()
+for name in ("gui.first_review_actionable", "gui.first_window_paint",
+             "cancel.requested", "cancel.worker_settlement", "cleanup.stage"):
+    assert name in {row["name"] for row in report["internal_spans"]}, report
+assert "Private;" not in str(report)
+"""],
+                env=dict(os.environ, KIMNG_TRACE="1", XDG_STATE_HOME=directory,
+                         QT_QPA_PLATFORM="offscreen"),
+                check=True, capture_output=True, timeout=15,
+            )
+
     def test_gui_lifecycle_and_privacy(self):
         with tempfile.TemporaryDirectory() as directory:
             env = dict(

@@ -86,7 +86,7 @@ def inspect_descriptive_thumbnail(data, end, segments, index):
     return Inspection(end, segments, "descriptive-thumbnail", index=index)
 
 
-def inspect(data, *, gps=False):
+def inspect(data, *, gps=False, allow_mcc_removed=False):
     end, segments = jpeg.scan(data)
     validate_image(data, segments)
     packet = jpeg.payload(data, jpeg.locate(data, segments, 0xe1, jpeg.XMP), jpeg.XMP)
@@ -95,7 +95,10 @@ def inspect(data, *, gps=False):
     mpf = jpeg.locate(data, segments, 0xe2, jpeg.MPF)
     iso = jpeg.locate(data, segments, 0xe2, jpeg.ISO)
     if end < len(data) and data.endswith(b'SEFT'):
-        qualify_descriptive_sef_data(data, end=end, segments=segments)
+        qualify_descriptive_sef_data(
+            data, end=end, segments=segments,
+            allow_mcc_removed=allow_mcc_removed or gps,
+        )
         return Inspection(end, segments, 'sef')
     if mpf and jpeg.locate(data, segments, 0xe6, b'GoPro\0DEVC'):
         jpeg.inspect_gopro_thumbnail_mpf(data)
@@ -271,15 +274,25 @@ def verify(before, after, edits):
     return original.kind == 'sef', relocations
 
 
-def verify_gps(before, after):
+def verify_gps(before, after, *, allow_mcc_removed=False):
     """Verify GPS-only JPEG container preservation independently."""
     original = inspect(before, gps=True)
-    updated = inspect(after, gps=True)
+    updated = inspect(after, gps=True, allow_mcc_removed=allow_mcc_removed)
 
-    if (
-        original.kind != updated.kind
-        or before[original.end:] != after[updated.end:]
-    ):
+    if original.kind != updated.kind:
+        raise ValueError("GPS staging changed JPEG auxiliary payloads.")
+
+    if allow_mcc_removed and original.kind == 'sef':
+        from kim_samsung_sef import descriptive_sef_without_mcc
+
+        expected_suffix = descriptive_sef_without_mcc(
+            before, jpeg_end=original.end
+        )
+        if after[updated.end:] != expected_suffix:
+            raise ValueError(
+                "GPS staging changed Samsung descriptive SEF payload unexpectedly."
+            )
+    elif before[original.end:] != after[updated.end:]:
         raise ValueError("GPS staging changed JPEG auxiliary payloads.")
 
     if original.layout and replace(

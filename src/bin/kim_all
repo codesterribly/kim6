@@ -28,6 +28,10 @@
 
 set -euo pipefail
 
+# Built-in timestamps also cover the saved opt-in preference. Python only
+# consumes them when tracing is active.
+export KIMNG_TRACE_DISPATCH_US="${EPOCHREALTIME/./}"
+
 PROG="kim_all"
 
 # Resolve resources relative to the installed dispatcher, not the caller's
@@ -314,7 +318,7 @@ Commands:
       Show About information or open the installed License and User Guide.
 
   trace ACTION [arguments...]
-      Enable private execution diagnostics for a dispatcher action.
+      Trace a dispatcher action or the dedicated convert or compress launcher.
       Reports are saved under the KIMng state directory on normal exit.
 
   help
@@ -333,12 +337,22 @@ main() {
   # Never inherit a stale PSD advisory cache from another invocation.
   unset KIM_PSD_CACHE
 
+  export KIMNG_TRACE_HANDOFF_US="${EPOCHREALTIME/./}"
+
   case "$cmd" in
     trace)
       [[ $# -ge 1 ]] || die "Usage: kim_all trace ACTION [arguments...]"
       [[ "$1" != trace ]] || die "Nested trace invocation is unsupported."
       export KIMNG_TRACE=1
-      main "$@"
+      case "$1" in
+        convert|compress)
+          local trace_action="$1"
+          shift
+          export KIMNG_TRACE_HANDOFF_US="${EPOCHREALTIME/./}"
+          python3 "$DISPATCHER_DIR/kim_${trace_action}.py" "$@"
+          ;;
+        *) main "$@" ;;
+      esac
       ;;
     --json)
       [[ $# -ge 1 ]] || die "Usage: kim_all --json <version|actions|doctor|config|capabilities|inspect|plan> [arguments...]"

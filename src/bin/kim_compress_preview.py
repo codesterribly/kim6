@@ -160,6 +160,8 @@ class PreviewCache:
             self._inspections[key] = inspected
 
     def inspect_source(self, source, expected):
+        from kim_process import trace_count
+
         """Reuse a successful preview inspection by verified identity."""
         source = Path(source)
         expected = tuple(expected)
@@ -169,6 +171,7 @@ class PreviewCache:
         key = (str(source.absolute()), expected)
 
         inspected = self._inspections.get(key)
+        trace_count("cache.compression_inspection.miss" if inspected is None else "cache.compression_inspection.hit")
 
         if inspected is None:
             with tempfile.TemporaryDirectory(
