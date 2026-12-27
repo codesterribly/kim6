@@ -167,10 +167,26 @@ def _prepare_strip(plan, entry, snapshot, output):
 
         write_exiftool(reference, output, assignments, removal=True)
 
+        samsung_mcc_removed = False
         if fmt == 'jpeg' and mode == 'gps' and not remove_ai:
-            from kim_metadata_execution import normalize_staged_gps_mpf
+            from kim_metadata_execution import (
+                jpeg_preservation_data,
+                normalize_staged_gps_mpf,
+                remove_staged_samsung_mcc,
+            )
+            from kim_samsung_sef import SEFError, qualify_descriptive_sef_data
 
-            normalize_staged_gps_mpf(reference, output)
+            try:
+                samsung_mcc_removed = bool(
+                    qualify_descriptive_sef_data(jpeg_preservation_data(reference))
+                )
+            except (SEFError, OSError, ValueError):
+                samsung_mcc_removed = False
+
+            if samsung_mcc_removed:
+                remove_staged_samsung_mcc(reference, output)
+            else:
+                normalize_staged_gps_mpf(reference, output)
 
         source_identity = source_token(snapshot.lstat())
         output_identity = source_token(output.lstat())
@@ -179,7 +195,8 @@ def _prepare_strip(plan, entry, snapshot, output):
             from kim_metadata_execution import JPEGMetadataVerification
 
             jpeg_verification = JPEGMetadataVerification(
-                reference, output, gps=True
+                reference, output, gps=True,
+                allow_mcc_removed=samsung_mcc_removed,
             )
             jpeg_verification.verify_encoded()
 
@@ -480,7 +497,7 @@ def run(args, *, force_create=False):
     if len(files) != len({tuple(identity(path)[:2]) for path in files}):
         raise ValueError('The same source was selected more than once.')
     settings = literal_settings({
-        'KIM_POLICY': 'prompt', 'KIM_NAME_AFFIX_POSITION': 'suffix',
+        'KIM_NAME_AFFIX_POSITION': 'suffix',
         'KIM_AFFIX_STRIPPED': 'stripped', 'KIM_AFFIX_GPS': 'gps',
         'KIM_AFFIX_AI': 'ai', 'KIM_AFFIX_COPYRIGHT': 'copyright',
     })
@@ -502,18 +519,17 @@ def run(args, *, force_create=False):
         create_only = open_settings
 
     policy = 'create'
-    if (
-        not force_create
-        and not create_only
-        and settings['KIM_POLICY'] != 'create'
-    ):
-        choices = ('Create separate images', 'Update selected originals')
-        value, accepted = QInputDialog.getItem(None, 'KIMng - ' + title, 'Save changes',
-                                               choices, editable=False)
-        if not accepted:
+    if not force_create and not create_only:
+        from kim_review_ui import choose_output_policy
+
+        policy = choose_output_policy(
+            'KIMng - ' + title,
+            'Save metadata changes',
+            create_label='Create separate images',
+            overwrite_label='Update selected originals (confirmation required)',
+        )
+        if policy is None:
             return 130
-        if value == choices[1]:
-            policy = 'overwrite'
 
     if policy == 'create':
         from kim_destination import initial_derivative_destination

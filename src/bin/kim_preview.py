@@ -1293,9 +1293,8 @@ def build_recipe_review(
                 row.format == 'jpeg'
                 and row.properties.get('source_format') != 'jpeg'
             ):
-                from kim_recipe_image import (
-                    run, magick_input
-                )
+                from kim_image_encoding import magick_input
+                from kim_recipe_image import run
 
                 try:
                     opaque = run([

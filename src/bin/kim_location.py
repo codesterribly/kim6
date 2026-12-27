@@ -163,8 +163,15 @@ def opaque_makernotes_digest(path, expected):
 
     if any(
         not line.startswith('Warning:')
-        or diagnostic_text(line, ('-',))
-        != '[minor] Unrecognized MakerNotes'
+        or not (
+            diagnostic_text(line, ('-',)) == '[minor] Unrecognized MakerNotes'
+            or (
+                diagnostic_text(line, ('-',)).startswith(
+                    '[minor] Possibly incorrect maker notes offsets'
+                )
+                and _qualifies_dji_gps_apply(path, expected)
+            )
+        )
         for line in diagnostics
     ):
         raise ValueError(
@@ -213,8 +220,16 @@ def inspect_location_metadata(path, *, complete):
         if response.returncode == 0:
             advisories = [
                 line for line in problems
-                if diagnostic_text(line, ('-',)) == '[minor] Unrecognized MakerNotes'
-                and line.startswith('Warning:')
+                if line.startswith('Warning:')
+                and (
+                    diagnostic_text(line, ('-',)) == '[minor] Unrecognized MakerNotes'
+                    or (
+                        diagnostic_text(line, ('-',)).startswith(
+                            '[minor] Possibly incorrect maker notes offsets'
+                        )
+                        and _qualifies_dji_gps_apply(path, before)
+                    )
+                )
             ]
             problems = [
                 line for line in problems
@@ -345,11 +360,28 @@ def place_base(name):
     return re.sub(r'-[a-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$', '', name)
 
 
+_DJI_LOCATION_XMP_NAMES = frozenset({
+    'GPSLatitude', 'GPSLongitude', 'GpsLatitude', 'GpsLongitude',
+    'GpsStatus', 'AltitudeType', 'AbsoluteAltitude', 'RelativeAltitude',
+})
+
+_DJI_NON_LOCATION_XMP_NAMES = frozenset({
+    'Version', 'ProductName', 'SelfData', 'SurveyingMode',
+    'CameraSerialNumber', 'WhiteBalanceCCT', 'SelectAngle',
+    'SensorTemperature', 'CamReverse', 'GimbalReverse',
+    'GimbalRollDegree', 'GimbalYawDegree', 'GimbalPitchDegree',
+    'FlightRollDegree', 'FlightYawDegree', 'FlightPitchDegree',
+    'FlightXSpeed', 'FlightYSpeed', 'FlightZSpeed',
+})
+
+
 def location_kind(key):
     group, name = tag_parts(key)
     if group in ('Composite', 'File', 'System', 'ExifTool'): return None
     tail = re.split(r'[.\[]', name)[-1].rstrip(']')
     if name in NARRATIVE: return None
+    if group == 'XMP-drone-dji' and name in _DJI_NON_LOCATION_XMP_NAMES:
+        return None
     if (group == 'GPS' or 'GPS' in name or 'Geotag' in name or
             name in ('LocationISO6709', 'LocationInformation', 'Geolocation', 'Position', 'Coordinates') or
             name.endswith(('Latitude', 'Longitude', 'LatitudeRef', 'LongitudeRef'))): return 'gps'
@@ -815,12 +847,34 @@ def _qualifies_samsung_mcc_removal(path, expected_identity):
     return bool(suffix)
 
 
-def removal_args(info, reduce=False, *, allow_samsung_mcc=False):
+def _qualifies_dji_gps_apply(path, expected_identity):
+    """Return True only for a strictly qualified DJI dependent-thumbnail JPEG."""
+    if Path(path).suffix.lower() not in ('.jpg', '.jpeg', '.jpe'):
+        return False
+    if identity(path) != expected_identity:
+        raise ValueError('Source changed before DJI MPF inspection')
+    from kim_jpeg_gainmap import GainMapError, inspect_dependent_thumbnail_mpf
+    from kim_metadata_execution import jpeg_preservation_data
+
+    try:
+        observed = inspect_dependent_thumbnail_mpf(jpeg_preservation_data(path))
+    except (GainMapError, OSError, ValueError):
+        return False
+    if identity(path) != expected_identity:
+        raise ValueError('Source changed during DJI MPF inspection')
+    return observed.get('camera') == 'dji'
+
+
+def removal_args(info, reduce=False, *, allow_samsung_mcc=False, allow_dji_reduce=False):
     """Only established writable families are cleared; unknown precise stores block."""
     args = list(GPS_CLEAR) + list(GPS_EXT_CLEAR); removed = []
     for key in info['fields']:
         group, name = tag_parts(key)
         kind = location_kind(key)
+        if allow_dji_reduce and group == 'XMP-drone-dji' and name in _DJI_LOCATION_XMP_NAMES:
+            # Stripped in-place from APP1 XMP after ExifTool staging.
+            removed.append(key)
+            continue
         if group == 'XMP-iptcExt' and any(name.startswith(p) for p in STRUCTURES):
             # Each semantic structure is independent of camera GPS. Ordinary
             # writes clear GPS leaves; reduction removes the entire structure.
@@ -1194,9 +1248,14 @@ def build_plan(kind, policy, files, config, seeds=None, progress=lambda *_: None
                     and any(_is_samsung_mcc_key(k) for k in info['fields'])
                     and _qualifies_samsung_mcc_removal(path, entry['identity'])
                 )
+                dji_mpf_reduce = (
+                    kind == 'reduce'
+                    and _qualifies_dji_gps_apply(path, entry['identity'])
+                )
                 args, removed = removal_args(
                     info, kind == 'reduce',
                     allow_samsung_mcc=allow_samsung_mcc,
+                    allow_dji_reduce=dji_mpf_reduce,
                 )
                 samsung_mcc_removed = allow_samsung_mcc and any(
                     _is_samsung_mcc_key(k) for k in removed
@@ -1283,12 +1342,38 @@ def build_plan(kind, policy, files, config, seeds=None, progress=lambda *_: None
                     entry['displacement_m'] = displacement
                     entry['rows'].append([Path(path).name, 'Geographic grid', str(config.get('grid', 1000)) + ' m approximate cells', f'{displacement:.1f} m approximate displacement', 'Cell centre; no anonymity / privacy-radius guarantee'])
                     entry['warnings'].append('Free-text captions, image content and external information may still reveal location. Narrative text is preserved.')
+                dji_mpf_apply = (
+                    kind in ('apply', 'copy', 'gpx')
+                    and _qualifies_dji_gps_apply(path, entry['identity'])
+                )
                 entry['approved_location'] = {'category': 'camera', 'position': position, 'altitude': altitude, 'direction': direction, 'direction_ref': direction_ref, 'altitude_ref': altitude_ref, 'reduce': kind == 'reduce'}
-                entry['args'] = args + assignments(position, altitude, direction, direction_ref, altitude_ref)
+                dji_args = (
+                    [
+                        '-XMP-drone-dji:GPSLatitude=' + format(position[0], '+.9f'),
+                        '-XMP-drone-dji:GPSLongitude=' + format(position[1], '+.9f'),
+                    ]
+                    if dji_mpf_apply else []
+                )
+                entry['args'] = args + assignments(position, altitude, direction, direction_ref, altitude_ref) + dji_args
                 changes = _gps_changes(path, raw, entry['approved_location'], info, removed)
                 entry['rows'].extend(changes['rows'])
                 entry['removed_fields'] = changes['removed_fields']
                 entry['warnings'].extend(changes['warnings'])
+                if dji_mpf_apply:
+                    entry['dji_mpf_apply'] = True
+                    entry['warnings'].append(
+                        'DJI dependent-thumbnail MPF: EXIF and XMP-drone-dji latitude/longitude '
+                        'will be synchronized; XMP-drone-dji:GpsStatus, AltitudeType, '
+                        'AbsoluteAltitude, and RelativeAltitude remain unchanged.'
+                    )
+                if dji_mpf_reduce:
+                    entry['dji_mpf_reduce'] = True
+                    entry['warnings'].append(
+                        'DJI dependent-thumbnail MPF: XMP-drone-dji location fields '
+                        '(GpsLatitude, GpsLongitude, GpsStatus, AltitudeType, '
+                        'AbsoluteAltitude, RelativeAltitude) will be removed in-place; '
+                        'non-location DJI camera telemetry is preserved.'
+                    )
                 if samsung_mcc_removed:
                     entry['samsung_mcc_removed'] = True
                     entry['warnings'].append(
@@ -1373,21 +1458,52 @@ def privacy_summary(entries):
         'Other metadata and the picture itself may still reveal a location.'])
 
 
-def matches_approved(info, raw, approved):
+def matches_approved(info, raw, approved, *, allow_dji_xmp=False):
     if approved.get('category') != 'camera': return False
-    if info['issues'] or not info['position'] or len(info['records']) != 1 or info['duplicate_records']: return False
-    if info['records'][0]['category'] != 'camera': return False
+    if info['issues'] or not info['position'] or info['duplicate_records']: return False
     expected = approved['position']; actual = info['position']
     if not same_position(expected, actual): return False
-    # Only the canonical EXIF IFD should contain coordinates after reconciliation.
-    if any(not k.startswith('GPS:') for k in info['gps']): return False
-    if any(location_kind(k) == 'gps' and not k.startswith('GPS:') for k in info['fields']): return False
+    if allow_dji_xmp:
+        camera_records = [
+            r for r in info['records']
+            if r['category'] == 'camera'
+            and r['source'].startswith('GPS:')
+            and r['source'].endswith(':GPS')
+        ]
+        dji_records = [
+            r for r in info['records']
+            if r['source'].startswith('XMP-drone-dji:')
+            and r['source'].endswith(':GPS')
+        ]
+        if (
+            len(camera_records) != 1
+            or len(dji_records) != 1
+            or len(info['records']) != 2
+            or not same_position(expected, dji_records[0]['position'])
+        ):
+            return False
+        def _permitted_gps_key(k):
+            return k.startswith('GPS:') or (
+                k.startswith('XMP-drone-dji:')
+                and k.split(':')[-1] in ('GPSLatitude', 'GPSLongitude')
+            )
+        if any(not _permitted_gps_key(k) for k in info['gps']): return False
+        if any(location_kind(k) == 'gps' and not _permitted_gps_key(k) for k in info['fields']): return False
+    else:
+        if len(info['records']) != 1 or info['records'][0]['category'] != 'camera': return False
+        # Only the canonical EXIF IFD should contain coordinates after reconciliation.
+        if any(not k.startswith('GPS:') for k in info['gps']): return False
+        if any(location_kind(k) == 'gps' and not k.startswith('GPS:') for k in info['fields']): return False
     datum = metadata_value(raw, 'GPS', 'GPSMapDatum')
     if re.sub(r'[^A-Z0-9]', '', str(datum).upper()) not in ('WGS84', 'WGS1984'): return False
     allowed = {'GPSVersionID', 'GPSMapDatum', 'GPSLatitude', 'GPSLatitudeRef', 'GPSLongitude', 'GPSLongitudeRef'}
     if approved['altitude'] is not None: allowed |= {'GPSAltitude', 'GPSAltitudeRef'}
     if approved['direction'] is not None: allowed |= {'GPSImgDirection', 'GPSImgDirectionRef'}
-    if any(k.split(':')[-1] not in allowed for k in info['gps']): return False
+    if any(
+        k.split(':')[-1] not in allowed
+        and not (allow_dji_xmp and k.startswith('XMP-drone-dji:'))
+        for k in info['gps']
+    ): return False
     try:
         altitude, altitude_ref = optional_gps_record(raw, 'GPSAltitude', -12000, 100000)
         direction = optional_gps(raw, 'GPSImgDirection', 0, 359.999999)
@@ -1420,7 +1536,8 @@ def approval_digest(plan):
     frozen = {k: plan[k] for k in ('operation', 'policy', 'total', 'config', 'dependencies')}
     keys = ('source', 'identity', 'status', 'target', 'destination', 'publication',
             'args', 'approved_location', 'metadata_digest', 'removed_fields',
-            'match', 'c2pa_removed', 'samsung_mcc_removed',
+            'match', 'c2pa_removed', 'samsung_mcc_removed', 'dji_mpf_apply',
+            'dji_mpf_reduce',
             'warnings', 'preservation_class')
     frozen['entries'] = [{k: entry[k] for k in keys if k in entry} for entry in plan['entries']]
     return hashlib.sha256(json.dumps(frozen, sort_keys=True).encode()).hexdigest()
@@ -1513,7 +1630,10 @@ def verify_output(plan, source, output, *, entry,
     raw = records[output]['raw']; info = summarize(raw)
     if any(key in raw and location_kind(key) == 'place' for key in entry['removed_fields']) and entry['approved_location']['reduce']:
         raise ValueError('An explicitly removed structured location field remains')
-    if not matches_approved(info, raw, entry['approved_location']): raise ValueError('Staged GPS / location metadata differs from the approved plan')
+    if not matches_approved(
+        info, raw, entry['approved_location'],
+        allow_dji_xmp=bool(entry.get('dji_mpf_apply')),
+    ): raise ValueError('Staged GPS / location metadata differs from the approved plan')
     if metadata_digest(records[source]['raw']) != entry['metadata_digest']:
         raise ValueError('Source metadata changed after approval')
     reference_raw = records[source]['raw']
@@ -1573,7 +1693,9 @@ def verify_output(plan, source, output, *, entry,
 
         if offsets:
             if jpeg_verification is not None:
-                jpeg_verification.verify_thumbnail()
+                jpeg_verification.verify_thumbnail(
+                    allow_dji_padded=bool(entry.get('dji_mpf_apply') or entry.get('dji_mpf_reduce'))
+                )
             else:
                 verify_thumbnail_relocation(source, output)
 
@@ -1623,6 +1745,53 @@ def verify_output(plan, source, output, *, entry,
                         'Samsung MCC_Data remained after authorized removal: ' + key
                     )
                 before.pop(key)
+
+    if entry.get('dji_mpf_reduce'):
+        for key in list(before):
+            group, name = tag_parts(key)
+            if group == 'XMP-drone-dji' and name in _DJI_LOCATION_XMP_NAMES:
+                if key in after:
+                    raise ValueError(
+                        'DJI XMP location field remained after authorized reduction: ' + key
+                    )
+                before.pop(key)
+
+    if (entry.get('dji_mpf_apply') or entry.get('dji_mpf_reduce')) and jpeg_verification is not None:
+        if OPAQUE_MAKERNOTES_KEY in before and OPAQUE_MAKERNOTES_KEY in after:
+            pass
+        elif OPAQUE_MAKERNOTES_KEY in before:
+            # Verify DJI's 94-byte MakerNotes block changed only at the
+            # single relocated uint32 offset word for tag 0x1002 ([10:14]).
+            def _raw_mn(p):
+                with inspection_path(p) as (_, fd):
+                    res = run_bounded_process(
+                        ['exiftool', '-b', '-MakerNotes', '--', '-'],
+                        stdin=fd, limit=1024 * 1024, timeout=60,
+                    )
+                return res.stdout
+
+            mn_before = _raw_mn(source)
+            mn_after = _raw_mn(output)
+            if (
+                len(mn_before) == len(mn_after)
+                and len(mn_before) >= 14
+                and mn_before[:2] == b'\x03\x00'
+                and mn_before[2:4] == b'\x02\x10'
+                and mn_before[:10] == mn_after[:10]
+                and mn_before[14:] == mn_after[14:]
+            ):
+                before.pop(OPAQUE_MAKERNOTES_KEY)
+            else:
+                after[OPAQUE_MAKERNOTES_KEY] = opaque_makernotes_digest(
+                    output, identity(output)
+                )
+        relocations = getattr(jpeg_verification, 'mpf_relocations', None) or {}
+        for key in list(before.keys() & after.keys()):
+            if key in relocations:
+                old_val, new_val = relocations[key]
+                if str(before[key]) == str(old_val) and str(after[key]) == str(new_val):
+                    before.pop(key)
+                    after.pop(key)
 
     if before != after: raise ValueError(
         'Unrelated descriptive, date, orientation or rights metadata changed during GPS staging'
@@ -1681,6 +1850,11 @@ def execute_location(
             approved['direction'], approved['direction_ref'],
             approved.get('altitude_ref'),
         )
+        if entry.get('dji_mpf_apply'):
+            wanted = wanted + [
+                '-XMP-drone-dji:GPSLatitude=' + format(approved['position'][0], '+.9f'),
+                '-XMP-drone-dji:GPSLongitude=' + format(approved['position'][1], '+.9f'),
+            ]
 
         if entry['args'][-len(wanted):] != wanted:
             raise ValueError(
@@ -1711,7 +1885,10 @@ def execute_location(
                 pixels.startswith(b"JPEG ")
                 and qualify_gopro_source(snapshot) is not None
             )
-            profiles = color_profiles(snapshot, opaque_gopro=opaque_gopro)
+            opaque_dji = bool(entry.get('dji_mpf_apply') or entry.get('dji_mpf_reduce'))
+            profiles = color_profiles(
+                snapshot, opaque_gopro=opaque_gopro, opaque_dji=opaque_dji,
+            )
             coder = pixels.split(None, 1)[0].decode('ascii')
 
             if coder not in formats:
@@ -1786,6 +1963,17 @@ def execute_location(
                         )
                     )
 
+            if (entry.get('dji_mpf_apply') or entry.get('dji_mpf_reduce')) and result.returncode == 0:
+                stderr = '\n'.join(
+                    line for line in stderr.splitlines()
+                    if not (
+                        line.startswith('Warning:')
+                        and diagnostic_text(
+                            line, (str(output),)
+                        ).startswith('[minor] Possibly incorrect maker notes offsets')
+                    )
+                )
+
             diagnostic = metadata_diagnostics(
                 ['exiftool'], result.returncode, stderr
             )
@@ -1801,6 +1989,10 @@ def execute_location(
 
                     remove_staged_samsung_mcc(reference, output)
                 else:
+                    if entry.get('dji_mpf_reduce'):
+                        from kim_metadata_execution import strip_staged_dji_xmp_location
+
+                        strip_staged_dji_xmp_location(output)
                     from kim_metadata_execution import normalize_staged_gps_mpf
 
                     normalize_staged_gps_mpf(reference, output)

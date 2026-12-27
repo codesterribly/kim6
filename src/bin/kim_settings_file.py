@@ -101,6 +101,25 @@ def read_setting_values(defaults, *, env=None, path=None, normalize=None):
     return values
 
 
+def output_policy_from_values(persisted, env=None):
+    """Resolve the default policy without allowing an environment
+    override to defeat a saved lock."""
+    environment = os.environ if env is None else env
+    locked = persisted.get("KIM_POLICY_LOCKED") == "yes"
+    policy = persisted.get("KIM_POLICY", "create")
+    if not locked:
+        policy = environment.get("KIM_POLICY", policy)
+    if policy not in VALID_POLICIES:
+        policy = "create"
+    return policy, locked
+
+
+def read_output_policy(*, env=None, path=None):
+    if path is None:
+        path = config_path(env)
+    return output_policy_from_values(dict(read_settings(path)), env)
+
+
 def read_affix_preferences(defaults, *, env=None):
     """Read one validated naming snapshot without importing Qt."""
     values = read_setting_values(
@@ -369,7 +388,7 @@ PROCESSING_CHOICES = {
 SETTINGS_SCHEMA_KEY = "KIM_SETTINGS_SCHEMA"
 SETTINGS_SCHEMA_VERSION = "1"
 
-VALID_POLICIES = {"prompt", "create"}
+VALID_POLICIES = {"create", "overwrite"}
 VALID_AFFIXES = {"prefix", "suffix"}
 
 
@@ -388,9 +407,9 @@ def default_settings():
         ),
         **WORKFLOW_PLANNING_DEFAULTS,
         **PROCESSING_DEFAULTS,
-        "KIM_CHECKPOINT_RETENTION": "20",
         "KIM_EXECUTION_TRACE": "no",
-        "KIM_POLICY": "prompt",
+        "KIM_POLICY": "create",
+        "KIM_POLICY_LOCKED": "no",
         DESTINATION_MODE_KEY: "source",
         DESTINATION_FOLDER_KEY: "",
         "KIM_COMPLETION_NOTIFY": "inactive",
@@ -466,6 +485,10 @@ def validated_setting(key, value):
             return value
         return None
 
+    # Normalize the retired prompt preference to the safe default.
+    if key == "KIM_POLICY" and value == "prompt":
+        return "create"
+
     if key == "KIM_FILENAME_COLLISION_POLICY":
         return value if value in {"number", "skip", "block"} else None
 
@@ -482,8 +505,8 @@ def validated_setting(key, value):
 
     choices = {
         DESTINATION_MODE_KEY: {"source", "preferred"},
-        "KIM_CHECKPOINT_RETENTION": {"5", "10", "20", "50", "100"},
         "KIM_POLICY": VALID_POLICIES,
+        "KIM_POLICY_LOCKED": {"yes", "no"},
         "KIM_LOCATION_UNITS": {"system", "imperial", "metric"},
         "KIM_LOCATION_ONLINE_MAPS": {"yes", "no"},
         "KIM_NAME_AFFIX_POSITION": VALID_AFFIXES,

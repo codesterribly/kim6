@@ -223,7 +223,8 @@ def logo_inspections():
 
 
 def inspect_logo(path):
-    from kim_recipe_image import inspect, magick_input, run, srgb_profile, inspection_identity
+    from kim_image_encoding import magick_input
+    from kim_recipe_image import inspect, run, srgb_profile, inspection_identity
     before = reference_identity(path)
     cache = _LOGO_INSPECTIONS.get()
     key = os.path.abspath(path)
@@ -533,7 +534,8 @@ def picker_preview(path, edge, workspace):
     """
     from kim_psd_source import source_session
     from kim_process import _SHELL_GROUP
-    from kim_recipe_image import inspect, magick_input, run, srgb_profile
+    from kim_image_encoding import magick_input
+    from kim_recipe_image import inspect, run, srgb_profile
     _SHELL_GROUP.set(True)
     before = reference_identity(path)
     with source_session():

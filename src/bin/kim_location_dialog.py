@@ -25,7 +25,7 @@ from kim_preview import verify_plan, save_plan, identity, absolute
 from kim_location_ui import (preferred_units, unit_preference, persist_units, altitude_to_metres,
     altitude_from_metres, distance, position_text, reference_caption, location_unit_choices,
     open_camera_map, output_description, location_result_message, camera_status, destination_status, blocked_destination, gps_metadata_changes, gps_summary_changes,
-    LocationInspector, ElidedImageLabel, operation_inspector_rows, privacy_inspector_rows)
+    LocationInspector, ElidedImageLabel, operation_inspector_rows, privacy_inspector_rows, gps_review_warnings)
 from kim_photo_selection import choose_images, ThumbnailWorker, PhotoPreview, ImageList, photo_extensions
 from kim_photo_selection import start_thumbnail_worker
 from kim_location_map import LocationMap, check_graphical_session
@@ -195,9 +195,12 @@ class LocationDialog(QDialog):
             self.destination_splitter = QSplitter(Qt.Vertical); self.destination_splitter.setChildrenCollapsible(False)
             self.destination_splitter.addWidget(self.image_list); self.destination_splitter.addWidget(self.inspector)
             if kind == 'apply' and self.selection_only:
-                self.destination_splitter.setSizes([480, 120])
-                self.destination_splitter.setStretchFactor(0, 4)
-                self.destination_splitter.setStretchFactor(1, 0)
+                self.inspector.setMinimumHeight(
+                    self.fontMetrics().lineSpacing() * 6
+                )
+                self.destination_splitter.setSizes([600, 200])
+                self.destination_splitter.setStretchFactor(0, 1)
+                self.destination_splitter.setStretchFactor(1, 1)
             else:
                 self.destination_splitter.setSizes([300, 220])
                 self.destination_splitter.setStretchFactor(0, 1)
@@ -385,6 +388,9 @@ class LocationDialog(QDialog):
         self.image_list.selection_changed.connect(
             self.refresh_report_edit_action
         )
+        self.image_list.selection_changed.connect(
+            self.refresh_manual_selection
+        )
         self.photo_preview.idle.connect(self.visual_idle)
         self.image_list.set_entries([dict(source=p, caption='Inspecting') for p in self.files])
         if self.selection_only:
@@ -546,13 +552,13 @@ class LocationDialog(QDialog):
 
         if initial:
             self.restore_input(initial)
-            if self.selection_only:
-                self.output_overwrite.setChecked(
-                    initial.get('output_policy') == 'overwrite'
-                )
-                self.output_create.setChecked(
-                    initial.get('output_policy') != 'overwrite'
-                )
+        if self.selection_only:
+            from kim_review_ui import configure_output_policy_radios
+            configure_output_policy_radios(
+                self.output_create,
+                self.output_overwrite,
+                preferred=(initial or {}).get('output_policy'),
+            )
         self.schedule_plan()
 
         self.thumbnail_queue = []
@@ -681,6 +687,9 @@ class LocationDialog(QDialog):
             grid.addWidget(self.coordinate_readout, 4, 0, 1, 2)
             return page
         manual_page = QWidget(); manual_form = QFormLayout(manual_page); manual_form.setRowWrapPolicy(QFormLayout.WrapAllRows)
+        manual_form.addRow(self.label(
+            'Select one or more images below. Enter their coordinates once.'
+        ))
         for key, label, hint in [('latitude', 'Latitude (−90 to +90)', 'Signed decimal degrees; north is positive'), ('longitude', 'Longitude (−180 to +180)', 'Signed decimal degrees; east is positive')]:
             field = self.add_text(key, hint); field.textChanged.connect(self.update_coordinate_readout); manual_form.addRow(label, field)
         self.coordinate_readout = self.label('Enter decimal coordinates.'); manual_form.addRow(self.coordinate_readout)
@@ -1027,6 +1036,11 @@ class LocationDialog(QDialog):
 
         self.method_pages.setCurrentIndex(index)
 
+        if self.selection_only:
+            self.image_list.set_batch_selection(
+                self.method.currentData() == 'manual'
+            )
+
         map_mode = self.method.currentData() == 'map'
         self.map_button.setVisible(map_mode)
         self.advanced_toggle.setVisible(map_mode)
@@ -1208,8 +1222,36 @@ class LocationDialog(QDialog):
         scroll.setMaximumHeight(self.fontMetrics().lineSpacing()*11)
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff); self.method_pages.addWidget(scroll)
 
+    def manual_selection_mode(self):
+        return (
+            self.selection_only
+            and self.kind == 'apply'
+            and self.method.currentData() == 'manual'
+        )
+
+    def selection_target_files(self):
+        if not self.manual_selection_mode():
+            return list(self.files)
+        selected = set(self.image_list.selected_paths())
+        return [path for path in self.files if path in selected]
+
+    def refresh_manual_selection(self):
+        if not self.manual_selection_mode():
+            return
+        self.accept_after_thumbnails = False
+        if self.apply_button is not None:
+            self.apply_button.setEnabled(
+                bool(self.plan)
+                and self.worker is None
+                and not self.timer.isActive()
+                and not self.plan.get('pending_input')
+                and self.selection_ready()
+            )
+
     def destination_count(self):
-        return len(self.files) - int(self.uses_reference() and self.reference in self.files)
+        return len(self.selection_target_files()) - int(
+            self.uses_reference() and self.reference in self.files
+        )
 
     def choose_initial_reference(self):
         if self.kind != 'apply' or self.initial_reference_checked: return False
@@ -1881,14 +1923,6 @@ class LocationDialog(QDialog):
         try:
             method = config.get('method')
 
-            if method == 'manual' and len(self.files) != 1:
-                self.context.setText(
-                    'Manual coordinates require a single image. '
-                    'Use Point on Map to edit images individually.'
-                )
-                self.context.show()
-                return False
-
             if method == 'photo':
                 data = source_info(self.reference, self.cache) if self.reference else None
                 if not data or data.get('error') or summarize(data['raw'])['position'] is None: return False
@@ -1917,6 +1951,10 @@ class LocationDialog(QDialog):
         if self.kind != 'apply': return
         method = config.get('method', 'photo')
         self.method.setCurrentIndex(self.method.findData(method))
+        if self.manual_selection_mode():
+            self.image_list.set_batch_selection(True)
+            if 'manual_target_paths' in config:
+                self.image_list.select_paths(config['manual_target_paths'])
         if method == 'photo':
             path = config.get('reference', '')
             if path:
@@ -2851,8 +2889,10 @@ class GPSReviewDialog(QDialog):
     def __init__(self, owner):
         super().__init__(owner)
         from PySide6.QtWidgets import (
-            QTableWidget, QTableWidgetItem, QHeaderView,
-            QAbstractItemView, QPlainTextEdit,
+            QTableWidget, QTableWidgetItem, QPlainTextEdit,
+        )
+        from kim_review_ui import (
+            configure_image_review_table, save_review_columns,
         )
 
         self.owner = owner
@@ -2887,27 +2927,23 @@ class GPSReviewDialog(QDialog):
         heading.setWordWrap(True)
         layout.addWidget(heading)
 
-        self.table = QTableWidget(len(self.entries), 3)
+        self.table = QTableWidget(len(self.entries), 4)
         self.table.setHorizontalHeaderLabels(
-            ['Image', 'Action', 'Status']
+            ['Original', 'Planned', 'Action', 'Status']
         )
-        self.table.setEditTriggers(
-            QAbstractItemView.NoEditTriggers
+        configure_image_review_table(
+            self.table,
+            'GPSReviewColumnsV2',
+            [360, 360, 220, 100],
+            compact_columns=(2, 3),
         )
-        self.table.setSelectionBehavior(
-            QAbstractItemView.SelectRows
+        self.table.setTextElideMode(Qt.ElideMiddle)
+        self.finished.connect(
+            lambda _: save_review_columns(
+                self.table, 'GPSReviewColumnsV2'
+            )
         )
-        self.table.setSelectionMode(
-            QAbstractItemView.SingleSelection
-        )
-        self.table.verticalHeader().hide()
         header = self.table.horizontalHeader()
-        header.setSectionResizeMode(0, QHeaderView.Stretch)
-        header.setSectionResizeMode(1, QHeaderView.Interactive)
-        header.setSectionResizeMode(2, QHeaderView.Interactive)
-        header.setMinimumSectionSize(90)
-        self.table.setColumnWidth(1, 220)
-        self.table.setColumnWidth(2, 100)
 
         self.table.verticalHeader().setDefaultSectionSize(28)
 
@@ -2924,6 +2960,7 @@ class GPSReviewDialog(QDialog):
 
             values = (
                 Path(entry['source']).name,
+                '',
                 action,
                 _gps_entry_status_label(entry),
             )
@@ -2936,12 +2973,18 @@ class GPSReviewDialog(QDialog):
             )
             for column, value in enumerate(values):
                 item = QTableWidgetItem(str(value))
-                item.setToolTip(tooltip)
+                item.setToolTip(
+                    entry['source'] + '\n' + tooltip
+                    if column == 0 and tooltip != entry['source']
+                    else tooltip
+                )
                 self.table.setItem(row, column, item)
+
+        self.refresh_planned_names()
 
         table_height = (
             header.sizeHint().height()
-            + min(max(len(self.entries), 1), 2) * 28
+            + min(max(len(self.entries), 5), 8) * 28
             + 8
         )
 
@@ -2989,14 +3032,9 @@ class GPSReviewDialog(QDialog):
         maps.setSizes([480, 480])
         self.review_splitter.addWidget(maps)
 
-        if len(self.entries) <= 2:
-            self.review_splitter.setStretchFactor(0, 0)
-            self.review_splitter.setStretchFactor(1, 1)
-            self.review_splitter.setSizes([table_height, 500])
-        else:
-            self.review_splitter.setStretchFactor(0, 2)
-            self.review_splitter.setStretchFactor(1, 3)
-            self.review_splitter.setSizes([240, 360])
+        self.review_splitter.setStretchFactor(0, 1)
+        self.review_splitter.setStretchFactor(1, 1)
+        self.review_splitter.setSizes([180, 540])
 
         layout.addWidget(self.review_splitter, 1)
 
@@ -3012,14 +3050,6 @@ class GPSReviewDialog(QDialog):
         self.details.setMinimumHeight(48)
         layout.addWidget(self.details)
 
-        output = QFormLayout()
-
-        self.filename = QLineEdit()
-        self.filename.setReadOnly(True)
-        output.addRow('Output filename', self.filename)
-
-        layout.addLayout(output)
-
         self.policy_notice = QLabel(
             'Originals are not being changed.'
             if owner.policy == 'create'
@@ -3027,23 +3057,36 @@ class GPSReviewDialog(QDialog):
         )
         layout.addWidget(self.policy_notice)
 
-        layout.addWidget(QLabel('Destination'))
+        from kim_review_ui import DestinationControls
 
-        destination_row = QHBoxLayout()
+        self.destination_directory = ''
+        self.destination_seeds = {
+            entry['source']: entry['target']
+            for entry in self.entries
+            if entry['status'] == 'change' and entry.get('target')
+        }
+        self.destination_seeds.update(zip(
+            getattr(owner, 'files', ()),
+            getattr(owner, 'seeds', None) or (),
+        ))
 
-        self.destination = QLineEdit()
-        self.destination.setReadOnly(True)
-        self.destination.setPlaceholderText(
-            'Beside each source'
+        self.destination_controls = DestinationControls(
+            '',
+            str(Path(self.entries[0]['source']).parent),
+            'Choose destination',
+            editable=False,
+            parent=self,
+            preserve_alias=True,
         )
-        destination_row.addWidget(self.destination, 1)
-
-        change = QPushButton('Change Destination…')
-        change.setEnabled(owner.policy == 'create')
-        change.clicked.connect(self.change_destination)
-        destination_row.addWidget(change)
-
-        layout.addLayout(destination_row)
+        self.destination = self.destination_controls.entry
+        self.destination_controls.submitted.connect(
+            self.change_destination
+        )
+        self.destination_controls.validation_failed.connect(
+            self.destination_failed
+        )
+        self.destination_controls.setVisible(owner.policy == 'create')
+        layout.addWidget(self.destination_controls)
 
         buttons = QHBoxLayout()
 
@@ -3087,6 +3130,19 @@ class GPSReviewDialog(QDialog):
         self.table.selectRow(initial)
         self.show_entry(initial)
 
+    def refresh_planned_names(self):
+        for row, entry in enumerate(self.entries):
+            item = self.table.item(row, 1)
+            target = (
+                entry.get('target')
+                if entry['status'] == 'change' else None
+            )
+            item.setText(Path(target).name if target else 'No output')
+            item.setToolTip(
+                target or entry.get('error') or entry.get('skip_reason')
+                or 'No output, no changes needed'
+            )
+
     def show_entry(self, row, *_):
         if not 0 <= row < len(self.entries):
             return
@@ -3116,35 +3172,6 @@ class GPSReviewDialog(QDialog):
             label.setText(text)
 
         target = entry.get('target')
-
-        self.filename.setText(
-            Path(target).name
-            if target and entry['status'] == 'change'
-            else ''
-        )
-        self.filename.setPlaceholderText(
-            'No output, image excluded' if entry['status'] == 'error'
-            else 'No output, no changes needed'
-        )
-        self.filename.setToolTip(
-            target if target and entry['status'] == 'change' else entry['source']
-        )
-        self.destination.setPlaceholderText(
-            'Beside each source' if entry['status'] == 'change'
-            else 'No output'
-        )
-
-        if target:
-            parent = Path(target).parent
-            original_parent = Path(entry['source']).parent
-
-            self.destination.setText(
-                str(parent)
-                if parent != original_parent
-                else ''
-            )
-        else:
-            self.destination.clear()
 
         display = next(
             (
@@ -3192,7 +3219,14 @@ class GPSReviewDialog(QDialog):
                     + 'from ' + reference
                 )
 
-        details.extend(entry.get('warnings', []))
+        if entry.get('dji_mpf_apply'):
+            details = [
+                'Remove standard GPS altitude'
+                if line == 'Remove altitude' else line
+                for line in details
+            ]
+
+        details.extend(gps_review_warnings(entry))
 
         if entry.get('error'):
             details.append(entry['error'])
@@ -3211,16 +3245,12 @@ class GPSReviewDialog(QDialog):
             or 'No additional GPS metadata changes.'
         )
 
-    def change_destination(self):
-        folder = QFileDialog.getExistingDirectory(
-            self,
-            'Choose destination',
-            str(Path(
-                self.entries[0]['source']
-            ).parent),
-        )
+    def destination_failed(self, message):
+        self.destination_controls.set_current(self.destination_directory)
+        QMessageBox.warning(self, 'Change Destination', str(message))
 
-        if not folder:
+    def change_destination(self, folder):
+        if self.owner.policy != 'create':
             return
 
         from kim_destination import DestinationReservations
@@ -3236,9 +3266,12 @@ class GPSReviewDialog(QDialog):
                 if entry['status'] != 'change':
                     continue
 
-                candidate = str(
-                    Path(folder) / Path(entry['target']).name
+                seed = self.destination_seeds[entry['source']]
+                directory = (
+                    Path(folder) if folder
+                    else Path(entry['source']).parent
                 )
+                candidate = str(directory / Path(seed).name)
 
                 target = allocate(
                     entry['source'],
@@ -3260,17 +3293,17 @@ class GPSReviewDialog(QDialog):
             location_execution_plan(plan)
 
         except Exception as exc:
-            QMessageBox.warning(
-                self,
-                'Change Destination',
-                str(exc),
-            )
+            self.destination_failed(exc)
             return
+
+        self.destination_directory = folder
+        self.destination_controls.set_current(folder)
 
         # The changed destination is part of the exact plan
         # shown by this review and subsequently executed.
         self.owner.plan = plan
         self.entries = plan['entries']
+        self.refresh_planned_names()
         self.show_entry(self.table.currentRow())
 
     def done(self, result):
@@ -3416,7 +3449,7 @@ def run_location_dialog(kind, files, policy, seeds, initial):
 
 def run_location(kind, arguments, *, initial=None):
     from kim_settings_file import (
-        read_affix_preferences, read_setting_values,
+        read_affix_preferences,
     )
     from kim_destination import derivative_filename_seed
 
@@ -3456,34 +3489,14 @@ def run_location(kind, arguments, *, initial=None):
     })
 
     if kind == 'reduce':
-        policy = 'create'
+        from kim_review_ui import choose_output_policy
 
-        settings = read_setting_values({
-            'KIM_POLICY': 'prompt',
-        })
-
-        if settings['KIM_POLICY'] != 'create':
-            from PySide6.QtWidgets import QInputDialog
-
-            choices = (
-                'Create new files (originals untouched)',
-                'Overwrite originals (confirmation required)',
-            )
-
-            choice, accepted = QInputDialog.getItem(
-                None, 'KIMng - Image location tools',
-                'Create location copies or explicitly replace '
-                'the selected originals?',
-                choices, 0, False,
-            )
-
-            if not accepted:
-                return 130
-
-            if choice == choices[1]:
-                # The existing review dialog performs the
-                # explicit original replacement confirmation.
-                policy = 'overwrite'
+        policy = choose_output_policy(
+            'KIMng - Image location tools',
+            'Choose how to save reduced-location images.',
+        )
+        if policy is None:
+            return 130
 
     while True:
         if kind == 'apply':
@@ -3499,7 +3512,8 @@ def run_location(kind, arguments, *, initial=None):
                 else 'overwrite'
             )
 
-            files = selected(selection.files)
+            inventory_files = selected(selection.files)
+            files = selected(selection.selection_target_files())
 
             initial = dict(
                 selection.config(),
@@ -3507,6 +3521,8 @@ def run_location(kind, arguments, *, initial=None):
                 output_policy=policy,
                 launched_from_report=selection.launched_from_report,
             )
+            if initial.get('method') == 'manual':
+                initial['manual_target_paths'] = list(files)
 
         seeds = [
             path if policy == 'overwrite' else
@@ -3523,6 +3539,8 @@ def run_location(kind, arguments, *, initial=None):
         )
 
         if getattr(review, 'review_back', False):
+            if kind == 'apply':
+                files = inventory_files
             continue
 
         if status != QDialog.Accepted:

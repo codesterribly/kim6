@@ -39,6 +39,36 @@ class SettingsSafetyTests(unittest.TestCase):
         os.replace(replacement, self.path)
         self.assertEqual(load_settings(self.path)['KIM_LOCATION_UNITS'], 'metric')
 
+    def test_output_policy_lock_and_environment_override(self):
+        from kim_settings_file import read_output_policy
+
+        def policy(env=None):
+            return read_output_policy(path=self.path, env=env or {})
+
+        self.assertEqual(policy(), ("create", False))
+
+        for default in ("create", "overwrite"):
+            other = "overwrite" if default == "create" else "create"
+
+            for locked in (False, True):
+                save_settings(self.path, {
+                    **DEFAULTS,
+                    "KIM_POLICY": default,
+                    "KIM_POLICY_LOCKED": "yes" if locked else "no",
+                })
+
+                self.assertEqual(policy(), (default, locked))
+                self.assertEqual(
+                    policy({
+                        "KIM_POLICY": other,
+                        "KIM_POLICY_LOCKED": "no",
+                    }),
+                    (default if locked else other, locked),
+                )
+
+        self.path.write_text("KIM_POLICY=prompt\\n")
+        self.assertEqual(policy(), ("create", False))
+
     def test_malformed_oversized_and_directory_rejected_by_both_consumers(self):
         for payload in (b'KIM_POLICY=\xff', b'KIM_POLICY=create\0', b'x' * (1024 * 1024 + 1)):
             with self.subTest(payload=payload[:30]):

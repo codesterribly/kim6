@@ -21,12 +21,26 @@ class SharedReviewTests(unittest.TestCase):
         self.addCleanup(folder.cleanup)
         self.root = Path(folder.name)
         self.settings = QSettings(str(self.root / 'review.ini'), QSettings.IniFormat)
+        self._widgets = []
+        self.addCleanup(self._cleanup_widgets)
+
+    def _track(self, widget):
+        self._widgets.append(widget)
+        return widget
+
+    def _cleanup_widgets(self):
+        from PySide6.QtCore import QEvent
+        for widget in reversed(self._widgets):
+            widget.close()
+            widget.deleteLater()
+        self._widgets.clear()
+        QApplication.sendPostedEvents(None, QEvent.DeferredDelete)
 
     def test_legacy_geometry_restores_size_only_and_bounds_oversized_window(self):
-        saved = QDialog()
+        saved = self._track(QDialog())
         saved.setGeometry(6500, -950, 720, 510)
         self.settings.setValue('geometry', saved.saveGeometry())
-        review = QDialog()
+        review = self._track(QDialog())
         review.move(24, 55)
         restore_review_geometry(review, self.settings, (640, 400))
         self.assertEqual(review.pos(), QPoint(24, 55))
@@ -218,31 +232,71 @@ class SharedReviewTests(unittest.TestCase):
         path_row = layout.itemAt(1).layout()
 
         self.assertIs(summary_row.itemAt(0).widget(), control.feedback)
-        self.assertIs(summary_row.itemAt(1).widget(), control.beside)
+        self.assertEqual(summary_row.count(), 1)
         self.assertIs(path_row.itemAt(0).widget(), control.entry)
         self.assertIs(path_row.itemAt(1).widget(), control.choose)
+        self.assertIs(path_row.itemAt(2).widget(), control.beside)
 
         self.assertEqual(control.feedback.text(), 'Destination: Beside each source')
         self.assertEqual(control.entry.text(), '')
-        self.assertTrue(control.beside.isHidden())
-        self.assertTrue(control.beside.sizePolicy().retainSizeWhenHidden())
+        self.assertFalse(control.beside.isHidden())
+        self.assertFalse(control.beside.isEnabled())
 
         control.set_current(str(self.root))
 
         self.assertEqual(control.feedback.text(), 'Destination:')
         self.assertEqual(control.entry.text(), str(self.root))
         self.assertFalse(control.beside.isHidden())
+        self.assertTrue(control.beside.isEnabled())
 
         control.set_current('')
 
         self.assertEqual(control.feedback.text(), 'Destination: Beside each source')
         self.assertEqual(control.entry.text(), '')
-        self.assertTrue(control.beside.isHidden())
+        self.assertFalse(control.beside.isHidden())
+        self.assertFalse(control.beside.isEnabled())
+
+    def test_output_policy_radio_override_and_lock(self):
+        from kim_review_ui import (
+            OutputPolicyChoice, configure_output_policy_radios,
+        )
+
+        for default in ("create", "overwrite"):
+            other = "overwrite" if default == "create" else "create"
+
+            for locked in (False, True):
+                with self.subTest(default=default, locked=locked):
+                    choice = self._track(OutputPolicyChoice())
+                    selected = configure_output_policy_radios(
+                        choice.create, choice.overwrite,
+                        preferences=(default, locked),
+                    )
+                    self.assertEqual(selected, default)
+                    self.assertEqual(choice.value(), default)
+
+                    other_button = (
+                        choice.overwrite if other == "overwrite"
+                        else choice.create
+                    )
+                    other_button.click()
+                    self.assertEqual(
+                        choice.value(), default if locked else other
+                    )
+
+                    selected = configure_output_policy_radios(
+                        choice.create, choice.overwrite,
+                        preferred=other,
+                        preferences=(default, locked),
+                    )
+                    self.assertEqual(
+                        selected, default if locked else other
+                    )
+                    choice.close()
 
     def test_review_buttons_use_native_roles_and_distinct_callbacks(self):
         from kim_review_ui import review_buttons
 
-        dialog = QDialog()
+        dialog = self._track(QDialog())
         layout = QHBoxLayout(dialog)
         triggered = []
         apply, box, back = review_buttons(layout, lambda: triggered.append('apply'),

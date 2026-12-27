@@ -82,10 +82,15 @@ class ContactSheetTests(unittest.TestCase):
         result = self.w.dispatch('contactsheet', '--dpi', '150', '--grid', '3x4',
                                  '--output', target, '--', self.source)
 
-        self.assertNotEqual(result.returncode, 0)
+        # Contact sheet is create-only: it preserves both the symlink and its
+        # referent untouched and publishes a numbered derivative instead.
+        self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.w.observe(target), before_target)
         self.assertEqual(self.w.observe(protected), before_protected)
         self.assertEqual(self.w.observe(self.source), before_source)
+        numbered = self.w.path('out/contact_1.pdf')
+        self.assertTrue(numbered.is_file())
+        self.assertTrue(numbered.read_bytes().startswith(b'%PDF-'))
         self.assertFalse(list(self.w.path('out').glob('.kimng-stage.*')))
 
     def test_failed_pdf_validation_preserves_existing_output(self):
@@ -94,7 +99,8 @@ class ContactSheetTests(unittest.TestCase):
         before_target = self.w.observe(target)
         before_source = self.w.observe(self.source)
         self.w.approve_overwrite()
-        self.w.respond_to('identify', '-regard-warnings', {'status': 70})
+        # Fail only post-render PDF validation (+ping), not pre-render inspection (-ping).
+        self.w.respond_to('identify', '+ping', {'status': 70})
 
         result = self.w.dispatch('contactsheet', '--dpi', '150', '--grid', '3x4',
                                  '--output', target, '--', self.source)
@@ -108,10 +114,10 @@ class ContactSheetTests(unittest.TestCase):
 
     def test_gallery_assets_are_scoped_to_gallery_action(self):
         source = (self.w.production).read_text()
-        gallery = source.split('action_gallery() {', 1)[1].split('\naction_print() {', 1)[0]
-        album = source.split('action_album() {', 1)[1].split('\naction_compress() {', 1)[0]
-        self.assertIn('local -a files=() image_assets=() thumb_assets=()', gallery)
-        self.assertNotIn('image_assets=()', album)
+        # Gallery and Album now dispatch to Python rather than inline Bash functions.
+        self.assertNotIn('action_gallery() {', source)
+        self.assertNotIn('action_album() {', source)
+        self.assertNotIn('image_assets=()', source)
 
 
 class ContactSheetGeometryReuseTests(unittest.TestCase):
@@ -264,3 +270,202 @@ class ContactSheetGeometryReuseTests(unittest.TestCase):
             with patch.object(kc, 'contact_input_geometry', return_value=(64, 32)) as inspect_mock:
                 kc.render_contactsheet([str(normalized)], out, plan)
                 inspect_mock.assert_called_once_with(str(normalized))
+
+
+class CreationPreservationClassificationTests(unittest.TestCase):
+    from pathlib import Path as _Path
+    from os import environ as _environ
+    FIXTURE_DIR = _Path(_environ.get(
+        'KIMNG_CAMERA_FIXTURE_DIR',
+        str(_Path(__file__).resolve().parent / 'fixtures' / 'camera'),
+    ))
+
+    def _make_jpeg(self, path):
+        import subprocess
+        subprocess.run(['magick', '-size', '32x32', 'xc:#4477aa', str(path)], check=True, timeout=5)
+
+    def _make_psd(self, path):
+        path.write_bytes(
+            b'8BPS\x00\x01' + b'\x00' * 6 + b'\x00\x03'
+            + (16).to_bytes(4, 'big') + (16).to_bytes(4, 'big')
+            + b'\x00\x08\x00\x03'
+        )
+
+    def test_preservation_digest_rejects_all_tampering_vectors(self):
+        import copy
+        import tempfile
+        import kim_composition as kc
+        import kim_source_advisories as ksa
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self._Path(tmp)
+            psd = root / 'layered.psd'
+            self._make_psd(psd)
+            recs = ksa.source_advisories([str(psd)])
+            plan = kc.freeze_composition(
+                [str(psd)],
+                str(root / 'out.pdf'),
+                advisories=ksa.advisory_warnings_by_source(recs),
+            )
+            self.assertIn('preservation_digest', plan)
+            self.assertEqual(plan['sources'][0]['preservation_class'], 'Partial')
+            kc.verify_composition(plan)
+
+            scenarios = {
+                'clear_warnings_and_set_Ready': lambda e: e.update(warnings=[], preservation_class='Ready'),
+                'remove_both_fields': lambda e: (e.pop('warnings', None), e.pop('preservation_class', None)),
+                'substitute_warnings_keep_Partial': lambda e: e.update(
+                    warnings=['Substituted warning'], preservation_class='Partial'
+                ),
+            }
+            for label, mutate in scenarios.items():
+                with self.subTest(scenario=label):
+                    tampered = copy.deepcopy(plan)
+                    mutate(tampered['sources'][0])
+                    with self.assertRaisesRegex(ValueError, 'preservation'):
+                        kc.verify_composition(tampered)
+
+            # Recomputed digest with inconsistent class vs warnings still rejected.
+            inconsistent = copy.deepcopy(plan)
+            inconsistent['sources'][0]['preservation_class'] = 'Ready'
+            inconsistent['preservation_digest'] = kc._composition_preservation_digest(inconsistent)
+            with self.assertRaisesRegex(ValueError, 'disagrees with disclosures'):
+                kc.verify_composition(inconsistent)
+
+    def test_fixture_classifications_and_cache_pruning(self):
+        import tempfile
+        import kim_composition as kc
+        import kim_psd_source as kps
+        import kim_source_advisories as ksa
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self._Path(tmp)
+            ordinary = root / 'ordinary.jpg'
+            psd = root / 'layered.psd'
+            self._make_jpeg(ordinary)
+            self._make_psd(psd)
+
+            cache = {}
+            self.assertEqual(ksa.source_advisories([str(ordinary)], cache), [])
+            self.assertEqual(len(cache), 1)
+
+            psd_recs = ksa.source_advisories([str(psd)], cache)
+            self.assertEqual(len(psd_recs), 1)
+            self.assertEqual(psd_recs[0]['warning'], kps.WARNING)
+            # Deselected ordinary.jpg must be pruned so cache never grows unbounded.
+            self.assertEqual(len(cache), 1)
+
+            samsung = self.FIXTURE_DIR / '20250712_162247.jpg'
+            if samsung.exists():
+                self.assertEqual(ksa.source_advisories([str(samsung)]), [])
+
+            pixel_mp = self.FIXTURE_DIR / 'PXL_20260610_161536620.MP.jpg'
+            pixel_hdr = self.FIXTURE_DIR / 'PXL_20261005_182513168.jpg'
+            if pixel_mp.exists() and pixel_hdr.exists():
+                recs = ksa.source_advisories([str(pixel_mp), str(pixel_hdr)])
+                self.assertEqual(len(recs), 2)
+                self.assertIn('HDR gain map', recs[0]['warning'])
+                self.assertIn('Motion Photo video', recs[0]['warning'])
+                self.assertIn('C2PA Content Credentials', recs[0]['warning'])
+                self.assertIn('HDR gain map', recs[1]['warning'])
+                self.assertIn('C2PA Content Credentials', recs[1]['warning'])
+
+                plan = kc.freeze_composition(
+                    [str(ordinary), str(pixel_mp)],
+                    str(root / 'mixed.pdf'),
+                    advisories=ksa.advisory_warnings_by_source(recs),
+                )
+                self.assertNotIn('preservation_class', plan['sources'][0])
+                self.assertEqual(plan['sources'][1]['preservation_class'], 'Partial')
+                kc.verify_composition(plan)
+
+            for name in (
+                'dji_mimo_20261128_181748_0002_1796751674310_photo.jpg',
+                'GP010524_ALTA2723822737925409960.JPG',
+            ):
+                p = self.FIXTURE_DIR / name
+                if p.exists():
+                    # Inspected cleanly without exceptions.
+                    self.assertIsInstance(ksa.source_advisories([str(p)]), list)
+
+    def test_oversized_jpeg_discloses_inspection_limit_instead_of_ready(self):
+        import os
+        import stat
+        import tempfile
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        import kim_source_advisories as ksa
+
+        with tempfile.TemporaryDirectory() as tmp:
+            big = self._Path(tmp) / 'huge.jpg'
+            big.write_bytes(b'\xff\xd8\xff\xd9')
+            real_fstat = os.fstat
+
+            def fake_fstat(fd):
+                st = real_fstat(fd)
+                if stat.S_ISREG(st.st_mode):
+                    return SimpleNamespace(st_mode=st.st_mode, st_size=129 * 1024 * 1024)
+                return st
+
+            with patch.object(os, 'fstat', side_effect=fake_fstat):
+                warning = ksa._jpeg_auxiliary_warning(str(big))
+            self.assertIsNotNone(warning)
+            self.assertIn('128 MiB', warning)
+            self.assertIn('could not be checked', warning)
+
+    def test_ordered_images_ui_displays_ready_partial_blocked_and_counts(self):
+        import tempfile
+        from PySide6.QtCore import Qt
+        from PySide6.QtWidgets import QApplication
+        import kim_create_dialog as kcd
+
+        QApplication.instance() or QApplication([])
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self._Path(tmp)
+            ready = str(root / 'ready.jpg')
+            partial = str(root / 'partial.jpg')
+            blocked = str(root / 'blocked.jpg')
+            for p in (ready, partial, blocked):
+                self._make_jpeg(p)
+
+            ordered = kcd.OrderedImages(None, mode='contactsheet')
+            try:
+                ordered.advisories = {
+                    partial: {
+                        'source': partial,
+                        'identity': [0, 0, 0, 0, 0],
+                        'warning': 'Auxiliary JPEG content not retained: HDR gain map.',
+                    }
+                }
+                ordered.states[ready] = ('Ready', 'OK', {'frames': 1})
+                ordered.states[partial] = ('Ready', 'OK', {'frames': 1})
+                ordered.states[blocked] = ('Blocked', 'Unsupported', {'frames': 1})
+                ordered._effective_states = {ready: 'Ready', partial: 'Ready', blocked: 'Blocked'}
+                ordered._status_counts = {'Ready': 2, 'Blocked': 1, 'Inspecting': 0}
+                ordered._eligible_paths = (ready, partial)
+                ordered.images.inventory_model.append([ready, partial, blocked])
+                ordered.images.sync_counts()
+
+                # Actionable eligibility still includes Partial.
+                self.assertEqual(ordered.eligible_paths(), (ready, partial))
+
+                # Visible status column shows Ready, Partial, Blocked independently.
+                model = ordered.images.inventory_model
+                statuses = [model.data(model.index(r, 1), Qt.DisplayRole) for r in range(3)]
+                self.assertEqual(statuses, ['Ready', 'Partial', 'Blocked'])
+                filter_roles = [model.data(model.index(r, 1), Qt.UserRole) for r in range(3)]
+                self.assertEqual(filter_roles, ['Ready', 'Partial', 'Blocked'])
+                partial_tip = model.data(model.index(1, 1), Qt.ToolTipRole)
+                self.assertIn('HDR gain map', partial_tip)
+
+                # Filter dropdown displays independent counts.
+                labels = [
+                    ordered.images.status_filter.itemText(i)
+                    for i in range(ordered.images.status_filter.count())
+                ]
+                self.assertEqual(
+                    labels,
+                    ['All images (3)', 'Ready (1)', 'Partial (1)', 'Blocked (1)', 'Inspecting (0)'],
+                )
+            finally:
+                ordered.deleteLater()

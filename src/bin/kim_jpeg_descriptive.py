@@ -1,11 +1,129 @@
 """JPEG container proofs for create-only descriptive metadata edits."""
 from dataclasses import dataclass, replace
 from pathlib import Path
+import re
 import struct
 import tempfile
 
 import kim_jpeg_gainmap as jpeg
 from kim_samsung_sef import qualify_descriptive_sef_data
+
+
+DJI_XMP_NAMESPACE = 'http://www.dji.com/drone-dji/1.0/'
+
+DJI_LOCATION_XMP_LOCAL_NAMES = (
+    'GpsLatitude',
+    'GpsLongitude',
+    'GPSLatitude',
+    'GPSLongitude',
+    'GpsStatus',
+    'AltitudeType',
+    'AbsoluteAltitude',
+    'RelativeAltitude',
+)
+
+DJI_LOCATION_XMP_ATTRIBUTES = tuple(
+    'drone-dji:' + name for name in DJI_LOCATION_XMP_LOCAL_NAMES
+)
+
+
+def strip_dji_xmp_location_inplace(data):
+    """Remove recognized DJI location attributes/elements from APP1 XMP in-place.
+
+    Returns (updated_bytes, removed_attribute_names). Fails closed on multiple
+    XMP packets, malformed XML, missing xpacket padding, nested elements, or
+    any remaining recognized DJI location node after editing.
+    """
+    _, segments = jpeg.scan(data)
+    xmp_segments = [
+        seg for seg in segments
+        if seg.marker == 0xe1
+        and jpeg.payload(data, seg).startswith(jpeg.XMP)
+    ]
+    if not xmp_segments:
+        raise ValueError('DJI JPEG is missing its APP1 XMP packet.')
+    if len(xmp_segments) > 1:
+        raise ValueError(
+            'Multiple APP1 XMP packets are unsupported for DJI location removal.'
+        )
+    segment = xmp_segments[0]
+    payload = jpeg.payload(data, segment, jpeg.XMP)
+    try:
+        text = payload.decode('utf-8')
+    except UnicodeDecodeError as exc:
+        raise ValueError('DJI APP1 XMP packet is not valid UTF-8.') from exc
+
+    # Fail closed on malformed XML before making any edit.
+    jpeg.xml_root(payload)
+
+    # Discover every namespace prefix bound to the DJI XMP namespace URI.
+    prefixes = list(dict.fromkeys(re.findall(
+        r'xmlns:([A-Za-z_][A-Za-z0-9._-]*)\s*=\s*["\']'
+        + re.escape(DJI_XMP_NAMESPACE)
+        + r'["\']',
+        text,
+    )))
+    if not prefixes:
+        return data, []
+
+    removed = []
+    removed_bytes = 0
+    updated_text = text
+    for prefix in prefixes:
+        for local in DJI_LOCATION_XMP_LOCAL_NAMES:
+            qname = f'{prefix}:{local}'
+            attr_pattern = re.compile(
+                r'([ \t\r\n]+' + re.escape(qname) + r'\s*=\s*(?:"[^"]*"|\'[^\']*\'))'
+            )
+            for match in attr_pattern.finditer(updated_text):
+                removed.append(qname)
+                removed_bytes += len(match.group(1).encode('utf-8'))
+            updated_text = attr_pattern.sub('', updated_text)
+            # Also remove simple text child-element forms (e.g., after ExifTool re-serialization).
+            elem_pattern = re.compile(
+                r'([ \t\r\n]*<' + re.escape(qname) + r'(?:[ \t\r\n][^>]*)?>[^<]*</'
+                + re.escape(qname) + r'>)'
+            )
+            for match in elem_pattern.finditer(updated_text):
+                removed.append(qname)
+                removed_bytes += len(match.group(1).encode('utf-8'))
+            updated_text = elem_pattern.sub('', updated_text)
+            # Reject any remaining nested/self-closing element forms instead of leaving them behind.
+            if re.search(r'<' + re.escape(qname) + r'(?:[\s>/])', updated_text):
+                raise ValueError(
+                    'Unsupported DJI XMP element representation: ' + qname
+                )
+
+    if not removed:
+        return data, []
+
+    trailer = re.search(r'(<\?xpacket end=)', updated_text)
+    if trailer is None:
+        raise ValueError(
+            'DJI APP1 XMP packet lacks xpacket padding trailer.'
+        )
+    insert_at = trailer.start()
+    updated_text = (
+        updated_text[:insert_at]
+        + (' ' * removed_bytes)
+        + updated_text[insert_at:]
+    )
+    updated_payload = updated_text.encode('utf-8')
+    if len(updated_payload) != len(payload):
+        raise ValueError('DJI XMP in-place removal changed packet length.')
+    root = jpeg.xml_root(updated_payload)
+
+    # Independently verify zero recognized DJI location attributes/elements remain.
+    prohibited = {f'{{{DJI_XMP_NAMESPACE}}}{name}' for name in DJI_LOCATION_XMP_LOCAL_NAMES}
+    for node in root.iter():
+        if node.tag in prohibited or any(key in prohibited for key in node.attrib):
+            raise ValueError('DJI XMP location field remained after in-place removal.')
+
+    offset = segment.start + 4 + len(jpeg.XMP)
+    rebuilt = data[:offset] + updated_payload + data[offset + len(payload):]
+    if len(rebuilt) != len(data):
+        raise ValueError('DJI XMP in-place removal changed JPEG length.')
+    return rebuilt, removed
 
 
 @dataclass(frozen=True)
@@ -104,6 +222,10 @@ def inspect(data, *, gps=False, allow_mcc_removed=False):
         jpeg.inspect_gopro_thumbnail_mpf(data)
         index = jpeg._mp_index_with_offset(data, segments, gopro_thumbnail=True)
         return Inspection(end, segments, 'gopro', index=index)
+    if gps and mpf and jpeg.locate(data, segments, 0xe7, b'DJI-DBG\0'):
+        jpeg.inspect_dependent_thumbnail_mpf(data)
+        index = jpeg._mp_index_with_offset(data, segments, dji_thumbnail=True)
+        return Inspection(end, segments, 'dji', index=index)
     if packet and not (directory or legacy or mpf):
         root = jpeg.xml_root(packet)
         names = {name for node in root.iter() for name in (node.tag, *node.attrib)}
@@ -292,6 +414,16 @@ def verify_gps(before, after, *, allow_mcc_removed=False):
             raise ValueError(
                 "GPS staging changed Samsung descriptive SEF payload unexpectedly."
             )
+    elif original.kind == 'dji':
+        orig_obs = jpeg.inspect_dependent_thumbnail_mpf(before)
+        upd_obs = jpeg.inspect_dependent_thumbnail_mpf(after)
+        if (
+            orig_obs["secondary"] != upd_obs["secondary"]
+            or orig_obs["proprietary"] != upd_obs["proprietary"]
+        ):
+            raise ValueError(
+                "GPS staging changed DJI dependent thumbnail or proprietary metadata."
+            )
     elif before[original.end:] != after[updated.end:]:
         raise ValueError("GPS staging changed JPEG auxiliary payloads.")
 
@@ -320,22 +452,40 @@ def verify_gps(before, after, *, allow_mcc_removed=False):
             updated.index[1] + updated.index[4][2],
         )
         relocations["MPF:MPImage1:Copy1:MPImageLength"] = (
-            original.index[3][1], updated.end,
+            original.index[3][1],
+            updated.index[3][1] if original.kind == 'dji' else updated.end,
         )
 
     return relocations
 
 
-def relocate_mpf(data, source):
+def relocate_mpf(data, source, *, source_data=None):
     """Bind the two mutable MPF words to the preserved auxiliary layout."""
     if not source.index:
         return data
+    if source.kind == 'dji' and source_data is None:
+        raise ValueError("DJI MPF relocation requires original source bytes.")
     end, segments = jpeg.scan(data)
     _, base, order, _, _, entry = jpeg._mp_index_with_offset(
         data, segments,
         gopro_thumbnail=source.kind == 'gopro',
+        dji_thumbnail=source.kind == 'dji',
         descriptive_thumbnail=source.kind == 'descriptive-thumbnail',
     )
+    if source.kind == 'dji':
+        orig_obs = jpeg.inspect_dependent_thumbnail_mpf(source_data)
+        orig_sec_start = orig_obs["secondary_start"]
+        orig_sec_len = orig_obs["secondary_length"]
+        orig_gap = orig_sec_start - orig_obs["primary_length"]
+        secondary = source_data[orig_sec_start:orig_sec_start + orig_sec_len]
+        new_sec_start = ((end + orig_gap + 4095) // 4096) * 4096
+        new_primary_len = new_sec_start - orig_gap
+        pad = b"\x00" * (new_sec_start - end)
+        result = bytearray(data[:end])
+        struct.pack_into(order + 'I', result, base + entry + 4, new_primary_len)
+        struct.pack_into(order + 'I', result, base + entry + 24, new_sec_start - base)
+        return bytes(result) + pad + secondary
+
     original_start = source.index[1] + source.index[4][2]
     result = bytearray(data)
     struct.pack_into(order + 'I', result, base + entry + 4, end)

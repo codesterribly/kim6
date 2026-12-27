@@ -179,8 +179,12 @@ class SetDatesDialog(QDialog):
     def __init__(self, files, policy, seeds, parent=None):
         super().__init__(parent)
 
+        from kim_settings_file import read_output_policy
+
         self.files = list(files)
-        self.policy = policy
+        self.output_preferences = read_output_policy()
+        default, locked = self.output_preferences
+        self.policy = default if locked else policy
         self.seeds = list(seeds)
         self.original_seeds = list(seeds)
 
@@ -458,8 +462,13 @@ class SetDatesDialog(QDialog):
         )
         self.policy_group.addButton(self.policy_create)
         self.policy_group.addButton(self.policy_overwrite)
-        self.policy_create.setChecked(self.policy == 'create')
-        self.policy_overwrite.setChecked(self.policy == 'overwrite')
+        from kim_review_ui import configure_output_policy_radios
+        configure_output_policy_radios(
+            self.policy_create,
+            self.policy_overwrite,
+            preferred=self.policy,
+            preferences=self.output_preferences,
+        )
 
         policy_row.addWidget(self.policy_create)
         policy_row.addWidget(self.policy_overwrite)

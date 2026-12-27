@@ -269,6 +269,136 @@ class MetadataDetailsDialog(QDialog):
             QApplication.clipboard().setText(raw_metadata_value(entry.value))
 
 
+METADATA_STATUS_ROLE = Qt.UserRole + 1
+_INVENTORY_STATUSES = ("Inspecting", "Inspected", "Pending", "Failed")
+
+
+def _inventory_column_layout(view_width, font_metrics, icon_width=0, left_pad=4, gap=8):
+    """Shared column geometry for both the inventory header and item delegate."""
+    status_width = max(
+        font_metrics.horizontalAdvance(text) for text in _INVENTORY_STATUSES
+    ) + 12
+    status_width = min(status_width, max(0, view_width // 2))
+    right_pad = 6
+    status_x = max(0, view_width - status_width - right_pad)
+    filename_x = min(status_x, left_pad + (icon_width + 6 if icon_width > 0 else 0))
+    text_right = max(0, status_x - gap)
+    return filename_x, text_right, status_x, status_width
+
+
+class _InventoryHeader(QWidget):
+    """Paint Filename and Status headings aligned with the list delegate."""
+
+    def __init__(self, image_list, parent=None):
+        super().__init__(parent)
+        self.setObjectName("inventoryHeader")
+        self._list = image_list
+        self.setFixedHeight(image_list.fontMetrics().height() + 8)
+        image_list.installEventFilter(self)
+        image_list.verticalScrollBar().installEventFilter(self)
+
+    def eventFilter(self, obj, event):
+        if event.type() in (QEvent.Resize, QEvent.Show, QEvent.Hide):
+            self.update()
+        return super().eventFilter(obj, event)
+
+    def column_positions(self):
+        viewport = self._list.viewport()
+        frame = self._list.frameWidth()
+        vp_x = frame + viewport.x()
+        icon_w = self._list.iconSize().width()
+        fn_x, text_right, st_x, st_w = _inventory_column_layout(
+            viewport.width(), self._list.fontMetrics(), icon_width=icon_w,
+        )
+        return vp_x + fn_x, vp_x + text_right, vp_x + st_x, st_w
+
+    def paintEvent(self, _event):
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.TextAntialiasing, True)
+        font = self.font()
+        font.setBold(True)
+        painter.setFont(font)
+        painter.setPen(self.palette().color(QPalette.Text))
+        fn_x, text_right, st_x, st_w = self.column_positions()
+        height = self.height()
+        painter.drawText(
+            QRect(fn_x, 0, max(0, text_right - fn_x), height),
+            Qt.AlignLeft | Qt.AlignVCenter | Qt.TextSingleLine,
+            "Filename",
+        )
+        painter.drawText(
+            QRect(st_x, 0, st_w, height),
+            Qt.AlignLeft | Qt.AlignVCenter | Qt.TextSingleLine,
+            "Status",
+        )
+        painter.end()
+
+
+class _InventoryStatusDelegate(QStyledItemDelegate):
+    """Render compact left-aligned inspection status beside each filename."""
+
+    def paint(self, painter, option, index):
+        status = index.data(METADATA_STATUS_ROLE) or "Pending"
+        opt = QStyleOptionViewItem(option)
+        self.initStyleOption(opt, index)
+        widget = opt.widget
+        style = widget.style() if widget is not None else QApplication.style()
+
+        # Paint full-row selection/hover background first.
+        bg_opt = QStyleOptionViewItem(opt)
+        bg_opt.text = ""
+        bg_opt.icon = QIcon()
+        style.drawControl(QStyle.CE_ItemViewItem, bg_opt, painter, widget)
+
+        icon_w = opt.decorationSize.width() if not opt.icon.isNull() else 0
+        _, text_right, status_x, status_width = _inventory_column_layout(
+            opt.rect.width(), opt.fontMetrics, icon_width=icon_w,
+        )
+        text_rect = QRect(
+            opt.rect.left(),
+            opt.rect.top(),
+            max(0, text_right),
+            opt.rect.height(),
+        )
+        status_rect = QRect(
+            opt.rect.left() + status_x,
+            opt.rect.top(),
+            status_width,
+            opt.rect.height(),
+        )
+
+        # Draw icon + elided filename in the expanding left region.
+        fg_opt = QStyleOptionViewItem(opt)
+        fg_opt.rect = text_rect
+        fg_opt.backgroundBrush = Qt.NoBrush
+        fg_opt.state &= ~(QStyle.State_Selected | QStyle.State_MouseOver | QStyle.State_HasFocus)
+        if opt.state & QStyle.State_Selected:
+            fg_opt.palette.setColor(
+                QPalette.Text, opt.palette.color(QPalette.HighlightedText)
+            )
+        style.drawControl(QStyle.CE_ItemViewItem, fg_opt, painter, widget)
+
+        # Draw compact left-aligned status text using native palette roles only.
+        painter.save()
+        if opt.state & QStyle.State_Selected:
+            color = opt.palette.color(QPalette.HighlightedText)
+        elif status == "Pending":
+            color = opt.palette.color(QPalette.PlaceholderText)
+        else:
+            color = opt.palette.color(QPalette.Text)
+        if status == "Failed":
+            font = painter.font()
+            font.setBold(True)
+            painter.setFont(font)
+        painter.setPen(color)
+        painter.drawText(
+            status_rect,
+            Qt.AlignLeft | Qt.AlignVCenter | Qt.TextSingleLine,
+            status,
+        )
+        painter.restore()
+
+
 class PinDelegate(QStyledItemDelegate):
     """One delegate per view, with no button widgets allocated for rows."""
     toggled = Signal(object)
@@ -1927,7 +2057,7 @@ class MetadataBrowser(QMainWindow, OverviewPresentation, ListThumbnails):
         self.splitter.setStretchFactor(0, 1)
         self.splitter.setStretchFactor(1, 4)
         sizes = self.settings.value(
-            "splitterV3", [230, 920]
+            "splitterV4", [276, 874]
         )
         self.splitter.setSizes([int(size) for size in sizes])
         geometry = self.settings.value("geometry")
@@ -2122,6 +2252,9 @@ class MetadataBrowser(QMainWindow, OverviewPresentation, ListThumbnails):
         self.metadata_progress.hide()
         layout.addWidget(self.metadata_progress)
 
+        self.image_list.setItemDelegate(_InventoryStatusDelegate(self.image_list))
+        self.inventory_header = _InventoryHeader(self.image_list)
+        layout.addWidget(self.inventory_header)
         layout.addWidget(self.image_list, 2)
 
         self.metadata_diagnostics = ()
@@ -3199,14 +3332,15 @@ class MetadataBrowser(QMainWindow, OverviewPresentation, ListThumbnails):
             item.setSizeHint(QSize(0, max(self.image_list.iconSize().height() + 4, self.image_list.fontMetrics().height() + 6)))
             item.setToolTip(path)
             item.setData(Qt.UserRole, path)
+            item.setData(METADATA_STATUS_ROLE, self._metadata_item_status(path))
             self.image_list.addItem(item)
             cached = self.thumbnails.get(path) or self.previews.get(path)
             if cached is not None:
                 item.setIcon(QIcon(QPixmap.fromImage(cached[0]).scaled(QSize(48, 36), Qt.KeepAspectRatio, Qt.SmoothTransformation)))
         self._thumbnail_cursor = 0
-        self._thumbnail_seen = {path: stamp for path, stamp in self._thumbnail_seen.items() if path in self.paths}
+        self._thumbnail_seen = {path: stamp for path, stamp in self._thumbnail_seen.items() if path in self._path_rows}
         for worker in tuple(self.thumbnail_workers):
-            if worker.path not in self.paths:
+            if worker.path not in self._path_rows:
                 worker.requestInterruption()
         self.selection_count.setText(f'{len(self.paths)} image' + ('s' if len(self.paths) != 1 else ''))
         if self.paths:
@@ -3842,32 +3976,54 @@ class MetadataBrowser(QMainWindow, OverviewPresentation, ListThumbnails):
             if 0 <= index < len(self.paths)
         )
 
-    def _metadata_item_tooltip(self, path):
+    def _metadata_item_status(self, path):
         worker = self.worker
         if (
             worker is not None
             and path in worker.paths
             and not worker.isInterruptionRequested()
         ):
-            status = "Reading metadata"
-        else:
-            record = self._overview_record(path)
-            if record is None:
-                status = (
-                    "Previously inspected; not cached"
-                    if path in self._metadata_scan_completed
-                    else "Metadata not loaded"
-                )
-            elif record.error:
-                status = "Metadata unavailable"
-            else:
-                status = "Metadata cached"
-        return f"{path}\n{status}"
+            return "Inspecting"
+        err = self._metadata_errors.get(('overview', path)) or self._metadata_errors.get(('full', path))
+        if err is not None:
+            return "Failed"
+        record = self._overview_record(path)
+        if record is not None:
+            return "Failed" if record.error else "Inspected"
+        if path in self._metadata_scan_completed:
+            return "Inspected"
+        return "Pending"
+
+    def _metadata_item_tooltip(self, path):
+        status = self._metadata_item_status(path)
+        detail = {
+            "Inspecting": "Reading metadata",
+            "Failed": "Metadata unavailable",
+            "Inspected": (
+                "Metadata cached"
+                if self._overview_record(path) is not None
+                else "Previously inspected; not cached"
+            ),
+            "Pending": "Metadata not loaded",
+        }[status]
+        return f"{path}\n{detail}"
+
+    def _update_inventory_row(self, path):
+        row = self._path_rows.get(path) if path else None
+        if row is None:
+            return
+        item = self.image_list.item(row)
+        if item is None:
+            return
+        status = self._metadata_item_status(path)
+        if item.data(METADATA_STATUS_ROLE) != status:
+            item.setData(METADATA_STATUS_ROLE, status)
+        item.setToolTip(self._metadata_item_tooltip(path))
 
     def _metadata_item_hovered(self, item):
         path = item.data(Qt.UserRole)
         if path in self._path_rows:
-            item.setToolTip(self._metadata_item_tooltip(path))
+            self._update_inventory_row(path)
 
     def _hide_metadata_activity(self):
         self.metadata_activity.hide()
@@ -3892,14 +4048,7 @@ class MetadataBrowser(QMainWindow, OverviewPresentation, ListThumbnails):
         )
 
         for path in dict.fromkeys(paths):
-            row = self._path_rows.get(path) if path else None
-            if row is None:
-                continue
-            item = self.image_list.item(row)
-            if item is not None:
-                item.setToolTip(
-                    self._metadata_item_tooltip(path)
-                )
+            self._update_inventory_row(path)
 
         if self.tabs.currentIndex() != 0:
             self._activity_hide_timer.stop()
@@ -3907,11 +4056,7 @@ class MetadataBrowser(QMainWindow, OverviewPresentation, ListThumbnails):
             return
 
         total = len(self.paths)
-        completed = len(
-            self._metadata_scan_completed.intersection(
-                self.paths
-            )
-        )
+        completed = len(self._metadata_scan_completed)
 
         running = active
         waiting = (
@@ -4106,6 +4251,7 @@ class MetadataBrowser(QMainWindow, OverviewPresentation, ListThumbnails):
                 if self.pending_comparison_paths and path in self.pending_comparison_paths:
                     self._comparison_records[path] = record
                     self._comparison_stamps[path] = stamp
+            self._update_inventory_row(path)
         self.update_current()
         self._update_metadata_activity()
         self._comparison_ready()
@@ -4817,7 +4963,7 @@ class MetadataBrowser(QMainWindow, OverviewPresentation, ListThumbnails):
             event.ignore()
             return
         self.settings.setValue('geometry', self.saveGeometry())
-        self.settings.setValue('splitterV3', self.splitter.sizes())
+        self.settings.setValue('splitterV4', self.splitter.sizes())
         for section, expanded in self.section_expanded.items():
             self.settings.setValue(f'overview/expanded/{section}', expanded)
         super().closeEvent(event)

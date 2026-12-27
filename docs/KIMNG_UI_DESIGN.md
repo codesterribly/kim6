@@ -288,20 +288,22 @@ is governed by A04A.
 - UI08-012 MUST reserve sufficient layout space for
   applicable reset and destination selection controls
   without unnecessary movement during inspection.
-- UI08-013 MUST provide Beside each source as the reset
-  action when an explicit destination is selected.
+- UI08-013 MUST place Beside each source immediately beside
+  Change Destination. Keep it visible but disabled when files
+  are already being created beside each source. Hide it only
+  in workflows where this destination mode is unavailable.
   The reset action restores the blank destination field
   and invalidates the previous approved plan.
 
 Ordinary default presentation:
 
     Destination: Beside each source
-    [blank editable path field]    [Change Destination…]
+    [blank editable path field]    [Change Destination…] [Beside each source (disabled)]
 
 Ordinary explicit destination presentation:
 
-    Destination:                   [Beside each source]
-    [/home/user/images]             [Change Destination…]
+    Destination:
+    [/home/user/images]             [Change Destination…] [Beside each source]
 
 The displayed path may be a valid symbolic directory alias.
 Its physical identity is verified internally. PDF Pages and PDF
@@ -339,6 +341,13 @@ composition plan.
   after approval.
 - UI09-005 MUST protect originals and require established
   explicit authorization for applicable overwrite workflows.
+- UI09-006 MUST provide two Settings output-policy radio choices:
+  Create new files and Overwrite originals.
+  Lock output policy MUST be an independent checkbox.
+  Compatible workflows initialize from the saved default and
+  permit overrides only while unlocked. A locked policy does
+  not bypass Review Changes or overwrite confirmation.
+  Create-only workflows remain create-only.
 
 ## UI10: Review Changes
 

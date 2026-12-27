@@ -9,7 +9,7 @@ from kim_dialog_buttons import style_button_box
 from kim_settings_reporting import (
     diagnostic_sections, format_support_report, render_system_information,
 )
-from kim_manual_viewer import add_history_controls, guide_browser_button
+from kim_manual_viewer import guide_browser_button
 
 from dataclasses import asdict
 import hashlib
@@ -191,11 +191,6 @@ def validate_pending_settings(settings):
     ):
         raise ValueError("Choose a preferred destination folder.")
 
-    if result["KIM_POLICY"] != "create":
-        raise ValueError(
-            "Only create-new-files mode is currently available."
-        )
-
     return result
 
 
@@ -351,6 +346,7 @@ def checkpoint_general_categories():
     return {
         "General": (
             "KIM_POLICY",
+            "KIM_POLICY_LOCKED",
             DESTINATION_MODE_KEY,
             DESTINATION_FOLDER_KEY,
             "KIM_DESTINATION_SUBFOLDER_MODE",
@@ -381,15 +377,14 @@ def checkpoint_general_categories():
             key for key in DEFAULTS
             if key.startswith("KIM_LOCATION_")
         ),
-        "Configuration Backup/Restore": (
-            "KIM_CHECKPOINT_RETENTION",
-        ),
     }
 
 
 CHECKPOINT_SCHEMA = 2
 CHECKPOINT_LIMIT = 2 * 1024 * 1024
-CHECKPOINT_AUTOMATIC_RETENTION = 20
+CHECKPOINT_RETIRED_GENERAL_KEYS = frozenset({
+    "KIM_CHECKPOINT_RETENTION",
+})
 
 CHECKPOINT_NAME = re.compile(
     r"[0-9]{8}T[0-9]{6}Z-[0-9a-f]{24}\.json\Z"
@@ -650,12 +645,13 @@ class ConfigurationCheckpoints:
             )
 
         recognized = set(DEFAULTS)
+        accepted = recognized | CHECKPOINT_RETIRED_GENERAL_KEYS
         required = recognized - {
             *WORKFLOW_PLANNING_DEFAULTS,
             *PROCESSING_DEFAULTS,
             DESTINATION_MODE_KEY,
             DESTINATION_FOLDER_KEY,
-            "KIM_CHECKPOINT_RETENTION",
+            "KIM_POLICY_LOCKED",
             "KIM_EXECUTION_TRACE",
             "KIM_AFTER_REPORT_MODE",
             "KIM_AFTER_REPORT_DESTINATIONS",
@@ -663,9 +659,9 @@ class ConfigurationCheckpoints:
         }
 
         if payload["schema"] == 1:
-            compatible = required <= set(general) <= recognized
+            compatible = required <= set(general) <= accepted
         else:
-            compatible = set(general) <= recognized
+            compatible = set(general) <= accepted
 
         if not compatible:
             raise ValueError(
@@ -674,6 +670,8 @@ class ConfigurationCheckpoints:
             )
 
         for key, value in general.items():
+            if key in CHECKPOINT_RETIRED_GENERAL_KEYS:
+                continue
             if validated_setting(key, value) is None:
                 raise ValueError(
                     f"Invalid checkpoint preference: {key}"
@@ -733,11 +731,6 @@ class ConfigurationCheckpoints:
         selected_categories=None,
     ):
         """Capture verified persisted preferences."""
-
-        if selected_categories is not None and kind != "manual":
-            raise ValueError(
-                "Automatic recovery checkpoints must not be selective."
-            )
 
         identity, entries = general_snapshot
         priority, synchronization = metadata_snapshot[0]
@@ -1004,42 +997,6 @@ class ConfigurationCheckpoints:
 
         return valid, invalid
 
-    def prune_automatic(
-        self,
-        retention=CHECKPOINT_AUTOMATIC_RETENTION,
-    ):
-        """Prune only valid ordinary automatic checkpoints."""
-
-        if type(retention) is not int or not 1 <= retention <= 1000:
-            raise ValueError(
-                "Invalid automatic checkpoint retention."
-            )
-
-        valid, invalid = self.inventory()
-
-        automatic = [
-            (path, document)
-            for path, document in valid
-            if document["payload"]["kind"] == "automatic"
-        ]
-
-        removed = 0
-
-        for path, original in automatic[retention:]:
-            # Revalidate immediately before deletion.
-            current = self.read(path)
-
-            if (
-                current != original
-                or current["payload"]["kind"] != "automatic"
-            ):
-                continue
-
-            path.unlink()
-            removed += 1
-
-        return removed
-
 
 def checkpoint_document(payload):
     document = {
@@ -1053,15 +1010,6 @@ def checkpoint_document(payload):
 
 def checkpoint_label(payload):
     return payload["description"] or "Configuration checkpoint"
-
-
-def checkpoint_kind_label(kind):
-    return {
-        "manual": "Manual",
-        "automatic": "Automatic",
-        "pre-restoration": "Recovery",
-        "pre-migration": "Migration",
-    }.get(kind, kind)
 
 
 def checkpoint_local_time(payload):
@@ -2830,6 +2778,7 @@ class ConfigurationRestorationTab(QWidget):
         )
 
         self.documents = {}
+        self.invalid_entries = {}
         self.preview_restore = None
 
         layout = QVBoxLayout(self)
@@ -2854,7 +2803,7 @@ class ConfigurationRestorationTab(QWidget):
 
         self.create_button = QPushButton(
             QIcon.fromTheme("bookmark-new"),
-            "Create checkpoint…",
+            "Save checkpoint…",
         )
 
         self.import_button = QPushButton(
@@ -2890,7 +2839,6 @@ class ConfigurationRestorationTab(QWidget):
         self.history.setHeaderLabels((
             "Checkpoint",
             "Created",
-            "Type",
         ))
 
         self.history.setRootIsDecorated(False)
@@ -2898,7 +2846,7 @@ class ConfigurationRestorationTab(QWidget):
         self.history.setUniformRowHeights(True)
         self.history.setMaximumWidth(1000)
         self.history.setSelectionMode(
-            QAbstractItemView.SingleSelection
+            QAbstractItemView.ExtendedSelection
         )
         self.history.setSelectionBehavior(
             QAbstractItemView.SelectRows
@@ -2913,9 +2861,6 @@ class ConfigurationRestorationTab(QWidget):
         )
         header.setSectionResizeMode(
             1, QHeaderView.ResizeToContents
-        )
-        header.setSectionResizeMode(
-            2, QHeaderView.ResizeToContents
         )
 
         history_row = QHBoxLayout()
@@ -2974,72 +2919,6 @@ class ConfigurationRestorationTab(QWidget):
             "Configuration checkpoint status"
         )
         layout.addWidget(self.status)
-
-        automatic = QGroupBox("Automatic checkpoints")
-        automatic.setMaximumWidth(1000)
-
-        automatic_layout = QVBoxLayout(automatic)
-        automatic_layout.setSpacing(6)
-
-        automatic_note = QLabel(
-            "Create a recovery checkpoint before saving preferences."
-        )
-        automatic_note.setWordWrap(True)
-        automatic_layout.addWidget(automatic_note)
-
-        retention_row = QHBoxLayout()
-
-        retention_label = QLabel("Keep latest:")
-
-        self.retention = QComboBox()
-        self.retention.setAccessibleName(
-            "Automatic checkpoint retention"
-        )
-
-        for count in (5, 10, 20, 50, 100):
-            self.retention.addItem(
-                str(count),
-                str(count),
-            )
-
-        retention_index = self.retention.findData(
-            DEFAULTS["KIM_CHECKPOINT_RETENTION"]
-        )
-
-        self.retention.setCurrentIndex(retention_index)
-        self.retention.setMaximumWidth(120)
-
-        retention_row.addWidget(retention_label)
-        retention_row.addWidget(self.retention)
-        retention_row.addStretch()
-
-        automatic_layout.addLayout(retention_row)
-
-        protection_note = QLabel(
-            "Manual and recovery checkpoints are kept "
-            "until explicitly deleted."
-        )
-        protection_note.setWordWrap(True)
-
-        automatic_layout.addWidget(protection_note)
-
-        self.cleanup_button = QPushButton(
-            QIcon.fromTheme("edit-clear"),
-            "Clean up…",
-        )
-
-        self.cleanup_button.setToolTip(
-            "Remove older automatic checkpoints using "
-            "the currently saved retention preference."
-        )
-
-        retention_row.addWidget(self.cleanup_button)
-
-        self.cleanup_button.clicked.connect(
-            self.cleanup_checkpoints
-        )
-
-        layout.addWidget(automatic)
 
         self.create_button.clicked.connect(
             self.create_checkpoint
@@ -3105,6 +2984,16 @@ class ConfigurationRestorationTab(QWidget):
 
         return self.documents.get(filename)
 
+    def invalid_selection(self):
+        item = self.history.currentItem()
+
+        if item is None:
+            return None
+
+        filename = item.data(0, Qt.UserRole)
+
+        return self.invalid_entries.get(filename)
+
 
     def preview_double_click(self, item, column):
         if self.selection() is not None:
@@ -3134,6 +3023,22 @@ class ConfigurationRestorationTab(QWidget):
                     reason,
                 )
             )
+
+            if self.invalid_selection() is not None:
+                menu.addSeparator()
+
+                delete_action = menu.addAction(
+                    self.delete_button.icon(),
+                    self.delete_button.text(),
+                )
+
+                delete_action.setEnabled(
+                    self.delete_button.isEnabled()
+                )
+
+                delete_action.triggered.connect(
+                    self.delete_button.click
+                )
 
         else:
             for button in (
@@ -3201,19 +3106,80 @@ class ConfigurationRestorationTab(QWidget):
 
         return path, current
 
+    @staticmethod
+    def _invalid_file_token(path):
+        info = path.lstat()
+        if stat.S_ISLNK(info.st_mode):
+            raise ValueError(
+                "Refusing to delete a symbolic link in the checkpoint directory."
+            )
+        if not stat.S_ISREG(info.st_mode):
+            raise ValueError(
+                "Only regular checkpoint files can be deleted."
+            )
+        return (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns)
+
+    def verified_invalid_selection(self):
+        selected = self.invalid_selection()
+
+        if selected is None:
+            raise ValueError(
+                "Select a configuration checkpoint first."
+            )
+
+        path, original_token = selected
+        self.checkpoints.ensure_directory()
+
+        if (
+            not CHECKPOINT_NAME.fullmatch(path.name)
+            or path.parent != self.checkpoints.root
+        ):
+            raise ValueError(
+                "Unexpected checkpoint location."
+            )
+
+        current_token = self._invalid_file_token(path)
+
+        if original_token is None or current_token != original_token:
+            raise ValueError(
+                "The selected checkpoint changed. "
+                "Refresh the checkpoint history."
+            )
+
+        return path, current_token
+
+    def selected_checkpoints(self):
+        """Return (kind, path, state) for each safely identified selected row."""
+        selected = []
+        for item in self.history.selectedItems():
+            filename = item.data(0, Qt.UserRole)
+            if filename in self.documents:
+                path, document = self.documents[filename]
+                selected.append(("valid", path, document))
+            elif filename in self.invalid_entries:
+                path, token = self.invalid_entries[filename]
+                selected.append(("invalid", path, token))
+        return selected
+
     def update_actions(self):
         # Read only this widget's own state. Do not access the
         # containing Settings dialog during widget destruction.
-        selected = self.selection() is not None
+        items = self.history.selectedItems()
+        single_valid = (
+            len(items) == 1
+            and items[0].data(0, Qt.UserRole) in self.documents
+        )
+        deletable = bool(self.selected_checkpoints())
 
         for button in (
             self.restore_button,
             self.details_button,
             self.rename_button,
             self.export_button,
-            self.delete_button,
         ):
-            button.setEnabled(selected)
+            button.setEnabled(single_valid)
+
+        self.delete_button.setEnabled(deletable)
 
 
     def refresh(self):
@@ -3235,14 +3201,21 @@ class ConfigurationRestorationTab(QWidget):
                 for path, document in valid
             }
 
-            restored_selection = None
+            invalid_entries = {}
+            for path, _error in invalid:
+                if (
+                    not CHECKPOINT_NAME.fullmatch(path.name)
+                    or path.parent != self.checkpoints.root
+                ):
+                    continue
+                try:
+                    token = self._invalid_file_token(path)
+                except (OSError, ValueError):
+                    continue
+                invalid_entries[path.name] = (path, token)
+            self.invalid_entries = invalid_entries
 
-            icons = {
-                "manual": "bookmark-new",
-                "automatic": "document-save",
-                "pre-restoration": "document-revert",
-                "pre-migration": "document-revert",
-            }
+            restored_selection = None
 
             row_height = (
                 self.history.fontMetrics().height() + 12
@@ -3259,7 +3232,6 @@ class ConfigurationRestorationTab(QWidget):
                     item = QTreeWidgetItem((
                         checkpoint_label(payload),
                         checkpoint_local_time(payload),
-                        checkpoint_kind_label(payload["kind"]),
                     ))
 
                     item.setData(
@@ -3268,12 +3240,7 @@ class ConfigurationRestorationTab(QWidget):
 
                     item.setIcon(
                         0,
-                        QIcon.fromTheme(
-                            icons.get(
-                                payload["kind"],
-                                "document-properties",
-                            )
-                        ),
+                        QIcon.fromTheme("bookmark-new"),
                     )
 
                     item.setSizeHint(
@@ -3292,7 +3259,6 @@ class ConfigurationRestorationTab(QWidget):
                 for path, error in invalid:
                     item = QTreeWidgetItem((
                         path.name,
-                        "",
                         "Unavailable",
                     ))
 
@@ -3310,7 +3276,7 @@ class ConfigurationRestorationTab(QWidget):
                     )
 
                     item.setToolTip(
-                        2,
+                        1,
                         "Invalid, incompatible or unreadable checkpoint",
                     )
 
@@ -3335,18 +3301,6 @@ class ConfigurationRestorationTab(QWidget):
                 self.history.setCurrentItem(
                     self.history.topLevelItem(0)
                 )
-
-            ordinary = sum(
-                document["payload"]["kind"] == "automatic"
-                for path, document in valid
-            )
-
-            manual = sum(
-                document["payload"]["kind"] == "manual"
-                for path, document in valid
-            )
-
-            recovery = len(valid) - ordinary - manual
 
             measured_bytes = 0
 
@@ -3373,24 +3327,17 @@ class ConfigurationRestorationTab(QWidget):
             else:
                 storage = f"{measured_bytes} bytes"
 
-            parts = [
-                f"{count} {name}"
-                for count, name in (
-                    (ordinary, "automatic"),
-                    (manual, "manual"),
-                    (recovery, "recovery"),
-                    (len(invalid), "unavailable"),
-                )
-                if count
-            ]
-
             total = len(valid) + len(invalid)
 
             if total:
                 message = (
                     f"{total} checkpoint"
                     + ("" if total == 1 else "s")
-                    + " (" + ", ".join(parts) + ")"
+                    + (
+                        f" ({len(invalid)} unavailable)"
+                        if invalid
+                        else ""
+                    )
                     + " · " + storage
                 )
             else:
@@ -3403,18 +3350,6 @@ class ConfigurationRestorationTab(QWidget):
                 "Unavailable checkpoints are not modified."
             )
 
-            persisted = load_settings(
-                self.configuration
-            )
-
-            retention = int(
-                persisted["KIM_CHECKPOINT_RETENTION"]
-            )
-
-            self.cleanup_button.setEnabled(
-                ordinary > retention
-            )
-
             self.update_actions()
 
         except (
@@ -3423,13 +3358,13 @@ class ConfigurationRestorationTab(QWidget):
             RuntimeError,
         ) as error:
             self.documents = {}
+            self.invalid_entries = {}
 
             self.status.setText(
                 "Checkpoint history unavailable: "
                 + str(error)
             )
 
-            self.cleanup_button.setEnabled(False)
             self.update_actions()
 
     def create_checkpoint(self):
@@ -3437,14 +3372,14 @@ class ConfigurationRestorationTab(QWidget):
 
         window = QDialog(self)
         window.setWindowTitle(
-            "KIMng - Create configuration checkpoint"
+            "KIMng - Save configuration checkpoint"
         )
         window.resize(490, 460)
 
         layout = QVBoxLayout(window)
 
         layout.addWidget(settings_page_heading(
-            "Create checkpoint",
+            "Save checkpoint",
             "Choose which saved preferences to include.",
         ))
 
@@ -3513,7 +3448,7 @@ class ConfigurationRestorationTab(QWidget):
         style_button_box(buttons)
 
         create = buttons.button(QDialogButtonBox.Ok)
-        create.setText("Create checkpoint")
+        create.setText("Save checkpoint")
 
         def update_create(*_unused):
             create.setEnabled(
@@ -3814,31 +3749,64 @@ class ConfigurationRestorationTab(QWidget):
         self.refresh()
 
     def delete_checkpoint(self):
-        lock = None
+        targets = self.selected_checkpoints()
+        if not targets:
+            return
 
-        try:
-            path, document = self.verified_selection()
-
-            result = QMessageBox.question(
-                self,
-                "Delete configuration checkpoint",
+        if len(targets) == 1:
+            kind, path, state = targets[0]
+            prompt = (
                 "Permanently delete this checkpoint?\n\n"
-                + checkpoint_label(document["payload"]),
-                QMessageBox.Yes | QMessageBox.Cancel,
-                QMessageBox.Cancel,
+                + checkpoint_label(state["payload"])
+                if kind == "valid"
+                else "Permanently delete this unavailable checkpoint?\n\n"
+                + path.name
+            )
+        else:
+            prompt = (
+                f"Permanently delete {len(targets)} selected checkpoints?"
             )
 
-            if result != QMessageBox.Yes:
-                return
+        result = QMessageBox.question(
+            self,
+            "Delete configuration checkpoint",
+            prompt,
+            QMessageBox.Yes | QMessageBox.Cancel,
+            QMessageBox.Cancel,
+        )
 
+        if result != QMessageBox.Yes:
+            return
+
+        lock = None
+        failures = []
+
+        try:
             lock = settings_lock(self.configuration)
+            self.checkpoints.ensure_directory()
 
-            if self.checkpoints.read(path) != document:
-                raise ValueError(
-                    "Checkpoint changed before deletion."
-                )
+            for kind, path, state in targets:
+                try:
+                    if (
+                        not CHECKPOINT_NAME.fullmatch(path.name)
+                        or path.parent != self.checkpoints.root
+                    ):
+                        raise ValueError("Unexpected checkpoint location.")
 
-            path.unlink()
+                    if kind == "valid":
+                        if self.checkpoints.read(path) != state:
+                            raise ValueError(
+                                "Checkpoint changed before deletion."
+                            )
+                    else:
+                        if self._invalid_file_token(path) != state:
+                            raise ValueError(
+                                "Checkpoint changed before deletion."
+                            )
+
+                    path.unlink()
+                except (OSError, ValueError, RuntimeError) as error:
+                    failures.append(f"{path.name}: {error}")
 
         except (OSError, ValueError, RuntimeError) as error:
             self.report_error(
@@ -3852,6 +3820,14 @@ class ConfigurationRestorationTab(QWidget):
                 lock.unlock()
 
         self.refresh()
+
+        if failures:
+            self.report_error(
+                "Unable to delete checkpoint"
+                if len(targets) == 1
+                else "Some checkpoints could not be deleted",
+                "\n".join(failures),
+            )
 
 
     def show_checkpoint_details(self):
@@ -3915,17 +3891,12 @@ class ConfigurationRestorationTab(QWidget):
                     "Metadata overview fields",
                     "overview" in payload,
                 ),
-                (
-                    "Checkpoint retention",
-                    "KIM_CHECKPOINT_RETENTION" in general,
-                ),
             ]
 
             details = [
                 checkpoint_label(payload),
                 "",
                 "Created: " + checkpoint_local_time(payload),
-                "Type: " + checkpoint_kind_label(payload["kind"]),
                 "Checkpoint schema: " + str(payload["schema"]),
                 "Configuration schema: "
                 + str(payload["configuration_schema"]),
@@ -3947,7 +3918,12 @@ class ConfigurationRestorationTab(QWidget):
 
             details.extend((
                 "",
-                "Recognized preferences: " + str(len(general)),
+                "Recognized preferences: " + str(
+                    sum(
+                        key not in CHECKPOINT_RETIRED_GENERAL_KEYS
+                        for key in general
+                    )
+                ),
                 "Metadata reading priority: "
                 + (
                     " > ".join(metadata["priority"])
@@ -4024,104 +4000,6 @@ class ConfigurationRestorationTab(QWidget):
                 "Unable to inspect checkpoint",
                 error,
             )
-
-    def cleanup_checkpoints(self):
-        lock = None
-
-        try:
-            persisted = load_settings(self.configuration)
-
-            retention = int(
-                persisted["KIM_CHECKPOINT_RETENTION"]
-            )
-
-            valid, invalid = self.checkpoints.inventory()
-
-            automatic = [
-                (path, document)
-                for path, document in valid
-                if document["payload"]["kind"] == "automatic"
-            ]
-
-            approved = automatic[retention:]
-
-            if not approved:
-                QMessageBox.information(
-                    self,
-                    "Checkpoint cleanup",
-                    "There are no automatic checkpoints "
-                    "older than the saved retention limit.",
-                )
-                return
-
-            result = QMessageBox.question(
-                self,
-                "Clean up automatic checkpoints",
-                f"Delete {len(approved)} older automatic "
-                f"checkpoints and retain the latest {retention}?"
-                "\n\nManual and recovery checkpoints "
-                "will not be removed.",
-                QMessageBox.Yes | QMessageBox.Cancel,
-                QMessageBox.Cancel,
-            )
-
-            if result != QMessageBox.Yes:
-                return
-
-            lock = settings_lock(self.configuration)
-
-            # Check that retention did not change while the
-            # confirmation dialog was open.
-            if (
-                load_settings(self.configuration)[
-                    "KIM_CHECKPOINT_RETENTION"
-                ]
-                != str(retention)
-            ):
-                raise ValueError(
-                    "Checkpoint retention changed. "
-                    "Review the cleanup again."
-                )
-
-            current, invalid = self.checkpoints.inventory()
-
-            current_automatic = [
-                (path, document)
-                for path, document in current
-                if document["payload"]["kind"] == "automatic"
-            ]
-
-            if current_automatic[retention:] != approved:
-                raise ValueError(
-                    "Checkpoint history changed. "
-                    "Review the cleanup again."
-                )
-
-            removed = self.checkpoints.prune_automatic(
-                retention
-            )
-
-        except (
-            OSError,
-            ValueError,
-            RuntimeError,
-        ) as error:
-            self.report_error(
-                "Unable to clean up checkpoints",
-                error,
-            )
-            self.refresh()
-            return
-
-        finally:
-            if lock is not None:
-                lock.unlock()
-
-        self.refresh()
-
-        self.status.setText(
-            f"Removed {removed} older automatic checkpoints."
-        )
 
     def open_restore(self):
         try:
@@ -5904,6 +5782,10 @@ class SystemInformationTab(QWidget):
 
 
 def preference_value(key, widget):
+    from kim_review_ui import OutputPolicyChoice
+
+    if isinstance(widget, OutputPolicyChoice):
+        return widget.value()
     if isinstance(widget, QComboBox):
         return widget.currentData()
     if isinstance(widget, QCheckBox):
@@ -5915,7 +5797,11 @@ def preference_value(key, widget):
     raise ValueError(f"Unsupported preference control: {key}")
 
 def set_preference_value(key, widget, value):
-    if isinstance(widget, QComboBox):
+    from kim_review_ui import OutputPolicyChoice
+
+    if isinstance(widget, OutputPolicyChoice):
+        widget.set_value(value)
+    elif isinstance(widget, QComboBox):
         index = widget.findData(value)
         if index < 0:
             raise ValueError(f"Unavailable preference value: {key}")
@@ -6042,22 +5928,20 @@ def create_dialog(about_path, path=None, metadata_preferences=None, *, metadata_
         target_form.addRow(label, widget)
         return widget
 
-    policy = combo(
-        "Output policy:",
-        [
-            ("Always prompt for create / overwrite", "prompt"),
-            ("Always create new files", "create"),
-        ],
-        "create",
-    )
+    from kim_review_ui import OutputPolicyChoice
 
-    unavailable_policy = policy.model().item(
-        policy.findData("prompt")
+    policy = OutputPolicyChoice(values["KIM_POLICY"])
+    policy.setObjectName("defaultOutputPolicy")
+    form.addRow("Default output policy:", policy)
+
+    policy_locked = QCheckBox("Lock output policy")
+    policy_locked.setObjectName("outputPolicyLocked")
+    policy_locked.setChecked(values["KIM_POLICY_LOCKED"] == "yes")
+    policy_locked.setToolTip(
+        "Prevent compatible operation dialogs from overriding "
+        "the selected default."
     )
-    unavailable_policy.setEnabled(False)
-    unavailable_policy.setToolTip(
-        "Overwriting originals is currently unavailable."
-    )
+    form.addRow("", policy_locked)
 
     destination_mode = combo(
         "Default destination:",
@@ -6288,8 +6172,9 @@ def create_dialog(about_path, path=None, metadata_preferences=None, *, metadata_
     original_location_selection = location_units.currentData()
 
     explanation = QLabel(
-        "Overwriting originals is currently unavailable. "
-        "Review Changes remains required before processing."
+        "Create-only workflows remain protected regardless of this "
+        "setting. Review Changes and explicit overwrite confirmation "
+        "remain required."
     )
     explanation.setWordWrap(True)
     settings_layout.addWidget(explanation)
@@ -7039,12 +6924,6 @@ def create_dialog(about_path, path=None, metadata_preferences=None, *, metadata_
         dialog,
     )
 
-    restoration_tab.retention.setCurrentIndex(
-        restoration_tab.retention.findData(
-            values["KIM_CHECKPOINT_RETENTION"]
-        )
-    )
-
     tabs.addTab(
         restoration_tab,
         "Configuration Backup/Restore",
@@ -7370,9 +7249,14 @@ def create_dialog(about_path, path=None, metadata_preferences=None, *, metadata_
     changelog = about_resource("CHANGELOG.md")
 
     if changelog.is_file():
-        news_view.setMarkdown(
-            changelog.read_text(encoding="utf-8", errors="replace")
-        )
+        try:
+            news_view.setMarkdown(
+                changelog.read_text(encoding="utf-8", errors="replace")
+            )
+        except OSError as error:
+            news_view.setPlainText(
+                f"Installed release notes could not be read: {error}"
+            )
     else:
         news_view.setPlainText("Installed release notes are unavailable.")
 
@@ -7391,9 +7275,14 @@ def create_dialog(about_path, path=None, metadata_preferences=None, *, metadata_
     license_view.setReadOnly(True)
 
     if license_path.is_file():
-        license_view.setPlainText(
-            license_path.read_text(encoding="utf-8", errors="replace")
-        )
+        try:
+            license_view.setPlainText(
+                license_path.read_text(encoding="utf-8", errors="replace")
+            )
+        except OSError as error:
+            license_view.setPlainText(
+                f"Installed license could not be read: {error}"
+            )
     else:
         license_view.setPlainText("Installed license not found.")
 
@@ -7402,60 +7291,39 @@ def create_dialog(about_path, path=None, metadata_preferences=None, *, metadata_
 
     manual_tab = QWidget()
     manual_layout = QVBoxLayout(manual_tab)
-    manual_status = QLabel()
+    manual_layout.addWidget(settings_page_heading(
+        "User guide",
+        "Open the installed KIMng User Guide in your default web browser.",
+    ))
+
+    manual_exists = manual_path.is_file()
+    manual_readable = manual_exists and os.access(manual_path, os.R_OK)
+
+    manual_status = QLabel(
+        "The illustrated HTML User Guide opens in your default browser."
+        if manual_readable
+        else "Installed HTML User Guide not found."
+        if not manual_exists
+        else "Installed HTML User Guide cannot be read."
+    )
     manual_status.setWordWrap(True)
     manual_layout.addWidget(manual_status)
 
-    manual_view = None
-    manual_web_view = None
-
-    if manual_path.is_file():
-        try:
-            from PySide6.QtWebEngineWidgets import QWebEngineView
-            manual_view = QWebEngineView()
-            manual_view.setUrl(QUrl.fromLocalFile(str(manual_path)))
-            manual_web_view = manual_view
-            manual_status.hide()
-        except (ImportError, RuntimeError):
-            manual_view = QTextBrowser()
-            manual_view.setOpenExternalLinks(True)
-            markdown_path = about_resource("README.md")
-            manual_view.setSearchPaths([
-                str(markdown_path.parent),
-                str(markdown_path.parent / "docs"),
-            ])
-            manual_view.setStyleSheet(
-                "QTextBrowser { font-size: 14px; "
-                "padding: 20px 28px; }"
-            )
-            if markdown_path.is_file():
-                manual_view.setMarkdown(
-                    markdown_path.read_text(
-                        encoding="utf-8", errors="replace"
-                    )
-                )
-            else:
-                manual_view.setPlainText(
-                    "The installed Markdown guide is unavailable."
-                )
-            manual_status.setText(
-                "NOTE: Full HTML rendering is unavailable in this viewer session, so KIMng is displaying the Markdown version of the README. Use Open in Browser for the complete illustrated User Guide."
-            )
-
-        manual_layout.addWidget(manual_view, 1)
-    else:
-        manual_status.setText("Installed HTML User Guide not found.")
+    open_guide_button = guide_browser_button(
+        dialog,
+        None,
+        QUrl.fromLocalFile(str(manual_path)),
+        enabled=manual_readable,
+    )
+    open_guide_button.setObjectName("manualOpenGuide")
+    open_guide_button.setIcon(QIcon.fromTheme("help-contents"))
+    open_guide_button.setText("Open User Guide…")
 
     manual_controls = QHBoxLayout()
-    if manual_web_view is not None:
-        add_history_controls(manual_controls, manual_web_view)
+    manual_controls.addWidget(open_guide_button)
     manual_controls.addStretch()
-
-    manual_controls.addWidget(guide_browser_button(
-        dialog, manual_web_view, QUrl.fromLocalFile(str(manual_path)),
-        enabled=manual_path.is_file(),
-    ))
     manual_layout.addLayout(manual_controls)
+    manual_layout.addStretch()
 
     tabs.addTab(manual_tab, "User guide")
 
@@ -7493,7 +7361,8 @@ def create_dialog(about_path, path=None, metadata_preferences=None, *, metadata_
         )
 
     for register, args in (
-        (register_form_setting, (settings_tab, form, policy, 'Output policy', 'create overwrite original safety derivative prompt')),
+        (register_form_setting, (settings_tab, form, policy, 'Default output policy', 'create overwrite original safety derivative')),
+        (register_setting, (settings_tab, policy_locked, 'Lock output policy', 'prevent override original safety')),
         (register_form_setting, (settings_tab, form, destination_mode, 'Default destination', 'output directory folder location derivative shared source')),
         (register_setting, (settings_tab, destination_browse, 'Preferred destination folder', 'output browse shared folder directory path', form.labelForField(destination_row))),
         (register_form_setting, (settings_tab, subfolder_form, subfolder_mode, 'Destination subfolder', 'output directory operation named subfolder destination')),
@@ -7632,6 +7501,11 @@ def create_dialog(about_path, path=None, metadata_preferences=None, *, metadata_
 
             if normalized is None:
                 display += " (invalid preference value)"
+            elif (
+                key == "KIM_POLICY"
+                and values["KIM_POLICY_LOCKED"] == "yes"
+            ):
+                display += " (ignored while output policy is locked)"
 
             value_label = QLabel(display)
             value_label.setTextFormat(Qt.PlainText)
@@ -7661,10 +7535,8 @@ def create_dialog(about_path, path=None, metadata_preferences=None, *, metadata_
         )
 
     for register, args in (
-        (register_setting, (restoration_tab, restoration_tab.retention, 'Automatic checkpoint retention', 'backup history recovery keep limit retention')),
-        (register_setting, (restoration_tab, restoration_tab.cleanup_button, 'Clean up automatic checkpoints', 'backup cleanup delete older history retention')),
         (register_setting, (restoration_tab, restoration_tab.reset_button, 'Reset all preferences', 'restore factory defaults reset configuration recovery')),
-        (register_setting, (restoration_tab, restoration_tab.create_button, 'Create configuration checkpoint', 'backup snapshot recovery save configuration preferences')),
+        (register_setting, (restoration_tab, restoration_tab.create_button, 'Save configuration checkpoint', 'backup snapshot recovery save configuration preferences')),
         (register_setting, (restoration_tab, restoration_tab.restore_button, 'Restore configuration checkpoint', 'restore recovery previous settings rollback undo')),
         (register_setting, (restoration_tab, restoration_tab.import_button, 'Import configuration checkpoint', 'configuration import settings recovery')),
         (register_setting, (restoration_tab, restoration_tab.export_button, 'Export configuration checkpoint', 'configuration export portable preferences backup')),
@@ -8184,8 +8056,8 @@ def create_dialog(about_path, path=None, metadata_preferences=None, *, metadata_
 
     preference_controls = {
         "KIM_EXECUTION_TRACE": trace_enabled,
-        "KIM_CHECKPOINT_RETENTION": restoration_tab.retention,
         "KIM_POLICY": policy,
+        "KIM_POLICY_LOCKED": policy_locked,
         DESTINATION_MODE_KEY: destination_mode,
         DESTINATION_FOLDER_KEY: destination_folder,
         "KIM_DESTINATION_SUBFOLDER_MODE": subfolder_mode,
@@ -8252,7 +8124,7 @@ def create_dialog(about_path, path=None, metadata_preferences=None, *, metadata_
             )
 
         for key in keys:
-            value = "create" if key == "KIM_POLICY" else DEFAULTS[key]
+            value = DEFAULTS[key]
 
             set_preference_value(
                 key, preference_controls[key], value
@@ -8440,14 +8312,6 @@ def create_dialog(about_path, path=None, metadata_preferences=None, *, metadata_
                                 destination_folder,
                             )
 
-            if proposed.get("KIM_POLICY") != "create":
-                add(
-                    "General",
-                    "KIM_POLICY",
-                    "Only create-new-files mode is currently available.",
-                    policy,
-                )
-
             if not errors:
                 try:
                     validate_pending_settings(proposed)
@@ -8599,10 +8463,7 @@ def create_dialog(about_path, path=None, metadata_preferences=None, *, metadata_
     )
 
 
-    restoration_pending = False
-
     restoration_categories = {
-        "Configuration Backup/Restore": checkpoint_categories["Configuration Backup/Restore"],
         "General": checkpoint_categories["General"],
         "After Report": (
             "KIM_AFTER_REPORT_MODE",
@@ -8630,9 +8491,9 @@ def create_dialog(about_path, path=None, metadata_preferences=None, *, metadata_
         DESTINATION_MODE_KEY: "Default destination",
         DESTINATION_FOLDER_KEY: "Preferred destination folder",
         METADATA_PROFILE_KEY: "Metadata profiles",
-        "KIM_CHECKPOINT_RETENTION": "Automatic checkpoint retention",
         "KIM_EXECUTION_TRACE": "Enable execution tracing",
         "KIM_POLICY": "Output policy",
+        "KIM_POLICY_LOCKED": "Lock output policy",
         "KIM_NAME_AFFIX_POSITION": "Filename label position",
         "KIM_LOCATION_UNITS": "Location units",
         "KIM_LOCATION_ONLINE_MAPS": "Automatic map loading",
@@ -8705,7 +8566,6 @@ def create_dialog(about_path, path=None, metadata_preferences=None, *, metadata_
         )
 
     def preview_configuration_restore(document):
-        nonlocal restoration_pending
         nonlocal pending_overview
 
         payload = ConfigurationCheckpoints.validate(
@@ -8728,14 +8588,9 @@ def create_dialog(about_path, path=None, metadata_preferences=None, *, metadata_
         proposed.update({
             key: validated_setting(key, value)
             for key, value in payload["general"].items()
+            if key not in CHECKPOINT_RETIRED_GENERAL_KEYS
         })
 
-        # Checkpoints created before configurable retention
-        # do not alter the current retention preference.
-        proposed.setdefault(
-            "KIM_CHECKPOINT_RETENTION",
-            current["KIM_CHECKPOINT_RETENTION"],
-        )
         proposed.setdefault(
             "KIM_EXECUTION_TRACE",
             current["KIM_EXECUTION_TRACE"],
@@ -8755,11 +8610,6 @@ def create_dialog(about_path, path=None, metadata_preferences=None, *, metadata_
         proposed["KIM_COMPLETION_OPEN_OUTPUT"] = (
             current["KIM_COMPLETION_OPEN_OUTPUT"]
         )
-
-        # Historical prompt mode is no longer selectable.
-        # Explain the restriction rather than restore it.
-        policy_adjusted = proposed["KIM_POLICY"] != "create"
-        proposed["KIM_POLICY"] = "create"
 
         validate_pending_settings(proposed)
 
@@ -8915,16 +8765,6 @@ def create_dialog(about_path, path=None, metadata_preferences=None, *, metadata_
         description.setWordWrap(True)
         layout.addWidget(description)
 
-        if policy_adjusted:
-            note = QLabel(
-                "The checkpoint contains an older output "
-                "policy. Only create-new-files mode is "
-                "currently supported; that restriction "
-                "will be preserved."
-            )
-            note.setWordWrap(True)
-            layout.addWidget(note)
-
         tree = QTreeWidget()
         tree.setHeaderLabels((
             "Preference",
@@ -8978,13 +8818,6 @@ def create_dialog(about_path, path=None, metadata_preferences=None, *, metadata_
             item.setExpanded(True)
 
         layout.addWidget(tree, 1)
-
-        note = QLabel(
-            "A recovery checkpoint will be created "
-            "before the restored preferences are saved."
-        )
-        note.setWordWrap(True)
-        layout.addWidget(note)
 
         review_buttons = QDialogButtonBox(
             QDialogButtonBox.Apply
@@ -9073,11 +8906,11 @@ def create_dialog(about_path, path=None, metadata_preferences=None, *, metadata_
             if category == "Metadata overview fields":
                 pending_overview = proposed_overview
 
-        restoration_pending = is_dirty()
+        has_changes = is_dirty()
 
         update_dirty_state()
 
-        if restoration_pending:
+        if has_changes:
             restoration_tab.status.setText(
                 "Restored preferences are pending. "
                 "Click Apply or OK to save them, or Cancel to discard."
@@ -9102,7 +8935,6 @@ def create_dialog(about_path, path=None, metadata_preferences=None, *, metadata_
 
     def preview_reset_all():
         defaults = DEFAULTS.copy()
-        defaults["KIM_POLICY"] = "create"
 
         payload = {
             "schema": CHECKPOINT_SCHEMA,
@@ -9131,7 +8963,6 @@ def create_dialog(about_path, path=None, metadata_preferences=None, *, metadata_
     )
 
     def save():
-        nonlocal restoration_pending
         nonlocal original_file
         nonlocal original_metadata_store
         nonlocal baseline_general
@@ -9216,48 +9047,6 @@ def create_dialog(about_path, path=None, metadata_preferences=None, *, metadata_
             if settings_snapshot(path) != original_file:
                 raise ValueError(
                     "General preferences changed during preparation."
-                )
-
-            stage = "create recovery checkpoint"
-
-            checkpoints = ConfigurationCheckpoints(path)
-
-            checkpoint = checkpoints.capture(
-                original_file,
-                fresh_metadata,
-                (
-                    "Before restoring configuration"
-                    if restoration_pending
-                    else "Before saving changed preferences"
-                ),
-                kind=(
-                    "pre-restoration"
-                    if restoration_pending
-                    else "automatic"
-                ),
-                overview_snapshot=fresh_overview,
-            )
-
-            checkpoints.write(checkpoint)
-
-            # Check again after checkpoint publication because
-            # external writers may not use the Settings lock.
-            if settings_snapshot(path) != original_file:
-                raise ValueError(
-                    "General preferences changed during "
-                    "checkpoint creation."
-                )
-
-            if metadata_store_snapshot(preferences) != fresh_metadata:
-                raise ValueError(
-                    "Metadata preferences changed during "
-                    "checkpoint creation."
-                )
-
-            if overview_store_snapshot(preferences) != fresh_overview:
-                raise ValueError(
-                    "Metadata overview fields changed during "
-                    "checkpoint creation."
                 )
 
             if metadata_changed:
@@ -9348,7 +9137,6 @@ def create_dialog(about_path, path=None, metadata_preferences=None, *, metadata_
                 details.extend((
                     "",
                     "Metadata overview storage may have changed partially.",
-                    "A recovery checkpoint was created before writing.",
                     "General preferences were not published.",
                     "Reopen Settings before retrying.",
                 ))
@@ -9407,32 +9195,6 @@ def create_dialog(about_path, path=None, metadata_preferences=None, *, metadata_
             if lock is not None:
                 lock.unlock()
 
-        retention_lock = None
-
-        try:
-            retention_lock = settings_lock(path)
-
-            persisted = load_settings(path)
-
-            checkpoints.prune_automatic(
-                int(persisted["KIM_CHECKPOINT_RETENTION"])
-            )
-
-        except (OSError, ValueError, RuntimeError) as error:
-            QMessageBox.warning(
-                dialog,
-                "Configuration checkpoint retention",
-                "Your preferences were saved, but older automatic "
-                "checkpoints could not be pruned.\n\n"
-                + str(error),
-            )
-
-        finally:
-            if retention_lock is not None:
-                retention_lock.unlock()
-
-        restoration_pending = False
-
         update_dirty_state()
         return True
 
@@ -9484,13 +9246,14 @@ def create_dialog(about_path, path=None, metadata_preferences=None, *, metadata_
     buttons.rejected.connect(dialog.reject)
     apply_button.clicked.connect(apply_changes)
 
+    connect_dirty_signal(policy.changed)
+    connect_dirty_signal(policy_locked.toggled)
+
     for widget in (
-        policy,
         affix,
         location_units,
         completion_notify,
         after_report_mode,
-        restoration_tab.retention,
     ):
         connect_dirty_signal(widget.currentIndexChanged)
 

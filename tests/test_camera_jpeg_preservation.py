@@ -1091,13 +1091,15 @@ class DependentThumbnailMPFTests(unittest.TestCase):
 
         dji_plan = location.build_plan("apply", "create", [str(dji)], cfg)
         dji_entry = dji_plan["entries"][0]
-        self.assertEqual(dji_entry["status"], "error")
-        self.assertIsNone(dji_entry.get("target"))
-        self.assertIn("Unsupported auxiliary image attributes", dji_entry["error"])
-        with self.assertRaisesRegex(ValueError, "Unsupported auxiliary image attributes"):
-            location.execute_location(
-                dji_plan, cancelled=lambda: False, progress=lambda *a: None, finished=lambda r: None,
-            )
+        self.assertEqual(dji_entry["status"], "change")
+        self.assertEqual(dji_entry["preservation_class"], "Partial")
+        self.assertTrue(dji_entry.get("dji_mpf_apply"))
+        dji_res = location.execute_location(
+            dji_plan, cancelled=lambda: False, progress=lambda *a: None, finished=lambda r: None,
+        )[0]
+        self.assertTrue(dji_res["ok"], dji_res)
+        dji_obs = gainmap.inspect_dependent_thumbnail_mpf(Path(dji_res["output"]).read_bytes())
+        self.assertEqual(dji_obs["secondary_start"] % 4096, 0)
         self.assertEqual(_snapshot_source(dji), before_dji)
 
 
@@ -1518,6 +1520,96 @@ class RotatePreservationBindingTests(unittest.TestCase):
                 )
             self.assertFalse(out.exists())
             self.assertEqual(_snapshot_source(src), before)
+
+
+class DjiGpsApplyPreservationTests(unittest.TestCase):
+    def _fixture_dir(self):
+        configured = os.environ.get("KIM_CAMERA_FIXTURE_DIR")
+        return Path(configured) if configured else None
+
+    def test_dji_mpf_relocate_requires_source_data(self):
+        import kim_jpeg_descriptive as kjd
+
+        fake_source = kjd.Inspection(10, [], "dji", index=(None, 0, "<", (0, 0), (0, 0), 0))
+        with self.assertRaisesRegex(ValueError, "requires original source bytes"):
+            kjd.relocate_mpf(b"\xff\xd8\xff\xd9", fake_source)
+
+    def test_dji_gps_apply_synchronizes_coordinates_and_preserves_mpf(self):
+        import kim_location as kl
+
+        fixture_dir = self._fixture_dir()
+        if fixture_dir is None or not fixture_dir.is_dir():
+            self.skipTest("Set KIM_CAMERA_FIXTURE_DIR to run DJI camera fixture tests")
+        fixtures = (
+            "dji_mimo_20261128_181748_0002_1796751674310_photo.jpg",
+            "dji_mimo_20261128_181750_0003_1796751673422_photo.jpg",
+        )
+        if not all((fixture_dir / name).exists() for name in fixtures):
+            self.skipTest("DJI Osmo Action 6 fixtures not found in KIM_CAMERA_FIXTURE_DIR")
+
+        for name in fixtures:
+            with self.subTest(fixture=name), tempfile.TemporaryDirectory(prefix="kimng-dji-gps-") as tmp:
+                dst = Path(tmp) / name
+                shutil.copyfile(fixture_dir / name, dst)
+                before = _backdate_48h(dst)
+
+                # 1. GPS Apply
+                plan = kl.build_plan(
+                    "apply", "create", [str(dst)],
+                    {"kind": "apply", "method": "manual", "latitude": "37.7749", "longitude": "-122.4194"},
+                )
+                entry = plan["entries"][0]
+                self.assertEqual(entry["status"], "change")
+                self.assertEqual(entry["preservation_class"], "Partial")
+                self.assertTrue(entry.get("dji_mpf_apply"))
+                self.assertTrue(any("XMP-drone-dji" in w for w in entry["warnings"]))
+
+                # Tampering dji_mpf_apply invalidates approval digest.
+                import copy
+                tampered = copy.deepcopy(plan)
+                tampered["entries"][0]["dji_mpf_apply"] = False
+                with self.assertRaises(ValueError):
+                    kl.verify_dependencies(tampered)
+
+                kl.execute_location(
+                    plan,
+                    cancelled=lambda: False,
+                    progress=lambda *a: None,
+                    finished=lambda *a: None,
+                )
+                out_path = Path(entry["target"])
+                self.assertTrue(out_path.exists())
+
+                orig_data = gainmap.protected_read(str(dst))
+                out_data = gainmap.protected_read(str(out_path))
+                orig_obs = gainmap.inspect_dependent_thumbnail_mpf(orig_data)
+                out_obs = gainmap.inspect_dependent_thumbnail_mpf(out_data)
+                self.assertEqual(out_obs["secondary"], orig_obs["secondary"])
+                self.assertEqual(out_obs["proprietary"], orig_obs["proprietary"])
+                self.assertEqual(out_obs["secondary_start"] % 4096, 0)
+                self.assertEqual(out_obs["secondary_start"] - out_obs["primary_length"], 2)
+
+                meta = json.loads(
+                    _run([
+                        "exiftool", "-j", "-G1:4", "-n", "-a",
+                        "-GPS:all", "-XMP-drone-dji:GPSLatitude", "-XMP-drone-dji:GPSLongitude",
+                        "-XMP-drone-dji:ProductName", "-Warning", "-Error",
+                        str(out_path),
+                    ]).decode("utf-8")
+                )[0]
+                self.assertAlmostEqual(meta["GPS:Copy2:GPSLatitude"], 37.7749, places=5)
+                self.assertAlmostEqual(meta["GPS:Copy2:GPSLongitude"], 122.4194, places=5)
+                self.assertAlmostEqual(meta["XMP-drone-dji:Copy1:GPSLatitude"], 37.7749, places=5)
+                self.assertAlmostEqual(meta["XMP-drone-dji:Copy1:GPSLongitude"], -122.4194, places=5)
+                self.assertNotIn("Warning", meta)
+                self.assertNotIn("Error", meta)
+                self.assertEqual(_snapshot_source(dst), before)
+
+                # 2. GPS Reduce is now qualified as Partial via in-place DJI XMP stripping.
+                red_plan = kl.build_plan("reduce", "create", [str(dst)], {"kind": "reduce", "grid": 1000})
+                self.assertEqual(red_plan["entries"][0]["status"], "change")
+                self.assertEqual(red_plan["entries"][0]["preservation_class"], "Partial")
+                self.assertTrue(red_plan["entries"][0].get("dji_mpf_reduce"))
 
 
 if __name__ == "__main__":

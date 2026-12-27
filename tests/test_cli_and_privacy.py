@@ -63,12 +63,23 @@ def _run_cli(*args: str, env=None, exe: Path = DISPATCHER):
 class CliContractTests(unittest.TestCase):
     def test_action_discovery_matches_dispatcher_routes(self):
         text = DISPATCHER.read_text(encoding="utf-8")
-        # Extract the main() case "$cmd" in ... esac block.
-        case_block = text.split('case "$cmd" in', 1)[1].split("esac", 1)[0]
+        # Extract top-level case "$cmd" labels, skipping nested case..esac blocks (e.g. trace).
+        body = text.split('case "$cmd" in', 1)[1]
         routed = set()
-        for line in case_block.splitlines():
+        depth = 1
+        for line in body.splitlines():
             stripped = line.strip()
-            if stripped.startswith("#") or stripped.startswith("*)"):
+            if stripped.startswith("#"):
+                continue
+            if re.match(r"^case\s+", stripped):
+                depth += 1
+                continue
+            if stripped == "esac":
+                depth -= 1
+                if depth == 0:
+                    break
+                continue
+            if depth != 1 or stripped.startswith("*)"):
                 continue
             match = re.match(r"^([a-z0-9|_-]+)\)", stripped)
             if not match:
@@ -190,7 +201,9 @@ class CliContractTests(unittest.TestCase):
             self.assertEqual(r.returncode, 0, r.stdout)
             self.assertEqual(json.loads(r.stdout)["runtime_integrity"]["counts"]["verified"], 5)
 
-            (bdir / "kim_trace.py").write_text("# tampered\n", encoding="utf-8")
+            # Append a comment so kim_trace.py stays importable while its hash changes.
+            trace_file = bdir / "kim_trace.py"
+            trace_file.write_text(trace_file.read_text(encoding="utf-8") + "\n# tampered\n", encoding="utf-8")
             r = _run_cli("--json", "doctor", exe=inst_exe)
             self.assertEqual(r.returncode, 1)
             doc = json.loads(r.stdout)

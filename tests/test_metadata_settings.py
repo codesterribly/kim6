@@ -266,6 +266,31 @@ class MetadataSettingsTests(unittest.TestCase):
             settings.load_settings(self.path)['KIM_LOCATION_UNITS'],
         )
 
+    def test_output_policy_radios_and_independent_lock(self):
+        from kim_review_ui import OutputPolicyChoice
+
+        dialog = self.open_settings()
+        policy = dialog.findChild(
+            OutputPolicyChoice, "defaultOutputPolicy"
+        )
+        locked = dialog.findChild(
+            QCheckBox, "outputPolicyLocked"
+        )
+        self.assertIsNotNone(policy)
+        self.assertIsNotNone(locked)
+        self.assertEqual(len(policy.group.buttons()), 2)
+        self.assertEqual(policy.value(), "create")
+        self.assertFalse(locked.isChecked())
+
+        policy.overwrite.setChecked(True)
+        locked.setChecked(True)
+        self.buttons.button(QDialogButtonBox.Ok).click()
+
+        self.assertEqual(QDialog.Accepted, dialog.result())
+        stored = settings.load_settings(self.path)
+        self.assertEqual(stored["KIM_POLICY"], "overwrite")
+        self.assertEqual(stored["KIM_POLICY_LOCKED"], "yes")
+
     def test_general_reset_does_not_reset_other_categories(self):
         values = {
             **settings.DEFAULTS,

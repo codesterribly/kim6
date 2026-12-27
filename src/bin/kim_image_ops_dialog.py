@@ -477,7 +477,8 @@ class VisualWorker(QThread):
         from kim_psd_source import source_session
         from kim_process import inspection_context, checkpoint
         from kim_recipe_core import preview
-        from kim_recipe_image import ImageHandler, magick_input, run, srgb_profile
+        from kim_image_encoding import magick_input
+        from kim_recipe_image import ImageHandler, run, srgb_profile
         from kim_image_ops import overlay_arguments
         try:
             with inspection_context(self.stage_changed.emit, self.isInterruptionRequested):

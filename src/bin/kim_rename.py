@@ -112,7 +112,6 @@ def run(args):
     from PySide6.QtWidgets import QDialog, QInputDialog, QMessageBox
     from kim_filename_execution import run_interactive_copies
     from kim_preview import absolute, identity, qt_classes, verify_plan
-    from kim_recipe_image import literal_settings
 
     from kim_selection import selected_images
     args.files = selected_images(args.files)
@@ -136,16 +135,15 @@ def run(args):
         config = preset_config(args)
         if config is None:
             return 130
-        policy = "create"
-        if literal_settings({"KIM_POLICY": "prompt"})["KIM_POLICY"] != "create":
-            choices = ("Create renamed copies", "Rename selected originals")
-            choice, accepted = QInputDialog.getItem(
-                None, "Rename images", "Save renamed images", choices, editable=False
-            )
-            if not accepted:
-                return 130
-            if choice == choices[1]:
-                policy = "overwrite"
+        from kim_review_ui import choose_output_policy
+
+        policy = choose_output_policy(
+            "Rename images", "Save renamed images",
+            create_label="Create renamed copies",
+            overwrite_label="Rename selected originals (confirmation required)",
+        )
+        if policy is None:
+            return 130
 
         if policy == "create" and args.output_dir is None:
             from kim_destination import initial_derivative_destination

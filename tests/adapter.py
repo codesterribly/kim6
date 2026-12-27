@@ -1073,9 +1073,9 @@ def real_contactsheet_tool(tools, tool, args):
         if args[0] == 'montage':
             assert '-tile' in args and '-geometry' in args and '-title' in args
             output_name = args[-1]
-        elif '-extent' in args and args[-1].startswith('PNG:'):
+        elif ('-extent' in args or '-append' in args) and args[-1].startswith('PNG:'):
             output_name = args[-1]
-        elif args[-2] == '-adjoin' and args[-1].startswith('PDF:'):
+        elif (args[-2] == '-adjoin' or '-density' in args) and args[-1].startswith('PDF:'):
             output_name = args[-1]
         else:
             raise ValueError('unsupported contact-sheet ImageMagick command')

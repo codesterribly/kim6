@@ -831,7 +831,18 @@ def regenerate_exif_jpeg_thumbnail(source_data, destination):
     checkpoint()
 
 
-def verify_exif_jpeg_thumbnail(before, after):
+def verify_exif_jpeg_thumbnail(before, after, *, allow_dji_padded=False):
+    if allow_dji_padded:
+        orig_parsed = _parse_exif_thumbnail_region(before)
+        upd_parsed = _parse_exif_thumbnail_region(after)
+        if orig_parsed is None or upd_parsed is None:
+            raise UnsafeImage("Cannot qualify EXIF thumbnail relocation")
+        otiff, _, ooff, olen, _, _, _, _, _ = orig_parsed
+        utiff, _, uoff, ulen, _, _, _, _, _ = upd_parsed
+        if otiff[ooff:ooff + olen] != utiff[uoff:uoff + ulen]:
+            raise UnsafeImage("Embedded EXIF JPEG thumbnail changed")
+        return
+
     original = exif_jpeg_thumbnail(before)
     updated = exif_jpeg_thumbnail(after)
 

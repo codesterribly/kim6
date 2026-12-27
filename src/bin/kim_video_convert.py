@@ -779,6 +779,21 @@ def render_conversion(entry, config, output, cancelled, progress):
     # plan. Scale preserves display aspect using sample
     # aspect ratio adjustment where necessary.
 
+    vf_filters = [f"scale={width}:{height}"]
+    setparams_map = {
+        "color_range": "range",
+        "color_space": "colorspace",
+        "color_transfer": "color_trc",
+        "color_primaries": "color_primaries",
+    }
+    setparams = [
+        f"{setparams_map[field]}={value}"
+        for field, value in settings["color"].items()
+        if field in setparams_map
+    ]
+    if setparams:
+        vf_filters.append("setparams=" + ":".join(setparams))
+
     arguments = [
         "ffmpeg", "-hide_banner", "-v", "error",
         "-nostdin", "-n",
@@ -787,7 +802,7 @@ def render_conversion(entry, config, output, cancelled, progress):
         "-map", "0:a?",
         "-map_metadata", "0",
         "-map_chapters", "0",
-        "-vf", f"scale={width}:{height}",
+        "-vf", ",".join(vf_filters),
         "-fps_mode", "passthrough",
         "-c:v", settings["encoder"],
         "-crf", str(settings["crf"]),
@@ -820,7 +835,7 @@ def render_conversion(entry, config, output, cancelled, progress):
     arguments += ["-c:a", "copy"]
 
     if entry["muxer"] == "mp4":
-        arguments += ["-movflags", "+faststart+write_colr"]
+        arguments += ["-write_tmcd", "0", "-movflags", "+faststart+write_colr"]
 
     arguments += [
         "-f", entry["muxer"],

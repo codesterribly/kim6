@@ -308,10 +308,10 @@ def qualified_gopro_read_warnings(warnings):
     )
 
 
-def color_profiles(path, *, opaque_gopro=False):
+def color_profiles(path, *, opaque_gopro=False, opaque_dji=False):
     from kim_metadata_reader import embedded_fields
 
-    warnings = [] if opaque_gopro else None
+    warnings = [] if (opaque_gopro or opaque_dji) else None
 
     profiles = _observed_color_profiles(embedded_fields(
         path, ["-b", "-ICC_Profile"],
@@ -322,10 +322,16 @@ def color_profiles(path, *, opaque_gopro=False):
         )
     ))
 
-    if warnings and not qualified_gopro_read_warnings(warnings):
-        raise ValueError(
-            "Metadata inspection warning: " + "; ".join(warnings)
+    if warnings:
+        allowed_gopro = opaque_gopro and qualified_gopro_read_warnings(warnings)
+        allowed_dji = opaque_dji and all(
+            w.startswith("[minor] Possibly incorrect maker notes offsets")
+            for w in warnings
         )
+        if not (allowed_gopro or allowed_dji):
+            raise ValueError(
+                "Metadata inspection warning: " + "; ".join(warnings)
+            )
 
     return profiles
 
@@ -579,10 +585,10 @@ def normalize_staged_gps_mpf(reference, output):
     staged = jpeg_preservation_data(output)
     staged_end, _ = scan(staged)
 
-    if source[qualified.end:] != staged[staged_end:]:
+    if qualified.kind != 'dji' and source[qualified.end:] != staged[staged_end:]:
         raise ValueError("GPS staging changed JPEG auxiliary bytes.")
 
-    normalized = relocate_mpf(staged, qualified)
+    normalized = relocate_mpf(staged, qualified, source_data=source)
 
     verify_gps(source, normalized)
 
@@ -616,6 +622,18 @@ def remove_staged_samsung_mcc(reference, output):
         return False
     Path(output).write_bytes(rebuilt)
     return True
+
+
+def strip_staged_dji_xmp_location(output):
+    """Remove recognized DJI location attributes in-place from staged APP1 XMP."""
+    from kim_jpeg_descriptive import strip_dji_xmp_location_inplace
+
+    staged = jpeg_preservation_data(output)
+    rebuilt, removed = strip_dji_xmp_location_inplace(staged)
+    if not removed:
+        return []
+    Path(output).write_bytes(rebuilt)
+    return removed
 
 
 class JPEGMetadataVerification:
@@ -676,6 +694,8 @@ class JPEGMetadataVerification:
                 self.original, self.updated,
                 allow_mcc_removed=self.allow_mcc_removed,
             )
+            if self.allow_mcc_removed:
+                self.descriptive_sef = True
         elif self.descriptive_edits is not None:
             from kim_jpeg_descriptive import verify
 
@@ -795,7 +815,7 @@ class JPEGMetadataVerification:
             ) is not None
         )
 
-    def verify_thumbnail(self):
+    def verify_thumbnail(self, *, allow_dji_padded=False):
         from kim_jpeg_webp_metadata import (
             verify_exif_jpeg_thumbnail,
         )
@@ -804,7 +824,8 @@ class JPEGMetadataVerification:
 
         if not self.thumbnail_verified:
             verify_exif_jpeg_thumbnail(
-                self.original, self.updated
+                self.original, self.updated,
+                allow_dji_padded=allow_dji_padded,
             )
             self.check_identity()
             self.thumbnail_verified = True
@@ -1034,12 +1055,12 @@ def verify_metadata_scope(
 
         if warnings:
             allowed = (
-                not removal
-                and encoded_format == 'JPEG'
+                encoded_format == 'JPEG'
                 and all(
                     warning == '[minor] Unknown APP4 segment'
                     for warning in warnings
                 )
+                and (not removal or jpeg_verification is not None)
             )
 
             if not allowed:
@@ -1436,6 +1457,19 @@ def verify_metadata_scope(
                         verify_thumbnail_relocation(
                             snapshot, output
                         )
+                    continue
+
+                if (
+                    encoded_format == "JPEG"
+                    and jpeg_verification is not None
+                    and jpeg_verification.allow_mcc_removed
+                    and key in (
+                        "MakerNotes:Samsung:MCCData",
+                        "MakerNotes:Samsung:SamsungTrailer_0x0aa1Name",
+                    )
+                    and previous is not None
+                    and current is None
+                ):
                     continue
 
                 raise ValueError('Unapproved embedded metadata change: ' + key)

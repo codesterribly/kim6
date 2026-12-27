@@ -1173,7 +1173,10 @@ class ActionDialog(QDialog):
             )
             self.rename_policy_group.addButton(self.rename_create)
             self.rename_policy_group.addButton(self.rename_overwrite)
-            self.rename_create.setChecked(True)
+            from kim_review_ui import configure_output_policy_radios
+            configure_output_policy_radios(
+                self.rename_create, self.rename_overwrite
+            )
 
             rename_policy_row.addWidget(self.rename_create)
             rename_policy_row.addWidget(self.rename_overwrite)

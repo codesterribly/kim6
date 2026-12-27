@@ -491,7 +491,7 @@ def main(argv=None):
         files = list(selected.values())
         key = 'KIM_AFFIX_' + affix.upper()
         settings = literal_settings({
-            'KIM_POLICY': 'prompt', 'KIM_NAME_AFFIX_POSITION': 'suffix',
+            'KIM_NAME_AFFIX_POSITION': 'suffix',
             'KIM_AFFIX_TIMESHIFT': 'timeshift', 'KIM_AFFIX_DATESYNC': 'datesync',
         })
         from kim_settings_file import validated_affix, affix_position
@@ -501,16 +501,21 @@ def main(argv=None):
         seeds = [str(Path(source).with_name(derivative_filename_seed(source, affix, position)))
                  for source in files]
 
+        from kim_settings_file import read_output_policy
+        from kim_review_ui import choose_output_policy
+
         policy = 'create'
-        if preset is not None and settings['KIM_POLICY'] != 'create':
-            choices = ('Create dated copies', 'Update selected originals')
-            value, accepted = QInputDialog.getItem(
-                None, 'KIMng - Set dates', 'Save date changes', choices, editable=False,
+        if kind == 'unified':
+            policy, _ = read_output_policy()
+        elif preset is not None:
+            policy = choose_output_policy(
+                'KIMng - Set dates',
+                'Save date changes',
+                create_label='Create dated copies',
+                overwrite_label='Update selected originals (confirmation required)',
             )
-            if not accepted:
+            if policy is None:
                 return 130
-            if value == choices[1]:
-                policy = 'overwrite'
         if kind == 'unified':
             from kim_dates_unified import SetDatesDialog
 

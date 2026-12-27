@@ -62,8 +62,142 @@ class GPSReviewNavigationTests(unittest.TestCase):
         self.maps = patch.object(gps, "LocationMap", MapStub)
         self.maps.start()
         self.addCleanup(self.maps.stop)
-        self.owner = Owner()
-        self.addCleanup(self.owner.close)
+        self._widgets = []
+        self.addCleanup(self._cleanup_widgets)
+        self.owner = self._track(Owner())
+
+    def _track(self, widget):
+        self._widgets.append(widget)
+        return widget
+
+    def _cleanup_widgets(self):
+        from PySide6.QtCore import QEvent
+        for widget in reversed(self._widgets):
+            widget.close()
+            widget.deleteLater()
+        self._widgets.clear()
+        QApplication.sendPostedEvents(None, QEvent.DeferredDelete)
+
+    def test_manual_coordinates_allow_multiple_images(self):
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+
+        config = {
+            "method": "manual",
+            "latitude": "37.7749",
+            "longitude": "-122.4194",
+            "altitude": "",
+            "direction": "",
+        }
+
+        owner = SimpleNamespace(
+            files=["first.jpg", "second.jpg"],
+            config=lambda: config,
+            destination_count=lambda: 2,
+            individual_map_mode=lambda: False,
+            context=Mock(),
+        )
+
+        self.assertTrue(gps.LocationDialog.selection_ready(owner))
+
+        config["latitude"] = "91"
+        self.assertFalse(gps.LocationDialog.selection_ready(owner))
+
+        config["latitude"] = ""
+        self.assertFalse(gps.LocationDialog.selection_ready(owner))
+
+        config["latitude"] = "37.7749"
+        owner.destination_count = lambda: 0
+        self.assertFalse(gps.LocationDialog.selection_ready(owner))
+
+
+    def test_manual_batch_selection_survives_inventory_refresh(self):
+        from types import SimpleNamespace
+        from PySide6.QtWidgets import QComboBox, QAbstractItemView
+        from kim_photo_selection import ImageList
+
+        images = ImageList(self.owner)
+        self.addCleanup(images.finish)
+
+        rows = [
+            {"source": f"/tmp/{name}.jpg", "caption": "GPS data exists"}
+            for name in ("one", "two", "three")
+        ]
+        paths = [row["source"] for row in rows]
+        images.set_entries(rows)
+        images.set_batch_selection(True)
+
+        self.assertEqual(
+            images.table.selectionMode(),
+            QAbstractItemView.ExtendedSelection,
+        )
+        self.assertEqual(set(images.selected_paths()), set(paths))
+
+        method = self._track(QComboBox())
+        method.addItem("Manual Coordinates", "manual")
+        method.addItem("Point on Map", "map")
+
+        owner = SimpleNamespace(
+            selection_only=True,
+            kind="apply",
+            files=paths,
+            image_list=images,
+            method=method,
+        )
+        owner.manual_selection_mode = lambda: (
+            gps.LocationDialog.manual_selection_mode(owner)
+        )
+
+        def targets():
+            return gps.LocationDialog.selection_target_files(owner)
+
+        images.select_paths([paths[2], paths[0]])
+        self.assertEqual(targets(), [paths[0], paths[2]])
+
+        images.set_entries(rows)
+        self.assertEqual(targets(), [paths[0], paths[2]])
+
+        images.select_paths([])
+        self.assertEqual(targets(), [])
+
+        images.set_entries(rows)
+        self.assertEqual(targets(), [])
+
+        images.set_batch_selection(False)
+        method.setCurrentIndex(1)
+        self.assertEqual(
+            images.table.selectionMode(),
+            QAbstractItemView.SingleSelection,
+        )
+        self.assertEqual(targets(), paths)
+
+    def test_dji_review_warning_presentation(self):
+        from kim_location_ui import gps_review_warnings
+
+        raw = [
+            "Warning: [minor] Possibly incorrect maker notes offsets (fix by -456?)",
+            "DJI dependent-thumbnail MPF: EXIF and XMP-drone-dji latitude/longitude will be synchronized; XMP-drone-dji:GpsStatus, AltitudeType, AbsoluteAltitude, and RelativeAltitude remain unchanged.",
+            "Independent warning",
+        ]
+        entry = {
+            "status": "change",
+            "dji_mpf_apply": True,
+            "warnings": list(raw),
+        }
+
+        presented = gps_review_warnings(entry)
+        self.assertIn("metadata integrity will be verified", presented[0])
+        self.assertIn("EXIF and DJI metadata", presented[1])
+        self.assertIn("relative altitude will remain unchanged", presented[2])
+        self.assertEqual(presented[3], "Independent warning")
+        self.assertEqual(entry["warnings"], raw)
+
+        entry["dji_mpf_apply"] = False
+        self.assertEqual(gps_review_warnings(entry), raw)
+
+        entry["dji_mpf_apply"] = True
+        entry["status"] = "error"
+        self.assertEqual(gps_review_warnings(entry), raw)
 
     def test_partial_review_summary_matches_rows(self):
         from PySide6.QtWidgets import QLabel
@@ -72,10 +206,9 @@ class GPSReviewNavigationTests(unittest.TestCase):
         entry["warnings"] = ["Preservation disclosure"]
         entry["preservation_class"] = "Partial"
 
-        review = gps.GPSReviewDialog(self.owner)
-        self.addCleanup(review.close)
+        review = self._track(gps.GPSReviewDialog(self.owner))
 
-        self.assertEqual(review.table.item(1, 2).text(), "Partial")
+        self.assertEqual(review.table.item(1, 3).text(), "Partial")
         headings = [label.text() for label in review.findChildren(QLabel)]
         self.assertTrue(
             any(text.startswith("1 Partial; 1 Blocked.") for text in headings),
@@ -83,22 +216,48 @@ class GPSReviewNavigationTests(unittest.TestCase):
         )
 
     def test_ready_image_selected_and_blocked_location_unchanged(self):
-        review = gps.GPSReviewDialog(self.owner)
-        self.addCleanup(review.close)
+        review = self._track(gps.GPSReviewDialog(self.owner))
         self.assertEqual(review.table.currentRow(), 1)
-        self.assertEqual(review.filename.text(), "ready-location.jpg")
+        self.assertEqual(
+            [review.table.horizontalHeaderItem(i).text()
+             for i in range(review.table.columnCount())],
+            ["Original", "Planned", "Action", "Status"],
+        )
+        self.assertEqual(review.table.item(1, 0).text(), "ready.jpg")
+        self.assertEqual(
+            review.table.item(1, 1).text(), "ready-location.jpg"
+        )
+        self.assertFalse(hasattr(review, "filename"))
         review.table.selectRow(0)
         self.assertEqual(review.table.item(0, 1).text(), "No output")
-        self.assertIn("excluded", review.filename.placeholderText())
+        self.assertEqual(review.table.item(0, 1).text(), "No output")
+        self.assertEqual(review.table.item(0, 2).text(), "No output")
         self.assertEqual(review.map_panels[1][0].position, [42, -71])
         self.assertIn("Unchanged", review.map_panels[1][1].text())
+
+    def test_planned_filename_refreshes_for_unselected_row(self):
+        review = self._track(gps.GPSReviewDialog(self.owner))
+
+        review.table.selectRow(0)
+        review.entries[1]["target"] = "/tmp/other/ready-location-2.jpg"
+        review.refresh_planned_names()
+
+        self.assertEqual(review.table.currentRow(), 0)
+        self.assertEqual(
+            review.table.item(1, 1).text(), "ready-location-2.jpg"
+        )
+        self.assertEqual(
+            review.table.item(1, 1).toolTip(),
+            "/tmp/other/ready-location-2.jpg",
+        )
+        self.assertEqual(review.table.item(0, 1).text(), "No output")
 
     def test_back_returns_to_settings_without_reentrant_review(self):
         original = gps.GPSReviewDialog
         reviews = []
 
         def create(owner):
-            review = original(owner)
+            review = self._track(original(owner))
             reviews.append(review)
             QTimer.singleShot(0, owner.accept)
             QTimer.singleShot(20, review.back_button.click)

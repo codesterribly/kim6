@@ -426,6 +426,39 @@ def recorded_location_rows(info, units):
     return rows
 
 
+def gps_review_warnings(entry):
+    warnings = list(entry.get('warnings', []))
+    if not entry.get('dji_mpf_apply') or entry.get('status') != 'change':
+        return warnings
+
+    result = []
+    for warning in warnings:
+        if re.fullmatch(
+            r"Warning: \[minor\] Possibly incorrect maker notes "
+            r"offsets \(fix by [+-]?\d+\?\)",
+            warning,
+        ):
+            result.append(
+                'DJI MakerNotes offset warning: metadata integrity '
+                'will be verified before saving.'
+            )
+        elif warning == (
+            'DJI dependent-thumbnail MPF: EXIF and XMP-drone-dji '
+            'latitude/longitude will be synchronized; '
+            'XMP-drone-dji:GpsStatus, AltitudeType, AbsoluteAltitude, '
+            'and RelativeAltitude remain unchanged.'
+        ):
+            result.extend([
+                'GPS coordinates will be synchronized between '
+                'EXIF and DJI metadata.',
+                'DJI GPS status, altitude type, absolute altitude '
+                'and relative altitude will remain unchanged.',
+            ])
+        else:
+            result.append(warning)
+    return result
+
+
 def inspection_warning(entry):
     """Expose every affected category without putting raw tag names in the summary."""
     info = entry.get('location_before')

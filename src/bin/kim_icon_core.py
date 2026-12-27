@@ -22,7 +22,7 @@ import zipfile
 from PySide6.QtCore import QRect, QRectF, Qt
 from PySide6.QtGui import QColor, QImage, QImageReader, QPainter
 
-from kim_image_encoding import FormatRegistry, canonical_file_type
+from kim_image_encoding import FormatRegistry, canonical_file_type, find_srgb_profile, magick_input
 import kim_icon_formats as formats
 import kim_svg as svg
 import kim_recipe_image as image
@@ -473,10 +473,8 @@ def _runtime(source, outputs, settings):
         if f'Qt {requirement}' in needed and requirement not in available:
             blocked.append(f'Qt {requirement} decoder is unavailable')
     if source.kind != 'svg':
-        try:
-            image.srgb_profile()
-        except ValueError as exc:
-            blocked.append(str(exc))
+        if find_srgb_profile() is None:
+            blocked.append('sRGB ICC profile unavailable')
     if magick_writers and not shutil.which('magick'):
         blocked.append('ImageMagick is unavailable')
     elif magick_writers:
@@ -599,7 +597,9 @@ def _magick(args):
 
 
 def _prepare_raster(source, fd, path):
-    profile = image.srgb_profile()
+    profile = find_srgb_profile()
+    if profile is None:
+        raise ValueError('sRGB ICC profile unavailable')
     space = image.inspect_image_fields(
         source.path,
         fd=fd,
@@ -612,7 +612,7 @@ def _prepare_raster(source, fd, path):
                         source=source.path, fd=fd)
         if not icc.strip():
             raise ValueError('Unprofiled CMYK source has unknown colors')
-    image.run(['magick', *LIMITS, '-regard-warnings', image.magick_input(source.kind),
+    image.run(['magick', *LIMITS, '-regard-warnings', magick_input(source.kind),
                '-auto-orient', '-profile', profile, '-colorspace', 'sRGB',
                '-strip', 'PNG32:' + str(path)], source=source.path, fd=fd)
 

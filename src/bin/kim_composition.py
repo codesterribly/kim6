@@ -65,10 +65,32 @@ def _freeze_geometry_observation(raw_observation, expected_identity):
     return candidate
 
 
+def _composition_preservation_digest(plan):
+    """Hash reviewed source identities, preservation classes, and exact disclosures."""
+    import hashlib
+    import json
+
+    frozen = [
+        (
+            entry["source"],
+            entry["identity"],
+            entry.get("preservation_class"),
+            list(entry.get("warnings") or ()),
+        )
+        for entry in plan["sources"]
+    ]
+    return hashlib.sha256(
+        json.dumps(frozen, sort_keys=True).encode("utf-8")
+    ).hexdigest()
+
+
 def freeze_composition(
-    paths, target, *, observations=None, geometry_observations=None
+    paths, target, *, observations=None, geometry_observations=None,
+    advisories=None,
 ):
     """Capture ordered source identities and the exact destination."""
+    from kim_review_classification import classify_preservation
+
     sources = []
     seen = set()
 
@@ -112,6 +134,19 @@ def freeze_composition(
             if geometry is not None:
                 entry["geometry"] = geometry
 
+        if advisories is not None:
+            raw_warnings = advisories.get(source)
+            if raw_warnings is None:
+                raw_warnings = advisories.get(str(raw))
+            clean_warnings = [
+                str(w) for w in (raw_warnings or ()) if str(w).strip()
+            ]
+            if clean_warnings:
+                entry["warnings"] = list(dict.fromkeys(clean_warnings))
+                entry["preservation_class"] = classify_preservation(
+                    blocked=False, warnings=entry["warnings"]
+                )
+
         sources.append(entry)
 
     if not sources:
@@ -131,6 +166,9 @@ def freeze_composition(
         "target": target,
         "destination": destination,
     }
+
+    if advisories is not None:
+        plan["preservation_digest"] = _composition_preservation_digest(plan)
 
     verify_composition(plan)
 
@@ -183,6 +221,17 @@ def verify_composition(plan):
                 "Invalid or mismatched source geometry observation: " + source
             )
 
+        if "preservation_class" in entry or entry.get("warnings"):
+            from kim_review_classification import classify_preservation
+
+            expected_class = classify_preservation(
+                blocked=False, warnings=entry.get("warnings") or ()
+            )
+            if entry.get("preservation_class") != expected_class:
+                raise ValueError(
+                    "Source preservation classification disagrees with disclosures: " + source
+                )
+
         seen.add(key)
 
     if (
@@ -191,6 +240,13 @@ def verify_composition(plan):
     ):
         raise ValueError(
             "Destination changed after review: " + plan["target"]
+        )
+
+    if "preservation_digest" in plan and (
+        plan["preservation_digest"] != _composition_preservation_digest(plan)
+    ):
+        raise ValueError(
+            "Approved composition preservation disclosures or classification changed."
         )
 
 

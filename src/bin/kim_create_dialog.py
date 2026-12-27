@@ -232,22 +232,61 @@ class SourceAdvisoryNotice(QLabel):
         self.show_records(source_advisories(paths, self.cache))
 
     def show_records(self, records):
+        from kim_psd_source import WARNING as PSD_WARNING
+
         self.records = records
-        count = len(self.records)
-        if count == 1:
-            text = ('Photoshop image (PSD): KIMng uses the saved composite or a best-effort '
-                    'reconstruction. Layers, masks, text, effects and adjustments may look '
-                    'different in the output.')
-        elif count:
-            text = (f'{count} Photoshop files: saved composites or best-effort reconstruction '
-                    'will be used. Layers, masks, text, effects and adjustments may look different.')
-        else:
-            text = ''
-        names = '\n'.join(Path(record['source']).name for record in self.records)
-        self.setText(text)
-        self.setToolTip(names)
-        self.setAccessibleDescription(names)
-        self.setVisible(bool(count))
+        psd = 0
+        auxiliary = 0
+        limited = 0
+        other = 0
+        details = []
+
+        for record in records:
+            warning = record["warning"]
+            details.append(
+                f"{Path(record['source']).name}: {warning}"
+            )
+            if warning == PSD_WARNING:
+                psd += 1
+            elif "could not be checked" in warning:
+                limited += 1
+            elif Path(record["source"]).suffix.lower() in (
+                ".jpg", ".jpeg", ".jpe",
+            ):
+                auxiliary += 1
+            else:
+                other += 1
+
+        lines = []
+
+        if psd:
+            label = "Photoshop image (PSD)" if psd == 1 else f"{psd} Photoshop files"
+            lines.append(
+                f"{label}: Saved composites or flattened reconstructions "
+                "will be used. Layers and effects may differ."
+            )
+
+        if auxiliary:
+            label = "1 JPEG image" if auxiliary == 1 else f"{auxiliary} JPEG images"
+            lines.append(
+                f"{label}: Auxiliary content will not be retained."
+            )
+
+        if limited:
+            label = "1 image" if limited == 1 else f"{limited} images"
+            lines.append(
+                f"{label}: Auxiliary content could not be fully inspected."
+            )
+
+        if other:
+            label = "1 image" if other == 1 else f"{other} images"
+            lines.append(f"{label}: Additional preservation limitations.")
+
+        detail_text = "\n\n".join(details)
+        self.setText("\n".join(lines))
+        self.setToolTip(detail_text)
+        self.setAccessibleDescription(detail_text)
+        self.setVisible(bool(records))
 
     def approve(self, paths):
         from kim_source_advisories import acknowledge_advisories
@@ -552,16 +591,22 @@ class CreationInventoryModel(QAbstractTableModel):
         path = self.display[index.row()]
         owner = self.view.owner
         if role == Qt.UserRole:
-            return path if index.column() == 0 else owner._effective_states.get(path)
+            if index.column() == 0:
+                return path
+            return owner.preservation_state(path)[0]
         if role == Qt.DecorationRole and index.column() == 0:
             return owner.thumbnail_icon(path)
         if role == Qt.DisplayRole and index.column() == 0:
             return f"{self.view.rank[path] + 1}. {os.path.basename(path)}"
         if role in (Qt.DisplayRole, Qt.ToolTipRole):
-            status, reason, _ = owner.state(path)
+            pclass, warnings = owner.preservation_state(path)
             if role == Qt.ToolTipRole:
-                return f"{path}\n{status}: {reason}"
-            return status
+                if warnings:
+                    detail = "; ".join(warnings)
+                else:
+                    _, detail, _ = owner.state(path)
+                return f"{path}\n{pclass}: {detail}"
+            return pclass
         return None
 
     def append(self, paths):
@@ -720,6 +765,7 @@ class CreationInventory(QTableView):
         for text, value in (
             ("All images", ""),
             ("Ready", "Ready"),
+            ("Partial", "Partial"),
             ("Blocked", "Blocked"),
             ("Inspecting", "Inspecting"),
         ):
@@ -930,11 +976,12 @@ class CreationInventory(QTableView):
             model.dataChanged.emit(model.index(row, 0), model.index(row, 1))
 
     def sync_counts(self):
-        ready, blocked, pending = self.owner.counts()
+        ready, partial, blocked, pending = self.owner.preservation_counts()
 
         for index, label in enumerate((
-            f"All images ({ready + blocked + pending})",
+            f"All images ({ready + partial + blocked + pending})",
             f"Ready ({ready})",
+            f"Partial ({partial})",
             f"Blocked ({blocked})",
             f"Inspecting ({pending})",
         )):
@@ -1455,6 +1502,36 @@ class OrderedImages(QWidget):
             self._status_counts[status]
             for status in ("Ready", "Blocked", "Inspecting")
         )
+
+    def preservation_state(self, path):
+        """Return (classification, warnings) using shared kim_review_classification."""
+        from kim_review_classification import BLOCKED, classify_preservation
+
+        status, reason, _details = self.state(path)
+        if status == "Blocked":
+            return BLOCKED, (reason,) if reason else ()
+        if status != "Ready":
+            return status, ()
+        record = (getattr(self, "advisories", None) or {}).get(path)
+        warnings = (
+            (record["warning"],)
+            if isinstance(record, dict) and record.get("warning")
+            else ()
+        )
+        return classify_preservation(blocked=False, warnings=warnings), warnings
+
+    def preservation_counts(self):
+        """Return independent (ready_full, partial, blocked, inspecting) counts."""
+        ready, blocked, inspecting = self.counts()
+        advisories = getattr(self, "advisories", None) or {}
+        partial = sum(
+            1
+            for path, record in advisories.items()
+            if isinstance(record, dict)
+            and record.get("warning")
+            and self._effective_states.get(path) == "Ready"
+        )
+        return max(0, ready - partial), partial, blocked, inspecting
 
     def thumbnail_status(self, path):
         status, reason, _ = self.state(path)
@@ -2817,6 +2894,14 @@ class OrderedImageDialog(QDialog):
 
         layout.addWidget(review_splitter, 1)
 
+        review_notice = SourceAdvisoryNotice(dialog)
+        review_notice.show_records([
+            self.ordered.advisories[path]
+            for path in paths
+            if path in self.ordered.advisories
+        ])
+        layout.addWidget(review_notice)
+
 
         form = QFormLayout()
 
@@ -2929,12 +3014,17 @@ class OrderedImageDialog(QDialog):
                         path: self.ordered.states[path][2]
                         for path in paths
                     }
+                    from kim_source_advisories import advisory_warnings_by_source
+                    advisories = advisory_warnings_by_source(
+                        getattr(getattr(self, "source_notice", None), "records", ())
+                    )
 
                     reviewed_plan = freeze_composition(
                         paths,
                         candidate,
                         observations=observations,
                         geometry_observations=geometry_observations,
+                        advisories=advisories,
                     )
 
                     if directory_output:

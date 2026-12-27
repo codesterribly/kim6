@@ -26,6 +26,109 @@ def set_review_actionable(button, actionable):
             button.setProperty("_kimng_review_apply", True)
 
 
+def configure_output_policy_radios(
+    create, overwrite, *, preferred=None, preferences=None,
+):
+    """Bind an already-qualified two-choice workflow to Settings."""
+    from kim_settings_file import read_output_policy
+
+    default, locked = (
+        read_output_policy() if preferences is None else preferences
+    )
+    selected = (
+        default if locked or preferred not in ("create", "overwrite")
+        else preferred
+    )
+
+    create.setChecked(selected == "create")
+    overwrite.setChecked(selected == "overwrite")
+
+    for button in (create, overwrite):
+        button.setEnabled(not locked)
+        if locked:
+            button.setToolTip("Output policy is locked in Settings.")
+
+    return selected
+
+
+class OutputPolicyChoice(QWidget):
+    """Two native radio buttons for a single output policy."""
+
+    changed = Signal()
+
+    def __init__(
+        self, value="create", parent=None, *,
+        create_label="Create new files",
+        overwrite_label="Overwrite originals",
+    ):
+        super().__init__(parent)
+        from PySide6.QtWidgets import QButtonGroup, QRadioButton
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+
+        self.group = QButtonGroup(self)
+        self.create = QRadioButton(create_label)
+        self.overwrite = QRadioButton(overwrite_label)
+        self.group.addButton(self.create)
+        self.group.addButton(self.overwrite)
+        layout.addWidget(self.create)
+        layout.addWidget(self.overwrite)
+        self.set_value(value)
+        self.create.toggled.connect(
+            lambda _: self.changed.emit()
+        )
+
+    def value(self):
+        return "create" if self.create.isChecked() else "overwrite"
+
+    def set_value(self, value):
+        if value not in ("create", "overwrite"):
+            raise ValueError("Invalid output policy.")
+        self.create.setChecked(value == "create")
+        self.overwrite.setChecked(value == "overwrite")
+
+
+def choose_output_policy(
+    title, instruction, *,
+    create_label="Create new files (originals untouched)",
+    overwrite_label="Overwrite originals (confirmation required)",
+    parent=None,
+):
+    """Preset selection only. Never authorizes original publication."""
+    from PySide6.QtWidgets import QDialog
+    from kim_settings_file import read_output_policy
+
+    default, locked = read_output_policy()
+    if locked:
+        return default
+
+    dialog = QDialog(parent)
+    dialog.setWindowTitle(title)
+    layout = QVBoxLayout(dialog)
+    layout.addWidget(QLabel(instruction))
+
+    choice = OutputPolicyChoice(
+        default, dialog,
+        create_label=create_label,
+        overwrite_label=overwrite_label,
+    )
+    layout.addWidget(choice)
+
+    buttons = QDialogButtonBox(
+        QDialogButtonBox.Ok | QDialogButtonBox.Cancel
+    )
+    style_button_box(buttons)
+    buttons.button(QDialogButtonBox.Ok).setText("Continue")
+    buttons.accepted.connect(dialog.accept)
+    buttons.rejected.connect(dialog.reject)
+    layout.addWidget(buttons)
+
+    if dialog.exec() != QDialog.Accepted:
+        return None
+    return choice.value()
+
+
 def style_read_only_field(field):
     """Keep exact values selectable without suggesting editability."""
     field.setReadOnly(True)
@@ -478,8 +581,7 @@ class DestinationControls(QWidget):
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
-        # Keep the destination summary and reset action above
-        # the path field and directory chooser.
+        # Keep the destination summary above the path and adjacent actions.
         summary_row = QHBoxLayout()
         self.feedback = QLabel()
         self.feedback.setWordWrap(True)
@@ -488,13 +590,7 @@ class DestinationControls(QWidget):
         self.beside = QPushButton('Beside each source')
         self.beside.setAutoDefault(False)
         self.beside.clicked.connect(self.reset_directory)
-        summary_row.addWidget(self.beside)
-
-        # Reserve the reset button's space so switching modes
-        # does not change the destination layout.
-        reset_size_policy = self.beside.sizePolicy()
-        reset_size_policy.setRetainSizeWhenHidden(allow_beside)
-        self.beside.setSizePolicy(reset_size_policy)
+        self.beside.setVisible(allow_beside)
         layout.addLayout(summary_row)
 
         path_row = QHBoxLayout()
@@ -538,6 +634,7 @@ class DestinationControls(QWidget):
         self.choose.setIcon(QIcon.fromTheme('document-open-folder'))
         self.choose.clicked.connect(self.choose_directory)
         path_row.addWidget(self.choose)
+        path_row.addWidget(self.beside)
 
         if not editable:
             path_row.addStretch(0)
@@ -550,7 +647,7 @@ class DestinationControls(QWidget):
         self.entry.returnPressed.connect(self.submit)
 
     def _edited(self, value):
-        self.beside.setVisible(self.allow_beside and bool(value))
+        self.beside.setEnabled(self.allow_beside and bool(value))
         self.edited.emit()
 
     def set_current(self, directory):
@@ -564,7 +661,7 @@ class DestinationControls(QWidget):
         if fit_path is not None:
             fit_path()
 
-        self.beside.setVisible(self.allow_beside and bool(directory))
+        self.beside.setEnabled(self.allow_beside and bool(directory))
         self.feedback.setText(
             'Destination:' if directory
             else 'Destination: Beside each source'
@@ -605,7 +702,7 @@ class DestinationControls(QWidget):
                 if fit_path is not None:
                     fit_path()
 
-                self.beside.setVisible(self.allow_beside and bool(selected))
+                self.beside.setEnabled(self.allow_beside and bool(selected))
                 # Always invalidate prior approval before validation/submit.
                 self.edited.emit()
             self.submit()

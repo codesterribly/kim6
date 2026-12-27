@@ -854,6 +854,19 @@ def find_srgb_profile():
     return next((name for name in _encoding_data()["profile"].values() if Path(name).is_file()), None)
 
 
+def magick_input(file_type):
+    """Use seekable inherited stdin for stream-capable coders.
+
+    ImageMagick sniffs bare '-' via a temporary file. Its HEIC delegate
+    requires that named scratch input; native stream readers can use fd:0.
+    The caller supplies the observed content type, never a filename suffix.
+    """
+    coder = file_type.upper()
+    if coder in ('JPEG', 'PNG', 'WEBP', 'TIFF', 'GIF', 'BMP', 'PPM', 'JP2'):
+        return coder + ':fd:0'
+    return '-'
+
+
 
 
 # Mainstream photographic RAW inputs handled by the installed

@@ -1124,6 +1124,51 @@ class ImageList(QWidget):
 
         return True
 
+    def set_batch_selection(self, enabled):
+        mode = (
+            QAbstractItemView.ExtendedSelection if enabled
+            else QAbstractItemView.SingleSelection
+        )
+        if self.table.selectionMode() == mode:
+            return
+        self.controls.explicit_selection = enabled
+        self.table.setSelectionMode(mode)
+        if enabled:
+            self.select_paths(self.items)
+        else:
+            row = self.table.currentRow()
+            self.table.clearSelection()
+            if row >= 0 and not self.table.isRowHidden(row):
+                self.table.selectRow(row)
+        self.update_count()
+
+    def select_paths(self, paths):
+        from PySide6.QtCore import QItemSelection, QItemSelectionModel
+        from itertools import groupby
+
+        table = self.table
+        rows = sorted({
+            self.items[path].row()
+            for path in paths
+            if path in self.items
+            and not table.isRowHidden(self.items[path].row())
+        })
+        selection = QItemSelection()
+        model = table.model()
+        for _, group in groupby(
+            enumerate(rows), lambda pair: pair[1] - pair[0]
+        ):
+            run = list(group)
+            selection.select(
+                model.index(run[0][1], 0),
+                model.index(run[-1][1], table.columnCount() - 1),
+            )
+        table.selectionModel().select(
+            selection,
+            QItemSelectionModel.ClearAndSelect
+            | QItemSelectionModel.Rows,
+        )
+
     def current_path(self):
         row = self.table.currentRow()
 
@@ -1185,7 +1230,7 @@ class ImageList(QWidget):
             f'{visible:,} of {total:,} images'
             + (
                 f' · {len(self.selected_paths()):,} selected'
-                if self.multiple else ''
+                if self.controls.explicit_selection else ''
             )
         )
 
@@ -1342,7 +1387,7 @@ class ImageList(QWidget):
                     QItemSelectionModel.NoUpdate,
                 )
 
-                if initial or not self.multiple:
+                if initial or not self.controls.explicit_selection:
                     selection.select(
                         table.model().index(item.row(), 0),
                         QItemSelectionModel.Select

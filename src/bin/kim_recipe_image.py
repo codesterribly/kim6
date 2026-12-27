@@ -17,7 +17,7 @@ import kim_image_encoding as encoding
 from kim_process import source_token, ProcessError
 from kim_image_ops import CROP_DEFAULTS, OVERLAY_DEFAULTS
 from kim_psd_source import prepared, prepared_read, PSDError, WARNING as PSD_WARNING, protected_header as psd_header
-from kim_image_encoding import FormatRegistry, canonical_file_type, encoder_definition, find_srgb_profile, jpeg_options, tiff_options, png_depth_options, verify_png_depth
+from kim_image_encoding import FormatRegistry, canonical_file_type, encoder_definition, find_srgb_profile, jpeg_options, magick_input, tiff_options, png_depth_options, verify_png_depth
 from kim_process import add_warning, has_psd_signature, open_inspection_fd, run_process, metadata_diagnostics, session_warnings, stage
 from kim_recipe_core import RecipeError, OutputFormatRequired, keys, text, enabled_steps, config_path, format_output_pattern, display_output_pattern
 
@@ -832,19 +832,6 @@ def remaining_stripped_metadata(output, state):
 
 def icc_digest(payload):
     return hashlib.sha256(payload).hexdigest() if payload else None
-
-
-def magick_input(file_type):
-    """Use seekable inherited stdin for stream-capable coders.
-
-    ImageMagick sniffs bare '-' via a temporary file. Its HEIC delegate
-    requires that named scratch input; native stream readers can use fd:0.
-    The caller supplies the observed content type, never a filename suffix.
-    """
-    coder = file_type.upper()
-    if coder in ('JPEG', 'PNG', 'WEBP', 'TIFF', 'GIF', 'BMP', 'PPM', 'JP2'):
-        return coder + ':fd:0'
-    return '-'
 
 
 def integer(value, low, high):

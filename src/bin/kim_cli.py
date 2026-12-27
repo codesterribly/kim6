@@ -84,7 +84,8 @@ _ACTION_SPECS: tuple[tuple, ...] = (
 
 # Authoritative schema metadata for CLI-09 config reporting.
 _CONFIG_SCHEMA: dict[str, tuple[str, str, str]] = {
-    "KIM_POLICY": ("create", "enum", "Output policy (create-new-files)."),
+    "KIM_POLICY": ("create", "enum", "Default output policy: create or overwrite."),
+    "KIM_POLICY_LOCKED": ("no", "bool", "Prevent output policy overrides."),
     "KIM_DESTINATION_MODE": ("source", "enum", "Default derivative destination mode ('source' or 'preferred')."),
     "KIM_DESTINATION_FOLDER": ("", "path", "Preferred default output directory when mode is 'preferred'."),
     "KIM_DESTINATION_SUBFOLDER_MODE": ("none", "enum", "Optional output subfolder mode."),
@@ -99,7 +100,6 @@ _CONFIG_SCHEMA: dict[str, tuple[str, str, str]] = {
     "KIM_COMPLETION_NOTIFY": ("no", "bool", "Show desktop notification on batch completion."),
     "KIM_COMPLETION_OPEN_OUTPUT": ("no", "bool", "Open output location after batch completion."),
     "KIM_COMPLETION_SOUND": ("no", "bool", "Play completion sound."),
-    "KIM_CHECKPOINT_RETENTION": ("", "string", "Retention setting for saved checkpoints."),
     "KIM_WEB_COLOR_MODE": ("srgb", "enum", "Color mode for Web Export."),
     "KIM_WEB_QUALITY_JPEG": ("", "int", "Web Export JPEG quality preset."),
     "KIM_WEB_QUALITY_WEBP": ("", "int", "Web Export WebP quality preset."),
@@ -305,6 +305,18 @@ def _effective_config_entry(key: str, persisted: dict[str, str]) -> dict:
     else:
         source = "default"
         raw_value = default
+
+    if key in ("KIM_POLICY", "KIM_POLICY_LOCKED"):
+        from kim_settings_file import output_policy_from_values
+
+        policy, locked = output_policy_from_values(persisted)
+        if key == "KIM_POLICY":
+            raw_value = policy
+            if locked:
+                source = "settings" if in_settings else "default"
+        else:
+            raw_value = "yes" if locked else "no"
+            source = "settings" if in_settings else "default"
 
     valid = True
     if kind == "bool" and raw_value not in ("", "yes", "no", "true", "false", "1", "0"):
