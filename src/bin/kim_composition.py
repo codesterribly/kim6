@@ -1053,23 +1053,17 @@ def render_image_tile(
     if fit == "fill":
         geometry += "^"
 
-    photo = (
-        output.with_name(output.stem + ".photo.png")
-        if annotated else output
-    )
-
-    checked_tool([
-        "magick", str(pixels_source),
-        "-auto-orient",
-        "-thumbnail", geometry,
-        "-gravity", "center",
-        "-background", background,
-        "-extent", f"{width}x{photo_height}",
-        "+set", "label",
-        "PNG:" + str(photo),
-    ])
-
     if not annotated:
+        checked_tool([
+            "magick", str(pixels_source),
+            "-auto-orient",
+            "-thumbnail", geometry,
+            "-gravity", "center",
+            "-background", background,
+            "-extent", f"{width}x{photo_height}",
+            "+set", "label",
+            "PNG:" + str(output),
+        ])
         return
 
     label = output.with_name(output.stem + ".label.png")
@@ -1081,19 +1075,29 @@ def render_image_tile(
         date=date, camera=camera, custom=custom,
     )
 
-    strips = (
-        [label, photo]
+    photo_ops = [
+        "(",
+        str(pixels_source),
+        "-auto-orient",
+        "-thumbnail", geometry,
+        "-gravity", "center",
+        "-background", background,
+        "-extent", f"{width}x{photo_height}",
+        "+set", "label",
+        ")",
+    ]
+    append_args = (
+        [str(label), *photo_ops]
         if placement == "above"
-        else [photo, label]
+        else [*photo_ops, str(label)]
     )
 
     checked_tool([
-        "magick", *map(str, strips),
+        "magick", *append_args,
         "-append", "+set", "label",
         "PNG:" + str(output),
     ])
 
-    photo.unlink()
     label.unlink()
 
 

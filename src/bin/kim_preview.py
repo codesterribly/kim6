@@ -46,7 +46,7 @@ def approved_path(plan, path):
         logical_convert_plan(plan)
         or plan.get('operation') in ('resize', 'compress')
         or (
-            plan.get('operation') in ('transform', 'rotate-batch')
+            plan.get('operation') == 'transform'
             and plan.get('policy') == 'create'
         )
     ):

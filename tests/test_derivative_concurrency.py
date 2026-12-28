@@ -1725,16 +1725,8 @@ class TransformConcurrencyTests(ReviewedConcurrencyTests):
     def transform_plan(self, action):
         from kim_jpeg_lossless import plan_lossless_transform
 
-        rotating = action not in ("flip", "flop")
-
-        operation = (
-            "rotate-batch" if rotating else "transform"
-        )
-
+        operation = "transform"
         config = {"destination": str(self.outputs)}
-
-        if not rotating:
-            config["flip"] = action
 
         entries = []
         selections = {}
@@ -1749,10 +1741,10 @@ class TransformConcurrencyTests(ReviewedConcurrencyTests):
 
             if action == "EXIF":
                 arguments = ("-auto-orient", "")
-            elif rotating:
-                arguments = ("-rotate", action)
-            else:
+            elif action in ("flip", "flop"):
                 arguments = ("-" + action, "")
+            else:
+                arguments = ("-rotate", action)
 
             loss_plan = plan_lossless_transform(
                 source, *arguments
@@ -1764,7 +1756,7 @@ class TransformConcurrencyTests(ReviewedConcurrencyTests):
                 loss_plan,
             )
 
-            entry["angle" if rotating else "flip"] = action
+            entry["action"] = action
             entry["method"] = loss_plan.method
             entry["method_summary"] = loss_plan.summary
             entry["method_reason"] = loss_plan.reason

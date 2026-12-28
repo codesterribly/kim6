@@ -274,52 +274,62 @@ def build_plan(sources, config, destination):
 
 def verify_image(path, fmt, expected_size=None):
     """Independently verify encoded type, geometry and full decoding."""
-    result = run_bounded_process(
-        [
-            "ffprobe", "-v", "error",
-            "-select_streams", "v:0",
-            "-show_entries", "stream=codec_name,width,height",
-            "-of", "csv=p=0",
-            "-i", str(path),
-        ],
-        limit=1024 * 1024,
-        timeout=90,
-    )
+    from kim_trace import phase_scope
 
-    if result.returncode:
-        raise ValueError("Unable to inspect the encoded image.")
+    with phase_scope("verification"):
+        result = run_bounded_process(
+            [
+                "ffprobe", "-v", "error",
+                "-select_streams", "v:0",
+                "-show_entries", "stream=codec_name,width,height",
+                "-of", "csv=p=0",
+                "-i", str(path),
+            ],
+            limit=1024 * 1024,
+            timeout=90,
+        )
 
-    codec, width, height = (
-        result.stdout.decode("utf-8").strip().split(",")
-    )
+        if result.returncode:
+            raise ValueError("Unable to inspect the encoded image.")
 
-    dimensions = (int(width), int(height))
+        codec, width, height = (
+            result.stdout.decode("utf-8").strip().split(",")
+        )
 
-    if (
-        codec != {"jpg": "mjpeg", "png": "png"}[fmt]
-        or min(dimensions) <= 0
-    ):
-        raise ValueError("Unexpected encoded image format.")
+        dimensions = (int(width), int(height))
 
-    if expected_size and dimensions != expected_size:
-        raise ValueError("Encoded image dimensions changed.")
+        if (
+            codec != {"jpg": "mjpeg", "png": "png"}[fmt]
+            or min(dimensions) <= 0
+        ):
+            raise ValueError("Unexpected encoded image format.")
 
-    result = run_bounded_process(
-        [
-            "ffmpeg", "-hide_banner", "-v", "error",
-            "-xerror", "-nostdin",
-            "-i", str(path),
-            "-map", "0:v:0", "-f", "null", "-",
-        ],
-        limit=1024 * 1024,
-        timeout=150,
-    )
+        if expected_size and dimensions != expected_size:
+            raise ValueError("Encoded image dimensions changed.")
 
-    if result.returncode:
-        raise ValueError("Encoded image failed complete decoding.")
+        result = run_bounded_process(
+            [
+                "ffmpeg", "-hide_banner", "-v", "error",
+                "-xerror", "-nostdin",
+                "-i", str(path),
+                "-map", "0:v:0", "-f", "null", "-",
+            ],
+            limit=1024 * 1024,
+            timeout=150,
+        )
+
+        if result.returncode:
+            raise ValueError("Encoded image failed complete decoding.")
 
 
 def render_frame(entry, config, output, cancelled, progress):
+    from kim_trace import phase_scope
+
+    with phase_scope("execution"):
+        return _render_frame(entry, config, output, cancelled, progress)
+
+
+def _render_frame(entry, config, output, cancelled, progress):
     progress("Extracting video frames")
 
     if entry["mode"] == "contact":

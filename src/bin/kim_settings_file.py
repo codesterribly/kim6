@@ -321,6 +321,21 @@ def execution_tracing_enabled(*, env=None):
                 interpreter = sampled - (wall - last)
                 if 0 <= started - interpreter <= started - dispatcher <= 300_000_000_000:
                     _TRACE_LAUNCH_NS = (dispatcher, interpreter)
+            else:
+                try:
+                    from time import clock_gettime_ns, CLOCK_BOOTTIME
+
+                    with open("/proc/self/stat", "r", encoding="ascii") as _stat:
+                        _raw = _stat.read()
+                    _ticks = int(_raw[_raw.rfind(")") + 2:].split()[19])
+                    _start_boot = _ticks * 1_000_000_000 // os.sysconf("SC_CLK_TCK")
+                    _elapsed_ns = clock_gettime_ns(CLOCK_BOOTTIME) - _start_boot
+                    if 0 <= _elapsed_ns <= 300_000_000_000:
+                        _proc_start = perf_counter_ns() - _elapsed_ns
+                        if _proc_start <= started:
+                            _TRACE_LAUNCH_NS = (_proc_start, _proc_start)
+                except (OSError, ValueError, IndexError, AttributeError):
+                    pass
 
     return _TRACE_ACTIVATION
 

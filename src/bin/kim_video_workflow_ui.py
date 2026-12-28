@@ -137,11 +137,11 @@ def create_video_inventory(
 
     header = table.horizontalHeader()
     header.setSectionResizeMode(0, QHeaderView.Stretch)
-    header.setSectionResizeMode(1, QHeaderView.Interactive)
-    header.setMinimumSectionSize(80)
-    table.setColumnWidth(1, 100)
+    header.setSectionResizeMode(1, QHeaderView.Fixed)
+    header.setMinimumSectionSize(76)
+    table.setColumnWidth(1, 88)
 
-    table.setMinimumWidth(280)
+    table.setMinimumWidth(300)
 
     placeholder = QIcon.fromTheme("video-x-generic")
     items = {}
@@ -178,7 +178,9 @@ def create_video_inventory(
 
     inventory_layout.addWidget(table, 1)
 
-    count = QLabel(f"{len(sources):,} videos")
+    count = QLabel(
+        f"{len(sources):,} {'video' if len(sources) == 1 else 'videos'}"
+    )
     inventory_layout.addWidget(count)
 
     splitter.addWidget(inventory)
@@ -796,7 +798,8 @@ def create_video_inventory(
                     first = item
 
         count.setText(
-            f"{visible:,} of {len(items):,} videos"
+            f"{visible:,} of {len(items):,} "
+            f"{'video' if len(items) == 1 else 'videos'}"
         )
 
         if selected_source() is None and first is not None:

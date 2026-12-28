@@ -28,7 +28,7 @@ import kim_action_dialog_real as ui
 
 root = Path(__file__).parent
 options = json.loads((root / 'flip-test-options.json').read_text())
-orig_batch_exec = ui.FlipBatchDialog.exec
+orig_batch_exec = ui.TransformBatchDialog.exec
 orig_review_exec = ui.RotateReviewDialog.exec
 
 def batch_exec(dialog):
@@ -100,7 +100,7 @@ def review_exec(dialog):
     ui.QTimer.singleShot(5000, dialog.reject)
     return orig_review_exec(dialog)
 
-ui.FlipBatchDialog.exec = batch_exec
+ui.TransformBatchDialog.exec = batch_exec
 ui.RotateReviewDialog.exec = review_exec
 ''')
     if options.get('late_collision') or options.get('processing_cancel'):
@@ -342,15 +342,13 @@ class FlipReviewContractTests(unittest.TestCase):
         self.approved = self.workspace.control / 'approved.json'
 
     def test_malformed_requests_are_rejected_instead_of_suppressed(self):
-        for pairs, operation, message in (
-            ([], 'flop', 'Invalid Flip source and target pairs'),
-            ([('source', '')], 'flop', 'Invalid Flip source and target pairs'),
-            ([('', 'target')], 'flop', 'Invalid Flip source and target pairs'),
-            ([('source', 'target')], 'rotate', 'Invalid Flip output operation'),
+        for files, operation, message in (
+            ([], 'flop', 'Invalid transformation configuration selection'),
+            (['source'], 'invalid', 'Invalid transformation configuration selection'),
         ):
-            with self.subTest(pairs=pairs, operation=operation):
+            with self.subTest(files=files, operation=operation):
                 with self.assertRaisesRegex(ValueError, message):
-                    self.ui.flip_output_review(pairs, operation)
+                    self.ui.run_transform_workflow(operation, files)
 
     def test_noatime_denial_fails_closed_without_delegating_a_read(self):
         from kim_image_encoding import run_protected_image_encoder
@@ -395,10 +393,10 @@ class FlipReviewContractTests(unittest.TestCase):
             window.reject()
             return self.ui.QDialog.Rejected
 
-        with patch.object(self.ui.FlipBatchDialog, 'exec', review):
+        with patch.object(self.ui.TransformBatchDialog, 'exec', review):
             self.assertEqual(
                 {'status': 'cancelled'},
-                self.ui.flip_output_review([(str(self.source), str(target))], 'flop'),
+                self.ui.run_transform_workflow('flop', [str(self.source)], candidates={str(self.source): str(target)}),
             )
         self.app.processEvents()
         self.assertFalse(target.exists())

@@ -7,7 +7,7 @@ from PySide6.QtGui import QImage
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QInputDialog, QWidget
 
-from kim_action_dialog import RotateBatchDialog, FlipBatchDialog
+from kim_action_dialog import TransformBatchDialog
 import kim_transform_inventory as inventory
 
 
@@ -26,9 +26,8 @@ class TransformRowControlsTests(unittest.TestCase):
             inventory, "inspect_transform_inventory",
             side_effect=ValueError("Inspection deferred in test"),
         ):
-            for cls, preset in ((RotateBatchDialog, "90"),
-                                (FlipBatchDialog, "flip")):
-                dialog = cls(
+            for preset in ("90", "flip"):
+                dialog = TransformBatchDialog(
                     [f"/unused/{i}.jpg" for i in range(10000)],
                     preset, naming={},
                 )
@@ -56,7 +55,7 @@ class TransformRowControlsTests(unittest.TestCase):
                     self.assertEqual(dialog.rows[1]["mode"], mode)
                     self.assertEqual(dialog.rows[0]["mode"], "SKIP")
 
-                    if cls is RotateBatchDialog:
+                    if preset == "90":
                         rect = dialog.table.visualRect(dialog.model.index(1, 2))
                         _, _, button = next(
                             entry for entry in dialog.row_delegate.buttons(rect)
@@ -91,7 +90,7 @@ class TransformRowControlsTests(unittest.TestCase):
             self.assertTrue(image.save(str(source)))
             before = identity(source)
             atime = source.stat().st_atime_ns
-            dialog = RotateBatchDialog([str(source)], "90", naming={})
+            dialog = TransformBatchDialog([str(source)], "90", naming={})
             try:
                 with patch("kim_photo_selection.read_thumbnail", wraps=read_thumbnail) as reads:
                     dialog.show()
@@ -127,7 +126,7 @@ class TransformRowControlsTests(unittest.TestCase):
             self.assertTrue(image.save(str(source)))
             with self.assertRaisesRegex(ValueError, "changed"):
                 inventory.render_transform_row(
-                    str(source), tuple(before), "180", True, False, first[0]
+                    str(source), tuple(before), "180", False, first[0]
                 )
 
 

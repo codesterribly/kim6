@@ -557,11 +557,13 @@ def _load_qt_classes():
                     )
                 )
 
-                frames = contact_extract(
-                    self.source, self.config, info, 640,
-                    self.isInterruptionRequested,
-                    parallel=True,
-                )
+                from kim_trace import phase_scope
+                with phase_scope("preview"):
+                    frames = contact_extract(
+                        self.source, self.config, info, 640,
+                        self.isInterruptionRequested,
+                        parallel=True,
+                    )
 
                 if not self.isInterruptionRequested():
                     self.ready.emit(self.key, info, frames)
@@ -1023,7 +1025,7 @@ def _load_qt_classes():
             splitter.addWidget(preview_panel)
             splitter.setStretchFactor(0, 1)
             splitter.setStretchFactor(1, 2)
-            splitter.setSizes([430, 730])
+            splitter.setSizes([390, 810])
 
             from kim_video_workflow_ui import create_video_inventory
 
@@ -1067,7 +1069,7 @@ def _load_qt_classes():
             preview_splitter.addWidget(self.preview)
             preview_splitter.setStretchFactor(0, 1)
             preview_splitter.setStretchFactor(1, 2)
-            preview_splitter.setSizes([300, 550])
+            preview_splitter.setSizes([340, 520])
 
             self.preview_splitter = preview_splitter
 
@@ -1267,6 +1269,9 @@ def _load_qt_classes():
                     )
 
                 filename_form = QFormLayout()
+                filename_form.setFieldGrowthPolicy(
+                    QFormLayout.AllNonFixedFieldsGrow
+                )
                 filename_form.addRow(
                     "Filename:", self.filename_editor
                 )

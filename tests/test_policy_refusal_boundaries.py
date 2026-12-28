@@ -37,8 +37,18 @@ class PolicyRefusalBoundaryTests(unittest.TestCase):
             "from kim_action_dialog_real import *\n"
             "import kim_action_dialog_real as _ui\n"
             "_ui.ActionDialog.exec = lambda self: QDialog.Rejected\n"
-            "_ui.RotateBatchDialog.exec = lambda self: QDialog.Rejected\n"
-            "_ui.FlipBatchDialog.exec = lambda self: QDialog.Rejected\n",
+            "_ui.TransformBatchDialog.exec = lambda self: QDialog.Rejected\n",
+            encoding="utf-8",
+        )
+        import shutil
+        review_ui = self.w.control / "kim_review_ui.py"
+        review_ui_real = self.w.control / "kim_review_ui_real.py"
+        if not review_ui_real.exists():
+            shutil.copyfile(review_ui, review_ui_real)
+        review_ui.write_text(
+            "from kim_review_ui_real import *\n"
+            "def choose_output_policy(*args, **kwargs):\n"
+            "    return None\n",
             encoding="utf-8",
         )
 

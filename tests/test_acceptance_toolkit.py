@@ -250,7 +250,7 @@ class AcceptanceInventoryTests(unittest.TestCase):
 
     def test_case_instructions_use_real_submenu_and_action_specific_steps(self):
         cases = acceptance.load_cases(ROOT)
-        preset = next(case for case in cases if case["action_id"] == "160CompressRecommended")
+        preset = next(case for case in cases if case["action_id"] == "150CompressRecommended")
         text = acceptance._instructions(preset, Path("/qa/generated/cases/example"))
         self.assertIn("KIMng - Convert/Compress → Compress recommended", text)
         self.assertIn("Menu path:", text)
@@ -320,7 +320,7 @@ class AcceptanceInventoryTests(unittest.TestCase):
             root = Path(tmp)
             first_state = acceptance._owned_tree(root / "first-state", ".kimng-acceptance-state-owner", acceptance.OWNER_TEXT)
             second_state = acceptance._owned_tree(root / "second-state", ".kimng-acceptance-state-owner", acceptance.OWNER_TEXT)
-            case_id = "kim_convertcompress.desktop:160CompressRecommended"
+            case_id = "kim_convertcompress.desktop:150CompressRecommended"
             acceptance._save_result(first_state / "progress.json", case_id, "passed", "gui", "visual check done")
             bundle = root / "transfer.json"
             exported = acceptance.run_cli(["--state-dir", str(first_state), "export", "--output", str(bundle)])
@@ -418,18 +418,17 @@ Name=Separator
     def test_current_dispatcher_options_select_disposable_fixture_and_source_policy(self):
         cases = {case["action_id"]: case for case in acceptance.load_cases(ROOT)}
         expected = {
-            "010ConvertJPEG": (["orientation-6.jpg"], "derived"),
-            "020ConvertPNG": (["transparent.png"], "derived"),
-            "060ConvertGIF": (["animated.gif"], "derived"),
-            "040ConvertAVIF": (["profile-wide.jpg"], "derived"),
-            "070ConvertHEIC": (["profile-wide.jpg"], "derived"),
-            "090ConvertJXL": (["profile-wide.jpg"], "derived"),
-            "100ConvertJP2Lossless": (["profile-wide.jpg"], "derived"),
-            "110ConvertJP2Lossy": (["profile-wide.jpg"], "derived"),
+            "050ConvertJPEG": (["orientation-6.jpg"], "derived"),
+            "090ConvertPNG": (["transparent.png"], "derived"),
+            "030ConvertGIF": (["animated.gif"], "derived"),
+            "010ConvertAVIF": (["profile-wide.jpg"], "derived"),
+            "040ConvertHEIC": (["profile-wide.jpg"], "derived"),
+            "070ConvertJXL": (["profile-wide.jpg"], "derived"),
+            "060ConvertJP2": (["profile-wide.jpg"], "derived"),
             "080ConvertPDF": (["photo.tif"], "derived"),
             "060RotateExif": (["orientation-6.jpg"], "derived"),
             "040ResizeCustom": (["large.jpg"], "derived"),
-            "180CompressCustom": (["-leading ü [1].jpg"], "derived"),
+            "170CompressCustom": (["-leading ü [1].jpg"], "derived"),
 
             "010ExtractVideoAudio": (["video-multiaudio.mkv"], "derived"),
             "040RemoveVideoAudio": (["video-multiaudio.mkv"], "derived"),
@@ -477,7 +476,7 @@ Name=Separator
 
     def test_case_plan_is_derived_from_templates_and_has_correct_fixture_classes(self):
         cases = acceptance.load_cases(ROOT)
-        image = next(case for case in cases if case["action_id"] == "160CompressRecommended")
+        image = next(case for case in cases if case["action_id"] == "150CompressRecommended")
         video = next(case for case in cases if case["route"] == "video")
         manual = next(case for case in cases if case["action_id"] == "040Manual")
         self.assertTrue(any(name.endswith(".jpg") for name in image["fixtures"]))
@@ -686,7 +685,7 @@ class AcceptanceStateAndSafetyTests(unittest.TestCase):
             root = Path(tmp)
             generated = acceptance.claim_workspace(root / "generated")
             acceptance._owned_tree(generated / "cases", ".kimng-acceptance-owner", acceptance.OWNER_TEXT)
-            case_id = "kim_convertcompress.desktop:160CompressRecommended"
+            case_id = "kim_convertcompress.desktop:150CompressRecommended"
             case_dir = acceptance.create_owned_case_dir(generated, case_id)
             (case_dir / "case.json").write_text(json.dumps({"id": case_id, "fixtures": ["photo.jpg"],
                                                              "unavailable_fixtures": []}))

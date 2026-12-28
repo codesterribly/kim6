@@ -88,7 +88,7 @@ class Phase1RotateFlipAndAliasTests(unittest.TestCase):
 
             alias_src = str(alias_dir / "sample.jpg")
             alias_cand = str(alias_dir / "sample_flipped_horizontal.jpg")
-            dlg = kad.FlipBatchDialog([alias_src], "flop", candidates={alias_src: alias_cand})
+            dlg = kad.TransformBatchDialog([alias_src], "flop", candidates={alias_src: alias_cand})
             plan, review_rows, errors = dlg.build_review_plan()
 
             self.assertIsNotNone(plan)
@@ -97,7 +97,8 @@ class Phase1RotateFlipAndAliasTests(unittest.TestCase):
 
             plan_path = td_path / "preview.approved"
             kim_preview.save_plan(plan_path, plan)
-            kad.verify_flip_plan(plan)
+            from kim_image_encoding import verify_reviewed_transform
+            verify_reviewed_transform(plan)
 
             target = plan["entries"][0]["target"]
             self.assertTrue(target.startswith(str(alias_dir)))

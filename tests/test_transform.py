@@ -26,8 +26,7 @@ def reviewed_transform(sources, action, argument, **callbacks):
     from kim_preview import base_entry, finish_entry
 
     rotate = action == 'rotate'
-    operation = 'rotate-batch' if rotate else 'transform'
-    key = 'angle' if rotate else 'flip'
+    operation = 'transform'
     entries = []
     selections = {}
     targets = {}
@@ -36,7 +35,7 @@ def reviewed_transform(sources, action, argument, **callbacks):
         entry['atime_ns'] = source.stat().st_atime_ns
         command = ('-auto-orient' if argument == 'EXIF' else '-rotate') if rotate else '-' + argument
         method = plan_lossless_transform(source, command, argument if command == '-rotate' else '')
-        entry[key] = argument
+        entry['action'] = argument
         entry.update(method=method.method, preservation_class=method.preservation_class,
                      exif_orientation=method.exif_orientation)
         if method.preservation is not None:
@@ -270,8 +269,8 @@ def real_transform_case(action, argument, pixels, dimensions):
         before = self.w.observe(self.source)
         if action == 'rotate' and argument not in ('90', '180', '270', 'EXIF'):
             if float(argument) % 360 == 0:
-                from kim_action_dialog import RotateBatchDialog
-                self.assertEqual(RotateBatchDialog.selected_angle(None, {'mode': argument}), 'SKIP')
+                from kim_action_dialog import TransformBatchDialog
+                self.assertEqual(TransformBatchDialog.action(None, {'mode': argument}), 'SKIP')
                 self.assertFalse(_rotated_output(self.source).exists())
                 output = self.source
             else:
@@ -414,7 +413,7 @@ def angle_case(angle, dimensions):
         before = self.w.observe(self.source)
         output = _rotated_output(self.source)
         if angle.endswith(('<', '>')):
-            with self.assertRaisesRegex(ValueError, 'Invalid reviewed Rotate angle'):
+            with self.assertRaisesRegex(ValueError, 'Invalid reviewed transformation action'):
                 reviewed_transform([self.source], 'rotate', angle)
             self.assertFalse(output.exists())
         else:

@@ -1,13 +1,26 @@
-"""Model-backed Rotate and Flip settings inventory."""
+"""Model-backed Rotate, Flip and Flop settings inventory."""
 from collections import Counter, OrderedDict
+from functools import lru_cache
 from pathlib import Path
 
-from PySide6.QtCore import QAbstractTableModel, QModelIndex, QSize, Qt, QTimer
-from PySide6.QtWidgets import (
-    QAbstractItemView, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox,
-    QHBoxLayout, QHeaderView, QLabel, QLineEdit, QPushButton, QTableView,
-    QVBoxLayout,
+from PySide6.QtCore import (
+    QAbstractTableModel, QEvent, QModelIndex, QObject, QRect, QSize, Qt, QTimer,
 )
+from PySide6.QtGui import QColor, QIcon, QPainter, QPen, QPixmap, QTransform
+from PySide6.QtWidgets import (
+    QAbstractItemView, QDialog, QDialogButtonBox, QHBoxLayout, QHeaderView,
+    QInputDialog, QLabel, QMenu, QPushButton, QStyle, QStyledItemDelegate,
+    QStyleOptionButton, QTableView, QVBoxLayout,
+)
+
+
+def transform_command(action):
+    """Map a canonical dialog action to (operation, argument)."""
+    if action in ("flip", "flop"):
+        return "-" + action, ""
+    if action == "EXIF":
+        return "-auto-orient", ""
+    return "-rotate", action
 
 
 class TransformInventoryModel(QAbstractTableModel):
@@ -35,8 +48,6 @@ class TransformInventoryModel(QAbstractTableModel):
                 row["path"], row.get("method_summary"),
                 row.get("method_reason"), row.get("error"),
             )))
-        if role != Qt.DisplayRole:
-            return None
         if role == Qt.AccessibleTextRole:
             if index.column() == 2:
                 return self.owner.action_label(row)
@@ -57,7 +68,7 @@ class TransformInventoryModel(QAbstractTableModel):
         self.dataChanged.emit(self.index(first, 0), self.index(last, 4))
 
 
-def inspect_transform_inventory(path, mode, angle, rotating, dimensions):
+def inspect_transform_inventory(path, action, dimensions):
     from kim_process import identity, checkpoint
     from kim_jpeg_lossless import plan_lossless_transform
 
@@ -69,10 +80,7 @@ def inspect_transform_inventory(path, mode, angle, rotating, dimensions):
     data.update(observation)
     checkpoint()
 
-    operation = (
-        "-auto-orient" if mode == "EXIF" else "-rotate"
-    ) if rotating else "-" + mode
-    argument = ("" if mode == "EXIF" else angle) if rotating else ""
+    operation, argument = transform_command(action)
     plan = plan_lossless_transform(path, operation, argument)
 
     checkpoint()
@@ -80,21 +88,20 @@ def inspect_transform_inventory(path, mode, angle, rotating, dimensions):
         raise ValueError("Image changed during inspection")
 
     data["loss_plan"] = plan
-    data["loss_plan_key"] = (token, angle)
+    data["loss_plan_key"] = (token, action)
     return data
 
 
 class VirtualTransformSettings:
     """Shared settings UI. Each row contains data, never a QWidget."""
 
-    def _init_virtual_settings(self, files, preset, *, rotating, destination,
+    def _init_virtual_settings(self, files, preset, *, destination,
                                naming, candidates=None):
         from kim_transform import load_transform_affixes
         from kim_settings_file import read_workflow_planning_preferences
-        from kim_review_ui import remember_dialog_size
+        from kim_review_ui import DestinationControls, remember_dialog_size
         from kim_dialog_buttons import style_button_box
 
-        self.rotating = rotating
         self.preset = preset
         self.candidates = dict(candidates or {})
         self.naming = dict(load_transform_affixes() if naming is None else naming)
@@ -105,8 +112,8 @@ class VirtualTransformSettings:
         self.tasks = {}
         self.closing = False
         self.syncing = False
-        self.setWindowTitle("KIMng - Rotate images" if rotating else "KIMng - Flip and Flop")
-        self.resize(1000, 720)
+        self.setWindowTitle("KIMng - Rotate, Flip and Flop")
+        self.resize(1120, 720)
 
         for path in files:
             row = {
@@ -130,9 +137,12 @@ class VirtualTransformSettings:
         toolbar.addWidget(QLabel("Apply to all:"))
         for choice in self.CHOICES:
             caption, mode = choice[:2]
+            tooltip = choice[2] if len(choice) > 2 else caption
             button = QPushButton(caption)
-            button.setIcon(transform_choice_icon(mode, rotating))
-            button.clicked.connect(lambda _checked=False, m=mode: self.set_all(m))
+            button.setToolTip(tooltip)
+            button.setAccessibleName(tooltip)
+            button.setIcon(transform_choice_icon(mode))
+            button.clicked.connect(lambda _checked=False, m=mode: self._apply_all_clicked(m))
             toolbar.addWidget(button)
         toolbar.addStretch()
         outer.addLayout(toolbar)
@@ -156,31 +166,32 @@ class VirtualTransformSettings:
         header.setStretchLastSection(False)
         for column in (0, 2, 3, 4):
             header.setSectionResizeMode(column, QHeaderView.Fixed)
-        header.setSectionResizeMode(1, QHeaderView.Interactive if rotating else QHeaderView.Stretch)
+        header.setSectionResizeMode(1, QHeaderView.Interactive)
 
-        self.table.setColumnWidth(1, 280 if rotating else 180)
-        self.table.setColumnWidth(0, 180 if rotating else 140)
+        self.table.setColumnWidth(1, 240)
+        self.table.setColumnWidth(0, 168)
         self.table.setColumnWidth(2, self.row_delegate.action_width() + 4)
-        self.table.setColumnWidth(3, 180 if rotating else 140)
+        self.table.setColumnWidth(3, 168)
         self.table.setColumnWidth(4, 95)
         # Keep each preview beside its action controls.
         header.moveSection(header.visualIndex(1), 0)
-        self.setMinimumWidth(760)
+        self.setMinimumWidth(860)
         outer.addWidget(self.table, 1)
         self.status = QLabel(self)
         outer.addWidget(self.status)
 
-        outer.addWidget(QLabel("Destination: leave empty to save beside each source"))
-        dest = QHBoxLayout()
-        self.destination_entry = QLineEdit(destination, self)
-        self.browse_button = QPushButton("Change Destination…", self)
-        dest.addWidget(self.destination_entry, 1)
-        dest.addWidget(self.browse_button)
-        outer.addLayout(dest)
-        self.destination_label = QLabel(self)
+        initial_folder = str(Path(files[0]).parent) if files else ""
+        self.destination_controls = DestinationControls(
+            destination, initial_folder, self.destination_chooser_title,
+            editable=True, parent=self, preserve_alias=True, allow_beside=True,
+        )
+        self.destination_entry = self.destination_controls.entry
+        self.browse_button = self.destination_controls.choose
+        self.beside_button = self.destination_controls.beside
+        self.destination_label = self.destination_controls.feedback
+        outer.addWidget(self.destination_controls)
         self.destination_error = QLabel(self)
         self.destination_error.setWordWrap(True)
-        outer.addWidget(self.destination_label)
         outer.addWidget(self.destination_error)
 
         buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
@@ -196,30 +207,38 @@ class VirtualTransformSettings:
         self.timer.timeout.connect(self._pump)
         self.table.selectionModel().currentChanged.connect(self._selected)
         self.destination_entry.textChanged.connect(self.update_output_controls)
-        self.browse_button.clicked.connect(self.choose_destination)
         self.finished.connect(self._finished)
 
-        remember_dialog_size(self, "RotateInventoryLayoutV2" if rotating else "FlipInventoryLayoutV2", QSize(1120, 720))
+        remember_dialog_size(self, "TransformInventoryLayoutV1", QSize(1120, 720))
         self.update_output_controls()
         if self.rows:
             self.table.selectRow(0)
         self.timer.start(0)
 
-    def action(self, row):
-        return self.selected_angle(row) if self.rotating else row["mode"]
+    def _apply_all_clicked(self, mode):
+        if mode == "custom":
+            default_angle = self.rows[0]["custom_angle"] if self.rows else 90.0
+            value, ok = QInputDialog.getDouble(
+                self, "Custom rotation", "Angle in degrees",
+                default_angle, -360, 360, 3,
+            )
+            if not ok:
+                return
+            self.set_all(mode, custom=value)
+        else:
+            self.set_all(mode)
 
-    def selected_angle(self, row):
+    def action(self, row):
         mode = row["mode"]
+        if mode in ("SKIP", "EXIF", "flip", "flop"):
+            return mode
         value = f'{row["custom_angle"]:g}' if mode == "custom" else mode
-        if value not in ("SKIP", "EXIF") and float(value) % 360 == 0:
+        if float(value) % 360 == 0:
             return "SKIP"
         return value
 
     def action_label(self, row):
-        angle = self.action(row)
-        if self.rotating:
-            return self._describe_rotation(row["mode"], angle)
-        return self._describe_flip(angle)
+        return self._describe_action(row["mode"], self.action(row))
 
     def _set_state(self, row, state):
         self.counts[row["state"]] -= 1
@@ -252,9 +271,9 @@ class VirtualTransformSettings:
                 task.requestInterruption()
         return True
 
-    def set_all(self, mode):
+    def set_all(self, mode, custom=None):
         for index in range(len(self.rows)):
-            self._change(index, mode)
+            self._change(index, mode, custom)
         if self.rows:
             self.model.changed(0, len(self.rows) - 1)
         self._selected()
@@ -286,11 +305,11 @@ class VirtualTransformSettings:
             if row["generation"] != generation or row["state"] != "pending":
                 continue
 
-            path, mode, angle = row["path"], row["mode"], self.action(row)
+            path, action = row["path"], self.action(row)
             dimensions = self._read_image_dimensions
             task = ReviewPreviewTask(
-                lambda p=path, m=mode, a=angle, d=dimensions:
-                    inspect_transform_inventory(p, m, a, self.rotating, d),
+                lambda p=path, a=action, d=dimensions:
+                    inspect_transform_inventory(p, a, d),
                 self._completed, self,
             )
             self.tasks[task] = (index, generation)
@@ -387,15 +406,7 @@ class VirtualTransformSettings:
             self.row_previews.resume()
 
 
-from PySide6.QtCore import QEvent, QObject, QRect
-from PySide6.QtGui import QTransform
-from PySide6.QtWidgets import (
-    QApplication, QInputDialog, QMenu, QStyle,
-    QStyledItemDelegate, QStyleOptionButton,
-)
-
-
-def render_transform_row(path, stamp, angle, rotating, blocked, original=None):
+def render_transform_row(path, stamp, action, blocked, original=None):
     from kim_photo_selection import read_thumbnail
     from kim_process import identity, checkpoint
 
@@ -416,23 +427,23 @@ def render_transform_row(path, stamp, angle, rotating, blocked, original=None):
     planned = None
 
     if not blocked:
-        if angle == "SKIP":
+        if action == "SKIP":
             planned = original
-        elif rotating and angle == "EXIF":
+        elif action == "EXIF":
             planned, token = read_thumbnail(
                 path, QSize(184, 168),
                 auto_orient=True, allow_upscale=False,
             )
             if tuple(token) != expected:
                 raise ValueError("Image changed during preview")
-        elif rotating:
-            planned = original.transformed(
-                QTransform().rotate(float(angle)),
-                Qt.SmoothTransformation,
+        elif action in ("flip", "flop"):
+            planned = original.mirrored(
+                action == "flop", action == "flip"
             )
         else:
-            planned = original.mirrored(
-                angle == "flop", angle == "flip"
+            planned = original.transformed(
+                QTransform().rotate(float(action)),
+                Qt.SmoothTransformation,
             )
 
     checkpoint()
@@ -468,7 +479,6 @@ class TransformRowPreviews(QObject):
             row["path"],
             tuple(row["stamp"] or ()),
             self.owner.action(row),
-            self.owner.rotating,
             row["state"] == "blocked",
         )
 
@@ -520,7 +530,7 @@ class TransformRowPreviews(QObject):
             if key in self.cache or key in running:
                 continue
 
-            path, stamp, angle, rotating, blocked = key
+            path, stamp, action, blocked = key
             original = None
             if stamp:
                 # The source thumbnail is independent of the requested
@@ -532,8 +542,8 @@ class TransformRowPreviews(QObject):
                             break
                         original = None
             task = ReviewPreviewTask(
-                lambda p=path, s=stamp, a=angle, r=rotating, b=blocked, o=original:
-                    render_transform_row(p, s, a, r, b, o),
+                lambda p=path, s=stamp, a=action, b=blocked, o=original:
+                    render_transform_row(p, s, a, b, o),
                 self.completed,
                 self,
             )
@@ -574,12 +584,8 @@ class TransformRowPreviews(QObject):
         self.schedule()
 
 
-from functools import lru_cache
-from PySide6.QtGui import QColor, QIcon, QPainter, QPen, QPixmap
-
-
 @lru_cache(maxsize=16)
-def transform_choice_icon(mode, rotating):
+def transform_choice_icon(mode):
     if mode == "SKIP":
         pixmap = QPixmap(18, 18)
         pixmap.fill(Qt.transparent)
@@ -621,18 +627,18 @@ class TransformRowDelegate(QStyledItemDelegate):
         self.button_width = max(
             68,
             metrics.horizontalAdvance("-360.000°") + 20,
-            max(metrics.horizontalAdvance(c[0]) for c in owner.CHOICES) + 46,
+            max(metrics.horizontalAdvance(c[0]) for c in owner.CHOICES) + 34,
         )
         self.button_height = max(27, metrics.height() + 10)
         self.gap = 4
+        self.columns = 2
 
     def action_width(self):
-        columns = 3 if self.owner.rotating else 1
-        return columns * self.button_width + (columns + 1) * self.gap
+        return self.columns * self.button_width + (self.columns + 1) * self.gap
 
     def buttons(self, rect):
         choices = self.owner.CHOICES
-        columns = 3 if self.owner.rotating else 1
+        columns = self.columns
         lines = (len(choices) + columns - 1) // columns
         total = lines * self.button_height + (lines - 1) * self.gap
         top = rect.y() + max(0, (rect.height() - total) // 2)
@@ -665,7 +671,7 @@ class TransformRowDelegate(QStyledItemDelegate):
                     button = QStyleOptionButton()
                     button.rect = rect
                     button.text = caption
-                    button.icon = transform_choice_icon(mode, self.owner.rotating)
+                    button.icon = transform_choice_icon(mode)
                     button.iconSize = QSize(18, 18)
                     button.state = QStyle.State_Enabled
 
@@ -705,7 +711,7 @@ class TransformRowDelegate(QStyledItemDelegate):
     def choose(self, index, mode):
         row = self.owner.rows[index]
 
-        if mode == "custom" and self.owner.rotating:
+        if mode == "custom":
             value, ok = QInputDialog.getDouble(
                 self.owner, "Custom rotation", "Angle in degrees",
                 row["custom_angle"], -360, 360, 3,

@@ -85,19 +85,16 @@ def _make_transform_plan(
     from kim_jpeg_lossless import plan_lossless_transform
 
     files = [str(p) for p in sources]
-    rotating = operation == "rotate-batch"
-    action = angle if rotating else flip_op
+    action = angle or flip_op
     config = {"destination": str(out_dir)}
-    if not rotating:
-        config["flip"] = action
     entries, selections, targets = [], {}, {}
     for p in sources:
         src = str(p)
         entry = preview.base_entry(src, preserve_alias=True)
         entry["atime_ns"] = p.lstat().st_atime_ns
-        args = ("-rotate", action) if rotating else ("-" + action, "")
+        args = ("-" + action, "") if action in ("flip", "flop") else ("-rotate", action)
         loss_plan = plan_lossless_transform(src, *args)
-        entry["angle" if rotating else "flip"] = action
+        entry["action"] = action
         entry["method"] = loss_plan.method
         entry["method_summary"] = loss_plan.summary
         entry["method_reason"] = loss_plan.reason
@@ -180,7 +177,7 @@ class DerivativeApprovalConsolidationTests(unittest.TestCase):
         cases = [
             ("convert", lambda d: _make_convert_plan([s1, s2], d, "webp"), "convert"),
             ("resize", lambda d: _make_resize_plan([s1, s2], d, "50%"), "resize"),
-            ("rotate", lambda d: _make_transform_plan([s1, s2], d, operation="rotate-batch", angle="90"), "rotate-batch"),
+            ("rotate", lambda d: _make_transform_plan([s1, s2], d, operation="transform", angle="90"), "transform"),
             ("flip", lambda d: _make_transform_plan([s1, s2], d, operation="transform", flip_op="flip"), "transform"),
             ("flop", lambda d: _make_transform_plan([s1, s2], d, operation="transform", flip_op="flop"), "transform"),
         ]

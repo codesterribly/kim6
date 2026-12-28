@@ -455,5 +455,161 @@ class VideoPreservationIntegrationTests(unittest.TestCase):
         print("Successful reviewed downscales:", successful)
 
 
+class VideoSignalingAndTimecodeRegressionTests(unittest.TestCase):
+    """Permanent regressions for frame-level color signaling and MP4 tmcd synthesis."""
+
+    def setUp(self):
+        if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
+            self.skipTest("FFmpeg and FFprobe are required")
+        self.tmpdir = tempfile.TemporaryDirectory(prefix="kimng-video-reg-")
+        self.addCleanup(self.tmpdir.cleanup)
+        self.root = Path(self.tmpdir.name)
+        (self.root / "out").mkdir()
+        self.capabilities = encoder_capabilities()
+
+    def _make_record(self, source: Path) -> dict:
+        return inspect_sources(selected_sources([str(source)]), inspect_audio)[0]
+
+    def _probe_streams(self, path: Path) -> list[dict]:
+        completed = subprocess.run(
+            [
+                "ffprobe", "-v", "error", "-print_format", "json",
+                "-show_streams", str(path),
+            ],
+            check=True, capture_output=True, text=True,
+        )
+        return json.loads(completed.stdout)["streams"]
+
+    def _probe_first_frame(self, path: Path) -> dict:
+        completed = subprocess.run(
+            [
+                "ffprobe", "-v", "error", "-print_format", "json",
+                "-select_streams", "v:0", "-read_intervals", "%+#1",
+                "-show_frames", str(path),
+            ],
+            check=True, capture_output=True, text=True,
+        )
+        frames = json.loads(completed.stdout)["frames"]
+        self.assertTrue(frames, f"No video frames in {path}")
+        return frames[0]
+
+    def test_frame_level_color_signaling_setparams_and_output_frame_tags(self):
+        source = self.root / "dji_color.mp4"
+        subprocess.run(
+            [
+                "ffmpeg", "-hide_banner", "-v", "error", "-y",
+                "-f", "lavfi", "-i", "testsrc2=size=320x180:rate=30:duration=0.2",
+                "-vf", "setparams=range=tv:color_primaries=bt709:color_trc=bt709:colorspace=bt709",
+                "-c:v", "libx264", "-pix_fmt", "yuv420p",
+                "-color_primaries", "bt709", "-color_trc", "bt709",
+                "-colorspace", "bt709", "-color_range", "tv",
+                str(source),
+            ],
+            check=True, capture_output=True, text=True,
+        )
+        record = self._make_record(source)
+        config = {
+            "mode": "convert", "codec": "libx264", "size": "hd720",
+            "container": "mp4", "crf": "23", "av1_quality": None,
+            "custom_crf": "23", "custom_speed": "7",
+            "capabilities": self.capabilities,
+            "naming": conversion_preferences(), "filenames": {},
+        }
+        resolve_settings(config, self.capabilities)
+        entry = build_conversion_plan([record], config, str(self.root / "out"))[0]
+        self.assertEqual(entry["status"], "change", entry)
+        Path(entry["target"]).parent.mkdir(parents=True, exist_ok=True)
+
+        captured_args = []
+        from unittest.mock import patch
+        import kim_video_convert as vc
+        orig_encode = vc.encode_with_progress
+
+        def spy_encode(src, argv, *a, **kw):
+            captured_args.append(list(argv))
+            return orig_encode(src, argv, *a, **kw)
+
+        with patch.object(vc, "encode_with_progress", side_effect=spy_encode):
+            render_conversion(entry, config, Path(entry["target"]), lambda: False, lambda *_: None)
+
+        self.assertEqual(len(captured_args), 1)
+        argv = captured_args[0]
+        vf_index = argv.index("-vf")
+        vf_value = argv[vf_index + 1]
+        self.assertIn("setparams=", vf_value)
+        for token in ("range=tv", "colorspace=bt709", "color_trc=bt709", "color_primaries=bt709"):
+            self.assertIn(token, vf_value)
+
+        frame = self._probe_first_frame(Path(entry["target"]))
+        self.assertEqual(frame.get("color_range"), "tv")
+        self.assertEqual(frame.get("color_space"), "bt709")
+        self.assertEqual(frame.get("color_transfer"), "bt709")
+        self.assertEqual(frame.get("color_primaries"), "bt709")
+
+    def test_mp4_conversion_disables_tmcd_stream_synthesis(self):
+        source = self.root / "timecode_source.mp4"
+        subprocess.run(
+            [
+                "ffmpeg", "-hide_banner", "-v", "error", "-y",
+                "-f", "lavfi", "-i", "testsrc2=size=320x180:rate=30:duration=0.2",
+                "-c:v", "libx264", "-pix_fmt", "yuv420p",
+                "-metadata", "timecode=01:02:03:04",
+                str(source),
+            ],
+            check=True, capture_output=True, text=True,
+        )
+        # Prove the underlying defect: without -write_tmcd 0, FFmpeg may synthesize a tmcd stream
+        raw_out = self.root / "raw_with_tmcd.mp4"
+        subprocess.run(
+            [
+                "ffmpeg", "-hide_banner", "-v", "error", "-y",
+                "-i", str(source), "-map", "0:v:0", "-map_metadata", "0",
+                "-c:v", "libx264", "-pix_fmt", "yuv420p", str(raw_out),
+            ],
+            check=True, capture_output=True, text=True,
+        )
+        raw_tmcd = [
+            s for s in self._probe_streams(raw_out)
+            if s.get("codec_type") == "data" and s.get("codec_tag_string") == "tmcd"
+        ]
+        self.assertTrue(raw_tmcd, "Expected raw FFmpeg MP4 mux to synthesize tmcd without -write_tmcd 0")
+
+        record = self._make_record(source)
+        config = {
+            "mode": "convert", "codec": "libx264", "size": "hd720",
+            "container": "mp4", "crf": "23", "av1_quality": None,
+            "custom_crf": "23", "custom_speed": "7",
+            "capabilities": self.capabilities,
+            "naming": conversion_preferences(), "filenames": {},
+        }
+        resolve_settings(config, self.capabilities)
+        entry = build_conversion_plan([record], config, str(self.root / "out"))[0]
+        self.assertEqual(entry["status"], "change", entry)
+        Path(entry["target"]).parent.mkdir(parents=True, exist_ok=True)
+
+        captured_args = []
+        from unittest.mock import patch
+        import kim_video_convert as vc
+        orig_encode = vc.encode_with_progress
+
+        def spy_encode(src, argv, *a, **kw):
+            captured_args.append(list(argv))
+            return orig_encode(src, argv, *a, **kw)
+
+        with patch.object(vc, "encode_with_progress", side_effect=spy_encode):
+            render_conversion(entry, config, Path(entry["target"]), lambda: False, lambda *_: None)
+
+        argv = captured_args[0]
+        self.assertIn("-write_tmcd", argv)
+        self.assertEqual(argv[argv.index("-write_tmcd") + 1], "0")
+
+        out_streams = self._probe_streams(Path(entry["target"]))
+        out_tmcd = [
+            s for s in out_streams
+            if s.get("codec_type") == "data" or s.get("codec_tag_string") == "tmcd"
+        ]
+        self.assertEqual(out_tmcd, [], f"Unexpected data/tmcd streams: {out_tmcd}")
+
+
 if __name__ == "__main__":
     unittest.main()

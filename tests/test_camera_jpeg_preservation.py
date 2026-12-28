@@ -1439,20 +1439,28 @@ class RotatePreservationBindingTests(unittest.TestCase):
 
     def test_verify_rotate_plan_rejects_all_five_mismatches_and_accepts_valid(self):
         from unittest.mock import patch
+        from kim_image_encoding import verify_reviewed_transform
+        from kim_process import source_token
 
         with tempfile.TemporaryDirectory(prefix="kimng-pres02-bind-") as tmp:
             src = Path(tmp) / "a.jpg"
+            dst = Path(tmp) / "a_rotated.jpg"
             src.write_bytes(_build_pixel_ultrahdr_jpeg(mode="dual"))
             digest = hashlib.sha256(gainmap.protected_read(str(src))).hexdigest()
             st = src.lstat()
-            base_plan = {"operation": "rotate-batch", "policy": "create", "entries": []}
+            base_plan = {"operation": "transform", "policy": "create", "entries": []}
 
             def make_entry(pres, pclass, warnings=None):
                 entry = {
                     "source": str(src),
+                    "target": str(dst),
+                    "status": "change",
+                    "publication": "create",
+                    "identity": list(source_token(st)),
+                    "destination": {"entry": None},
                     "atime_ns": st.st_atime_ns,
                     "method": "preserved",
-                    "angle": "90",
+                    "action": "90",
                     "preservation": pres,
                     "preservation_class": pclass,
                 }
@@ -1462,11 +1470,11 @@ class RotatePreservationBindingTests(unittest.TestCase):
 
             with patch("kim_preview.verify_entry"):
                 # Valid Ready and Partial entries pass
-                lossless.verify_rotate_plan(
+                verify_reviewed_transform(
                     base_plan,
                     [make_entry({"source_sha256": digest, "disclosures": []}, "Ready")],
                 )
-                lossless.verify_rotate_plan(
+                verify_reviewed_transform(
                     base_plan,
                     [make_entry(
                         {"source_sha256": digest, "disclosures": ["C2PA removed"]},
@@ -1502,7 +1510,7 @@ class RotatePreservationBindingTests(unittest.TestCase):
                 for label, bad_entry in cases:
                     with self.subTest(case=label):
                         with self.assertRaises(ValueError):
-                            lossless.verify_rotate_plan(base_plan, [bad_entry])
+                            verify_reviewed_transform(base_plan, [bad_entry])
 
     def test_execute_preserved_transform_rejects_mismatched_source_digest(self):
         with tempfile.TemporaryDirectory(prefix="kimng-pres02-exec-") as tmp:

@@ -36,8 +36,7 @@ class InPlaceAuthorizationTests(unittest.TestCase):
             "from PySide6.QtWidgets import QDialog\n"
             "from kim_action_dialog_real import *\n"
             "import kim_action_dialog_real as _ui\n"
-            "_ui.RotateBatchDialog.exec = lambda self: QDialog.Rejected\n"
-            "_ui.FlipBatchDialog.exec = lambda self: QDialog.Rejected\n",
+            "_ui.TransformBatchDialog.exec = lambda self: QDialog.Rejected\n",
             encoding="utf-8",
         )
 

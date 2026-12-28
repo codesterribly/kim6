@@ -164,6 +164,10 @@ _stage = contextvars.ContextVar(
     "kim_trace_stage",
     default="Unclassified",
 )
+_phase = contextvars.ContextVar(
+    "kim_trace_phase",
+    default="unclassified",
+)
 
 _activation_ns = execution_trace_origin() or time.perf_counter_ns()
 _launch_ns = execution_trace_launch()
@@ -179,6 +183,84 @@ _stage_totals = {}
 _span_totals = {}
 _counters = {}
 _milestones = set()
+_process_spans = []
+_dialog_spans = []
+_work_spans = []
+_phase_spans = collections.defaultdict(list)
+_phase_totals = {}
+
+_IDENT_RE = re.compile(r'[A-Za-z_][A-Za-z0-9_]{0,63}\Z')
+
+_ALL_PHASES = (
+    "dispatch",
+    "startup",
+    "admission",
+    "inspection",
+    "preview",
+    "review_readiness",
+    "user_decision",
+    "execution",
+    "verification",
+    "publication",
+    "cleanup",
+)
+
+_PHASE_BY_SPAN = {
+    "startup.dispatch_to_handoff": "dispatch",
+    "startup.handoff_to_activation": "startup",
+    "gui.application_ready": "startup",
+    "gui.first_window_shown": "startup",
+    "gui.first_window_paint": "startup",
+    "gui.window_first_paint": "startup",
+    "admission.dependencies": "admission",
+    "admission.selection": "admission",
+    "inspection.worker": "inspection",
+    "metadata.embedded_fields": "inspection",
+    "metadata.persistent.start": "inspection",
+    "metadata.persistent.read": "inspection",
+    "preview.prepare": "preview",
+    "preview.creation.deliver": "preview",
+    "gui.first_preview_ready": "preview",
+    "cache.original.decode": "preview",
+    "review.plan": "review_readiness",
+    "review.convert.settings_replan": "review_readiness",
+    "review.compression.prepare": "review_readiness",
+    "review.compression.rows": "review_readiness",
+    "review.validation": "review_readiness",
+    "gui.first_review_actionable": "review_readiness",
+    "gui.dialog_lifetime": "user_decision",
+    "gui.user_decision": "user_decision",
+    "approval.validation": "execution",
+    "output.verification": "verification",
+    "output.publication": "publication",
+    "cancel.requested": "cleanup",
+    "cancel.worker_settlement": "cleanup",
+    "cleanup.subprocess_abort": "cleanup",
+    "cleanup.stage": "cleanup",
+    "cleanup.metadata_backend": "cleanup",
+}
+
+_PHASE_BY_STAGE = {
+    "Approval validation": "execution",
+    "Planning": "review_readiness",
+    "Metadata inspection": "inspection",
+    "Inspection": "inspection",
+    "Loading": "inspection",
+    "Decoding": "inspection",
+    "Preparation": "preview",
+    "Encoding": "execution",
+    "Conversion": "execution",
+    "Transformation": "execution",
+    "Rendering": "execution",
+    "Generation": "execution",
+    "Metadata update": "execution",
+    "Restoration": "execution",
+    "Preservation": "execution",
+    "Verification": "verification",
+    "Publication": "publication",
+    "Staging": "execution",
+    "Cancellation": "cleanup",
+}
 
 _SPANS = frozenset({
     "metadata.embedded_fields",
@@ -203,6 +285,8 @@ _SPANS = frozenset({
     "admission.selection",
     "gui.first_preview_ready",
     "gui.first_review_actionable",
+    "gui.dialog_lifetime",
+    "gui.user_decision",
     "metadata.persistent.start",
     "metadata.persistent.read",
     "inspection.worker",
@@ -299,6 +383,7 @@ def set_stage(value):
     )
 
     _stage.set(category)
+    _phase.set(_PHASE_BY_STAGE.get(category, "unclassified"))
 
     thread = threading.get_ident()
     now = time.perf_counter_ns()
@@ -353,6 +438,9 @@ def timed_span(name, *, detail=True):
         def measured(*args, **kwargs):
             started = time.perf_counter_ns()
             outcome = "completed"
+            prev_phase = _phase.get()
+            mapped = _PHASE_BY_SPAN.get(name)
+            token = _phase.set(mapped) if mapped is not None else None
 
             try:
                 return function(*args, **kwargs)
@@ -360,6 +448,8 @@ def timed_span(name, *, detail=True):
                 outcome = "failed"
                 raise
             finally:
+                if token is not None:
+                    _phase.reset(token)
                 _finish_span(name, started, outcome, detail=detail)
 
         return measured
@@ -384,12 +474,112 @@ def milestone(name):
     _finish_span(name, _activation_ns, "completed")
 
 
+def _record_phase(phase, started, ended):
+    duration = max(0, ended - started)
+    count, total, maximum = _phase_totals.get(phase, (0, 0, 0))
+    _phase_totals[phase] = (count + 1, total + duration, max(maximum, duration))
+    spans = _phase_spans[phase]
+    if len(spans) < MAX_EVENTS:
+        spans.append((started, ended))
+
+
+class phase_scope:
+    """Attribute nested work and subprocesses to an allowlisted phase."""
+
+    def __init__(self, phase):
+        self._phase = phase if ENABLED and phase in _ALL_PHASES else None
+        self._token = None
+
+    def __enter__(self):
+        if self._phase is not None:
+            self._token = _phase.set(self._phase)
+        return self
+
+    def __exit__(self, _exc_type, _exc, _tb):
+        if self._token is not None:
+            _phase.reset(self._token)
+        return False
+
+
+def record_dialog_interval(started, ended=None):
+    """Record a top-level dialog open interval separately from active work."""
+    if not ENABLED or started is None:
+        return
+    if ended is None:
+        ended = time.perf_counter_ns()
+    if ended < started:
+        ended = started
+    with _lock:
+        if len(_dialog_spans) < MAX_EVENTS:
+            _dialog_spans.append((started, ended))
+    _finish_span("gui.dialog_lifetime", started, "completed", ended=ended)
+
+
+def _merge_intervals(intervals):
+    if not intervals:
+        return []
+    ordered = sorted(intervals)
+    merged = [ordered[0]]
+    for start, end in ordered[1:]:
+        cur_start, cur_end = merged[-1]
+        if start <= cur_end:
+            if end > cur_end:
+                merged[-1] = (cur_start, end)
+        else:
+            merged.append((start, end))
+    return merged
+
+
+def _merged_duration_ns(intervals):
+    return sum(max(0, end - start) for start, end in _merge_intervals(intervals))
+
+
+def _intersect_duration_ns(outer_merged, inner_merged):
+    total = 0
+    i = j = 0
+    while i < len(outer_merged) and j < len(inner_merged):
+        a0, a1 = outer_merged[i]
+        b0, b1 = inner_merged[j]
+        start = max(a0, b0)
+        end = min(a1, b1)
+        if end > start:
+            total += end - start
+        if a1 < b1:
+            i += 1
+        else:
+            j += 1
+    return total
+
+
+def _caller_label():
+    """Return allowlisted (module.function) caller without paths or args."""
+    frame = sys._getframe(1)
+    try:
+        for _ in range(16):
+            frame = frame.f_back
+            if frame is None:
+                break
+            code = frame.f_code
+            mod = Path(code.co_filename).stem
+            if mod in ("kim_trace", "kim_process", "kim_trace_qt", "kim_video_process"):
+                continue
+            if mod in _APPLICATIONS:
+                func = code.co_name
+                if _IDENT_RE.fullmatch(func):
+                    return f"{mod}.{func}"
+                return mod
+        return "unknown"
+    finally:
+        del frame
+
+
 def _finish_span(name, started, outcome, ended=None, *, detail=True):
     global _dropped
 
     if ended is None:
         ended = time.perf_counter_ns()
     duration = max(0, ended - started)
+    phase = _PHASE_BY_SPAN.get(name, _phase.get())
     key = (name, outcome)
 
     with _lock:
@@ -402,19 +592,27 @@ def _finish_span(name, started, outcome, ended=None, *, detail=True):
             total + duration,
             max(maximum, duration),
         )
+        if phase != "unclassified":
+            _record_phase(phase, started, ended)
+        if (
+            not name.startswith("gui.")
+            and not name.startswith("startup.")
+            and len(_work_spans) < MAX_EVENTS
+        ):
+            _work_spans.append((started, ended))
 
         if not detail:
             return
         if count < MAX_EVENTS_PER_GROUP and len(_events) < MAX_EVENTS:
             _events.append({
                 "name": name,
-                "cat": "Internal operations",
+                "cat": f"{phase}: Internal operations",
                 "ph": "X",
                 "ts": (started - _start_ns) / 1000,
                 "dur": duration / 1000,
                 "pid": os.getpid(),
                 "tid": threading.get_ident(),
-                "args": {"outcome": outcome},
+                "args": {"outcome": outcome, "phase": phase},
             })
         else:
             _dropped += 1
@@ -443,7 +641,9 @@ def begin_process(args):
     return (
         time.perf_counter_ns(),
         _stage.get(),
+        _phase.get(),
         _tool_label(args),
+        _caller_label(),
         threading.get_ident(),
     )
 
@@ -454,15 +654,16 @@ def end_process(token, outcome="completed"):
     if token is None:
         return
 
-    started, stage, executable, thread = token
-    duration = max(0, time.perf_counter_ns() - started)
+    started, stage, phase, executable, caller, thread = token
+    ended = time.perf_counter_ns()
+    duration = max(0, ended - started)
 
     if outcome not in {
         "completed", "failed", "cancelled", "timeout",
     }:
         outcome = "failed"
 
-    key = (stage, executable, outcome)
+    key = (stage, phase, executable, caller, outcome)
 
     with _lock:
         count, total, maximum = _totals.get(key, (0, 0, 0))
@@ -472,17 +673,27 @@ def end_process(token, outcome="completed"):
             total + duration,
             max(maximum, duration),
         )
+        if len(_process_spans) < MAX_EVENTS:
+            _process_spans.append((started, ended))
+        if len(_work_spans) < MAX_EVENTS:
+            _work_spans.append((started, ended))
+        if phase != "unclassified":
+            _record_phase(phase, started, ended)
 
         if count < MAX_EVENTS_PER_GROUP and len(_events) < MAX_EVENTS:
             _events.append({
                 "name": executable,
-                "cat": stage,
+                "cat": f"{phase}: {stage}",
                 "ph": "X",
                 "ts": (started - _start_ns) / 1000,
                 "dur": duration / 1000,
                 "pid": os.getpid(),
                 "tid": thread,
-                "args": {"outcome": outcome},
+                "args": {
+                    "outcome": outcome,
+                    "phase": phase,
+                    "caller": caller,
+                },
             })
         else:
             _dropped += 1
@@ -674,25 +885,98 @@ def latest_report():
     return reports[0] / "report.txt" if reports else None
 
 
+def _build_bottleneck_summary(aggregates, spans, phases, dropped):
+    operations = []
+    for row in aggregates:
+        operations.append({
+            "kind": "subprocess",
+            "label": f"{row['caller']} -> {row['executable']}",
+            "phase": row["phase"],
+            "count": row["count"],
+            "total_seconds": row["total_seconds"],
+            "maximum_seconds": row["maximum_seconds"],
+        })
+    for row in spans:
+        if row["name"] == "gui.dialog_lifetime":
+            continue
+        operations.append({
+            "kind": "span",
+            "label": row["name"],
+            "phase": _PHASE_BY_SPAN.get(row["name"], "unclassified"),
+            "count": row["count"],
+            "total_seconds": row["total_seconds"],
+            "maximum_seconds": row["maximum_seconds"],
+        })
+    top_operations = sorted(
+        operations,
+        key=lambda item: item["total_seconds"],
+        reverse=True,
+    )[:5]
+
+    repeated = sorted(
+        (
+            {
+                "stage": row["stage"],
+                "phase": row["phase"],
+                "executable": row["executable"],
+                "caller": row["caller"],
+                "count": row["count"],
+                "total_seconds": row["total_seconds"],
+                "maximum_seconds": row["maximum_seconds"],
+            }
+            for row in aggregates
+            if row["count"] >= 4
+        ),
+        key=lambda item: (-item["count"], -item["total_seconds"]),
+    )[:5]
+
+    stall_rows = [row for row in spans if row["name"] == "gui.event_loop_stall"]
+    gui_stalls = {
+        "count": sum(r["count"] for r in stall_rows),
+        "total_seconds": sum(r["total_seconds"] for r in stall_rows),
+        "maximum_seconds": max((r["maximum_seconds"] for r in stall_rows), default=0.0),
+    }
+
+    observed_phases = {row["phase"] for row in phases}
+    missing_phases = [p for p in _ALL_PHASES if p not in observed_phases]
+    unknown_callers = sum(row["count"] for row in aggregates if row["caller"] == "unknown")
+
+    return {
+        "top_operations": top_operations,
+        "repeated_subprocesses": repeated,
+        "gui_stalls": gui_stalls,
+        "coverage_gaps": {
+            "unobserved_phases": missing_phases,
+            "unknown_subprocess_callers": unknown_callers,
+            "dropped_detail_events": dropped,
+        },
+        "notes": (
+            "Overlapping and inclusive durations cannot establish exclusive CPU time. "
+            "Unobserved phases may be uninstrumented or unused by this workflow."
+        ),
+    }
+
+
 def snapshot():
     with _lock:
         aggregates = [
             {
                 "stage": stage,
+                "phase": phase,
                 "executable": executable,
+                "caller": caller,
                 "outcome": outcome,
                 "count": count,
                 "total_seconds": total / 1e9,
                 "maximum_seconds": maximum / 1e9,
             }
-            for (stage, executable, outcome),
+            for (stage, phase, executable, caller, outcome),
                 (count, total, maximum)
             in sorted(_totals.items())
         ]
 
         events = list(_events)
         dropped = _dropped
-        now = time.perf_counter_ns()
         counters = dict(_counters)
 
         stages = dict(_stage_totals)
@@ -700,6 +984,32 @@ def snapshot():
             {"stage": stage, "executable": tool, "count": count}
             for (stage, tool), count in sorted(_launches.items())
         ]
+
+        process_wall_ns = _merged_duration_ns(_process_spans)
+        dialog_merged = _merge_intervals(_dialog_spans)
+        work_merged = _merge_intervals(_work_spans)
+        dialog_wall_ns = sum(max(0, end - start) for start, end in dialog_merged)
+        dialog_work_ns = _intersect_duration_ns(dialog_merged, work_merged)
+        dialog_idle_ns = max(0, dialog_wall_ns - dialog_work_ns)
+        dialog_activity = {
+            "dialog_lifetime_seconds": dialog_wall_ns / 1e9,
+            "active_work_during_dialogs_seconds": dialog_work_ns / 1e9,
+            "idle_wait_seconds": dialog_idle_ns / 1e9,
+        }
+        phases = []
+        for phase in _ALL_PHASES:
+            if phase not in _phase_totals:
+                continue
+            count, total_ns, max_ns = _phase_totals[phase]
+            wall_ns = _merged_duration_ns(_phase_spans.get(phase, ()))
+            phases.append({
+                "phase": phase,
+                "count": count,
+                "wall_seconds": wall_ns / 1e9,
+                "cumulative_seconds": total_ns / 1e9,
+                "maximum_seconds": max_ns / 1e9,
+                "overlapped": total_ns > wall_ns + 1_000_000,
+            })
 
         # Open intervals are deliberately excluded: a stage
         # notification alone does not establish when work ended.
@@ -727,11 +1037,13 @@ def snapshot():
         ]
 
     attempts = sum(row["count"] for row in aggregates)
+    cumulative_seconds = sum(row["total_seconds"] for row in aggregates)
     own = resource.getrusage(resource.RUSAGE_SELF)
     children = resource.getrusage(resource.RUSAGE_CHILDREN)
+    bottlenecks = _build_bottleneck_summary(aggregates, spans, phases, dropped)
 
     return {
-        "schema": 1,
+        "schema": 2,
         "application": application_name(),
         "elapsed_origin": "dispatcher" if _launch_ns else "python_activation",
         "gui_milestone_origin": "python_activation",
@@ -743,9 +1055,12 @@ def snapshot():
         "subprocess_attempts": attempts,
         "subprocess_launches": sum(row["count"] for row in launches),
         "subprocess_launches_by_stage": launches,
-        "subprocess_cumulative_seconds": sum(
-            row["total_seconds"] for row in aggregates
-        ),
+        "subprocess_wall_seconds": process_wall_ns / 1e9,
+        "subprocess_cumulative_seconds": cumulative_seconds,
+        "subprocess_overlapped": cumulative_seconds > (process_wall_ns / 1e9) + 0.001,
+        "dialog_activity": dialog_activity,
+        "phases": phases,
+        "bottlenecks": bottlenecks,
         "aggregates": aggregates,
         "internal_spans": spans,
         "stage_intervals": stage_durations,
@@ -763,8 +1078,8 @@ def snapshot():
         "coverage": (
             "Counts cover instrumented process attempts and successful launches. "
             "Uninstrumented children and delegates are outside coverage. "
-            "Durations are inclusive and can overlap. Persistent and detached "
-            "children contribute launch time, not their full lifetime."
+            "Durations are inclusive and can overlap; wall_seconds merges "
+            "overlapping intervals and cannot establish exclusive CPU time."
         ),
     }
 
@@ -798,16 +1113,76 @@ def report_directory():
 
 def summary(document):
     lines = [
-        "KIMng execution trace",
+        f"KIMng execution trace (schema {document.get('schema', 2)})",
         "Application: " + document["application"],
         "",
         f"Elapsed wall time ({document['elapsed_origin']}): {document['elapsed_seconds']:.3f} s",
         f"Subprocess attempts: {document['subprocess_attempts']}",
         f"Successful launches: {document['subprocess_launches']}",
+        f"Subprocess wall time (merged): {document.get('subprocess_wall_seconds', 0.0):.3f} s",
         "Cumulative subprocess attempt time: "
-        f"{document['subprocess_cumulative_seconds']:.3f} s",
+        f"{document['subprocess_cumulative_seconds']:.3f} s"
+        + (" [overlapped]" if document.get("subprocess_overlapped") else ""),
+    ]
+
+    dialog = document.get("dialog_activity") or {}
+    if dialog.get("dialog_lifetime_seconds", 0.0) > 0:
+        lines.append(
+            f"Dialog lifetime (merged): {dialog['dialog_lifetime_seconds']:.3f} s "
+            f"(active work inside dialogs: {dialog['active_work_during_dialogs_seconds']:.3f} s, "
+            f"idle/actionable wait: {dialog['idle_wait_seconds']:.3f} s)"
+        )
+
+    phases = document.get("phases") or []
+    if phases:
+        lines += [
+            "",
+            "Phases (wall / cumulative / calls / max)",
+        ]
+        for row in phases:
+            tag = " [overlapped]" if row.get("overlapped") else ""
+            lines.append(
+                f"{row['phase']} / wall {row['wall_seconds']:.3f}s / "
+                f"cum {row['cumulative_seconds']:.3f}s / "
+                f"{row['count']} / max {row['maximum_seconds']:.3f}s{tag}"
+            )
+
+    bottlenecks = document.get("bottlenecks") or {}
+    lines += ["", "Bottleneck summary"]
+    top_ops = bottlenecks.get("top_operations") or []
+    if top_ops:
+        lines.append("Top operations:")
+        for row in top_ops:
+            lines.append(
+                f"  - [{row['phase']}] {row['label']} ({row['kind']}): "
+                f"{row['count']}x, total {row['total_seconds']:.3f}s, max {row['maximum_seconds']:.3f}s"
+            )
+    repeated = bottlenecks.get("repeated_subprocesses") or []
+    if repeated:
+        lines.append("Repeated subprocess launches (>= 4):")
+        for row in repeated:
+            lines.append(
+                f"  - [{row['phase']}] {row['caller']} -> {row['executable']}: "
+                f"{row['count']}x, total {row['total_seconds']:.3f}s"
+            )
+    stalls = bottlenecks.get("gui_stalls") or {}
+    if stalls.get("count", 0) > 0:
+        lines.append(
+            f"GUI stalls: {stalls['count']}x, "
+            f"total {stalls['total_seconds']:.3f}s, max {stalls['maximum_seconds']:.3f}s"
+        )
+    gaps = bottlenecks.get("coverage_gaps") or {}
+    missing = gaps.get("unobserved_phases") or []
+    if missing:
+        lines.append("Unobserved/uninstrumented phases: " + ", ".join(missing))
+    if gaps.get("unknown_subprocess_callers", 0):
+        lines.append(f"Subprocess attempts with unknown caller: {gaps['unknown_subprocess_callers']}")
+    if bottlenecks.get("notes"):
+        lines.append(bottlenecks["notes"])
+
+    lines += [
         "",
-        "Stage / executable / outcome / calls / total / max",
+        "Subprocess attribution (phase / stage / caller / executable / outcome / calls / total / max)",
     ]
 
     for row in sorted(
@@ -816,7 +1191,8 @@ def summary(document):
         reverse=True,
     ):
         lines.append(
-            f"{row['stage']} / {row['executable']} / "
+            f"{row.get('phase', 'unclassified')} / {row['stage']} / "
+            f"{row.get('caller', 'unknown')} / {row['executable']} / "
             f"{row['outcome']} / {row['count']} / "
             f"{row['total_seconds']:.3f}s / "
             f"{row['maximum_seconds']:.3f}s"
@@ -910,6 +1286,14 @@ def flush():
                 json.dumps({
                     "traceEvents": document["traceEvents"],
                     "displayTimeUnit": "ms",
+                    "metadata": {
+                        "schema": document["schema"],
+                        "application": document["application"],
+                        "elapsed_seconds": document["elapsed_seconds"],
+                        "subprocess_wall_seconds": document["subprocess_wall_seconds"],
+                        "subprocess_cumulative_seconds": document["subprocess_cumulative_seconds"],
+                        "bottlenecks": document["bottlenecks"],
+                    },
                 }) + "\n",
             ),
         ):

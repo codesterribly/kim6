@@ -4,8 +4,8 @@ import time
 
 from PySide6.QtCore import QObject, QEvent, QTimer
 
-from kim_trace import milestone, record_interval
-from PySide6.QtWidgets import QWidget
+from kim_trace import milestone, record_dialog_interval, record_interval
+from PySide6.QtWidgets import QDialog, QWidget
 
 
 class GuiTraceObserver(QObject):
@@ -19,6 +19,7 @@ class GuiTraceObserver(QObject):
 
         self.pending = {}
         self.observed = set()
+        self.dialog_open = {}
 
         self.last_tick = time.perf_counter_ns()
         self.timer = QTimer(self)
@@ -51,6 +52,7 @@ class GuiTraceObserver(QObject):
 
         if kind not in (
             QEvent.Type.Show,
+            QEvent.Type.Hide,
             QEvent.Type.Paint,
             QEvent.Type.Destroy,
         ):
@@ -74,9 +76,24 @@ class GuiTraceObserver(QObject):
         if kind == QEvent.Type.Destroy:
             self.pending.pop(key, None)
             self.observed.discard(key)
+            opened = self.dialog_open.pop(key, None)
+            if opened is not None:
+                record_dialog_interval(opened)
+            return False
+
+        if kind == QEvent.Type.Hide:
+            opened = self.dialog_open.pop(key, None)
+            if opened is not None:
+                record_dialog_interval(opened)
             return False
 
         if kind == QEvent.Type.Show:
+            if (
+                isinstance(watched, QDialog)
+                and key not in self.dialog_open
+                and len(self.dialog_open) < 1024
+            ):
+                self.dialog_open[key] = time.perf_counter_ns()
             if not self.first_show:
                 self.first_show = True
 

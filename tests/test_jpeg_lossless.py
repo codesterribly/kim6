@@ -430,9 +430,9 @@ class TestLosslessWorkflows(unittest.TestCase):
             "import kim_action_dialog_real as ui\n"
             "root = Path(__file__).parent\n"
             "opts = json.loads((root / 'auto-rotate-opts.json').read_text())\n"
-            "orig_batch = ui.RotateBatchDialog.exec\n"
+            "orig_batch = ui.TransformBatchDialog.exec\n"
             "orig_review = ui.RotateReviewDialog.exec\n"
-            "orig_workflow = ui.run_rotate_batch_workflow\n"
+            "orig_workflow = ui.run_transform_workflow\n"
             "def batch_exec(dialog):\n"
             "    adjusted = {'done': False}\n"
             "    def step():\n"
@@ -450,9 +450,9 @@ class TestLosslessWorkflows(unittest.TestCase):
             "def review_exec(dialog):\n"
             "    ui.QTimer.singleShot(0, dialog.apply_button.click)\n"
             "    return orig_review(dialog)\n"
-            "ui.RotateBatchDialog.exec = batch_exec\n"
+            "ui.TransformBatchDialog.exec = batch_exec\n"
             "ui.RotateReviewDialog.exec = review_exec\n"
-            "def run_rotate_batch_workflow(preset, files, **kwargs):\n"
+            "def run_transform_workflow(preset, files, **kwargs):\n"
             "    outcome = orig_workflow(preset, files, **kwargs)\n"
             "    if opts.get('unlink_jpegtran'):\n"
             "        Path(opts['unlink_jpegtran']).unlink(missing_ok=True)\n"
@@ -575,7 +575,7 @@ class TestLosslessWorkflows(unittest.TestCase):
         png = self.w.png("mixed/sample.png")
 
         # Rotate configuration and mandatory Review Changes.
-        rot_dlg = ui.RotateBatchDialog(
+        rot_dlg = ui.TransformBatchDialog(
             [str(aligned), str(odd), str(png)], "90"
         )
 
@@ -642,7 +642,7 @@ class TestLosslessWorkflows(unittest.TestCase):
         )
 
         # Flip configuration and its current shared Review Changes.
-        flip_dlg = ui.FlipBatchDialog(
+        flip_dlg = ui.TransformBatchDialog(
             [str(aligned), str(odd), str(png)], "flop"
         )
 
@@ -669,7 +669,7 @@ class TestLosslessWorkflows(unittest.TestCase):
             rows,
             errors,
             window_title="KIMng - Flip and Flop - Review Changes",
-            plan_verifier=ui.verify_flip_plan,
+            plan_verifier=encoding.verify_reviewed_transform,
         )
 
         try:
@@ -922,9 +922,9 @@ class TestNativeRotateReviewWorkflow(unittest.TestCase):
             "root = Path(__file__).parent\n"
             "opts = json.loads((root / 'rotate-test-options.json').read_text())\n"
             "log = {'config_visits': 0, 'review_visits': 0, 'confirm_calls': 0}\n"
-            "orig_batch_exec = ui.RotateBatchDialog.exec\n"
+            "orig_batch_exec = ui.TransformBatchDialog.exec\n"
             "orig_review_exec = ui.RotateReviewDialog.exec\n"
-            "orig_workflow = ui.run_rotate_batch_workflow\n"
+            "orig_workflow = ui.run_transform_workflow\n"
             "def batch_exec(dialog):\n"
             "    log['config_visits'] += 1\n"
             "    adjusted = {'done': False}\n"
@@ -979,9 +979,9 @@ class TestNativeRotateReviewWorkflow(unittest.TestCase):
             "        dialog.apply_button.click()\n"
             "    ui.QTimer.singleShot(0, step)\n"
             "    return orig_review_exec(dialog)\n"
-            "ui.RotateBatchDialog.exec = batch_exec\n"
+            "ui.TransformBatchDialog.exec = batch_exec\n"
             "ui.RotateReviewDialog.exec = review_exec\n"
-            "def run_rotate_batch_workflow(preset, files, **kwargs):\n"
+            "def run_transform_workflow(preset, files, **kwargs):\n"
             "    try:\n"
             "        return orig_workflow(preset, files, **kwargs)\n"
             "    finally:\n"
@@ -1155,9 +1155,9 @@ class TestNativeFlipReviewWorkflow(unittest.TestCase):
             "root = Path(__file__).parent\n"
             "opts = json.loads((root / 'flip-ui-options.json').read_text())\n"
             "log = {'config_visits': 0, 'review_visits': 0, 'confirm_calls': 0}\n"
-            "orig_batch_exec = ui.FlipBatchDialog.exec\n"
+            "orig_batch_exec = ui.TransformBatchDialog.exec\n"
             "orig_review_exec = ui.RotateReviewDialog.exec\n"
-            "orig_flip_review = ui.flip_output_review\n"
+            "orig_flip_review = ui.run_transform_workflow\n"
             "def batch_exec(dialog):\n"
             "    log['config_visits'] += 1\n"
             "    adjusted = {'done': False}\n"
@@ -1217,9 +1217,9 @@ class TestNativeFlipReviewWorkflow(unittest.TestCase):
             "        dialog.apply_button.click()\n"
             "    ui.QTimer.singleShot(0, step)\n"
             "    return orig_review_exec(dialog)\n"
-            "ui.FlipBatchDialog.exec = batch_exec\n"
+            "ui.TransformBatchDialog.exec = batch_exec\n"
             "ui.RotateReviewDialog.exec = review_exec\n"
-            "def flip_output_review(source_target_pairs, operation, **kwargs):\n"
+            "def run_transform_workflow(preset, files, **kwargs):\n"
             "    try:\n"
             "        return orig_flip_review(source_target_pairs, operation, **kwargs)\n"
             "    finally:\n"

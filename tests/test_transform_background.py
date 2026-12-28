@@ -10,7 +10,7 @@ from unittest.mock import patch
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtWidgets import QApplication, QDialog, QWidget
-from kim_action_dialog import RotateBatchDialog, FlipBatchDialog
+from kim_action_dialog import TransformBatchDialog
 from kim_review_ui import TransformReviewPreview
 from kim_process import identity
 import kim_transform_inventory as inventory
@@ -23,8 +23,8 @@ class TransformBackgroundTests(unittest.TestCase):
 
     def test_large_inventory_has_bounded_widgets(self):
         paths = [f"/unused/{i}.jpg" for i in range(10000)]
-        for cls, mode in ((RotateBatchDialog, "90"), (FlipBatchDialog, "flip")):
-            dialog = cls(paths, mode, naming={})
+        for mode in ("90", "flip"):
+            dialog = TransformBatchDialog(paths, mode, naming={})
             try:
                 self.assertEqual(dialog.model.rowCount(), 10000)
                 self.assertLess(len(dialog.findChildren(QWidget)), 150)
@@ -38,7 +38,7 @@ class TransformBackgroundTests(unittest.TestCase):
         lock = threading.Lock()
         counts = {"active": 0, "peak": 0}
 
-        def inspect(path, mode, angle, rotating, dimensions):
+        def inspect(path, action, dimensions):
             with lock:
                 counts["active"] += 1
                 counts["peak"] = max(counts["peak"], counts["active"])
@@ -52,7 +52,7 @@ class TransformBackgroundTests(unittest.TestCase):
                 )
                 return {
                     "stamp": token, "orig_dims": (10, 20),
-                    "loss_plan": plan, "loss_plan_key": (tuple(token), angle),
+                    "loss_plan": plan, "loss_plan_key": (tuple(token), action),
                 }
             finally:
                 with lock:
@@ -67,8 +67,8 @@ class TransformBackgroundTests(unittest.TestCase):
 
             with patch.object(inventory, "inspect_transform_inventory", inspect), \
                  patch.object(inventory, "render_transform_row", return_value=(None, None)):
-                for cls, mode in ((RotateBatchDialog, "90"), (FlipBatchDialog, "flip")):
-                    dialog = cls(paths, mode, naming={})
+                for mode in ("90", "flip"):
+                    dialog = TransformBatchDialog(paths, mode, naming={})
                     try:
                         dialog.show()
                         dialog._pump()

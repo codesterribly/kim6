@@ -1412,42 +1412,6 @@ def execute_preserved_transform(source: str | Path, tmp_output: str | Path,
     return out_header.width, out_header.height
 
 
-def verify_rotate_plan(plan: dict, entries: list[dict] | None = None) -> None:
-    """Verify an approved native Rotate Review Changes plan before publication."""
-    from kim_preview import verify_entry, verify_plan
-
-    if plan.get("operation") != "rotate-batch" or plan.get("policy") not in ("create", "overwrite"):
-        raise ValueError("Invalid Rotate publication plan")
-    if entries is None:
-        verify_plan(plan)
-        entries = plan["entries"]
-    else:
-        for entry in entries:
-            verify_entry(entry)
-    for entry in entries:
-        if os.lstat(entry["source"]).st_atime_ns != entry["atime_ns"]:
-            raise ValueError("Source access time changed after review: " + entry["source"])
-        method = entry.get("method")
-        if method not in ("lossless", "reencode", "preserved"):
-            raise ValueError("Invalid Rotate transformation method: " + str(method))
-        if method == "preserved":
-            preservation = entry.get("preservation")
-            if not isinstance(preservation, dict):
-                raise ValueError("Missing frozen preservation plan for Rotate entry")
-            if not preservation.get("source_sha256"):
-                raise ValueError("Missing source digest binding in Rotate preservation plan")
-            disclosures = tuple(preservation.get("disclosures") or ())
-            expected_class = classify_preservation(blocked=False, warnings=disclosures)
-            if "preservation_class" in entry and entry.get("preservation_class") != expected_class:
-                raise ValueError("Rotate preservation class does not match reviewed disclosures")
-            if disclosures and tuple(entry.get("warnings") or ()) != disclosures:
-                raise ValueError("Rotate warnings do not match frozen preservation disclosures")
-            if not disclosures and entry.get("warnings"):
-                raise ValueError("Unexpected unapproved warnings in Rotate preservation entry")
-        if not entry.get("angle") or entry.get("angle") == "SKIP":
-            raise ValueError("Invalid Rotate angle in approved plan")
-
-
 def run_source_read(source: str | Path, command: list[str]) -> int:
     """Run command with source attached on stdin via O_NOATIME."""
     if not command:

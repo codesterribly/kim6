@@ -91,7 +91,7 @@ class IconDialogTests(unittest.TestCase):
         self.ready()
         self.assertEqual(self.dialog.name.text(), 'Artwork-sample')
         self.assertEqual(self.dialog.destination.override.text(), '')
-        output = self.root / 'Artwork sample_icons'
+        output = self.root / 'Artwork-sample_icons'
         self.assertFalse(output.exists())
         self.dialog.review_button.click()
         review = self.dialog.review_dialog
@@ -252,7 +252,7 @@ class IconDialogTests(unittest.TestCase):
             self.ready()
             self.assertEqual(render.call_count, 0)
             self.assertEqual(pixels, self.dialog.current.images)
-        self.assertEqual(self.dialog.current.plan.destination, folder / 'Artwork sample_icons.zip')
+        self.assertEqual(self.dialog.current.plan.destination, folder / 'Other-icon_icons.zip')
         self.assertEqual(self.dialog.current.plan.settings.icon_name, 'Other-icon')
         self.assertEqual(list(folder.iterdir()), [])
 
@@ -456,7 +456,7 @@ class IconDialogTests(unittest.TestCase):
         self.assertIsNone(review.plan)
         self.wait(review.apply_button.isEnabled)
         self.assertIsNot(review.plan, old)
-        self.assertEqual(review.plan.destination, folder / 'Artwork sample_icons.zip')
+        self.assertEqual(review.plan.destination, folder / 'Artwork-sample_icons.zip')
         self.assertEqual(list(folder.iterdir()), [])
         review.back_button.click()
         self.wait(lambda: self.dialog.review_dialog is None)
@@ -528,8 +528,10 @@ class IconDialogTests(unittest.TestCase):
 
         with patch.object(core, 'execute', side_effect=execute):
             review.apply_button.click()
-            review.apply()
-            self.wait(lambda: not self.dialog.isVisible())
+            self.wait(lambda: self.dialog.review_dialog is None and self.dialog.cancel_button.text() == 'Done')
+        self.assertIn('created successfully', self.dialog.status.text())
+        self.dialog.cancel_button.click()
+        self.wait(lambda: not self.dialog.isVisible())
         self.assertEqual(len(calls), 1)
         self.assertIs(calls[0][0], plan)
         self.assertIs(calls[0][1], plan)

@@ -2990,27 +2990,9 @@ def _shared_transform_selected_destination(self):
     return resolved or ''
 
 
-def _shared_transform_choose_destination(self):
-    import os
-
-    typed = self.destination_entry.text().strip()
-    initial = (
-        typed if typed and os.path.isdir(typed)
-        else os.path.dirname(self.rows[0]['path']) if self.rows else ''
-    )
-    selected = QFileDialog.getExistingDirectory(
-        self, self.destination_chooser_title, initial,
-    )
-    if selected:
-        self.destination_entry.setText(selected)
-        self.update_output_controls()
-
-
 def _shared_transform_validate_destination(self):
     from kim_destination import validate_shared_directory
 
-    if self.selected_policy() == 'overwrite':
-        return '', None
     try:
         return validate_shared_directory(self.destination_entry.text().strip()), None
     except ValueError as error:
@@ -3018,19 +3000,9 @@ def _shared_transform_validate_destination(self):
 
 
 def _shared_transform_update_output_controls(self):
-    policy = self.selected_policy()
-    is_create = policy == 'create'
-    self.destination_entry.setVisible(is_create)
-    self.browse_button.setVisible(is_create)
-
     resolved, dest_error = self.validate_destination()
-    if not is_create:
-        self.destination_label.setText(
-            'Destination: Replace selected originals (confirmation required in Review Changes)'
-        )
-        self.destination_error.setText('')
-        self.destination_error.setVisible(False)
-    elif dest_error:
+    self.beside_button.setEnabled(bool(self.destination_entry.text().strip()))
+    if dest_error:
         self.destination_label.setText('Destination: Invalid shared directory')
         self.destination_error.setText(dest_error)
         self.destination_error.setVisible(True)
@@ -3044,15 +3016,15 @@ def _shared_transform_update_output_controls(self):
     self.update_state()
 
 
-def _build_transform_review_plan(self, operation):
+def _build_transform_review_plan(self):
     import os
-    from kim_jpeg_lossless import plan_lossless_transform, verify_rotate_plan
-
-    if operation not in ('rotate-batch', 'transform'):
-        raise ValueError('Invalid transformation operation')
-
-    rotating = operation == 'rotate-batch'
-
+    from kim_jpeg_lossless import plan_lossless_transform
+    from kim_image_encoding import (
+        transform_resource_observation,
+        verify_reviewed_transform,
+    )
+    from kim_transform_inventory import transform_command
+    from kim_transform import transform_filename_seed
     from kim_preview import base_entry, finish_entry
     from kim_destination import (
         CollisionBlockedError,
@@ -3062,7 +3034,7 @@ def _build_transform_review_plan(self, operation):
         allocate_derivative,
     )
 
-    policy = self.selected_policy()
+    policy = 'create'
     directory, dest_error = self.validate_destination()
     if dest_error:
         return None, [], [dest_error]
@@ -3077,11 +3049,8 @@ def _build_transform_review_plan(self, operation):
     collision_blocked = False
 
     for row in self.rows:
-        angle = (
-            self.selected_angle(row)
-            if rotating else row['mode']
-        )
-        if angle == 'SKIP':
+        action = self.action(row)
+        if action == 'SKIP':
             excluded_entries.append({
                 'source': row['path'],
                 'status': 'skip',
@@ -3090,10 +3059,7 @@ def _build_transform_review_plan(self, operation):
             continue
 
         source = row['path']
-        rotation_label = (
-            self._describe_rotation(row['mode'], angle)
-            if rotating else self._describe_flip(angle)
-        )
+        rotation_label = self._describe_action(row['mode'], action)
         loss_plan = None
         target = None
         row_error = None
@@ -3103,7 +3069,7 @@ def _build_transform_review_plan(self, operation):
             if row.get('state') == 'blocked':
                 raise ValueError(row.get('error') or row.get('method_reason')
                                  or 'Transformation blocked')
-            entry = base_entry(source, preserve_alias=(policy == 'create'))
+            entry = base_entry(source, preserve_alias=True)
             entry['atime_ns'] = os.lstat(entry['source']).st_atime_ns
             source_identity = tuple(entry['identity'][:2])
             if source_identity in seen:
@@ -3113,65 +3079,52 @@ def _build_transform_review_plan(self, operation):
             cached_plan = row.get('loss_plan')
             if (
                 cached_plan is not None
-                and row.get('loss_plan_key') == (tuple(entry['identity'][:5]), angle)
+                and row.get('loss_plan_key') == (tuple(entry['identity'][:5]), action)
             ):
                 loss_plan = cached_plan
             else:
-                if rotating:
-                    loss_plan = plan_lossless_transform(
-                        entry['source'],
-                        '-auto-orient' if angle == 'EXIF' else '-rotate',
-                        '' if angle == 'EXIF' else angle,
-                    )
-                else:
-                    loss_plan = plan_lossless_transform(
-                        entry['source'], '-' + angle
-                    )
+                command, argument = transform_command(action)
+                loss_plan = plan_lossless_transform(
+                    entry['source'], command, argument,
+                )
 
             if loss_plan.method == 'blocked' or loss_plan.preservation_class == 'Blocked':
                 raise ValueError(loss_plan.blocked_reason or loss_plan.reason or 'Auxiliary content cannot be safely preserved')
 
-            if policy == 'overwrite':
-                target = entry['source']
+            candidate = (
+                self.candidates.get(source)
+                if action == self.preset
+                else None
+            )
+
+            if candidate:
+                proposed = (
+                    os.path.join(directory, os.path.basename(candidate))
+                    if directory else candidate
+                )
             else:
-                candidate = (
-                    self.candidates.get(source)
-                    if not rotating and angle == self.preset
-                    else None
+                affix_key = (
+                    action if action in ('flip', 'flop', 'EXIF')
+                    else 'rotate'
                 )
-
-                if candidate:
-                    proposed = (
-                        os.path.join(directory, os.path.basename(candidate))
-                        if directory else candidate
-                    )
-                else:
-                    from kim_transform import transform_filename_seed
-
-                    action = (
-                        ('EXIF' if angle == 'EXIF' else 'rotate')
-                        if rotating else angle
-                    )
-
-                    dest_dir = directory or os.path.dirname(entry['source'])
-
-                    proposed = os.path.join(
-                        dest_dir,
-                        transform_filename_seed(
-                            entry['source'], action, self.naming
-                        ),
-                    )
-                target, _ = allocate_derivative(
-                    entry['source'],
-                    os.path.basename(proposed),
-                    os.path.dirname(proposed),
-                    reserved,
-                    collision_policy=self.collision_policy,
+                dest_dir = directory or os.path.dirname(entry['source'])
+                proposed = os.path.join(
+                    dest_dir,
+                    transform_filename_seed(
+                        entry['source'], affix_key, self.naming
+                    ),
                 )
-                if absolute(target) in selected:
-                    raise ValueError('Output aliases a selected source')
+            target, _ = allocate_derivative(
+                entry['source'],
+                os.path.basename(proposed),
+                os.path.dirname(proposed),
+                reserved,
+                collision_policy=self.collision_policy,
+            )
+            if absolute(target) in selected:
+                raise ValueError('Output aliases a selected source')
 
-            entry['angle' if rotating else 'flip'] = angle
+            entry['action'] = action
             entry['method'] = loss_plan.method
             entry['method_summary'] = loss_plan.summary
             entry['method_reason'] = loss_plan.reason
@@ -3183,13 +3136,9 @@ def _build_transform_review_plan(self, operation):
                 entry['preservation'] = loss_plan.preservation
             finish_entry(entry, target, policy)
 
-            from kim_image_encoding import (
-                transform_resource_observation,
-            )
-
             observation = transform_resource_observation(
                 entry,
-                operation,
+                'transform',
                 row.get("transform_observation"),
                 loss_plan,
             )
@@ -3229,18 +3178,7 @@ def _build_transform_review_plan(self, operation):
         orig_dims = row.get('orig_dims')
         if orig_dims is None and loss_plan and loss_plan.raw_width > 0 and loss_plan.raw_height > 0:
             orig_dims = (loss_plan.raw_width, loss_plan.raw_height)
-        if rotating:
-            result_dims = self._planned_dimensions(
-                orig_dims, angle, loss_plan
-            )
-        else:
-            result_dims = (
-                (loss_plan.target_width, loss_plan.target_height)
-                if loss_plan
-                and loss_plan.target_width > 0
-                and loss_plan.target_height > 0
-                else orig_dims
-            )
+        result_dims = self._planned_dimensions(orig_dims, action, loss_plan)
 
         review_rows.append({
             'source': source,
@@ -3250,7 +3188,7 @@ def _build_transform_review_plan(self, operation):
             ),
             'orig_dims': orig_dims,
             'result_dims': result_dims,
-            ('angle' if rotating else 'mode'): angle,
+            'action': action,
             'rotation_label': rotation_label,
             'method': loss_plan.method if loss_plan else row.get('method', 'reencode'),
             'method_summary': loss_plan.summary if loss_plan else row.get('method_summary', 'JPEG re-encoding'),
@@ -3270,22 +3208,15 @@ def _build_transform_review_plan(self, operation):
         return None, review_rows, errors
 
     plan = {
-        'operation': operation,
+        'operation': 'transform',
         'policy': policy,
         'total': len(entries),
-        'config': (
-            {'destination': directory or ''}
-            if rotating else
-            {'flip': self.preset, 'destination': directory or ''}
-        ),
+        'config': {'destination': directory or ''},
         'entries': entries,
         'excluded_entries': excluded_entries,
     }
     try:
-        verifier = (
-            verify_rotate_plan if rotating else verify_flip_plan
-        )
-        verifier(plan)
+        verify_reviewed_transform(plan)
     except Exception as exc:
         errors.append(str(exc))
         return None, review_rows, errors
@@ -3293,33 +3224,43 @@ def _build_transform_review_plan(self, operation):
     return plan, review_rows, errors
 
 
-def _validate_transform_preview_sources(self, selected_action):
+def _validate_transform_preview_sources(self):
     return self._validate_inventory_sources()
 
 
 from kim_transform_inventory import VirtualTransformSettings
 
-class RotateBatchDialog(VirtualTransformSettings, QDialog):
+class TransformBatchDialog(VirtualTransformSettings, QDialog):
     CHOICES = (
-        ('90° CCW', '270'), ('90° CW', '90'), ('180°', '180'),
-        ('Custom', 'custom'), ('EXIF', 'EXIF'), ('Skip', 'SKIP'),
+        ('90° CCW', '270', 'Rotate 90° counterclockwise'),
+        ('90° CW', '90', 'Rotate 90° clockwise'),
+        ('180°', '180', 'Rotate 180°'),
+        ('Custom', 'custom', 'Custom rotation'),
+        ('EXIF', 'EXIF', 'EXIF auto-rotation'),
+        ('Flip Vertically', 'flip', 'Flip Vertically'),
+        ('Flop Horizontally', 'flop', 'Flop Horizontally'),
+        ('Skip', 'SKIP', 'Skip'),
     )
+    VALID_PRESETS = ('90', '270', '180', 'EXIF', 'custom', 'flip', 'flop', 'SKIP')
 
-    def __init__(self, files, preset, *, destination='', naming=None):
+    def __init__(self, files, preset, candidates=None, *, destination='', naming=None):
+        if preset not in self.VALID_PRESETS or not files:
+            raise ValueError('Invalid transformation configuration selection')
         super().__init__()
-        self._init_virtual_settings(files, preset, rotating=True,
-                                   destination=destination, naming=naming)
+        self._init_virtual_settings(
+            files, preset, destination=destination,
+            naming=naming, candidates=candidates,
+        )
 
-    destination_chooser_title = 'Choose rotation destination'
+    destination_chooser_title = 'Choose transformation destination'
 
     selected_policy = lambda self: 'create'
     validate_destination = _shared_transform_validate_destination
     selected_destination = _shared_transform_selected_destination
-    choose_destination = _shared_transform_choose_destination
     update_output_controls = _shared_transform_update_output_controls
 
     def build_review_plan(self):
-        return _build_transform_review_plan(self, 'rotate-batch')
+        return _build_transform_review_plan(self)
 
     @staticmethod
     def _read_image_dimensions(path, *, observation_row=None):
@@ -3355,14 +3296,17 @@ class RotateBatchDialog(VirtualTransformSettings, QDialog):
         except Exception:
             return None
 
-
     @staticmethod
-    def _describe_rotation(mode, angle):
-        if angle == 'SKIP':
+    def _describe_action(mode, action):
+        if action == 'SKIP':
             return 'No change (0°)' if mode == 'custom' else 'Skipped'
-        if mode == 'EXIF' or angle == 'EXIF':
+        if mode == 'EXIF' or action == 'EXIF':
             return 'Auto-rotate using EXIF orientation'
-        val = str(angle).strip()
+        if action == 'flip':
+            return 'Flip vertically'
+        if action == 'flop':
+            return 'Flop horizontally'
+        val = str(action).strip()
         if val in ('90', '+90', '-270'):
             return 'Rotate 90° clockwise'
         if val in ('270', '+270', '-90'):
@@ -3377,17 +3321,16 @@ class RotateBatchDialog(VirtualTransformSettings, QDialog):
         except ValueError:
             return f'Rotate {val}°'
 
-
     @staticmethod
-    def _planned_dimensions(orig_dims, angle, loss_plan=None):
+    def _planned_dimensions(orig_dims, action, loss_plan=None):
         if loss_plan is not None and loss_plan.target_width > 0 and loss_plan.target_height > 0:
             return (loss_plan.target_width, loss_plan.target_height)
         if not orig_dims:
             return None
         w, h = orig_dims
-        if angle in ('SKIP', 'EXIF'):
+        if action in ('SKIP', 'EXIF', 'flip', 'flop'):
             return (w, h)
-        val = str(angle).strip()
+        val = str(action).strip()
         if val in ('90', '+90', '-90', '270', '+270', '-270'):
             return (h, w)
         if val in ('180', '+180', '-180'):
@@ -3400,9 +3343,8 @@ class RotateBatchDialog(VirtualTransformSettings, QDialog):
         except ValueError:
             return (w, h)
 
-
     def accept(self):
-        if _validate_transform_preview_sources(self, self.selected_angle):
+        if _validate_transform_preview_sources(self):
             super().accept()
 
 
@@ -3418,7 +3360,7 @@ class RotateReviewDialog(QDialog):
         errors,
         *,
         window_title=None,
-        heading_verb='to rotate',
+        heading_verb='to transform',
         action_field_label='Action',
         plan_verifier=None,
     ):
@@ -3824,13 +3766,13 @@ class RotateReviewDialog(QDialog):
         return True
 
     def validate_review_plan(self):
-        from kim_jpeg_lossless import verify_rotate_plan
+        from kim_image_encoding import verify_reviewed_transform
 
         if self.plan is None:
             self.apply_button.setEnabled(False)
             return False
 
-        verifier = self.plan_verifier or verify_rotate_plan
+        verifier = self.plan_verifier or verify_reviewed_transform
         try:
             verifier(self.plan)
         except Exception as exc:
@@ -3868,7 +3810,7 @@ def confirm_original_replacement(parent):
     ) == QMessageBox.Yes
 
 
-def _capture_transform_request(dialog, operation):
+def _capture_transform_request(dialog):
     """Capture accepted settings independently of the review plan."""
     from kim_destination import logical_absolute
 
@@ -3883,11 +3825,7 @@ def _capture_transform_request(dialog, operation):
 
     for row in dialog.rows:
         source = logical_absolute(row['path'])
-        action = (
-            dialog.selected_angle(row)
-            if operation == 'rotate-batch'
-            else row['mode']
-        )
+        action = dialog.action(row)
 
         if source in selections:
             raise ValueError('Repeated transformation source.')
@@ -3897,16 +3835,11 @@ def _capture_transform_request(dialog, operation):
             'method': None if action == 'SKIP' else row.get('method'),
         }
 
-    config = {'destination': directory or ''}
-
-    if operation == 'transform':
-        config['flip'] = dialog.preset
-
     return {
-        'operation': operation,
+        'operation': 'transform',
         'policy': 'create',
         'sources': list(selections),
-        'config': config,
+        'config': {'destination': directory or ''},
         'destination': directory or '',
         'selections': selections,
         'collision_policy': dialog.collision_policy,
@@ -3938,25 +3871,15 @@ def _bind_transform_outputs(request, plan):
     }
 
 
-def _review_transform_configuration(
-    dialog, operation, *, verifier, review_options=None
-):
+def _review_transform_configuration(dialog, *, verifier):
     """Review an accepted transformation configuration.
 
     Destination changes invalidate the old plan and rebuild
     both the authoritative request and the displayed review.
     """
-    from kim_image_encoding import verify_image_approval_against_request
-
-    options = dict(review_options or {})
-
     while True:
-        request = _capture_transform_request(
-            dialog, operation
-        )
-
+        request = _capture_transform_request(dialog)
         plan, review_rows, errors = dialog.build_review_plan()
-
         _bind_transform_outputs(request, plan)
 
         review = RotateReviewDialog(
@@ -3964,7 +3887,10 @@ def _review_transform_configuration(
             plan,
             review_rows,
             errors,
-            **options,
+            window_title=review_title('Rotate, Flip and Flop'),
+            heading_verb='to transform',
+            action_field_label='Action',
+            plan_verifier=verifier,
         )
 
         review_rc = review.exec()
@@ -3999,12 +3925,13 @@ def _review_transform_configuration(
         }
 
 
-def run_rotate_batch_workflow(preset, files, *, destination='', naming=None):
-    """Run native Rotate configuration -> mandatory Review Changes -> approved plan."""
-    from kim_jpeg_lossless import verify_rotate_plan
+def run_transform_workflow(preset, files, *, candidates=None, destination='', naming=None):
+    """Run native Rotate, Flip and Flop configuration -> mandatory Review Changes -> approved plan."""
+    from kim_image_encoding import verify_reviewed_transform
 
-    dialog = RotateBatchDialog(
-        files, preset, destination=destination, naming=naming
+    dialog = TransformBatchDialog(
+        files, preset, candidates=candidates,
+        destination=destination, naming=naming,
     )
     while True:
         if dialog.exec() != QDialog.Accepted:
@@ -4012,111 +3939,13 @@ def run_rotate_batch_workflow(preset, files, *, destination='', naming=None):
 
         outcome = _review_transform_configuration(
             dialog,
-            'rotate-batch',
-            verifier=verify_rotate_plan,
+            verifier=verify_reviewed_transform,
         )
 
         if outcome is None:
             continue
 
         return outcome
-
-
-
-class FlipBatchDialog(VirtualTransformSettings, QDialog):
-    CHOICES = (('Flip Vertically', 'flip'), ('Flop Horizontally', 'flop'), ('Skip', 'SKIP'))
-
-    def __init__(self, files, preset, candidates=None, *, destination='', naming=None):
-        if preset not in ('flip', 'flop') or not files:
-            raise ValueError('Invalid Flip and Flop configuration selection')
-        super().__init__()
-        self._init_virtual_settings(files, preset, rotating=False,
-                                   destination=destination, naming=naming,
-                                   candidates=candidates)
-
-    destination_chooser_title = 'Choose flip destination'
-
-    selected_policy = lambda self: 'create'
-    validate_destination = _shared_transform_validate_destination
-    selected_destination = _shared_transform_selected_destination
-    choose_destination = _shared_transform_choose_destination
-    update_output_controls = _shared_transform_update_output_controls
-
-    def build_review_plan(self):
-        return _build_transform_review_plan(self, 'transform')
-
-    @staticmethod
-    def _read_image_dimensions(path, *, observation_row=None):
-        from kim_image_encoding import inspect_protected_image
-        from kim_process import source_token, ProcessCancelled
-
-        try:
-            source = Path(path)
-
-            token = tuple(source_token(source.lstat()))
-
-            records = inspect_protected_image(
-                source,
-                token,
-                timeout=30,
-            )
-
-            if tuple(source_token(source.lstat())) != token:
-                raise ValueError(
-                    "Source changed during transformation inspection"
-                )
-
-            if observation_row is not None:
-                observation_row["transform_observation"] = (
-                    token, records
-                )
-
-            _, width, height = records[0]
-            return width, height
-
-        except ProcessCancelled:
-            raise
-        except Exception:
-            return None
-
-
-    @staticmethod
-    def _planned_dimensions(orig_dims, angle, loss_plan=None):
-        if loss_plan is not None and loss_plan.target_width > 0 and loss_plan.target_height > 0:
-            return (loss_plan.target_width, loss_plan.target_height)
-        if not orig_dims:
-            return None
-        w, h = orig_dims
-        if angle in ('SKIP', 'EXIF'):
-            return (w, h)
-        val = str(angle).strip()
-        if val in ('90', '+90', '-90', '270', '+270', '-270'):
-            return (h, w)
-        if val in ('180', '+180', '-180'):
-            return (w, h)
-        try:
-            from PySide6.QtCore import QRectF
-
-            rect = QTransform().rotate(float(val)).mapRect(QRectF(0, 0, w, h))
-            return (max(1, int(round(rect.width()))), max(1, int(round(rect.height()))))
-        except ValueError:
-            return (w, h)
-
-
-    @staticmethod
-    def _describe_flip(mode):
-        if mode == 'flop':
-            return 'Flop horizontally'
-        if mode == 'flip':
-            return 'Flip vertically'
-        return 'Skipped'
-
-
-    def accept(self):
-        if _validate_transform_preview_sources(
-            self, lambda row: row['mode']
-        ):
-            super().accept()
 
 
 
@@ -5463,69 +5292,6 @@ def resize_output_review(
 
 
 
-
-
-
-def verify_flip_plan(plan, entries=None):
-    import os
-    from kim_destination import verify_entry
-    from kim_preview import verify_plan
-    if (plan.get('policy') != 'create' or
-            plan.get('config', {}).get('flip') not in ('flip', 'flop')):
-        raise ValueError('Invalid Flip publication plan')
-    if entries is None:
-        verify_plan(plan)
-        entries = plan['entries']
-    else:
-        for entry in entries:
-            verify_entry(entry)
-    for entry in entries:
-        if os.lstat(entry['source']).st_atime_ns != entry['atime_ns']:
-            raise ValueError('Source access time changed after preview: ' + entry['source'])
-        if 'method' in entry and entry['method'] not in ('lossless', 'reencode', 'preserved'):
-            raise ValueError('Invalid Flip transformation method: ' + str(entry['method']))
-        if entry.get('method') == 'preserved' and not isinstance(entry.get('preservation'), dict):
-            raise ValueError('Missing frozen preservation plan for Flip entry')
-        if 'flip' in entry and entry['flip'] not in ('flip', 'flop'):
-            raise ValueError('Invalid Flip operation: ' + str(entry['flip']))
-
-
-def flip_output_review(source_target_pairs, operation, *, destination='', naming=None):
-    """Run native Flip configuration -> mandatory Review Changes -> approved plan."""
-    if operation not in ('flip', 'flop'):
-        raise ValueError('Invalid Flip output operation')
-
-    pairs = list(source_target_pairs)
-    if not pairs or any(not src or not dst for src, dst in pairs):
-        raise ValueError('Invalid Flip source and target pairs')
-
-    sources = [source for source, _ in pairs]
-    candidates = {source: candidate for source, candidate in pairs}
-    dialog = FlipBatchDialog(
-        sources, operation, candidates=candidates,
-        destination=destination, naming=naming,
-    )
-
-    while True:
-        if dialog.exec() != QDialog.Accepted:
-            return {'status': 'cancelled'}
-
-        outcome = _review_transform_configuration(
-            dialog,
-            'transform',
-            verifier=verify_flip_plan,
-            review_options={
-                'window_title': review_title('Flip and Flop'),
-                'heading_verb': 'to transform',
-                'action_field_label': 'Action',
-                'plan_verifier': verify_flip_plan,
-            },
-        )
-
-        if outcome is None:
-            continue
-
-        return outcome
 
 
 

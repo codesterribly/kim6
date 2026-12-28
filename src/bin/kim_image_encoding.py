@@ -7568,30 +7568,30 @@ def encode_resized_image(
         raise ValueError("The Resize output format, frame count or dimensions differ from the requested result")
 
 
-def _transform_arguments(operation, entry):
+def _transform_arguments(entry):
     import re
 
-    if operation == "transform":
-        direction = entry["flip"]
-        if direction not in ("flip", "flop"):
-            raise ValueError("Invalid reviewed Flip or Flop direction")
-        return ["-" + direction]
-    angle = entry["angle"]
-    if angle == "EXIF":
+    action = entry.get("action")
+    if action in ("flip", "flop"):
+        return ["-" + action]
+    if action == "EXIF":
         return ["-auto-orient"]
-    if not re.fullmatch(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)", angle):
-        raise ValueError("Invalid reviewed Rotate angle")
-    return ["-rotate", angle]
+    if isinstance(action, str) and re.fullmatch(
+        r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)", action
+    ):
+        return ["-rotate", action]
+    raise ValueError("Invalid reviewed transformation action")
 
 
 def verify_reviewed_transform(plan, entries=None):
     """Validate the native plan and its selected sources before staging."""
     import os
     from kim_preview import physical_target_key, verify_entry, verify_plan
+    from kim_review_classification import classify_preservation
 
-    operation = plan["operation"]
-    policy = plan["policy"]
-    if operation not in ("transform", "rotate-batch") or policy != "create":
+    operation = plan.get("operation")
+    policy = plan.get("policy")
+    if operation != "transform" or policy != "create":
         raise ValueError("Invalid reviewed transformation plan")
     if entries is None:
         verify_plan(plan)
@@ -7618,11 +7618,24 @@ def verify_reviewed_transform(plan, entries=None):
             raise ValueError("Source access time changed after review")
         if entry.get("preservation_class") == "Blocked":
             raise ValueError("Blocked transformation")
-        if entry["method"] not in ("lossless", "preserved", "reencode"):
+        method = entry.get("method")
+        if method not in ("lossless", "preserved", "reencode"):
             raise ValueError("Invalid reviewed transformation method")
-        if entry["method"] == "preserved" and not isinstance(entry.get("preservation"), dict):
-            raise ValueError("Missing reviewed preservation plan")
-        _transform_arguments(operation, entry)
+        if method == "preserved":
+            preservation = entry.get("preservation")
+            if not isinstance(preservation, dict):
+                raise ValueError("Missing reviewed preservation plan")
+            if not preservation.get("source_sha256"):
+                raise ValueError("Missing source digest binding in transformation preservation plan")
+            disclosures = tuple(preservation.get("disclosures") or ())
+            expected_class = classify_preservation(blocked=False, warnings=disclosures)
+            if "preservation_class" in entry and entry.get("preservation_class") != expected_class:
+                raise ValueError("Transformation preservation class does not match reviewed disclosures")
+            if disclosures and tuple(entry.get("warnings") or ()) != disclosures:
+                raise ValueError("Transformation warnings do not match frozen preservation disclosures")
+            if not disclosures and entry.get("warnings"):
+                raise ValueError("Unexpected unapproved warnings in transformation preservation entry")
+        _transform_arguments(entry)
 
 
 def _transform_profiles(result):
@@ -7652,7 +7665,7 @@ def encode_reviewed_transform(plan, entry, destination):
     verify_reviewed_transform(plan, [entry])
     source = Path(entry["source"])
     identity = tuple(entry["identity"][:5])
-    arguments = _transform_arguments(plan["operation"], entry)
+    arguments = _transform_arguments(entry)
     method = entry["method"]
     if has_apng_control_chunk(open_inspection_fd(source)):
         raise ValueError("Animated PNG cannot be transformed safely")
@@ -7740,7 +7753,7 @@ def encode_reviewed_transform(plan, entry, destination):
         raise ValueError("Transformed image did not preserve its ICC profile")
     verify_reviewed_transform(plan, [entry])
     os.chmod(destination, entry["identity"][5] & 0o7777)
-    if plan["operation"] == "rotate-batch":
+    if entry["action"] not in ("flip", "flop"):
         os.utime(destination, ns=(entry["atime_ns"], entry["identity"][3]))
 
 
@@ -7751,9 +7764,7 @@ def _reviewed_resize_admitted(plan):
 def require_create_only_image_plan(plan, operation):
     """Reject replacement authority before reviewed image execution."""
     if (
-        operation not in (
-            "convert", "resize", "rotate-batch", "transform"
-        )
+        operation not in ("convert", "resize", "transform")
         or plan.get("operation") != operation
         or plan.get("policy") != "create"
         or not plan.get("entries")
@@ -7967,7 +7978,7 @@ def verify_image_approval_against_request(plan, expected_request):
             conversion_categories=tuple(categories),
         )
 
-    if operation in ("rotate-batch", "transform"):
+    if operation == "transform":
         verify_reviewed_transform(plan)
 
         expected_config = expected_request.get("config")
@@ -7984,8 +7995,6 @@ def verify_image_approval_against_request(plan, expected_request):
             or set(reviewed_targets) != set(active_sources)
         ):
             raise ValueError("Incomplete independent transformation request.")
-
-        action_key = "angle" if operation == "rotate-batch" else "flip"
 
         expected_skips = {
             source
@@ -8090,7 +8099,7 @@ def verify_image_approval_against_request(plan, expected_request):
             settings = selections[source]
 
             if (
-                entry.get(action_key) != settings["action"]
+                entry.get("action") != settings["action"]
                 or entry.get("method") != settings["method"]
             ):
                 raise ValueError(
@@ -8162,7 +8171,7 @@ def transform_resource_observation(
     elif entry["method"] != "reencode":
         return None
 
-    arguments = _transform_arguments(operation, entry)
+    arguments = _transform_arguments(entry)
 
     canonical = normalize_operation(
         arguments[0],
@@ -8261,7 +8270,7 @@ def _execute_validated_image_batch(
     plan = _thaw_approval_value(validated.plan)
     operation = validated.operation
     resize = operation == "resize"
-    transform = operation in ("transform", "rotate-batch")
+    transform = operation == "transform"
     conversion_categories = None
     if transform:
         admitted = plan.get("policy") == "create"
@@ -8705,13 +8714,11 @@ def run_reviewed_image_batch(
     action = {
         "resize": "Resize",
         "convert": "Convert",
-        "rotate-batch": "Rotate",
-        "transform": "Flip and Flop",
+        "transform": "Rotate, Flip and Flop",
     }[operation]
     initial = {
         "resize": "Resizing",
         "convert": "Converting",
-        "rotate-batch": "Rotating",
         "transform": "Transforming",
     }[operation]
 

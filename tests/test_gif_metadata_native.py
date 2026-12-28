@@ -71,6 +71,7 @@ class GIFDispatcherTests(unittest.TestCase):
         self.w.use_real_metadata_tools()
         self.w.use_real_mv()
         self.w.env["KIM_POLICY"] = "create"
+        self.w.use_headless_image_reviews()
 
     def create_gif(self, filename, data):
         source = self.w.path("input/" + filename)

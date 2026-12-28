@@ -2784,6 +2784,30 @@ destination allocation, not enforced resource ceilings.
 The default remains resource-aware, with sequential
 fallback for incomplete or unsuitable observations.
 
+### Consolidated Rotate, Flip and Flop architecture
+
+All existing Dolphin menu entries and CLI routes (`rotate`,
+`rotatewithexif`, and `flipflop`) converge on a single workflow
+(`run_transform_workflow`), configuration dialog
+(`TransformBatchDialog`), review dialog (`RotateReviewDialog`),
+and plan contract (`operation: "transform"` with per-entry
+`"action"`). Each entry carries its own action (`"90"`, `"270"`,
+`"180"`, a custom angle string, `"EXIF"`, `"flip"`, or `"flop"`),
+so mixed batches of rotations, reflections, and skips are planned,
+reviewed, independently verified by `verify_reviewed_transform`
+(including frozen preservation disclosures and source digests),
+and executed through the same path.
+
+Flip and Flop are distinct reflection operations (`-flip` and
+`-flop`), not rotation angles. Per-operation filename affixes
+and timestamp behavior (rotations and EXIF auto-orientation
+preserve source timestamps) are derived from each entry's action.
+All transformations remain create-only.
+
+Status: integrated, installed and manually checked in Dolphin
+(Rotate, Flip and Flop work correctly). The current action-button
+layout in the table cell is preserved.
+
 ### Ordinary transformation concurrent execution
 
 Orthogonal Rotate, Flip and Flop share the existing

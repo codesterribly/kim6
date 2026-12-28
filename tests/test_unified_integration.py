@@ -66,11 +66,11 @@ class MenuContractTests(unittest.TestCase):
             )
         }
         expected = {
-            "160CompressRecommended":
+            "150CompressRecommended":
                 "python3 kim_compress.py --recommended --interactive -- %F",
-            "170CompressMaximum":
+            "160CompressMaximum":
                 "python3 kim_compress.py --maximum --interactive -- %F",
-            "180CompressCustom":
+            "170CompressCustom":
                 "python3 kim_compress.py --custom -- %F",
         }
         for action_id, command in expected.items():

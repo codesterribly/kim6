@@ -631,8 +631,7 @@ class Workspace:
                 "from kim_action_dialog_real import *\n"
                 "import kim_action_dialog_real as _ui\n"
                 "_orig_action_exec = _ui.ActionDialog.exec\n"
-                "_orig_rot_exec = _ui.RotateBatchDialog.exec\n"
-                "_orig_flip_exec = _ui.FlipBatchDialog.exec\n"
+                "_orig_transform_exec = _ui.TransformBatchDialog.exec\n"
                 "_orig_rev_exec = _ui.RotateReviewDialog.exec\n"
                 "def _action_exec(self):\n"
                 "    def _step():\n"
@@ -677,8 +676,7 @@ class Workspace:
                 "    QTimer.singleShot(15000, self.reject)\n"
                 "    return _orig_rev_exec(self)\n"
                 "_ui.ActionDialog.exec = _action_exec\n"
-                "_ui.RotateBatchDialog.exec = _batch_exec(_orig_rot_exec)\n"
-                "_ui.FlipBatchDialog.exec = _batch_exec(_orig_flip_exec)\n"
+                "_ui.TransformBatchDialog.exec = _batch_exec(_orig_transform_exec)\n"
                 "_ui.RotateReviewDialog.exec = _rev_exec\n",
                 encoding="utf-8",
             )

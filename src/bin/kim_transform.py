@@ -178,48 +178,28 @@ def run_transform_controller(argv: list[str]) -> int:
         return 1
 
     from PySide6.QtWidgets import QApplication
-    from kim_action_dialog import flip_output_review, run_rotate_batch_workflow
+    from kim_action_dialog import run_transform_workflow
 
     _app = QApplication.instance() or QApplication(sys.argv[:1])
     if _kimng_gui_trace_started is not None:
         from kim_trace_qt import install_gui_trace
         install_gui_trace(_app, _kimng_gui_trace_started)
 
-    if req["mode"] == "rotate":
-        try:
-            outcome = run_rotate_batch_workflow(
-                req["preset"], files, destination=destination,
-                naming=naming,
-            )
-        except (OSError, ValueError) as exc:
-            show_action_error("KIMng - Rotate", str(exc))
-            return 1
-        if outcome["status"] != "approved":
-            return 130
-        approved_plan = outcome["plan"]
-        operation = "rotate-batch"
-    else:
-        pairs = [
-            (source, str(Path(source).parent / transform_filename_seed(source, req["operation"], naming)))
-            for source in files
-        ]
-        try:
-            outcome = flip_output_review(
-                pairs, req["operation"], destination=destination,
-                naming=naming,
-            )
-        except (OSError, ValueError) as exc:
-            show_action_error("KIMng - Flip and Flop", str(exc))
-            return 1
-        if outcome["status"] != "approved":
-            return 130
-        approved_plan = outcome["plan"]
-        operation = "transform"
-
+    preset = req["preset"] if req["mode"] == "rotate" else req["operation"]
+    try:
+        outcome = run_transform_workflow(
+            preset, files, destination=destination, naming=naming,
+        )
+    except (OSError, ValueError) as exc:
+        show_action_error("KIMng - Transform", str(exc))
+        return 1
+    if outcome["status"] != "approved":
+        return 130
+    approved_plan = outcome["plan"]
     expected_request = outcome["request"]
 
     if (
-        expected_request.get("operation") != operation
+        expected_request.get("operation") != "transform"
         or expected_request.get("policy") != "create"
         or expected_request.get("sources") != files
     ):
@@ -232,7 +212,7 @@ def run_transform_controller(argv: list[str]) -> int:
     try:
         return run_reviewed_image_batch(
             approved_plan,
-            operation,
+            "transform",
             expected_request=expected_request,
         )
     except (OSError, ValueError) as exc:

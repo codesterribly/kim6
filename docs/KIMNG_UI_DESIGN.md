@@ -1579,9 +1579,19 @@ retains the selected inventory and invalidates prior approval.
 
 Convert, Resize, Rotate, Flip/Flop, and Compression use
 create-only image derivative publication and bind an
-independent execution request before execution. Rotate and
-Flip/Flop capture per-image action selections and reviewed
-output names before approval. Compression uses inventory-only
+independent execution request before execution. All existing
+Dolphin menu entries for Rotate, EXIF auto-rotation, Custom
+rotation, Flip vertically, and Flop horizontally remain intact
+and open the shared `TransformBatchDialog` with the requested
+action preselected. The dialog exposes `90° CCW`, `90° CW`,
+`180°`, `Custom`, `EXIF`, `Flip Vertically`, `Flop Horizontally`,
+and `Skip` for both Apply to all (prompting once for Custom)
+and per-image mixed batches, along with Original and Planned
+previews and shared destination controls (`Change Destination…`
+adjacent to `Beside each source`, disabled when already
+selected). Rotate, Flip and Flop are manually checked in Dolphin;
+the current action-button layout is preserved even though its
+grouping remains visually awkward. Compression uses inventory-only
 review with encoding settings and size statistics.
 
 Explicitly authorized original-modification workflows remain

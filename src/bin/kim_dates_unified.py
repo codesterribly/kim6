@@ -22,7 +22,6 @@ from PySide6.QtWidgets import (
     QLabel,
     QLineEdit,
     QMessageBox,
-    QPlainTextEdit,
     QPushButton,
     QRadioButton,
     QStyle,
@@ -427,18 +426,6 @@ class SetDatesDialog(QDialog):
         self.message.setWordWrap(True)
         main.addWidget(self.message)
 
-        self.more = QCheckBox(
-            'Show technical metadata for selected image'
-        )
-        main.addWidget(self.more)
-
-        self.technical = QPlainTextEdit()
-        self.technical.setReadOnly(True)
-        self.technical.setMaximumHeight(110)
-        self.technical.hide()
-
-        main.addWidget(self.technical)
-
         policy_note = (
             'Create copies, originals unchanged'
             if policy == 'create'
@@ -540,7 +527,6 @@ class SetDatesDialog(QDialog):
         self.table.itemSelectionChanged.connect(
             self.show_selected
         )
-        self.more.toggled.connect(self.show_selected)
 
         self.policy_create.toggled.connect(
             lambda checked: checked and self.change_output_policy()
@@ -1355,29 +1341,17 @@ class SetDatesDialog(QDialog):
         self.show_selected()
 
     def show_selected(self):
-        selected = (
-            self.table.selectionModel().selectedRows()
-        )
+        selected = self.table.selectionModel().selectedRows()
 
         if not selected:
             self.message.setText(
-                'Select an image to inspect its '
-                'warnings or errors.'
+                'Select an image to inspect its warnings or errors.'
             )
-            self.technical.hide()
             return
 
         index = selected[0].row()
-
-        entry = (
-            self.plan['entries'][index]
-            if self.plan
-            else None
-        )
-
-        source_error = self.source_info.get(
-            index, ('', '', '')
-        )[2]
+        entry = self.plan['entries'][index] if self.plan else None
+        source_error = self.source_info.get(index, ('', '', ''))[2]
 
         if entry:
             messages = [
@@ -1389,33 +1363,26 @@ class SetDatesDialog(QDialog):
                 )
                 if message
             ]
-
             self.message.setText(
-                '\n'.join(messages)
-                or 'No issues for the selected image.'
+                '\n'.join(messages) or 'No issues for the selected image.'
             )
-
-            if self.more.isChecked():
-                self.technical.setPlainText(
-                    '\n'.join(
-                        ' | '.join(map(str, row))
-                        for row in entry.get('rows', [])
-                    )
-                    or 'No technical changes.'
-                )
-                self.technical.show()
-            else:
-                self.technical.hide()
-
         else:
             self.message.setText(
-                source_error
-                or 'Preview not yet available for this image.'
+                source_error or 'Preview not yet available for this image.'
             )
-            self.technical.hide()
 
 
     def review_changes(self):
+        try:
+            self.open_date_review()
+        except Exception as exc:
+            QMessageBox.warning(
+                self,
+                'KIMng - Set dates - Review Changes',
+                'Unable to open the review.\n\n' + str(exc),
+            )
+
+    def open_date_review(self):
         """Review exact destinations before accepting the date plan."""
         if (
             not self.apply.isEnabled()
@@ -1442,8 +1409,11 @@ class SetDatesDialog(QDialog):
                                         [entry['source'] for entry in self.plan['entries'] if entry['status'] == 'error'], seeds=self.seeds)
         except Exception as exc:
             self.apply.setEnabled(False)
-            self.summary.setText(
-                'Review required: ' + str(exc)
+            self.summary.setText('Review required: ' + str(exc))
+            QMessageBox.warning(
+                self,
+                'KIMng - Set dates - Review Changes',
+                'The current plan could not be approved.\n\n' + str(exc),
             )
             return
 
@@ -1496,17 +1466,6 @@ class SetDatesDialog(QDialog):
             )
 
         layout.addWidget(QLabel(description))
-
-        if self.policy == 'create':
-            location = (
-                'Beside originals'
-                if not self.destination_lifecycle.directory
-                else 'Different directory: ' + self.destination_lifecycle.directory
-            )
-
-            layout.addWidget(
-                QLabel('Output location: ' + location)
-            )
 
         created = sum(
             item[3] == 'Create copy'
@@ -1646,6 +1605,35 @@ class SetDatesDialog(QDialog):
         error_label = QLabel()
         error_label.setWordWrap(True)
         layout.addWidget(error_label)
+
+        if self.policy == 'create':
+            from kim_review_ui import DestinationControls, DestinationReviewLifecycle
+
+            review_destination = DestinationControls(
+                self.destination_lifecycle.directory,
+                str(Path(self.files[0]).parent) if self.files else '',
+                'Choose output directory',
+                editable=False,
+                parent=review,
+                preserve_alias=True,
+                validator=self.validate_directory,
+                allow_beside=True,
+            )
+            review_lifecycle = DestinationReviewLifecycle(
+                review_destination,
+                review,
+                invalidate=lambda: confirm.setEnabled(False),
+                replan=lambda directory: None, unchanged=lambda: confirm.setEnabled(False))
+
+            def _apply_review_destination(directory):
+                if directory == self.destination_lifecycle.directory:
+                    return
+                self.destination_controls.set_current(directory)
+                self.destination_lifecycle.submit()
+                review.reject()
+
+            review_lifecycle.replan = _apply_review_destination
+            layout.addWidget(review_destination)
 
         button_row = QHBoxLayout()
         back = QPushButton('Back')
