@@ -4,16 +4,16 @@ from pathlib import Path
 from PySide6.QtCore import QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QIcon, QImage, QPainter, QPainterPath, QPalette, QPen
 from PySide6.QtWidgets import (
-    QAbstractItemView, QCheckBox, QColorDialog, QComboBox, QDialog, QDialogButtonBox,
-    QFileDialog, QFormLayout, QFrame, QHBoxLayout, QHeaderView, QLabel,
+    QAbstractItemView, QCheckBox, QColorDialog, QComboBox,
+    QFormLayout, QFrame, QHBoxLayout, QHeaderView, QLabel,
     QLineEdit, QPushButton, QScrollArea, QSizePolicy, QSpinBox, QTableWidget, QToolButton,
     QVBoxLayout, QWidget,
 )
 
 import kim_icon_core as core
-from kim_dialog_buttons import style_button, style_button_box
+from kim_dialog_buttons import style_button
 from kim_icon_formats import ICNS_TYPES
-from kim_review_ui import set_exact
+from kim_review_ui import DestinationControls, set_exact
 
 TARGETS = (
     ('website', 'Website favicons (browser tabs)'),
@@ -430,92 +430,35 @@ class PlatformControls(QWidget):
                     custom_ico=self.custom_ico.pairs() if 'custom' in selected and self.include_custom_ico.isChecked() else ())
 
 
-class Destination(QWidget):
-    """The editable override is a parent folder. The planned target is exact."""
-    changed = Signal()
+class Destination(DestinationControls):
+    """Shared directory controls with an optional reviewed bundle path."""
 
-    def __init__(self):
-        super().__init__()
-        layout = QFormLayout(self)
-        layout.setContentsMargins(0, 0, 0, 0)
-        self.override = field()
-        self.override.setWordWrap(True)
-        self.override.setTextInteractionFlags(
-            Qt.TextInteractionFlag.TextSelectableByMouse)
-        self.override.setAccessibleName('Destination override folder')
-        self.default_folder = field('Same folder as source')
-        self.planned = field()
-        self.planned.setWordWrap(True)
-        self.planned.setTextInteractionFlags(
-            Qt.TextInteractionFlag.TextSelectableByMouse)
-        self.planned.setAccessibleName('Output location')
-        self.change = QPushButton('Change Destination…')
-        self.change.setIcon(QIcon.fromTheme('folder-open'))
-        self.change.clicked.connect(self.choose)
-        row = QHBoxLayout()
-        row.addWidget(self.default_folder, 1)
-        row.addWidget(self.override, 1)
-        self.override.hide()
-        row.addWidget(self.change)
-        layout.addRow('Destination', row)
+    def __init__(self, *, show_output=False):
+        super().__init__(
+            '',
+            str(Path.home()),
+            'KIMng - Choose a destination folder',
+            editable=False,
+        )
+        self.planned = QLineEdit()
+        self.planned.setReadOnly(True)
         self.output_label = QLabel('Output folder')
         self.output_label.setBuddy(self.planned)
-        layout.addRow(self.output_label, self.planned)
-        self.starting_folder = ''
-
-    def update_folder(self, value):
-        value = str(value or '')
-        self.override.setText(value)
-        self.override.setToolTip(value)
-        self.override.setVisible(bool(value))
-        self.default_folder.setVisible(not value)
+        self.layout().addWidget(self.output_label)
+        self.layout().addWidget(self.planned)
+        self.output_label.setVisible(show_output)
+        self.planned.setVisible(show_output)
 
     def update_plan(self, plan, publication=None):
         if plan is not None:
             publication = plan.publication
         if publication is not None:
-            label = 'Output archive' if publication == 'zip' else 'Output folder'
+            label = (
+                'Output archive' if publication == 'zip'
+                else 'Output folder'
+            )
             self.output_label.setText(label)
             self.planned.setAccessibleName(label)
         value = str(plan.destination) if plan else ''
         self.planned.setText(value)
         self.planned.setToolTip(value)
-
-    def choose(self):
-        dialog = QDialog(self)
-        dialog.setWindowTitle('KIMng - Change Destination')
-        layout = QVBoxLayout(dialog)
-        form = QFormLayout()
-        layout.addLayout(form)
-        folder = QLineEdit(self.override.text())
-        folder.setMinimumWidth(300)
-        folder.setPlaceholderText('Same folder as source')
-        folder.setAccessibleName('Output parent folder')
-        browse = QPushButton('Browse…')
-        default = QPushButton('Same folder as source')
-        default.clicked.connect(folder.clear)
-        browse.clicked.connect(lambda: self.browse(dialog, folder))
-        entry = QHBoxLayout()
-        entry.addWidget(folder, 1)
-        entry.addWidget(browse)
-        form.addRow('Output parent folder', entry)
-        layout.addWidget(default, 0, Qt.AlignmentFlag.AlignLeft)
-        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
-        style_button_box(buttons)
-        style_button(
-            buttons.button(QDialogButtonBox.StandardButton.Cancel),
-            'cancel', workflow_colors=True)
-        buttons.accepted.connect(dialog.accept)
-        buttons.rejected.connect(dialog.reject)
-        layout.addWidget(buttons)
-        if dialog.exec() == QDialog.DialogCode.Accepted:
-            value = folder.text()
-            if value != self.override.text():
-                self.update_folder(value)
-                self.changed.emit()
-
-    def browse(self, owner, folder):
-        chosen = QFileDialog.getExistingDirectory(owner, 'KIMng - Choose a destination folder',
-                                                   folder.text() or self.starting_folder or str(Path.home()))
-        if chosen:
-            folder.setText(chosen)

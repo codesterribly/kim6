@@ -98,7 +98,10 @@ class InPlaceAuthorizationTests(unittest.TestCase):
                 for n in range(0, len(image.stdout), 3)]
 
     def assert_rendered(self, result, count=1):
-        renders = [e for e in result.events if e["tool"] == "magick"]
+        renders = [
+            e for e in result.events
+            if e["tool"] == "magick" and e["argv"][:1] != ["identify"]
+        ]
         self.assertEqual(len(renders), count, result.events)
         self.assertEqual([e["status"] for e in renders], [0] * count, renders)
         for event in renders:
@@ -113,11 +116,6 @@ class InPlaceAuthorizationTests(unittest.TestCase):
         self.assertEqual(set(result.outputs), {
             str(expected.relative_to(self.w.root))
         })
-        publications = [e for e in result.events if e["tool"] == "ln"]
-        self.assertEqual(len(publications), 1, result.events)
-        self.assertEqual(publications[0]["status"], 0)
-        self.assertEqual(publications[0]["argv"][:2], ["-T", "--"])
-        self.assertEqual(publications[0]["argv"][-1], str(expected))
         self.assertFalse(any(c["tool"] in ("mv", "cp") for c in result.calls))
         state = self.w.observe(expected)
         self.assertEqual(state.kind, "file")
@@ -285,7 +283,18 @@ class InPlaceAuthorizationTests(unittest.TestCase):
 
     def test_failed_publication_preserves_approved_original_and_cleans_stage(self):
         self.w.approve_overwrite()
-        self.w.respond_to("ln", "-T", {"status": 74})
+        process = self.w.control / "kim_process.py"
+        process_real = self.w.control / "kim_process_real.py"
+        shutil.copyfile(process, process_real)
+        process.write_text(
+            "import errno, os\n"
+            "from kim_process_real import *\n"
+            "import kim_process_real as _real\n"
+            "def _fail_link(*args, **kwargs):\n"
+            "    raise OSError(errno.EIO, 'simulated publication link failure')\n"
+            "_real.os.link = _fail_link\n",
+            encoding="utf-8",
+        )
 
         result = self.dispatch("rotate", "--angle", "90")
 

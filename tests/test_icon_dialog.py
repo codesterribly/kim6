@@ -90,7 +90,7 @@ class IconDialogTests(unittest.TestCase):
     def test_default_review_and_back_preserve_source(self):
         self.ready()
         self.assertEqual(self.dialog.name.text(), 'Artwork-sample')
-        self.assertEqual(self.dialog.destination.override.text(), '')
+        self.assertEqual(self.dialog.destination.entry.text(), '')
         output = self.root / 'Artwork-sample_icons'
         self.assertFalse(output.exists())
         self.dialog.review_button.click()
@@ -246,8 +246,8 @@ class IconDialogTests(unittest.TestCase):
         with patch.object(core, 'preview', wraps=core.preview) as render:
             self.dialog.zip_button.setChecked(True)
             self.dialog.name.setText('Other-icon')
-            self.dialog.destination.update_folder(folder)
-            self.dialog.destination.changed.emit()
+            self.dialog.destination.entry.setText(str(folder))
+            self.dialog.destination.submit()
             self.assertFalse(self.dialog.review_button.isEnabled())
             self.ready()
             self.assertEqual(render.call_count, 0)
@@ -281,8 +281,8 @@ class IconDialogTests(unittest.TestCase):
                 change()
                 self.ready()
                 self.assertEqual(render.call_count, initial)
-            d.destination.update_folder(destination)
-            d.destination.changed.emit()
+            d.destination.entry.setText(str(destination))
+            d.destination.submit()
             self.ready()
             self.assertEqual(render.call_count, initial)
             d.platforms.checks['windows'].setChecked(True)
@@ -450,8 +450,8 @@ class IconDialogTests(unittest.TestCase):
                             for i in range(len(review.inventory.file_items))))
         folder = self.root / 'override'
         folder.mkdir()
-        review.destination.update_folder(folder)
-        review.destination.changed.emit()
+        review.destination.entry.setText(str(folder))
+        review.destination.submit()
         self.assertFalse(review.apply_button.isEnabled())
         self.assertIsNone(review.plan)
         self.wait(review.apply_button.isEnabled)
@@ -460,7 +460,79 @@ class IconDialogTests(unittest.TestCase):
         self.assertEqual(list(folder.iterdir()), [])
         review.back_button.click()
         self.wait(lambda: self.dialog.review_dialog is None)
-        self.assertEqual(self.dialog.destination.override.text(), str(folder))
+        self.assertEqual(self.dialog.destination.entry.text(), str(folder))
+
+    def test_shared_destination_picker_and_invalid_review(self):
+        from unittest.mock import patch
+        from kim_review_ui import DestinationControls
+
+        self.ready()
+        d = self.dialog
+        self.assertIsInstance(d.destination, DestinationControls)
+        self.assertTrue(d.destination.entry.isReadOnly())
+        self.assertTrue(d.destination.output_label.isHidden())
+        self.assertTrue(d.destination.planned.isHidden())
+        self.assertEqual(
+            d.destination.feedback.text(),
+            'Destination: Beside each source',
+        )
+        self.assertEqual(
+            d.destination.planned.text(),
+            str(d.current.plan.destination),
+        )
+        self.assertEqual(
+            d.current.plan.destination.parent,
+            d.current.plan.source.path.parent,
+        )
+
+        d.review_button.click()
+        review = d.review_dialog
+        self.assertIsInstance(review.destination, DestinationControls)
+        self.assertFalse(review.destination.output_label.isHidden())
+        self.assertFalse(review.destination.planned.isHidden())
+        self.assertTrue(review.destination.planned.isReadOnly())
+        original = review.plan.destination
+
+        missing = self.root / 'missing destination'
+        review.destination.entry.setText(str(missing))
+        review.destination.submit()
+        self.assertFalse(review.apply_button.isEnabled())
+        self.assertIsNone(review.plan)
+        self.app.processEvents()
+        self.assertFalse(review.apply_button.isEnabled())
+
+        folder = self.root / 'shared picker destination'
+        folder.mkdir()
+
+        with patch(
+            'kim_review_ui.QFileDialog.getExistingDirectory',
+            return_value=str(folder),
+        ):
+            review.destination.choose.click()
+
+        self.wait(review.apply_button.isEnabled)
+        self.assertEqual(
+            review.plan.destination,
+            folder / original.name,
+        )
+        self.assertEqual(
+            review.destination.planned.text(),
+            str(review.plan.destination),
+        )
+        self.assertEqual(
+            review.destination.entry.text(),
+            str(folder),
+        )
+
+        review.destination.beside.click()
+        self.wait(review.apply_button.isEnabled)
+        self.assertEqual(review.plan.destination, original)
+        self.assertEqual(review.destination.entry.text(), '')
+        self.assertFalse(original.exists())
+        self.assertEqual(list(folder.iterdir()), [])
+
+        review.back_button.click()
+        self.wait(lambda: d.review_dialog is None)
 
     def test_blocked_review_cannot_approve(self):
         from unittest.mock import patch

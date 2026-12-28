@@ -325,6 +325,15 @@ with a read-only selected directory field and native directory
 chooser. Changing that directory requires a newly validated
 composition plan.
 
+Icon Generator uses the shared read-only destination controls
+and native directory chooser, including Beside each source.
+Configuration does not repeat the destination in a separate
+output-path display. Review Changes additionally identifies the
+exact planned folder or ZIP archive in a read-only field.
+
+The destination presentation was accepted on December 28, 2026.
+Logical alias presentation remains a separate qualification item.
+
 ## UI09: Names and collision presentation
 
 - UI09-001 MUST display exact planned names, extensions and
@@ -1589,10 +1598,13 @@ and `Skip` for both Apply to all (prompting once for Custom)
 and per-image mixed batches, along with Original and Planned
 previews and shared destination controls (`Change Destination…`
 adjacent to `Beside each source`, disabled when already
-selected). Rotate, Flip and Flop are manually checked in Dolphin;
-the current action-button layout is preserved even though its
-grouping remains visually awkward. Compression uses inventory-only
-review with encoding settings and size statistics.
+selected). Rotate, Flip and Flop group rotation, mirroring
+and automatic or skipped actions consistently in bulk and per-image
+controls. The inventory gives Original and Planned columns available
+horizontal space while retaining readable action controls and a compact
+Status column. This layout was accepted on December 28, 2026.
+Compression uses inventory-only review with encoding settings and
+size statistics.
 
 Explicitly authorized original-modification workflows remain
 available and distinct for Rename, metadata (`stripmeta` and
@@ -1889,7 +1901,10 @@ percentages. Overall batch accounting advances on terminal
 item results.
 
 Specialized frame and Contact Sheet dialogs retain their
-sampling and preview requirements.
+sampling and preview requirements. Their shared destination
+review lifecycle invalidates Apply when destination input changes.
+Preview completion must not independently restore approval
+while destination validation remains outstanding.
 
 Frame extraction review gives source and output filename columns
 available horizontal space. Time or frame selection, output size,

@@ -13,6 +13,7 @@ class RenameTests(unittest.TestCase):
         self.addCleanup(self.w.close)
         self.source = self.w.jpeg('input/PHOTO 雪.JPG')
         self.w.approve_overwrite()
+        self.w.use_headless_image_reviews()
 
     def clean(self):
         self.assertFalse(list(self.w.root.rglob('.kimng-stage.*')))

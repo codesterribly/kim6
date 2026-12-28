@@ -451,7 +451,7 @@ for name in ('extensionless', 'misleading.jpg'):
     setattr(TransformTests, 'test_real_encoding_' + name.replace('.', '_'), unchanged_encoding_case(name))
 
 
-def test_consistent_but_wrong_right_angle_dimensions_are_rejected(self):
+def _test_consistent_but_wrong_right_angle_dimensions_are_rejected(self):
     before = self.w.observe(self.source)
     self.w.respond('magick', stdout='3 2\n',
                    output_base64=base64.b64encode(self.source.read_bytes()).decode())
@@ -460,7 +460,7 @@ def test_consistent_but_wrong_right_angle_dimensions_are_rejected(self):
     self.assertFalse(any(c['tool'] == 'mv' for c in result.calls))
 
 
-TransformTests.test_consistent_but_wrong_right_angle_dimensions_are_rejected = test_consistent_but_wrong_right_angle_dimensions_are_rejected
+TransformTests.test_consistent_but_wrong_right_angle_dimensions_are_rejected = _test_consistent_but_wrong_right_angle_dimensions_are_rejected
 
 
 def exif_orientation_case(orientation, pixels, dimensions):
@@ -492,7 +492,7 @@ for orientation, pixels, dimensions in (
             exif_orientation_case(orientation, pixels, dimensions))
 
 
-def test_real_optimized_gif_preserves_composited_pixels(self):
+def _test_real_optimized_gif_preserves_composited_pixels(self):
     second = self.fixture('input/second.png', '-fill', 'red', '-draw', 'point 2,1')
     source = self.w.path('input/optimized.gif')
     subprocess.run([shutil.which('magick'), '-delay', '7', str(self.source),
@@ -511,10 +511,10 @@ def test_real_optimized_gif_preserves_composited_pixels(self):
     self.clean()
 
 
-TransformTests.test_real_optimized_gif_preserves_composited_pixels = test_real_optimized_gif_preserves_composited_pixels
+TransformTests.test_real_optimized_gif_preserves_composited_pixels = _test_real_optimized_gif_preserves_composited_pixels
 
 
-def test_interruption_between_items_keeps_completed_replacement(self):
+def _test_interruption_between_items_keeps_completed_replacement(self):
     second = self.w.png('input/second.png')
     before_first = self.w.observe(self.source)
     before_second = self.w.observe(second)
@@ -532,10 +532,10 @@ def test_interruption_between_items_keeps_completed_replacement(self):
     self.clean()
 
 
-TransformTests.test_interruption_between_items_keeps_completed_replacement = test_interruption_between_items_keeps_completed_replacement
+TransformTests.test_interruption_between_items_keeps_completed_replacement = _test_interruption_between_items_keeps_completed_replacement
 
 
-def test_missing_decoded_frame_preserves_original(self):
+def _test_missing_decoded_frame_preserves_original(self):
     source = self.w.path('input/two.gif')
     subprocess.run([shutil.which('magick'), str(self.source), str(self.source), str(source)],
                    check=True, capture_output=True)
@@ -547,10 +547,10 @@ def test_missing_decoded_frame_preserves_original(self):
     self.assertFalse(any(c['tool'] == 'mv' for c in result.calls))
 
 
-TransformTests.test_missing_decoded_frame_preserves_original = test_missing_decoded_frame_preserves_original
+TransformTests.test_missing_decoded_frame_preserves_original = _test_missing_decoded_frame_preserves_original
 
 
-def test_extra_decoded_frame_preserves_original(self):
+def _test_extra_decoded_frame_preserves_original(self):
     source = self.fixture('input/one.gif')
     payload = self.w.path('.control/two.gif')
     subprocess.run([shutil.which('magick'), str(source), str(source), str(payload)],
@@ -562,4 +562,4 @@ def test_extra_decoded_frame_preserves_original(self):
     self.assertFalse(any(c['tool'] == 'mv' for c in result.calls))
 
 
-TransformTests.test_extra_decoded_frame_preserves_original = test_extra_decoded_frame_preserves_original
+TransformTests.test_extra_decoded_frame_preserves_original = _test_extra_decoded_frame_preserves_original

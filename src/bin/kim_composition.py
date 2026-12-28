@@ -4457,39 +4457,10 @@ def render_slideshow(
 
 
 def _slideshow_order(paths):
-    """Preserve the established GNU version-order CLI contract."""
-    import subprocess
+    """Return paths in shared deterministic natural filename order."""
+    from kim_selection import natural_path_key
 
-    records = []
-
-    for path in paths:
-        raw = os.fsencode(path)
-
-        name = os.fsencode(Path(path).name)
-        name = name.replace(b"%", b"%25").replace(b"\t", b"%09")
-
-        records.append(name + b"\t" + raw)
-
-    result = run_observed(
-        ["sort", "-z", "-t", "\t", "-k1,1V", "-k2,2V"],
-        input=b"\0".join(records) + b"\0",
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        env=dict(os.environ, LC_ALL="C"),
-        check=True,
-        timeout=10,
-    )
-
-    ordered = [
-        os.fsdecode(record.split(b"\t", 1)[1])
-        for record in result.stdout.split(b"\0")
-        if record
-    ]
-
-    if len(ordered) != len(paths):
-        raise ValueError("Incomplete slideshow ordering.")
-
-    return ordered
+    return sorted(paths, key=natural_path_key)
 
 
 def _default_slideshow_target(first_source):

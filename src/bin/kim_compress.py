@@ -17,7 +17,7 @@ _kimng_gui_trace_started = execution_trace_origin()
 
 
 from dataclasses import dataclass
-import gettext
+from kim_translation import tr as _shared_tr
 import os
 from pathlib import Path
 import shutil
@@ -69,10 +69,7 @@ class CompressionSettingsOutcome:
 
 
 def _translator():
-    localedir = os.environ.get("TEXTDOMAINDIR") or str(
-        Path(__file__).resolve().parent.parent / "locale"
-    )
-    return gettext.translation("kimng", localedir=localedir, fallback=True).gettext
+    return _shared_tr
 
 
 

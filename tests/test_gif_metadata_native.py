@@ -82,7 +82,7 @@ class GIFDispatcherTests(unittest.TestCase):
     def test_create_preserves_original(self):
         source = self.create_gif(
             "animation.gif",
-            HEADER + LOOP + GCE + IMAGE + b"\x3b",
+            HEADER + LOOP + b"\x21\xfe\x06secret\x00" + GCE + IMAGE + b"\x3b",
         )
         before = self.w.observe(source)
         result = self.w.dispatch(
@@ -94,7 +94,10 @@ class GIFDispatcherTests(unittest.TestCase):
         )
         target = source.with_name("animation_stripped.gif")
         self.assertTrue(target.is_file())
-        self.assertEqual(target.read_bytes(), source.read_bytes())
+        self.assertEqual(
+            target.read_bytes(),
+            HEADER + LOOP + GCE + IMAGE + b"\x3b",
+        )
         self.assertEqual(self.w.observe(source), before)
 
     def test_missing_engine_preserves_original(self):

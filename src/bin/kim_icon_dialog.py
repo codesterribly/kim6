@@ -406,10 +406,12 @@ class ReviewDialog(QDialog):
         layout.addWidget(field('The original image will not be changed.'))
         layout.addWidget(rule())
 
-        self.destination = Destination()
-        self.destination.update_folder(override)
-        self.destination.starting_folder = str(result.plan.source.path.parent)
-        self.destination.changed.connect(self.destination_changed)
+        self.destination = Destination(show_output=True)
+        self.destination.set_current(override)
+        self.destination.initial_folder = str(result.plan.source.path.parent)
+        self.destination.edited.connect(self.destination_edited)
+        self.destination.submitted.connect(self.destination_changed)
+        self.destination.validation_failed.connect(self.invalidate)
         layout.addWidget(self.destination)
         button_row = QHBoxLayout()
         self.back_button = QPushButton('Back')
@@ -534,8 +536,13 @@ class ReviewDialog(QDialog):
         self.inventory.mark_pending()
         self.set_status(message)
 
-    def destination_changed(self):
-        self.parent().destination.update_folder(self.destination.override.text())
+    def destination_edited(self):
+        self.parent().destination_edited()
+        self.invalidate('Updating the reviewed destination…')
+
+    def destination_changed(self, directory):
+        self.destination.set_current(directory)
+        self.parent().destination.set_current(directory)
         self.parent().changed()
 
     @Slot()
@@ -750,7 +757,9 @@ class IconDialog(QDialog):
 
         layout.addWidget(self.output_settings)
         self.destination = Destination()
-        self.destination.changed.connect(self.changed)
+        self.destination.edited.connect(self.destination_edited)
+        self.destination.submitted.connect(self.destination_submitted)
+        self.destination.validation_failed.connect(self.preview_failure)
         layout.addWidget(self.destination)
         button_row = QHBoxLayout()
         self.review_button = QPushButton('Review Changes')
@@ -1127,7 +1136,7 @@ class IconDialog(QDialog):
         self.source_name.setToolTip(str(self.source))
         self.reset_artwork('Inspecting the source image…')
         self.source_button.setText('Change source image…')
-        self.destination.starting_folder = str(self.source.parent)
+        self.destination.initial_folder = str(self.source.parent)
         self.name.setText(portable_name(self.source))
         self.changed()
 
@@ -1155,6 +1164,21 @@ class IconDialog(QDialog):
         reason = (core.svg_export_reason(self.cache.source, settings)
                   if self.cache.source is not None else 'Select and inspect an image to check SVG export.')
         self.platforms.set_svg_options(not reason, reason)
+
+    def destination_edited(self):
+        self.timer.stop()
+        self.prefetch_timer.stop()
+        self.revision += 1
+        self.current = self.pending = None
+        self.queued = False
+        self.review_button.setEnabled(False)
+        self.destination.update_plan(None)
+        if self.active is not None:
+            self.active.requestInterruption()
+
+    def destination_submitted(self, directory):
+        self.destination.set_current(directory)
+        self.changed()
 
     @Slot()
     def changed(self):
@@ -1234,7 +1258,7 @@ class IconDialog(QDialog):
         ):
             return None
 
-        override = self.destination.override.text()
+        override = self.destination.entry.text()
         parent = Path(override) if override else self.source.parent
 
         if not parent.is_absolute():
@@ -1535,7 +1559,7 @@ class IconDialog(QDialog):
             self.current = None
             self.preview_failure(*operation_error(exc), source_lost=True)
             return
-        self.review_dialog = review = ReviewDialog(self, self.current, self.destination.override.text(),
+        self.review_dialog = review = ReviewDialog(self, self.current, self.destination.entry.text(),
                                                    self.review_preferences)
         review.finished.connect(self.review_finished)
         review.open()

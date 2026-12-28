@@ -3520,22 +3520,9 @@ class SlideshowDialog(OrderedImageDialog):
             self.update_controls
         )
 
-        def natural(path):
-            return [
-                (
-                    0, int(part)
-                )
-                if part.isdigit()
-                else (
-                    1, part.casefold()
-                )
-                for part in re.split(
-                    r'(\d+)',
-                    Path(path).name,
-                )
-            ]
+        from kim_selection import natural_path_key
 
-        self.ordered.add_initial_paths(sorted(paths, key=natural))
+        self.ordered.add_initial_paths(sorted(paths, key=natural_path_key))
 
         if output:
             self.output.setText(output)

@@ -40,10 +40,7 @@ def preferred_units(preference=None):
 def persist_units(value):
     if value not in ('system', 'imperial', 'metric'):
         raise ValueError('Choose System or the alternative measurement system.')
-    path = config_path()
-    settings = load_settings(path)
-    settings['KIM_LOCATION_UNITS'] = value
-    save_settings(path, settings)
+    save_settings(config_path(), {'KIM_LOCATION_UNITS': value}, merge=True)
 
 
 def altitude_to_metres(value, units):

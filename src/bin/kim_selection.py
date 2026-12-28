@@ -1,11 +1,43 @@
 """Protected, order-preserving selection inspection for image-only actions."""
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
 
 from kim_process import checkpoint, open_inspection_fd, run_process, trace_span
+
+
+_NATURAL_TOKEN = re.compile(r"([0-9]+)")
+
+
+def natural_text_key(text):
+    """Return a deterministic natural-order key for a filename or label.
+
+    Uses ASCII digit runs so Unicode superscripts/fractions never crash int().
+    Equal numeric values tie-break by shorter leading-zero length, and equal
+    casefolded text tie-breaks deterministically by the raw text.
+    """
+    value = str(text)
+    tokens = tuple(
+        (0, int(part), len(part))
+        if part.isascii() and part.isdigit()
+        else (1, part.casefold())
+        for part in _NATURAL_TOKEN.split(value)
+        if part
+    )
+    return (tokens, value)
+
+
+def natural_path_key(path):
+    """Return a deterministic natural-order key for a filesystem path.
+
+    Orders primarily by natural basename, then by natural full path so
+    identical basenames in different directories stay deterministic.
+    """
+    raw = os.fspath(path)
+    return (natural_text_key(os.path.basename(raw)), natural_text_key(raw))
 
 
 def pdf_descriptor(fd):

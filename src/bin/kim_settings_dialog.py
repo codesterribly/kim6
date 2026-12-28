@@ -39,7 +39,7 @@ from kim_settings_file import (
     default_settings, normalized_quality, validated_setting,
     settings_schema, settings_from_entries, load_settings,
     settings_file_identity, settings_snapshot, prepare_settings_file,
-    settings_lock, save_settings,
+    publish_settings_file, settings_lock, save_settings, validate_pending_settings,
     system_location_units, location_unit_choices, location_unit_selection,
 )
 from kim_diagnostics import (
@@ -72,8 +72,6 @@ from PySide6.QtWidgets import (
     QFileDialog, QInputDialog, QTreeWidget, QTreeWidgetItem,
     QHeaderView, QAbstractItemView,
 )
-
-AFFIX_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,31}\Z")
 
 
 from kim_metadata_profiles import (
@@ -170,29 +168,6 @@ def affix_preference_labels():
         tr("{description} filename label").format(description=description)
         for tag, description, _extension, _separator in AFFIX_ITEMS
     }
-
-
-def validate_pending_settings(settings):
-    if set(settings) != set(DEFAULTS):
-        raise ValueError(tr("Incomplete or unexpected Settings inventory."))
-
-    result = {}
-
-    for key, value in settings.items():
-        normalized = validated_setting(key, value)
-
-        if normalized is None:
-            raise ValueError(tr("Invalid preference: {key}").format(key=key))
-
-        result[key] = normalized
-
-    if (
-        result[DESTINATION_MODE_KEY] == "preferred"
-        and not result[DESTINATION_FOLDER_KEY]
-    ):
-        raise ValueError(tr("Choose a preferred destination folder."))
-
-    return result
 
 
 def metadata_store_snapshot(preferences):
@@ -7015,7 +6990,7 @@ def create_dialog(about_path, path=None, metadata_preferences=None, *, metadata_
             preview, extension, separator, tag = affix_previews[key]
             value = widget.text()
 
-            if not AFFIX_PATTERN.fullmatch(value):
+            if validated_setting(key, value) is None:
                 preview.setText(
                     tr("Invalid label: use 1–32 letters, digits, _ or -")
                 )
@@ -9332,12 +9307,10 @@ def create_dialog(about_path, path=None, metadata_preferences=None, *, metadata_
             if general_changed:
                 stage = "publish general preferences"
 
-                if settings_snapshot(path) != original_file:
-                    raise ValueError(
-                        tr("General preferences changed before publication.")
-                    )
-
-                os.replace(temporary, path)
+                publish_settings_file(
+                    path, temporary, original_file,
+                    changed_message=tr("General preferences changed before publication."),
+                )
                 general_written = True
 
                 # Reconcile the original state immediately after

@@ -48,7 +48,8 @@ def frame_review(records, destination, contact_config=None, *,
         install_gui_trace(app, _kimng_gui_trace_started)
     dialog = QDialog()
     from kim_review_ui import (
-        DestinationControls, review_title, review_buttons,
+        DestinationControls, DestinationReviewLifecycle,
+        review_title, review_buttons,
     )
 
     dialog.setWindowTitle(review_title(
@@ -303,10 +304,6 @@ def frame_review(records, destination, contact_config=None, *,
     )
     layout.addWidget(destination_controls)
 
-    destination_controls.entry.editingFinished.connect(
-        destination_controls.submit
-    )
-
     navigation = QHBoxLayout()
     outcome = None
 
@@ -332,45 +329,58 @@ def frame_review(records, destination, contact_config=None, *,
         if first_ready >= 0:
             table.selectRow(first_ready)
 
+    def request_change(kind, directory):
+        nonlocal outcome
+        outcome = (kind, directory)
+        dialog.reject()
+
+    destination_valid = True
+
     def update_apply(*_):
         apply_button.setEnabled(
             ready > 0
             and preview_ready
+            and destination_valid
             and destination_controls.entry.text() == destination
         )
+
+    def invalidate_destination():
+        nonlocal destination_valid
+        destination_valid = False
+        update_apply()
+
+    def restore_destination():
+        nonlocal destination_valid
+        destination_valid = True
+        update_apply()
+        return True
 
     def preview_changed(value):
         nonlocal preview_ready
         preview_ready = value
         update_apply()
 
+    def replan_destination(directory):
+        if directory != destination:
+            request_change("destination", directory)
+
+    destination_lifecycle = DestinationReviewLifecycle(
+        destination_controls,
+        dialog,
+        invalidate=invalidate_destination,
+        replan=replan_destination,
+        unchanged=restore_destination,
+    )
+    destination_controls.entry.editingFinished.connect(
+        destination_lifecycle.submit
+    )
+
     if contact_preview is not None:
         contact_preview.changed.connect(preview_changed)
         table.itemSelectionChanged.connect(update_contact_preview)
         update_contact_preview()
 
-    destination_controls.edited.connect(update_apply)
-    destination_controls.validation_failed.connect(
-        lambda *_: apply_button.setEnabled(False)
-    )
-
     update_apply()
-
-    def request_change(kind, directory):
-        nonlocal outcome
-        outcome = (kind, directory)
-        dialog.reject()
-
-    def destination_submitted(directory):
-        if directory == destination:
-            destination_controls.set_current(directory)
-            update_apply()
-        else:
-            request_change("destination", directory)
-
-    destination_controls.submitted.connect(
-        destination_submitted
-    )
 
     dialog.resize(
         1130,

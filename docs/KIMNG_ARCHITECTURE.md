@@ -1750,6 +1750,27 @@ Desktop MIME relevance does not establish actual format
 eligibility. Native applications remain responsible for
 protected selection qualification and meaningful diagnostics.
 
+### Shared configuration and action defaults
+
+kim_settings_file owns general-preference validation,
+locked persistence and snapshot-checked atomic publication.
+Benign location-unit and online-map preference updates merge
+under the configuration lock, preserving unrelated settings
+and unknown entries. Partial updates do not authorize changes
+to output policy or other protected preferences.
+
+Settings presentation retains multi-store checkpoint orchestration.
+Remaining configuration ownership consolidation is tracked in
+the development backlog.
+
+kim_compress_core owns the shared Recommended and Maximum
+compression preset definitions consumed by CLI parsing and
+native settings. Convert/Compress dispatch regression coverage
+binds desktop action identifiers, ordering and arguments.
+
+Compression translation initialization reuses kim_translation
+and its existing catalog cache.
+
 ### Shared processing and publication
 
 kim_process owns protected source identity, descriptor access,
@@ -1983,6 +2004,16 @@ Apply authority.
 
 Retain specialized planning and exact publication guards
 where operation contracts differ.
+
+Set Dates and video frame and Contact Sheet reviews reuse
+DestinationReviewLifecycle. Destination validity and asynchronous
+preview readiness remain separate approval conditions.
+
+Icon Generator reuses DestinationControls in configuration and
+review while retaining its specialized asynchronous bundle planner
+and protected publisher. Destination changes reuse compatible
+prepared artwork. The exact reviewed folder or archive remains
+part of the approved bundle plan.
 
 ### Shared progress and completion
 
@@ -2275,6 +2306,11 @@ not destination-entry identity.
 Subsequent admission revalidates relevant existing
 identities. Duplicate-only additions do not require
 full membership refresh.
+
+Initial natural filename ordering reuses natural_text_key and
+natural_path_key in kim_selection.py. Creation inventories and
+composition execution share this ordering implementation without
+launching an external sorting process.
 
 Composition order remains independent of presentation
 sorting and filtering.

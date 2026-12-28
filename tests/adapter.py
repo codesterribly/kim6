@@ -1723,6 +1723,43 @@ def real_compression(executable, args):
 
 
 def real_stripmeta(executable, args):
+    inspection_prefix = [
+        "-j", "-a", "-u", "-G0:1:2:4", "-D", "-struct",
+        "-charset", "filename=UTF8",
+    ]
+    selective_inspection = [
+        "-j", "-a", "-G1:4", "-struct",
+        "-FileType", "-EXIF:all", "-IPTC:all", "-XMP:all",
+        "-Comment", "-ICC_Profile:ProfileDescription",
+        "-ICC_Profile:ProfileFileSignature",
+        "-Error", "-Warning", "--", "-",
+    ]
+    full_inspection = inspection_prefix + [
+        "-all:all", "-XMP:*", "--", "-",
+    ]
+    numeric_inspection = inspection_prefix + [
+        "-n", "-all:all", "-XMP:*", "--", "-",
+    ]
+    icc_inspection = [
+        "-j", "-a", "-G1:4", "-struct",
+        "-b", "-ICC_Profile", "-Error", "-Warning",
+        "--", "-",
+    ]
+    if args in (
+        selective_inspection,
+        full_inspection,
+        numeric_inspection,
+        icc_inspection,
+    ):
+        payload = sys.stdin.buffer.read(8388609)
+        if len(payload) > 8388608:
+            raise ValueError("stripmeta inspection exceeds bounded input")
+        return subprocess.run(
+            [executable, *args],
+            input=payload,
+            timeout=10,
+            env=dict(os.environ, PATH=os.defpath),
+        ).returncode
     if (len(args) != 9 or args[0:2] != ["-all=", "-tagsfromfile"]
             or args[3:6] != ["-icc_profile", "-Orientation", "-o"]
             or args[7] != "--" or args[2] != args[8]):

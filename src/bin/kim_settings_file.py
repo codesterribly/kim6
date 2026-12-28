@@ -738,29 +738,66 @@ def settings_lock(path):
     return _SettingsFileLock(fd)
 
 
-def save_settings(path, settings):
-    """Atomically validate, lock, verify, and persist KIMng Settings without Qt."""
+def _validated_settings(settings, *, partial=False):
+    """Normalize a complete settings inventory or an explicit update."""
+    from kim_translation import tr
+
+    keys = set(default_settings())
+    if not (set(settings) <= keys if partial else set(settings) == keys):
+        raise ValueError(tr("Incomplete or unexpected Settings inventory."))
+
+    result = {}
+    for key, value in settings.items():
+        normalized = validated_setting(key, value)
+        if normalized is None:
+            raise ValueError(tr("Invalid preference: {key}").format(key=key))
+        result[key] = normalized
+    return result
+
+
+def validate_pending_settings(settings):
+    """Validate the complete Settings draft, including dependent choices."""
+    from kim_destination import DESTINATION_FOLDER_KEY, DESTINATION_MODE_KEY
+    from kim_translation import tr
+
+    result = _validated_settings(settings)
+    if (result[DESTINATION_MODE_KEY] == "preferred"
+            and not result[DESTINATION_FOLDER_KEY]):
+        raise ValueError(tr("Choose a preferred destination folder."))
+    return result
+
+
+def publish_settings_file(path, temporary, expected_snapshot, *,
+                          changed_message="Settings changed during saving. Reopen Settings."):
+    """Publish a prepared Settings file while its caller holds the write lock."""
+    if settings_snapshot(path) != expected_snapshot:
+        raise ValueError(changed_message)
+    os.replace(temporary, path)
+
+
+def save_settings(path, settings, *, merge=False):
+    """Persist complete settings or merge a benign preference update under the lock."""
     from pathlib import Path
 
     path = Path(path)
-    defaults = default_settings()
-    if set(settings) != set(defaults):
-        raise ValueError("Incomplete Settings inventory.")
-
-    for key, value in settings.items():
-        if validated_setting(key, value) is None:
-            raise ValueError(f"Invalid preference: {key}")
+    if merge:
+        if not set(settings) <= {
+            "KIM_LOCATION_UNITS",
+            "KIM_LOCATION_ONLINE_MAPS",
+        }:
+            raise ValueError("Only benign location preferences may be merged.")
+        settings = _validated_settings(settings, partial=True)
+    else:
+        settings = validate_pending_settings(settings)
 
     lock = settings_lock(path)
     temporary = None
     try:
         snapshot = settings_snapshot(path)
+        if merge:
+            settings = settings_from_entries(snapshot[1]) | settings
         temporary = prepare_settings_file(path, settings, snapshot[1])
-        if settings_snapshot(path) != snapshot:
-            raise ValueError(
-                "Settings changed during saving. Reopen Settings."
-            )
-        os.replace(temporary, path)
+        publish_settings_file(path, temporary, snapshot)
     finally:
         if temporary is not None:
             temporary.unlink(missing_ok=True)

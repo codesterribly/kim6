@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from contextlib import ExitStack
 from dataclasses import dataclass, field, replace
-import gettext
+from kim_translation import tr as _shared_tr
 import os
 from pathlib import Path
 import re
@@ -45,12 +45,14 @@ from kim_image_encoding import verify_encoded_still_image
 SUPPORTED_FORMATS = ("JPEG", "PNG", "WEBP", "AVIF", "JXL")
 from kim_selection import pdf_descriptor
 
+# Named prefills for CLI requests and the editable Compression Settings.
+# Values are the lossy quality and PNG compression level, respectively.
+COMPRESSION_PRESETS = {"recommended": (85, 6), "maximum": (70, 9)}
+_PRESET_FLAGS = {f"--{name}": name for name in COMPRESSION_PRESETS}
+
 
 def _translator() -> Callable[[str], str]:
-    localedir = os.environ.get("TEXTDOMAINDIR") or str(
-        Path(__file__).resolve().parent.parent / "locale"
-    )
-    return gettext.translation("kimng", localedir=localedir, fallback=True).gettext
+    return _shared_tr
 
 
 @dataclass(frozen=True)
@@ -157,14 +159,11 @@ def parse_compress_args(argv: list[str] | tuple[str, ...]) -> CompressionRequest
         index = 0
         while index < len(args):
             token = args[index]
-            if token == "--recommended":
-                preset = "recommended"
+            if token in _PRESET_FLAGS:
+                preset = _PRESET_FLAGS[token]
                 index += 1
             elif token == "--interactive":
                 interactive = True
-                index += 1
-            elif token == "--maximum":
-                preset = "maximum"
                 index += 1
             elif token == "--quality":
                 if index + 1 >= len(args):
@@ -213,13 +212,10 @@ def parse_compress_args(argv: list[str] | tuple[str, ...]) -> CompressionRequest
         raise ValueError("compress: --interactive requires --recommended, --maximum or --custom")
 
     preset_label = ""
-    if preset == "maximum":
-        quality_raw = "70"
-        png_level = 9
-        preset_label = tr("Maximum")
-    elif preset == "recommended":
-        quality_raw = "85"
-        preset_label = tr("Recommended")
+    if preset in COMPRESSION_PRESETS:
+        quality, png_level = COMPRESSION_PRESETS[preset]
+        quality_raw = str(quality)
+        preset_label = tr("Maximum") if preset == "maximum" else tr("Recommended")
     elif preset == "custom":
         preset_label = tr("Custom")
 

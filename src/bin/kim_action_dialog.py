@@ -386,7 +386,6 @@ class ActionDialog(QDialog):
     def __init__(self, kind, files=(), parent=None, policy='create', preset='custom',
                  resume_options=None, frame_cache=None):
         super().__init__(parent); self.policy=policy; self.kind=kind; self.files=list(files); self.values=[]; self.fields={}
-        self.compression_preset=preset
         self._compression_resume_options=resume_options
         self.frame_cache = frame_cache
         if kind == 'compress' and not self.files:
@@ -860,7 +859,12 @@ class ActionDialog(QDialog):
             )
 
         elif kind=='compress':
-            base_quality=70 if preset=='maximum' else 85
+            from kim_compress_core import COMPRESSION_PRESETS
+
+            self.compression_defaults = COMPRESSION_PRESETS.get(
+                preset, COMPRESSION_PRESETS['recommended']
+            )
+            base_quality, base_png = self.compression_defaults
 
             # Native KDE/Qt tabs for the formats represented in
             # this compression batch. Preserve the existing selector
@@ -935,9 +939,7 @@ class ActionDialog(QDialog):
 
                 if codec == 'PNG':
                     control.setRange(0, 9)
-                    control.setValue(
-                        9 if preset == 'maximum' else 6
-                    )
+                    control.setValue(base_png)
                 else:
                     control.setRange(1, 100)
                     control.setValue(base_quality)
@@ -2758,7 +2760,7 @@ class ActionDialog(QDialog):
                     self.form.invalidate()
                     self.layout.invalidate()
                     self.layout.activate()
-                baseline_q,baseline_png=(70,9) if self.compression_preset=='maximum' else (85,6)
+                baseline_q, baseline_png = self.compression_defaults
                 adjusted=(jxl_mode != 'auto' or webp_mode != 'auto' or any(counts[kind] and self.fields[key].value()!=baseline_q
                     for kind,key in (('JPEG','jpeg_quality'),('WEBP','webp_quality'),
                                      ('AVIF','avif_quality')))
@@ -2994,7 +2996,10 @@ def _shared_transform_validate_destination(self):
     from kim_destination import validate_shared_directory
 
     try:
-        return validate_shared_directory(self.destination_entry.text().strip()), None
+        return validate_shared_directory(
+            self.destination_entry.text().strip(),
+            preserve_alias=True,
+        ), None
     except ValueError as error:
         return None, str(error)
 

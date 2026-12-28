@@ -252,6 +252,26 @@ class MetadataSettingsTests(unittest.TestCase):
         )
         self.tabs.setCurrentIndex(index)
 
+    def test_location_unit_save_preserves_competing_policy(self):
+        import kim_location_ui
+        import kim_settings_file
+
+        lock = kim_settings_file.settings_lock
+
+        def save_policy_before_lock(path):
+            path.write_text("KIM_POLICY=overwrite\nKIM_POLICY_LOCKED=yes\n")
+            return lock(path)
+
+        self.path.write_text("KIM_POLICY=create\n")
+        with patch.object(kim_location_ui, "config_path", return_value=self.path), \
+             patch.object(kim_settings_file, "settings_lock", side_effect=save_policy_before_lock):
+            kim_location_ui.persist_units("metric")
+
+        values = kim_settings_file.load_settings(self.path)
+        self.assertEqual(values["KIM_LOCATION_UNITS"], "metric")
+        self.assertEqual(values["KIM_POLICY"], "overwrite")
+        self.assertEqual(values["KIM_POLICY_LOCKED"], "yes")
+
     def test_location_restore_defaults_resets_legacy_location_units(self):
         settings.save_settings(self.path, {
             **settings.DEFAULTS,

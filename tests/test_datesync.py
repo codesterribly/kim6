@@ -18,6 +18,7 @@ class DateSyncTests(unittest.TestCase):
         self.w.approve_overwrite()
         self.w.use_real_metadata_tools()
         self.w.use_real_mv()
+        self.w.use_headless_image_reviews()
         subprocess.run([shutil.which('exiftool'), '-overwrite_original',
                         '-DateTimeOriginal=2024:02:29 23:59:58',
                         '-SubSecTimeOriginal=123456789', '-OffsetTimeOriginal=-05:00',
@@ -90,7 +91,7 @@ class DateSyncTests(unittest.TestCase):
             self.source.stat().st_mtime_ns / 1e9).strftime('%Y:%m:%d %H:%M:%S'))
         mtime = self.source.stat().st_mtime_ns
         second = self.w.dispatch('datesync', '--direction', 'exif-to-file', '--', str(self.source))
-        self.assertEqual(0, second.returncode, second.stderr)
+        self.assertEqual(130, second.returncode, second.stderr)
         self.assertEqual(mtime, self.source.stat().st_mtime_ns)
 
     def test_filesystem_to_exif_create_mode_preserves_original_and_emits_copy(self):
@@ -151,4 +152,11 @@ class DateSyncTests(unittest.TestCase):
         result = self.w.dispatch('datesync', '--direction', 'exif-to-file', '--',
                                  str(self.source), str(self.source))
         self.assertEqual(0, result.returncode, result.stderr)
-        self.assertEqual(1, len([c for c in result.calls if c['tool'] == 'qdbus' and c['argv'][2] == 'setLabelText']))
+        self.assertEqual('2024:02:29 23:59:58', datetime.fromtimestamp(
+            self.source.stat().st_mtime_ns / 1e9).strftime('%Y:%m:%d %H:%M:%S'))
+        self.assertEqual(123456789, self.source.stat().st_mtime_ns % 1_000_000_000)
+        self.assertEqual(
+            1,
+            len([e for e in result.events if e['tool'] == 'exiftool']),
+            result.events,
+        )

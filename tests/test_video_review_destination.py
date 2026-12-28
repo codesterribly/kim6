@@ -120,6 +120,40 @@ class VideoReviewDestinationTests(unittest.TestCase):
                 preview.changed.emit(True)
                 test.assertTrue(button.isEnabled())
 
+                controls = self.findChild(DestinationControls)
+                original = controls.entry.text()
+                missing = str(Path(records[0][0]).parent / "missing")
+
+                # An invalid destination must remain unapproved.
+                controls.entry.setText(missing)
+                controls.submit()
+                test.assertFalse(button.isEnabled())
+
+                # Returning to the original text is not validation.
+                controls.entry.setText(original)
+                preview.changed.emit(True)
+                test.assertFalse(
+                    button.isEnabled(),
+                    "Preview completion bypassed destination validation",
+                )
+
+                # Successful validation must restore approval.
+                controls.submit()
+                test.assertTrue(button.isEnabled())
+
+                # Destination validation can succeed before preview delivery.
+                preview.changed.emit(False)
+                controls.entry.setText(missing)
+                controls.entry.setText(original)
+                controls.submit()
+                test.assertFalse(button.isEnabled())
+
+                preview.changed.emit(True)
+                test.assertTrue(
+                    button.isEnabled(),
+                    "Validated destination remained blocked after preview",
+                )
+
                 button.click()
                 return self.result()
 

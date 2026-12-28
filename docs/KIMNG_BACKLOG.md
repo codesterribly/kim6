@@ -1,6 +1,6 @@
 # KIMng development backlog
 
-Last reconciled: December 27, 2026
+Last reconciled: December 28, 2026
 
 ## Scope
 
@@ -35,10 +35,21 @@ does not authorize implementation, commits or pushes.
 - **KDE-001**: Investigate large-selection invocation latency if it
   remains reproducible.
 
+### Outstanding regression maintenance
+
+- **HDR compression**: Reconcile two historical compression test failures
+  against the current qualified Partial preservation policy. Verify actual
+  disclosures and output preservation before changing assertions.
+- **Rename**: Modernize remaining interactive regression drivers and
+  obsolete Bash publication mocks without weakening safety assertions.
+- **CLI tracing**: Complete native seven-workflow timing qualification.
+
 ## 3. Shared architecture and infrastructure
 
 ### REVIEW-01 / ARCH-08: Shared review lifecycle
-- Consolidate compatible destination controls, replanning and review wiring.
+- Consolidate remaining demonstrated destination and review duplication.
+- Preserve the shared lifecycle used by Set Dates and video frame
+  and Contact Sheet reviews, and shared Icon destination controls.
 - Share warning grouping, incremental eligibility counts and navigation.
 - Preserve specialized previews, validation and exact approved publication.
 
@@ -48,12 +59,14 @@ does not authorize implementation, commits or pushes.
 - Remove GUI dependencies from foundational helpers where justified.
 
 ### ACTION-01: Action definitions
-- Reduce demonstrated duplication between CLI and desktop action definitions.
-- Start with Convert/Compress.
+- Extend consolidation beyond the shared compression preset definitions
+  and qualified Convert/Compress dispatch contracts.
+- Reconcile remaining CLI and desktop action inventories.
 - Preserve desktop IDs, ordering, icons, translations and dispatch arguments.
 
 ### ARCH-05A / ARCH-09: Configuration ownership
-- Separate configuration policy and persistence from Settings presentation.
+- Reconcile remaining QSettings ownership and multi-store checkpoint
+  orchestration with the shared headless configuration services.
 - Preserve defaults, validation, locking, atomic writes, unknown keys,
   environment overrides, backup/restore and concurrent-change detection.
 
@@ -62,14 +75,10 @@ does not authorize implementation, commits or pushes.
 - Reuse foundational image inspection and identity services.
 - Keep operation-specific eligibility separate.
 
-### ARCH-10 / PY-VIDEO-01: Startup diagnostics
-- Consolidate compatible startup checks, translation initialization and
-  parented error reporting.
-- Keep ordinary Dolphin startup lightweight.
+### Directory presentation
 
-### ARCH-13: Directory aliases
-- Resolve demonstrated logical-directory presentation inconsistencies.
-- Preserve physical collision checks and reviewed directory bindings.
+- Qualify logical directory alias presentation in Icon Generator.
+  Retain canonical destination binding and publication safety.
 
 ### Module boundaries
 - Split oversized modules along established responsibilities where this
@@ -82,17 +91,13 @@ does not authorize implementation, commits or pushes.
 - PY-WORKER-01: Consolidate compatible bounded worker scheduling.
 - CREATE-06 / GUI01: Address demonstrated large-inventory responsiveness
   and incremental presentation gaps.
-- PY-SORT-01: Resolve demonstrated natural-sort inconsistencies.
 
 Use existing execution tracing. Preserve required verification.
 
 ## 4. UI and accessibility
 
-- Transform dialog: Improve visual grouping of the eight action buttons.
 - Shared review: Consistent status, warning grouping, destination controls,
   keyboard navigation and responsive geometry.
-- Set Dates and Video Contact Sheet: Resolve remaining confirmed
-  inconsistencies with shared destination and review behavior.
 - Accessibility: Qualify accessible names, focus order, scaling,
   keyboard-only operation and screen-reader descriptions.
 - Geographic publishing: Complete outstanding cross-publication visual

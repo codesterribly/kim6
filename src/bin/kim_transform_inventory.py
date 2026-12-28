@@ -8,7 +8,7 @@ from PySide6.QtCore import (
 )
 from PySide6.QtGui import QColor, QIcon, QPainter, QPen, QPixmap, QTransform
 from PySide6.QtWidgets import (
-    QAbstractItemView, QDialog, QDialogButtonBox, QHBoxLayout, QHeaderView,
+    QAbstractItemView, QDialog, QDialogButtonBox, QFrame, QHBoxLayout, QHeaderView,
     QInputDialog, QLabel, QMenu, QPushButton, QStyle, QStyledItemDelegate,
     QStyleOptionButton, QTableView, QVBoxLayout,
 )
@@ -137,6 +137,11 @@ class VirtualTransformSettings:
         toolbar.addWidget(QLabel("Apply to all:"))
         for choice in self.CHOICES:
             caption, mode = choice[:2]
+            if mode in ("flip", "SKIP"):
+                separator = QFrame(self)
+                separator.setFrameShape(QFrame.VLine)
+                separator.setFrameShadow(QFrame.Sunken)
+                toolbar.addWidget(separator)
             tooltip = choice[2] if len(choice) > 2 else caption
             button = QPushButton(caption)
             button.setToolTip(tooltip)
@@ -164,14 +169,14 @@ class VirtualTransformSettings:
 
         header = self.table.horizontalHeader()
         header.setStretchLastSection(False)
-        for column in (0, 2, 3, 4):
-            header.setSectionResizeMode(column, QHeaderView.Fixed)
+        for column in (0, 3):
+            header.setSectionResizeMode(column, QHeaderView.Stretch)
         header.setSectionResizeMode(1, QHeaderView.Interactive)
+        for column in (2, 4):
+            header.setSectionResizeMode(column, QHeaderView.Fixed)
 
         self.table.setColumnWidth(1, 240)
-        self.table.setColumnWidth(0, 168)
         self.table.setColumnWidth(2, self.row_delegate.action_width() + 4)
-        self.table.setColumnWidth(3, 168)
         self.table.setColumnWidth(4, 95)
         # Keep each preview beside its action controls.
         header.moveSection(header.visualIndex(1), 0)
@@ -637,17 +642,29 @@ class TransformRowDelegate(QStyledItemDelegate):
         return self.columns * self.button_width + (self.columns + 1) * self.gap
 
     def buttons(self, rect):
-        choices = self.owner.CHOICES
+        by_mode = {choice[1]: choice for choice in self.owner.CHOICES}
+        choices = [
+            by_mode[mode] for mode in
+            ("270", "90", "180", "custom", "flip", "flop", "EXIF", "SKIP")
+        ]
         columns = self.columns
         lines = (len(choices) + columns - 1) // columns
-        total = lines * self.button_height + (lines - 1) * self.gap
+        group_gap = min(6, max(
+            0, (rect.height() - lines * self.button_height
+                - (lines - 1) * self.gap) // 2,
+        ))
+        total = (
+            lines * self.button_height + (lines - 1) * self.gap
+            + 2 * group_gap
+        )
         top = rect.y() + max(0, (rect.height() - total) // 2)
         left = rect.x() + max(0, (rect.width() - self.action_width()) // 2)
 
         for i, (caption, mode, *_) in enumerate(choices):
             yield caption, mode, QRect(
                 left + self.gap + (i % columns) * (self.button_width + self.gap),
-                top + (i // columns) * (self.button_height + self.gap),
+                top + (i // columns) * (self.button_height + self.gap)
+                + max(0, i // columns - 1) * group_gap,
                 self.button_width,
                 self.button_height,
             )

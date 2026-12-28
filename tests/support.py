@@ -181,6 +181,7 @@ class Workspace:
     def approve_overwrite(self):
         """Simulate explicit approval of both KDialog stages in tests."""
         self.env["KIM_POLICY"] = "prompt"
+        self.env["KIM_TEST_POLICY_CHOICE"] = "overwrite"
         self.respond_to(
             "kdialog", "Create new files (recommended; originals untouched)",
             {"stdout": "review\n"},
@@ -678,6 +679,131 @@ class Workspace:
                 "_ui.ActionDialog.exec = _action_exec\n"
                 "_ui.TransformBatchDialog.exec = _batch_exec(_orig_transform_exec)\n"
                 "_ui.RotateReviewDialog.exec = _rev_exec\n",
+                encoding="utf-8",
+            )
+
+        review_ui = self.control / "kim_review_ui.py"
+        review_ui_real = self.control / "kim_review_ui_real.py"
+        if review_ui.exists() and not review_ui_real.exists():
+            shutil.copyfile(review_ui, review_ui_real)
+            review_ui.write_text(
+                "import os\n"
+                "from PySide6.QtCore import QTimer\n"
+                "from PySide6.QtWidgets import QApplication, QDialog, QDialogButtonBox\n"
+                "from kim_review_ui_real import *\n"
+                "import kim_review_ui_real as _ui\n"
+                "_orig_choose_output_policy = _ui.choose_output_policy\n"
+                "def choose_output_policy(*args, **kwargs):\n"
+                "    want = os.environ.get('KIM_TEST_POLICY_CHOICE', 'create')\n"
+                "    if os.environ.get('KIM_POLICY') == 'create':\n"
+                "        want = 'create'\n"
+                "    timer = QTimer()\n"
+                "    def _step():\n"
+                "        dlg = QApplication.activeModalWidget()\n"
+                "        if not isinstance(dlg, QDialog):\n"
+                "            return\n"
+                "        choice = dlg.findChild(_ui.OutputPolicyChoice)\n"
+                "        if choice is None:\n"
+                "            return\n"
+                "        choice.set_value(want if want in ('create', 'overwrite') else 'create')\n"
+                "        box = dlg.findChild(QDialogButtonBox)\n"
+                "        ok = box.button(QDialogButtonBox.Ok) if box is not None else None\n"
+                "        if ok is not None and ok.isEnabled():\n"
+                "            timer.stop()\n"
+                "            ok.click()\n"
+                "    timer.timeout.connect(_step)\n"
+                "    timer.start(10)\n"
+                "    try:\n"
+                "        return _orig_choose_output_policy(*args, **kwargs)\n"
+                "    finally:\n"
+                "        timer.stop()\n"
+                "_ui.choose_output_policy = choose_output_policy\n",
+                encoding="utf-8",
+            )
+
+        date_dialog = self.control / "kim_date_dialog.py"
+        date_dialog_real = self.control / "kim_date_dialog_real.py"
+        if date_dialog.exists() and not date_dialog_real.exists():
+            shutil.copyfile(date_dialog, date_dialog_real)
+            date_dialog.write_text(
+                "import os\n"
+                "from PySide6.QtCore import QTimer\n"
+                "from PySide6.QtWidgets import QApplication, QMessageBox\n"
+                "from kim_date_dialog_real import *\n"
+                "import kim_date_dialog_real as _dd\n"
+                "_orig_date_exec = _dd.PhotoDateDialog.exec\n"
+                "def _confirm_overwrite():\n"
+                "    if os.environ.get('KIM_TEST_POLICY_CHOICE') != 'overwrite' or os.environ.get('KIM_POLICY') == 'create':\n"
+                "        return\n"
+                "    dlg = QApplication.activeModalWidget()\n"
+                "    if isinstance(dlg, QMessageBox) and dlg.windowTitle() == 'Confirm updating originals':\n"
+                "        yes = dlg.button(QMessageBox.Yes)\n"
+                "        if yes is not None:\n"
+                "            yes.click()\n"
+                "def _date_exec(self):\n"
+                "    confirm_timer = QTimer(self)\n"
+                "    confirm_timer.timeout.connect(_confirm_overwrite)\n"
+                "    step_timer = QTimer(self)\n"
+                "    deadline = QTimer(self)\n"
+                "    deadline.setSingleShot(True)\n"
+                "    deadline.timeout.connect(self.reject)\n"
+                "    def _step():\n"
+                "        if getattr(self, 'worker', None) is not None or getattr(self, 'pending', False):\n"
+                "            return\n"
+                "        step_timer.stop()\n"
+                "        if self.apply.isEnabled():\n"
+                "            self.apply.click()\n"
+                "        if self.isVisible():\n"
+                "            self.reject()\n"
+                "    step_timer.timeout.connect(_step)\n"
+                "    confirm_timer.start(10)\n"
+                "    step_timer.start(15)\n"
+                "    deadline.start(15000)\n"
+                "    try:\n"
+                "        return _orig_date_exec(self)\n"
+                "    finally:\n"
+                "        confirm_timer.stop()\n"
+                "        step_timer.stop()\n"
+                "        deadline.stop()\n"
+                "        confirm_timer.deleteLater()\n"
+                "        step_timer.deleteLater()\n"
+                "        deadline.deleteLater()\n"
+                "_dd.PhotoDateDialog.exec = _date_exec\n"
+                "if __name__ == '__main__':\n"
+                "    raise SystemExit(_dd.main())\n",
+                encoding="utf-8",
+            )
+
+        rename_mod = self.control / "kim_rename.py"
+        rename_real = self.control / "kim_rename_real.py"
+        if rename_mod.exists() and not rename_real.exists():
+            shutil.copyfile(rename_mod, rename_real)
+            rename_mod.write_text(
+                "import os\n"
+                "from PySide6.QtCore import QTimer\n"
+                "from PySide6.QtWidgets import QApplication, QMessageBox\n"
+                "from kim_rename_real import *\n"
+                "import kim_rename_real as _rm\n"
+                "_orig_run = _rm.run\n"
+                "def run(args):\n"
+                "    timer = QTimer()\n"
+                "    def _confirm():\n"
+                "        if os.environ.get('KIM_TEST_POLICY_CHOICE') != 'overwrite' or os.environ.get('KIM_POLICY') == 'create':\n"
+                "            return\n"
+                "        dlg = QApplication.activeModalWidget()\n"
+                "        if isinstance(dlg, QMessageBox) and dlg.windowTitle() == 'Confirm renaming originals':\n"
+                "            yes = dlg.button(QMessageBox.Yes)\n"
+                "            if yes is not None:\n"
+                "                yes.click()\n"
+                "    timer.timeout.connect(_confirm)\n"
+                "    timer.start(10)\n"
+                "    try:\n"
+                "        return _orig_run(args)\n"
+                "    finally:\n"
+                "        timer.stop()\n"
+                "_rm.run = run\n"
+                "if __name__ == '__main__':\n"
+                "    raise SystemExit(_rm.main())\n",
                 encoding="utf-8",
             )
 

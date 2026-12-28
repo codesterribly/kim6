@@ -3189,10 +3189,10 @@ def inspect_image_fields(
     from pathlib import Path
     from kim_process import (
         check_source,
-        inspection_identity,
         open_inspection_fd,
         source_token,
     )
+    inspection_identity = source_token
     from kim_psd_source import PSDError, prepared_read
 
     path = os.path.abspath(path)

@@ -10,7 +10,9 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src/bin'))
 from kim_recipe_image import literal_settings
 from kim_recipe_core import RecipeError
-from kim_settings_dialog import load_settings, save_settings, DEFAULTS
+from kim_settings_file import default_settings, load_settings, save_settings
+
+DEFAULTS = default_settings()
 
 
 class SettingsSafetyTests(unittest.TestCase):
@@ -92,7 +94,7 @@ class SettingsSafetyTests(unittest.TestCase):
 
     def test_fifo_read_returns_without_a_writer(self):
         os.mkfifo(self.path)
-        code = ('import sys; from pathlib import Path; from kim_settings_dialog import load_settings; '
+        code = ('import sys; from pathlib import Path; from kim_settings_file import load_settings; '
                 'load_settings(Path(sys.argv[1]))')
         result = subprocess.run([sys.executable, '-B', '-c', code, str(self.path)],
                                 env={**os.environ, 'PYTHONPATH': str(Path(__file__).resolve().parents[1] / 'src/bin')},

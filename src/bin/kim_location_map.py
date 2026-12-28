@@ -214,8 +214,9 @@ class TileStore(QObject):
             self.apply_enabled(enabled)
             return
         try:
-            settings = load_settings(config_path()); settings['KIM_LOCATION_ONLINE_MAPS'] = 'yes' if enabled else 'no'
-            save_settings(config_path(), settings)
+            save_settings(
+                config_path(), {'KIM_LOCATION_ONLINE_MAPS': 'yes' if enabled else 'no'}, merge=True,
+            )
             self.stored_enabled = enabled
         except (OSError, ValueError) as exc:
             QMessageBox.warning(None, 'Online map preference was not saved', str(exc) + '\nThe choice applies to this session.')
